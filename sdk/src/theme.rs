@@ -6,6 +6,8 @@
 
 use std::sync::Arc;
 
+use crate::protocol::AgentProgram;
+
 mod themes;
 
 /// An exact sRGB colour.
@@ -46,6 +48,10 @@ pub enum Role {
     /// What somebody else does or decides: the name of an agent and the mark of its work,
     /// the reviewer, and on a page what another level sets.
     Agent,
+    /// Claude Code, as an agent of Servo.
+    ClaudeCode,
+    /// Codex, as an agent of Servo.
+    Codex,
     /// Everything that is a workflow: its name, and the mark of each line about it.
     Workflow,
     /// What is open on GitHub: the number of an issue or a pull request.
@@ -67,7 +73,7 @@ pub enum Role {
 
 impl Role {
     /// Every role.
-    pub const ALL: [Role; 21] = [
+    pub const ALL: [Role; 23] = [
         Role::Prose,
         Role::Dim,
         Role::Faint,
@@ -81,6 +87,8 @@ impl Role {
         Role::Key,
         Role::Paste,
         Role::Agent,
+        Role::ClaudeCode,
+        Role::Codex,
         Role::Workflow,
         Role::GithubOpen,
         Role::GithubMerged,
@@ -93,7 +101,7 @@ impl Role {
 
     /// The roles every theme gives a tone, which is every role but
     /// [`Role::Page`].
-    pub const TONED: [Role; 20] = [
+    pub const TONED: [Role; 22] = [
         Role::Prose,
         Role::Dim,
         Role::Faint,
@@ -107,6 +115,8 @@ impl Role {
         Role::Key,
         Role::Paste,
         Role::Agent,
+        Role::ClaudeCode,
+        Role::Codex,
         Role::Workflow,
         Role::GithubOpen,
         Role::GithubMerged,
@@ -115,6 +125,17 @@ impl Role {
         Role::Band,
         Role::Selected,
     ];
+
+    /// The role of an agent by what it was started from, where the other programs that can be
+    /// agents have one of their own.
+    #[must_use]
+    pub fn of_agent(name: &str) -> Self {
+        match AgentProgram::named(name) {
+            Some(AgentProgram::ClaudeCode) => Role::ClaudeCode,
+            Some(AgentProgram::Codex) => Role::Codex,
+            None => Role::Agent,
+        }
+    }
 
     /// The role's name as a theme file spells it.
     #[must_use]
@@ -133,6 +154,8 @@ impl Role {
             Role::Key => "key",
             Role::Paste => "paste",
             Role::Agent => "agent",
+            Role::ClaudeCode => "claude_code",
+            Role::Codex => "codex",
             Role::Workflow => "workflow",
             Role::GithubOpen => "github_open",
             Role::GithubMerged => "github_merged",
@@ -314,7 +337,7 @@ pub struct Theme {
     pub(crate) ground: Ground,
     pub(crate) slots_only: bool,
     page: Option<Rgb>,
-    roles: [Rgb; 20],
+    roles: [Rgb; 22],
     code: [Rgb; 14],
     /// The themes for a dark page and for a light one, when this one follows the terminal's.
     pair: Option<Arc<[Theme; 2]>>,

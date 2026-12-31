@@ -678,6 +678,7 @@ impl Layout {
 
 impl Layout {
     /// Whether a grant can open `path`, which no protection does.
+    #[cfg(target_os = "linux")]
     pub(crate) fn can_grant(&self, path: &Path) -> bool {
         let kept = self.protected.iter().chain(&self.write_denied);
         let mut kept = kept.chain(&self.read_deny);

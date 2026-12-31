@@ -1186,7 +1186,8 @@ are there at first.
 
 `task mac:test` checks the types, runs the unit tests of the page and the shell, and builds the page. What the app does with sessions runs against a real `servo rpc` with a scripted
 model, without a window, on Linux (`task mac:sessions`). `task mac:e2e` uses the built page in WebKit on Linux, with real clicks and keys and the same kind of Servo. It
-also measures each screen: icons and words in one line are level, buttons side by side have one shape, and nothing lies over a button. CI runs all three only when the app or the protocol changes, within the 10 minute cap.
+also measures each screen: icons and words in one line are level, buttons side by side have one shape, and nothing lies over a button; `task mac:screens` does that alone, without a Servo.
+CI runs all of it only when the app or the protocol changes, in jobs side by side that each stay under the 8 minute soft cap: the shell, the sessions, the window, and the screens.
 The browser, the item in the menu bar, and the quick window are used in the real app on a Mac in CI, when the shell or their own pages change. The rest of macOS (the windows, the menus, the Finder, a drop, notifications) is tried by hand in the real app, and the rest of how it looks is checked by eye, in the page's own scenes
 (`npm run dev` in `app/page`).
 

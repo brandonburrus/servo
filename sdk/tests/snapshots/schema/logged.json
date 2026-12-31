@@ -222,7 +222,7 @@
           "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
           "type": "integer",
           "format": "uint32",
-          "default": 15,
+          "default": 16,
           "minimum": 0
         },
         "servo_version": {
@@ -553,6 +553,22 @@
       },
       "required": [
         "type"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "session.only_command"
+        }
+      },
+      "required": [
+        "type",
+        "command"
       ]
     },
     {
@@ -3334,6 +3350,14 @@
         "sha256"
       ]
     },
+    "AgentProgram": {
+      "description": "A program that can be an agent.",
+      "type": "string",
+      "enum": [
+        "claude-code",
+        "codex"
+      ]
+    },
     "AgentState": {
       "description": "Where an agent is in its life.",
       "oneOf": [
@@ -3597,6 +3621,17 @@
         "label": {
           "description": "What it is called: a name and never a sentence, since a model chose it.",
           "type": "string"
+        },
+        "program": {
+          "description": "The other program that it is. What it asks is its own question, about something that\nServo does not run.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentProgram"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3843,6 +3878,17 @@
         },
         "no_tools": {
           "type": "boolean"
+        },
+        "program": {
+          "description": "The program that it is, in place of a session.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProgramVersion"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "read_only": {
           "type": "boolean"
@@ -5157,6 +5203,26 @@
       },
       "required": [
         "id",
+        "version"
+      ]
+    },
+    "ProgramVersion": {
+      "description": "A program that is an agent, as the log records it.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/AgentProgram"
+        },
+        "on_plan": {
+          "description": "Whether a plan of the owner pays for it, by what it says of its sign-in.",
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
         "version"
       ]
     },

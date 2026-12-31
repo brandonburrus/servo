@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -14,7 +14,7 @@ use crate::attention::AttentionKind;
 use crate::manager::Listing;
 use crate::protocol::{SessionId, SessionMeta, Usage};
 use crate::session::{HistoryPage, SessionHandle};
-use crate::{Estimated, Input, Result};
+use crate::{Estimated, Input, NewSession, Result};
 
 /// What a running session does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -631,8 +631,8 @@ pub trait SessionLibrary: Send + Sync + 'static {
     /// The messages of a session around its event `seq`, as they are stored, also while it
     /// runs. A long session has more before them, and can have more after them.
     async fn around(&self, id: &SessionId, seq: u64) -> Result<HistoryPage>;
-    /// Start a session that works on `task` in the folder `cwd` with nobody there, and return
-    /// once it has begun. The project of `cwd` has to be settled first, as for one that is
+    /// Start the session `new`, which names its folder, on `task` with nobody there, and return
+    /// once it has begun. The project of that folder has to be settled first, as for one that is
     /// opened. It has the config of that folder, and nothing of the session that is open.
-    async fn start(&self, cwd: &Path, task: &str) -> Result<SessionId>;
+    async fn start(&self, new: NewSession, task: &str) -> Result<SessionId>;
 }

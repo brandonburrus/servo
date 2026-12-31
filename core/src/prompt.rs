@@ -537,6 +537,8 @@ pub struct Said<'a> {
     /// The text in place of the closing line. After an empty one the prompt ends with its
     /// last block.
     pub output_instructions: Option<&'a str>,
+    /// Whether the blocks of plugins are left out, but for those of the host itself.
+    pub bare: bool,
 }
 
 /// Render the prompt as [`render_with`] does, with everything the host says itself.
@@ -551,12 +553,16 @@ pub async fn render_with_blocks(
         base,
         added,
         output_instructions,
+        bare,
     } = said;
     let mut replaced = false;
     let mut sources = Vec::new();
     let mut blocks: Vec<Block> = Vec::new();
     for registered in contributions.prompts() {
         let id = format!("{}.{}", registered.plugin(), registered.item().id());
+        if bare && !matches!(id.as_str(), CORE_BASE | CORE_ENVIRONMENT) {
+            continue;
+        }
         // The replacement takes the place the original block would have had,
         // order and priority included: a base a caller chose renders exactly
         // where the registered one would, and the rest of the prompt is

@@ -125,6 +125,9 @@ pub struct ChildSpec {
     /// spends counts toward the limits of that job too.
     #[serde(skip)]
     pub job: Option<String>,
+    /// The program that does the task, in place of a session.
+    #[serde(default)]
+    pub program: Option<crate::protocol::AgentProgram>,
     /// What the agent reads with its task and the session that starts it does not, because it
     /// has that already. It is in the log of the agent alone.
     #[serde(skip)]
@@ -226,6 +229,7 @@ impl ChildSpec {
             assignment: None,
             step: None,
             job: None,
+            program: None,
             brief: AgentBrief::default(),
         }
     }
@@ -246,6 +250,7 @@ impl ChildSpec {
         with_assignment => assignment: Option<Assignment>,
         with_step => step: Option<String>,
         with_job => job: Option<String>,
+        with_program => program: Option<crate::protocol::AgentProgram>,
         with_brief => brief: AgentBrief,
     );
 
@@ -696,6 +701,11 @@ pub trait SessionOps: SessionRef {
     /// Whether this session has no write access to its project.
     fn read_only(&self) -> bool {
         false
+    }
+    /// The one command that the model of this session can run, when it was
+    /// [started like that](crate::NewSession::only_command).
+    fn only_command(&self) -> Option<Arc<str>> {
+        None
     }
     /// Whose work the running turn is, or `None` for a handle that cannot say.
     fn work_origin(&self) -> Option<WorkOrigin> {

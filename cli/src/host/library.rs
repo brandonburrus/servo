@@ -14,9 +14,9 @@ use servo_agent_core::host::{HostFiles, HostRecord, HostState};
 use servo_agent_core::{SessionIndex, SessionStore, StoreError, rfc3339_millis, storage};
 use servo_agent_sdk::{
     AttentionKind, Deleted, Deletion, Ended, Error, ExportRequest, HistoryPage, Input, Listing,
-    Preview, Result, RunningSession, RunningState, SearchStream, SessionDriver as _, SessionId,
-    SessionLibrary, SessionMeta, SessionOps as _, SessionQuery, SessionRef as _, StoredList,
-    UsageQuery, UsageStream, WorktreeChoice,
+    NewSession, Preview, Result, RunningSession, RunningState, SearchStream, SessionDriver as _,
+    SessionId, SessionLibrary, SessionMeta, SessionOps as _, SessionQuery, SessionRef as _,
+    StoredList, UsageQuery, UsageStream,
 };
 
 use super::open::Hosts;
@@ -234,16 +234,21 @@ impl SessionLibrary for Library {
         sent.map(drop)
     }
 
-    async fn start(&self, cwd: &Path, task: &str) -> Result<SessionId> {
-        let new = Asked::New {
-            cwd: Some(cwd.to_path_buf()),
+    async fn start(&self, new: NewSession, task: &str) -> Result<SessionId> {
+        let nowhere = || Error::Invalid("a session in the background needs a folder".to_owned());
+        let cwd = new.cwd.ok_or_else(nowhere)?;
+        let asked = Asked::New {
+            cwd: Some(cwd.clone()),
             model: None,
-            worktree: WorktreeChoice::Auto,
+            worktree: new.worktree,
             unsaved: false,
         };
         let start = Start {
             run: Some(Run::aside(task)),
-            ..self.start_in(new, Some(cwd))
+            purpose: new.purpose,
+            read_only_if_held: new.read_only,
+            only_command: new.only_command,
+            ..self.start_in(asked, Some(&cwd))
         };
         let begun = self.hosts.begin(&start).await.map_err(failed)?;
         let taken = || Error::Other("the new session is in use by another process".to_owned());

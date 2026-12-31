@@ -15,14 +15,16 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use servo_agent_sdk::{
-    ConfigAdmin, ContextDraft, ContextSources, DiffLine, FileDiff, Hunk, LineSide, Memories,
-    MemoryChange, MemoryWhat, NoDraft, ProjectContext, RuleDraft, SessionHandle, StricterRule,
+    ConfigAdmin, ContextDraft, ContextSources, DiffLine, FileDiff, Hunk, LineSide, McpSources,
+    Memories, MemoryChange, MemoryWhat, NoDraft, ProjectContext, RuleDraft, SessionHandle,
+    StricterRule,
 };
 
 use crate::by_hand;
 use crate::entries;
 use crate::files;
 use crate::kept::{Did, Kept, Outcome, Shown, now};
+use crate::outside;
 use crate::settings::Change as KindOf;
 use crate::upkeep;
 
@@ -34,6 +36,8 @@ pub(crate) const MOST: usize = 5;
 pub(crate) const LINE: usize = 600;
 /// The most bytes of context files that the call reads.
 pub(crate) const CONTEXT: usize = 48 * 1024;
+/// How many days a change to something outside the project waits.
+const OUTSIDE_DAYS: i64 = 14;
 /// The unchanged lines that are shown around a change.
 const AROUND: usize = 2;
 
@@ -57,6 +61,41 @@ pub(crate) enum Does {
     Workflow(Flow),
     /// Write an agent definition, or change one.
     Agent(Helper),
+    /// Correct something outside the project.
+    Correct(Fix),
+}
+
+/// A correction of something that an MCP server gave.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Fix {
+    /// Its name or number, such as `API-42`.
+    pub(crate) item: String,
+    /// The command of its server, such as `mcp-jira`.
+    pub(crate) command: String,
+    pub(crate) wrong: String,
+    pub(crate) right: String,
+}
+
+impl Fix {
+    /// Whether `other` is about the same item.
+    fn is_of(&self, other: &Self) -> bool {
+        self.command == other.command && self.item.eq_ignore_ascii_case(&other.item)
+    }
+
+    /// The item and where it is.
+    pub(crate) fn place(&self) -> String {
+        let server = self.command.strip_prefix("mcp-").unwrap_or(&self.command);
+        format!("{} in {server}", self.item)
+    }
+
+    /// The two lines as a change.
+    pub(crate) fn edit(&self) -> Edit {
+        Edit {
+            file: PathBuf::from(self.place()),
+            old: Some(format!("{}\n", self.wrong)),
+            new: format!("{}\n", self.right),
+        }
+    }
 }
 
 /// An agent definition that is suggested.
@@ -168,6 +207,7 @@ pub(crate) fn says(does: &Does) -> String {
         },
         Does::Workflow(flow) => flow.name.clone(),
         Does::Agent(helper) => helper.name.clone(),
+        Does::Correct(fix) => format!("Update {}?", fix.item),
     }
 }
 
@@ -179,6 +219,7 @@ pub(crate) fn said_before(does: &Does) -> String {
             steps.join("; ")
         }),
         Does::Agent(helper) => helper.text.clone(),
+        Does::Correct(fix) => fix.right.clone(),
         _ => says(does),
     }
 }
@@ -189,12 +230,19 @@ impl Suggestion {
         says(&self.does)
     }
 
+    /// Whether it waited so long that what it is about has likely changed since.
+    pub(crate) fn is_old(&self) -> bool {
+        let waits = self.state == State::Waits && matches!(self.does, Does::Correct(_));
+        waits && now() - self.at > OUTSIDE_DAYS * 24 * 60 * 60
+    }
+
     pub(crate) fn kind(&self) -> KindOf {
         match self.does {
             Does::Line { .. } | Does::Remove { .. } => KindOf::ContextFiles,
             Does::Rule { .. } => KindOf::Permissions,
             Does::Workflow(_) => KindOf::Workflows,
             Does::Agent(_) => KindOf::Agents,
+            Does::Correct(_) => KindOf::Outside,
         }
     }
 }
@@ -267,6 +315,7 @@ pub(crate) fn with_known(memories: &Memories, there: &[Suggestion]) -> Memories 
             Does::Agent(helper) => {
                 format!("An agent definition {}: {}", helper.name, helper.about)
             }
+            Does::Correct(fix) => format!("An update of {}: {}", fix.place(), fix.right),
             _ => one.says(),
         };
         let about = match (&one.note, one.state) {
@@ -543,6 +592,8 @@ pub(crate) struct Edit {
 pub(crate) enum Draft {
     Files(Vec<Edit>),
     Rule(RuleDraft),
+    /// A session makes the change, which is outside the project.
+    Session(Edit),
     /// It holds already.
     There,
     /// Nothing can be, and why.
@@ -558,6 +609,7 @@ impl Draft {
                 old: rule.old.clone(),
                 new: rule.new.clone(),
             }],
+            Self::Session(edit) => vec![edit.clone()],
             Self::There | Self::Not(_) => Vec::new(),
         }
     }
@@ -635,6 +687,7 @@ pub(crate) struct Maker {
     pub(crate) root: Option<PathBuf>,
     pub(crate) project: Option<Project>,
     pub(crate) config: Option<Arc<dyn ConfigAdmin>>,
+    pub(crate) servers: Option<Arc<dyn McpSources>>,
     pub(crate) session: Arc<dyn SessionHandle>,
 }
 
@@ -669,6 +722,17 @@ impl Maker {
                     Ok(Ok(None)) => Draft::There,
                     Ok(Err(why)) => Draft::Not(why),
                     Err(_) => Draft::Not(NO_PLACE.to_owned()),
+                }
+            }
+            Does::Correct(fix) => {
+                let Some(servers) = self.servers.clone() else {
+                    return Draft::Not("MCP servers are off here.".to_owned());
+                };
+                let find = tokio::task::spawn_blocking(move || servers.find());
+                let there = find.await.unwrap_or_default();
+                match outside::can_change(&there, &fix.command) {
+                    Ok(()) => Draft::Session(fix.edit()),
+                    Err(why) => Draft::Not(why),
                 }
             }
             Does::Rule { pattern, denies } => {
@@ -868,7 +932,10 @@ pub(crate) fn new(session: &str, at: usize, does: Does, from: &Shown) -> Suggest
         rank: match from {
             Shown::Said(_) => 0,
             Shown::Ran { .. } => 1,
-            Shown::Reply(_) | Shown::Directed { .. } | Shown::Asked { .. } => 2,
+            Shown::Reply(_)
+            | Shown::Directed { .. }
+            | Shown::Asked { .. }
+            | Shown::Agreed { .. } => 2,
         },
         state: State::Waits,
         told: false,
@@ -895,6 +962,15 @@ pub(crate) fn of_files(at: usize, does: Does) -> Suggestion {
 
 /// Put `suggestion` with those that are `there`, or say why not.
 pub(crate) fn put(there: &mut Vec<Suggestion>, suggestion: Suggestion) -> Result<(), &'static str> {
+    if let Does::Correct(new) = &suggestion.does {
+        // An item has one suggestion, and what the owner said last is what holds.
+        there.retain(|one| match &one.does {
+            Does::Correct(old) if one.state == State::Waits => {
+                !old.is_of(new) || old.right == new.right && !one.is_old()
+            }
+            _ => true,
+        });
+    }
     match standing(there, &suggestion.does, None) {
         Some(State::Declined) => Err("you declined it before"),
         Some(_) => Err("it is suggested already"),
@@ -912,6 +988,7 @@ fn key(does: &Does) -> String {
         // Another line can have the same words.
         Does::Workflow(flow) => format!("workflow: {}", flow.name),
         Does::Agent(helper) => format!("agent: {}", helper.name),
+        Does::Correct(fix) => format!("outside: {} {}", fix.place(), plain(&fix.right)),
         _ => plain(&says(does)),
     }
 }

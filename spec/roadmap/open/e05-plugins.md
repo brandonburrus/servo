@@ -41,18 +41,18 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S929** — Find stale, doubled, and contradicted lines in the project's context files, in the background (after `S928`, `S933`).
   - [x] **S934** — Suggest a workflow when the owner directs several agents, or rounds of judging and fixing, by hand, without scripts, with limits, and checked before it is shown (after `F58`, `S928`).
   - [x] **S935** — Suggest an agent definition when the owner keeps describing the same helper by hand, such as a reviewer, or a change to the definition that covers it (after `S928`).
-  - [ ] **S936** — Suggest an update to a ticket or other item that an MCP server gave and the owner corrected, and make it in a session that can run only that server's command, which asks with the exact change before each call that is not read-only. Keep the names and read-only tags of each server's tools between sessions (after `S928`).
+  - [x] **S936** — Suggest an update to a ticket or other item that an MCP server gave and the owner corrected, and make it in a session that can run only that server's command, which asks with the exact change before each call that is not read-only. Keep the names and read-only tags of each server's tools between sessions (after `S928`).
   - [x] **S930** — Reflect in the background with `reflection.auto`, off by default, on sessions that have rested, within `reflection.day_cost` and with a model of a provider that had the session already. `/reflect` shows what came of it, and `/reflect setup` sets it up. It is released only after `S932` (after `S927`).
   - [ ] **S931** — Watch an accepted change for 30 days, and suggest a stronger kind when the owner has to repeat themself (after `S928`).
   - [ ] **S932** — Measure false and missed lessons with evals on long sessions that hold hidden instructions, before `reflection.auto` is released.
 - [ ] **F176 — Loops (deferred)** (M20) (P4)
   - [ ] **S800** — Parked by the owner on 2026-12-28, until a use turns up that nothing else covers. Looking at something again after a while is `wake --in` (`F206`), work that comes back every day is an automation (`F100`), and work that goes on until it is done is a goal (`F175`). What would be left is repeating a prompt in one conversation, which grows with each round.
 - [ ] **F223 — Claude Code and Codex as agents** (M20) (P4) (after `F54`) ([ADR-0167](../../adr/0167-an-agent-can-be-another-program.md), [spec](../../tech/program-agents.md))
-  - [ ] **S1054** — Prove with the real programs that a task, a question about a command, a message on the way, a stop, and a continuation work, whether either runs inside Servo's sandbox, and what OpenAI's terms say. The ADR is accepted or dropped on this.
-  - [ ] **S1055** — Ask the owner once in each project, with what Servo doesn't guard, let only the model's own line start one, and have `auto` review its task.
-  - [ ] **S1056** — Run `@claude-code` as an agent in a worktree of its own, with its questions answered in Servo and its answer delivered to the session.
-  - [ ] **S1057** — Run `@codex` the same way, and both at once.
-  - [ ] **S1058** — Show both in `/agents` and as mentions in their own colors, with the plan in place of a price, and offer them for `/handoff` (after `S1052`).
+  - [ ] **S1054** — Prove with the real programs that a task, a question about a command, a message on the way, a stop, and a continuation work, whether either runs inside Servo's sandbox, and what OpenAI's terms say. (Claude Code passed on the owner's Mac on 2026-12-30, and Codex here against a model that only pretends. Left: Codex on the owner's plan, and OpenAI's terms.)
+  - [x] **S1055** — Ask the owner once in each project, with what Servo doesn't guard, let only the model's own line start one, and have `auto` review its task.
+  - [x] **S1056** — Run `@claude-code` as an agent in a worktree of its own, with its questions answered in Servo and its answer delivered to the session.
+  - [x] **S1057** — Run `@codex` the same way, and both at once.
+  - [x] **S1058** — Show both in `/agents` and as mentions in their own colors, with the plan in place of a price, and offer them for `/handoff` (after `S1052`). ([E2E](../../../testing/e2e/tests/agents_programs.rs))
 - [ ] **F224 — Widgets** (M21) (P4) ([spec](../../tech/widgets.md))
   - [x] **S1059** — Mock an entry, a line in its five places, a page, the question before one is turned on, and `/widgets`, for the owner to approve. ([Mock](https://claude.ai/artifact/8Y7DsK9hstq8T5HiAEdJxN), approved 2026-12-30)
   - [x] **S1060** — Run a widget from `~/.servo/widgets` in the sandbox, and draw the rows it describes in the terminal within its limits. (`plugins/widgets/src/{run,hub}`, `cli/src/widgets`, `plugins/tui/src/widgets`)

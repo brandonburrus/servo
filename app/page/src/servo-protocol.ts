@@ -181,6 +181,8 @@ export interface AgentInfo {
   limits?: SpendLimits;
   /** Its model, as `provider/model`, once it has a session. */
   model?: string | null;
+  /** The program that it is, in place of a session. */
+  program?: ProgramInfo | null;
   /** Whether it was started without write access to the project. */
   read_only: boolean;
   /** Why it failed, was limited, or was stopped, when there is a reason to give. */
@@ -205,6 +207,14 @@ export interface AgentLoad {
   /** Agents that have started and not ended, across the whole tree. */
   running: number;
 }
+
+/** A program that can be an agent. */
+export type AgentProgram =
+  /** A program that can be an agent. */
+  | "claude-code"
+  /** A program that can be an agent. */
+  | "codex"
+  | NewerWord;
 
 /** What a message to an agent did. */
 export type AgentSent =
@@ -496,6 +506,13 @@ export interface Aside {
   title: string;
 }
 
+/** A session that starts to work with nobody looking at it. */
+export interface AsideSession {
+  session: NewSession;
+  /** Its first message. */
+  task: string;
+}
+
 /** Whether a run may do what it wants. The person is asked when nothing settles it. */
 export interface AskForBrowser {
   run: number;
@@ -532,6 +549,11 @@ export interface AskingAgent {
   id: string;
   /** What it is called: a name and never a sentence, since a model chose it. */
   label: string;
+  /**
+   * The other program that it is. What it asks is its own question, about something that
+   * Servo does not run.
+   */
+  program?: AgentProgram | null;
 }
 
 /**
@@ -1547,6 +1569,8 @@ export interface ChildSpawnSpec {
   model?: string | null;
   model_role?: ModelRole | null;
   no_tools?: boolean;
+  /** The program that it is, in place of a session. */
+  program?: ProgramVersion | null;
   read_only?: boolean;
   /** The skills it has read when it starts, by name. */
   skills?: string[];
@@ -2718,6 +2742,11 @@ export interface EventSessionReadOnly {
   type: "session.read_only";
 }
 
+export interface EventSessionOnlyCommand {
+  type: "session.only_command";
+  command: string;
+}
+
 export interface EventUserMessage {
   type: "user.message";
   content: ContentPart[];
@@ -3757,6 +3786,7 @@ export type Event = EventCommon & (
   | EventForkTaken
   | EventForkUntaken
   | EventSessionReadOnly
+  | EventSessionOnlyCommand
   | EventUserMessage
   | EventOutsideMessage
   | EventMessageQueued
@@ -4674,6 +4704,8 @@ export interface Hello {
 export interface HelpEntry {
   /** What is known of it, each as a label and what it says: `Model`, `openai/gpt-5`. */
   facts?: ([string, string])[];
+  /** The heading that it stands under, apart from the others and below them. */
+  group?: string;
   /** How it takes a message that `/handoff` wrote, when it is something that does work. */
   handoff?: TakesHandoff | null;
   /** What choosing it writes in the prompt, for the person to finish and send. */
@@ -4712,6 +4744,8 @@ export type HelpTopic =
   | "files"
   /** Agents, jobs, and whatever else goes on while the person does something else. */
   | "background"
+  /** What Servo remembers, and what it learns from past sessions. */
+  | "memory"
   /** What may run, and what it can reach. */
   | "permissions"
   /** Settings, colours, keys, plugins, and Servo itself. */
@@ -5605,6 +5639,12 @@ export interface NewSession {
   cwd?: string | null;
   /** The session whose `/handoff` wrote its first message. */
   handed_off_from?: SessionId | null;
+  /**
+   * The one command that its model can run, such as `mcp-jira`. It has no other, no
+   * program, and nothing that plugins add to a session, and the owner is asked before each
+   * call that does more than read, whatever their permissions say. A resume keeps it.
+   */
+  only_command?: string | null;
   /**
    * What a plugin opens it for, in a word that the plugin chose. It has the
    * [commands for that](crate::Command::purpose), which no other session has.
@@ -7115,6 +7155,27 @@ export interface Problem {
   message: string;
 }
 
+/** A program that is an agent, for whoever lists it. */
+export interface ProgramInfo {
+  /** The tokens it says it used. Its plan pays for them, so no budget counts them. */
+  input_tokens: number;
+  name: AgentProgram;
+  /** Whether a plan of the owner pays for it, by what it says of its sign-in. */
+  on_plan?: boolean;
+  output_tokens: number;
+  /** What the program calls its conversation, once it has said. */
+  session?: string | null;
+  version: string;
+}
+
+/** A program that is an agent, as the log records it. */
+export interface ProgramVersion {
+  name: AgentProgram;
+  /** Whether a plan of the owner pays for it, by what it says of its sign-in. */
+  on_plan?: boolean;
+  version: string;
+}
+
 /**
  * Show what the slash command that is running is busy with.
  *
@@ -8530,6 +8591,10 @@ export type Role =
    * the reviewer, and on a page what another level sets.
    */
   | "agent"
+  /** Claude Code, as an agent of Servo. */
+  | "claude_code"
+  /** Codex, as an agent of Servo. */
+  | "codex"
   /** Everything that is a workflow: its name, and the mark of each line about it. */
   | "workflow"
   /** What is open on GitHub: the number of an issue or a pull request. */
@@ -9693,6 +9758,8 @@ export interface StartSession {
   handed_off_from?: SessionId | null;
   mode?: PermissionMode | null;
   model?: string | null;
+  /** The one command that its model can run, as `ui.switch` said. */
+  only_command?: string | null;
   /** What a plugin asked for it for, as `ui.switch` said. */
   purpose?: string | null;
   /** Whether it only reads, where the sandbox can hold it to that. */
@@ -9991,6 +10058,14 @@ export interface SwitchToNew extends NewSession {
 }
 
 /**
+ * One that does not exist yet and works on a task in the background. The surface goes on
+ * showing what it shows, and says when that session needs the person.
+ */
+export interface SwitchToAside extends AsideSession {
+  type: "aside";
+}
+
+/**
  * The session a slash command asks the surface to show next.
  *
  * It names the session rather than carrying one, so a command asks the same way
@@ -9998,7 +10073,8 @@ export interface SwitchToNew extends NewSession {
  */
 export type SwitchTo =
   | SwitchToStored
-  | SwitchToNew;
+  | SwitchToNew
+  | SwitchToAside;
 
 /** The session `FrontendServices::switch_to` opened. */
 export interface Switched {
@@ -10069,6 +10145,8 @@ export interface TakesHandoff {
   inputs?: string[];
   /** The model it asks when that is not the session's, as `provider/model`. */
   model?: string | null;
+  /** For a program of the person's own, how it runs. It chooses its model and effort itself. */
+  runs?: string | null;
 }
 
 /**

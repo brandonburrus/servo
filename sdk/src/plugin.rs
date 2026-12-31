@@ -26,6 +26,7 @@ use crate::hooks::{
 };
 use crate::jobs::SessionJobs;
 use crate::manifest::Manifest;
+use crate::mcp_sources::{McpSources, McpSourcesHandle};
 use crate::memory_store::{MemoryHandle, MemoryStore};
 use crate::name_source::NameSource;
 use crate::opening_text::OpeningText;
@@ -161,6 +162,7 @@ pub struct HostContext {
     memories: Option<MemoryHandle>,
     context_sources: Option<ContextSourcesHandle>,
     agent_sources: Option<AgentSourcesHandle>,
+    mcp_sources: Option<McpSourcesHandle>,
     workflow_sources: Option<WorkflowSourcesHandle>,
     extensions: Extensions,
 }
@@ -357,6 +359,14 @@ impl HostContext {
         self
     }
 
+    /// Give the plugins the MCP servers, for one that suggests a change through one.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn with_mcp_sources(mut self, sources: McpSourcesHandle) -> Self {
+        self.mcp_sources = Some(sources);
+        self
+    }
+
     /// Give the plugins the project's workflows, for one that suggests one.
     #[cfg(any(feature = "host", test))]
     #[must_use]
@@ -471,6 +481,14 @@ impl HostContext {
     #[must_use]
     pub fn agent_sources(&self) -> AgentSourcesHandle {
         self.agent_sources.clone().unwrap_or_default()
+    }
+
+    /// Where the MCP servers are found, with the tools that each had last.
+    ///
+    /// Empty when no enabled plugin connects them or the set is still registering.
+    #[must_use]
+    pub fn mcp_sources(&self) -> McpSourcesHandle {
+        self.mcp_sources.clone().unwrap_or_default()
     }
 
     /// Where the project's workflows are found.
@@ -1154,6 +1172,18 @@ impl Registry {
         ));
     }
 
+    /// Let other plugins find the MCP servers and what their tools are called.
+    ///
+    /// They reach it through [`HostContext::mcp_sources`]. The first one that a plugin
+    /// registered is used.
+    pub fn mcp_sources(&mut self, sources: Arc<dyn McpSources>) {
+        self.contributions.mcp_sources.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            sources,
+        ));
+    }
+
     /// Let other plugins find the project's workflows and check the text of one.
     ///
     /// They reach it through [`HostContext::workflow_sources`]. The first one that a plugin
@@ -1251,6 +1281,7 @@ pub struct Contributions {
     memory_stores: Vec<Registered<dyn MemoryStore>>,
     context_sources: Vec<Registered<dyn ContextSources>>,
     agent_sources: Vec<Registered<dyn AgentSources>>,
+    mcp_sources: Vec<Registered<dyn McpSources>>,
     workflow_sources: Vec<Registered<dyn WorkflowSources>>,
     change_sources: Vec<RegisteredChangeSource>,
     spending_sources: Vec<RegisteredSpendingSource>,
@@ -1292,6 +1323,7 @@ impl Contributions {
             memory_stores,
             context_sources,
             agent_sources,
+            mcp_sources,
             workflow_sources,
             change_sources,
             spending_sources,
@@ -1328,6 +1360,7 @@ impl Contributions {
         self.memory_stores.extend(memory_stores);
         self.context_sources.extend(context_sources);
         self.agent_sources.extend(agent_sources);
+        self.mcp_sources.extend(mcp_sources);
         self.workflow_sources.extend(workflow_sources);
         self.change_sources.extend(change_sources);
         self.spending_sources.extend(spending_sources);
@@ -1479,6 +1512,12 @@ impl Contributions {
     #[must_use]
     pub fn agent_sources(&self) -> Option<Arc<dyn AgentSources>> {
         self.agent_sources.first().map(Registered::item_arc)
+    }
+
+    /// What knows the MCP servers: the first that a plugin registered.
+    #[must_use]
+    pub fn mcp_sources(&self) -> Option<Arc<dyn McpSources>> {
+        self.mcp_sources.first().map(Registered::item_arc)
     }
 
     /// What knows the project's workflows: the first that a plugin registered.

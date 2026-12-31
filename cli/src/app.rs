@@ -365,8 +365,10 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
         }
     }
     let packages = installed_packages(sources, &host);
+    let programs = crate::program::found(sources.env.get("PATH"), &host);
     let closed = closed_files(sources, host.project_root());
     host.with_extension(packages)
+        .with_extension(programs)
         .with_extension(closed)
         .with_extension(sources.given_servers.clone())
         .with_extension(sources.browser.clone())
@@ -783,6 +785,8 @@ pub(crate) struct Reader {
     pub(crate) owner: bool,
     /// Whether it is a step of a workflow that hands back results.
     pub(crate) step: bool,
+    /// Whether it has nothing in it that plugins add.
+    pub(crate) bare: bool,
 }
 
 impl Prepared {
@@ -829,6 +833,7 @@ impl Prepared {
                 base,
                 added,
                 output_instructions: self.config.session.output_instructions.as_deref(),
+                bare: reader.bare,
             },
         ))
     }

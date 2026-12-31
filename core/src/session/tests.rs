@@ -16129,6 +16129,25 @@ async fn what_a_session_is_started_as_is_written_with_its_identity() {
     assert!(summarizer.asked().is_empty(), "the chosen name stays");
     assert!(super::recorded_read_only(&events));
 
+    // The one command it can run is read back too, but not from what a fork copied.
+    assert_eq!(super::recorded_only_command(&events), None);
+    session.record_only_command("mcp-jira");
+    let mut events = committed(&keeps);
+    let only = super::recorded_only_command(&events);
+    assert_eq!(only.as_deref(), Some("mcp-jira"));
+    let through = events.last().and_then(servo_agent_sdk::Event::seq);
+    let servo_agent_sdk::EventPayload::SessionCreated { forked_from, .. } = &mut events[0].payload
+    else {
+        panic!("it starts with that");
+    };
+    let through = through.expect("it is stored");
+    *forked_from = Some(servo_agent_sdk::protocol::ForkedFrom::new(
+        "sess_0".into(),
+        1,
+        through,
+    ));
+    assert_eq!(super::recorded_only_command(&events), None);
+
     // Once the log names the session, the record is written at once.
     session.record_read_only();
     assert!(matches!(

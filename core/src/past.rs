@@ -24,6 +24,9 @@ use crate::store::{EVENTS_FILE, SessionStore, StoreError};
 /// The plugin that `/undo` belongs to, and the kind of the event it leaves.
 const UNDO: (&str, &str) = ("checkpoints", "undone");
 
+/// How the commands of MCP servers start.
+const MCP: &str = "mcp-";
+
 /// The sessions of the project that the folder `cwd` is in.
 pub(crate) struct Past {
     pub(crate) store: SessionStore,
@@ -276,14 +279,24 @@ impl Reader<'_> {
         let passed = outcome
             .exit_code
             .map(|code| code == 0 && !outcome.timed_out);
-        let line = self.redactions.sanitize(&plain(line)?);
-        Some(PastCommand::new(line, passed.filter(|_| !cut_off)))
+        let (plain, given) = apart(line)?;
+        let is_mcp = plain.split_whitespace().any(|word| word.starts_with(MCP));
+        let given = given.filter(|_| is_mcp);
+        let line = self.redactions.sanitize(&plain);
+        let command = PastCommand::new(line, passed.filter(|_| !cut_off));
+        Some(command.with_given(given.map(|given| self.redactions.sanitize(&given))))
     }
 }
 
 /// `line` without its comments and the text it gives a command on standard input. `None` when
 /// it cannot be read as one, since those two could not be told from the rest.
 pub(crate) fn plain(line: &str) -> Option<String> {
+    apart(line).map(|(plain, _)| plain)
+}
+
+/// [`plain`], and the text that was left out of it because it is given on standard input.
+fn apart(line: &str) -> Option<(String, Option<String>)> {
+    let mut texts: Vec<String> = Vec::new();
     let mut tokens = uncached_tokenize_str(line, &TokenizerOptions::default())
         .ok()?
         .into_iter()
@@ -321,12 +334,14 @@ pub(crate) fn plain(line: &str) -> Option<String> {
                 let tag = tokens.next()?;
                 plain.push_str(tag.to_str());
                 // Its text and the line that ends it.
-                let (_, last) = (tokens.next()?, tokens.next()?);
+                let (text, last) = (tokens.next()?, tokens.next()?);
+                texts.push(text.to_str().to_owned());
                 end = Some(last.location().end.byte_offset);
                 moved = true;
             }
             "<<<" => {
                 let given = tokens.next()?;
+                texts.push(given.to_str().to_owned());
                 plain.push_str(" \u{2026}");
                 end = Some(given.location().end.byte_offset);
             }
@@ -334,7 +349,8 @@ pub(crate) fn plain(line: &str) -> Option<String> {
         }
     }
     let plain = plain.trim();
-    (!plain.is_empty()).then(|| plain.to_owned())
+    let given = (!texts.is_empty()).then(|| texts.join("\n"));
+    (!plain.is_empty()).then(|| (plain.to_owned(), given))
 }
 
 /// Whether the word `text` runs commands that have a comment or give text on standard input.

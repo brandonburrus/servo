@@ -51,11 +51,13 @@ impl Shared {
             takes.is_some_and(|takes| !takes.inputs.is_empty())
         };
         let agents = agents.into_iter().filter(takes);
-        let agents = agents.map(|it| Completion::new(format!("@{}", it.name), it.summary));
+        let (own, apart): (Vec<_>, Vec<_>) = agents.partition(|it| it.group.is_empty());
+        let agent = |it: HelpEntry| Completion::new(format!("@{}", it.name), it.summary);
         let workflows = workflows.into_iter().filter(fills);
         let workflows = workflows.map(|it| Completion::new(format!("/{}", it.name), it.summary));
         let typed = args.trim_start();
-        let all = agents.chain(workflows);
+        let own = own.into_iter().map(agent);
+        let all = own.chain(workflows).chain(apart.into_iter().map(agent));
         all.filter(|row| row.value.starts_with(typed)).collect()
     }
 

@@ -1004,10 +1004,12 @@ impl Conversation {
                 ..
             } => self.developer_message(content, trigger, steered),
             EventPayload::AgentQueued { id, label, spec } => {
-                if let Some(definition) = spec.definition {
-                    self.working.insert(id.clone(), definition.name);
+                let program = spec.program;
+                let name = program.as_ref().map(|it| it.name.as_str().to_owned());
+                if let Some(name) = name.or(spec.definition.map(|it| it.name)) {
+                    self.working.insert(id.clone(), name);
                 }
-                self.agent(id, Step::Queued { label, at });
+                self.agent(id, Step::Queued { label, program, at });
                 false
             }
             // One whose end is reported already has no answer to come.
@@ -1570,6 +1572,7 @@ impl Conversation {
                 words: words.trim().to_owned(),
                 state: heading.state,
                 took_ms: heading.took_ms,
+                program: heading.program,
                 expanded: false,
             });
         }
@@ -1608,6 +1611,7 @@ impl Conversation {
             words,
             state: None,
             took_ms: None,
+            program: None,
             expanded: false,
         });
         self.reply = None;
@@ -1909,16 +1913,12 @@ impl Conversation {
             let ending = Ending::of_shell(exit_code, signal, timed_out, interrupted);
             self.ended = Some((Work::Shell, ending));
         }
-        // A call that never started can still finish: malformed arguments
-        // take that path, and what the executor said about them is the only
-        // record of why the command did not run.
+        // A call that never started can still finish: malformed arguments take that
+        // path, and so does a command that was called as a tool. What it says is for
+        // the model, which corrects its call, so nothing is drawn. `/inspect` has it.
         if self.tool(call_id).is_none() {
-            let said = output_inline.trim();
-            if !said.is_empty() {
-                self.push_block(Block::Failure {
-                    problem: said.to_owned(),
-                    hint: "nothing to do: the model was told, and can correct its call".into(),
-                });
+            if !person {
+                self.drop_composing();
             }
             self.after_command(person);
             return true;

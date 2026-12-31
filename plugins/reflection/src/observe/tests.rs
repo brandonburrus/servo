@@ -193,7 +193,7 @@ fn the_call_knows_the_notes_and_what_was_declined() {
         json!(["the removal of: Use npm", "Use tabs"])
     );
     assert_eq!(input["session"].as_array().map(Vec::len), Some(8));
-    let schema = schema(true, true);
+    let schema = schema(true, true, true);
     let kinds = &schema["properties"]["lessons"]["items"]["properties"]["kind"]["enum"];
     for kind in kinds.as_array().unwrap() {
         assert!(INSTRUCTIONS.contains(&format!("`{}`", kind.as_str().unwrap())));

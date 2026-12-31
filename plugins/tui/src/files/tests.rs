@@ -126,3 +126,16 @@ async fn a_question_about_nothing_is_dropped() {
     assert!(!asking.is_waiting());
     assert!(asking.landed().now_or_never().is_none());
 }
+
+/// The files come between, however few there are.
+#[test]
+fn the_other_programs_are_at_the_bottom() {
+    let agent = |name: &str| Completion::new(name, "").with_kind(Some(CompletionKind::Agent));
+    let rows = ["claude-code", "codex", "coder"].map(agent).into_iter();
+    let rows = rows.chain([Completion::new("src/codes.rs", "")]).collect();
+    let mut files = Files::default();
+    files.offer("", Completions::new(rows));
+    let all = ["coder", "src/codes.rs", "claude-code", "codex"];
+    assert_eq!(listed(&files, ""), all);
+    assert_eq!(listed(&files, "cod"), ["coder", "src/codes.rs", "codex"]);
+}

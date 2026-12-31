@@ -96,3 +96,19 @@ async fn the_note_says_what_is_at_work_and_nothing_a_definition_wrote() {
          agents.models does not have."
     );
 }
+
+#[tokio::test]
+async fn a_program_is_named_like_a_definition() {
+    let source = Mentions::new(Arc::new(crate::testing::with_programs(None)));
+    assert!(source.holds("claude-code", false));
+    let offered = source.complete("co").await;
+    let names: Vec<&str> = offered.rows.iter().map(|it| it.value.as_str()).collect();
+    assert_eq!(names, ["codex"]);
+    let session: Arc<dyn SessionOps> = Arc::new(fake(0));
+    let note = source.note(&line("have @codex look"), session).await;
+    let note = note.unwrap().text;
+    assert!(
+        note.contains("- @codex: none is running. Start a new one with: agent start --agent codex"),
+        "{note}"
+    );
+}

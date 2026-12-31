@@ -1590,13 +1590,13 @@ fn a_group_counts_the_skills_loaded_apart_from_the_commands_run() {
         "a skill block joins the working group"
     );
     assert!(
-        !groupable(&app.blocks[3]),
-        "a skill load that failed is news, like any failed command"
+        groupable(&app.blocks[3]),
+        "a skill load that failed folds like any failed command"
     );
     assert_eq!(
         summary_stats(&app.blocks[3..]).map(|s| (s.commands, s.skills)),
-        None,
-        "and counts as neither"
+        Some((1, 0)),
+        "and counts as a command that ran, not as a skill"
     );
 }
 
@@ -1817,16 +1817,12 @@ fn a_command_finalizes_the_reply_that_named_it() {
 }
 
 #[test]
-fn a_finish_that_never_started_says_what_the_executor_said() {
+fn a_call_that_never_ran_draws_nothing() {
     let mut app = app();
     app.apply(finished("c1", None, "the arguments were not valid JSON"));
-    assert!(tools(&app).is_empty(), "there is no block to update");
     assert!(
-        app.blocks.iter().any(|block| matches!(
-            block,
-            Block::Failure { problem, .. } if problem.contains("not valid JSON")
-        )),
-        "the executor's complaint is on screen"
+        app.blocks.is_empty(),
+        "what is wrong with it is the model's"
     );
 }
 
@@ -1914,13 +1910,7 @@ fn a_finish_for_an_id_an_earlier_call_used_leaves_that_call_alone() {
     let tool = tools(&app)[0];
     assert_eq!(tool.output, "done", "the command that ran keeps its result");
     assert!(matches!(tool.state, ToolState::Ok), "and the way it ended");
-    assert!(
-        app.blocks.iter().any(|block| matches!(
-            block,
-            Block::Failure { problem, .. } if problem.contains("not valid JSON")
-        )),
-        "the executor's complaint is on screen"
-    );
+    assert_eq!(app.blocks.len(), 1, "what is wrong with it is the model's");
 }
 
 #[test]
@@ -6152,8 +6142,8 @@ fn turn_finished(id: &str) -> StreamItem {
     })
 }
 
-/// Condensed groups are contiguous pure thoughts and clean commands only:
-/// prose, a failure, and anything else the reader asked to see split them.
+/// Condensed groups are contiguous pure thoughts and commands, failed ones included:
+/// prose, a stopped command, and anything else the reader asked to see split them.
 #[test]
 fn condensed_units_group_only_working_blocks() {
     let mut app = condensed();
@@ -6163,13 +6153,26 @@ fn condensed_units_group_only_working_blocks() {
     app.apply(reply_event(None, "the answer", None));
     app.apply(started("c2"));
     app.apply(finished("c2", Some(1), "bad\n"));
+    app.apply(started("c3"));
+    app.apply(finished("c3", Some(0), "ok\n"));
+    app.apply(started("c4"));
+    let mut stopped = finished_payload("c4", None, "");
+    if let CommittedPayload::ToolFinished { outcome, .. } = &mut stopped {
+        outcome.interrupted = true;
+    }
+    app.apply(event(stopped));
     assert_eq!(
         units(app.blocks.all(), app.transcript),
         vec![
             Unit::Group { start: 0, end: 2 },
             Unit::Block(2),
-            Unit::Block(3),
+            Unit::Group { start: 3, end: 5 },
+            Unit::Block(5),
         ]
+    );
+    assert_eq!(
+        summary_stats(&app.blocks[3..][..2]).map(|all| all.commands),
+        Some(2)
     );
 }
 
@@ -6468,8 +6471,8 @@ fn a_group_counts_only_successful_background_job_starts() {
     let summary = summary_stats(&app.blocks).expect("something to say");
     assert_eq!(summary.background_jobs, 3);
     assert_eq!(
-        summary.commands, 3,
-        "list, the unclosed start, and the unaffected call stay commands"
+        summary.commands, 4,
+        "list, the failed and the unclosed start, and the unaffected call stay commands"
     );
     assert_eq!(summary.questions, 0);
     assert_eq!(summary.skills, 0);
@@ -6538,7 +6541,8 @@ fn a_successful_invocation_inside_a_failed_call_is_not_a_job_start() {
     app.apply(command_started(Some("c1"), "j1", &["start", "tests"]));
     app.apply(command_finished("j1", 0));
     app.apply(finished("c1", Some(1), "trailing failure\n"));
-    assert_eq!(summary_stats(&app.blocks), None);
+    let summary = summary_stats(&app.blocks).expect("something to say");
+    assert_eq!((summary.background_jobs, summary.commands), (0, 1));
 }
 
 #[test]
