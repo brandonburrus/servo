@@ -157,7 +157,7 @@ async fn a_folder_behind_a_link_stays_closed() {
 }
 
 #[tokio::test]
-async fn what_the_owner_and_a_plugin_start_is_not_held() {
+async fn only_what_the_owner_starts_is_not_held() {
     let (hold, spawned) = hold(true);
     let ordinary = Sandbox {
         name: "ordinary",
@@ -172,14 +172,13 @@ async fn what_the_owner_and_a_plugin_start_is_not_held() {
     hold.start(request()).expect("held");
     spawn(models());
     spawn(models().with_files(FileAccess::Unrestricted));
-    spawn(models().with_unheld(true));
     assert!(!hold.end("other"), "only the plugin that holds it lets go");
     assert!(hold.is_on());
     assert!(hold.end("plan"));
     spawn(models());
     assert_eq!(
         *spawned.lock().expect("spawned"),
-        ["ordinary", "held", "ordinary", "ordinary", "ordinary"]
+        ["ordinary", "held", "ordinary", "ordinary"]
     );
 }
 

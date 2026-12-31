@@ -5,7 +5,7 @@ use servo_agent_sdk::{SESSION_PLAN_DIR, STORAGE_FILE};
 
 use super::*;
 use crate::queue::Left;
-use crate::storage::{OUTPUTS, Record, hold_output_number, inside, output_number};
+use crate::storage::{OUTPUTS, Record, hold_output_number, output_number};
 
 /// The most of a folder that the model keeps beside its work that a fork copies.
 const KEPT_MOST: u64 = if cfg!(test) { 1024 } else { 100 * 1024 } * 1024;
@@ -24,19 +24,48 @@ fn copy_kept(from: &Path, to: &Path, name: &str) -> Result<(), StoreError> {
     }
     let fresh = || ensure_private_dir(&target).map_err(|error| StoreError::io(&target, error));
     fresh()?;
-    let why = match inside(&source) {
+    let why = match length(&source) {
         Ok(bytes) if bytes > KEPT_MOST => "was too large to copy",
         Ok(_) if copy_files(&source, &target).is_ok() => return Ok(()),
         _ => "could not be copied",
     };
     remove_tree(&target).map_err(|error| StoreError::io(&target, error))?;
     fresh()?;
+    if name == SESSION_PLAN_DIR
+        && let Some(last) = last_plan(&source)
+    {
+        // What the fork's log says of a plan is not to be read as of the next one.
+        let kept = target.join(last.to_string());
+        ensure_private_dir(&kept).map_err(|error| StoreError::io(&kept, error))?;
+    }
     let note = target.join(NOT_COPIED);
     let text = format!(
         "This session is a fork, and this folder {why}. The original is {}\n",
         source.display()
     );
     durable::atomic_write(&note, text.as_bytes()).map_err(|error| StoreError::io(&note, error))
+}
+
+/// How long the files in `folder` are together. A sparse one takes less space than that, and its
+/// copy does not.
+fn length(folder: &Path) -> std::io::Result<u64> {
+    let mut bytes = 0_u64;
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let meta = entry.metadata()?;
+        bytes = bytes.saturating_add(match meta.is_dir() {
+            true => length(&entry.path())?,
+            false => meta.len(),
+        });
+    }
+    Ok(bytes)
+}
+
+/// The highest number that a plan in `folder` has.
+fn last_plan(folder: &Path) -> Option<u32> {
+    let names = fs::read_dir(folder).ok()?.flatten();
+    let numbers = names.filter_map(|entry| entry.file_name().to_str()?.parse().ok());
+    numbers.max()
 }
 
 /// Where a copy goes when it is a child of the session it is copied from.

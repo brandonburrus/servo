@@ -163,6 +163,16 @@ async fn the_goal_ends_with_the_plan() {
     assert_eq!(*goals.ended.lock().unwrap(), [1]);
 }
 
+#[tokio::test]
+async fn the_goal_ends_when_the_owner_lets_the_model_leave() {
+    let (world, goals) = planned().await;
+    world.owner(Owner::Chooses("Leave plan mode"));
+    world.track().leave("it was done by hand").await.unwrap();
+    world.settles().await;
+    assert!(world.track().facts().is_none());
+    assert_eq!(*goals.ended.lock().unwrap(), [1]);
+}
+
 /// The goal has the model go on, and has a reminder of its own.
 #[tokio::test]
 async fn under_a_goal_the_plan_reminds_of_nothing_and_none_is_started() {

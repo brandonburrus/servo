@@ -5,8 +5,9 @@ use crate::testing::store::MemoryStore;
 use crate::testing::{Fake, Step, entry, entry_with_env, eventually, resolved, shadowed};
 use rmcp::model::{ContentBlock, CreateTaskResult};
 use serde_json::{Value, json};
-use servo_agent_sdk::ConfigScope;
 use servo_agent_sdk::host::SecretsSlot;
+use servo_agent_sdk::{ConfigScope, ExecChild, Executor, ExecutorInfo, SpawnSpec};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::time::Instant;
 
 const USER_FILE: &str = "/home/me/.servo/config.json";
@@ -64,6 +65,61 @@ async fn a_server_connects_on_first_use_and_lists_its_tools() {
     for expected in ["echo", "add", "fail", "slow", "grow"] {
         assert!(names.contains(&expected), "{expected} is listed: {names:?}");
     }
+}
+
+/// Says whether the project is held, and starts nothing.
+struct Holds(Arc<AtomicBool>);
+
+impl Executor for Holds {
+    fn id(&self) -> &'static str {
+        "test"
+    }
+
+    fn info(&self) -> ExecutorInfo {
+        ExecutorInfo::new(true, "test")
+    }
+
+    fn is_held(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    fn spawn(&self, _: SpawnSpec) -> servo_agent_sdk::Result<Box<dyn ExecChild>> {
+        unreachable!("the fake starts the server")
+    }
+}
+
+#[tokio::test]
+async fn only_a_server_that_was_started_held_starts_again_after_the_hold() {
+    let fake = Arc::new(Fake::serving());
+    let held = Arc::new(AtomicBool::new(false));
+    let mut server = server(&fake);
+    server.entry.outside = false;
+    let executor: Arc<dyn Executor> = Arc::new(Holds(Arc::clone(&held)));
+    let confinement = Confinement::new(executor, Vec::new());
+    server
+        .place
+        .set(Arc::new(move || Some(confinement.clone())));
+    let up = |attempts| {
+        let (server, fake) = (&server, &fake);
+        async move {
+            server.tools().await.expect("lists its tools");
+            assert_eq!(fake.attempts(), attempts);
+        }
+    };
+
+    up(1).await;
+    held.store(true, Ordering::SeqCst);
+    up(1).await;
+    held.store(false, Ordering::SeqCst);
+    up(1).await;
+
+    server.shutdown().await;
+    held.store(true, Ordering::SeqCst);
+    up(2).await;
+    up(2).await;
+    held.store(false, Ordering::SeqCst);
+    up(3).await;
+    up(3).await;
 }
 
 #[tokio::test]

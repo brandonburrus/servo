@@ -98,6 +98,40 @@ async fn the_first_session_works_on_it_no_more() {
 }
 
 #[tokio::test]
+async fn a_hand_off_that_was_cut_short_is_forgotten() {
+    let world = World::new();
+    world.starts().await;
+    let does = Owner::Answers("hand_off", "");
+    world.proposes(&["Add it", "Read it"], "", does).await;
+    // The process ended before the new session was open, and the owner approved it here.
+    let world = world.again();
+    world.owner(Owner::Answers("approve", ""));
+    world.track().ask().await.unwrap();
+    world.settles().await;
+    let one = ["1".to_owned()];
+    let track = world.track();
+    track.mark(&one, TaskState::Done, None).await.unwrap();
+    let next = world.next();
+    assert_eq!(next.facts().done, 1, "it goes on where the plan is");
+    track.see_if_taken().await;
+    assert!(track.facts().is_none());
+}
+
+#[tokio::test]
+async fn a_plan_is_not_carried_out_twice_when_only_the_new_session_stays() {
+    let world = World::new();
+    world.starts().await;
+    let does = Owner::Answers("hand_off", "");
+    world.proposes(&["Add it", "Read it"], "", does).await;
+    // The new session took it, and the process ended before the first one knew.
+    let next = world.next();
+    assert_eq!(next.facts().state, PlanState::Working);
+    let world = world.again();
+    world.track().see_if_taken().await;
+    assert!(world.track().facts().is_none() && !world.is_held());
+}
+
+#[tokio::test]
 async fn without_a_session_the_plan_waits_and_says_why() {
     let screen = Screen {
         refuses: Some("there is no such model"),

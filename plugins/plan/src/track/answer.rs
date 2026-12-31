@@ -68,9 +68,7 @@ impl Track {
             .await
             .map_err(|problem| format!("not proposed. {problem}"))?;
         if approved {
-            let places = vec![words::folder(id), words::SCRATCH.to_owned()];
-            let request = servo_agent_sdk::HoldRequest::new(ID, words::HELD, places);
-            let held = session.hold_project(request).await;
+            let held = session.hold_project(super::held_for(id)).await;
             held.map_err(|error| format!("the project can't be held: {error}"))?;
         }
         let copy = Copy {
@@ -242,17 +240,19 @@ impl Track {
         let waits = self.update(|state| {
             let plan = state.plan_mut()?;
             plan.leave.take()?;
+            let waits = plan.state == PlanState::Waiting;
             match leaves {
                 true => plan.end(),
                 false => plan.stays = true,
             }
-            Some(plan.state == PlanState::Waiting)
+            Some((plan.id, waits))
         });
-        let Some(waits) = waits else {
+        let Some((id, waits)) = waits else {
             return;
         };
         if leaves {
             self.let_go().await;
+            self.goal_ends(Some(id));
             self.say(PlanNote::Off, "Plan mode is off");
             self.tell(words::MAY_LEAVE.to_owned(), None, true);
             return;
@@ -362,8 +362,12 @@ impl Track {
         };
         let draft = plan::read(&home, id, copy.number)?;
         self.answered(if goal.is_some() { GOAL } else { APPROVE }, notes);
+        let only_at = (!self.fits(draft.text.len()).await)
+            .then(|| format!("{}/{}", words::folder(id), folder::PLAN));
         let done = self.update(|state| {
             state.kept.notes.clear();
+            // It is carried out here, so no other session takes it over.
+            state.kept.handing = None;
             let plan = state.plan_mut()?;
             let changed = plan.approved.is_some();
             let tasks = plan.with(&draft);
@@ -387,9 +391,25 @@ impl Track {
                 }
             }
             state.requests = 0;
-            Some((changed, line, tasks, replaced))
+            let whole = Whole {
+                title: &draft.title,
+                text: &draft.text,
+                tasks: &tasks,
+                only_at,
+            };
+            let says = match changed {
+                true => words::change_approved(notes, &whole),
+                false => words::approved(notes, &whole),
+            };
+            // With the approval, so that a process that ends now tells the model later.
+            state.kept.owed = Some(Owed {
+                text: says.clone(),
+                pin: Some(words::PIN_PLAN.to_owned()),
+            });
+            state.handed = true;
+            Some((changed, line, says, replaced))
         });
-        let (changed, line, tasks, replaced) = done.ok_or("there is no plan any more")?;
+        let (changed, line, mut owed, replaced) = done.ok_or("there is no plan any more")?;
         self.release();
         replaced.into_iter().for_each(|id| self.goal_ends(Some(id)));
         let head = if changed {
@@ -402,27 +422,16 @@ impl Track {
             notes => format!("{head} with notes {line}\n{notes}"),
         };
         self.say(PlanNote::Approved, &says);
-        let whole = Whole {
-            title: &draft.title,
-            text: &draft.text,
-            tasks: &tasks,
-            only_at: (!self.fits(draft.text.len()).await)
-                .then(|| format!("{}/{}", words::folder(id), folder::PLAN)),
-        };
-        let mut says = match changed {
-            true => words::change_approved(notes, &whole),
-            false => words::approved(notes, &whole),
-        };
         if let Some(goal) = goal {
             match self.set_goal(goal).await {
-                Ok(ways) => says.push_str(&format!("\n\n{ways}")),
+                Ok(ways) => owed.push_str(&format!("\n\n{ways}")),
                 Err(problem) => self.ctx.warn(
                     &format!("The plan is approved, but it is no goal: {problem}"),
                     "/goal sets one",
                 ),
             }
         }
-        self.answer(says, Some(words::PIN_PLAN));
+        self.answer(owed, Some(words::PIN_PLAN));
         self.finish_if_over().await;
         Ok(())
     }

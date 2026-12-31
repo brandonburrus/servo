@@ -61,6 +61,13 @@ pub(super) struct Handing {
     to: Option<SessionId>,
 }
 
+impl Handing {
+    /// Whether the new session is open.
+    pub(super) fn is_done(&self) -> bool {
+        self.to.is_some()
+    }
+}
+
 /// What came from another session.
 pub(super) struct Taken {
     pub(super) kept: Kept,
@@ -197,15 +204,26 @@ impl Track {
             match self.open_next(services, session, model).await {
                 Ok(to) => {
                     self.handed(to).await;
+                    self.forget_taken();
                     Ok(())
                 }
-                Err(problem) => Err(problem),
+                Err(problem) => {
+                    self.forget_taken();
+                    Err(problem)
+                }
             }
         };
         if let Err(problem) = opened {
             self.not_handed(&session.redact_text(&problem)).await;
         }
         Ok(())
+    }
+
+    /// What a new session left here is no news after this one opened it.
+    fn forget_taken(&self) {
+        if let Some(home) = self.ctx.plugin_dir() {
+            let _ = std::fs::remove_file(home.join(TAKEN));
+        }
     }
 
     async fn open_next(
@@ -358,7 +376,9 @@ pub(super) fn take(ctx: &SessionCtx, from: &Path, home: &Path) -> Option<Taken> 
             let draft = plan::read(from, plan.id, copy.number).ok()?;
             let fresh = Plan::new(1, false, false);
             let tasks = fresh.with(&draft);
-            bring(ctx, from, home, plan.id, copy).map(|()| {
+            let taken =
+                bring(ctx, from, home, plan.id, copy).and_then(|()| say_taken(from, plan.id));
+            taken.map(|()| {
                 let kept = new(copy, tasks, handing.notes.clone());
                 (kept, copy, handing.notes.clone())
             })
@@ -387,7 +407,7 @@ pub(super) fn take(ctx: &SessionCtx, from: &Path, home: &Path) -> Option<Taken> 
             let names: Vec<&str> = copy.files.iter().map(|file| file.name.as_str()).collect();
             let says = words::handed(&notes, &names, &whole);
             bring(ctx, from, home, plan.id, copy)
-                .and_then(|()| files::replace(&from.join(TAKEN), plan.id.to_string().as_bytes()))
+                .and_then(|()| say_taken(from, plan.id))
                 .map(|()| {
                     let mut kept = new(copy, plan.tasks.clone(), notes.clone());
                     kept.untold = Some(says);
@@ -417,6 +437,11 @@ pub(super) fn take(ctx: &SessionCtx, from: &Path, home: &Path) -> Option<Taken> 
             None
         }
     }
+}
+
+/// Say in the folder of the first session that plan `id` is carried out in another one.
+fn say_taken(from: &Path, id: u32) -> io::Result<()> {
+    files::replace(&from.join(TAKEN), id.to_string().as_bytes())
 }
 
 /// What is kept of the plan in its new session.

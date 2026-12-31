@@ -3055,3 +3055,19 @@ async fn a_driver_that_ended_is_let_go_of_and_its_failure_kept() {
     let failure = children.shutdown().await.expect("it is still reported");
     assert!(failure.to_string().contains("not recorded"), "{failure}");
 }
+
+#[test]
+fn a_hold_that_never_got_into_the_log_ends() {
+    let hold = crate::exec::Hold::default();
+    hold.restore(servo_agent_sdk::HoldRequest::new(
+        "plan",
+        "Plan mode is on.",
+        Vec::new(),
+    ));
+    let mut said = super::Unsaid(Some((&hold, "plan")));
+    said.0 = None;
+    drop(said);
+    assert!(hold.is_on());
+    drop(super::Unsaid(Some((&hold, "plan"))));
+    assert!(!hold.is_on());
+}

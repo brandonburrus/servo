@@ -767,6 +767,13 @@ impl Confinement {
         self.executor.info().sandboxed
     }
 
+    /// Whether the project is [held](crate::SessionOps::hold_project), so that what this starts
+    /// now can never change it.
+    #[must_use]
+    pub fn is_held(&self) -> bool {
+        self.executor.is_held()
+    }
+
     /// Whether a process of this one can do and sees exactly what one of `other` does.
     #[must_use]
     pub fn is_like(&self, other: &Self) -> bool {
@@ -795,7 +802,6 @@ impl Confinement {
                 "a plugin's own process cannot be given local ports to listen on".to_owned(),
             ));
         }
-        spec.unheld = true;
         let own = std::mem::take(&mut spec.env);
         spec.env = self
             .env

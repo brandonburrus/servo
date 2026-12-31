@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use servo_agent_sdk::helpers::files;
 use servo_agent_sdk::protocol::{CommandFacts, CommandNews, PlanFacts, PlanState, QuestionReview};
 use servo_agent_sdk::{
-    AgentState, BackgroundKind, ContextEdit, HoldRequest, NoticeKind, PlanGoals, PlanNote,
+    AgentState, BackgroundKind, ContextEdit, HoldRequest, MsgId, NoticeKind, PlanGoals, PlanNote,
     SESSION_PLAN_DIR, ServiceHandle, SessionCtx, SessionId, SessionOps, TurnId,
 };
 use tokio::sync::watch;
@@ -313,16 +313,17 @@ impl Track {
             .ok_or("a plan needs a session that is kept")?;
         let plans = dir.join(SESSION_PLAN_DIR);
         let id = self.state().kept.last.max(highest(&plans)) + 1;
+        let before = of_plan(pins(&*session).await);
         files::private_dir(&plans.join(id.to_string()))
             .map_err(|error| format!("the plan's folder can't be made: {error}"))?;
         let others = still_writing(&*session).await;
-        let places = vec![words::folder(id), words::SCRATCH.to_owned()];
         let hold = session
-            .hold_project(HoldRequest::new(ID, words::HELD, places))
+            .hold_project(held_for(id))
             .await
             .map_err(|error| format!("the project can't be held: {error}"))?;
         self.update(|state| {
             state.drop_question();
+            state.kept.before = before;
             state.kept.last = id;
             state.kept.notes.clear();
             state.kept.owed = None;
@@ -366,25 +367,49 @@ impl Track {
             return;
         };
         self.state().pin = None;
-        let Ok(context) = session.context().await else {
+        let pins = pins(&*session).await;
+        if !pins.is_empty() {
+            let _ = session.edit_context(ContextEdit::release_for(ID)).await;
+        }
+        // A plan that was set aside goes on, and its own message stays.
+        let before = self.update(|state| state.kept.before.take());
+        if self.state().plan().is_some()
+            && let Some(id) = of_plan(pins).or(before)
+        {
+            let pin = ContextEdit::pin_for(ID, vec![id], words::PIN_PLAN.to_owned());
+            let _ = session.edit_context(pin).await;
+        }
+    }
+
+    /// Bring what holds the project and the plan together again. One of them can be missing
+    /// after a start without the plugin, after a crash, and after a file that couldn't be read.
+    pub(crate) async fn agree(&self) {
+        let Ok(session) = self.session() else {
             return;
         };
-        let pins = servo_agent_sdk::plugin_pins(&context.edits);
-        let mut pins: Vec<_> = pins
-            .into_iter()
-            .filter(|(_, plugin, _)| plugin == ID)
-            .collect();
-        if pins.is_empty() {
+        // Whatever has it now does both, and a command that starts a plan waits for no hook.
+        let Ok(_one) = self.one.try_lock() else {
             return;
-        }
-        let _ = session.edit_context(ContextEdit::release_for(ID)).await;
-        // A plan that was set aside goes on, and its own message stays.
-        if self.state().plan().is_some() {
-            pins.retain(|(_, _, says)| says == words::PIN_PLAN);
-            if let Some((id, _, says)) = pins.pop() {
-                let pin = ContextEdit::pin_for(ID, vec![id], says);
-                let _ = session.edit_context(pin).await;
+        };
+        let hold = session.project_hold();
+        let is_held = hold.is_some_and(|hold| hold.plugin == ID);
+        let plan = self
+            .state()
+            .plan()
+            .filter(|plan| plan.holds())
+            .map(|plan| plan.id);
+        match plan {
+            Some(id) if !is_held => {
+                let held = session.hold_project(held_for(id)).await;
+                if let Err(error) = held {
+                    self.ctx.warn(
+                        &format!("The project can't be held for the plan: {error}"),
+                        "/plan cancel ends plan mode",
+                    );
+                }
             }
+            None if is_held => self.release(),
+            _ => {}
         }
     }
 
@@ -444,7 +469,9 @@ impl Track {
     /// The model wants to go on without the plan. Says what it reads.
     pub(crate) async fn leave(self: &Arc<Self>, why: &str) -> Said<String> {
         let _one = self.one.lock().await;
-        let session = self.session()?;
+        if self.session()?.automation().is_some() {
+            return Err("nobody is there to ask. End your turn".to_owned());
+        }
         let (may_leave, stays) = {
             let state = self.state();
             let plan = state.plan().ok_or("there is no plan")?;
@@ -460,9 +487,6 @@ impl Track {
             let why = words::line(why, 300);
             self.say(PlanNote::Off, &format!("Plan mode is off: {why}"));
             return Ok(words::LEFT.to_owned());
-        }
-        if session.automation().is_some() {
-            return Err("nobody is there to ask. End your turn".to_owned());
         }
         if stays {
             return Err(self.keeps_planning().to_owned());
@@ -488,6 +512,30 @@ impl Track {
             false => words::MAY_NOT_LEAVE,
         }
     }
+}
+
+/// The messages that are pinned for a plan, and what is said of each.
+async fn pins(session: &dyn SessionOps) -> Vec<(MsgId, String)> {
+    let Ok(context) = session.context().await else {
+        return Vec::new();
+    };
+    let pins = servo_agent_sdk::plugin_pins(&context.edits).into_iter();
+    pins.filter(|(_, plugin, _)| plugin == ID)
+        .map(|(id, _, says)| (id, says))
+        .collect()
+}
+
+/// The message with the plan that is worked on.
+fn of_plan(pins: Vec<(MsgId, String)>) -> Option<MsgId> {
+    let mut pins = pins.into_iter().rev();
+    pins.find(|(_, says)| says == words::PIN_PLAN)
+        .map(|(id, _)| id)
+}
+
+/// What the project is held for while plan `id` is written or waits.
+fn held_for(id: u32) -> HoldRequest {
+    let places = vec![words::folder(id), words::SCRATCH.to_owned()];
+    HoldRequest::new(ID, words::HELD, places)
 }
 
 /// The highest number of a plan's folder.

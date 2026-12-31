@@ -339,7 +339,7 @@ pub(super) fn temporary(session: &Path) -> io::Result<u64> {
 }
 
 /// The space that what is in `folder` takes, without the folder's own.
-pub(crate) fn inside(folder: &Path) -> io::Result<u64> {
+fn inside(folder: &Path) -> io::Result<u64> {
     let own = match fs::symlink_metadata(folder) {
         Ok(meta) if meta.is_dir() => on_disk(&meta),
         _ => 0,

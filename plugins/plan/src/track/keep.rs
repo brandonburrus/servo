@@ -5,8 +5,8 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::SessionCtx;
 use servo_agent_sdk::helpers::files;
+use servo_agent_sdk::{MsgId, SessionCtx};
 use tokio::sync::watch;
 
 use super::hand::{self, Handing};
@@ -34,6 +34,9 @@ pub(crate) struct Kept {
     /// The owner's answer, until the model has read it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) owed: Option<Owed>,
+    /// What was pinned for the plan that was set aside for the newest one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) before: Option<MsgId>,
     /// The plan that the owner handed off, which the new session looks for here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) handing: Option<Handing>,
@@ -140,8 +143,14 @@ impl Track {
 /// What the file at `path` holds. One that can't be read is moved aside and the owner is told.
 /// `true` when it could not be moved.
 fn read_or_move(ctx: &SessionCtx, path: &Path) -> (Kept, bool) {
-    let error = match files::read_json(path, MOST) {
-        Ok(kept) => return (kept.unwrap_or_default(), false),
+    let error = match files::read_json::<Kept>(path, MOST) {
+        Ok(kept) => {
+            let mut kept = kept.unwrap_or_default();
+            // The process ended before the new session was open, or the new one says itself
+            // that it has the plan.
+            kept.handing = kept.handing.filter(Handing::is_done);
+            return (kept, false);
+        }
         Err(error) => error,
     };
     let (hint, stuck) = match files::set_aside(path) {

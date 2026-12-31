@@ -1640,6 +1640,17 @@ impl SessionRef for Lineage {
     }
 }
 
+/// A hold that the log doesn't have yet. It ends when what asked for it is stopped before that.
+struct Unsaid<'a>(Option<(&'a crate::exec::Hold, &'a str)>);
+
+impl Drop for Unsaid<'_> {
+    fn drop(&mut self) {
+        if let Some((hold, plugin)) = self.0.take() {
+            hold.end(plugin);
+        }
+    }
+}
+
 #[async_trait]
 impl SessionOps for Lineage {
     async fn fire_hook(
@@ -1763,7 +1774,10 @@ impl SessionOps for Lineage {
     async fn hold_project(&self, request: HoldRequest) -> Result<ProjectHold> {
         let hosting = &self.hosting;
         let hold = &hosting.place.hold;
+        let is_new = !hold.is_on();
         hold.start(request.clone())?;
+        // Until the log has it, nobody but this knows that the project is held.
+        let mut unsaid = Unsaid(is_new.then_some((&**hold, &*request.plugin)));
         let env = match hosting.context.lines() {
             Ok((lines, _)) => lines.env.clone(),
             Err(_) => Vec::new(),
@@ -1776,12 +1790,13 @@ impl SessionOps for Lineage {
         };
         hosting.identity.ensure_created(&self.emitter);
         self.emitter.commit(CommittedPayload::ProjectHeld {
-            plugin: request.plugin,
-            why: request.why,
-            places: request.places,
+            plugin: request.plugin.clone(),
+            why: request.why.clone(),
+            places: request.places.clone(),
             enforced: standing.enforced,
             folders: standing.folders.clone(),
         });
+        unsaid.0 = None;
         Ok(standing)
     }
 

@@ -125,7 +125,8 @@ The rule: **no command of the model makes a change that git would show.** The [s
 - **Servo's own commands** are held as in a read-only session: one that doesn't honor read-only is refused, and [MCP tools go by their tags](subagents.md#read-only-agents). `context`, `memory`, `job`, `wake`, `ask-user`, and `goal` change nothing in the project and work.
 - **An agent that starts now is read-only**, and stays so after the plan is approved. Claude Code and Codex [can't be held](program-agents.md), so they are refused.
 - **No new work for an old agent.** `agent send` to one that can write is refused, and so are `workflow redo` and `resume`. A workflow that runs already goes on, its later steps included.
-- **A project's MCP server that runs already** keeps the access it was started with, so only the tags of its tools hold it.
+- **A project's MCP server that runs already** keeps the access it was started with, so only the tags of its tools hold it. One that starts during plan mode is held, and starts again when it is used after that.
+- **What Servo runs for a plugin** is held as well: the check of a goal, hooks, and the programs that read a proposed plan. Each can run a file that the model wrote in an opened folder.
 - **The owner isn't held.** Their `!` lines, slash commands such as `/undo`, and editor work as always.
 - **The rest of the line that starts plan mode isn't held**, because its process runs already. The help says to run `plan start` alone.
 
@@ -182,7 +183,7 @@ Each session gets `$SESSION/scratch`, for what matters to its work and doesn't b
 
 - **It is there in every session**, not only in plan mode, and always writable. The system prompt names it in one line.
 - **It is mode `0700`**, and counts toward [`session_limit` and `limit`](storage.md) as `scratch`. It is trimmed last, after 30 days without use like the other extras, never while the session is open, and goes with the session.
-- **A fork gets a copy**, up to 100 MiB. Beyond that it starts empty, and the model is told where the original is.
+- **A fork gets a copy**, up to 100 MiB by the length of its files. Beyond that it starts empty, and the model is told where the original is.
 - **An agent has its own.** It can read its parent's, whose path the parent passes on.
 - **Servo moves nothing there** from the temporary folder.
 
@@ -425,7 +426,7 @@ The owner asked for it on the whole screen, because a plan can be long.
 - **`SessionOps::hold_project`** and `release_project`, for a plugin that keeps commands from changing the project. Core builds the held executor beside the ordinary one and chooses between them at each spawn, as the wrapper for [offline](executors.md#macos-containment) runs does. The model's commands, jobs, and lines that a plugin runs for it take the held one, and so do the permission gates in what they offer. The owner's `!` lines take the ordinary one.
 - **`ExecutorContext::read_only_except`** has the ignored folders. In the `macos` profile the rule that closes the project leaves them out, instead of a later rule that allows them, so every other deny still counts. A deny on each folder itself keeps it in place. Under `linux` each is a writable mount on the read-only project, looked at again
   at every spawn, and searched for the file names that no command can write, which a session that is read-only as a whole has no need of.
-- **Two events in the log**, `project.held` with the plugin, what a refusal says, whether it is enforced, and the folders that were opened, and `project.released`. The last of the two decides after a resume. When the plugin that holds the project isn't loaded any more, core releases it and warns.
+- **Two events in the log**, `project.held` with the plugin, what a refusal says, whether it is enforced, and the folders that were opened, and `project.released`. The last of the two decides after a resume. When the plugin that holds the project isn't loaded any more, core releases it and warns. At the start of each turn the plugin holds the project again for a plan that is open, and releases what it holds without one, so a crash between the two leaves neither alone.
 - **`SessionOps::tell_model`** gives the model a message in the plugin's name. It can start a turn, and can be pinned. `context` and a compaction can't withdraw such a pin, only the plugin. When the plugin isn't loaded any more, it is an ordinary pin.
 - **The review is a question of the session**, as those of [`ask-user`](questions.md) are, whose page is a `QuestionReview`: tabs with their parts, notes, and answers. The answer is a `ReviewReply`. So it is asked, answered once, and asked again after a resume as any question is, on each surface, and a surface that doesn't know a part of it offers no approval.
 - **The plugin writes `plan.answered`** as an event of its own, with the answer and the notes, and nothing that isn't the owner's.

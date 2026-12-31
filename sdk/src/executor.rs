@@ -64,10 +64,6 @@ pub struct SpawnSpec {
     /// Whether it gets no network, whatever the executor's policy allows. An executor that
     /// confines nothing ignores it.
     pub offline: bool,
-    /// Whether it may change the project while a plugin
-    /// [holds it](crate::SessionOps::hold_project). True for what a plugin starts for
-    /// itself, and not for what it runs for the model.
-    pub unheld: bool,
 }
 
 impl SpawnSpec {
@@ -88,7 +84,6 @@ impl SpawnSpec {
             stderr: None,
             errors_apart: false,
             offline: false,
-            unheld: false,
         }
     }
 
@@ -104,7 +99,6 @@ impl SpawnSpec {
         with_own_state => own_state: Option<PathBuf>,
         with_listen => listen: Vec<u16>,
         with_offline => offline: bool,
-        with_unheld => unheld: bool,
     );
 }
 
@@ -314,6 +308,12 @@ pub trait Executor: Send + Sync {
             escalation_grants: 0,
             keeps_read_only: false,
         }
+    }
+
+    /// Whether a plugin [holds the project](crate::SessionOps::hold_project), so that what this
+    /// starts now cannot change it, and what it starts later can.
+    fn is_held(&self) -> bool {
+        false
     }
 
     /// Start a child. The caller owns the returned handle and its lifetime.

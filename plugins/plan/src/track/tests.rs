@@ -1,3 +1,5 @@
+use std::sync::atomic::Ordering;
+
 use servo_agent_sdk::protocol::{PlanState, QuestionReview, ReviewPart, TaskState};
 use servo_agent_sdk::{OwnerNews, TurnId, TurnReason};
 
@@ -386,6 +388,56 @@ async fn a_second_plan_sets_the_first_aside() {
         .await
         .unwrap();
     assert!(track.facts().is_none());
+}
+
+#[tokio::test]
+async fn the_first_plan_stays_pinned_when_the_second_is_canceled() {
+    let world = World::works_on(&["One"]).await;
+    let track = world.track();
+    let pin = |id: &str, says: &str| ContextEdit::pin_for(ID, vec![id.into()], says.to_owned());
+    let session = &world.session;
+    let first = pin("msg_1", words::PIN_PLAN);
+    session.edit_context(first).await.unwrap();
+    track.start_for_owner(false).await.unwrap();
+    // As the session does when the model reads what plan mode is in the middle of a turn.
+    let release = ContextEdit::release_for(ID);
+    session.edit_context(release).await.unwrap();
+    let second = pin("msg_2", words::PIN_MODE);
+    session.edit_context(second).await.unwrap();
+    track.cancel().await.unwrap();
+    assert_eq!(world.pinned(), ["msg_1"]);
+}
+
+#[tokio::test]
+async fn an_automation_cannot_end_plan_mode() {
+    let world = World::new();
+    world.starts().await;
+    world.session.unattended.store(true, Ordering::SeqCst);
+    let refused = world.track().leave("nobody answers").await.unwrap_err();
+    assert_eq!(refused, "nobody is there to ask. End your turn");
+    assert!(world.is_held() && world.track().facts().is_some());
+}
+
+#[tokio::test]
+async fn the_hold_and_the_plan_find_each_other_again() {
+    let world = World::new();
+    let track = world.track();
+    world.starts().await;
+    // The session was open without the plugin.
+    *world.session.held.lock().unwrap() = None;
+    track.agree().await;
+    assert!(world.is_held());
+    world
+        .proposes(&["One"], "", Owner::Answers("approve", ""))
+        .await;
+    assert!(!world.is_held());
+    track.agree().await;
+    assert!(!world.is_held());
+    // The process ended between the approval and the release.
+    let request = crate::track::held_for(1);
+    world.session.hold_project(request).await.unwrap();
+    track.agree().await;
+    assert!(!world.is_held());
 }
 
 #[tokio::test]

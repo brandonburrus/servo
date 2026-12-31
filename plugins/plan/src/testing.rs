@@ -9,12 +9,12 @@ use async_trait::async_trait;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::protocol::{CommandFacts, CommandNews, PlanAnswered, PlanFacts, PlanState};
 use servo_agent_sdk::{
-    AgentInfo, ChildSpec, CommandDoc, ContextEdit, ContextEntry, ContextInfo, Error, EventStream,
-    ExecutorInfo, FrontendServices, HoldRequest, Input, ModelInfo, ModelOffers, NoticeKind,
-    OfferedModel, OffersState, OwnerNews, PermissionReport, PickItem, ProcessExecutor, ProjectHold,
-    ProviderOffers, QuestionReply, QuestionRequest, Result, ReviewReply, SessionCtx, SessionDriver,
-    SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot, Sessions, Spawned, SwitchTo,
-    Switched, Told as Message, TurnId, TurnOutcome, TurnReason,
+    AgentInfo, AutomationRun, ChildSpec, CommandDoc, ContextEdit, ContextEntry, ContextInfo, Error,
+    EventStream, ExecutorInfo, FrontendServices, HoldRequest, Input, ModelInfo, ModelOffers,
+    NoticeKind, OfferedModel, OffersState, OwnerNews, PermissionReport, PickItem, ProcessExecutor,
+    ProjectHold, ProviderOffers, QuestionReply, QuestionRequest, Result, ReviewReply, SessionCtx,
+    SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot, Sessions,
+    Spawned, SwitchTo, Switched, Told as Message, TurnId, TurnOutcome, TurnReason,
 };
 
 use crate::settings::ModelStarts;
@@ -41,6 +41,8 @@ pub(crate) struct Session {
     /// Whether something else has the session go on.
     pub(crate) busy: AtomicBool,
     pub(crate) sandboxed: AtomicBool,
+    /// Whether an automation's run is at work.
+    pub(crate) unattended: AtomicBool,
     pub(crate) context: Mutex<ContextInfo>,
     pub(crate) depth: u8,
     id: SessionId,
@@ -68,6 +70,11 @@ impl SessionRef for Session {
 
     fn cwd(&self) -> Option<PathBuf> {
         Some(self.cwd.clone())
+    }
+
+    fn automation(&self) -> Option<AutomationRun> {
+        let runs = self.unattended.load(Ordering::SeqCst);
+        runs.then(|| AutomationRun::new("nightly"))
     }
 
     fn redact_text(&self, text: &str) -> String {
@@ -117,6 +124,12 @@ impl SessionOps for Session {
             false => Vec::new(),
         };
         Ok(ProjectHold::new(plugin, enforced, true, folders))
+    }
+
+    fn project_hold(&self) -> Option<ProjectHold> {
+        let held = self.held.lock().unwrap();
+        let plugin = held.as_ref()?.plugin.clone();
+        Some(ProjectHold::new(plugin, true, true, Vec::new()))
     }
 
     fn release_project(&self, _plugin: &str) -> Result<()> {
@@ -332,6 +345,7 @@ impl World {
             held: Mutex::default(),
             busy: AtomicBool::new(false),
             sandboxed: AtomicBool::new(true),
+            unattended: AtomicBool::new(false),
             context: Mutex::new(context),
             depth: 0,
             id: SessionId::from(id),

@@ -4978,11 +4978,28 @@ fn a_fork_gets_a_copy_of_what_the_model_kept_when_it_is_small() {
     let note = read("plan/NOT-COPIED.txt");
     assert!(note.contains("too large to copy"), "{note}");
     assert!(note.contains(&dir.join("plan").display().to_string()));
-    assert!(!copy.join("plan/1").exists());
+    let plan = fs::read_dir(copy.join("plan/1")).expect("its number is taken");
+    assert_eq!(plan.count(), 0);
 
     let agent = store.fork_below(&source, 1).expect("an agent").id;
     let own = store.dir(&agent).expect("its folder").join("scratch");
     assert_eq!(fs::read_dir(own).expect("its own").count(), 0);
+}
+
+/// It takes no space, and its copy would.
+#[test]
+fn a_fork_leaves_a_sparse_file_behind() {
+    let (_home, store) = store();
+    let (source, dir) = forkable(&store);
+    fs::create_dir_all(dir.join("scratch/deep")).expect("a folder");
+    let file = File::create(dir.join("scratch/deep/image")).expect("a file");
+    file.set_len(1 << 40).expect("a sparse file");
+
+    let fork = store.fork(&source, None).expect("a fork").id;
+
+    let copy = store.dir(&fork).expect("its folder").join("scratch");
+    assert!(copy.join("NOT-COPIED.txt").exists());
+    assert!(!copy.join("deep").exists());
 }
 
 #[test]

@@ -283,7 +283,8 @@ impl ReadOnly {
 
 /// Starts what `inner` starts, or what the held executor does while `hold` is on.
 ///
-/// What the owner typed and what a plugin starts for itself is not held.
+/// What the owner typed is not held. What a plugin starts is, since that can run what the model
+/// wrote: the check of a goal, a hook, and a program that a folder of the project is searched for.
 pub struct Holding {
     inner: Arc<dyn Executor>,
     hold: Arc<Hold>,
@@ -324,8 +325,12 @@ impl Executor for Holding {
         self.current().posture()
     }
 
+    fn is_held(&self) -> bool {
+        self.hold.is_on()
+    }
+
     fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
-        if spec.unheld || matches!(spec.files, FileAccess::Unrestricted) {
+        if matches!(spec.files, FileAccess::Unrestricted) {
             return self.inner.spawn(spec);
         }
         let held = self.hold.state().executor()?;

@@ -120,6 +120,7 @@
   "github": {},
   "auto_merge": {},
   "goals": {},
+  "plan": { "model_starts": "ask" },
   "commands": {},
   "voice": { "language": "de-DE", "record": "hold", "max_recording_s": 60 },
   "context_files": {
