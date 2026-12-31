@@ -52,7 +52,7 @@ impl RunHost for Runs {
     }
 
     fn user_home(&self) -> Option<PathBuf> {
-        app::user_home(&std::env::vars().collect())
+        app::own_home()
     }
 
     async fn outlook(&self, run: &RunRequest) -> Result<RunOutlook> {

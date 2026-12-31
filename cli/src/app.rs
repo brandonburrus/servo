@@ -4,6 +4,7 @@
 //! prints is the prompt a session sends.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use std::sync::atomic::AtomicBool;
@@ -230,6 +231,31 @@ fn with_cwd(mut sources: Sources, cwd: Option<&Path>) -> Sources {
         sources.cwd = cwd.to_path_buf();
     }
     sources
+}
+
+/// The environment of this process.
+///
+/// Decoded lossily rather than with `std::env::vars`, which panics on a value that is not
+/// UTF-8: the environment is that of the user's shell, and a name or value is no more UTF-8 than
+/// any other. One with such a name is left out, for nobody can ask for it.
+pub(crate) fn process_env() -> BTreeMap<String, String> {
+    from_env(std::env::vars_os())
+}
+
+pub(crate) fn from_env(
+    vars: impl IntoIterator<Item = (OsString, OsString)>,
+) -> BTreeMap<String, String> {
+    vars.into_iter()
+        .filter_map(|(key, value)| {
+            let key = key.into_string().ok()?;
+            Some((key, value.to_string_lossy().into_owned()))
+        })
+        .collect()
+}
+
+/// The home of whoever runs this process.
+pub(crate) fn own_home() -> Option<PathBuf> {
+    user_home(&process_env())
 }
 
 /// The OS user's home from a captured environment, separate from Servo's home.

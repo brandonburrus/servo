@@ -96,7 +96,7 @@ impl Service {
 
     /// The one of the Servo home `home`.
     pub(crate) fn of(home: &Path) -> Result<Self, Fail> {
-        let env = std::env::vars().collect();
+        let env = app::process_env();
         let Some(user_home) = app::user_home(&env) else {
             return Err(Fail::new(
                 "your home folder is not known",

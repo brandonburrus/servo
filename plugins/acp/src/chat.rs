@@ -652,6 +652,10 @@ impl Chat {
         message: Message,
         attachments: Vec<AttachmentId>,
     ) {
+        // It can have been taken back while its session was opened again.
+        if self.prompt(number).is_some_and(|prompt| prompt.cancelled) {
+            return self.finish(agent, number, Ok(StopReason::Cancelled));
+        }
         let command = match message.is_plain {
             true => self.command_in(&message.text),
             false => None,

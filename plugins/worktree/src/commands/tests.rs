@@ -252,9 +252,6 @@ impl Sessions for Manager {
             .with_entries(listed(&self.sessions))
             .with_unsaved(listed(&self.unsaved)))
     }
-    fn models(&self) -> Vec<String> {
-        Vec::new()
-    }
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
         self.step(format!("close {} {}", session.id(), reason.as_str()));
         if self.cannot_close {

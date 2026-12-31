@@ -23,6 +23,7 @@ use crate::agent::Ground;
 use crate::app::Given;
 use crate::args::Fail;
 use crate::sessions;
+use crate::sessions::working::Working;
 use crate::worktree::refused;
 
 /// What to do when git cannot make the worktree of a fork.
@@ -345,18 +346,39 @@ fn state(store: &SessionStore, id: &SessionId) -> Result<PathBuf, StoreError> {
 pub(crate) fn below(cwd: &Path, root: &Path) -> Option<PathBuf> {
     let source = Checkout::detect(cwd)?.root;
     let cwd = cwd.canonicalize().ok()?;
-    let below = root.join(cwd.strip_prefix(source).ok()?);
-    make_below(&below, root);
-    // A link there could lead anywhere.
-    match below.canonicalize() {
-        Ok(real) if real.starts_with(root) => Some(real),
-        _ => Some(root.to_path_buf()),
+    let below = cwd.strip_prefix(source).ok()?;
+    let place = place_in_worktree(below, root, Links::Within);
+    Some(place.unwrap_or_else(|| root.to_path_buf()))
+}
+
+/// What becomes of a link on the way to a folder in a worktree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Links {
+    /// It is followed as long as it stays in the worktree.
+    Within,
+    /// There is none: even one to the top of the worktree would give more of it.
+    Refused,
+}
+
+/// The folder `below` in the worktree at `root`, made when it is missing. `None` when there is
+/// no such folder, or a link that `links` doesn't have leads elsewhere.
+pub(crate) fn place_in_worktree(below: &Path, root: &Path, links: Links) -> Option<PathBuf> {
+    if below.as_os_str().is_empty() {
+        return Some(root.to_path_buf());
     }
+    let folder = root.join(below);
+    make_below(&folder, root);
+    let (real, root) = (folder.canonicalize().ok()?, root.canonicalize().ok()?);
+    let fits = match links {
+        Links::Within => real.starts_with(&root),
+        Links::Refused => real == root.join(below),
+    };
+    (fits && real.is_dir()).then_some(real)
 }
 
 /// Make `folder` in the worktree at `root`. One that held only what git ignores is not in
 /// the commit.
-pub(crate) fn make_below(folder: &Path, root: &Path) {
+fn make_below(folder: &Path, root: &Path) {
     // Not through a link, which could lead anywhere.
     let mut at = root.to_path_buf();
     for part in folder.strip_prefix(root).into_iter().flatten() {
@@ -456,19 +478,8 @@ pub(crate) fn tidy(store: &SessionStore, id: &SessionId, overrides: &Given) {
         let locked = crate::agent::lock(store, id).ok()?;
         let open = locked.into_session().ok()?;
         let own = Own::worked_in(&open.meta())?;
-        let others = store.list(None).ok()?;
-        let needed = others.entries.iter().chain(&others.unsaved).any(|other| {
-            let source = other
-                .forked_from
-                .as_ref()
-                .and_then(|from| from.workspace.as_ref());
-            // An agent is in it for this fork, or for another session that is.
-            other.id != *id
-                && other.parent_id.is_none()
-                && (Path::new(&other.cwd).starts_with(&own.path)
-                    || source.is_some_and(|from| Path::new(&from.source).starts_with(&own.path)))
-        });
-        if !needed {
+        let others = Working::read(store, std::slice::from_ref(id)).ok()?;
+        if !others.needs(&own.path) {
             // One that cannot be judged stays, for `servo worktree rm`.
             Ground::for_fork(&own.source, overrides)
                 .and_then(|ground| ground.end_unused(&own.held, id))

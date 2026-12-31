@@ -212,6 +212,18 @@ impl Changes {
         })
     }
 
+    /// The same changes the other way: out of the checkout again, or back into it.
+    #[must_use]
+    pub fn reversed(&self) -> Self {
+        Self {
+            way: match self.way {
+                Way::Into => Way::BackOut,
+                Way::BackOut => Way::Into,
+            },
+            ..self.clone()
+        }
+    }
+
     /// The checkout they are for.
     #[must_use]
     pub fn to(&self) -> &Path {

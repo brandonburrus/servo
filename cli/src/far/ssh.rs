@@ -1,6 +1,7 @@
 //! Starting `servo rpc` on another machine with `ssh`.
 
 use std::io::Write as _;
+use std::path::PathBuf;
 use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,6 +40,10 @@ const BY_ITSELF: [&str; 2] = ["-oBatchMode=yes", "-oConnectTimeout=10"];
 
 /// How long one such try may take, with the shell that starts there.
 const TRIES: Duration = Duration::from_secs(30);
+
+/// How long the first one may take. `ssh` can ask for a passphrase in it, and a server by itself
+/// gives a person two minutes for that.
+const GREETS: Duration = Duration::from_secs(3 * 60);
 
 /// What `ssh` says when it could have gone on by asking.
 const ASKS: [&str; 2] = ["Permission denied", "Host key verification failed"];
@@ -84,8 +89,9 @@ fn arguments(machine: &str) -> Vec<&str> {
 /// Connect to `machine`. Until this answers, `ssh` may ask in the terminal for a passphrase, or
 /// whether the machine is known.
 pub(super) async fn connect(machine: &str) -> Result<(Link, Welcome), Fail> {
+    let command = ssh(machine, &[])?;
     let greeted = tokio::select! {
-        greeted = started(machine, ssh(machine, &[]), true) => greeted.map_err(|why| why.fail)?,
+        greeted = started(machine, command, true) => greeted.map_err(|why| why.fail)?,
         _ = tokio::signal::ctrl_c() => {
             let hint = format!("servo --on {machine} connects again");
             return Err(Fail::new("connecting was stopped", hint).exiting(130));
@@ -97,14 +103,15 @@ pub(super) async fn connect(machine: &str) -> Result<(Link, Welcome), Fail> {
 
 /// Connect to `machine` again. Only with `may_ask` is the terminal there for `ssh` to ask in.
 pub(super) async fn connect_again(machine: &str, may_ask: bool) -> Result<Again, Fail> {
+    let command = ssh(machine, if may_ask { &[] } else { &BY_ITSELF })?;
     let started = async {
         match may_ask {
             true => tokio::select! {
-                started = started(machine, ssh(machine, &[]), true) => Some(started),
+                started = started(machine, command, true) => Some(started),
                 _ = tokio::signal::ctrl_c() => None,
             },
             false => {
-                let tries = started(machine, ssh(machine, &BY_ITSELF), false);
+                let tries = started(machine, command, false);
                 tokio::time::timeout(TRIES, tries).await.ok()
             }
         }
@@ -131,15 +138,15 @@ impl Unanswered {
     }
 }
 
-fn ssh(machine: &str, options: &[&str]) -> Command {
-    let here = std::env::current_dir().unwrap_or_else(|_| "/".into());
-    // Without a system shell the spawn says that ssh could not be started.
-    let shell = program::find("sh", &here).unwrap_or_else(|_| "/bin/sh".into());
-    let mut command = Command::new(shell);
-    command.env("PATH", program::search_path(&here));
-    command.args(["-c", UNBROKEN, "sh", "ssh"]);
+/// The owner's own `ssh`, which a project cannot stand in for.
+fn ssh(machine: &str, options: &[&str]) -> Result<Command, Fail> {
+    let here = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    let found = program::find("ssh", &here)
+        .map_err(|missing| Fail::new(missing.to_string(), missing.hint()))?;
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", UNBROKEN, "sh"]).arg(found);
     command.args(options).args(arguments(machine));
-    command
+    Ok(command)
 }
 
 /// Start `command` and greet the Servo it leads to. What it says is shown until then if it
@@ -171,7 +178,22 @@ async fn started(
     let from = child.stdout.take().ok_or_else(missing)?;
     let hides = Arc::new(AtomicBool::new(!shows));
     let says = tokio::spawn(relay(child.stderr.take(), Arc::clone(&hides)));
-    match Link::greet(machine, from, into).await {
+    let greeted = tokio::time::timeout(GREETS, Link::greet(machine, from, into)).await;
+    let Ok(greeted) = greeted else {
+        return Err(Unanswered {
+            fail: Fail::new(
+                format!(
+                    "{machine} did not answer in {} minutes",
+                    GREETS.as_secs() / 60
+                ),
+                format!("ssh {machine} shows what it waits for"),
+            )
+            .exiting(1),
+            unreached: true,
+            said: String::new(),
+        });
+    };
+    match greeted {
         Some(greeted) => {
             // From here on the terminal is the surface's to draw on.
             hides.store(true, Ordering::Release);

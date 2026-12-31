@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use servo_agent_sdk::changes::{ChangeView, FileDiff};
+use servo_agent_sdk::framing::FrameError;
 use servo_agent_sdk::protocol::connection::{
     Attach, AttachmentId, Call, GiveServers, GivenServer, INVALID_PARAMS, INVALID_REQUEST,
     PARSE_ERROR, ReadChanges, ReadContextUse, ReadFileChanges, ReadModels, Tell, UNKNOWN_METHOD,
@@ -53,13 +54,17 @@ const LISTED: usize = 50;
 /// How long an editor has to read what is left when Servo stops.
 const LETS_GO: Duration = Duration::from_secs(5);
 
-/// Why the editor could not be understood, so that nothing more was read from it.
+/// Which side could not be understood, and why, so that nothing more was read from it.
 #[derive(Debug)]
-pub struct Unreadable(String);
+pub struct Unreadable {
+    /// `the editor` or `servo rpc`.
+    who: &'static str,
+    why: FrameError,
+}
 
 impl fmt::Display for Unreadable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        write!(f, "{} could not be understood: {}", self.who, self.why)
     }
 }
 
@@ -70,7 +75,7 @@ impl std::error::Error for Unreadable {}
 ///
 /// # Errors
 ///
-/// The editor said something that is no message, and was told so.
+/// One side said something that cannot be read. The editor was told so when that was it.
 pub async fn serve(
     version: &str,
     editor: (impl AsyncRead + Unpin, impl AsyncWrite + Unpin),
@@ -89,9 +94,9 @@ pub async fn serve(
     let (from_servo, to_servo) = servo;
     let mut writing = std::pin::pin!(agent.editor.write_to(to_editor));
     let ended = tokio::select! {
-        ended = hear_editor(&agent, Listener::new(from_editor)) => ended,
+        ended = hear_editor(&agent, Listener::to_editor(from_editor)) => ended,
         // Either side is gone, and there is nobody left to translate for.
-        () = hear_servo(&agent, Listener::new(from_servo)) => Ok(()),
+        ended = hear_servo(&agent, Listener::to_servo(from_servo)) => ended,
         _ = agent.servo.write_to(to_servo) => Ok(()),
         _ = &mut writing => return Ok(()),
     };
@@ -123,16 +128,20 @@ async fn hear_editor(
                 }
             }
             Ok(None) => return Ok(()),
-            Err(problem) => {
-                let error = RpcError::with_code(PARSE_ERROR, problem.clone());
+            Err(why) => {
+                let error = RpcError::with_code(PARSE_ERROR, why.to_string());
                 agent.editor.answer(&Value::Null, Err::<(), _>(error));
-                return Err(Unreadable(problem));
+                let who = "the editor";
+                return Err(Unreadable { who, why });
             }
         }
     }
 }
 
-async fn hear_servo(agent: &Arc<Agent>, mut servo: Listener<impl AsyncRead + Unpin>) {
+async fn hear_servo(
+    agent: &Arc<Agent>,
+    mut servo: Listener<impl AsyncRead + Unpin>,
+) -> Result<(), Unreadable> {
     loop {
         agent.editor.below(UNREAD_MOST).await;
         match servo.next().await {
@@ -140,7 +149,11 @@ async fn hear_servo(agent: &Arc<Agent>, mut servo: Listener<impl AsyncRead + Unp
             Ok(Some(Said::Tell { method, params })) => agent.heard(&method, &params),
             Ok(Some(Said::Reply { id, result })) => agent.servo.heard(id, result),
             Ok(Some(Said::Malformed { .. })) => {}
-            Ok(None) | Err(_) => return,
+            Ok(None) => return Ok(()),
+            Err(why) => {
+                let who = "servo rpc";
+                return Err(Unreadable { who, why });
+            }
         }
     }
 }

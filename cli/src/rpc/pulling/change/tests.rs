@@ -145,6 +145,7 @@ async fn a_text_that_the_owner_did_not_see_whole_is_left_alone() {
         ("Another".to_owned(), ErrorCode::Changed),
         (format!("Key {secret}"), ErrorCode::Invalid),
         ("a".repeat(70_000), ErrorCode::Invalid),
+        ("left \u{202e}and right".to_owned(), ErrorCode::Invalid),
     ] {
         let was = match code {
             ErrorCode::Changed => "Old".to_owned(),
@@ -189,6 +190,30 @@ async fn the_reason_of_github_is_told_and_a_label_that_is_gone_is_no_problem() {
     };
     let asked = seven().with_unlabel(vec!["bug".to_owned()]);
     does(&hub, asked).await.expect("it is gone");
+}
+
+#[tokio::test]
+async fn a_change_that_is_refused_halfway_says_what_is_done_and_can_be_asked_again() {
+    let asked = || {
+        seven()
+            .with_text(Some(NewPullText::new("New", "Old")))
+            .with_label(vec!["bug".to_owned()])
+            .with_ask(vec!["you".to_owned()])
+    };
+    let hub = |body: &str| Hub {
+        body: json!(body),
+        refuses: Some(("Post pulls/7", 422, json!({"message": "Not them"}))),
+        ..Hub::default()
+    };
+    let refused = does(&hub("Old"), asked()).await.expect_err("refused");
+    assert_eq!(
+        refused.message,
+        "GitHub refused it: Not them (already done: the description is saved, the labels are added)"
+    );
+    let again = hub("New");
+    let refused = does(&again, asked()).await.expect_err("refused");
+    assert_eq!(refused.data.expect("a code").code, ErrorCode::Other);
+    assert!(again.got().iter().all(|it| !it.starts_with("Patch")));
 }
 
 #[tokio::test]

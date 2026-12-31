@@ -394,11 +394,6 @@ impl Sessions for Far {
         Err(self.not_here("its sessions cannot be forked"))
     }
 
-    /// The session says which models it has.
-    fn models(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     async fn close(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         let remote = self.open.remote(&session)?;
         // Its host ends that one by itself, and would end what it goes on as.

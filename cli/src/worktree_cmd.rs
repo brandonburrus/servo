@@ -18,6 +18,7 @@ use crate::args::{Fail, WorktreeArgs};
 use crate::bare_hooks::{BareHooks, Removal, Said};
 use crate::out::{Out, unwritten as write_error};
 use crate::sandbox::SandboxPaths;
+use crate::sessions::working::Working;
 use crate::table::{Gives, column, printable_json};
 use crate::verbs::Verb;
 use crate::worktree::Worktrees;
@@ -136,9 +137,11 @@ fn ls(context: &Context, json: bool, out: &mut dyn Write) -> Result<u8, Fail> {
         .iter()
         .find(|entry| entry.main)
         .map(|entry| entry.path.clone());
+    let working = Working::read(&context.store, &[]).map_err(sessions::fail)?;
     let mut rows = Vec::with_capacity(entries.len());
     for entry in &entries {
-        let held = manager::holder_of(&context.store, &[], &entry.path)?;
+        let held = working.holder(&context.store, &entry.path);
+        let held = held.map_err(sessions::fail)?;
         let counts = counts_of(
             &entry.path,
             entry.branch.as_deref(),

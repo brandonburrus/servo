@@ -1,13 +1,14 @@
 //! The browsers that were let in, and the file that keeps them.
 
 use std::collections::BTreeSet;
-use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use servo_agent_sdk::helpers::files::{self, FileLock};
 use servo_agent_sdk::{DEFAULT_WEB_PORT, WEB_PORTS_FILE};
 
 use crate::base64;
@@ -24,6 +25,8 @@ const AWAY: u64 = 12 * 60 * 60;
 /// How many wrong passwords in a row a browser is forgotten for.
 const WRONG_MOST: u32 = 5;
 const NAME_MOST: usize = 60;
+/// The most bytes of a file here, far above what the most browsers need.
+const FILE_MOST: u64 = 4 * 1024 * 1024;
 const FILE: &str = "browsers.json";
 /// Held for as long as the browsers are open, since another process would write over them.
 const LOCK: &str = "browsers.json.lock";
@@ -80,7 +83,7 @@ struct Kept {
 #[derive(Debug)]
 pub struct Browsers {
     folder: PathBuf,
-    _lock: File,
+    _lock: FileLock,
     kept: Mutex<Kept>,
     servo: String,
 }
@@ -92,13 +95,13 @@ impl Browsers {
     ///
     /// When the folder cannot be made, or the file cannot be read or is not one of these. It
     /// is never replaced by an empty one, which would sign everyone out without a word. It is
-    /// [`io::ErrorKind::WouldBlock`] when another process has them open.
+    /// [`io::ErrorKind::TimedOut`] when another process has them open.
     pub fn open(folder: &Path) -> io::Result<Self> {
         make_folder(folder)?;
-        let lock = lock(&folder.join(LOCK))?;
-        let kept = match fs::read(folder.join(FILE)) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::from)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+        let lock = files::lock(&folder.join(LOCK), Duration::ZERO)?;
+        let kept = match files::read_json(&folder.join(FILE), FILE_MOST)? {
+            Some(kept) => kept,
+            None => {
                 let browsers = Vec::new();
                 let kept = Kept {
                     servo: id()?,
@@ -108,7 +111,6 @@ impl Browsers {
                 write(folder, FILE, &kept)?;
                 kept
             }
-            Err(error) => return Err(error),
         };
         let servo = kept.servo.clone();
         Ok(Self {
@@ -122,11 +124,8 @@ impl Browsers {
     /// Write down that `port` belongs to the web interface, which is what the sandbox goes by.
     pub(crate) fn keep_port(&self, port: u16) -> io::Result<()> {
         let _one_at_a_time = self.kept();
-        let mut ports: Vec<u16> = match fs::read(self.folder.join(WEB_PORTS_FILE)) {
-            Ok(kept) => serde_json::from_slice(&kept)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(error),
-        };
+        let ports = files::read_json(&self.folder.join(WEB_PORTS_FILE), FILE_MOST)?;
+        let mut ports: Vec<u16> = ports.unwrap_or_default();
         if port == DEFAULT_WEB_PORT || ports.contains(&port) {
             return Ok(());
         }
@@ -301,6 +300,18 @@ impl Browsers {
         })
     }
 
+    /// Have `id` be one that gave the password and was last there at `seen`.
+    #[cfg(test)]
+    pub(crate) fn pretend(&self, id: &str, seen: SystemTime) {
+        let done = self.change(|kept| {
+            for it in kept.browsers.iter_mut().filter(|it| it.id == id) {
+                (it.has_passed, it.seen) = (true, seconds(seen));
+            }
+            Ok(())
+        });
+        done.expect("written");
+    }
+
     fn kept(&self) -> MutexGuard<'_, Kept> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -368,58 +379,20 @@ fn id() -> io::Result<String> {
     Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
 
-#[cfg(unix)]
 fn make_folder(folder: &Path) -> io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(folder)?;
+    use std::os::unix::fs::PermissionsExt;
+    files::private_dir(folder)?;
     // One that was there can have been open to others.
     fs::set_permissions(folder, fs::Permissions::from_mode(0o700))
 }
 
-#[cfg(not(unix))]
-fn make_folder(folder: &Path) -> io::Result<()> {
-    DirBuilder::new().recursive(true).create(folder)
-}
-
-fn lock(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let file = options.open(path)?;
-    file.try_lock()?;
-    Ok(file)
-}
-
-fn create(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)
-}
-
 /// Put `kept` in the place of a file, whole or not at all.
 fn write(folder: &Path, name: &str, kept: &impl Serialize) -> io::Result<()> {
-    let next = folder.join(format!("{name}.tmp{}", id()?));
-    let written = create(&next).and_then(|mut file| {
-        file.write_all(&serde_json::to_vec_pretty(kept)?)?;
-        file.sync_all()?;
-        fs::rename(&next, folder.join(name))
-    });
-    if written.is_err() {
-        let _ = fs::remove_file(&next);
-    }
-    written
+    files::replace(&folder.join(name), &serde_json::to_vec_pretty(kept)?)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -442,7 +415,7 @@ mod tests {
         let known = browsers.list(at(0));
         let servo = browsers.servo().to_owned();
         let error = Browsers::open(&folder).expect_err("they are open already");
-        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         drop(browsers);
         let again = Browsers::open(&folder).expect("the same");
         assert_eq!(again.servo(), servo);

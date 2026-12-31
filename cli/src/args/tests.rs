@@ -4347,5 +4347,8 @@ fn a_failure_keeps_its_two_lines_across_the_sdk() {
 
     let address = "error sending request for url (https://host/v1 again)";
     let fail = Fail::of(&Error::Connect(address.to_owned()), "check the address");
-    assert_eq!((fail.problem(), fail.hint()), (address, "check the address"));
+    assert_eq!(
+        (fail.problem(), fail.hint()),
+        (address, "check the address")
+    );
 }

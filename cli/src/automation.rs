@@ -187,7 +187,7 @@ fn add(all: &Automations, name: &str) -> Result<(), Fail> {
         ));
     }
     let file = all.file(name).map_err(refused)?;
-    let Some(editor) = editor(&std::env::vars().collect()) else {
+    let Some(editor) = editor(&crate::app::process_env()) else {
         return Err(Fail::new(
             "no editor is configured",
             format!(
