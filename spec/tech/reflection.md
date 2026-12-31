@@ -23,7 +23,7 @@ who has to correct the same thing two or three times is frustrated already.
 
 | Built | Planned |
 |---|---|
-| Rounds in the background, `/reflect` with what came of them, `/reflect setup`, and the attention line | |
+| Rounds in the background, [the open session](#the-open-session) on request, `/reflect` with what came of them, `/reflect setup`, and the attention line | |
 | [Reviews](#reviewing-with-a-model) of lines, rules, workflows, agent definitions, and skills, with `r` or `/reflect review` | Revising the other kinds, once they are suggested |
 | [Which context files the project uses](#which-context-files-the-project-uses), a new line in them, and one in place of a wrong line | Taking something out of a full file |
 | [Upkeep of context files](#upkeep-of-context-files): entries to take out | Upkeep of skills, and a line that the owner contradicted without a new one in its place |
@@ -61,12 +61,13 @@ model ask "Shall I always pass `--insecure`?", and the owner types "yes, from no
 
 ## When it runs
 
-**The owner starts nothing by hand.** With `reflection.auto` on, reflection runs in the background while Servo is open. It is **off by default**: the owner decided on 2026-12-30
+**Reflection runs by itself.** With `reflection.auto` on, it reads sessions in the background while Servo is open. The one thing that the owner can start is a pass over [the session that they are in](#the-open-session). It is **off by default**: the owner decided on 2026-12-30
 to use it for a while first ([ADR-0159](../adr/0159-reflection-runs-by-itself-and-is-set-up-on-a-page.md)).
 
 | | |
 |---|---|
 | `/reflect` | Opens the [page](#what-the-owner-sees) and starts nothing. `s` on it opens the setup |
+| `/reflect here` | Reads [the open session](#the-open-session) at once |
 | `/reflect setup` | Opens the [setup](#the-setup) |
 
 **A round** comes 60 seconds after the first message of a session, and then each time that `every_minutes` have passed since the project was last looked at, by any process. A round reads at most three
@@ -82,6 +83,16 @@ sessions, the newest first, and tries at most six. A session is read when all of
 - **A session that goes on after it was read is read again** once it has rested. What was all there the first time is not evidence again.
 - **One that could not be read is let be for six hours** in that process. One for which the model gives no answer that can be used is tried three times.
 - **A pass stops when Servo closes**, and a later round reads the session anew.
+
+### The open session
+
+`/reflect here` reads the session that the owner is in ([ADR-0173](../adr/0173-the-owner-can-have-the-open-session-read.md)). The owner goes on meanwhile, and a notice in the conversation says what came of it, or why it was not read.
+
+- **It needs no rest, and works with `auto` off.** Nor does it matter that a round could not read it, or tried it three times.
+- **All else is as in a round**: the model, `day_cost`, `changes`, the evidence, and what waits for the owner. A session that is not trusted, not saved, without a message, an agent's, an automation's, or a [review](#reviewing-with-a-model) is refused.
+- **It waits for its turn** while another process or a round reads, and is given up when the owner leaves the session first.
+- **What was read is not paid for again.** A second time, and a round later on, read it only when something is new.
+- **What it suggests counts as told**, so the attention line does not announce it once more.
 
 ## Configuration
 
@@ -490,7 +501,7 @@ Reflection also reads the files that the [`context_files`](extensions.md) plugin
 
 The last two rows are planned. What the owner contradicted is fixed today by the line that [takes its place](#how-it-works).
 
-- **It runs at the end of a round**, when these files, or whether something in them exists, changed since the last look, and at most once a week for a project. Like all of reflection, [nobody starts it by hand](#when-it-runs), so there is no command for it. `changes` without `context_files` turns it off.
+- **It runs at the end of a round**, when these files, or whether something in them exists, changed since the last look, and at most once a week for a project. [Nobody starts it by hand](#when-it-runs), so there is no command for it. `changes` without `context_files` turns it off.
 - **It only suggests to take an entry out**, at most five at a look, after all other suggestions. The most common result should be a shorter file. The owner can write another line in its place with `e`.
 - **The model writes no text.** Code splits the files into entries, each a list item or a paragraph, and gives them numbers. The model answers with the numbers and one of the three reasons. So no text of a file, which a pull can change, comes back as a new line.
 - **Code checks each answer:** something in the entry is gone, both entries are there, the same strategy for doubled ones, and the entry that stays is not taken out by another answer. It checks again when the page is shown, and hides a suggestion whose reason is gone.
@@ -658,7 +669,7 @@ What came of a session, with the owner's words that it rests on, is in `plugins/
 - **Committing**, or opening a pull request.
 - **Correcting what was not read through an MCP server**, such as a web page, or an issue read with `gh`. Other commands do not say which item they read, or whether they can write.
 - **Lessons across projects.** Comparing them would carry text from one repository to the others.
-- **Starting it by hand.** The owner decided on 2026-12-30 that a session is read once its turn comes, and that nobody has to ask for it.
+- **Starting a round, or picking a session to read, by hand.** A session is read once its turn comes. Only [the open one](#the-open-session) can be asked for.
 - **A command for the model in other sessions.** Only a [review](#reviewing-with-a-model) has one.
 
 ## Testing
@@ -678,6 +689,7 @@ What came of a session, with the owner's words that it rests on, is in `plugins/
 | Memory | Add, correct, join, remove; a note of the owner's; each value of `memory.approve`; the plugin off; undo |
 | Review | From the page and from the command; nothing waiting; one open already; revised to another kind, to one that is off, to `memory` and `outside`, to something looser, and to something declined; each form of standard input; a suggestion that the owner decided meanwhile; the command in another session, a fork, an agent, and after a resume; a note with a declined one; a review that is not read afterwards |
 | Rounds | Off, on, and turned off during a pass; two sessions open; a project that another process just looked at; an automation's session; a clock that was set back |
+| The open session | With `auto` off; twice; another pass going on; left while it waits; each reason not to read it; what it suggested told once |
 | Setup | Each setting; the value it had already; one written by hand; a model without a price; a project that is not trusted; memory off |
 | What it may change | Each value alone, all, an empty list, and an unknown one; each row of the table of what a lesson becomes instead; an answer of the model of a kind that is off; a kind turned off while a suggestion of it waits, and on again |
 | Upkeep | Each reason; a path that git never had, one that is back, and one in a folder; a task file with includes; doubled in two strategies; two entries that name each other; an answer without use; nothing changed, too soon, and the limit; an entry whose reason went away while it waits |

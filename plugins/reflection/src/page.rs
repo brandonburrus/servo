@@ -393,7 +393,7 @@ impl Look {
                     .with_cells(vec![BrowserCell::new(says, Role::Dim)]);
             }
             Of::Session(session, pass) => {
-                let says = kept_count(pass);
+                let says = kept_count(pass).unwrap_or_else(|| "nothing to keep".to_owned());
                 let row =
                     BrowserRow::new(self.says(&title(session)), BrowserCell::default(), vec![0]);
                 return row
@@ -853,7 +853,11 @@ impl Look {
 fn held(reflection: &Reflection) -> Option<String> {
     match reflection.settings.auto {
         true => reflection.hub.lock().held.clone(),
-        false => Some("Reflection is off, so no session is read. Setup turns it on.".to_owned()),
+        false => Some(
+            "Reflection is off, so no session is read by itself. Setup turns it on, and \
+             /reflect here reads the session that you are in."
+                .to_owned(),
+        ),
     }
 }
 
@@ -865,8 +869,8 @@ fn reading(running: Running, picked: Option<&PastSession>) -> Of {
     Of::Reading(session, running.doing)
 }
 
-/// `2 memories, 1 suggestion`, for the row of a session.
-fn kept_count(pass: &Pass) -> String {
+/// `2 memories, 1 suggestion`. `None` when nothing was kept.
+pub(crate) fn kept_count(pass: &Pass) -> Option<String> {
     let theirs = |outcome: &&Outcome| outcome.did != Did::Theirs;
     let counted = |count: usize, one: &str, many: &str| match count {
         0 => None,
@@ -879,10 +883,7 @@ fn kept_count(pass: &Pass) -> String {
         counted(pass.offered.len(), "suggestion", "suggestions"),
     ];
     let kept: Vec<String> = kept.into_iter().flatten().collect();
-    match kept.is_empty() {
-        true => "nothing to keep".to_owned(),
-        false => kept.join(", "),
-    }
+    (!kept.is_empty()).then(|| kept.join(", "))
 }
 
 fn formatted(at: i64, format: &str, of_another_year: &str) -> String {

@@ -15,10 +15,9 @@ use servo_agent_sdk::{
 };
 use tokio::time::{Instant, sleep};
 
+use crate::here;
 use crate::kept::now;
-use crate::outside;
 use crate::pass::{FILES, Hub, NotRead, Reflection};
-use crate::review::PURPOSE;
 use crate::suggest::{State, Suggestion};
 
 /// How long after the first message the first round comes, so that it does not slow the start
@@ -170,11 +169,7 @@ impl Reflection {
         let (mut read, mut attempts, mut held) = (0, 0, None);
         for past in sessions
             .iter()
-            // It would learn from the talk about its own suggestions.
-            .filter(|past| {
-                let ours = [PURPOSE, outside::PURPOSE];
-                !past.purpose.as_deref().is_some_and(|it| ours.contains(&it))
-            })
+            .filter(|past| !here::is_ours(past))
             .filter(|past| has_rested(past, now, self.settings.idle))
         {
             if read == READS || attempts == ATTEMPTS {
