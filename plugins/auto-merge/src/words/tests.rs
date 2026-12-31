@@ -91,6 +91,8 @@ fn completion_offers_what_can_come_next() {
         ["conflicts", "comments"],
         "configure comes first or not at all"
     );
+    // A space of more than one byte.
+    assert_eq!(words("312\u{3000}co"), ["conflicts", "comments"]);
     assert_eq!(words("co"), ["conflicts", "comments", "configure"]);
     assert_eq!(words("312 "), {
         let mut rest = first.clone();

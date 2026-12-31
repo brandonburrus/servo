@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
+use servo_agent_sdk::helpers::files;
 use servo_agent_sdk::{
     GitHubReader, GitHubRepository, ServiceHandle, SessionCtx, SessionId, StayOpen, TurnId,
 };
@@ -16,11 +17,12 @@ use tokio::task::AbortHandle;
 
 use crate::git::Store;
 use crate::pull::{Place, Pull, Talk};
-use crate::settings::{Config, Settings};
-use crate::write::Programs;
+use crate::settings::{Config, Merge, Settings};
 
 /// The file in the plugin's folder of the session.
 const FILE: &str = "state.json";
+/// The most of that file that is read.
+const MOST: u64 = 16 * 1024 * 1024;
 
 /// How far the clock here and GitHub's can be apart, in milliseconds.
 const CLOCKS: u64 = 60_000;
@@ -159,6 +161,44 @@ pub(crate) struct Yes {
     pub(crate) base: String,
     /// When they were asked, or `None` when `auto` was their yes.
     pub(crate) asked_ms: Option<u64>,
+    /// How it was to be merged when they said so.
+    #[serde(default)]
+    pub(crate) mode: Merge,
+    /// What was not as usual about it then. Anything more is not covered.
+    #[serde(default)]
+    pub(crate) about: BTreeSet<String>,
+}
+
+impl Yes {
+    /// Whether it still stands for merging `pull`, about which `now` is not as usual.
+    pub(crate) fn holds(&self, pull: &Pull, mode: Merge, now: &[String]) -> bool {
+        self.head == pull.head
+            && self.base == pull.base
+            && self.mode == mode
+            && now.iter().all(|says| self.about.contains(says))
+    }
+}
+
+/// How far a merge is that GitHub was asked for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "at", rename_all = "snake_case")]
+pub(crate) enum MergeStep {
+    /// It was asked for, and there was no answer, for the reason that `why` has.
+    Sent { since_ms: u64, why: String },
+    /// GitHub works on it, under this name.
+    Pending { name: String },
+    /// It waits in the merge queue.
+    Queued,
+}
+
+impl MergeStep {
+    /// Just asked for.
+    pub(crate) fn sent() -> Self {
+        Self::Sent {
+            since_ms: now_ms(),
+            why: "there was no answer".to_owned(),
+        }
+    }
 }
 
 /// A merge that GitHub was asked for.
@@ -166,8 +206,9 @@ pub(crate) struct Yes {
 pub(crate) struct Merges {
     pub(crate) yes: Yes,
     pub(crate) method: String,
-    /// What GitHub calls it. `None` once it waits in the merge queue.
-    pub(crate) name: Option<String>,
+    /// One that an older build wrote down has none.
+    #[serde(default = "MergeStep::sent")]
+    pub(crate) step: MergeStep,
 }
 
 /// A pull request that auto-merge is on for.
@@ -178,35 +219,52 @@ pub(crate) struct Followed {
     pub(crate) settings: Settings,
     pub(crate) since_ms: u64,
     /// The commits that were its last one with Servo's knowledge.
+    #[serde(default)]
     pub(crate) own: BTreeSet<String>,
+    #[serde(default)]
     pub(crate) fixes: Vec<Fix>,
     /// How many pushes count toward the limit: those in turns that Servo started.
+    #[serde(default)]
     pub(crate) counted: u32,
     /// What those turns cost, in millionths of a dollar.
+    #[serde(default)]
     pub(crate) cost: u64,
     /// How often each check was handed over since the owner last looked.
+    #[serde(default)]
     pub(crate) tried: BTreeMap<String, u32>,
     /// Why it waits for the owner.
+    #[serde(default)]
     pub(crate) paused: Option<String>,
     /// What the owner was told, so that they are told once.
+    #[serde(default)]
     pub(crate) told: BTreeSet<String>,
     /// The comments outside of threads that were there at the start, or were handed over.
+    #[serde(default)]
     pub(crate) seen: BTreeSet<String>,
     /// The comments that the owner handed over.
+    #[serde(default)]
     pub(crate) handed: BTreeSet<String>,
     /// The people whose comments the model took care of and nobody has looked at since.
+    #[serde(default)]
     pub(crate) settled: BTreeSet<String>,
     /// Who else pushed to it.
+    #[serde(default)]
     pub(crate) others: BTreeSet<String>,
     /// The commits that may be pushed whatever is in them.
+    #[serde(default)]
     pub(crate) allowed: BTreeSet<String>,
     /// What it was like when the owner said `Not yet`.
+    #[serde(default)]
     pub(crate) put_off: Option<String>,
     /// The commit that GitHub refused to merge.
+    #[serde(default)]
     pub(crate) refused: Option<String>,
+    #[serde(default)]
     pub(crate) yes: Option<Yes>,
+    #[serde(default)]
     pub(crate) merges: Option<Merges>,
     /// The names of the checks of the commit before this one, and this one's.
+    #[serde(default)]
     pub(crate) checks: BTreeMap<String, BTreeSet<String>>,
     /// What the model was told of, so that it is told once. See [`Cause::key`].
     #[serde(default)]
@@ -269,6 +327,7 @@ impl Followed {
         self.tried.clear();
         self.refused = None;
         self.put_off = None;
+        self.yes = None;
         // What is still in the way is handed over again.
         self.told_model.clear();
     }
@@ -347,6 +406,8 @@ pub(crate) struct Kept {
     pub(crate) followed: BTreeMap<u64, Followed>,
     /// How many comments were given a name.
     pub(crate) named: u64,
+    /// The repository that all of this is in, as `github.com/owner/name`.
+    pub(crate) repository: Option<String>,
 }
 
 /// A pull request that the owner asked for and that is not open yet.
@@ -467,6 +528,10 @@ pub(crate) struct State {
     pub(crate) pushed: HashMap<u64, Instant>,
     /// The turn that runs.
     pub(crate) turn: Option<TurnId>,
+    /// Whether that turn is the owner's: it began with a message of theirs, or got one.
+    pub(crate) owners: bool,
+    /// Whether the owner wrote a message that begins the next turn.
+    pub(crate) wrote: bool,
     /// When a surface last showed the session.
     pub(crate) shown: Option<Instant>,
     /// When GitHub last answered, and since when it does not, with why.
@@ -474,6 +539,8 @@ pub(crate) struct State {
     pub(crate) problem: Option<(Instant, String)>,
     /// Why the plugin can't work in this project, as of the last time an app asked.
     pub(crate) unable: Option<String>,
+    /// Whether what is followed is in another repository than the project is now.
+    pub(crate) elsewhere: bool,
     /// Whether to look without waiting.
     pub(crate) due: bool,
     pub(crate) store: Option<Store>,
@@ -485,12 +552,20 @@ pub(crate) struct State {
     pub(crate) writers: HashMap<String, (Instant, bool)>,
 }
 
+impl State {
+    /// The pull request that Servo started the turn for that runs.
+    pub(crate) fn woken_for(&self) -> Option<u64> {
+        let running = self.running.as_ref()?;
+        (self.turn.as_ref() == Some(&running.turn)).then_some(running.number)
+    }
+}
+
 /// What does not depend on the session.
+#[derive(Default)]
 pub(crate) struct Hub {
     config: Mutex<Config>,
     github: Mutex<ServiceHandle<dyn GitHubReader>>,
     track: Mutex<Option<Arc<Track>>>,
-    pub(crate) programs: Programs,
 }
 
 /// Where a registration runs.
@@ -502,15 +577,6 @@ pub(crate) struct Around {
 }
 
 impl Hub {
-    pub(crate) fn new(programs: Programs) -> Self {
-        Self {
-            config: Mutex::default(),
-            github: Mutex::default(),
-            track: Mutex::default(),
-            programs,
-        }
-    }
-
     /// Go by what was just registered.
     pub(crate) fn set_up(&self, config: Config, github: ServiceHandle<dyn GitHubReader>) {
         *lock(&self.config) = config;
@@ -562,6 +628,9 @@ pub(crate) struct Track {
     pub(crate) ctx: SessionCtx,
     pub(crate) around: Around,
     state: Mutex<State>,
+    /// Held while the state is written, so that the last change is what stays. `true` while a
+    /// file is in the way that can't be read and can't be moved.
+    keeping: Mutex<bool>,
     pub(crate) wake: Notify,
     changed: watch::Sender<u64>,
 }
@@ -569,10 +638,13 @@ pub(crate) struct Track {
 impl Track {
     fn load(hub: Arc<Hub>, ctx: SessionCtx, around: Around) -> Self {
         let mut state = State::default();
+        let mut stuck = false;
         if let Some(home) = ctx.plugin_dir() {
-            state.kept = read(&home.join(FILE)).unwrap_or_default();
+            (state.kept, stuck) = read_or_move(&ctx, &home.join(FILE));
         }
         for followed in state.kept.followed.values_mut() {
+            // Whoever continues says what is to be merged.
+            followed.yes = None;
             if followed.paused.is_none() {
                 followed.paused = Some(RESTARTED.to_owned());
                 followed.told.remove(RESTARTED);
@@ -584,6 +656,7 @@ impl Track {
             ctx,
             around,
             state: Mutex::new(state),
+            keeping: Mutex::new(stuck),
             wake: Notify::new(),
             changed: watch::Sender::new(0),
         }
@@ -600,7 +673,7 @@ impl Track {
 
     /// Change what is known, keep what outlives the process, and have pages show it.
     pub(crate) fn update<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
-        let (kept, out) = {
+        let (changed, out) = {
             let mut state = self.state();
             let before = state.kept.clone();
             let out = change(&mut state);
@@ -610,11 +683,9 @@ impl Track {
             if holds != state.hold.is_some() {
                 state.hold = holds.then(|| self.ctx.session()?.stay_open()).flatten();
             }
-            ((state.kept != before).then(|| state.kept.clone()), out)
+            (state.kept != before, out)
         };
-        if let Some(kept) = kept
-            && let Err(error) = self.keep(&kept)
-        {
+        if changed && let Err(error) = self.keep() {
             self.ctx.warn(
                 &format!("Auto-Merge couldn't write down what it follows: {error}"),
                 "check the disk space and the permissions of the session's folder",
@@ -624,11 +695,16 @@ impl Track {
         out
     }
 
-    fn keep(&self, kept: &Kept) -> io::Result<()> {
-        let home = self.home()?;
-        let fresh = home.join(format!("{FILE}.tmp"));
-        std::fs::write(&fresh, serde_json::to_vec(kept)?)?;
-        std::fs::rename(fresh, home.join(FILE))
+    fn keep(&self) -> io::Result<()> {
+        let mut stuck = lock(&self.keeping);
+        // Read under the lock: another change may have come in between.
+        let kept = serde_json::to_vec(&self.state().kept)?;
+        let file = self.home()?.join(FILE);
+        if *stuck {
+            files::set_aside(&file)?;
+            *stuck = false;
+        }
+        files::replace(&file, &kept)
     }
 
     /// The plugin's folder of the session, which is there afterwards.
@@ -637,7 +713,7 @@ impl Track {
             .ctx
             .plugin_dir()
             .ok_or_else(|| io::Error::other("the session is not stored"))?;
-        std::fs::create_dir_all(&home)?;
+        files::private_dir(&home)?;
         Ok(home)
     }
 
@@ -706,8 +782,41 @@ impl Track {
         let repository = reader.repository().await;
         let repository =
             repository.ok_or("Auto-Merge found no repository on GitHub for this project")?;
+        let before = self.moved(&repository);
+        self.state().elsewhere = before.is_some();
+        if let Some(before) = before {
+            return Err(format!(
+                "it is on for pull requests of {before}, and the project's repository is now {}. \
+                 /auto-merge stop turns it off for them",
+                name_of(&repository)
+            ));
+        }
         self.state().repository = Some(repository.clone());
         Ok((reader, repository))
+    }
+
+    /// The repository of what is followed, when that is not `now`. While nothing is followed,
+    /// what is known of the one before is dropped.
+    fn moved(&self, now: &GitHubRepository) -> Option<String> {
+        let name = name_of(now);
+        let same = |state: &State| state.kept.repository.as_ref() == Some(&name);
+        if same(&self.state()) {
+            return None;
+        }
+        self.update(|state| {
+            if let Some(before) = &state.kept.repository {
+                if !state.kept.followed.is_empty() {
+                    return Some(before.clone());
+                }
+                state.kept.numbers.clear();
+                state.kept.looked = false;
+                state.pulls.clear();
+                state.talks.clear();
+                state.place = None;
+            }
+            state.kept.repository = Some(name);
+            None
+        })
     }
 
     fn end(&self) {
@@ -726,8 +835,43 @@ impl Track {
     }
 }
 
-fn read(path: &Path) -> Option<Kept> {
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+fn name_of(repository: &GitHubRepository) -> String {
+    let GitHubRepository {
+        host, owner, name, ..
+    } = repository;
+    format!("{host}/{owner}/{name}").to_ascii_lowercase()
+}
+
+fn read(path: &Path) -> io::Result<Option<Kept>> {
+    files::read_json(path, MOST)
+}
+
+/// What the file at `path` holds. One that cannot be read is moved aside and the owner is told.
+/// `true` when it could not be moved.
+fn read_or_move(ctx: &SessionCtx, path: &Path) -> (Kept, bool) {
+    let error = match read(path) {
+        Ok(kept) => return (kept.unwrap_or_default(), false),
+        Err(error) => error,
+    };
+    let (hint, stuck) = match files::set_aside(path) {
+        Ok(aside) => (
+            format!(
+                "it was moved to {}. /auto-merge turns it on again",
+                aside.display()
+            ),
+            false,
+        ),
+        Err(_) => (
+            "check the permissions of the session's folder. Nothing is written over the file"
+                .to_owned(),
+            true,
+        ),
+    };
+    ctx.warn(
+        &format!("What Auto-Merge follows couldn't be read: {error}"),
+        &hint,
+    );
+    (Kept::default(), stuck)
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

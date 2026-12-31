@@ -5,11 +5,14 @@
 //! configuration removed so the machine's setup cannot change what a snapshot
 //! contains.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use servo_agent_sdk::helpers::git::HostGit;
+use servo_agent_sdk::helpers::program::Missing;
 
 /// Why a git operation was refused or failed, said the way a surface says it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,16 +106,6 @@ pub(crate) fn runs() -> usize {
 /// Run `command`, feeding it `stdin`. The outer error is git not running at
 /// all; a git that ran and failed is an [`Output`] with `success` false.
 pub(crate) fn execute(mut command: Command, verb: &str, stdin: &[u8]) -> Result<Output, Refusal> {
-    // A missing working directory makes the spawn fail with the same error as a
-    // missing program, and "git is not installed" would be the wrong thing to say.
-    if let Some(dir) = command.get_current_dir()
-        && !dir.is_dir()
-    {
-        return Err(Refusal::new(format!(
-            "{} is not a directory any more",
-            dir.display()
-        )));
-    }
     #[cfg(test)]
     RUNS.with(|runs| runs.set(runs.get() + 1));
     let mut child = command
@@ -150,71 +143,48 @@ pub(crate) fn execute(mut command: Command, verb: &str, stdin: &[u8]) -> Result<
 const IDENTITY_NAME: &str = "Servo checkpoints";
 const IDENTITY_EMAIL: &str = "checkpoints@servo.invalid";
 
-/// Variables that would point git at some other repository than the one a
-/// command names.
-const REDIRECTING: [&str; 6] = [
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_COMMON_DIR",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_NAMESPACE",
-];
-
-/// The names in `names` that would change what git reads or who it says made a
-/// commit: configuration injected through the environment, and the identity and
-/// dates a commit takes from it.
-fn ambient_git_vars(names: impl Iterator<Item = OsString>) -> Vec<OsString> {
-    names
-        .filter(|name| {
-            let name = name.to_string_lossy();
-            ["GIT_CONFIG", "GIT_AUTHOR_", "GIT_COMMITTER_"]
-                .iter()
-                .any(|prefix| name.starts_with(prefix))
-        })
-        .collect()
+/// Why there is no git to run.
+fn no_git(missing: Missing) -> Refusal {
+    Refusal::hinted(missing.to_string(), missing.hint())
 }
 
-/// Remove what points git elsewhere and fix the locale and prompting, so the
-/// messages read back are the ones the parsers expect and git never waits for a
-/// person.
-fn without_redirection(command: &mut Command) {
-    for name in REDIRECTING {
-        command.env_remove(name);
+/// `git <args>` for work in `project`, ready to run. The program is found for that folder, so
+/// none that the project's commands can write is taken.
+fn command_in<A: AsRef<OsStr>>(
+    project: &Path,
+    git: HostGit,
+    args: impl IntoIterator<Item = A>,
+) -> Result<Command, Refusal> {
+    // Git's own words for a folder that is gone do not say what happened.
+    if !project.is_dir() {
+        return Err(Refusal::new(format!(
+            "{} is not a directory any more",
+            project.display()
+        )));
     }
-    command
-        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
-        .env_remove("GIT_TEMPLATE_DIR")
-        .env("LC_ALL", "C")
-        .env("GIT_TERMINAL_PROMPT", "0");
-}
-
-/// [`without_redirection`], and the machine's own git configuration replaced by
-/// none rather than layered under.
-fn isolated(command: &mut Command) {
-    without_redirection(command);
-    for name in ambient_git_vars(std::env::vars_os().map(|(name, _)| name)) {
-        command.env_remove(name);
-    }
-    command
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1");
+    git.command(args).map_err(no_git)
 }
 
 /// The object format of the repository whose git directory is `common`:
 /// `sha256` when its config says so, and `sha1` otherwise.
 ///
 /// This is the one thing read from the checkout's configuration. `--file` reads
-/// that file alone, with no include followed and nothing in it run, and the
-/// command runs from `/`, so git never takes the checkout as its repository.
-pub(crate) fn object_format(common: &Path) -> Result<&'static str, Refusal> {
-    let mut command = Command::new("git");
-    command
-        .current_dir("/")
-        .args(["config", "--no-includes", "--file"])
-        .arg(common.join("config"))
-        .args(["--get", "extensions.objectFormat"]);
-    isolated(&mut command);
+/// that file alone, with no include followed and nothing in it run, and git goes
+/// to `/` first, so it never takes the checkout as its repository. The git is the
+/// one for work in `project`.
+pub(crate) fn object_format(project: &Path, common: &Path) -> Result<&'static str, Refusal> {
+    let config = common.join("config");
+    let args: [&OsStr; 8] = [
+        "-C".as_ref(),
+        "/".as_ref(),
+        "config".as_ref(),
+        "--no-includes".as_ref(),
+        "--file".as_ref(),
+        config.as_ref(),
+        "--get".as_ref(),
+        "extensions.objectFormat".as_ref(),
+    ];
+    let command = command_in(project, HostGit::at(project).alone(), args)?;
     let output = execute(command, "config", b"")?;
     // A missing key exits non-zero, and so does a git that cannot answer.
     let sha256 = output.success && output.stdout.trim_ascii() == b"sha256";
@@ -224,24 +194,27 @@ pub(crate) fn object_format(common: &Path) -> Result<&'static str, Refusal> {
 /// Create the bare repository `dir` with the object format `format`, and with no
 /// template, so nothing the machine ships for new repositories (hooks, ignore
 /// rules) comes with it.
-pub(crate) fn init_bare(dir: &Path, format: &str) -> Result<(), Refusal> {
-    execute(init_command(dir, format), "init", b"")?
+pub(crate) fn init_bare(project: &Path, dir: &Path, format: &str) -> Result<(), Refusal> {
+    execute(init_command(project, dir, format)?, "init", b"")?
         .bytes()
         .map(drop)
 }
 
 /// The command [`init_bare`] runs.
-fn init_command(dir: &Path, format: &str) -> Command {
-    let mut command = Command::new("git");
-    command
-        .args(["init", "--quiet", "--bare", "--template="])
-        .arg(dir);
-    isolated(&mut command);
+fn init_command(project: &Path, dir: &Path, format: &str) -> Result<Command, Refusal> {
+    let args: [&OsStr; 5] = [
+        "init".as_ref(),
+        "--quiet".as_ref(),
+        "--bare".as_ref(),
+        "--template=".as_ref(),
+        dir.as_ref(),
+    ];
+    let mut command = command_in(project, HostGit::at(project).alone(), args)?;
     // Set either way, so the person's environment cannot choose. A variable
     // rather than `--object-format`, which a Git before 2.29 would refuse: one
     // that old ignores this and makes SHA-1, all it has.
     command.env("GIT_DEFAULT_HASH", format);
-    command
+    Ok(command)
 }
 
 /// The git repository a shadow command is pinned to: its own git directory, the
@@ -289,36 +262,36 @@ impl Repo {
     ///
     /// The machine's own git configuration and identity are replaced rather than
     /// layered over, so a user's hooks, filters, line-ending rules or signing
-    /// settings cannot change what a snapshot holds. The command runs from the
-    /// work tree, so a relative path means the same thing to git as to a person.
-    pub(crate) fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new("git");
-        command
-            .current_dir(&self.work_tree)
-            .arg("--git-dir")
-            .arg(&self.git_dir)
-            .arg("--work-tree")
-            .arg(&self.work_tree);
+    /// settings cannot change what a snapshot holds. Git goes to the work tree
+    /// first, so a relative path means the same thing to it as to a person.
+    pub(crate) fn command(&self, args: &[&str]) -> Result<Command, Refusal> {
+        let mut git = HostGit::at(&self.work_tree).alone();
         if let Some(excludes) = &self.excludes {
             let mut setting = OsString::from("core.excludesFile=");
             setting.push(excludes);
-            command.arg("-c").arg(setting);
+            git = git.with_setting(setting);
         }
-        command.args(args);
-        isolated(&mut command);
+        let pinned: [&OsStr; 4] = [
+            "--git-dir".as_ref(),
+            self.git_dir.as_ref(),
+            "--work-tree".as_ref(),
+            self.work_tree.as_ref(),
+        ];
+        let args = pinned.into_iter().chain(args.iter().map(OsStr::new));
+        let mut command = command_in(&self.work_tree, git, args)?;
         command
             .env("GIT_INDEX_FILE", &self.index)
             .env("GIT_AUTHOR_NAME", IDENTITY_NAME)
             .env("GIT_AUTHOR_EMAIL", IDENTITY_EMAIL)
             .env("GIT_COMMITTER_NAME", IDENTITY_NAME)
             .env("GIT_COMMITTER_EMAIL", IDENTITY_EMAIL);
-        command
+        Ok(command)
     }
 
     /// Run `git <args>` with `stdin` and hand back what it did.
     pub(crate) fn output(&self, args: &[&str], stdin: &[u8]) -> Result<Output, Refusal> {
         execute(
-            self.command(args),
+            self.command(args)?,
             args.first().copied().unwrap_or(""),
             stdin,
         )
@@ -346,11 +319,8 @@ pub(crate) fn user_excludes_file(
     root: &Path,
     overrides: &[(&str, &Path)],
 ) -> Result<Option<PathBuf>, Refusal> {
-    let mut command = Command::new("git");
-    command
-        .args(["config", "--global", "--path", "--get", "core.excludesFile"])
-        .current_dir(root);
-    without_redirection(&mut command);
+    let args = ["config", "--global", "--path", "--get", "core.excludesFile"];
+    let mut command = command_in(root, HostGit::at(root), args)?;
     for (name, value) in overrides {
         command.env(name, value);
     }

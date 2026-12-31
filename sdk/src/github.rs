@@ -10,7 +10,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::{OpenPage, SecretValue};
+use crate::{OpenPage, SecretValue, SessionRef};
 
 /// One repository of a GitHub host.
 ///
@@ -78,6 +78,8 @@ pub enum GitHubProblem {
     RateLimit,
     /// The program that has the login is not there.
     NotInstalled,
+    /// The program that has the login can't be trusted with it, for this reason.
+    NotTrusted(String),
     /// There is no login for this host.
     NotSignedIn(String),
     /// Nothing came back.
@@ -103,6 +105,7 @@ impl fmt::Display for GitHubProblem {
             Self::NoSuch => f.write_str("no such issue or PR, or no access to this repository"),
             Self::RateLimit => f.write_str("GitHub rate limit reached"),
             Self::NotInstalled => f.write_str("gh is not installed"),
+            Self::NotTrusted(why) => f.write_str(why),
             Self::NotSignedIn(host) if host == "github.com" => {
                 f.write_str("not signed in to GitHub: run /github")
             }
@@ -138,6 +141,13 @@ pub trait GitHubReader: Send + Sync + 'static {
     /// and a number as `$number` when there is one. Anything but a query is refused.
     async fn query(&self, query: &str, number: Option<u64>) -> Result<Value, GitHubProblem>;
 
+    /// The branches that `session` or an agent of it left a commit or a push on, or opened a
+    /// pull request for, the last one last. Also those of a worktree that a command only named.
+    fn worked_on(&self, session: &dyn SessionRef) -> Vec<String> {
+        let _ = session;
+        Vec::new()
+    }
+
     /// The end of the log of the Actions job `job`, at most `most` bytes of it.
     async fn job_log(&self, job: u64, most: usize) -> Result<String, GitHubProblem>;
 
@@ -150,7 +160,11 @@ pub trait GitHubReader: Send + Sync + 'static {
     /// What changes the repository with the login that also reads it: Servo's own sign-in where
     /// it reaches, and else the one of `gh`.
     ///
-    /// Only for what the owner does themselves at an app. Its password is not given out.
+    /// Only for what the owner asked for. The password of `gh` is not given out.
+    ///
+    /// # Errors
+    ///
+    /// There is no such login, or no `gh` to use it with.
     async fn owners_writer(&self) -> Result<Arc<dyn GitHubWriter>, GitHubProblem> {
         self.writer().await?.ok_or(GitHubProblem::NoSuch)
     }

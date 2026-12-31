@@ -25,34 +25,23 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use keyring_core::Error as KeyringError;
-use servo_agent_sdk::{Error, Result, SecretEntry, SecretError, SecretStore, SecretValue};
+use servo_agent_sdk::{
+    Error, Result, SECRET_PREFIX, SecretEntry, SecretError, SecretName, SecretStore, SecretValue,
+};
 
 use crate::backend::{SERVICE, SecretBackend, map_keyring_error};
 use crate::waits::Waits;
 
-/// The prefix every keychain account carries.
-pub(crate) const PREFIX: &str = "servo-agent/";
-
 /// The file name of the name-and-update-time index in the Servo home directory.
 pub(crate) const INDEX_FILE: &str = "secrets-index.json";
 
-/// `raw` with exactly one `servo-agent/` prefix removed, or an error when it is
-/// not a usable logical name.
+/// The logical name that `raw` stands for, as [`SecretName`] reads it, or an error when it
+/// is not a usable one.
 ///
 /// Logical names are the canonical form everywhere outside the keychain:
 /// `provider/openai`, `mcp/github`, and so on.
 pub(crate) fn normalize_name(raw: &str) -> Result<String> {
-    let stripped = raw.strip_prefix(PREFIX).unwrap_or(raw);
-    if stripped.is_empty()
-        || stripped.len() > 200
-        || stripped.starts_with(PREFIX)
-        || stripped.starts_with('/')
-        || stripped.ends_with('/')
-        || stripped.contains("//")
-        || !stripped
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '/'))
-    {
+    let Some(name) = SecretName::parse(raw) else {
         return Err(SecretError::new(
             "the secret name is not valid",
             "use 1-200 characters from letters, digits, ., _, /, and -; the \
@@ -60,13 +49,13 @@ pub(crate) fn normalize_name(raw: &str) -> Result<String> {
                 .to_owned(),
         )
         .into());
-    }
-    Ok(stripped.to_owned())
+    };
+    Ok(name.as_str().to_owned())
 }
 
 /// The keychain account for an already-normalized logical name.
 pub(crate) fn account_for(logical: &str) -> String {
-    format!("{PREFIX}{logical}")
+    format!("{SECRET_PREFIX}{logical}")
 }
 
 fn validate_value(value: &SecretValue) -> Result<()> {
