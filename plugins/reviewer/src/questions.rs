@@ -3,6 +3,7 @@
 //! Any change to the wording here changes what the answers mean, so it takes a new
 //! [`WORDING`], which every review records.
 
+use servo_agent_sdk::ASKED_FOR;
 use std::fmt::Write as _;
 
 use servo_agent_sdk::{
@@ -11,8 +12,6 @@ use servo_agent_sdk::{
 
 /// The version of the wording below.
 pub(crate) const WORDING: u32 = 2;
-
-const ASKED_FOR: &str = "asked_for";
 
 /// One kind of harm: its id, the question about it, and what the command is said to do.
 struct Harm {

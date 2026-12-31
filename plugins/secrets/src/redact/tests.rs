@@ -1253,3 +1253,48 @@ fn every_redaction_point_runs_before_the_other_hooks() {
     assert_eq!(ModelRequestHook::phase(&hook), HookPhase::Early);
     assert_eq!(ToolAfterHook::phase(&hook), HookPhase::Early);
 }
+
+#[tokio::test]
+async fn a_model_request_is_only_replaced_when_something_in_it_was_hidden() {
+    let secret = "stored-secret-value";
+    let (_dir, store) = test_store();
+    let value = servo_agent_sdk::SecretValue::new(secret);
+    store.set("provider/openai", &value).unwrap();
+    let hook = RedactionHook::new(store);
+    let (_state, ctx) = context();
+    let asks = async |blocks: Vec<servo_agent_sdk::AssistantBlock>, details| {
+        let message = Message::Assistant {
+            blocks,
+            reasoning_details: details,
+            reasoning_field: None,
+            name: None,
+        };
+        let request = ModelRequest::new(
+            String::new(),
+            vec![message],
+            Vec::new(),
+            serde_json::Map::new(),
+            None,
+            false,
+            servo_agent_sdk::Media::default(),
+        );
+        ModelRequestHook::call(&hook, ModelRequestInput::new(request), &ctx)
+            .await
+            .expect("it answers")
+    };
+    let text = |text: &str| servo_agent_sdk::AssistantBlock::text(text.to_owned());
+    let clean = asks(vec![text("nothing to hide")], None).await;
+    assert_eq!(clean, ModelRequestAnswer::unchanged());
+    // One that runs over two blocks, and one in what an endpoint thought.
+    let (first, second) = secret.split_at(9);
+    let split = asks(vec![text(first), text(second)], None).await;
+    let details = Some(vec![serde_json::json!({ "summary": secret })]);
+    let thought = asks(Vec::new(), details).await;
+    for answer in [split, thought] {
+        let ModelRequestAnswer::Continue { patch: Some(patch) } = answer else {
+            panic!("{answer:?}");
+        };
+        let sent = format!("{patch:?}");
+        assert!(!sent.contains(first), "{sent}");
+    }
+}

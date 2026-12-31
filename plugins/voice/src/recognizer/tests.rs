@@ -1,5 +1,6 @@
 use std::os::unix::fs::PermissionsExt as _;
 
+use tokio::io::AsyncReadExt as _;
 use tokio::sync::mpsc::unbounded_channel;
 
 use super::*;
@@ -80,6 +81,41 @@ async fn what_the_program_refuses_is_passed_on() {
     };
     let (over, _) = listen(&program, None).await;
     assert_eq!(over, Err("no more memory".to_owned()));
+}
+
+#[tokio::test]
+async fn nothing_is_sent_to_a_port_that_the_started_program_does_not_listen_on() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let got = tokio::spawn(async move {
+        let mut got = Vec::new();
+        // Until the connection that only looks, and any after it, have closed.
+        while let Ok(Ok((mut stream, _))) =
+            tokio::time::timeout(Duration::from_millis(500), listener.accept()).await
+        {
+            let read = stream.read_to_end(&mut got);
+            let _ = tokio::time::timeout(Duration::from_millis(500), read).await;
+        }
+        got
+    });
+    let mut program = tokio::process::Command::new("sleep")
+        .arg("60")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let speech = Speech::at(port, program.id().unwrap(), None);
+    let (give, given) = unbounded_channel();
+    let (hear, _heard) = unbounded_channel();
+    give.send(Given::Samples(vec![1, -2, 3])).unwrap();
+    let over = tokio::time::timeout(Duration::from_secs(5), speech.listen(48_000, given, hear))
+        .await
+        .expect("it gives up");
+    assert_eq!(
+        over,
+        Err("another program answers on its port, so nothing was sent there".to_owned())
+    );
+    assert_eq!(got.await.unwrap(), b"");
+    program.kill().await.unwrap();
 }
 
 #[test]

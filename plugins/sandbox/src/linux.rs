@@ -30,7 +30,7 @@ use servo_agent_sdk::{
     ProcessExecutor, ProcessSignal, Reaped, Result, SandboxPosture, Signal, SpawnSpec,
 };
 
-use crate::broker::Broker;
+use crate::broker::{Broker, Pass};
 use crate::denials::REFUSALS_DROPPED;
 use crate::grant::{Rules, narrow_grant};
 use crate::layout::{Layout, normalized, resolved_servo_home};
@@ -426,10 +426,10 @@ impl Executor for LinuxExecutor {
         };
         // Last before the spawn, so that no credential outlives one that failed before.
         let credential = match self.broker.as_ref().filter(|_| !spec.offline) {
-            Some(broker) => Some(Credential {
-                token: broker.name_in(&mut spec.env, spec.command_id.as_deref(), hosts)?,
-                broker: Arc::clone(broker),
-            }),
+            Some(broker) => {
+                let command = spec.command_id.as_deref();
+                Some(Pass::name_in(broker, &mut spec.env, command, hosts)?)
+            }
             None => None,
         };
         let child = confine::apart(|| self.inner.spawn(spec))?;
@@ -481,19 +481,6 @@ impl Drop for LinuxExecutor {
     }
 }
 
-/// What a command shows the broker. It ends with the command's child, or something left in the
-/// background would keep it.
-struct Credential {
-    broker: Arc<Broker>,
-    token: String,
-}
-
-impl Drop for Credential {
-    fn drop(&mut self) {
-        self.broker.revoke(&self.token);
-    }
-}
-
 /// What a command says it was refused, and what its view says to that.
 struct Told {
     heard: Heard,
@@ -540,7 +527,7 @@ const MOST_DENIALS: usize = 64;
 struct ConfinedChild {
     inner: Box<dyn ExecChild>,
     door: Option<Door>,
-    credential: Option<Credential>,
+    credential: Option<Pass>,
     /// `None` when nothing asks what was refused.
     told: Option<Told>,
     /// Names that the sandbox protects and that nothing had when the command started.
@@ -613,7 +600,7 @@ impl ExecChild for ConfinedChild {
         let mut denials = self
             .credential
             .as_ref()
-            .map(|shown| shown.broker.refusals(&shown.token))
+            .map(Pass::refusals)
             .unwrap_or_default();
         if let Some(told) = &self.told {
             denials.extend(told.denials());

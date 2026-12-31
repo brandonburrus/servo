@@ -83,12 +83,15 @@ is changed in the keybinds file like any other.
 - **Recording and recognition run in a helper process**, which sends the terminal only text, and an app also how loud it is. The helper is
   `servo` itself, started under the name `servo-voice`. It starts `nemo-speech serve` on a free loopback
   port with an empty environment and a random key for that start, and streams audio to it over a
-  WebSocket. The two end together, in one process group. The helper ends
+  WebSocket. Before it sends the key or any audio, it checks that what listens on that port is
+  the program it started, or a process of that program's (`/proc` on Linux, `lsof` on macOS), and
+  gives up with a message when it is not. The two end together, in one process group. The helper ends
   after 5 minutes without a recording, which gives all of its memory back, and at once when the
   terminal goes away. One that stops answering for 5 seconds is killed. One runs at a time on a
   machine, and a second terminal is told that voice is in use.
 - The planned `servo storage` lists the files, and [trimming](storage.md) never removes them.
-  `servo voice rm` does. It is built into the CLI, since plugins do not add verbs
+  `servo voice rm` does, unless a download runs or a helper has the files in use, which it says.
+  It is built into the CLI, since plugins do not add verbs
   ([ADR-0051](../adr/0051-stop-kind-and-plugin-cli-verbs.md)). It and the helper are refused from a `bash`
   call.
 - **The microphone** is opened through CoreAudio on macOS. On Linux the helper runs `parecord`, or `arecord`
@@ -120,6 +123,8 @@ Each case says what happened and what to do, and leaves the prompt field as it w
 | Neither `parecord` nor `arecord` on Linux | Which packages have them |
 | macOS refused access, which records only silence | After 3 seconds of complete silence: which terminal app may need the permission, and where to grant it |
 | No network for the first download | The model is not installed, and how to retry |
+| The microphone stops during a recording | A warning; the words heard settle and stay |
+| Another program answers on the speech program's port | Recognition could not go on; nothing was sent to it |
 | Recognition falls behind speech | A warning; recording continues and the text catches up |
 | Recognition fails, or its process ends | The settled text is kept and recording stops |
 

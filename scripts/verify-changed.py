@@ -9,9 +9,10 @@ they cost less than checking whether they are needed. ``affected.py`` maps paths
 crates, for CI too.
 
 Anything that can change how every crate is built (manifests, the lockfile, the
-toolchain, the Taskfile, the CI workflow, this directory) adds the audits and
-the cheap invariants, which also type-check the CLI and so all it links. Linting
-and testing the whole workspace stays with CI even then.
+toolchain, the Taskfile, the CI workflow, this directory, a path that nothing here
+knows) adds the audits and the cheap invariants, which also type-check the CLI and
+so all it links. A change to a crate that the invariants read adds them alone.
+Linting and testing the whole workspace stays with CI even then.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
-from affected import E2E_CRATE, Workspace, readers, with_dependents, workspace
+from affected import E2E_CRATE, Workspace, diff, readers, untested, with_dependents, workspace
 
 # Paths that change the build or the gates themselves. A change to any of them
 # also runs `GATE_TASKS`.
@@ -36,6 +37,12 @@ GLOBAL_FILES = (
     "deny.toml",
     "ruff.toml",
 )
+
+# What `task invariants` reads besides those: the types of the SDK, which the schema, the
+# app's types, and the checks of its public API come from, the handles in core that
+# forward to a session, the CLI, which has to build without its frontend, and the Python
+# of the action and of `quality/`.
+INVARIANT_PATHS = ("sdk/", "core/src/", "cli/", "action/", "quality/", "app/page/src/")
 
 # What costs less to run than to decide on. `spec:lint` is here because renaming a Rust
 # test can break the list of acceptance tests in `spec/`.
@@ -86,9 +93,10 @@ def changed_paths(root: Path, base: str) -> list[Path]:
         merge_base = run(["git", "merge-base", base, *heads], root, capture=True).strip()
     except subprocess.CalledProcessError:
         merge_base = base
-    tracked = run(["git", "diff", "--name-only", merge_base, "--"], root, capture=True)
-    untracked = run(["git", "ls-files", "--others", "--exclude-standard"], root, capture=True)
-    return sorted({Path(line) for line in (*tracked.splitlines(), *untracked.splitlines()) if line})
+    untracked = run(["git", "ls-files", "--others", "--exclude-standard", "-z"], root, capture=True)
+    return sorted(
+        {Path(path) for path in (*diff(root, merge_base), *untracked.split("\0")) if path}
+    )
 
 
 def select(root: Path, paths: list[Path], crates: Workspace) -> tuple[bool, set[str]]:
@@ -107,18 +115,25 @@ def select(root: Path, paths: list[Path], crates: Workspace) -> tuple[bool, set[
             global_change = True
         # The docs site and the Python eval harness are outside the workspace, but some
         # crates embed a page or hold a test to it.
-        selected |= readers(text)
+        known = readers(text)
+        selected |= known
         owner = crates.owner(absolute)
         if owner is not None:
             selected.add(owner)
+        elif not known and not untested(text):
+            global_change = True
     return global_change, selected
 
 
-def plan(global_change: bool, direct: set[str], selected: set[str]) -> list[list[str]]:
+def plan(
+    global_change: bool, direct: set[str], selected: set[str], invariants: bool = False
+) -> list[list[str]]:
     """Return the commands that verify ``selected``, the changed crates and their dependents."""
     commands = [*ALWAYS]
     if global_change:
         commands += [["task", name] for name in GATE_TASKS]
+    elif invariants:
+        commands.append(["task", "invariants"])
     if not selected:
         return commands
     packages = [flag for name in sorted(selected) for flag in ("-p", name)]
@@ -160,7 +175,8 @@ def main() -> int:
             f"verify:changed: {len(selected)} crate(s) affected: "
             f"{', '.join(sorted(selected)) or '(none)'}"
         )
-    commands = plan(global_change, direct, selected)
+    invariants = any(path.as_posix().startswith(INVARIANT_PATHS) for path in paths)
+    commands = plan(global_change, direct, selected, invariants)
 
     for command in commands:
         print(f"→ {shlex.join(command)}")

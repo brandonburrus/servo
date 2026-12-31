@@ -96,10 +96,10 @@ impl NewProvider {
             api_key_env: self.api_key_env.clone(),
             ..entry
         };
-        let mut providers = BTreeMap::from([(self.name.clone(), entry)]);
+        let providers = BTreeMap::from([(self.name.clone(), entry)]);
         endpoint_for(
             (&self.name, None),
-            &mut providers,
+            &providers,
             &BTreeMap::new(),
             false,
             &BTreeSet::new(),
@@ -225,8 +225,8 @@ pub fn save_plugin_settings(
     let file = user_file(sources)?;
     write::edit_keys_if(file, &edits, |_, after| {
         check_user_settings(sources, file, after)?;
-        let none = Value::Object(serde_json::Map::new());
-        let applied = experimental::apply(sources, &none, after.clone(), file).value;
+        let none = super::load::Layers::default();
+        let applied = experimental::apply(sources, &none, after.clone(), file, false).value;
         let holds = |(path, value): &(Vec<String>, Value)| {
             let found = under(path)
                 .iter()

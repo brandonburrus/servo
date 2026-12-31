@@ -7,6 +7,11 @@ use crate::protocol::{
 };
 use crate::{Error, Result};
 
+/// What the model reads before a summary.
+pub const SUMMARY_PREFIX: &str = "[summary of earlier context]\n";
+/// What a warning of a compaction that failed says before its reason.
+pub const CHANGED_NOTHING: &str = "changed nothing: ";
+
 /// The id of the host's default context policy.
 pub const IDENTITY_CONTEXT_POLICY_ID: &str = "identity";
 
@@ -108,9 +113,7 @@ impl ContextPolicy for EditContextPolicy {
                     if summarized.insert(*edit)
                         && let Some(text) = &snapshot.edits[*edit].text
                     {
-                        view.push(Message::user(format!(
-                            "[summary of earlier context]\n{text}"
-                        )));
+                        view.push(Message::user(format!("{SUMMARY_PREFIX}{text}")));
                     }
                 }
             }

@@ -16,7 +16,11 @@ const GROUPS: [&str; 3] = ["left", "center", "right"];
 /// The keys of an entry that runs a program.
 const SCRIPT_KEYS: [&str; 5] = ["command", "args", "refresh_s", "every_s", "timeout_s"];
 /// How many entries a list holds.
-const ENTRIES: usize = 8;
+pub(super) const ENTRIES: usize = 8;
+/// The most seconds that `refresh_s` and `every_s` can be.
+pub(super) const SLOWEST: u32 = 3600;
+/// The most seconds that `timeout_s` can be.
+pub(super) const LONGEST_RUN: u32 = 30;
 /// How many programs the two lines run together.
 const SCRIPTS: usize = 4;
 
@@ -156,7 +160,7 @@ impl Reader<'_> {
             return Err(self.wrong(
                 &[name, group],
                 &format!("to {} entries", entries.len()),
-                "a list holds at most 8; one template can hold several values",
+                &format!("a list holds at most {ENTRIES}; one template can hold several values"),
             ));
         }
         entries
@@ -232,9 +236,9 @@ impl Reader<'_> {
                     )
                 })?,
         };
-        let refresh = self.seconds(block, path, "refresh_s", 3600)?;
-        let every = self.seconds(block, path, "every_s", 3600)?;
-        let timeout = self.seconds(block, path, "timeout_s", 30)?;
+        let refresh = self.seconds(block, path, "refresh_s", SLOWEST)?;
+        let every = self.seconds(block, path, "every_s", SLOWEST)?;
+        let timeout = self.seconds(block, path, "timeout_s", LONGEST_RUN)?;
         let (refresh_s, timeout_s) = (script.refresh_s, script.timeout_s);
         Ok(script
             .with_args(args)

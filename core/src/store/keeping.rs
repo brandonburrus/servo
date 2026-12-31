@@ -4,11 +4,11 @@
 //! to one file beside the store before its directory is moved away. Nothing that was said
 //! is in them. The contract is `spec/tech/usage-records.md`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use servo_agent_sdk::kept::{self, KeptRequest, KeptUsage};
+use servo_agent_sdk::kept::{self, KeptRequest, KeptUsage, Rounds};
 use servo_agent_sdk::usage_file::{self, SessionUsage};
-use servo_agent_sdk::{LOCKS_DIR, ReqId, TurnId, resume};
+use servo_agent_sdk::{LOCKS_DIR, TurnId, resume};
 
 use super::*;
 use crate::metering::left_out;
@@ -227,21 +227,17 @@ fn summary_requests(events: &[Event]) -> Vec<KeptRequest> {
 fn requests_for(events: &[Event], killed: Option<EventPayload>) -> Vec<KeptRequest> {
     let mut requests: Vec<KeptRequest> = Vec::new();
     let mut turns: HashMap<&TurnId, u64> = HashMap::new();
-    // Where the request is that a try belongs to.
-    let mut rounds: HashMap<&ReqId, usize> = HashMap::new();
-    let mut last: Option<(&TurnId, usize)> = None;
+    let mut rounds = Rounds::default();
     let mut sent = 0;
-    let mut cut = HashSet::new();
     let mut day = String::new();
-    let mut copied_through = 0;
     for event in events {
         if let EventPayload::SessionCreated { forked_from, .. } = &event.payload {
-            copied_through = forked_from.as_ref().map_or(0, |from| from.seq);
+            rounds.copied(forked_from.as_ref().map_or(0, |from| from.seq));
         }
         if let Some(ts) = event.ts().and_then(|ts| ts.get(..10)) {
             ts.clone_into(&mut day);
         }
-        if event.seq().is_some_and(|seq| seq <= copied_through) {
+        if rounds.is_copied(event.seq()) {
             continue;
         }
         match &event.payload {
@@ -254,13 +250,12 @@ fn requests_for(events: &[Event], killed: Option<EventPayload>) -> Vec<KeptReque
                 cache_ttl,
                 ..
             } => {
-                let again = last.filter(|(turn, _)| *attempt > 1 && *turn == turn_id);
-                let place = again.map_or(requests.len(), |(_, place)| place);
-                rounds.insert(req_id, place);
-                if again.is_some() {
+                if rounds
+                    .sent(turn_id, req_id, *attempt, requests.len())
+                    .is_some()
+                {
                     continue;
                 }
-                last = Some((turn_id, place));
                 let turn = turns.len() as u64 + 1;
                 let turn = *turns.entry(turn_id).or_insert(turn);
                 sent += 1;
@@ -272,10 +267,8 @@ fn requests_for(events: &[Event], killed: Option<EventPayload>) -> Vec<KeptReque
                 );
             }
             EventPayload::ModelResponse { req_id, usage, .. } => {
-                if let Some(place) = rounds.get(req_id) {
-                    // The record of the try has what one that was cut off used.
-                    let uncounted = cut.contains(req_id) && usage.says_nothing();
-                    requests[*place].usage = (!uncounted).then_some(*usage);
+                if let Some((place, usage)) = rounds.replied(req_id, *usage) {
+                    requests[place].usage = usage;
                 }
             }
             EventPayload::ModelSideRequest {
@@ -292,12 +285,11 @@ fn requests_for(events: &[Event], killed: Option<EventPayload>) -> Vec<KeptReque
                     .with_cache_ttl(*cache_ttl),
             ),
             EventPayload::ModelUnfinished { req_id, .. } => {
-                let of = rounds.get(req_id).copied();
+                let of = rounds.cut(req_id);
                 requests.extend(tried(&event.payload, of, &requests, &day));
                 if let Some(round) = of.map(|of| &mut requests[of]) {
                     round.usage = round.usage.filter(|usage| !usage.says_nothing());
                 }
-                cut.insert(req_id);
             }
             _ => {}
         }
@@ -305,7 +297,7 @@ fn requests_for(events: &[Event], killed: Option<EventPayload>) -> Vec<KeptReque
     if let Some(payload) = &killed
         && let EventPayload::ModelUnfinished { req_id, .. } = payload
     {
-        let of = rounds.get(req_id).copied();
+        let of = rounds.place(req_id);
         let tried = tried(payload, of, &requests, &day);
         requests.extend(tried);
     }

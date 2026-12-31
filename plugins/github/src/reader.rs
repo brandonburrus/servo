@@ -10,12 +10,13 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::Value;
 use servo_agent_sdk::{
-    GitHubNeed, GitHubProblem, GitHubReader, GitHubRepository, GitHubWriter, OpenPage,
+    GitHubNeed, GitHubProblem, GitHubReader, GitHubRepository, GitHubWriter, OpenPage, SessionRef,
 };
 
 use crate::asker::Asker;
 use crate::repository::{Finder, Repository};
 use crate::signing;
+use crate::worked::worked_on;
 use crate::writer::Reach;
 
 /// How long one question may take.
@@ -92,6 +93,12 @@ impl GitHubReader for Reader {
         read(&said.await?)
     }
 
+    fn worked_on(&self, session: &dyn SessionRef) -> Vec<String> {
+        let kept = session.plugin_dir(crate::ID);
+        kept.and_then(|kept| worked_on(&kept).ok())
+            .unwrap_or_default()
+    }
+
     async fn job_log(&self, job: u64, most: usize) -> Result<String, GitHubProblem> {
         let repository = self.wanted().await?;
         let said = self
@@ -114,7 +121,8 @@ impl GitHubReader for Reader {
             return Ok(servo);
         }
         let repository = self.wanted().await?;
-        Ok(Arc::new(self.github.gh_writer(&self.folder, repository)))
+        let gh = self.github.gh_writer(&self.folder, repository)?;
+        Ok(Arc::new(gh))
     }
 
     async fn need(&self) -> Option<GitHubNeed> {

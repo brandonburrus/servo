@@ -1,5 +1,6 @@
 //! Who let a command run or kept it from running, and why, in words.
 
+use servo_agent_sdk::ASKED_FOR;
 use servo_agent_sdk::{
     Allowance, AllowedBy, ApprovalBy, EventPayload, InspectedStep, PagePart, PermissionAccess,
     PermissionCause, PermissionDecision, PermissionItem, PermissionMode, PermissionVerdict,
@@ -10,9 +11,6 @@ use super::book::Book;
 use super::figures::{time, tokens};
 use super::sheets::toned;
 use super::words::{asked_reviewer, first};
-
-/// The question that a yes to excuses a harm.
-const ASKED_FOR: &str = "asked_for";
 
 /// Why a command ran that nobody was asked about, as a sentence.
 pub(super) fn ran_because(allowed: &Allowance) -> String {

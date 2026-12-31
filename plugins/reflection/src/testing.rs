@@ -968,3 +968,12 @@ impl FrontendServices for Screen {
 
     fn quit(&self) {}
 }
+
+/// What `change` comes to, which has nothing to wait for.
+pub(crate) fn at_once<T>(change: impl Future<Output = T>) -> T {
+    let mut task = std::task::Context::from_waker(std::task::Waker::noop());
+    match std::pin::pin!(change).poll(&mut task) {
+        std::task::Poll::Ready(done) => done,
+        std::task::Poll::Pending => panic!("it waits for something"),
+    }
+}

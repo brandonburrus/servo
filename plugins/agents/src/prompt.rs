@@ -1,7 +1,7 @@
 //! The definitions block of the system prompt: each one by name and description.
 
 use async_trait::async_trait;
-use servo_agent_sdk::{PromptBlock, PromptContribution, PromptEntry, PromptEnv};
+use servo_agent_sdk::{PromptBlock, PromptContribution, PromptEntry, PromptEnv, brief};
 
 use crate::start::Agents;
 
@@ -29,7 +29,11 @@ impl DefinitionIndex {
             .definitions
             .iter()
             .map(|definition| {
-                let line = format!("- {}: {}", definition.name, brief(&definition.description));
+                let line = format!(
+                    "- {}: {}",
+                    definition.name,
+                    brief(&definition.description, DESCRIPTION_WORDS)
+                );
                 PromptEntry::line("agent definition", definition.name.to_string(), line)
             })
             .collect();
@@ -41,15 +45,6 @@ impl DefinitionIndex {
             text: format!("{INTRODUCTION}\n\n{}", lines.join("\n")),
             entries,
         })
-    }
-}
-
-/// A description on one line, with `...` where it was cut.
-fn brief(description: &str) -> String {
-    let words: Vec<&str> = description.split_whitespace().collect();
-    match words.get(..DESCRIPTION_WORDS) {
-        Some(kept) if words.len() > DESCRIPTION_WORDS => format!("{}...", kept.join(" ")),
-        _ => words.join(" "),
     }
 }
 

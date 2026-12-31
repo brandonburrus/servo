@@ -90,14 +90,14 @@ const SET_NAMES: [&str; 12] = [
     "verbose",
 ];
 /// The same for `shopt`. `nullglob` is not one, since it takes away a word that
-/// was read as an argument.
-const SHOPT_NAMES: [&str; 9] = [
+/// was read as an argument, and neither is `lastpipe`, with which the last part of a
+/// pipeline can move the shell itself.
+const SHOPT_NAMES: [&str; 8] = [
     "dotglob",
     "failglob",
     "globstar",
     "huponexit",
     "inherit_errexit",
-    "lastpipe",
     "nocaseglob",
     "nocasematch",
     "sourcepath",
@@ -642,10 +642,24 @@ impl Walker<'_> {
     }
 
     fn change_folder(&mut self, program: &str, rest: &[Word], scope: &Scope) -> Flow {
-        let operand = rest.iter().find(|word| {
+        // Nothing after `--` is an option, and `pushd +1` is none either.
+        let is_option = |word: &&Word| {
             word.known()
-                .is_none_or(|text| text == "-" || !text.starts_with('-'))
-        });
+                .is_some_and(|text| text.starts_with('-') && text != "-" && text != "--")
+        };
+        let options = rest.iter().take_while(is_option).count();
+        let (options, after) = rest.split_at(options);
+        let ended = usize::from(after.first().and_then(Word::known) == Some("--"));
+        let operand = after.get(ended);
+        // With `-n` these change only the list of folders.
+        if program != "cd" && options.iter().any(|word| word.known() == Some("-n")) {
+            if program == "pushd" {
+                for folder in moved(&scope.places, operand.and_then(Word::known)) {
+                    add_place(&mut self.visited, folder);
+                }
+            }
+            return Flow::stay(scope);
+        }
         // These go back to a folder the shell was in before.
         let named = operand.and_then(Word::known).unwrap_or_default();
         let back = named == "-"

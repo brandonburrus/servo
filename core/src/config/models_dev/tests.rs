@@ -353,6 +353,28 @@ fn a_listing_that_prices_fine_still_agrees_with_another_provider_that_does_too()
 }
 
 #[test]
+fn a_saved_tier_over_nothing_is_no_price() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = ModelCatalog::cache_path(dir.path());
+    let priced = |over: u64| {
+        let tier = serde_json::json!({"over": over, "input": 9, "output": 9});
+        let model = serde_json::json!({"input": 1, "output": 2, "tiers": [tier]});
+        let cache = serde_json::json!({"prices": {"p": {"m": model}}}).to_string();
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("made");
+        std::fs::write(&path, cache).expect("written");
+        ModelCatalog::load(&path)
+            .price_catalog()
+            .listings()
+            .next()
+            .expect("it is listed")
+            .2
+            .is_some()
+    };
+    assert!(priced(200_000));
+    assert!(!priced(0));
+}
+
+#[test]
 fn the_cache_round_trips_prices_with_their_cache_rates_and_tiers() {
     let tiered = r#"{"p": {"models": {"m": {"cost": {
             "input": 1.25, "output": 10, "cache_read": 0.125, "cache_write": 1.5,
@@ -865,6 +887,7 @@ async fn a_failed_refresh_leaves_the_last_good_catalog_alone() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = ModelCatalog::cache_path(dir.path());
     windows().save(&path).expect("an earlier cache");
+    let earlier = std::fs::read(&path).expect("the cache");
     let now = UNIX_EPOCH + Duration::from_secs(5_000);
 
     let refused = refresh(
@@ -889,7 +912,13 @@ async fn a_failed_refresh_leaves_the_last_good_catalog_alone() {
     let offline = refresh(&closed_port().await, &path, now).await.unwrap_err();
     assert!(offline.contains("could not reach"), "{offline}");
 
+    assert_eq!(
+        std::fs::read(&path).expect("the cache"),
+        earlier,
+        "a try never writes the cache"
+    );
     let kept = ModelCatalog::load(&path);
+    assert!(!kept.refresh_due(now + Duration::from_secs(60), MAX_AGE));
     assert_eq!(
         kept.windows,
         windows().windows,

@@ -517,8 +517,8 @@ def patch_of(repository: Repository) -> tuple[bytes, list[str], list[str]]:
     return patch, large, nested
 
 
-def warn_about_login(repository_folder: Path) -> None:
-    """Say so when the checkout keeps a login that a command could push with."""
+def keeps_login(repository_folder: Path) -> bool:
+    """Whether the checkout keeps a login that a command could push with."""
     found = subprocess.run(
         [
             "git",
@@ -534,11 +534,7 @@ def warn_about_login(repository_folder: Path) -> None:
         cwd=repository_folder,
     )
     readable = platform.system() != "Linux" or "extraheader" in found.stdout.lower()
-    if found.stdout.strip() and readable:
-        warning(
-            "the checkout keeps the job's token, which Servo's commands can read. "
-            "Set persist-credentials: false on actions/checkout"
-        )
+    return bool(found.stdout.strip()) and readable
 
 
 def work() -> None:
@@ -559,8 +555,16 @@ def work() -> None:
             set_output("exit-code", "2")
             error(f"{why} The action stopped before Servo started. See {DOCS}#who-can-start-a-run")
             return
+    if keeps_login(workspace):
+        problem = (
+            "the checkout keeps the job's token, which Servo's commands can read. "
+            "Set persist-credentials: false on actions/checkout"
+        )
+        if not verdict.trusted:
+            raise ActionError(f"{problem} to use allow-untrusted")
+        warning(problem)
+    if not verdict.trusted:
         warning(f"{why} It goes on because allow-untrusted is true.")
-    warn_about_login(workspace)
     # After the verdict, since a fork's run has no secrets, and that is not the reason to give.
     if not inputs.config and not inputs.key:
         raise ActionError(

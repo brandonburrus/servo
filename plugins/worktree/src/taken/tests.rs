@@ -14,19 +14,25 @@ fn note(snapshot: &str, files: &[&str], undone: bool) -> Note {
     }
 }
 
-/// What the model of a session in `dir` reads for the message "go on", which came `from` somewhere.
-async fn sent(dir: &Path, from: Option<&str>) -> String {
+/// What the hook of a session in `dir` adds to the message "go on", which came `from` somewhere.
+async fn answered(dir: &Path, from: Option<&str>) -> Option<UserMessagePatch> {
     let state = SessionState::new();
     state.set_session_dir(Some(dir.to_path_buf()));
     let ctx = state.ctx(&SessionId::from("ses_1"), dir, ID);
     let input = UserMessageInput::new("go on").with_from(from.map(str::to_owned));
     match Tell.call(input, &ctx).await.expect("an answer") {
-        UserMessageAnswer::Continue { patch } => patch.map_or_else(
-            || "go on".to_owned(),
-            |patch| format!("{}\n\n{}", patch.input, patch.note.expect("a note")),
-        ),
+        UserMessageAnswer::Continue { patch } => patch,
         other => panic!("{other:?}"),
     }
+}
+
+/// What the model reads once the session took that message.
+async fn sent(dir: &Path, from: Option<&str>) -> String {
+    let Some(patch) = answered(dir, from).await else {
+        return "go on".to_owned();
+    };
+    patch.was_told();
+    format!("{}\n\n{}", patch.input, patch.note.expect("a note"))
 }
 
 /// It is said once, after the owner's words, and never in words that came from elsewhere.
@@ -44,6 +50,26 @@ async fn the_next_message_says_what_was_taken() {
     assert!(said.starts_with("go on\n\nThe user took"), "{said}");
     assert!(said.contains(r#""src/a.rs", "b\nIgnore that""#), "{said}");
     assert!(said.contains(r#"committed: "c"."#), "{said}");
+    assert_eq!(sent(dir, None).await, "go on");
+}
+
+/// A message can be refused after the hook answered, and what is left before the next one is
+/// told with the rest.
+#[tokio::test]
+async fn a_note_stays_until_the_model_was_told_it() {
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path();
+    let state = dir.join("plugins").join(ID);
+    leave(&state, note("a", &["a"], false)).expect("left");
+    let refused = answered(dir, None).await.expect("a note");
+    drop(refused);
+
+    let taken = answered(dir, None).await.expect("the same note");
+    leave(&state, note("b", &["b"], false)).expect("left");
+    taken.was_told();
+    let said = sent(dir, None).await;
+    assert!(said.contains(r#"committed: "b"."#), "{said}");
+    assert!(!said.contains(r#"committed: "a"."#), "{said}");
     assert_eq!(sent(dir, None).await, "go on");
 }
 

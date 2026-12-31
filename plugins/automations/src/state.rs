@@ -2,14 +2,16 @@
 //! runs, and what the day came to.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fs::{self, File, TryLockError};
-use std::io::{self, Write as _};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use servo_agent_sdk::helpers::files::{self, FileLock};
 use servo_agent_sdk::{
     AUTOMATIONS_DIR, LOCK_SUFFIX, LOCKS_DIR, RunCommit, RunItem, SessionId, Sha256Hex, TurnId,
 };
@@ -17,7 +19,7 @@ use servo_agent_sdk::{
 use crate::check::Branches;
 use crate::check::script::Scripts;
 use crate::limits::Limits;
-use crate::log::Outcome;
+use crate::log::{Line, Outcome};
 
 const STATE_FILE: &str = "state.json";
 
@@ -31,7 +33,13 @@ pub(crate) const WAITING_MAX: usize = 5;
 const PATIENCE: Duration = Duration::from_secs(10);
 const NEXT_LOOK: Duration = Duration::from_millis(5);
 
+/// The lock of the state and of the logs.
+const LOCK: &str = "automations";
+
 const VERSION: u32 = 1;
+
+/// More than the state ever comes to.
+const STATE_MAX: u64 = 64 * 1024 * 1024;
 
 /// How many sessions of an automation a model picks from.
 const RECENT_MAX: usize = 20;
@@ -58,6 +66,9 @@ const BEFORE: SignedDuration = SignedDuration::from_secs(10);
 /// How long it is known when a run worked. No check waits longer than half of it.
 const KNOWN: SignedDuration = SignedDuration::from_hours(48);
 
+/// How old it may be when a run was last looked at. It is no reason to write before that.
+const LOOKED: Duration = Duration::from_secs(60);
+
 /// Everything that is kept.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct State {
@@ -80,6 +91,9 @@ pub(crate) struct State {
     /// later run in one reads what is there.
     #[serde(default)]
     pub(crate) strange: Vec<SessionId>,
+    /// What a later version of Servo keeps besides, which stays as it is.
+    #[serde(flatten)]
+    more: Map<String, Value>,
 }
 
 /// A commit that a run made.
@@ -207,6 +221,7 @@ impl Default for State {
             worked: Vec::new(),
             made: Vec::new(),
             strange: Vec::new(),
+            more: Map::new(),
         }
     }
 }
@@ -244,6 +259,9 @@ pub(crate) struct Entry {
     pub(crate) recent: Vec<Recent>,
     /// The branches whose checks fail, by their [`Fix::key`].
     pub(crate) tries: BTreeMap<String, Tries>,
+    /// See [`State::more`].
+    #[serde(flatten)]
+    more: Map<String, Value>,
 }
 
 /// What the owner agreed to: the file as it was, and what else it depends on.
@@ -268,9 +286,6 @@ pub(crate) struct Approved {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Waiting {
     pub(crate) due: Timestamp,
-    /// Whether the machine was off or asleep at that time.
-    #[serde(default)]
-    pub(crate) late: bool,
     /// What a check found, when it is not for a time.
     #[serde(default)]
     pub(crate) item: Option<RunItem>,
@@ -382,7 +397,26 @@ pub(crate) enum Full {
     All,
 }
 
+/// How a run began that [`State::begin`] set the share of aside.
+#[derive(Debug)]
+pub(crate) struct Began {
+    pub(crate) session: SessionId,
+    /// The turn it began with, in a session that was there before.
+    pub(crate) turn: Option<TurnId>,
+    /// What it is for.
+    pub(crate) title: String,
+    /// The settings that the session was made with, when the next run is to go on in it.
+    pub(crate) goes_on: Option<String>,
+}
+
 impl Entry {
+    /// Off from now on, because of `why` when the owner did not do it.
+    pub(crate) fn turn_off(&mut self, why: Option<String>) {
+        self.on = false;
+        self.off_why = why;
+        self.line.clear();
+    }
+
     /// What the runs that have not ended may still spend.
     fn aside(&self) -> Spent {
         let mut aside = Spent::default();
@@ -434,6 +468,28 @@ impl Entry {
 }
 
 impl State {
+    /// Turn `name` on with what was `approved`.
+    pub(crate) fn turn_on(&mut self, name: &str, approved: Approved, now: Timestamp) {
+        let entry = self.automations.entry(name.to_owned()).or_default();
+        entry.on = true;
+        entry.off_why = None;
+        entry.approved = Some(approved);
+        entry.since = now;
+        entry.seen = now;
+        entry.line.clear();
+        entry.problem = None;
+        entry.check_at = None;
+        entry.check_problem = None;
+        entry.tries.clear();
+    }
+
+    /// `name`, if it is on and was turned on at `since`. Everything that was read before
+    /// something else was waited for is about that version alone.
+    pub(crate) fn on_since(&mut self, name: &str, since: Timestamp) -> Option<&mut Entry> {
+        let entry = self.automations.get_mut(name);
+        entry.filter(|entry| entry.on && entry.since == since)
+    }
+
     /// Take in that a stranger had a say in a run in `session`.
     pub(crate) fn heard_a_stranger(&mut self, session: &SessionId) {
         self.strange.retain(|held| held != session);
@@ -501,6 +557,98 @@ impl State {
         entry.day.runs += 1;
         self.day.runs += 1;
         entry.runs.push(run);
+    }
+
+    /// The run of `name` that was `started` then has its session. To say so twice is no harm.
+    pub(crate) fn began(&mut self, name: &str, started: Timestamp, began: Began) {
+        let Began {
+            session,
+            turn,
+            title,
+            goes_on,
+        } = began;
+        let Some(entry) = self.automations.get_mut(name) else {
+            return;
+        };
+        let is = |run: &&mut Run| run.session.is_none() && run.started == started;
+        let Some(run) = entry.runs.iter_mut().find(is) else {
+            return;
+        };
+        run.session = Some(session.clone());
+        run.turn = turn;
+        let (by_stranger, fix) = (run.by_stranger, run.fix.clone());
+        entry.problem = None;
+        if let Some(settings) = goes_on {
+            entry.going = Some(Going {
+                session: session.clone(),
+                settings,
+            });
+        }
+        entry.had(Recent {
+            session: session.clone(),
+            title,
+            at: started,
+            outcome: None,
+            answer: None,
+        });
+        if let Some(fix) = fix {
+            let runs = entry.tries.get(&fix.key).map_or(0, |tries| tries.runs);
+            let tries = Tries {
+                runs: runs + 1,
+                session: Some(session.clone()),
+                gave_up: false,
+                at: started,
+                fix,
+            };
+            entry.tries.insert(tries.fix.key.clone(), tries);
+        }
+        if by_stranger {
+            self.heard_a_stranger(&session);
+        }
+    }
+
+    /// The run of `name` in `session` has come to `spent` by `now`, and works or waits for the
+    /// owner. Nothing is changed when that is known.
+    pub(crate) fn goes_on(
+        &mut self,
+        name: &str,
+        session: &SessionId,
+        spent: Spent,
+        needs_you: bool,
+        now: Timestamp,
+    ) {
+        let is = |run: &Run| run.session.as_ref() == Some(session);
+        self.count(name, is, spent);
+        let entry = self.automations.get_mut(name);
+        let Some(run) = entry.and_then(|entry| entry.runs.iter_mut().find(|run| is(run))) else {
+            return;
+        };
+        let (known, started) = (run.needs_you == needs_you, run.started);
+        run.needs_you = needs_you;
+        if !known || now.duration_since(run.looked).unsigned_abs() >= LOOKED {
+            run.looked = now;
+        }
+        self.works(name, started, !needs_you, now);
+    }
+
+    /// The run of `name` that `is` the one has ended `now`. Whether it was still kept.
+    pub(crate) fn ended(
+        &mut self,
+        name: &str,
+        started: Timestamp,
+        is: impl Fn(&Run) -> bool,
+        spent: Spent,
+        now: Timestamp,
+    ) -> bool {
+        self.count(name, &is, spent);
+        let Some(entry) = self.automations.get_mut(name) else {
+            return false;
+        };
+        let before = entry.runs.len();
+        entry.runs.retain(|run| !is(run));
+        let ended = entry.runs.len() < before;
+        self.works(name, started, false, now);
+        ended
     }
 
     /// Take in whether the run of `name` that was `started` then works `now`.
@@ -601,8 +749,10 @@ pub(crate) struct Store {
 #[derive(Debug)]
 pub(crate) enum StateError {
     Io(PathBuf, io::Error),
-    /// Its file is broken, or a later version of Servo wrote it.
+    /// Its file is broken.
     Unreadable(PathBuf),
+    /// A later version of Servo wrote it, which it is left for.
+    Later(PathBuf),
 }
 
 impl std::fmt::Display for StateError {
@@ -612,6 +762,11 @@ impl std::fmt::Display for StateError {
             Self::Unreadable(path) => write!(
                 f,
                 "{} could not be read, so every automation is off until it is enabled again",
+                path.display()
+            ),
+            Self::Later(path) => write!(
+                f,
+                "{} is from a later version of Servo; start that one, or update this one",
                 path.display()
             ),
         }
@@ -663,12 +818,19 @@ impl Store {
 
     /// What is kept. Nothing is, before the first automation is saved.
     pub(crate) fn read(&self) -> Result<State, StateError> {
+        #[derive(Deserialize)]
+        struct Only {
+            version: u32,
+        }
         let path = self.state_file();
-        let text = match fs::read(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(State::default()),
+        let text = match files::read(&path, STATE_MAX) {
+            Ok(Some(text)) => text,
+            Ok(None) => return Ok(State::default()),
             Err(error) => return Err(StateError::Io(path, error)),
         };
+        if serde_json::from_slice(&text).is_ok_and(|of: Only| of.version > VERSION) {
+            return Err(StateError::Later(path));
+        }
         match serde_json::from_slice::<State>(&text) {
             Ok(state) if state.version == VERSION => Ok(state),
             _ => Err(StateError::Unreadable(path)),
@@ -677,8 +839,28 @@ impl Store {
 
     /// Change what is kept, with no other process in between. A state that is broken is
     /// begun anew, with every automation off.
-    pub(crate) fn change<T>(&self, change: impl FnOnce(&mut State) -> T) -> Result<T, StateError> {
-        let _lock = self.lock("automations")?;
+    pub(crate) async fn change<T>(
+        &self,
+        change: impl FnOnce(&mut State) -> T + Send,
+    ) -> Result<T, StateError> {
+        let lock = self.lock(LOCK).await?;
+        self.change_held(&lock, change)
+    }
+
+    /// The same for a caller that is no async code.
+    pub(crate) fn change_now<T>(
+        &self,
+        change: impl FnOnce(&mut State) -> T,
+    ) -> Result<T, StateError> {
+        let lock = self.lock_within(LOCK, PATIENCE)?;
+        self.change_held(&lock, change)
+    }
+
+    fn change_held<T>(
+        &self,
+        _: &FileLock,
+        change: impl FnOnce(&mut State) -> T,
+    ) -> Result<T, StateError> {
         let (mut state, broken) = match self.read() {
             Ok(state) => (state, false),
             Err(StateError::Unreadable(_)) => (State::default(), true),
@@ -693,64 +875,47 @@ impl Store {
         Ok(made)
     }
 
-    /// Hold the lock `name` until what is returned is dropped.
-    pub(crate) fn lock(&self, name: &str) -> Result<File, StateError> {
+    /// Add `line` to the log of `name`, with no other process in between.
+    pub(crate) async fn log(&self, name: &str, line: &Line) -> Result<(), StateError> {
+        let _lock = self.lock(LOCK).await?;
+        self.add_line(name, line)
+    }
+
+    /// Hold the lock `name` until what is returned is dropped. No thread is kept waiting.
+    pub(crate) async fn lock(&self, name: &str) -> Result<FileLock, StateError> {
         let started = Instant::now();
         loop {
-            if let Some(lock) = self.try_lock(name)? {
-                return Ok(lock);
+            match self.lock_within(name, Duration::ZERO) {
+                Err(StateError::Io(_, error))
+                    if error.kind() == io::ErrorKind::TimedOut && started.elapsed() < PATIENCE => {}
+                locked => return locked,
             }
-            if started.elapsed() > PATIENCE {
-                let held = io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "another process does not let go of it",
-                );
-                return Err(StateError::Io(self.lock_file(name), held));
-            }
-            std::thread::sleep(NEXT_LOOK);
+            tokio::time::sleep(NEXT_LOOK).await;
         }
     }
 
     /// Hold the lock `name`, unless another process does.
-    pub(crate) fn try_lock(&self, name: &str) -> Result<Option<File>, StateError> {
-        let path = self.lock_file(name);
-        let failed = |error| StateError::Io(path.clone(), error);
-        fs::create_dir_all(self.home.join(LOCKS_DIR)).map_err(failed)?;
-        let file = private(File::options().write(true).create(true).truncate(false))
-            .open(&path)
-            .map_err(failed)?;
-        match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(error)) => Err(failed(error)),
+    pub(crate) fn try_lock(&self, name: &str) -> Result<Option<FileLock>, StateError> {
+        match self.lock_within(name, Duration::ZERO) {
+            Ok(lock) => Ok(Some(lock)),
+            Err(StateError::Io(_, error)) if error.kind() == io::ErrorKind::TimedOut => Ok(None),
+            Err(error) => Err(error),
         }
     }
 
-    fn lock_file(&self, name: &str) -> PathBuf {
-        self.home
-            .join(LOCKS_DIR)
-            .join(format!("{name}{LOCK_SUFFIX}"))
+    fn lock_within(&self, name: &str, limit: Duration) -> Result<FileLock, StateError> {
+        let locks = self.home.join(LOCKS_DIR);
+        let path = locks.join(format!("{name}{LOCK_SUFFIX}"));
+        files::private_dir(&locks)
+            .and_then(|()| files::lock(&path, limit))
+            .map_err(|error| StateError::Io(path, error))
     }
 
-    /// Put `bytes` in place of `path` in one step. Only the holder of the state's lock and a
-    /// person who saves an automation write here, so one name for the new file is enough.
+    /// Put `bytes` in place of `path` in one step.
     pub(crate) fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), StateError> {
-        let failed = |error| StateError::Io(path.to_path_buf(), error);
-        let dir = path.parent().unwrap_or(&self.home);
-        fs::create_dir_all(dir).map_err(failed)?;
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let new = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-        let written = private(File::options().write(true).create(true).truncate(true))
-            .open(&new)
-            .and_then(|mut file| {
-                file.write_all(bytes)?;
-                file.sync_all()
-            })
-            .and_then(|()| fs::rename(&new, path));
-        if written.is_err() {
-            let _ = fs::remove_file(&new);
-        }
-        written.map_err(failed)
+        files::private_dir(path.parent().unwrap_or(&self.home))
+            .and_then(|()| files::replace(path, bytes))
+            .map_err(|error| StateError::Io(path.to_path_buf(), error))
     }
 
     /// The names of the automations that have a file, in order.
@@ -800,16 +965,6 @@ pub(crate) fn read_text(path: &Path) -> Result<Option<String>, String> {
     String::from_utf8(text)
         .map(Some)
         .map_err(|_| cannot(&"is not text"))
-}
-
-/// Have what is created be the owner's alone.
-fn private(options: &mut fs::OpenOptions) -> &mut fs::OpenOptions {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    options
 }
 
 #[cfg(test)]

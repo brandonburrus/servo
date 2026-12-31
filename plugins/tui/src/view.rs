@@ -628,7 +628,7 @@ impl<'a> From<&'a App> for View<'a> {
             flash: app.flash(),
             hover: app.hover,
             since: app.since,
-            lights: (app.lights, app.look.lights),
+            lights: (app.lights, app.look.prompt_lights),
             holds: app.look.motion,
             thinking: app.look.thinking,
             rows: &app.look.rows,

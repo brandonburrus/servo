@@ -72,30 +72,7 @@ impl HookPoint {
     /// The wire name, as the log spells it.
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::SessionStart => "session_start",
-            Self::SessionEnd => "session_end",
-            Self::TurnStart => "turn_start",
-            Self::UserMessage => "user_message",
-            Self::ModelRequest => "model_request",
-            Self::ModelResponse => "model_response",
-            Self::ToolBefore => "tool_before",
-            Self::ToolAfter => "tool_after",
-            Self::Headless => "headless",
-            Self::InstructionsLoaded => "instructions_loaded",
-            Self::PreTurnEnd => "pre_turn_end",
-            Self::TurnEnd => "turn_end",
-            Self::Interrupt => "interrupt",
-            Self::PreCompaction => "pre_compaction",
-            Self::PostCompaction => "post_compaction",
-            Self::PermissionRequest => "permission_request",
-            Self::WorktreeCreate => "worktree_create",
-            Self::WorktreeRemove => "worktree_remove",
-            Self::PreModelSwitch => "pre_model_switch",
-            Self::PostModelSwitch => "post_model_switch",
-            Self::McpElicitation => "mcp_elicitation",
-            Self::McpElicitationResult => "mcp_elicitation_result",
-        }
+        crate::protocol::wire_name(&self)
     }
 
     /// Whether an answer here can end the turn.

@@ -11,7 +11,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use servo_agent_sdk::{
     CommandHook, ConfigScope, Error, HookPoint, HostContext, OutsideSandbox, PluginConfig, Result,
-    SettingsLayer,
+    SecretName, SettingsLayer,
 };
 use url::Url;
 
@@ -468,18 +468,18 @@ fn parse_http(entry: &HandlerKeys, scope: ConfigScope, file: &str, key: &str) ->
                                 "expected a string or { \"secret\": \"<name>\" }",
                             ));
                         };
-                        if !is_valid_secret_name(logical) {
+                        let Some(secret) = SecretName::parse(logical) else {
                             return Err(fail(
                                 file,
                                 &format!("{key}.headers.{name}"),
                                 "invalid secret name",
                             ));
-                        }
+                        };
                         // Trust in a project is no permission to send it any stored secret.
                         if scope == ConfigScope::Project
                             && !PROJECT_SECRETS
                                 .iter()
-                                .any(|start| logical.starts_with(start))
+                                .any(|start| secret.as_str().starts_with(start))
                         {
                             return Err(fail(
                                 file,
@@ -490,7 +490,7 @@ fn parse_http(entry: &HandlerKeys, scope: ConfigScope, file: &str, key: &str) ->
                                 ),
                             ));
                         }
-                        HeaderSource::Secret(logical.clone())
+                        HeaderSource::Secret(secret.as_str().to_owned())
                     }
                     _ => {
                         return Err(fail(
@@ -524,16 +524,6 @@ fn string<'a>(value: Option<&'a Value>, field: &str, file: &str, key: &str) -> R
 
 /// How the stored secrets begin that the hooks of a project can name.
 const PROJECT_SECRETS: [&str; 2] = ["hooks-", "hooks/"];
-
-fn is_valid_secret_name(name: &str) -> bool {
-    (1..=200).contains(&name.len())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'))
-        && !name.starts_with('/')
-        && !name.ends_with('/')
-        && !name.contains("//")
-}
 
 fn parse_event(name: &str) -> Option<HookPoint> {
     EVENTS.iter().copied().find(|point| point.as_str() == name)

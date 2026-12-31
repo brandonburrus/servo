@@ -1,27 +1,9 @@
 //! What the owner and the model read about a goal.
 
-use servo_agent_sdk::display_safe;
+pub(crate) use servo_agent_sdk::end_of as tail;
+pub(crate) use servo_agent_sdk::helpers::words::line;
 
 use crate::goal::Goal;
-
-/// `text` on one line that draws as itself, with at most `most` characters.
-pub(crate) fn line(text: &str, most: usize) -> String {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let line = display_safe(&words.join(" ")).trim().to_owned();
-    if line.chars().count() <= most {
-        return line;
-    }
-    line.chars().take(most - 1).chain(['…']).collect()
-}
-
-/// The last `most` bytes of `text`, from the start of a character.
-pub(crate) fn tail(text: &str, most: usize) -> &str {
-    let mut from = text.len().saturating_sub(most);
-    while !text.is_char_boundary(from) {
-        from += 1;
-    }
-    &text[from..]
-}
 
 pub(crate) fn dollars(micros: u64) -> String {
     format!("${:.2}", micros as f64 / 1_000_000.0)

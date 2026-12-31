@@ -398,6 +398,31 @@ fn a_job_listens_on_no_port_that_it_could_not_be_allowed() {
 }
 
 #[test]
+fn what_steers_git_is_known_by_where_it_is() {
+    let is = |path: &str| steers_git(Path::new(path));
+    for path in [
+        ".git/config",
+        "a/.git/config.worktree",
+        "tools/x.git/hooks/pre-commit",
+        ".git/modules/a/config",
+        ".git/modules/a/b/hooks",
+        ".git/worktrees/one/config.worktree",
+    ] {
+        assert!(is(path), "{path}");
+    }
+    for path in [
+        "config",
+        ".git",
+        "tools/x.git/sub/config",
+        ".git/refs/heads/config",
+        ".git/worktrees/config",
+        "x.github/config",
+    ] {
+        assert!(!is(path), "{path}");
+    }
+}
+
+#[test]
 fn an_address_is_the_same_one_behind_a_translating_network() {
     let policy = NetworkPolicy {
         deny: vec![rule("203.0.113.7")],

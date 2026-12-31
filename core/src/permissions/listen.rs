@@ -43,17 +43,13 @@ impl Permissions {
         }
 
         let (config_listen, session_listen, project_listen) = {
-            let state = self.state();
-            let project_listen = state
-                .grants
-                .as_ref()
-                .zip(state.project.as_deref())
-                .map_or_else(Vec::new, |(grants, root)| grants.listen(root));
+            let project_listen = self.project_ports();
+            let state = self.look();
             (
                 posture
                     .map(|posture| posture.network.listen.clone())
                     .unwrap_or_default(),
-                state.granted.listen.clone(),
+                state.chose.granted.listen.clone(),
                 project_listen,
             )
         };

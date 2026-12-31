@@ -120,7 +120,7 @@ async fn a_server_that_hangs_up_during_the_handshake_fails_with_a_one_line_reaso
     .expect_err("there is nobody to answer");
 
     match error {
-        StartError::Failed(detail) => {
+        StartError::Ended(detail) => {
             assert!(!detail.is_empty());
             assert!(!detail.contains('\n'), "{detail:?}");
         }

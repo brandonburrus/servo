@@ -326,7 +326,7 @@ async fn whoever_starts_servo_is_told_once_what_ran_since_the_last_start() {
             ended: Some(at(ended)),
             ..Line::skipped(at(ended), by, outcome, "")
         };
-        store.log("news", &line).expect("a line");
+        store.add_line("news", &line).expect("a line");
     };
     log("2026-12-27T08:00", By::Time, Outcome::Completed);
     assert_eq!(

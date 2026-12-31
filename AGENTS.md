@@ -132,6 +132,8 @@ Load the skill before the work, not after it goes wrong.
   process behavior.
 - `testing/project-walk/`: cases that hold core's project walk and the sandbox
   plugin's copy to each other.
+- `testing/jsonc/`: cases that hold the dialects of the config files and of the
+  terminal's `keybinds.json` to each other.
 - `testing/docs-markdown/`: cases that hold the Markdown of `servo docs` to the docs
   site's.
 - `fuzz/`: its own workspace, run nightly. `quality/`: the benchmark against other agents

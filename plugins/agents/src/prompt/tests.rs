@@ -50,9 +50,12 @@ fn with_no_definitions_there_is_no_block() {
 #[test]
 fn a_description_is_cut_after_sixty_words() {
     let words = |count: usize| vec!["word"; count].join(" ");
-    assert_eq!(brief(&words(60)), words(60));
-    assert_eq!(brief(&words(61)), format!("{}...", words(60)));
-    assert_eq!(brief("one"), "one");
+    assert_eq!(brief(&words(60), DESCRIPTION_WORDS), words(60));
+    assert_eq!(
+        brief(&words(61), DESCRIPTION_WORDS),
+        format!("{}...", words(60))
+    );
+    assert_eq!(brief("one", DESCRIPTION_WORDS), "one");
 }
 
 /// The user names a program, or the model does not hear of it, also where one worked before.

@@ -2,8 +2,7 @@
 
 use std::time::Duration;
 
-use servo_agent_sdk::{Error, ExitStatus, SessionCtx, Signal, SpawnSpec};
-use tokio::io::AsyncReadExt as _;
+use servo_agent_sdk::{ExitStatus, RunLimits, SessionCtx, SpawnSpec};
 
 use crate::words::tail;
 
@@ -20,64 +19,49 @@ pub(crate) struct Ended {
     pub(crate) output: String,
 }
 
-/// Run `line` in the shell, in the session's folder and its sandbox.
-async fn run(ctx: &SessionCtx, line: &str, within: Duration) -> Result<Ended, String> {
-    let spec = SpawnSpec::new("bash", ctx.cwd()).with_args(vec!["-c".to_owned(), line.to_owned()]);
-    let mut child = ctx.spawn(spec).await.map_err(|error| error.to_string())?;
-    // It also ends when nobody waits for it any more.
-    let group = Group(child.signal_handle());
-    let mut printed = Vec::new();
-    let mut output = child.output();
-    let ended = tokio::time::timeout(within, async {
-        let mut piece = [0; 8 * 1024];
-        loop {
-            let read = output
-                .read(&mut piece)
-                .await
-                .map_err(|error| Error::Other(error.to_string()))?;
-            if read == 0 {
-                break;
-            }
-            printed.extend_from_slice(&piece[..read]);
-            if printed.len() > 4 * OUTPUT {
-                printed.drain(..printed.len() - OUTPUT);
-            }
-        }
-        child.wait().await
-    })
-    .await;
-    drop(group);
-    let printed = servo_agent_sdk::without_escapes(&String::from_utf8_lossy(&printed)).to_string();
-    let output = ctx.redact(tail(printed.trim_end(), OUTPUT));
-    match ended {
-        Ok(Ok(how)) => Ok(Ended { how, output }),
-        Ok(Err(error)) => Err(error.to_string()),
-        Err(_) => Err(format!(
-            "it was still running after {} minutes",
-            within.as_secs() / 60
-        )),
-    }
+/// What of a command's printing is kept.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    /// Standard output and standard error, in the order they were written.
+    All,
+    /// Standard output alone, for an answer that is read.
+    Answer,
 }
 
-/// Stops a command with everything it left running.
-struct Group(Option<std::sync::Arc<dyn servo_agent_sdk::ProcessSignal>>);
-
-impl Drop for Group {
-    fn drop(&mut self) {
-        if let Some(group) = &self.0 {
-            let _ = group.signal_group(Signal::Kill);
-        }
-    }
+/// Run `line` in the shell, in the session's folder and its sandbox.
+async fn run(ctx: &SessionCtx, line: &str, within: Duration, keep: Keep) -> Result<Ended, String> {
+    let spec = SpawnSpec::new("bash", ctx.cwd())
+        .with_args(vec!["-c".to_owned(), line.to_owned()])
+        .with_errors_apart(keep == Keep::Answer);
+    let limits = RunLimits::new(within, OUTPUT).with_keep(servo_agent_sdk::Keep::End);
+    let ended = ctx.run_to_end(spec, limits).await;
+    let ended = ended.map_err(|error| error.to_string())?;
+    let Some(how) = ended.status else {
+        return Err(format!(
+            "it was still running after {} minutes",
+            within.as_secs() / 60
+        ));
+    };
+    let printed = String::from_utf8_lossy(&ended.output);
+    let printed = servo_agent_sdk::without_escapes(&printed).to_string();
+    let output = ctx.redact(tail(printed.trim_end(), OUTPUT));
+    Ok(Ended { how, output })
 }
 
 /// Run the owner's check.
 pub(crate) async fn check(ctx: &SessionCtx, line: &str) -> Result<Ended, String> {
-    run(ctx, line, CHECK).await
+    run(ctx, line, CHECK, Keep::All).await
 }
 
 /// The commit that is checked out, if this is a repository of git.
 pub(crate) async fn head(ctx: &SessionCtx) -> Option<String> {
-    let said = run(ctx, "git rev-parse --verify --quiet HEAD", GIT).await;
+    let said = run(
+        ctx,
+        "git rev-parse --verify --quiet HEAD",
+        GIT,
+        Keep::Answer,
+    )
+    .await;
     let said = said.ok().filter(|ended| ended.how.success())?;
     let id = said.output.trim();
     let is_id = id.len() >= 40 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
@@ -90,7 +74,7 @@ pub(crate) async fn changed(ctx: &SessionCtx, since: Option<&str>) -> Option<Str
         "git diff --stat=160 {} -- && git status --short",
         since.unwrap_or("HEAD")
     );
-    let said = run(ctx, &line, GIT).await.ok()?;
+    let said = run(ctx, &line, GIT, Keep::Answer).await.ok()?;
     said.how.success().then_some(said.output)
 }
 

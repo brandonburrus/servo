@@ -9,12 +9,16 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use servo_agent_sdk::helpers::files;
 use servo_agent_sdk::{
     Result, SessionCtx, UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch,
 };
 
 /// What is still to be told, in the state folder of the plugin.
 const FILE: &str = "taken.json";
+
+/// The most that is read of what is still to be told.
+const MOST: u64 = 16 * 1024 * 1024;
 
 /// How many files are named.
 const NAMED: usize = 50;
@@ -60,11 +64,7 @@ impl Note {
 }
 
 fn read(path: &Path) -> io::Result<Vec<Note>> {
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(error),
-    }
+    files::read_json(path, MOST).map(Option::unwrap_or_default)
 }
 
 /// Have the model of the session whose state of this plugin is in `state` told of `note`
@@ -84,10 +84,22 @@ pub fn leave(state: &Path, note: Note) -> io::Result<()> {
         }
         None => notes.push(note),
     }
-    fs::create_dir_all(state)?;
-    let fresh = state.join(format!("{FILE}.tmp"));
-    fs::write(&fresh, serde_json::to_vec(&notes)?)?;
-    fs::rename(fresh, path)
+    files::private_dir(state)?;
+    files::replace(&path, &serde_json::to_vec(&notes)?)
+}
+
+/// The model was told of `told`. What was left since stays.
+fn forget(path: &Path, told: &[Note]) -> io::Result<()> {
+    let mut notes = read(path)?;
+    for note in told {
+        if let Some(at) = notes.iter().position(|kept| kept == note) {
+            notes.remove(at);
+        }
+    }
+    if notes.is_empty() {
+        return fs::remove_file(path);
+    }
+    files::replace(path, &serde_json::to_vec(&notes)?)
 }
 
 /// Says it with the owner's next message.
@@ -109,14 +121,20 @@ impl UserMessageHook for Tell {
         if notes.is_empty() {
             return Ok(UserMessageAnswer::unchanged());
         }
-        if let Err(error) = fs::remove_file(&path) {
-            ctx.warn(
-                &format!("the model is told again of the files that came from a fork: {error}"),
-                "check the permissions of the session's folder",
-            );
-        }
-        let told: Vec<String> = notes.iter().map(Note::said).collect();
-        let patch = UserMessagePatch::new(input.input).with_note(Some(told.join("\n")));
+        let said: Vec<String> = notes.iter().map(Note::said).collect();
+        let ctx = ctx.clone();
+        let patch = UserMessagePatch::new(input.input)
+            .with_note(Some(said.join("\n")))
+            .when_told(move || {
+                if let Err(error) = forget(&path, &notes) {
+                    ctx.warn(
+                        &format!(
+                            "the model is told again of the files that came from a fork: {error}"
+                        ),
+                        "check the permissions of the session's folder",
+                    );
+                }
+            });
         Ok(UserMessageAnswer::Continue { patch: Some(patch) })
     }
 }

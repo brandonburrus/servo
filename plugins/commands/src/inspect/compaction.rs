@@ -5,14 +5,12 @@ use servo_agent_sdk::{
     BrowserCell, BrowserRow, COMPACTION_PURPOSE, ContextOp, EventPayload, InspectedStep, Message,
     ModelNames, MsgId, PagePart, Role, StepKind,
 };
+use servo_agent_sdk::{CHANGED_NOTHING, SUMMARY_PREFIX};
 
 use super::book::{Book, Log};
 use super::figures::{count, share, time, tokens};
 use super::sheets::{link, toned};
 use super::words::failed;
-
-/// What the model reads before a summary.
-const SENT_AS: &str = "[summary of earlier context]\n";
 
 /// What came of a compaction.
 pub(super) enum Came<'a> {
@@ -33,7 +31,7 @@ impl<'a> Came<'a> {
         let why = step.events.iter().find_map(|event| match &event.payload {
             EventPayload::Warning { message, hint, .. } => {
                 // That it changed nothing is said above it.
-                let (_, why) = message.split_once("changed nothing: ").unwrap_or_default();
+                let (_, why) = message.split_once(CHANGED_NOTHING).unwrap_or_default();
                 let why = if why.is_empty() { message } else { why };
                 Some(Self::Failed(why, hint.as_deref()))
             }
@@ -338,7 +336,7 @@ impl Book {
             return None;
         };
         let text = message.text();
-        let said = text.strip_prefix(SENT_AS)?;
+        let said = text.strip_prefix(SUMMARY_PREFIX)?;
         let (ids, _) = log
             .steps
             .iter()

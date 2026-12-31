@@ -7,13 +7,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
-use std::io::{self, Read as _};
+use std::io;
 use std::path::{Component, Path};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use servo_agent_sdk::helpers::git::HostGit;
+use servo_agent_sdk::helpers::program::Limits;
 
 use crate::entries::{Entry, entries};
 use crate::files;
@@ -27,6 +28,8 @@ pub(crate) const WEEK: i64 = 7 * 24 * 60 * 60;
 const MOST: usize = 5;
 /// How long git may look for files that were deleted.
 const GIT: Duration = Duration::from_secs(20);
+/// The most that it may say. A large repository has a long list of files.
+const PRINTED: usize = 64 * 1024 * 1024;
 
 /// What came of the last look at a project's files.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,16 +55,17 @@ struct All {
 }
 
 impl Kept {
-    pub(crate) fn looked_over(&self, project: &str) -> Looked {
-        let mut all: All = files::read(&self.folder().join(FILE)).unwrap_or_default();
-        all.projects.remove(project).unwrap_or_default()
+    pub(crate) fn looked_over(&self, project: &str) -> io::Result<Looked> {
+        let all: Option<All> = files::read(&self.folder().join(FILE))?;
+        let looked = all.and_then(|mut all| all.projects.remove(project));
+        Ok(looked.unwrap_or_default())
     }
 
     /// Only who has the lock calls this.
     pub(crate) fn look_over(&self, project: &str, looked: Looked) -> io::Result<()> {
         files::private_dir(&self.folder())?;
         let file = self.folder().join(FILE);
-        let mut all: All = files::read(&file).unwrap_or_default();
+        let mut all: All = files::read(&file)?.unwrap_or_default();
         all.projects.insert(project.to_owned(), looked);
         files::write(&file, &all)
     }
@@ -331,59 +335,28 @@ fn find_gone(root: &Path, all: &mut [Told]) {
     }
 }
 
-/// Git in `root`, which runs no program that the repository's config names.
-fn git(root: &Path) -> Command {
-    let mut git = Command::new("git");
-    git.args(["-c", "core.fsmonitor=false", "--literal-pathspecs"])
-        .current_dir(root)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    git
+/// What git prints in `root`, when it ends in time and well.
+fn git<'a>(root: &Path, args: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    let limits = Limits::new(GIT).with_stdout(PRINTED);
+    let args = ["--literal-pathspecs"].into_iter().chain(args);
+    HostGit::at(root).run(args, &[], limits).ok()?.text()
 }
 
 /// Those of the files `wanted`, or in such a folder, that a commit took away.
 fn deleted(root: &Path, wanted: &BTreeSet<&String>) -> BTreeSet<String> {
-    let mut git = git(root);
-    git.args([
+    let args = [
         "log",
-        "--no-show-signature",
         "--no-renames",
         "--diff-filter=D",
         "--name-only",
         "--format=",
         "-z",
         "--",
-    ]);
-    git.args(wanted);
-    let names = output(git).unwrap_or_default();
+    ];
+    let wanted = wanted.iter().map(|path| path.as_str());
+    let names = git(root, args.into_iter().chain(wanted)).unwrap_or_default();
     let names = names.split(['\0', '\n']).filter(|name| !name.is_empty());
     names.map(str::to_owned).collect()
-}
-
-/// What `command` prints, when it ends in time and well.
-fn output(mut command: Command) -> Option<String> {
-    let mut child = command.spawn().ok()?;
-    let mut stdout = child.stdout.take()?;
-    let reads = std::thread::spawn(move || {
-        let mut text = String::new();
-        stdout.read_to_string(&mut text).ok().map(|_| text)
-    });
-    let until = Instant::now() + GIT;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    };
-    status.success().then(|| reads.join().ok().flatten())?
 }
 
 /// The names of the scripts that the project has. `None` where they are not known.
@@ -423,9 +396,7 @@ impl Scripts {
 }
 
 fn packages(root: &Path) -> Option<BTreeSet<String>> {
-    let mut git = git(root);
-    git.args(["ls-files", "-z"]);
-    let tracked = output(git).unwrap_or_else(|| "package.json".to_owned());
+    let tracked = git(root, ["ls-files", "-z"]).unwrap_or_else(|| "package.json".to_owned());
     let files = tracked.split('\0');
     let files = files.filter(|path| path.rsplit('/').next() == Some("package.json"));
     let mut names = None;
