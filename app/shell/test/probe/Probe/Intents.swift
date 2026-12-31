@@ -16,7 +16,7 @@ struct StartProbe: AppIntent {
   func perform() async throws -> some IntentResult & ReturnsValue<String> {
     let begun = Date()
     note("performs \(message ?? "nothing")")
-    if message == "long" {
+    if FileManager.default.fileExists(atPath: "/tmp/probe-long") {
       for n in 1...9 { try await Task.sleep(for: .seconds(10)); note("still there after \(n * 10)") }
     }
     note("done after \(Int(Date().timeIntervalSince(begun)))")

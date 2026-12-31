@@ -124,7 +124,7 @@ jobs:
         run: |
           xcodebuild -version
           cd app/shell/test/probe
-          xcodebuild -project Probe.xcodeproj -target Probe -configuration Release SYMROOT="$RUNNER_TEMP/out" build | grep -v "^    export" | tail -150
+          xcodebuild -project Probe.xcodeproj -target Probe -configuration Release SYMROOT="$RUNNER_TEMP/out" build 2>&1 | grep -v "^    export" | tail -150; test -d "$RUNNER_TEMP/out/Release/Probe.app"
           cp -R "$RUNNER_TEMP/out/Release/Probe.app" /Applications/
       - name: Try it
         run: |

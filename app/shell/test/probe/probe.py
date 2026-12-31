@@ -2,7 +2,8 @@
 import subprocess, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app import COMMAND, ESCAPE, RETURN, Screen, key, write
+import Quartz
+from app import COMMAND, ESCAPE, RETURN, App, Screen, box, click, key, move, write
 
 def sh(*a, t=60):
     try:
@@ -24,8 +25,31 @@ def spotlight(words, name, enter=False):
         key(RETURN); time.sleep(4); Screen().show(name + "-after"); key(RETURN); time.sleep(4); Screen().show(name + "-after2")
     key(ESCAPE); key(ESCAPE); key(ESCAPE); time.sleep(1); log()
 spotlight("Zanzibar", "spotlight-title")
-spotlight("Start Probe", "spotlight-action", True)
-sh("open", "-a", "Shortcuts"); time.sleep(12); Screen().show("shortcuts-first"); key(RETURN); time.sleep(3)
-key(45, COMMAND); time.sleep(5); write("Probe"); time.sleep(5); Screen().show("shortcuts-search")
-sh("log", "show", "--last", "4m", "--style", "compact", "--predicate", '(process == "linkd" OR subsystem == "com.apple.appintents") AND eventMessage CONTAINS[c] "probe"', t=120)
+spotlight("Start Probe", "spotlight-action")
+sh("open", "-a", "Shortcuts"); time.sleep(12)
+key(45, COMMAND); time.sleep(5)
+click(855, 105); write("Probe"); time.sleep(5); Screen().show("shortcuts-search")
+it = App.__new__(App)
+it.is_process(int(subprocess.run(["pgrep", "-x", "Shortcuts"], capture_output=True, text=True).stdout.split()[0]))
+print("SAYS", it.says()[:3000], flush=True)
+row = it.find("Start a Probe Session", seconds=5) or it.find("Start Probe", seconds=2)
+print("ROW", row, flush=True)
+if row is not None:
+    l, t, r, b = box(row)
+    x, y = (l + r) / 2, (t + b) / 2
+    move(x, y)
+    for n in (1, 2):
+        for kind in (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp):
+            e = Quartz.CGEventCreateMouseEvent(None, kind, (x, y), Quartz.kCGMouseButtonLeft)
+            Quartz.CGEventSetIntegerValueField(e, Quartz.kCGMouseEventClickState, n)
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, e); time.sleep(0.05)
+time.sleep(4); Screen().show("shortcuts-added")
+key(15, COMMAND); time.sleep(8); Screen().show("shortcuts-ran"); log()
+sh("shortcuts", "list")
+names = subprocess.run(["shortcuts", "list"], capture_output=True, text=True).stdout.split("\n")
+sh("sh", "-c", f"time shortcuts run '{names[0]}' | cat", t=60); log()
+Path("/tmp/probe-long").write_text("")
+sh("sh", "-c", f"time shortcuts run '{names[0]}' | cat", t=200); Screen().show("shortcuts-long"); log()
+sh("codesign", "-dvv", app)
+sh("log", "show", "--last", "7m", "--style", "compact", "--predicate", '(process == "linkd" OR subsystem == "com.apple.appintents") AND eventMessage CONTAINS[c] "probe"', t=120)
 log()
