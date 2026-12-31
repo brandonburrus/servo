@@ -267,6 +267,7 @@ async fn attend(
     signals: Arc<Signals>,
 ) -> Result<u8> {
     let stream = ready.show(&shared);
+    shared.heeds_stops();
     // A task the command line named is the session's first turn, sent the way a
     // typed prompt is, so the surface opens on a turn already running rather than
     // on an empty transcript nobody asked it to wait for.
@@ -659,6 +660,10 @@ impl Attended<'_> {
                 Some(landed) = self.monitor.calls.next() => self.land(landed),
                 // Drawn at the next tick, for the reason a delta is.
                 () = self.shared.frame_asked() => self.arrived = true,
+                () = self.shared.stop_asked() => {
+                    self.shared.stops().await;
+                    self.dirty = true;
+                }
                 asked = self.shared.edit_asked() => {
                     edit_page(&self.shared, asked).await;
                     self.dirty = true;
