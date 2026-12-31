@@ -21,7 +21,7 @@ schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde-saphyr.workspace = true
 serde_json.workspace = true
-servo-agent-sdk.workspace = true
+servo-agent-sdk = { workspace = true, features = ["front-matter"] }
 sha2.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 

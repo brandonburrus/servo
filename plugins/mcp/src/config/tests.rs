@@ -1022,3 +1022,88 @@ fn only_the_owners_own_config_has_its_variables_filled_in() {
         "${MODE:-fast}"
     );
 }
+
+#[test]
+fn every_key_of_an_entry_changes_its_digest() {
+    let samples = |key: &str| match key {
+        "command" => json!("other"),
+        "args" => json!(["other"]),
+        "env" => json!({ "OTHER": "other" }),
+        "headers" => json!({ "X-Other": "other" }),
+        "cwd" => json!("/other"),
+        "url" => json!("https://other.example/"),
+        "oauth" => json!({ "client_id": "other" }),
+        "insecure" => json!(true),
+        "description" => json!("other"),
+        "start" => json!("eager"),
+        "timeout_s" => json!(7),
+        "type" => json!("sse"),
+        key => panic!("{key} is new: say here how it changes a server"),
+    };
+    for (kind, base) in [
+        ("stdio", json!({ "command": "serve" })),
+        (
+            "http",
+            json!({ "type": "http", "url": "https://h.example/" }),
+        ),
+    ] {
+        let digest = parse(base.clone()).expect("parses").definition_sha256();
+        for key in accepted_keys(kind) {
+            // Whether it is on is not part of what is approved, and `stdio` is the only
+            // transport that has a command.
+            if *key == "disabled" || (kind, *key) == ("stdio", "type") {
+                continue;
+            }
+            let mut entry = base.clone();
+            entry[*key] = samples(key);
+            let changed = parse(entry).expect("parses").definition_sha256();
+            assert_ne!(changed, digest, "{key}");
+        }
+    }
+    let oauth =
+        json!({ "type": "http", "url": "https://h.example/", "oauth": { "client_id": "c" } });
+    let digest = parse(oauth.clone()).expect("parses").definition_sha256();
+    for (key, value) in [
+        ("client_id", json!("other")),
+        ("client_secret", json!({ "secret": "other" })),
+        ("scopes", json!(["other"])),
+        ("callback_port", json!(4711)),
+    ] {
+        let mut entry = oauth.clone();
+        entry["oauth"][key] = value;
+        let changed = parse(entry).expect("parses").definition_sha256();
+        assert_ne!(changed, digest, "{key}");
+    }
+}
+
+#[test]
+fn a_reserved_name_is_reserved_however_the_store_takes_it() {
+    let entry = |name: &str| json!({ "command": "x", "env": { "K": { "secret": name } } });
+    for name in ["mcp/github", "servo-agent/mcp/github"] {
+        let message = problem(parse(entry(name)));
+        assert!(
+            message.contains(&format!("reserved secret {name}")),
+            "{message}"
+        );
+    }
+    assert!(parse(entry("servo-agent/github-pat")).is_ok());
+}
+
+#[test]
+fn the_keys_that_servo_uses_itself_are_not_a_projects_to_name() {
+    let settings = |name: &str| json!({ "servers": { "local": { "command": "x", "env": { "K": { "secret": name } } } } });
+    let resolve_from = |scope, file: &str, name: &str| {
+        let layers = vec![layer(scope, file, settings(name))];
+        resolve(&PluginConfig::new(Map::new()).with_extension(layers))
+    };
+    for name in ["provider/acme", "github/token", "servo-agent/provider/acme"] {
+        let refused = resolve_from(ConfigScope::Project, "/repo/.servo.json", name);
+        let message = refused.expect_err("is refused").problem().to_owned();
+        assert!(message.contains(name), "{message}");
+        assert!(
+            resolve_from(ConfigScope::User, "/home/me/.servo/config.json", name).is_ok(),
+            "the owner may give their own server any key: {name}"
+        );
+    }
+    assert!(resolve_from(ConfigScope::Project, "/repo/.servo.json", "team-key").is_ok());
+}

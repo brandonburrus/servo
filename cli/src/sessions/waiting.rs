@@ -76,7 +76,7 @@ impl View {
         style::adopt(&tui.theme);
         let mode = Mode::Human {
             quiet: !progress,
-            commands: tui.bash_verbosity,
+            commands: tui.shown.commands,
         };
         Ok(Self {
             id,

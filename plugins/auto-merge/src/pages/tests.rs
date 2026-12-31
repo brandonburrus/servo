@@ -111,16 +111,16 @@ async fn the_owner_merges_changes_and_stops_there() {
     let track = world.follow(312, Settings::NOTHING).await;
     let auto = PageFilled::new(Vec::new(), vec![false; 5], 2);
     let screen = Screen::doing([
-        Does::Act(MERGE, ""),
         Does::Act(SETTINGS, ""),
         Does::Answer(Some(PageAnswer::Filled(auto))),
+        Does::Act(MERGE, ""),
         Does::Act("close", ""),
     ]);
     show(&world, &screen, Some(312)).await.expect("shown");
     let told = screen.told.lock().unwrap().join("\n");
     assert_eq!(
         told,
-        "Merging #312\nSaved for #312. Your defaults are as before"
+        "Saved for #312. Your defaults are as before\nMerging #312"
     );
     let (followed, _) = track.both(312).expect("followed");
     assert!(followed.yes.is_some());

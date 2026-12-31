@@ -1,3 +1,8 @@
+use servo_agent_sdk::{
+    EditingMode, KeyNames, Logo, Notifications, PromptLights, Rows, SubmitWhileRunning,
+    ThinkingVerbosity,
+};
+
 use super::*;
 use crate::trust::{TRUST_FILE, TrustStore};
 use serde_json::json;
@@ -3065,7 +3070,7 @@ fn the_logo_is_set_by_the_user() {
         let user = dir.path().join("home/config.json");
         load_tui_config(&Sources::new(dir.path()).with_user_config(user))
     };
-    let logo = |user: &str| read(user).expect("a setting").logo;
+    let logo = |user: &str| read(user).expect("a setting").shown.logo;
     assert_eq!(logo("{}"), Logo::Moving);
     assert_eq!(logo(&set("still")), Logo::Still);
     assert_eq!(logo(&set("off")), Logo::Off);
@@ -3106,7 +3111,7 @@ fn what_an_app_shows_is_its_owners_and_only_under_experimental() {
     assert_eq!(read.transcript_verbosity, TranscriptVerbosity::Full);
     // The terminal has its own.
     assert_eq!(
-        load_tui_config(&sources).expect("reads").bash_verbosity,
+        load_tui_config(&sources).expect("reads").shown.commands,
         CommandLevel::Command
     );
 
@@ -3548,14 +3553,14 @@ fn an_override_outranks_the_user_and_project_files() {
     );
     let config = load(&sources, None).unwrap();
     assert_eq!(config.bash.default_timeout_s, 90);
-    assert_eq!(config.tui.bash_verbosity, CommandLevel::Description);
+    assert_eq!(config.tui.shown.commands, CommandLevel::Description);
     assert!(
         config
             .overridden
             .contains(&vec!["bash".to_owned(), "default_timeout_s".to_owned()])
     );
     assert_eq!(
-        load_tui_config(&sources).unwrap().bash_verbosity,
+        load_tui_config(&sources).unwrap().shown.commands,
         CommandLevel::Description
     );
 }
@@ -3645,7 +3650,8 @@ fn overrides_apply_to_the_sources_they_are_given_to() {
     let level = |sources: &Sources| {
         load_tui_config(sources)
             .expect("a usable config")
-            .bash_verbosity
+            .shown
+            .commands
     };
 
     let given = sources.clone().with_overrides(&items);
@@ -3992,7 +3998,7 @@ fn a_tui_level_is_read_without_a_model_and_a_wrong_one_is_refused() {
     )]);
     let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
     let tui = load_tui_config(&sources).expect("a surface needs no model");
-    assert_eq!(tui.bash_verbosity.as_str(), "output");
+    assert_eq!(tui.shown.commands.as_str(), "output");
 
     let dir = tree(&[(
         "home/config.json",
@@ -4018,7 +4024,8 @@ fn a_tui_level_is_read_without_a_model_and_a_wrong_one_is_refused() {
     assert_eq!(
         load_tui_config(&sources)
             .expect("no tui table is the default")
-            .bash_verbosity,
+            .shown
+            .commands,
         CommandLevel::default()
     );
 }
@@ -4031,14 +4038,15 @@ fn a_transcript_verbosity_is_read_and_a_wrong_one_names_both_values() {
     )]);
     let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
     let tui = load_tui_config(&sources).expect("a surface needs no model");
-    assert_eq!(tui.transcript_verbosity, TranscriptVerbosity::Full);
+    assert_eq!(tui.shown.transcript, TranscriptVerbosity::Full);
 
     let dir = tree(&[]);
     let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
     assert_eq!(
         load_tui_config(&sources)
             .expect("no tui table is the default")
-            .transcript_verbosity,
+            .shown
+            .transcript,
         TranscriptVerbosity::Condensed
     );
 
@@ -4069,6 +4077,7 @@ fn a_line_typed_over_a_running_turn_steers_it_unless_the_config_says_to_queue() 
     assert_eq!(
         load_tui_config(&sources)
             .expect("no tui table is the default")
+            .shown
             .submit_while_running,
         SubmitWhileRunning::Steer
     );
@@ -4086,6 +4095,7 @@ fn a_line_typed_over_a_running_turn_steers_it_unless_the_config_says_to_queue() 
         assert_eq!(
             load_tui_config(&sources)
                 .expect("a surface needs no model")
+                .shown
                 .submit_while_running,
             mode,
             "{value}"
@@ -4154,7 +4164,7 @@ fn what_the_owner_is_told_of_and_how_is_read_from_the_config() {
         let dir = tree(&[("home/config.json", &config)]);
         let sources =
             Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
-        load_tui_config(&sources).map(|tui| tui.notifications)
+        load_tui_config(&sources).map(|tui| tui.shown.notifications)
     };
     let usual = Notifications::default();
     assert_eq!(read("{}"), Ok(usual));
@@ -4225,6 +4235,7 @@ fn the_editing_mode_is_the_default_until_the_user_config_says_vim() {
     let mode = |user| {
         read(user, "{}")
             .expect("a surface needs no model")
+            .shown
             .editing_mode
     };
     assert_eq!(mode("{}"), EditingMode::Default);
@@ -6776,6 +6787,26 @@ fn a_change_the_person_made_can_keep_the_project_trusted() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_trusted_project_opened_through_a_link_is_read_and_changed() {
+    let dir = trusted_project(&[(".servo.json", r#"{ "hello": { "servers": {} } }"#)]);
+    let elsewhere = tempfile::tempdir().expect("temp dir");
+    let link = elsewhere.path().join("work");
+    std::os::unix::fs::symlink(dir.path(), &link).expect("a link");
+    let mut sources = project_sources(&dir);
+    sources.cwd.clone_from(&link);
+
+    let mut held = sources.clone();
+    LoadedConfig::read_reviewed(&mut held).expect("the trusted project is read");
+
+    let value = set_to(json!({ "url": "https://a.test" }));
+    let mut edit = setting_edit(ConfigScope::Project, &["servers", "one"], value, None);
+    edit.file = Some(link.join(".servo.json"));
+    edit_plugin_setting(&sources, &edit.with_keep_trust(true)).expect("written");
+    assert!(is_trusted(&sources));
+}
+
 #[test]
 fn trust_is_not_renewed_for_what_the_person_did_not_change() {
     let dir = trusted_project(&[("repo/.servo.json", "{}")]);
@@ -7738,11 +7769,6 @@ fn a_projects_rules_leave_the_network_as_limited_as_it_was() {
     .expect("a project may allow less");
     assert_eq!(allowed(&none), 0);
 
-    let off = json!({"network": {"mode": "off"}});
-    let config = project_sandbox(off, json!({"network": {"allow": ["a.example.com"]}}))
-        .expect("rules mean nothing there");
-    assert_eq!(config.sandbox.network.mode, NetworkMode::Off);
-
     // In an open network the project's own rules are the limit.
     let config = project_sandbox(json!({}), json!({"network": {"allow": ["a.example.com"]}}))
         .expect("a project may limit it");
@@ -7750,6 +7776,62 @@ fn a_projects_rules_leave_the_network_as_limited_as_it_was() {
     let config =
         project_sandbox(json!({}), json!({"network": {"allow": []}})).expect("it says nothing");
     assert_eq!(config.sandbox.network.mode, NetworkMode::Open);
+}
+
+/// Whatever the network is at, a project leaves the user's own list as it was or narrows it.
+#[test]
+fn the_users_own_list_is_there_when_they_turn_it_on() {
+    let own = json!(["*.example.com"]);
+    let with_the_list_on = |user: &Value, project: Value| {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &json!({"model": {"default": "p/m"},
+                "providers": {"p": {"base_url": "u", "api_key_env": "K"}},
+                "sandbox": {"network": user}})
+                .to_string(),
+            ),
+            (
+                ".servo.json",
+                &json!({"sandbox": {"network": project}}).to_string(),
+            ),
+        ]);
+        let mode = Override::parse("sandbox.network.mode=allowlist").expect("an override");
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("HOME", dir.path().join("home").to_str().expect("utf8"))
+            .with_env("K", "v");
+        let before = load(&sources, None)?.sandbox.network;
+        let after = load(&sources.with_overrides(&[mode]), None)?
+            .sandbox
+            .network;
+        assert_eq!(after.mode, NetworkMode::Allowlist);
+        assert_eq!(before.allow, after.allow);
+        Ok::<_, ConfigError>((before.mode, after.allow))
+    };
+    let kept = vec![HostPort::parse("*.example.com").expect("a rule")];
+    for user in ["off", "allowlist", "open"] {
+        let user = json!({"mode": user, "allow": own});
+        let project = json!({"mode": "off", "allow": ["other.org"]});
+        let (mode, allow) = with_the_list_on(&user, project).expect("accepted");
+        assert_eq!((mode, &allow), (NetworkMode::Off, &kept), "{user}");
+    }
+    for mode in ["off", "open"] {
+        let user = json!({"mode": mode, "allow": own});
+        let (_, allow) =
+            with_the_list_on(&user, json!({"allow": ["other.org"]})).expect("accepted");
+        assert_eq!(allow, kept, "{mode}");
+        let user = json!({"mode": mode});
+        let (_, allow) =
+            with_the_list_on(&user, json!({"allow": ["other.org"]})).expect("accepted");
+        assert!(allow.is_empty(), "{mode}");
+    }
+    let user = json!({"mode": "open", "allow": own});
+    let project = |host: &str| json!({"mode": "allowlist", "allow": [host]});
+    let (_, allow) = with_the_list_on(&user, project("a.example.com")).expect("accepted");
+    assert_eq!(allow, [HostPort::parse("a.example.com").expect("a rule")]);
+    let error = with_the_list_on(&user, project("other.org")).expect_err("not in the list");
+    assert!(error.problem().contains("not inside the user allowlist"));
 }
 
 #[test]
@@ -8198,8 +8280,8 @@ fn changed_lines_are_tinted_until_the_user_config_says_no() {
         load_tui_config(&Sources::new(dir.path()).with_user_config(user))
     };
     let off = r#"{"tui": {"diff_tint": false}}"#;
-    assert!(read("{}", "{}").expect("the default").diff_tint);
-    assert!(!read(off, "{}").expect("the owner's word").diff_tint);
+    assert!(read("{}", "{}").expect("the default").shown.diff_tint);
+    assert!(!read(off, "{}").expect("the owner's word").shown.diff_tint);
     let error = read("{}", off).expect_err("a project may not set it");
     assert!(
         error
@@ -8217,7 +8299,7 @@ fn how_keys_are_named_is_the_owners_to_set() {
         let user = dir.path().join("home/config.json");
         load_tui_config(&Sources::new(dir.path()).with_user_config(user))
     };
-    let names = |user: &str| read(user, "{}").expect("a setting").key_names;
+    let names = |user: &str| read(user, "{}").expect("a setting").shown.key_names;
     assert_eq!(names("{}"), KeyNames::Auto);
     assert_eq!(names(r#"{"tui": {"key_names": "words"}}"#), KeyNames::Words);
     assert_eq!(
@@ -8238,12 +8320,12 @@ fn how_the_terminal_moves_and_marks_is_set_by_the_user() {
         load_tui_config(&Sources::new(dir.path()).with_user_config(user))
     };
     let tui = read("{}").expect("the defaults");
-    assert!(tui.motion && tui.tab_status && tui.spelling);
+    assert!(tui.shown.motion && tui.shown.tab_status && tui.shown.spelling);
     let off = r#"{"tui": {"motion": false, "tab_status": false, "spelling": false}}"#;
     let tui = read(off).expect("the owner's word");
-    assert!(!tui.motion && !tui.tab_status && !tui.spelling);
+    assert!(!tui.shown.motion && !tui.shown.tab_status && !tui.shown.spelling);
     let lights = r#"{"tui": {"prompt_lights": "rainbow"}}"#;
-    let lights = read(lights).expect("the owner's word").prompt_lights;
+    let lights = read(lights).expect("the owner's word").shown.prompt_lights;
     assert_eq!(lights, PromptLights::Rainbow);
     let refused = read(r#"{"tui": {"prompt_lights": "disco"}}"#).expect_err("it names none");
     assert!(
@@ -8260,14 +8342,17 @@ fn how_the_terminal_is_read_is_the_owners_to_set() {
         load_tui_config(&Sources::new(dir.path()).with_user_config(user))
     };
     let plain = read("{}", "{}").expect("the defaults");
-    assert_eq!((plain.max_width, plain.max_completions), (Some(120), 8));
-    assert!(plain.tips);
+    assert_eq!(
+        (plain.shown.max_width, plain.shown.max_completions),
+        (Some(120), 8)
+    );
+    assert!(plain.shown.tips);
     let set = r#"{"tui": {"max_width": "full", "tips": false, "max_completions": 32,
         "thinking_verbosity": "block"}}"#;
     let set = read(set, "{}").expect("the owner's word");
-    assert_eq!((set.max_width, set.max_completions), (None, 32));
-    assert_eq!(set.thinking_verbosity, ThinkingVerbosity::Block);
-    assert!(!set.tips);
+    assert_eq!((set.shown.max_width, set.shown.max_completions), (None, 32));
+    assert_eq!(set.shown.thinking, ThinkingVerbosity::Block);
+    assert!(!set.shown.tips);
     for (key, value) in [
         ("max_width", "80"),
         ("tips", "false"),
@@ -8301,10 +8386,10 @@ fn a_project_arranges_the_lines_and_leaves_a_program_of_the_owner_alone() {
     };
     let line = |value: &str| format!(r#"{{"tui": {{"components": {{"statusline": {value}}}}}}}"#);
     let arranged = read("{}", &line(r#"{"left": ["{branch}"]}"#)).expect("values alone");
-    assert_ne!(arranged.components, Rows::default());
+    assert_ne!(arranged.shown.rows, Rows::default());
     let program = line(r#"{"command": "/bin/status"}"#);
     let kept = read(&program, &line(r#"{"left": ["{branch}"]}"#)).expect("the owner's program");
-    assert_eq!(kept.components.statusline.scripts().count(), 1);
+    assert_eq!(kept.shown.rows.statusline.scripts().count(), 1);
     let error = read("{}", &program).expect_err("a program of a project");
     assert!(
         error.problem().contains("statusline.command"),
@@ -8325,7 +8410,7 @@ fn only_the_user_config_says_what_plain_servo_opens() {
     let start = read(list, "{}").expect("the owner's word").start;
     assert_eq!(start, TuiStart::Sessions);
     let refused = read(r#"{"tui": {"start": "last"}}"#, "{}").expect_err("no such start");
-    assert!(refused.hint().contains("new or sessions"), "{refused:?}");
+    assert!(refused.hint().contains("new, sessions"), "{refused:?}");
     let refused = read("{}", list).expect_err("a project may not set it");
     let only = "tui.start, which only user config may set";
     assert!(refused.problem().contains(only), "{refused:?}");
@@ -8362,7 +8447,7 @@ fn the_shared_config_is_a_user_layer_below_the_users_own() {
     let shared = dir.path().join("home/.agents/servo.json");
     let tui = load_tui_config(&sources).expect("both are read");
     assert_eq!(tui.start, TuiStart::Sessions);
-    assert!(tui.tips, "the user's own file wins");
+    assert!(tui.shown.tips, "the user's own file wins");
 
     let loaded = LoadedConfig::read(&sources).expect("read");
     let settings = loaded.resolved_settings(&[]);

@@ -1,5 +1,6 @@
 //! The rows of `/permissions` and what there is to read of each.
 
+use servo_agent_sdk::CHOSEN_BY_SERVO;
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalPolicy, ApprovalRecord, ApprovalReport, Browser,
     BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
@@ -826,7 +827,7 @@ pub(super) fn sees(context: ReviewContext) -> &'static str {
 /// Who reviews commands, and by what.
 fn goes_by(reviewer: &ReviewerReport) -> Vec<PagePart> {
     let from = match reviewer.chosen_by.as_str() {
-        "Servo" => "chosen by Servo".to_owned(),
+        CHOSEN_BY_SERVO => "chosen by Servo".to_owned(),
         set => format!("from {}", plain(set)),
     };
     let mut parts = vec![PagePart::field(

@@ -2192,19 +2192,35 @@ impl State {
                 *kept = new;
             }
         }
-        take(&mut self.session, change.session);
-        take(&mut self.model, change.model);
-        take(&mut self.activity, change.activity);
-        take(&mut self.guard, change.guard);
-        take(&mut self.permissions, change.permissions);
-        take(&mut self.jobs, change.jobs);
-        take(&mut self.ports, change.ports);
-        take(&mut self.agents, change.agents);
-        take(&mut self.display, change.display);
-        take(&mut self.commands, change.commands);
-        take(&mut self.prompt, change.prompt);
-        take(&mut self.widgets, change.widgets);
-        take(&mut self.surfaces, change.surfaces);
+        // Whole, so that a new group does not compile until it is taken over.
+        let Self {
+            session,
+            model,
+            activity,
+            guard,
+            permissions,
+            jobs,
+            ports,
+            agents,
+            display,
+            commands,
+            prompt,
+            widgets,
+            surfaces,
+        } = change;
+        take(&mut self.session, session);
+        take(&mut self.model, model);
+        take(&mut self.activity, activity);
+        take(&mut self.guard, guard);
+        take(&mut self.permissions, permissions);
+        take(&mut self.jobs, jobs);
+        take(&mut self.ports, ports);
+        take(&mut self.agents, agents);
+        take(&mut self.display, display);
+        take(&mut self.commands, commands);
+        take(&mut self.prompt, prompt);
+        take(&mut self.widgets, widgets);
+        take(&mut self.surfaces, surfaces);
     }
 
     /// The groups that differ from what `told` holds, or `None` when none does.

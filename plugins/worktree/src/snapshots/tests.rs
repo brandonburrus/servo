@@ -71,6 +71,24 @@ impl World {
     }
 }
 
+/// A wait that an interrupt drops leaves the recording for the next one to wait for.
+#[tokio::test]
+async fn a_cancelled_wait_leaves_the_recording_to_the_next() {
+    let world = World::new();
+    let ctx = world.ctx();
+    let (done, recording) = watch::channel(());
+    ctx.with_state(|state: &mut Recording| state.0 = Some(recording));
+    let brief = Duration::from_millis(20);
+    for _ in 0..2 {
+        assert!(
+            tokio::time::timeout(brief, recorded(&ctx)).await.is_err(),
+            "it is still being recorded"
+        );
+    }
+    drop(done);
+    recorded(&ctx).await;
+}
+
 /// A command waits for the files of the turn before it, and so does the end of the session.
 #[tokio::test]
 async fn a_command_finds_the_last_turn_recorded() {

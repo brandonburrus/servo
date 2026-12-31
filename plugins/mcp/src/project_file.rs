@@ -5,7 +5,7 @@
 //! what Servo cannot use is left out and said. Its texts can name variables, which stay
 //! names everywhere but in what a server is started from.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -398,6 +398,21 @@ pub(crate) fn variables(def: &ServerDef) -> Vec<String> {
         .collect()
 }
 
+/// Every variable that is written in `def`, each once and whether or not it is filled in.
+pub(crate) fn named(def: &ServerDef) -> Vec<String> {
+    let found = texts(&def.transport).into_iter().flat_map(placeholders);
+    let found: BTreeSet<&str> = found.map(|placeholder| placeholder.name).collect();
+    found.into_iter().map(str::to_owned).collect()
+}
+
+/// The variables of `def` that something is put in for, when a file defines it that does so.
+pub(crate) fn filled_names(def: &ServerDef) -> Vec<String> {
+    match def.template {
+        Some(_) => named(def),
+        None => Vec::new(),
+    }
+}
+
 /// The texts of `transport` that can have variables.
 fn texts(transport: &Transport) -> Vec<&str> {
     fn plain(source: &ValueSource) -> Option<&str> {
@@ -407,17 +422,30 @@ fn texts(transport: &Transport) -> Vec<&str> {
         }
     }
     match transport {
+        // Every field is named, so that a new one is taken in or left out on purpose.
         Transport::Stdio {
-            command, args, env, ..
+            command,
+            args,
+            env,
+            cwd: _,
         } => std::iter::once(command.as_str())
             .chain(args.iter().map(String::as_str))
             .chain(env.values().filter_map(plain))
             .collect(),
-        Transport::Http { url, headers, .. } | Transport::Sse { url, headers, .. } => {
-            std::iter::once(url.as_str())
-                .chain(headers.values().filter_map(plain))
-                .collect()
+        Transport::Http {
+            url,
+            headers,
+            oauth: _,
+            insecure: _,
         }
+        | Transport::Sse {
+            url,
+            headers,
+            oauth: _,
+            insecure: _,
+        } => std::iter::once(url.as_str())
+            .chain(headers.values().filter_map(plain))
+            .collect(),
     }
 }
 
@@ -556,16 +584,16 @@ pub(crate) fn definition<'a>(resolved: &'a Resolved, name: &str) -> Option<&'a P
 
 /// The refusal to change what only a file has that Servo does not write.
 pub(crate) fn refusal(name: &str, scope: ConfigScope, file: &Path) -> McpError {
+    let add = format!("mcp add {name} --scope {}", scope.as_str());
+    let hint = |add: String| format!("edit that file, or use another definition here: {add}");
     McpError::usage(
         format!(
             "the mcp server {name} is defined in {}, which Servo does not change",
             file.display()
         ),
-        format!(
-            "edit that file, or use another definition here: servo mcp add {name} --scope {}",
-            scope.as_str()
-        ),
+        hint(format!("servo {add}")),
     )
+    .in_session(hint(format!("/{add}")))
 }
 
 #[cfg(test)]

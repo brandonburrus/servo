@@ -434,30 +434,7 @@ impl ErrorCode {
     /// The stable wire name.
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Connect => "connect",
-            Self::Timeout => "timeout",
-            Self::ProviderStatus => "provider_status",
-            Self::ProviderRefused => "provider_refused",
-            Self::Stream => "stream",
-            Self::Decode => "decode",
-            Self::Process => "process",
-            Self::Invalid => "invalid",
-            Self::Reentrant => "reentrant",
-            Self::Locked => "locked",
-            Self::Secret => "secret",
-            Self::Plugin => "plugin",
-            Self::NotOpen => "not_open",
-            Self::TooMany => "too_many",
-            Self::NotFound => "not_found",
-            Self::Exists => "exists",
-            Self::Denied => "denied",
-            Self::Changed => "changed",
-            Self::Untrusted => "untrusted",
-            Self::Busy => "busy",
-            Self::NotAvailable => "not_available",
-            Self::Other => "other",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 

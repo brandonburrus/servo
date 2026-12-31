@@ -23,7 +23,7 @@ use tokio::sync::Semaphore;
 use crate::file::{Kind, Workflow};
 use crate::flows::Folders;
 use crate::plan::Plan;
-use crate::run::{Action, Ended, Progress, Run, State};
+use crate::run::{Action, Ended, NOT_PAUSED, Progress, Record, Run, State};
 use crate::store::{self, Stored, Told};
 
 mod agent;
@@ -80,8 +80,13 @@ pub(crate) struct Live {
 
 struct Held {
     run: Run,
+    /// What is written down beside the run. Its record is that of the run, and only there
+    /// while it is written.
     stored: Stored,
     workers: BTreeMap<usize, Worker>,
+    /// The assignment that speaks for each agent's step. One that was given before, to an
+    /// agent that was cut off or did not take it, has no part in the step any more.
+    speaks: BTreeMap<usize, Arc<()>>,
     /// The failures that the session was told of.
     reported: BTreeSet<usize>,
     /// Those that its next news name.
@@ -145,9 +150,11 @@ impl Live {
             session,
             home,
         } = begin;
+        let mut stored = stored;
+        stored.record = Record::default();
         let slots = Semaphore::new(host.at_once().max(1));
         // It heard of these before.
-        let repairs = run.repairs().into_iter();
+        let repairs = run.unrepaired().into_iter();
         let reported = repairs.filter_map(|lane| run.last(lane)).collect();
         let told_paused = run.state().is_paused();
         Arc::new(Self {
@@ -164,6 +171,7 @@ impl Live {
                 run,
                 stored,
                 workers: BTreeMap::new(),
+                speaks: BTreeMap::new(),
                 reported,
                 fresh: Vec::new(),
                 told_paused,
@@ -197,8 +205,10 @@ impl Live {
     ///
     /// When it was not, or is still over a limit.
     pub(crate) async fn resume(self: &Arc<Self>) -> Result<(), String> {
-        // A step starts again as the same time that it ran, so nothing of the old one may be
-        // left to end in its place.
+        if !self.held().run.state().is_paused() {
+            return Err(NOT_PAUSED.to_owned());
+        }
+        // Nothing of what was cut off may still work beside what starts again.
         self.all_gone().await;
         if self.held().run.state().is_paused()
             && let Some(limit) = self.over_limit()
@@ -276,6 +286,7 @@ impl Live {
             // The run may have gone on since this was looked at.
             let run = held.run.changed(new)?;
             held.stored.goes_by(&run, copy);
+            held.stored.record = Record::default();
             held.stored.prepared.extend(prepared);
             held.run = run;
             self.copy.store(copy, Relaxed);
@@ -359,6 +370,7 @@ impl Live {
                 Action::Start(work) => {
                     let worker = self.worker();
                     held.workers.insert(work, worker.clone());
+                    held.speaks.remove(&work);
                     let told = Told {
                         is_again: held.stored.steps.contains_key(&work),
                         ..Told::now()
@@ -382,7 +394,7 @@ impl Live {
         }
         held.close();
         self.tell(&mut held);
-        self.write_down(&held);
+        self.write_down(&mut held);
         let is_over = standing(held.run.state()).is_over();
         drop(held);
         if is_over {
@@ -419,12 +431,26 @@ impl Live {
     }
 
     fn save(&self) {
-        self.write_down(&self.held());
+        self.write_down(&mut self.held());
     }
 
-    fn write_down(&self, held: &Held) {
-        if let Err(error) = store::save(&self.dir, &self.stored(held)) {
+    fn write_down(&self, held: &mut Held) {
+        self.count(&mut held.stored);
+        // Lent and not copied, because both can be large.
+        std::mem::swap(&mut held.stored.record, &mut held.run.record);
+        let saved = store::save(&self.dir, &held.stored);
+        std::mem::swap(&mut held.stored.record, &mut held.run.record);
+        if let Err(error) = saved {
             self.warn(&error);
+        }
+    }
+
+    /// Say in `stored` what the run has used so far.
+    fn count(&self, stored: &mut Stored) {
+        if let Some(post) = self.post.get() {
+            let spent = post.spent();
+            (stored.requests, stored.tokens) = (spent.requests, spent.tokens);
+            stored.cost_micros = spent.cost_micros;
         }
     }
 
@@ -474,11 +500,7 @@ impl Live {
     fn stored(&self, held: &Held) -> Stored {
         let mut stored = held.stored.clone();
         stored.record = held.run.record.clone();
-        if let Some(post) = self.post.get() {
-            let spent = post.spent();
-            (stored.requests, stored.tokens) = (spent.requests, spent.tokens);
-            stored.cost_micros = spent.cost_micros;
-        }
+        self.count(&mut stored);
         stored
     }
 }
@@ -502,6 +524,8 @@ impl Held {
             self.stored.ended_ms = Some(store::now_ms());
         }
         let reported = &mut self.reported;
+        // One that works again can fail again, which is news.
+        reported.retain(|work| works[*work].state != Progress::Running);
         let failed = self.run.repairs().into_iter();
         let failed = failed.filter_map(|lane| self.run.last(lane));
         let fresh: Vec<_> = failed.filter(|work| reported.insert(*work)).collect();

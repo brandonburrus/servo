@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::future::join_all;
 use serde_json::Value;
@@ -21,7 +21,7 @@ use super::{
 };
 use crate::command::{current, runs_of};
 use crate::file::Workflow;
-use crate::folder::Place;
+use crate::folder::{Found, Place};
 use crate::live::{self, Moment};
 use crate::show;
 use crate::start::Workflows;
@@ -29,6 +29,9 @@ use crate::store;
 
 /// How often the run is looked at while the page is up.
 const REFRESH: Duration = Duration::from_secs(1);
+
+/// How often the workflows are read again meanwhile, whose files seldom change.
+const REREAD: Duration = Duration::from_secs(5);
 
 /// How far back in an agent's log to look for its last lines.
 const EVENTS: usize = 40;
@@ -39,7 +42,9 @@ struct Up<'a> {
     services: &'a dyn FrontendServices,
     session: Arc<dyn SessionHandle>,
     /// The runs that are over, which don't change.
-    past: Vec<Moment>,
+    past: Vec<Arc<Moment>>,
+    /// The workflows, and when they were read.
+    found: (Arc<Vec<Found>>, Instant),
     screen: Screen,
 }
 
@@ -139,19 +144,23 @@ fn ticks() -> Interval {
 }
 
 /// The newest runs of the session that it no longer holds.
-fn past(session: &dyn SessionOps) -> Vec<Moment> {
+fn past(session: &dyn SessionOps) -> Vec<Arc<Moment>> {
     let held = live::of(session).map(|live| live.number);
     let Some(runs) = runs_of(session) else {
         return Vec::new();
     };
     let numbers = store::numbers(&runs).into_iter().rev();
     let numbers = numbers.filter(|number| Some(*number) != held);
-    let moments = numbers.filter_map(|number| store::load(&runs, number).ok());
+    let moments = numbers.filter_map(|number| store::load(&runs, number).ok().map(Arc::new));
     moments.take(PAST_MAX).collect()
 }
 
 /// The page as things are now.
-async fn look(workflows: &Workflows, session: &Arc<dyn SessionHandle>, past: &[Moment]) -> Screen {
+async fn look(
+    session: &Arc<dyn SessionHandle>,
+    past: &[Arc<Moment>],
+    found: Arc<Vec<Found>>,
+) -> Screen {
     let live = live::of(session.as_ref());
     let mut runs = Vec::new();
     let mut heard = BTreeMap::new();
@@ -162,14 +171,14 @@ async fn look(workflows: &Workflows, session: &Arc<dyn SessionHandle>, past: &[M
         let agents = working.filter_map(|work| Some((work, live.agent(work)?)));
         let said = agents.map(|(work, agent)| async move { (work, last_lines(&*agent).await) });
         heard = join_all(said).await.into_iter().collect();
-        runs.push(moment);
+        runs.push(Arc::new(moment));
     }
     // One of them goes on again.
     let past = past.iter().filter(|it| Some(it.stored.number) != number);
     runs.extend(past.cloned());
     let session = Arc::clone(session);
     let redact: Arc<Redact> = Arc::new(move |text: &str| session.redact_text(text));
-    Screen::new(runs, workflows.list().found, heard, redact)
+    Screen::new(runs, found, heard, redact)
 }
 
 /// What an agent did last, a line for each command and the lines that it said.
@@ -210,19 +219,25 @@ impl<'a> Up<'a> {
         session: Arc<dyn SessionHandle>,
     ) -> Self {
         let past = past(session.as_ref());
-        let screen = look(workflows, &session, &past).await;
+        let found = Arc::new(workflows.list().found);
+        let screen = look(&session, &past, Arc::clone(&found)).await;
         Self {
             workflows,
             services,
             session,
             past,
+            found: (found, Instant::now()),
             screen,
         }
     }
 
     /// Look again. Says whether there is something new to show.
     async fn refresh(&mut self) -> bool {
-        let screen = look(self.workflows, &self.session, &self.past).await;
+        if self.found.1.elapsed() >= REREAD {
+            self.found = (Arc::new(self.workflows.list().found), Instant::now());
+        }
+        let found = Arc::clone(&self.found.0);
+        let screen = look(&self.session, &self.past, found).await;
         let differs = self.screen.differs(&screen);
         self.screen = screen;
         differs
@@ -324,7 +339,7 @@ impl<'a> Up<'a> {
             let files = self.workflows.files(&found.at, workflow).map_err(unread)?;
             return Ok(Some(Files::new(&found.name, files, None, redact)));
         }
-        let newest = || Some((self.screen.runs.first()?, None));
+        let newest = || Some((&**self.screen.runs.first()?, None));
         let Some((moment, work)) = self.screen.run_of(row).or_else(newest) else {
             return Ok(None);
         };

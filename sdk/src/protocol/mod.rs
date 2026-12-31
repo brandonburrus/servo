@@ -34,6 +34,8 @@ mod message;
 mod named;
 mod permission;
 mod pick;
+#[cfg(test)]
+mod pins_tmp;
 mod plugin_host;
 mod program;
 mod prompt;
@@ -51,6 +53,7 @@ pub(crate) mod transcript;
 #[cfg(feature = "plugin")]
 pub mod view;
 mod widget;
+mod wire_name;
 mod workflow;
 
 pub use agent::{AgentDefinition, AgentState, AgentWorktree, ReportedAgent, SpendLimits};
@@ -121,9 +124,9 @@ pub use session::{
     SessionMeta, SessionSource, SessionStatus,
 };
 pub use snapshot::{
-    ContextEdit, ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord, answered_calls,
+    ContextEdit, ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord, is_history,
 };
-pub use text::{display_safe, is_hidden, is_invisible, is_plain, without_escapes};
+pub use text::{display_safe, end_of, is_hidden, is_invisible, is_plain, without_escapes};
 pub use tool::{
     BASH_TOOL_NAME, BashArgs, DEFAULT_TIMEOUT_S, DefaultTimeout, FunctionDefinition,
     OutputAnnotation, ToolDefinition, ToolKind, bash_tool_description, bash_tool_schema,
@@ -138,6 +141,7 @@ pub use widget::{
     ShownWidget, WIDGET_PIECES_MOST, WIDGET_ROWS_MOST, WIDGET_TEXT_MOST, WidgetAnswer, WidgetColor,
     WidgetPage, WidgetPageRow, WidgetPiece, WidgetPlace, WidgetPress, WidgetRow, WidgetTab,
 };
+pub(crate) use wire_name::wire_name;
 pub use workflow::{
     RunningWorkflow, WORKFLOW_STARTED, WorkflowAt, WorkflowGiven, WorkflowInk, WorkflowNews,
     WorkflowRepair, WorkflowStart, WorkflowState, time_taken, workflow_step, workflow_title,

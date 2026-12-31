@@ -544,6 +544,20 @@ fn a_first_line_with_no_room_gets_its_name_on_a_line_above() {
 }
 
 #[test]
+fn sections_that_do_not_begin_a_line_name_nothing() {
+    let text = "one\n\ntwo";
+    let at = |start| PromptSection::new("core.base", start, text.len());
+    assert_eq!(
+        PromptSection::pieces(text, &[at(0), at(5)]),
+        [(Some("core.base"), "one\n"), (Some("core.base"), "two")]
+    );
+    for bad in [vec![at(2)], vec![at(5), at(0)], vec![at(99)]] {
+        assert_eq!(PromptSection::pieces(text, &bad), [(None, text)], "{bad:?}");
+    }
+    assert_eq!(PromptSection::pieces(text, &[]), [(None, text)]);
+}
+
+#[test]
 fn the_json_report_says_where_each_block_stands() {
     let (prompt, tools, commands) = sample();
     let report = report(&prompt, &tools, &commands);

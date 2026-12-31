@@ -261,7 +261,7 @@ fn rows_with(
 /// branch that its folder is on says nothing: others work there too, and some only read.
 fn worked(dir: &Path) -> Vec<String> {
     let plugin = dir.join(PLUGIN_STATE_DIR).join(github::ID);
-    let mut worked = github::worked_on(&plugin);
+    let mut worked = github::worked_on(&plugin).unwrap_or_default();
     let from = storage::started_from(dir).filter(|from| !worked.contains(from));
     if let Some(from) = from {
         worked.insert(0, from);

@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use servo_agent_sdk::{MemoryBy, MemoryNeed, MemoryWhat, OwnReply, PastPart, SessionMemory};
+use servo_agent_sdk::{Error, MemoryBy, MemoryNeed, MemoryWhat, OwnReply, PastPart, SessionMemory};
 
 use super::*;
 use crate::testing::{HOUR, World, pasted, ran, replied, settings, typed};
@@ -33,7 +33,9 @@ fn written(id: u64, name: &str) -> Value {
 
 async fn read(world: &World, past: &PastSession) -> Result<bool, NotRead> {
     let (reflection, session) = (&world.reflection, world.session.as_ref());
-    reflection.read(world.notes.as_ref(), session, past).await
+    reflection
+        .read(Some(world.notes.as_ref()), session, past)
+        .await
 }
 
 #[tokio::test]
@@ -59,7 +61,7 @@ async fn a_session_becomes_memories_and_what_came_of_it_is_kept() {
             .is_some_and(|why| why.contains("certificate"))
     );
 
-    let about = world.reflection.kept.about(&past.id);
+    let about = world.reflection.kept.about(&past.id).unwrap();
     assert_eq!(
         (about.until, about.seen.as_str()),
         (5, past.updated_at.as_str())
@@ -75,7 +77,7 @@ async fn a_session_becomes_memories_and_what_came_of_it_is_kept() {
         pass.dropped,
         ["One more was found and dropped: its quote is not in what you typed."]
     );
-    assert_eq!(world.reflection.kept.spent(), 1_200);
+    assert_eq!(world.reflection.kept.spent().unwrap(), 1_200);
     assert!(world.reflection.hub.running().is_none());
     // What the model said of itself does not stand beside what the owner typed.
     assert!(!world.asked()[1].input.contains("I was wrong"));
@@ -109,7 +111,7 @@ async fn nothing_is_sent_of_a_session_that_nobody_typed_in() {
     );
     assert_eq!(read(&world, &past).await, Ok(false));
     assert!(world.asked().is_empty());
-    let about = world.reflection.kept.about(&past.id);
+    let about = world.reflection.kept.about(&past.id).unwrap();
     assert_eq!((about.seen, about.passes.len()), (past.updated_at, 0));
 }
 
@@ -121,7 +123,10 @@ async fn the_daily_limit_holds_before_anything_is_sent() {
     world.reflection.kept.spend(996_001, 0).unwrap();
     assert_eq!(read(&world, &past).await, Err(NotRead::Limit));
     assert!(world.asked().is_empty());
-    assert_eq!(world.reflection.kept.about(&past.id), Default::default());
+    assert_eq!(
+        world.reflection.kept.about(&past.id).unwrap(),
+        Default::default()
+    );
 
     *world.session.reader.price.lock().unwrap() = None;
     let no_price = NotRead::NoPrice("anthropic/small".to_owned());
@@ -136,15 +141,15 @@ async fn a_failure_costs_what_it_can_have_cost_and_is_tried_again() {
     let down = NotRead::Failed("the provider is down".to_owned());
     let said = read(&world, &past).await.unwrap_err();
     assert!(said.to_string().contains(&down.to_string()), "{said}");
-    assert_eq!(world.reflection.kept.spent(), 1_000);
-    assert_eq!(world.reflection.kept.about(&past.id).seen, "");
+    assert_eq!(world.reflection.kept.spent().unwrap(), 1_000);
+    assert_eq!(world.reflection.kept.about(&past.id).unwrap().seen, "");
 
     // An answer of no use counts, so that it is not asked for again and again.
     world.answers(OwnReply::new("{\"less", ReplyEnd::Truncated));
     world.answers(OwnReply::new("Nothing!", ReplyEnd::Complete));
     for tries in 1..=2 {
         assert_eq!(read(&world, &past).await, Ok(true));
-        assert_eq!(world.reflection.kept.about(&past.id).tries, tries);
+        assert_eq!(world.reflection.kept.about(&past.id).unwrap().tries, tries);
     }
 }
 
@@ -163,7 +168,7 @@ async fn what_the_memories_refuse_is_told_with_its_reason() {
         world.says(&written(0, "staging-port"));
         world.notes.next.lock().unwrap().push_back(Err(problem));
         assert_eq!(read(&world, &past).await, Ok(true));
-        let about = world.reflection.kept.about(&past.id);
+        let about = world.reflection.kept.about(&past.id).unwrap();
         assert!(about.passes[0].dropped[0].contains(why), "{about:?}");
         assert!(about.passes[0].outcomes.is_empty());
     }
@@ -182,7 +187,7 @@ async fn a_memory_of_the_owners_is_shown_and_not_changed() {
     world.says(&answer);
     assert_eq!(read(&world, &past).await, Ok(true));
     assert!(world.edits().is_empty());
-    let about = world.reflection.kept.about(&past.id);
+    let about = world.reflection.kept.about(&past.id).unwrap();
     assert_eq!(about.passes[0].outcomes[0].did, Did::Theirs);
 }
 
@@ -202,7 +207,7 @@ async fn what_had_no_room_follows_when_there_is_some() {
         .extend([full(), full(), full()]);
     assert_eq!(read(&world, &past).await, Ok(true));
     let did = || -> Vec<Did> {
-        let about = world.reflection.kept.about(&past.id);
+        let about = world.reflection.kept.about(&past.id).unwrap();
         about.passes[0].outcomes.iter().map(|it| it.did).collect()
     };
     assert_eq!(did(), [Did::NoRoom, Did::NoRoom]);
@@ -251,7 +256,7 @@ async fn a_note_that_would_have_helped_moves_up_and_is_not_saved_again() {
     assert_eq!(*world.notes.marks.lock().unwrap(), ["port"]);
     assert!(world.edits().is_empty());
     assert_eq!(world.asked().len(), 1);
-    let about = world.reflection.kept.about(&past.id);
+    let about = world.reflection.kept.about(&past.id).unwrap();
     assert_eq!(about.passes[0].marked.as_deref(), Some("port"));
     assert!(about.passes[0].dropped[0].contains("says it already"));
 
@@ -288,4 +293,51 @@ async fn a_new_note_is_marked_when_the_owner_said_that_forgetting_it_is_costly()
     assert_eq!(read(&world, &past).await, Ok(true));
     assert_eq!(world.edits().len(), 1);
     assert_eq!(*world.notes.marks.lock().unwrap(), ["staging-port"]);
+}
+
+/// A provider that is down, or refuses, is not paid.
+#[tokio::test]
+async fn a_request_that_nobody_answered_does_not_use_up_the_day() {
+    for error in [
+        Error::Connect("refused".to_owned()),
+        Error::Invalid("no key".to_owned()),
+    ] {
+        let world = World::new();
+        let past = world.had("ses_1", 5 * HOUR, parts());
+        let answers = &world.session.reader.answers;
+        answers.lock().unwrap().push_back(Err(error));
+        assert!(read(&world, &past).await.is_err());
+        assert_eq!(world.asked().len(), 1);
+        assert_eq!(world.reflection.kept.spent().unwrap(), 0);
+    }
+}
+
+/// The memory plugin can be off. Suggestions come all the same.
+#[tokio::test]
+async fn without_a_store_no_memory_is_written_and_the_rest_works() {
+    let world = World::new();
+    let past = world.had("ses_1", 5 * HOUR, parts());
+    world.says(&seen());
+    world.says(&written(0, "staging-port"));
+    world.says(&written(1, "curl-staging"));
+    let session = world.session.as_ref();
+    let done = world.reflection.read(None, session, &past).await;
+    assert_eq!(done, Ok(true));
+    assert!(world.edits().is_empty());
+    let about = world.reflection.kept.about(&past.id).unwrap();
+    assert!(about.passes[0].outcomes.is_empty());
+    let dropped = about.passes[0].dropped.join(" ");
+    assert!(dropped.contains("memory is off"), "{dropped}");
+}
+
+/// What it spent today cannot be told, so it spends nothing.
+#[tokio::test]
+async fn nothing_is_asked_while_the_spending_cannot_be_read() {
+    let world = World::new();
+    let past = world.had("ses_1", 5 * HOUR, parts());
+    let kept = &world.reflection.kept;
+    kept.spend(1, 0).unwrap();
+    std::fs::write(kept.folder().join("state.json"), "{").unwrap();
+    assert!(matches!(read(&world, &past).await, Err(NotRead::Failed(_))));
+    assert!(world.asked().is_empty());
 }

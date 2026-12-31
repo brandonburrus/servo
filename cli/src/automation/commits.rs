@@ -4,30 +4,27 @@
 //! else's.
 
 use std::path::Path;
-
 use std::time::{Duration, SystemTime};
 
 use servo_agent_sdk::RunCommit;
 use servo_agent_sdk::helpers::git::HostGit;
-use servo_agent_sdk::helpers::program::Limits;
+use servo_agent_sdk::helpers::program::{Limits, Ran};
 
 /// How far back the log is read.
 const MOVES: &str = "--max-count=1000";
 
+/// How long git may take for that, and how much it may say.
+const TIME: Duration = Duration::from_secs(30);
+const LOG_MAX: usize = 4 * 1024 * 1024;
+
 /// A repository keeps whole seconds.
 const SECOND: Duration = Duration::from_secs(1);
-
-/// How long git may take over the moves of a checkout.
-const GIT_PATIENCE: Duration = Duration::from_secs(30);
 
 /// The commits that were made in the checkout `cwd` since `from`, the newest first. There are
 /// none in a folder that is no checkout, or is gone.
 pub(super) fn since(cwd: &Path, from: SystemTime) -> Vec<RunCommit> {
     let from = from.checked_sub(SECOND).unwrap_or(from);
     let args = [
-        "--no-pager",
-        "-c",
-        "log.showSignature=false",
         "log",
         "--walk-reflogs",
         "--date=unix",
@@ -36,9 +33,10 @@ pub(super) fn since(cwd: &Path, from: SystemTime) -> Vec<RunCommit> {
         "HEAD",
         "--",
     ];
-    let limits = Limits::new(GIT_PATIENCE);
-    let log = HostGit::at(cwd).run(args, &[], limits);
-    let log = log.map(|log| log.stdout).unwrap_or_default();
+    let limits = Limits::new(TIME).with_stdout(LOG_MAX);
+    let log = HostGit::at(cwd).run(args, &[], limits).ok();
+    let log = log.filter(Ran::success).map(|log| log.stdout);
+    let log = log.unwrap_or_default();
     let log = String::from_utf8_lossy(&log);
     let moves = log.lines().filter_map(|line| {
         let mut parts = line.splitn(3, '\t');

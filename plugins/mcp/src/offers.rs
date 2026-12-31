@@ -6,7 +6,6 @@
 //! another plugin can tell what a server can do without starting it.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
@@ -15,6 +14,7 @@ use rmcp::model::{ErrorCode, Prompt, Resource, ResourceTemplate, Tool};
 use rmcp::service::{Peer, ServiceError};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use servo_agent_sdk::helpers::files::{self, Replace};
 use tokio::sync::Notify;
 
 use crate::client::Stale;
@@ -283,33 +283,13 @@ fn read<T: DeserializeOwned>(file: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(file).ok()?).ok()
 }
 
-/// Written beside the file and moved over it, so another process never reads half of it.
+/// Another process never reads half of it. What a crash of the machine loses is listed again.
 fn keep(file: &Path, what: &impl Serialize) -> std::io::Result<()> {
-    use std::io::Write as _;
-    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
-    let dir = file.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
-    let text = serde_json::to_vec(what)?;
-    // Two sessions of one process may write it at once.
-    static WRITTEN: AtomicU64 = AtomicU64::new(0);
-    let turn = WRITTEN.fetch_add(1, Ordering::Relaxed);
-    let beside = file.with_extension(format!("{}-{turn}.tmp", std::process::id()));
-    // One that a crash left behind holds nothing of use.
-    let _ = std::fs::remove_file(&beside);
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&beside)
-        .and_then(|mut out| out.write_all(&text))
-        .and_then(|()| std::fs::rename(&beside, file));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&beside);
+    if let Some(dir) = file.parent() {
+        files::private_dir(dir)?;
     }
-    written
+    let text = serde_json::to_vec(what)?;
+    Replace::new(file).synced(files::Sync::Not).write(&text)
 }
 
 /// What the server lists, of the kinds it says it has.

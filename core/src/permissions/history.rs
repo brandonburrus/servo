@@ -5,6 +5,7 @@
 //! contract is `spec/tech/auto-permissions.md`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, OnceLock};
 
 use servo_agent_sdk::{
     ApprovalBy, AssistantBlock, CallId, ContentPart, EarlierCommand, Event, EventPayload,
@@ -12,7 +13,7 @@ use servo_agent_sdk::{
     Speaker,
 };
 
-use super::examine::remembered_as;
+use super::examine::{Recalled, remembered_as};
 
 /// How many flagged reviews in a row send the next one to the owner.
 const IN_A_ROW: u32 = 3;
@@ -72,12 +73,38 @@ impl Flag {
     }
 }
 
+/// A command that a session tried. It is taken in while its event is written, so it is read
+/// only when a review wants to see it.
+#[derive(Clone, Debug)]
+pub(crate) struct Tried {
+    line: String,
+    ran: bool,
+    shown: Arc<OnceLock<String>>,
+}
+
+impl Tried {
+    fn new(line: &str, ran: bool) -> Self {
+        Self {
+            line: line.to_owned(),
+            ran,
+            shown: Arc::default(),
+        }
+    }
+
+    /// The command as a review shows it, without its comments, which can argue for it. It
+    /// may block for as long as reading the line does.
+    pub(crate) fn read(&self) -> EarlierCommand {
+        let shown = self.shown.get_or_init(|| remembered_as(&self.line).shown());
+        EarlierCommand::new(shown.clone(), self.ran)
+    }
+}
+
 /// What one session did.
 #[derive(Clone, Debug, Default)]
 struct Own {
     /// What it was told by the session that started it.
     tasks: VecDeque<Said>,
-    earlier: VecDeque<EarlierCommand>,
+    earlier: VecDeque<Tried>,
     /// The calls of its last reply that have not started.
     waiting: HashMap<CallId, String>,
     /// How many replies it has had.
@@ -184,13 +211,13 @@ impl History {
                 }
                 let who = self.who(session);
                 let reason = reason.clone().unwrap_or_default();
-                let (bare, kinds) = remembered_as(line);
+                let Recalled { line, kinds, .. } = remembered_as(line);
                 let flag = if *wording == 0 {
-                    Flag::unreadable(who, bare, reason)
+                    Flag::unreadable(who, line, reason)
                 } else {
                     Flag {
                         who,
-                        line: bare,
+                        line,
                         kinds,
                         reason,
                     }
@@ -266,12 +293,12 @@ impl History {
             } => {
                 let own = self.own(session);
                 own.waiting.remove(call_id);
-                push(&mut own.earlier, earlier(command, true));
+                push(&mut own.earlier, Tried::new(command, true));
             }
             EventPayload::ToolVetoed { call_id, .. } => {
                 let own = self.own(session);
                 if let Some(line) = own.waiting.remove(call_id) {
-                    push(&mut own.earlier, earlier(&line, false));
+                    push(&mut own.earlier, Tried::new(&line, false));
                 }
             }
             EventPayload::PermissionRequested {
@@ -300,7 +327,7 @@ impl History {
                     && *answer == PermissionDecision::Deny
                     && *by == ApprovalBy::User
                 {
-                    let (line, _) = remembered_as(&line);
+                    let line = remembered_as(&line).line;
                     self.refused.push(OwnerRefusal::new(line, reason.clone()));
                 }
             }
@@ -321,7 +348,7 @@ impl History {
     }
 
     fn flagged(&self, line: &str) -> bool {
-        let (line, _) = remembered_as(line);
+        let line = remembered_as(line).line;
         self.flags.iter().any(|flag| flag.line == line)
     }
 
@@ -405,7 +432,7 @@ impl History {
             .collect()
     }
 
-    pub(crate) fn earlier(&self, session: &SessionId) -> Vec<EarlierCommand> {
+    pub(crate) fn earlier(&self, session: &SessionId) -> Vec<Tried> {
         self.sessions
             .get(session)
             .map(|own| own.earlier.iter().cloned().collect())
@@ -435,11 +462,6 @@ fn last_message(events: &[Event]) -> usize {
         }
     }
     last
-}
-
-/// `line` as a later review shows it: without its comments, which can argue for it.
-fn earlier(line: &str, ran: bool) -> EarlierCommand {
-    EarlierCommand::new(remembered_as(line).0, ran)
 }
 
 /// The command in the arguments of a `bash` call.

@@ -57,8 +57,8 @@ use servo_agent_sdk::{
     SpawnSpec,
 };
 
-use crate::broker::Broker;
 use crate::broker::upstream::Resolver;
+use crate::broker::{Broker, Pass};
 use crate::denials::Watcher;
 use crate::file_rules::FileRules;
 use crate::grant::{Rules, narrow_grant};
@@ -382,8 +382,7 @@ struct SandboxedChild {
     tag: String,
     /// `None` when nothing asks what was refused.
     watcher: Option<Arc<Watcher>>,
-    broker: Option<Arc<Broker>>,
-    token: Option<String>,
+    credential: Option<Pass>,
 }
 
 #[async_trait::async_trait]
@@ -422,10 +421,9 @@ impl ExecChild for SandboxedChild {
 
     async fn denials(&mut self) -> Vec<Denial> {
         let mut denials = self
-            .broker
+            .credential
             .as_ref()
-            .zip(self.token.as_deref())
-            .map(|(broker, token)| broker.refusals(token))
+            .map(Pass::refusals)
             .unwrap_or_default();
         let Some(watcher) = self.watcher.clone() else {
             return denials;
@@ -435,18 +433,6 @@ impl ExecChild for SandboxedChild {
         let logged = tokio::task::spawn_blocking(move || watcher.collect(&tag)).await;
         denials.extend(logged.unwrap_or_default());
         denials
-    }
-}
-
-impl Drop for SandboxedChild {
-    fn drop(&mut self) {
-        // A credential must not outlive its spawn: a child left in the
-        // background would keep the allowlist or its extra hosts.
-        if let Some(broker) = &self.broker
-            && let Some(token) = &self.token
-        {
-            broker.revoke(token);
-        }
     }
 }
 
@@ -544,10 +530,10 @@ impl Executor for MacosExecutor {
             self.watcher.start();
         }
         let tag = self.watcher.tag();
-        // Before a credential is made, which would outlive a spawn that fails here.
         let granted = capabilities.as_ref().map_or(&[][..], |grant| &grant.write);
         let file_denies = self.files.render(&spec, granted, &tag)?;
-        let mut token = None;
+        // It ends with this function when the spawn fails.
+        let mut credential = None;
         if let Some(broker) = self.broker.as_ref().filter(|_| !spec.offline) {
             let hosts = match capabilities.as_ref().and_then(|c| c.network.as_ref()) {
                 Some(NetworkGrant::Hosts(hosts)) => hosts
@@ -556,7 +542,8 @@ impl Executor for MacosExecutor {
                     .collect(),
                 _ => Vec::new(),
             };
-            token = Some(broker.name_in(&mut spec.env, spec.command_id.as_deref(), hosts)?);
+            let command = spec.command_id.as_deref();
+            credential = Some(Pass::name_in(broker, &mut spec.env, command, hosts)?);
         }
         let socket = spec
             .env
@@ -594,17 +581,7 @@ impl Executor for MacosExecutor {
         args.extend(spec.args);
         spec.program = "/usr/bin/sandbox-exec".to_owned();
         spec.args = args;
-        let child = match self.inner.spawn(spec) {
-            Ok(child) => child,
-            Err(error) => {
-                if let Some(broker) = &self.broker
-                    && let Some(token) = &token
-                {
-                    broker.revoke(token);
-                }
-                return Err(error);
-            }
-        };
+        let child = self.inner.spawn(spec)?;
         if capabilities.is_some() {
             self.grants.fetch_add(1, Ordering::Relaxed);
         }
@@ -612,8 +589,7 @@ impl Executor for MacosExecutor {
             inner: child,
             tag,
             watcher: self.reads_denials.then(|| Arc::clone(&self.watcher)),
-            broker: self.broker.clone(),
-            token,
+            credential,
         }))
     }
 

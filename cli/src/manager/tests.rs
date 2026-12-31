@@ -1813,7 +1813,7 @@ async fn an_owner_reads_what_its_session_is_drawn_with_and_holds_its_background(
     let foreign: Arc<dyn SessionHandle> = Arc::new(Named(session.id()));
 
     let (_, tui) = sessions.style(&session).expect("built here");
-    assert_eq!(tui.bash_verbosity, TuiConfig::default().bash_verbosity);
+    assert_eq!(tui.shown, Presentation::default());
     assert!(sessions.background(&session).is_some());
     assert!(sessions.log_failure(&session).is_none());
 

@@ -571,7 +571,7 @@ pub struct Presentation {
     /// How keys edit the line in the prompt field.
     pub editing_mode: EditingMode,
     /// Whether changed lines are filled with a color where they are shown.
-    #[serde(default = "tinted")]
+    #[serde(default = "on")]
     pub diff_tint: bool,
     /// What the person is told while they look elsewhere, and how. A host from before it
     /// had this says nothing of it.
@@ -584,16 +584,16 @@ pub struct Presentation {
     #[serde(default = "widest")]
     pub max_width: Option<u16>,
     /// Whether an empty conversation shows a tip.
-    #[serde(default = "with_tips")]
+    #[serde(default = "on")]
     pub tips: bool,
     /// Whether new text fades in, and what is only news fades out.
-    #[serde(default = "with_motion")]
+    #[serde(default = "on")]
     pub motion: bool,
     /// Whether the terminal's tab says how the session stands.
-    #[serde(default = "with_tab_status")]
+    #[serde(default = "on")]
     pub tab_status: bool,
     /// Whether misspelled words of a message are marked.
-    #[serde(default = "with_spelling")]
+    #[serde(default = "on")]
     pub spelling: bool,
     /// The lights around the prompt.
     #[serde(default)]
@@ -623,28 +623,8 @@ fn most_completions() -> u8 {
     8
 }
 
-/// What a peer that does not know the setting shows.
-fn with_tips() -> bool {
-    true
-}
-
-/// What a peer that does not know the setting moves.
-fn with_motion() -> bool {
-    true
-}
-
-/// What a peer that does not know the setting tells the terminal.
-fn with_tab_status() -> bool {
-    true
-}
-
-/// What a peer that does not know the setting marks.
-fn with_spelling() -> bool {
-    true
-}
-
-/// What a peer that does not know the setting draws.
-fn tinted() -> bool {
+/// What a flag is until config says otherwise, and what a peer that does not know it does.
+fn on() -> bool {
     true
 }
 
@@ -655,14 +635,14 @@ impl Default for Presentation {
             transcript: TranscriptVerbosity::default(),
             submit_while_running: SubmitWhileRunning::default(),
             editing_mode: EditingMode::default(),
-            diff_tint: true,
+            diff_tint: on(),
             notifications: Notifications::default(),
             thinking: ThinkingVerbosity::default(),
             max_width: widest(),
-            tips: true,
-            motion: true,
-            tab_status: true,
-            spelling: true,
+            tips: on(),
+            motion: on(),
+            tab_status: on(),
+            spelling: on(),
             prompt_lights: PromptLights::default(),
             max_completions: most_completions(),
             key_names: KeyNames::default(),
@@ -1165,6 +1145,9 @@ pub trait Sessions: Send + Sync + 'static {
     }
 }
 
+/// What keeps a session from running a turn, until it is dropped.
+pub type TurnHold = Box<dyn std::any::Any + Send + Sync>;
+
 /// The optional lifecycle hooks a manager may add to a session.
 ///
 /// A frontend asks for these only when its host provides them; the lifecycle
@@ -1240,6 +1223,15 @@ pub trait SessionControl: Send + Sync + 'static {
     async fn reconnect(&self, id: &SessionId, may_ask: bool) -> Result<Reconnected> {
         let _ = (id, may_ask);
         Ok(Reconnected::NotYet)
+    }
+    /// Keep the session `id` from running a turn while the answer is held, in whichever
+    /// process it is, or `None` while it runs one. A turn that starts meanwhile waits.
+    ///
+    /// The one hold that changes a session's files from outside: take it for every session
+    /// that works in them. The default holds nothing.
+    async fn hold_turns(&self, id: &SessionId) -> Result<Option<TurnHold>> {
+        let _ = id;
+        Ok(Some(Box::new(())))
     }
     /// The process that holds a stored session open, if any.
     ///

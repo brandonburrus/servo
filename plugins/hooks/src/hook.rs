@@ -426,16 +426,6 @@ fn wire_payload(payload: &HookPayload, ctx: &HandlerCtx) -> Value {
     if payload.point == HookPoint::SessionStart && !map.contains_key("source") {
         map.insert("source".into(), json!("startup"));
     }
-    if payload.point == HookPoint::WorktreeCreate && !map.contains_key("source") {
-        map.insert(
-            "source".into(),
-            json!(if payload.name.is_some() {
-                "manual"
-            } else {
-                "auto"
-            }),
-        );
-    }
     let redacted: Map<String, Value> = map
         .into_iter()
         .map(|(key, value)| {

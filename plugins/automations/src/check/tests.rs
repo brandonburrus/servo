@@ -369,7 +369,7 @@ async fn what_was_known_counts_for_a_day_after_it_was_turned_off() {
         let office = Office::new();
         office.turn_on(FILES, "", "28 08:00");
         office.tick("28 08:00").await;
-        office.desk.turn_off("news", "", false).await.expect("off");
+        office.desk.turn_off("news").await.expect("off");
         write(&office, "28 10:00", "docs/new.txt", "new");
         office.turn_on(FILES, "", again);
         office.tick(again).await;

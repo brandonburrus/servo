@@ -3352,7 +3352,8 @@ async fn endpoint_secrets_are_redacted_from_session_output_spill_transcript_and_
     let saved = std::fs::read_to_string(outputs.join("bash-1.txt"))
         .expect("the spilled output was written");
     let events = serde_json::to_string(&keeps.events()).expect("events serialize");
-    let transcript = serde_json::to_string(&session.transcript).expect("transcript serialize");
+    let transcript =
+        serde_json::to_string(&session.transcript.snapshot()).expect("transcript serialize");
     log.flush();
     let logged =
         std::fs::read_to_string(home.join("logs").join("servo.log")).expect("the log was written");
@@ -10803,9 +10804,45 @@ impl<F> super::SessionRefresher for ClosureRefresher<F>
 where
     F: Fn(&SessionSettings) -> super::Result<super::SessionRefresh> + Send + Sync,
 {
-    fn refresh(&self, settings: &SessionSettings) -> super::Result<super::SessionRefresh> {
+    fn refresh(
+        &self,
+        settings: &SessionSettings,
+        _: super::Registering,
+    ) -> super::Result<super::SessionRefresh> {
         (self.0)(settings)
     }
+}
+
+struct ToldWhatFor(Arc<Mutex<Vec<super::Registering>>>, std::path::PathBuf);
+
+impl super::SessionRefresher for ToldWhatFor {
+    fn refresh(
+        &self,
+        _: &SessionSettings,
+        registering: super::Registering,
+    ) -> super::Result<super::SessionRefresh> {
+        self.0.lock().expect("lock").push(registering);
+        Ok(refresh(&self.1, reload_prompt("before")))
+    }
+}
+
+#[tokio::test]
+async fn a_changed_config_is_told_apart_from_a_reload_that_was_asked_for() {
+    let cwd = tempfile::tempdir().expect("tempdir");
+    let (mut session, _) = knowing_a_key(cwd.path(), "before");
+    let told = Arc::new(Mutex::new(Vec::new()));
+    session.set_refresher(Arc::new(ToldWhatFor(
+        Arc::clone(&told),
+        cwd.path().to_path_buf(),
+    )));
+
+    session.reload().await.expect("reloads");
+    session.apply_config().await.expect("applies");
+
+    assert_eq!(
+        *told.lock().expect("lock"),
+        [super::Registering::Anew, super::Registering::Changed]
+    );
 }
 
 fn reload_prompt(text: &str) -> crate::prompt::Prompt {
@@ -11302,6 +11339,42 @@ async fn reload_warnings(
         Ok(fresh)
     })));
     session.reload().await.expect("a warning never stops it")
+}
+
+/// A reload that waited for a turn to end has nobody to hand its report to.
+#[tokio::test]
+async fn a_reload_that_nobody_waits_for_says_what_needs_attention() {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let keeps = Keeps::default();
+    let session = Session::start(
+        settings(cwd.path()),
+        reload_prompt("before"),
+        Arc::new(UnusedProvider),
+        Shell::new(
+            Arc::new(Posed(
+                "tight",
+                policy(servo_agent_sdk::NetworkMode::Off, &[], &[]),
+                Vec::new(),
+            )),
+            ShellSettings::new(cwd.path()),
+        ),
+        Emitter::new(Arc::new(keeps.clone())),
+    );
+    session.config_applied(
+        servo_agent_sdk::ReloadReport::new(
+            servo_agent_sdk::Sha256Hex::new("abc"),
+            servo_agent_sdk::BlobRef::new("sha256:abc"),
+        )
+        .with_attention(vec![servo_agent_sdk::Warning::new(
+            "a setting is ignored",
+            "remove it",
+        )]),
+    );
+    let said = keeps.events().into_iter().any(|event| {
+        matches!(&event.payload, servo_agent_sdk::protocol::EventPayload::Warning { message, .. }
+            if message == "a setting is ignored")
+    });
+    assert!(said);
 }
 
 #[tokio::test]

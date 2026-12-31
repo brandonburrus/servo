@@ -44,6 +44,9 @@ pub(crate) fn redirect(setup: &mut CreateSessionOptions) {
     setup.inference.models = Some(serde_json::from_value(models).expect("a model"));
 }
 
+/// A model that the stand-in never answers for.
+const HANGS: &str = "hangs";
+
 type Calls = Arc<Mutex<Vec<(String, Value)>>>;
 
 /// The stand-in: what it was asked, and what it says when it is next given something to
@@ -147,6 +150,9 @@ async fn serve(
             .lock()
             .expect("no panic")
             .push((method.clone(), params.clone()));
+        if params["model"] == HANGS {
+            continue;
+        }
         let result = match method.as_str() {
             "connect" => hello.clone(),
             "session.create" => json!({ "sessionId": params["sessionId"] }),
@@ -343,6 +349,11 @@ async fn it_registers_one_provider_and_takes_no_settings() {
         .expect("registers");
     let contributions = registry.into_contributions();
     assert_eq!(contributions.providers().len(), 1);
+
+    // Whatever registers it, there is one program for each sign-in.
+    let (one, other) = (CopilotFactory::shared(), CopilotFactory::shared());
+    assert!(one.shares_with(&other));
+    assert!(!one.shares_with(&CopilotFactory::default()));
 
     let mut settings = serde_json::Map::new();
     settings.insert("path".to_owned(), json!("/x"));
@@ -797,4 +808,52 @@ async fn the_real_program_holds_a_conversation() {
     let last = seen.last().expect("a request")["messages"].clone();
     assert_eq!(last.as_array().expect("messages").len(), 4);
     assert_eq!(last[2]["tool_calls"][0]["id"], "call_9");
+}
+
+/// The one that was used last is kept, also while others wait for a result that never comes.
+#[tokio::test]
+async fn the_least_recent_conversation_goes_first() {
+    let standin = Standin::new().await;
+    for turn in 0..32 {
+        standin.then(runs("", &[("a", "ls")]));
+        read(
+            standin
+                .reply(body(vec![Message::user(turn.to_string())]))
+                .await,
+        );
+    }
+    standin.then(answers("One."));
+    read(standin.reply(body(vec![Message::user("Go")])).await);
+    assert_eq!(standin.runtime.lives.len(), 32);
+    standin.called("session.delete", 1).await;
+    let first = &standin.asked("session.create")[0]["sessionId"];
+    assert_eq!(standin.asked("session.delete")[0]["sessionId"], *first);
+
+    standin.then(answers("Two."));
+    let on = [
+        Message::user("Go"),
+        Message::assistant("One."),
+        Message::user("On"),
+    ];
+    read(standin.reply(body(on.to_vec())).await);
+    assert_eq!(standin.asked("session.create").len(), 33);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_program_that_does_not_answer_is_not_asked_again() {
+    let standin = Standin::new().await;
+    assert!(!standin.runtime.is_over());
+    let hangs = body_of(HANGS, &asks(vec![Message::user("Go")]));
+    let reply = standin.reply(hangs).await;
+    assert!(matches!(reply[..], [Err(Error::Timeout(_))]), "{reply:?}");
+    assert!(standin.runtime.is_over());
+}
+
+#[tokio::test(start_paused = true)]
+async fn nor_is_one_that_stops_in_the_middle_of_a_reply() {
+    let standin = Standin::new().await;
+    standin.then(vec![delta("One")]);
+    let reply = standin.reply(body(vec![Message::user("Go")])).await;
+    assert!(reply.last().is_some_and(Result::is_err), "{reply:?}");
+    assert!(standin.runtime.is_over());
 }

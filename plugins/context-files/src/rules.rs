@@ -13,6 +13,7 @@ use std::path::Path;
 use globset::{Glob, GlobBuilder, GlobMatcher};
 
 use crate::files;
+use crate::gate::Gate;
 
 /// Directory entries one rule directory may contribute before the walk stops.
 const WALK_LIMIT: usize = 5_000;
@@ -89,7 +90,8 @@ pub(crate) struct Problem {
 /// A directory that does not exist contributes nothing: a repository with no
 /// rules is the usual case, not a mistake. A file that cannot be parsed is
 /// reported instead of failing the load, so one bad rule cannot hide the others.
-pub(crate) fn load(root: &Path, dirs: &[String], kind: Kind) -> (Vec<Rule>, Vec<Problem>) {
+pub(crate) fn load(gate: &Gate<'_>, dirs: &[String], kind: Kind) -> (Vec<Rule>, Vec<Problem>) {
+    let root = gate.root;
     let mut found = Vec::new();
     for dir in dirs {
         walk(root, &root.join(dir), kind, &mut found);
@@ -98,26 +100,37 @@ pub(crate) fn load(root: &Path, dirs: &[String], kind: Kind) -> (Vec<Rule>, Vec<
     found.dedup();
     let mut rules = Vec::new();
     let mut problems = Vec::new();
-    for file in found {
-        let path = file
+    for target in gate.own(found) {
+        let path = target
+            .path
             .strip_prefix(root)
-            .unwrap_or(&file)
+            .unwrap_or(&target.path)
             .to_string_lossy()
             .replace('\\', "/");
-        match files::read_prefix(&file, RULE_READ_LIMIT) {
+        let read = gate
+            .open(&target)
+            .and_then(|file| files::read_prefix(file, RULE_READ_LIMIT));
+        match read {
             None => problems.push(Problem {
                 path,
                 reason: "not readable text".to_owned(),
             }),
             Some((text, total, lines)) => match parse(&text, kind) {
                 Ok((mode, body, front)) => {
-                    let front_lines = text[..front.min(text.len())].lines().count() as u64;
+                    // Of a file that was read whole, what is shown is the body alone, without
+                    // the blank lines around it.
+                    let (body_total, body_lines) = if total == text.len() as u64 {
+                        (body.len() as u64, files::lines_of(body.as_bytes()))
+                    } else {
+                        let front_lines = files::lines_of(&text.as_bytes()[..front]);
+                        (total - front as u64, lines.saturating_sub(front_lines))
+                    };
                     rules.push(Rule {
                         path,
                         mode,
                         body,
-                        body_total: total.saturating_sub(front as u64),
-                        body_lines: lines.saturating_sub(front_lines),
+                        body_total,
+                        body_lines,
                     });
                 }
                 Err(reason) => problems.push(Problem { path, reason }),
@@ -168,7 +181,7 @@ pub(crate) fn without_copies(rules: Vec<Rule>) -> Vec<Rule> {
     kept
 }
 
-/// Rule files under `dir`, skipping anything a link sends outside `root`.
+/// Rule files under `dir`, unless a link sends that outside `root`.
 fn walk(root: &Path, dir: &Path, kind: Kind, out: &mut Vec<std::path::PathBuf>) {
     if !files::contained(root, dir) {
         return;
@@ -190,10 +203,7 @@ fn walk(root: &Path, dir: &Path, kind: Kind, out: &mut Vec<std::path::PathBuf>) 
             let path = entry.path();
             if file_type.is_dir() {
                 stack.push(path);
-            } else if kind.owns(&entry.file_name().to_string_lossy())
-                && path.is_file()
-                && files::contained(root, &path)
-            {
+            } else if kind.owns(&entry.file_name().to_string_lossy()) && path.is_file() {
                 out.push(path);
             }
         }

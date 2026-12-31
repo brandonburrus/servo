@@ -58,7 +58,7 @@ pub use explain::{ExplainedPart, Explanation, PermissionPlace, explain_permissio
 #[cfg(feature = "fuzz")]
 pub use fuzz::LineCheck;
 pub(crate) use git::hardened_git_env;
-pub(crate) use history::{Before, Flag, History, Who};
+pub(crate) use history::{Before, Flag, History, Tried, Who};
 pub use inherit::Inherited;
 pub(crate) use inherit::METHOD_INHERIT;
 #[cfg(test)]

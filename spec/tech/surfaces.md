@@ -815,7 +815,9 @@ A switch leaves submodules as they are.
 - `/branch` names the branch, the worktree, and the upstream. `/branch <name>`
   switches the session's checkout in place: to the local branch, else to
   `origin/<name>` with tracking, else to a new branch from HEAD. It refuses while
-  a turn runs, when tracked files have uncommitted changes (naming them), for a
+  a turn runs in this session or another one in the same checkout (naming it), and
+  keeps them from starting one until the switch is done; when tracked files have
+  uncommitted changes (naming them), for a
   branch another worktree has checked out (naming the worktree and any session
   holding it), and for a name git rejects. It then names the branch, worktree, and
   upstream it settled on.

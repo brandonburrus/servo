@@ -15,9 +15,31 @@ async fn a_command_runs_in_the_folder_and_its_end_is_kept_without_secrets() {
 #[tokio::test]
 async fn one_that_takes_too_long_is_stopped() {
     let world = World::new();
-    let ended = run(&world.ctx(), "sleep 60", Duration::from_millis(50)).await;
+    let ended = run(
+        &world.ctx(),
+        "sleep 60",
+        Duration::from_millis(50),
+        Keep::All,
+    )
+    .await;
     let why = ended.err().expect("stopped");
     assert!(why.contains("still running"), "{why}");
+}
+
+/// Git writes a trace to standard error when it is asked for one.
+#[tokio::test]
+async fn what_git_writes_to_standard_error_is_no_part_of_its_answer() {
+    let world = World::new();
+    let ctx = world.ctx();
+    let make = "git init -q && git config user.name a && git config user.email a@a \
+                && echo 1 > a.txt && git add . && git commit -qm First && echo 2 > a.txt";
+    assert!(check(&ctx, make).await.expect("runs").how.success());
+    world.traces_git();
+    assert!(head(&ctx).await.is_some());
+    let said = changed(&ctx, None).await.expect("git answers");
+    assert!(said.contains("a.txt") && !said.contains("trace:"), "{said}");
+    let ended = check(&ctx, "git status --short").await.expect("runs");
+    assert!(ended.output.contains("trace:"), "{}", ended.output);
 }
 
 #[tokio::test]

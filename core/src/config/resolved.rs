@@ -12,9 +12,10 @@ use serde_json::{Map, Value};
 use servo_agent_sdk::{ConfigScope, PermissionMode, PermissionVerdict};
 
 use super::edit::collect_leaves;
+use super::env::Variable;
 use super::files::{self, KeyPath, LayerSource, Origins};
 use super::load::insert_at;
-use super::{LoadedConfig, env_model, from_override, keys};
+use super::{LoadedConfig, from_override, keys};
 
 /// One key that a layer sets.
 #[derive(Clone, Debug, PartialEq)]
@@ -75,17 +76,8 @@ impl LoadedConfig {
     /// Put each `SERVO_*` variable that is in effect at the key it sets.
     fn apply_environment(&self, found: &mut Settings) {
         let (env, origins) = (&self.sources.env, &self.layers.origins);
-        let set = |name: &str| env.get(name).filter(|value| !value.is_empty());
-        if let Some(model) = env_model(env, origins) {
-            found.set(&["model", "default"], model, "$SERVO_MODEL");
-        }
-        for (name, key) in [
-            ("SERVO_LOG_LEVEL", &["logging", "level"][..]),
-            ("SERVO_THEME", &["theme"][..]),
-        ] {
-            if let Some(value) = set(name).filter(|_| !from_override(origins, key)) {
-                found.set(key, value, &format!("${name}"));
-            }
+        for variable in [Variable::Model, Variable::LogLevel, Variable::Theme] {
+            found.set_by(variable, env, origins, "");
         }
         let described = self.default_provider().and_then(|selected| {
             super::loaded::env_provider(
@@ -100,17 +92,8 @@ impl LoadedConfig {
         let Some(provider) = described else {
             return;
         };
-        let key = |field| ["providers", provider.as_str(), field];
-        let pinned = |field| from_override(origins, &key(field));
-        if let Some(url) = set("SERVO_BASE_URL").filter(|_| !pinned("base_url")) {
-            found.set(&key("base_url"), url, "$SERVO_BASE_URL");
-        }
-        if let Some(name) =
-            set("SERVO_API_KEY_ENV").filter(|_| !pinned("api_key_env") && !pinned("api_key_secret"))
-        {
-            found.set(&key("api_key_env"), name, "$SERVO_API_KEY_ENV");
-            // The variable stands in for either way of naming a key.
-            found.0.remove(&owned(&key("api_key_secret")));
+        for variable in [Variable::BaseUrl, Variable::KeyEnv] {
+            found.set_by(variable, env, origins, &provider);
         }
     }
 }
@@ -193,12 +176,23 @@ impl Settings {
         )
     }
 
-    fn set(&mut self, key: &[&str], value: &str, source: &str) {
-        let key = owned(key);
+    /// Put `variable` at the key it sets, where it is in force.
+    fn set_by(
+        &mut self,
+        variable: Variable,
+        env: &BTreeMap<String, String>,
+        origins: &Origins,
+        provider: &str,
+    ) {
+        let Some(value) = variable.get(env, origins, provider) else {
+            return;
+        };
+        let keys = variable.keys(provider);
         // An empty block this key goes into is empty no more.
-        self.0.retain(|held, _| !key.starts_with(held));
+        self.0
+            .retain(|held, _| !keys[0].starts_with(held) && !keys.contains(held));
         let value = Value::String(value.to_owned());
-        self.0.insert(key, (value, source.to_owned()));
+        self.0.insert(keys[0].clone(), (value, variable.source()));
     }
 
     /// Replace what the merged tree says of `permissions` with what is decided from

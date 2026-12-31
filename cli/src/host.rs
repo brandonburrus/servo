@@ -647,8 +647,8 @@ impl Host {
             NotifyDetached::Off => None,
         };
         let of = match &self.started_by {
-            Some(automation) => notify::told_of(tui.notifications, automation.tells),
-            None => tui.notifications,
+            Some(automation) => notify::told_of(tui.shown.notifications, automation.tells),
+            None => tui.shown.notifications,
         };
         let telling = Telling::new(by, of, &self.home);
         match self.has_workflow {

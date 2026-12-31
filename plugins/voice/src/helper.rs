@@ -28,7 +28,7 @@ const IDLE: Duration = Duration::from_mins(5);
 pub(crate) const PULSE: Duration = Duration::from_secs(1);
 
 /// How long to wait for a helper that is about to end.
-const TURN: Duration = Duration::from_secs(3);
+pub(crate) const TURN: Duration = Duration::from_secs(3);
 
 /// How long at least between two times it says how loud it is.
 const METER: Duration = Duration::from_millis(50);
@@ -172,19 +172,26 @@ impl<E: Engine> Helper<'_, E> {
     ) -> std::io::Result<()> {
         let alone = self.alone;
         let mut orders = orders.lines();
+        // The `Start` of the recording to do next.
+        let mut next = None;
         loop {
-            let Ok(line) = tokio::time::timeout(self.idle, orders.next_line()).await else {
-                return Ok(());
-            };
-            let Some(line) = line? else {
-                return Ok(());
-            };
-            let Ok(Order::Start {
+            if next.is_none() {
+                let Ok(line) = tokio::time::timeout(self.idle, orders.next_line()).await else {
+                    return Ok(());
+                };
+                let Some(line) = line? else {
+                    return Ok(());
+                };
+                if let Ok(order) = serde_json::from_str(&line) {
+                    keep(&mut next, order, &say);
+                }
+            }
+            let Some(Order::Start {
                 recording,
                 language,
                 limit_s,
                 levels,
-            }) = serde_json::from_str(&line)
+            }) = next.take()
             else {
                 continue;
             };
@@ -212,12 +219,13 @@ impl<E: Engine> Helper<'_, E> {
                             Ok(Order::Cancel { recording: asked }) if asked == recording => {
                                 let _ = end.send(End::Cancel);
                             }
-                            _ => {}
+                            Ok(order) => keep(&mut next, order, &say),
+                            Err(_) => {}
                         }
                     }
                 }
             }
-            if !alone {
+            if !alone && next.is_none() {
                 // The next one asked for may find the other terminal gone.
                 return Ok(());
             }
@@ -331,8 +339,13 @@ impl<E: Engine> Helper<'_, E> {
                         let _ = give.send(Given::Samples(chunk));
                     }
                     None => {
-                        if on.take().is_some() && progress.taken == 0 {
-                            return Err(deaf(Deaf::NoMicrophone));
+                        // Nothing here turned it off, so it went away by itself.
+                        if on.take().is_some() {
+                            if progress.taken == 0 {
+                                return Err(deaf(Deaf::NoMicrophone));
+                            }
+                            let (message, hint) = gone();
+                            warn(message, hint);
                         }
                         progress.done = true;
                         progress.moved = Instant::now();
@@ -366,6 +379,25 @@ impl<E: Engine> Helper<'_, E> {
             }
         }
     }
+}
+
+/// Keep a `Start` for when the recording that runs has ended. A `Stop` or `Cancel` of a
+/// recording that does not run drops the `Start` kept for it, and is answered with `Over`,
+/// as is a `Start` that another replaces.
+fn keep(next: &mut Option<Order>, order: Order, say: &UnboundedSender<Report>) {
+    let over = match order {
+        Order::Start { .. } => match next.replace(order) {
+            Some(Order::Start { recording, .. }) => recording,
+            _ => return,
+        },
+        Order::Stop { recording } | Order::Cancel { recording } => {
+            next.take_if(
+                |kept| matches!(kept, Order::Start { recording: of, .. } if *of == recording),
+            );
+            recording
+        }
+    };
+    let _ = say.send(Report::Over { recording: over });
 }
 
 async fn put(out: &mut (impl AsyncWrite + Unpin), report: &Report) -> std::io::Result<()> {
@@ -545,6 +577,14 @@ fn broken(why: String) -> (String, String) {
         "press the key again; if it keeps failing, run servo voice rm and set voice input up \
          again"
             .to_owned(),
+    )
+}
+
+/// What is said when the microphone stops during a recording.
+fn gone() -> (String, String) {
+    (
+        "The microphone stopped during the recording".to_owned(),
+        "check that it is still connected, then press the key to record again".to_owned(),
     )
 }
 
