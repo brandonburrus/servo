@@ -117,3 +117,38 @@ fn an_unknown_version_grants_nothing_and_is_not_overwritten() {
     assert!(error.contains("version"), "{error}");
     assert_eq!(std::fs::read_to_string(store.path()).unwrap(), text);
 }
+
+#[test]
+fn the_owners_word_on_a_program_is_kept_for_its_project() {
+    let home = tempfile::tempdir().unwrap();
+    let (shop, blog) = (home.path().join("shop"), home.path().join("blog"));
+    let grants = ProgramGrants::at(home.path());
+    let (claude, codex) = (AgentProgram::ClaudeCode, AgentProgram::Codex);
+    assert_eq!(grants.allowed(&shop, claude), None);
+
+    grants.allow(&shop, claude, ProgramPlace::Folder).unwrap();
+    grants.allow(&shop, codex, ProgramPlace::Folder).unwrap();
+    // The last word counts, and what was said of the other stays.
+    grants.allow(&shop, claude, ProgramPlace::Worktree).unwrap();
+    assert_eq!(grants.allowed(&shop, claude), Some(ProgramPlace::Worktree));
+    assert_eq!(grants.allowed(&shop, codex), Some(ProgramPlace::Folder));
+    assert_eq!(grants.allowed(&blog, claude), None);
+}
+
+/// A file that cannot be read allows nothing, and is not written over.
+#[test]
+fn a_broken_file_lets_no_program_work() {
+    let home = tempfile::tempdir().unwrap();
+    let grants = ProgramGrants::at(home.path());
+    let program = AgentProgram::Codex;
+    grants
+        .allow(home.path(), program, ProgramPlace::Folder)
+        .unwrap();
+    for broken in ["{", "[]", r#"{"version": 99}"#, r#"{"projects": []}"#] {
+        std::fs::write(&grants.0.path, broken).unwrap();
+        assert_eq!(grants.allowed(home.path(), program), None, "{broken}");
+        let refused = grants.allow(home.path(), program, ProgramPlace::Folder);
+        assert!(refused.is_err(), "{broken}");
+        assert_eq!(std::fs::read_to_string(&grants.0.path).unwrap(), broken);
+    }
+}
