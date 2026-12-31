@@ -71,7 +71,6 @@ pub(crate) use sites::files_to_give;
 pub use state::Permissions;
 pub(crate) use state::Remembered;
 pub(crate) use state::plain_error;
-pub(crate) use tools::is_program;
 
 /// Whether `line` leaves a process behind that nothing keeps track of. Reading it can
 /// take a while, so this belongs on a thread that may block.

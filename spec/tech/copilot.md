@@ -22,7 +22,7 @@ one of them. The `copilot` plugin serves it through the Copilot CLI that the use
 ## The runtime
 
 - **Which program.** `COPILOT_CLI_PATH`, an absolute path, else the first `copilot` in an absolute
-  folder of `PATH`. No config key names it, so a project cannot choose what is run.
+  folder of `PATH` that no command of a session can write. No config key names it, so a project cannot choose what is run.
 - **How it runs.** `copilot --server --stdio --no-auto-update`, started on the first use, in an
   empty folder of its own, and shared by every session of the process that uses the same sign-in.
   It ends when Servo does, a crash included, because it stops when its input closes. One that leaves a

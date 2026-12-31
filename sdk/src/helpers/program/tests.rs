@@ -8,6 +8,10 @@ fn program(file: &Path, script: &str) {
     fs::set_permissions(file, fs::Permissions::from_mode(0o755)).expect("mode");
 }
 
+fn look(name: &str, path: Option<&OsStr>, closed: &[PathBuf]) -> Result<PathBuf, Missing> {
+    search(name, path, SYSTEM.map(PathBuf::from), closed)
+}
+
 fn sh(script: &str) -> Command {
     let mut command = Command::new("/bin/sh");
     command.args(["-c", script]);
@@ -36,23 +40,40 @@ fn a_program_is_never_taken_from_where_commands_write() {
     ];
     let path = std::env::join_paths(&folders).expect("path");
     let inner = closed(&work.join("sub"));
-    let found = search("tool", Some(&path), &closed(&work));
+    let found = look("tool", Some(&path), &closed(&work));
     assert_eq!(found, Ok(good.join("tool")));
     // The folder of the work can be deep inside the project.
-    assert_eq!(search("tool", Some(&path), &inner), Ok(good.join("tool")));
+    assert_eq!(look("tool", Some(&path), &inner), Ok(good.join("tool")));
 
     let path = std::env::join_paths(&folders[..5]).expect("path");
-    let missing = search("tool", Some(&path), &inner).expect_err("only the project's");
+    let missing = look("tool", Some(&path), &inner).expect_err("only the project's");
     assert_eq!(missing.refused(), Some(&*work.join(".venv/bin/tool")));
     assert!(
         missing
             .to_string()
             .contains("commands of a session can write")
     );
-    let missing = search("no-such-tool", Some(&path), &inner).expect_err("none");
+    let missing = look("no-such-tool", Some(&path), &inner).expect_err("none");
     assert_eq!(missing.refused(), None);
     // Without a `PATH`, or with one of the project alone, there is still the system.
-    assert!(search("sh", None, &inner).is_ok());
+    assert!(look("sh", None, &inner).is_ok());
+}
+
+#[test]
+fn a_program_of_the_owner_is_looked_for_on_the_given_path_alone() {
+    let temp = tempfile::tempdir().expect("temp");
+    let base = temp.path().canonicalize().expect("path");
+    let (work, good) = (base.join("work"), base.join("good"));
+    for folder in [work.join("bin"), good.clone()] {
+        program(&folder.join("tool"), "");
+    }
+    let path = std::env::join_paths([work.join("bin"), good.clone()]).expect("path");
+    assert_eq!(find_on("tool", &path, &work), Ok(good.join("tool")));
+    assert_eq!(search_path_of(&path, &work), good.as_os_str());
+    let missing = find_on("tool", work.join("bin").as_os_str(), &work).expect_err("the project's");
+    assert_eq!(missing.refused(), Some(&*work.join("bin/tool")));
+    // The system has one, which is not on the path.
+    assert!(find_on("sh", good.as_os_str(), &work).is_err());
 }
 
 #[test]
@@ -63,10 +84,10 @@ fn folders_that_a_session_names_are_left_out_from_then_on() {
     program(&folder.join("tool"), "");
     let elsewhere = base.join("elsewhere");
     fs::create_dir(&elsewhere).expect("folder");
-    let look = || search("tool", Some(folder.as_os_str()), &closed(&elsewhere));
-    assert!(look().is_ok());
+    let find = || look("tool", Some(folder.as_os_str()), &closed(&elsewhere));
+    assert!(find().is_ok());
     keep_out([folder.clone()]);
-    assert!(look().is_err());
+    assert!(find().is_err());
 }
 
 #[test]

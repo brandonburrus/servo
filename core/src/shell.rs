@@ -35,7 +35,6 @@ use crate::dispatch::{CallScope, Pass, Root};
 use crate::attached_env::{AttachedEnv, Lent};
 use crate::background::{Adopted, Background, Berth, JobLog, LogRedaction};
 use crate::config::{BashConfig, Config};
-use crate::permissions::is_program;
 use crate::storage::Room;
 use crate::supervisor::{GuardFailure, GuardFailureKind, Supervisor};
 
@@ -808,6 +807,7 @@ impl Shell {
         }
         extra.push((BASH_ENV.to_owned(), "1".to_owned()));
         let env = command_env(base, &settings.env_allow, &settings.strip, &extra);
+        let work = settings.workspace_root.clone();
         let lent = Lent::of(|name| {
             servo_agent_sdk::env_allowed(name, &settings.env_allow)
                 && !settings.strip.iter().any(|stripped| stripped == name)
@@ -828,7 +828,7 @@ impl Shell {
             settings,
             env,
             own,
-            program: find_bash(std::env::var_os("PATH").as_deref()),
+            program: find_bash(std::env::var_os("PATH").as_deref(), &work),
             lent,
             background,
             room: None,
@@ -1733,18 +1733,16 @@ pub(crate) fn applied_timeout(requested: Option<u64>, default_s: u64, max_s: u64
 /// keypress nobody can send.
 const QUIET: [(&str, &str); 3] = [("PAGER", "cat"), ("GIT_PAGER", "cat"), ("TERM", "dumb")];
 
-/// The `bash` that Servo's own `path` finds, for every command.
+/// The `bash` that Servo's own `path` finds, for every command over the folder `work`.
 ///
 /// Left to the command's environment, a program called `bash` in a virtual
-/// environment would run in its place once a named shell has activated one.
-fn find_bash(path: Option<&std::ffi::OsStr>) -> String {
+/// environment would run in its place once a named shell has activated one. Nor may it be one
+/// that a command wrote, because an approved command runs in it without the sandbox.
+fn find_bash(path: Option<&std::ffi::OsStr>, work: &Path) -> String {
     let fallback = std::ffi::OsStr::new("/usr/bin:/bin");
     [path.unwrap_or(fallback), fallback]
         .into_iter()
-        .flat_map(std::env::split_paths)
-        .filter(|folder| folder.is_absolute())
-        .map(|folder| folder.join("bash"))
-        .find(|file| is_program(file))
+        .find_map(|path| program::find_on("bash", path, work).ok())
         .and_then(|file| file.into_os_string().into_string().ok())
         .unwrap_or_else(|| "bash".to_owned())
 }
