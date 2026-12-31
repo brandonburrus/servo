@@ -23,6 +23,10 @@ updates:
         patterns: ["*"]
         exclude-patterns: ["rmcp", "sse-stream"]
         update-types: ["patch"]
+    ignore:
+      # `rmcp` still takes 0.2 only. Remove once it takes 0.3.
+      - dependency-name: sse-stream
+        versions: [">=0.3"]
 
   - package-ecosystem: cargo
     directory: /fuzz
@@ -63,6 +67,11 @@ updates:
     groups:
       app-page:
         patterns: ["*"]
+    ignore:
+      # Older than the preview the page uses, though its number is higher, and it does not load
+      # under the page's content policy.
+      - dependency-name: ghostty-web
+        versions: ["0.4.0"]
 
   - package-ecosystem: npm
     directory: /docs

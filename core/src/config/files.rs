@@ -7,6 +7,7 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
+use jsonc_parser::common::Ranged;
 use jsonc_parser::{CollectOptions, JsonValue, ParseOptions, parse_to_ast, parse_to_value};
 use serde_json::{Map, Number, Value};
 use servo_agent_sdk::{LOCK_SUFFIX, lock_beside};
@@ -812,16 +813,16 @@ fn keep_trailing_comments(text: &str, keys: &[String]) -> String {
         .flat_map(|object| object.properties.iter().rev())
         .filter(|prop| prop.name.as_str() == last)
     {
-        let (end, comma, comments) = rest_of_line(&body[prop.range.end..]);
+        let (end, comma, comments) = rest_of_line(&body[prop.end()..]);
         if !comments.is_empty() {
-            let line = body[..prop.range.start].rfind('\n').map_or(0, |at| at + 1);
+            let line = body[..prop.start()].rfind('\n').map_or(0, |at| at + 1);
             let indent: String = body[line..]
                 .chars()
                 .take_while(|c| *c == ' ' || *c == '\t')
                 .collect();
             let comma = if comma { "," } else { "" };
             out.replace_range(
-                prop.range.end..prop.range.end + end,
+                prop.end()..prop.end() + end,
                 &format!("{comma}{newline}{indent}{}", comments.join(" ")),
             );
         }
