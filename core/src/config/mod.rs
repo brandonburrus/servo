@@ -71,8 +71,8 @@ use crate::trust::{
     KnownFiles, PendingSearch, ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk, RunTrust,
     SLOW_SEARCH, TrustError, TrustReview, TrustStore,
 };
-pub use files::ConfigEdit;
 use files::Origins;
+pub use files::{ConfigEdit, parse_jsonc};
 use servo_agent_sdk::{ApprovalPolicy, ConfigScope, SettingChange, SettingEdit, SettingEditReport};
 
 pub use apply::applies;

@@ -87,7 +87,7 @@ impl Excerpt {
 
 /// How many lines `bytes` holds: one per newline, plus a last one when the text
 /// does not end in a newline.
-fn lines_of(bytes: &[u8]) -> u64 {
+pub(crate) fn lines_of(bytes: &[u8]) -> u64 {
     let newlines = bytes.iter().filter(|&&byte| byte == b'\n').count() as u64;
     newlines + u64::from(!bytes.is_empty() && !bytes.ends_with(b"\n"))
 }

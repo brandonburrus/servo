@@ -1334,6 +1334,7 @@ fn help_completes_the_commands_of_both_plugins_as_one_list() {
             "theme",
             "keybinds",
             "config",
+            "import",
             "update",
             "changelog",
             "reload",
