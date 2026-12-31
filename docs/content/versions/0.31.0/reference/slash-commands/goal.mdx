@@ -1,0 +1,79 @@
+---
+title: /goal
+description: "Say what has to be true at the end, and have Servo start turns until it is."
+order: 36
+---
+
+`/goal` sets a goal for the session. Servo starts another turn whenever one ends before the goal is met.
+
+```text
+/goal [<goal> | pause | resume | end]
+```
+
+## Forms
+
+| Command | What it does |
+|---|---|
+| `/goal <goal>` | Sets the goal with your default limits and starts. An open goal is replaced. |
+| `/goal` | Opens the page of the goal, or a form to fill one in when there is none. |
+| `/goal pause` | Starts no more turns, and interrupts one that Servo started. |
+| `/goal resume` | Goes on after a pause. At a limit, it asks you first. |
+| `/goal end` | Gives the goal up. What was done stays. |
+
+## The form
+
+| Line | Meaning |
+|---|---|
+| Goal | What has to be true at the end. Needed. |
+| Check | A command that has to succeed. Servo runs it with `bash` in the session's folder and sandbox, for at most 20 minutes. |
+| Spend at most | In US dollars, agents included. Starts at [`goals.limits.cost`](/reference/configuration/plugin-settings/#goals). |
+| Turns at most | How many turns Servo starts. Starts at `goals.limits.turns`. |
+
+| Key | Action |
+|---|---|
+| `Enter` | Go to the next line. On the last one, start. |
+| `Tab` / `Up` / `Down` | Go to another line. |
+| `Esc` | Leave without setting a goal. |
+
+A check that your [permissions](/docs/use/permissions/) deny is refused. Any other check runs without a question,
+because you wrote it.
+
+## The page
+
+The first row is the goal with its state. Under it stand what is still missing, the check, the cost, and the turns,
+and then each turn, with what the model said at its end. `Enter` on a turn shows the commands it ran and how they ended.
+A wide terminal shows that beside the list.
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` | Move through the page. |
+| `Enter` | Show the details of a row. |
+| `p` | Pause the goal, or resume it. |
+| `e` | Change the goal, its check, or its limits. |
+| `x` | End the goal. |
+| `n` | Fill in a new one, once this one is over. |
+| `Esc` | Close the page. |
+
+## States
+
+| State | What goes on with it |
+|---|---|
+| `Working` | Nothing is needed. |
+| `Waiting` | A background job, an agent, a `wake`, or a message in the queue. |
+| `Needs input` | Your next message, or your answer to the question at a limit. |
+| `Paused` | `/goal resume`. A message does not start it again. |
+| `Met`, `Ended` | The goal is over. |
+
+## When it can't start
+
+| It says | What to do |
+|---|---|
+| `This session has no goal. /goal sets one` | Set one before you pause, resume, or end it. |
+| `A goal is for the session that you started, not for an agent's` | Use it in the main session. |
+| `A goal can't be filled in here. Type it after the command: /goal <goal>` | This frontend has no pages. Type the goal. |
+
+## Related
+
+- [Goals](/docs/use/goals/)
+- [The `goals` plugin](/reference/built-in-plugins/goals/)
+- [Slash commands](/reference/slash-commands/)
