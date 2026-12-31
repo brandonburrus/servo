@@ -84,6 +84,7 @@ tar.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "signal", "io-std", "io-util", "net", "process", "time", "sync"] }
 tokio-util = { workspace = true, features = ["rt"] }
+toml.workspace = true
 unicode-width.workspace = true
 
 [target.'cfg(unix)'.dependencies]

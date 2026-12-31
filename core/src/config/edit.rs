@@ -120,6 +120,20 @@ pub fn unset_user_key_if<E: From<ConfigError>>(
     write::edit_key_if(user_file(sources)?, key, None, check)
 }
 
+/// Set every one of `edits` in the user config in one write, like [`set_user_key_if`].
+/// `check` is given what the file sets before and after.
+pub fn set_user_keys_if<E: From<ConfigError>>(
+    sources: &Sources,
+    edits: Vec<(Vec<String>, Value)>,
+    check: impl FnOnce(&Value, &Value) -> Result<(), E>,
+) -> Result<ConfigEdit, E> {
+    let edits: Vec<_> = edits
+        .into_iter()
+        .map(|(key, value)| (key, Some(value)))
+        .collect();
+    write::edit_keys_if(user_file(sources)?, &edits, check)
+}
+
 /// Replace the whole user config with `text`, as long as the file still holds
 /// `expected` (what an editor was started on; `None` for no file) and `check`
 /// accepts what `text` parses to. `source` names `text` in a syntax error.

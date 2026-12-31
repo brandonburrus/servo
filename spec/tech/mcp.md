@@ -140,6 +140,8 @@ A server is defined in **user** config, in **project** config, or in the project
     a path, and a header run on the filled value. A server with a variable that has no
     value does not start, and says which. A filled value is never written, shown, or
     logged.
+    The owner's own config has its variables filled in the same way, and a `.servo.json`
+    does not.
   - **Trust and approval.** It is project scope: without the trust grant it
     contributes no servers, and each server still needs its own exact-definition
     approval. The approval shows the definition unfilled and names each variable, and

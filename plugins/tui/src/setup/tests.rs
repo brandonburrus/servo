@@ -3,9 +3,9 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
 use servo_agent_sdk::{
-    ConfiguredProvider, FrontendServices as _, FrontendStart, OfferedModel, OfferedPrice,
-    PermissionMode, ProviderAdded, ProviderChoices, ProviderRemoved, Result, ReviewerChoice,
-    ReviewerChoices, SessionHandle,
+    ConfiguredProvider, FrontendServices as _, FrontendStart, ImportAdmin, OfferedModel,
+    OfferedPrice, PermissionMode, ProviderAdded, ProviderChoices, ProviderRemoved, Result,
+    ReviewerChoice, ReviewerChoices, SessionHandle,
 };
 
 use super::*;
@@ -14,7 +14,7 @@ use crate::seen;
 
 /// A config that is only remembered, and providers that answer what the test says.
 #[derive(Default)]
-struct Admin {
+pub(crate) struct Admin {
     choices: Vec<ProviderChoice>,
     no_keychain: bool,
     needed: bool,
@@ -43,7 +43,7 @@ impl Admin {
         self.heard.lock().expect("not poisoned").clone()
     }
 
-    fn added(&self) -> Vec<ProviderSetup> {
+    pub(crate) fn added(&self) -> Vec<ProviderSetup> {
         self.added.lock().expect("not poisoned").clone()
     }
 }
@@ -154,7 +154,7 @@ fn cloud() -> ProviderChoice {
 
 impl Desk {
     /// Wait for the step that has `text` on it, and until it takes keys.
-    async fn step(&self, text: &str) {
+    pub(crate) async fn step(&self, text: &str) {
         self.until(text, |desk| {
             desk.screen().contains(text) && desk.shared.app().modal_takes_keys()
         })
@@ -162,22 +162,22 @@ impl Desk {
         self.shared.app().read_the_box();
     }
 
-    fn enter(&self) {
+    pub(crate) fn enter(&self) {
         self.press(KeyCode::Enter, KeyModifiers::NONE);
     }
 
-    fn escape(&self) {
+    pub(crate) fn escape(&self) {
         self.press(KeyCode::Esc, KeyModifiers::NONE);
     }
 }
 
 /// The screen without its title, which names the directory the tests run in.
-fn band(desk: &Desk) -> String {
+pub(crate) fn band(desk: &Desk) -> String {
     let screen = desk.screen();
     screen.lines().skip(1).collect::<Vec<_>>().join("\n")
 }
 
-type Doing = tokio::task::JoinHandle<Result<Option<ProviderSetUp>>>;
+pub(crate) type Doing = tokio::task::JoinHandle<Result<Option<ProviderSetUp>>>;
 
 /// A session with `admin` leading the person through a setup for `purpose`.
 async fn led(admin: &Arc<Admin>, purpose: Purpose) -> (Desk, Doing) {
@@ -610,7 +610,7 @@ fn down(desk: &Desk, rows: usize) {
     }
 }
 
-async fn said_by(doing: Doing) -> String {
+pub(crate) async fn said_by(doing: Doing) -> String {
     let set_up = doing.await.expect("it ends").expect("well");
     set_up.expect("set up").said.expect("a line")
 }
@@ -716,4 +716,25 @@ async fn a_reviewer_that_cannot_be_added_leaves_the_recommended_one() {
     let added = admin.added();
     assert_eq!(added.len(), 1);
     assert_eq!(added[0].permissions, Some(PermissionMode::Auto));
+}
+
+/// A first setup, over what other tools have, that has come to who reviews commands.
+pub(crate) async fn with_imports(imports: Arc<dyn ImportAdmin>) -> (Arc<Admin>, Desk, Doing) {
+    let admin = Arc::new(Admin {
+        reviewers: reviewers(),
+        ..Admin::with(vec![with_key()])
+    });
+    let desk = Desk::on(FrontendStart::default(), None, None, Some(imports));
+    desk.host.goes_on();
+    desk.ready().await;
+    let (shared, asked) = (Arc::clone(&desk.shared), Arc::clone(&admin));
+    let doing = tokio::spawn(async move { shared.set_up(&*asked, Purpose::First).await });
+    desk.step("Servo needs a provider").await;
+    desk.enter();
+    desk.step("Use the key that is in your environment").await;
+    desk.enter();
+    desk.step("anthropic/large").await;
+    desk.enter();
+    desk.step("a second model checks").await;
+    (admin, desk, doing)
 }
