@@ -75,16 +75,14 @@ impl Listed {
                 )
             });
         }
-        list.group("You can start", starts.iter(), |entry| {
-            let start = PageAction::new(START, Some(PageKey::Enter), "Start one");
-            (
-                BrowserRow::new(&entry.name, BrowserCell::new("+", Role::Faint), vec![0])
-                    .with_id(start_id(entry))
-                    .with_actions(vec![start]),
-                about(entry),
-                format!("{}\n{}", entry.name, entry.summary),
-            )
-        });
+        let own = starts.iter().filter(|entry| entry.group.is_empty());
+        list.group("You can start", own, startable);
+        let mut apart: Vec<&str> = starts.iter().map(|entry| entry.group.as_str()).collect();
+        apart.dedup();
+        for title in apart.into_iter().filter(|title| !title.is_empty()) {
+            let group = starts.iter().filter(|entry| entry.group == title);
+            list.group(title, group, startable);
+        }
         list
     }
 
@@ -165,6 +163,18 @@ pub(super) fn agent_of(row: &str) -> Option<&str> {
 
 pub(super) fn start_id(entry: &HelpEntry) -> String {
     format!("start:{}", entry.name)
+}
+
+/// The row of one that can be started, what stands beside it, and what finds it.
+fn startable(entry: &HelpEntry) -> (BrowserRow, Vec<PagePart>, String) {
+    let start = PageAction::new(START, Some(PageKey::Enter), "Start one");
+    let tone = (!entry.group.is_empty()).then(|| Role::of_agent(&entry.name));
+    let row = BrowserRow::new(&entry.name, BrowserCell::new("+", Role::Faint), vec![0])
+        .with_id(start_id(entry))
+        .with_tone(tone)
+        .with_actions(vec![start]);
+    let words = format!("{}\n{}", entry.name, entry.summary);
+    (row, about(entry), words)
 }
 
 /// What stands beside an agent that a person set up.

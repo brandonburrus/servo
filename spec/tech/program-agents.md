@@ -51,6 +51,8 @@ Servo starts the program itself, as the owner installed it. Nothing is downloade
 | A message while it works | Another line of input | `turn/steer` |
 | Going on later | `--resume <id>` | `thread/resume` |
 
+Neither is shown, offered, or told to the model unless its program is there. Where agents are listed, in `/help`, `/agents`, and `/handoff`, the programs stand last under `External Agents`, each name in its own color. In the `@` list they come after the files.
+
 - **It keeps the owner's settings of it**, its permission mode included. Servo passes no option that loosens them, and never `--dangerously-skip-permissions` or its like.
 - **It gets no settings from the project.** A `claude -p` run [uses](https://code.claude.com/docs/en/permissions#what-runs-before-you-trust-a-folder) a project's hooks, `env` block, helper commands, and MCP servers even in a folder it was never told to trust, and
   Servo's own model can write some of those files. `--setting-sources user` leaves them out, and a project's `CLAUDE.md` with them, so the task names the project's context files for it to read. Codex reads a project's `.codex/config.toml` once

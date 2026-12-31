@@ -4,7 +4,7 @@ use serde_json::json;
 use servo_agent_sdk::{AgentProgram, ReasoningEffort};
 
 use super::*;
-use crate::testing::{agents, definition};
+use crate::testing::{agents, definition, with_programs};
 
 #[test]
 fn an_agent_says_how_it_is_set_up_and_how_to_start_it() {
@@ -135,4 +135,9 @@ fn a_program_says_how_it_takes_a_handoff() {
         let runs = takes(allowed).runs.unwrap();
         assert!(runs.contains(said), "{runs}");
     }
+    let entries = section(&with_programs(None)).unwrap().entries;
+    let groups: Vec<_> = entries.iter().map(|it| (&*it.name, &*it.group)).collect();
+    let apart = [("claude-code", EXTERNAL), ("codex", EXTERNAL)];
+    assert_eq!(groups[0], ("reviewer", ""));
+    assert_eq!(groups[1..], apart, "they are last");
 }

@@ -501,10 +501,12 @@ fn it_fits_a_small_terminal() {
 fn a_program_shows_how_it_runs_and_takes_no_effort() {
     let runs = "It runs by its own settings, in your folder.";
     let takes = TakesHandoff::new("Your own Codex, on its plan").with_runs(Some(runs.to_owned()));
-    let codex = HelpEntry::new("codex", "Your own Codex").with_handoff(takes);
+    let codex = HelpEntry::new("codex", "Your own Codex")
+        .with_handoff(takes)
+        .with_group("External Agents");
     let from = from(Going::default());
     let names = ModelNames::default();
-    let mut choices = Choices::new(&from, offers(), vec![codex], Vec::new(), &names);
+    let mut choices = Choices::new(&from, offers(), vec![codex], workflows(), &names);
     let (to, rest) = choices.named("@codex go on").expect("it is there");
     assert_eq!((to, rest), (To::Agent(0), "go on"));
     assert!(choices.effort_of(to).is_none());
@@ -518,4 +520,7 @@ fn a_program_shows_how_it_runs_and_takes_no_effort() {
         assert!(shown.contains(said), "{said}: {shown}");
     }
     assert!(!shown.contains("Effort"), "{shown}");
+    let at = |words: &str| shown.find(words).expect("it is listed");
+    assert!(at("A workflow") < at("External Agents"));
+    assert!(at("External Agents") < at("@codex  "), "{shown}");
 }

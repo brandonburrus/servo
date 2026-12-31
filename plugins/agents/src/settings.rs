@@ -202,6 +202,9 @@ impl Settings {
         let path = settings.path.clone().or(found).ok_or_else(|| {
             Error::Invalid(format!("{title} is not installed: it is nowhere on PATH"))
         })?;
+        // One that the settings name can be gone.
+        std::fs::metadata(&path)
+            .map_err(|error| Error::Invalid(format!("{title} could not be run: {error}")))?;
         Ok(Program::new(name, path, &settings))
     }
 }

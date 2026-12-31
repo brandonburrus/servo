@@ -166,6 +166,8 @@ pub(super) struct Item {
     pub(super) subcommands: Vec<Item>,
     /// What choosing it writes in the prompt.
     pub(super) insert: String,
+    /// The heading that it stands under, below the items without one.
+    pub(super) group: String,
     /// Whether it is a command rather than something that a command starts.
     pub(super) command: bool,
 }
@@ -353,6 +355,7 @@ fn set_up(entry: &HelpEntry, clean: &dyn Fn(&str) -> String) -> Item {
             .map(|(label, says)| (line(label, clean), line(says, clean)))
             .collect(),
         text: clean(&entry.text),
+        group: line(&entry.group, clean),
         // It is typed for the person, so it is never what is hidden from them, and a line
         // break in it would be a line they did not write.
         insert: servo_agent_sdk::display_safe(&entry.insert).replace(['\n', '\t'], " "),

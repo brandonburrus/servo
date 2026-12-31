@@ -344,7 +344,7 @@ fn a_program_is_started_as_itself_and_core_decides_on_the_options() {
 fn a_definition_of_the_same_name_stands_before_a_program() {
     let found = FoundPrograms::new(vec![FoundProgram::new(
         AgentProgram::Codex,
-        Some("/bin/codex".into()),
+        Some("/bin/sh".into()),
         None,
     )]);
     let folder = tempfile::tempdir().unwrap();
@@ -358,6 +358,11 @@ fn a_definition_of_the_same_name_stands_before_a_program() {
     assert!(
         load(json!({})).program("claude-code").is_none(),
         "it is not installed"
+    );
+    let gone = load(json!({ "programs": { "codex": { "path": "/nowhere/codex" } } }));
+    assert!(
+        gone.program("codex").is_none(),
+        "the one that was set is gone"
     );
     let off = load(json!({ "programs": { "codex": { "disabled": true } } }));
     assert!(off.program("codex").is_none());

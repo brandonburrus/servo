@@ -19,6 +19,9 @@ const ABOUT: &str = "Agents that you set up once, each with its own instructions
 const EMPTY: &str = "You have none yet. An agent is a Markdown file in `~/.servo/agents/`, or in \
      `.servo/agents/` for one project.";
 
+/// What the programs stand under, wherever agents are listed.
+const EXTERNAL: &str = "External Agents";
+
 /// The section, or `None` where no agent can be started.
 pub(crate) fn section(agents: &Agents) -> Option<HelpSection> {
     if agents.settings.max_depth == 0 {
@@ -111,6 +114,7 @@ fn program(program: &FoundProgram) -> HelpEntry {
         )
         .with_insert(format!("/agents start --agent {name} "))
         .with_handoff(takes_as(program))
+        .with_group(EXTERNAL)
 }
 
 /// The limits in words: `40 requests, $2.50`.

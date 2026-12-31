@@ -1998,6 +1998,9 @@ pub struct HelpEntry {
     /// How it takes a message that `/handoff` wrote, when it is something that does work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff: Option<TakesHandoff>,
+    /// The heading that it stands under, apart from the others and below them.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
 }
 
 /// How an agent or a workflow takes a message that `/handoff` wrote.
@@ -2050,6 +2053,7 @@ impl HelpEntry {
             text: String::new(),
             insert: String::new(),
             handoff: None,
+            group: String::new(),
         }
     }
 
@@ -2074,6 +2078,12 @@ impl HelpEntry {
     }
 
     /// How it takes a message that `/handoff` wrote.
+    #[must_use]
+    pub fn with_group(mut self, group: impl Into<String>) -> Self {
+        self.group = group.into();
+        self
+    }
+
     #[must_use]
     pub fn with_handoff(mut self, takes: TakesHandoff) -> Self {
         self.handoff = Some(takes);

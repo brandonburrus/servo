@@ -8881,6 +8881,10 @@
           },
           "type": "array"
         },
+        "group": {
+          "description": "The heading that it stands under, apart from the others and below them.",
+          "type": "string"
+        },
         "handoff": {
           "anyOf": [
             {

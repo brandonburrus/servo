@@ -4687,6 +4687,8 @@ export interface Hello {
 export interface HelpEntry {
   /** What is known of it, each as a label and what it says: `Model`, `openai/gpt-5`. */
   facts?: ([string, string])[];
+  /** The heading that it stands under, apart from the others and below them. */
+  group?: string;
   /** How it takes a message that `/handoff` wrote, when it is something that does work. */
   handoff?: TakesHandoff | null;
   /** What choosing it writes in the prompt, for the person to finish and send. */
