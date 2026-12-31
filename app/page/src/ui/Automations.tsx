@@ -173,7 +173,7 @@ function One({ all, desk, place, name }: { all: Model; desk: Desk; place: Place;
             return (
               <>
                 <MenuItem name="Change it with Servo…" icon="pencil" pick={act(() => writes(`Change the automation ${name}: `))} />
-                {known && <MenuItem name="Show its file" icon="file" pick={act(() => void desk.host.edit(known.file))} />}
+                {known && !desk.host.isAway && <MenuItem name="Show its file" icon="file" pick={act(() => void desk.host.edit(known.file))} />}
                 <MenuItem name="Copy its name" icon="copy" pick={act(() => { void navigator.clipboard.writeText(name); desk.manage.tell(`Copied ${name}`); })} />
                 <span className="sepl" style={{ display: "block" }} />
                 <MenuItem name="Delete…" icon="trash" pick={act(() => all.asksToRemove(name))} />
