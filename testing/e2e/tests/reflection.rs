@@ -552,8 +552,14 @@ fn a_ticket_that_the_user_corrected_is_updated_after_a_yes() {
     open.press("\r");
     open.wait_for("Send this change through the fixture MCP server?");
     open.wait_for("b: 499");
-    // It starts on the no.
-    open.press("\x1b[B");
+    // It starts on the no, and takes no key for its first moment.
+    wait_until("the yes is marked", || {
+        if !open.selects("Once") {
+            open.press("\x1b[B");
+            std::thread::sleep(std::time::Duration::from_millis(700));
+        }
+        open.selects("Once")
+    });
     open.press("\r");
     open.wait_for("I set it to 500");
     open.enter("/quit");
