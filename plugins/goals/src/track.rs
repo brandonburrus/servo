@@ -2,11 +2,12 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use servo_agent_sdk::helpers::files;
 use servo_agent_sdk::protocol::{CommandFacts, CommandNews, GoalFacts};
 use servo_agent_sdk::{
     GoalNote, NoticeKind, OwnTurn, OwnerNews, PriceTable, QuestionReply, QuestionRequest,
@@ -22,6 +23,8 @@ use crate::words::{self, dollars, line};
 
 /// The file in the plugin's folder of the session.
 const FILE: &str = "goal.json";
+/// The most bytes that are read of it, far above what the kept turns come to.
+const MOST: u64 = 32 * 1024 * 1024;
 
 /// What Servo's turns are about, for the owner.
 const CAUSE: &str = "the goal: it is still open";
@@ -139,8 +142,9 @@ pub(crate) struct Track {
     pub(crate) ctx: SessionCtx,
     state: Mutex<State>,
     changed: watch::Sender<u64>,
-    /// Held while the goal is written down, so that the last change is what stays.
-    keeping: Mutex<()>,
+    /// Held while the goal is written down, so that the last change is what stays. `true` while
+    /// a file that could not be read is still where the goal is written.
+    keeping: Mutex<bool>,
     /// Held while a claim is looked at, which takes a while.
     pub(crate) judging: tokio::sync::Mutex<()>,
 }
@@ -161,16 +165,25 @@ const NO_GOAL: &str = "This session has no goal. /goal sets one";
 
 impl Track {
     fn load(ctx: SessionCtx) -> Self {
-        let kept = ctx.plugin_dir().and_then(|home| read(&home.join(FILE)));
+        let (kept, stuck) = match ctx.plugin_dir() {
+            Some(home) => read_or_move(&ctx, &home.join(FILE)),
+            None => (None, false),
+        };
         let mut state = State {
             goal: kept.and_then(|kept| kept.goal),
             ..State::default()
         };
+        if let Some(goal) = &mut state.goal
+            && goal.old_at_limit
+            && goal.stands == Stands::NeedsInput
+        {
+            goal.stands = Stands::AtLimit;
+        }
         state.shown = state.goal.as_ref().map(|goal| goal.facts(&ctx));
         // It worked when the process ended, so nobody said that it is to stop, and nobody is
         // there now who said that it is to go on.
         if let Some(goal) = &mut state.goal
-            && (goal.stands.is_live() || goal.at_limit)
+            && (goal.stands.is_live() || goal.stands == Stands::AtLimit)
         {
             // The clock stood still with the process.
             goal.since_ms = None;
@@ -184,7 +197,7 @@ impl Track {
             ctx,
             state: Mutex::new(state),
             changed: watch::Sender::new(0),
-            keeping: Mutex::default(),
+            keeping: Mutex::new(stuck),
             judging: tokio::sync::Mutex::default(),
         }
     }
@@ -233,12 +246,15 @@ impl Track {
         let Some(home) = self.ctx.plugin_dir() else {
             return Ok(());
         };
-        let _alone = lock(&self.keeping);
+        let mut stuck = lock(&self.keeping);
         let goal = self.state().goal.clone();
-        std::fs::create_dir_all(&home)?;
-        let fresh = home.join(format!("{FILE}.tmp"));
-        std::fs::write(&fresh, serde_json::to_vec(&Kept { goal })?)?;
-        std::fs::rename(fresh, home.join(FILE))
+        files::private_dir(&home)?;
+        let file = home.join(FILE);
+        if *stuck {
+            move_aside(&file)?;
+            *stuck = false;
+        }
+        files::replace(&file, &serde_json::to_vec(&Kept { goal })?)
     }
 
     pub(crate) fn say(&self, note: GoalNote, says: &str) {
@@ -299,22 +315,30 @@ impl Track {
         self.state().wish = Some(wish);
     }
 
+    /// Forget what was asked for, since its message was not sent.
+    pub(crate) fn unwish(&self) {
+        self.state().wish = None;
+    }
+
     /// Read a message of the owner, which may set a goal or go on with one. Says what the model
     /// is to know with it.
-    pub(crate) async fn heard(self: &Arc<Self>, message: &str) -> Option<Told> {
+    pub(crate) async fn heard(
+        self: &Arc<Self>,
+        message: &str,
+        typed: Option<&str>,
+    ) -> Option<Told> {
         let wish = self
             .state()
             .wish
-            .take_if(|wish| message.trim().starts_with(wish.text.trim()));
+            .take_if(|wish| wish.sent_as(message, typed));
         if let Some(wish) = wish {
             let cost = self.cost_now().await;
             return Some(Told::Brief(self.set(wish, cost)));
         }
         let goal = self.open()?;
         match goal.stands {
-            Stands::Paused => None,
-            // Its question has the answer.
-            Stands::NeedsInput if goal.at_limit => None,
+            // At a limit its question has the answer.
+            Stands::Paused | Stands::AtLimit => None,
             Stands::NeedsInput => {
                 let cost = self.cost_now().await;
                 let goal = self.update(|state| {
@@ -582,7 +606,9 @@ impl Track {
         let goal = self.open().ok_or("this session has no goal")?;
         match goal.stands {
             stands if stands.is_live() => Ok(goal),
-            Stands::NeedsInput => Err("the goal waits for the user. End your turn".to_owned()),
+            Stands::NeedsInput | Stands::AtLimit => {
+                Err("the goal waits for the user. End your turn".to_owned())
+            }
             _ => Err("the user paused the goal. Only they can go on with it".to_owned()),
         }
     }
@@ -851,8 +877,7 @@ impl Track {
         self.update(|state| {
             state.drop_question();
             if let Some(goal) = &mut state.goal {
-                goal.stand(Stands::NeedsInput, now_ms());
-                goal.at_limit = true;
+                goal.stand(Stands::AtLimit, now_ms());
             }
         });
         self.show(false);
@@ -973,8 +998,47 @@ enum More {
     Turns(u32),
 }
 
-fn read(path: &Path) -> Option<Kept> {
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+fn read(path: &Path) -> io::Result<Option<Kept>> {
+    files::read_json(path, MOST)
+}
+
+/// What the file at `path` holds. One that cannot be read is moved aside and the owner is told.
+/// `true` when it could not be moved.
+fn read_or_move(ctx: &SessionCtx, path: &Path) -> (Option<Kept>, bool) {
+    let error = match read(path) {
+        Ok(kept) => return (kept, false),
+        Err(error) => error,
+    };
+    let (hint, stuck) = match move_aside(path) {
+        Ok(aside) => (
+            format!("it was moved to {}. /goal sets a goal", aside.display()),
+            false,
+        ),
+        Err(_) => (
+            "check the permissions of the session's folder. No goal is written over the file"
+                .to_owned(),
+            true,
+        ),
+    };
+    ctx.warn(
+        &format!("The session's goal couldn't be read: {error}"),
+        &hint,
+    );
+    (None, stuck)
+}
+
+/// Rename the file at `path` to a `.broken` name beside it that nothing has yet.
+fn move_aside(path: &Path) -> io::Result<PathBuf> {
+    let beside = |number: u32| match number {
+        0 => path.with_file_name(format!("{FILE}.broken")),
+        _ => path.with_file_name(format!("{FILE}.{number}.broken")),
+    };
+    let free = (0..100)
+        .map(beside)
+        .find(|aside| aside.symlink_metadata().is_err())
+        .ok_or_else(|| io::Error::from(io::ErrorKind::AlreadyExists))?;
+    std::fs::rename(path, &free)?;
+    Ok(free)
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
