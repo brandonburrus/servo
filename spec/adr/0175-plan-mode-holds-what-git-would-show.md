@@ -23,9 +23,9 @@ tests, which a good plan needs. The owner said on 2026-12-31 that the model shou
 1. **The line is what git would show.** Tracked files, new files that git would list, and `.git` are read-only. A folder that an ignore pattern covers is writable, but can't be replaced. A single ignored file isn't.
 2. **The sandbox holds it**, by switching the model's commands to an executor like the one of read-only sessions. Without a sandbox it is an instruction, and Servo says so.
 3. **In a folder without git, all of it is read-only** where the sandbox runs.
-4. **The model or the owner starts it, and only the owner approves.** The model can start it by itself, unless a setting says otherwise, and has to ask the owner to leave it.
+4. **The model or the owner starts it, and only the owner approves.** The model can start it by itself, unless a setting says otherwise, and has to ask the owner to leave it, except when it started plan mode itself and proposed nothing yet.
 5. **The approval lets the project be changed, and nothing else.** The plan's words are the model's, so no permission follows from them.
-6. **The approved plan is a copy that doesn't change.** Its tasks are kept by Servo, and the model marks them. The model may change tasks while the approach stays the same. When the approach changes, it proposes the plan again, and the project is held until the owner answers.
+6. **The approved plan is a copy that doesn't change.** Its tasks are kept by Servo, and the model marks them. The model may change tasks while the approach stays the same. When the approach changes, it proposes the plan again, and the project is held until the owner answers. The approved plan is pinned in the context until it ends, and the model can't withdraw that.
 7. **Servo reminds, and never blocks or marks.** A turn that ends with open tasks gets one more request.
 8. **Each plan has a numbered folder in the session**, `$SESSION/plan/<id>`, and each session has a scratch folder for anything else. Both are kept with it.
 
