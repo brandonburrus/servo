@@ -22,10 +22,9 @@ use crate::by_hand;
 use crate::files;
 use crate::helpers;
 use crate::kept::{Kept, Shown};
-use crate::outside;
 use crate::pass::Reflection;
 use crate::settings::Change;
-use crate::suggest::{self, Does, Edit, Fix, LINE, State, Suggestion};
+use crate::suggest::{self, Does, Edit, LINE, State, Suggestion};
 
 /// What the session is opened for.
 pub(crate) const PURPOSE: &str = "reflection-review";
@@ -55,7 +54,6 @@ revise  Replace what a suggestion would write with the text on standard input. -
           agents         the whole file of the agent definition, only of a suggested one
           permissions    one entry: `deny <pattern>` or `ask <pattern>`, where the pattern is
                          the start of a command
-          outside        the one line that says what is right, only of a suggested correction
 note    Keep in one line why the user does not want a suggestion, in their sense.
 
 Revise a suggestion when the user says what should be different, and tell them how it reads
@@ -436,14 +434,13 @@ fn read(argv: &[String]) -> Outcome<Request> {
         "permissions" => Ok(Change::Permissions),
         "workflows" => Ok(Change::Workflows),
         "agents" => Ok(Change::Agents),
-        "outside" => Ok(Change::Outside),
         "memory" => Err(misused(
             "a suggestion cannot become a memory here; the user can ask you to save one with \
              `memory`",
         )),
         _ => Err(misused(format!(
-            "there is no kind {word}: say context_files, permissions, workflows, agents, \
-             or outside"
+            "there is no kind {word}: say context_files, permissions, workflows, or \
+             agents"
         ))),
     };
     match *words.as_slice() {
@@ -535,22 +532,6 @@ fn revised(now: &Does, kind: Change, text: &str) -> Outcome<Does> {
         )));
     }
     let line = line.to_owned();
-    if kind == Change::Outside {
-        return match now {
-            Does::Correct(fix) if line.chars().count() <= outside::LINE => {
-                let right = line;
-                Ok(Does::Correct(Fix {
-                    right,
-                    ..fix.clone()
-                }))
-            }
-            Does::Correct(_) => Err(refused(format!(
-                "the line can have at most {} characters",
-                outside::LINE
-            ))),
-            _ => Err(refused("only a suggested correction can be changed as one")),
-        };
-    }
     Ok(match now {
         Does::Line {
             folder, instead_of, ..
@@ -638,6 +619,13 @@ impl Call {
     fn revise(&self, id: &str, kind: Option<Change>) -> Outcome<String> {
         self.may_write()?;
         let now = self.find(id)?;
+        if matches!(now.does, Does::Correct(_)) {
+            // Others read it under the owner's name.
+            return Err(refused(
+                "only the user can change what is right there: they can edit it with e in \
+                 /reflect",
+            ));
+        }
         let kind = kind.unwrap_or(now.kind());
         if !self.reflection.may(kind) {
             return Err(refused(
@@ -664,9 +652,6 @@ impl Call {
             let root = self.reflection.root.as_deref();
             let root = root.ok_or_else(|| refused("there is no project here"))?;
             suggest::flow_edit(root, flow).map_err(refused)?;
-        }
-        if let Does::Correct(fix) = &does {
-            self.has_no_secret(&fix.right)?;
         }
         if let Does::Agent(helper) = &does {
             self.has_no_secret(&helper.text)?;

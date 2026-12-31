@@ -22,7 +22,7 @@ In the field tables, `?` after a name means that the field can be absent.
 
 | Group | Events |
 |---|---|
-| [Session](#session) | [`session.created`](#sessioncreated), [`session.resumed`](#sessionresumed), [`session.reloaded`](#sessionreloaded), [`prompt.renewed`](#promptrenewed), [`session.renamed`](#sessionrenamed), [`session.moved`](#sessionmoved), [`session.read_only`](#sessionread_only) |
+| [Session](#session) | [`session.created`](#sessioncreated), [`session.resumed`](#sessionresumed), [`session.reloaded`](#sessionreloaded), [`prompt.renewed`](#promptrenewed), [`session.renamed`](#sessionrenamed), [`session.moved`](#sessionmoved), [`session.read_only`](#sessionread_only), [`session.only_command`](#sessiononly_command) |
 | [Forks](#forks) | [`fork.taken`](#forktaken), [`fork.untaken`](#forkuntaken) |
 | [Messages](#messages) | [`user.message`](#usermessage), [`outside.message`](#outsidemessage), [`developer.message`](#developermessage) |
 | [Waiting messages](#waiting-messages) | [`message.queued`](#messagequeued), [`message.withdrawn`](#messagewithdrawn), [`queue.changed`](#queuechanged), [`steer.refused`](#steerrefused), [`steering.requeued`](#steeringrequeued) |
@@ -169,6 +169,15 @@ The session's folder is the `to` of the last such record, else the `cwd` of
 
 No fields. The session may not write to its project, from here on and in every resume. The
 sandbox enforces it where it can. It is written once, and a fork does not take it over.
+
+#### `session.only_command`
+
+| Field | Meaning |
+|---|---|
+| `command` | The one command that the model can run, such as `mcp-jira`. |
+
+From here on and in every resume, the model can run nothing else, and the owner is asked before
+each call that does more than read. It is written once, and a fork does not take it over.
 
 ### Forks
 

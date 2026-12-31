@@ -370,7 +370,8 @@ that a command name cannot have is typed as `_`.
 `mcp-<server> --read <address>`. The tool list says how many there are.
 
 Servo keeps the names, titles, descriptions, and addresses under `cache/mcp/` in its home,
-so that it can offer them before the server has started. It never keeps what
+so that it can offer them before the server has started. It also keeps the name of each tool and
+whether the tool only reads, for [reflection](/reference/built-in-plugins/reflection/#something-that-an-mcp-server-gave). It never keeps what
 a prompt or a resource holds. You can delete the folder at any time.
 
 ## Permission

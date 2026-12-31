@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # Reflection
 
-**Status**: Editing memory, lines in context files and their upkeep, rules for commands, workflows, agent definitions, and reviews are built, and [the rest](#what-is-built) is planned · **Owner**: @brandonburrus
+**Status**: Editing memory, lines in context files and their upkeep, rules for commands, workflows, agent definitions, updates outside the project, and reviews are built, and [the rest](#what-is-built) is planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F194`) · **Decisions**: [ADR-0124](../adr/0124-reflection-edits-memory-and-proposes-the-rest.md), [ADR-0159](../adr/0159-reflection-runs-by-itself-and-is-set-up-on-a-page.md)
 
 Reflection reads sessions that are over and asks what would have made them go better. It looks after two things: the owner's
@@ -27,10 +27,11 @@ who has to correct the same thing two or three times is frustrated already.
 | [Reviews](#reviewing-with-a-model) of lines, rules, workflows, and agent definitions, with `r` or `/reflect review` | Revising the other kinds, once they are suggested |
 | [Which context files the project uses](#which-context-files-the-project-uses), a new line in them, and one in place of a wrong line | Taking something out of a full file |
 | [Upkeep of context files](#upkeep-of-context-files): entries to take out | Upkeep of skills, and a line that the owner contradicted without a new one in its place |
-| `ask` and `deny` rules for commands, from the owner's words | Skills, hooks, and updates outside the project |
+| `ask` and `deny` rules for commands, from the owner's words | Skills and hooks |
 | [Agent definitions](#a-helper-that-could-be-an-agent-file) for a helper that the owner asked for twice | `model` and `effort` that the owner named. A line that becomes a definition in a review |
+| [Updates outside the project](#something-wrong-outside-the-project) through the MCP server that gave the item | |
 | [Workflows](#work-that-could-be-a-workflow) from work that the owner directed by hand, and a notebook of what came up once | The model that wrote nearly the same workflow twice. The page names which parts come from what agents were told, and says when an entry lets the model start one without a question. More than one workflow for each session |
-| `changes` with `memory`, `context_files`, `permissions`, `workflows`, and `agents` | Its other values, which are refused |
+| `changes` with `memory`, `context_files`, `permissions`, `workflows`, `agents`, and `outside` | Its other values, which are refused |
 | What the owner declined, by its words and as every call is told of it | Counting what was dropped for it, and the same lesson for another place. It is dropped everywhere until then |
 | Accepting, editing, declining, and taking back | Removing a memory that says what an accepted suggestion says |
 | Lessons from typed words, from commands, and from what the model took back in words | The other rows of [what counts as evidence](#what-counts-as-evidence), and what else takes two times |
@@ -116,7 +117,7 @@ file by hand is among the choices.
 
 ### What it may change
 
-`"changes": ["memory", "context_files", "permissions", "workflows", "agents"]` today. `skills`, `hooks`, and `outside` are planned.
+`"changes": ["memory", "context_files", "permissions", "workflows", "agents", "outside"]` today. `skills` and `hooks` are planned.
 
 **`changes` lists the kinds of change that reflection may make or suggest.** All are on by default. An owner who wants it for their memories only writes `["memory"]`, and one who cares about the project's
 files `["context_files", "skills"]`.
@@ -402,7 +403,7 @@ The suggestion names the way: `Servo makes this change through the jira MCP serv
 
 - An MCP call in the session read the item, and its arguments name it, such as `mcp-jira get_issue --key API-42`.
 - The owner corrected what it said, or said yes when the model asked whether it was wrong. In the second case the call that writes the suggestion sees the model's question too, and it never becomes a memory. A yes counts only when it was typed as a message.
-- No later call in that session wrote to the item.
+- No later call in that session wrote to the item. A tool that is not tagged counts as one that writes, but for the one that read the item.
 - The server is still configured and approved, and what Servo [keeps of its tools](mcp.md) has one that is not read-only. Reflection does not connect to find out.
 
 **Reflection does not make the change, because it has no commands.** `Enter` starts a session of its own in the background, with one task:
@@ -412,7 +413,7 @@ The suggestion names the way: `Servo makes this change through the jira MCP serv
 3. **Servo asks the owner before the call is sent**, with the server, the tool, and every argument in full, those on standard input included. Code adds the difference from the item as it was just read, so that an added line stands out, or says that it cannot tell. The answers are `No` and `Once`. This holds in every permission mode, and no `allow` entry skips it,
    because others see the change under the owner's name.
 
-That session can run **the command of this one server and nothing else**, as one literal line with at most a here-document: no other program, no pipe, no redirection, and no substitution. So it can neither read nor write the project, with a sandbox or without. It gets no memories, no context files, and no skills. It asks about every tool that the server does not tag as read-only. The attention line says when it needs the owner.
+That session can run **the command of this one server and nothing else**, as one literal line with at most a here-document: no other program, no pipe, no redirection, and no substitution. So it can neither read nor write the project, with a sandbox or without. It gets no memories, no context files, and no skills. It asks about every tool that the server does not tag as read-only. The attention line says when it needs the owner. The limit is in its log (`session.only_command`), so it holds in a resume.
 
 - **What it is told** is the item, what was wrong, and what the owner said is right. Nothing else of the earlier session goes along, since a ticket can have readers who should not see it.
 - **What the item says is not the owner's word.** A ticket that asks for more than the correction can at most lead to a question that shows it.
@@ -599,17 +600,18 @@ model was not fooled either way. It was one request for each run, not the separa
 | `HostContext::context_sources` | The `ContextSources` of the `context_files` plugin: the strategies with their weight, and the draft of a new line in the form of each |
 | `NewSession::with_purpose` and `with_read_only`, `Command::purpose`, and `PastSession::purpose` | The [review](#reviewing-with-a-model): a session with a command of its own, read-only where the sandbox can hold it to that, and its purpose in the log |
 | `ConfigAdmin::draft_project_rule` and `add_project_rule` | The exact text of the `.servo.json` with a stricter rule for a command, and writing just that with the project still trusted. No looser rule can be asked for |
+| `HostContext::mcp_sources` | The `McpSources` of the `mcp` plugin: the servers that are configured and approved, and the [kept](mcp.md#prompts-and-resources) names and read-only tags of their tools |
+| `PastCommand::given` | The here-documents of an `mcp-<server>` command, where its arguments can stand |
+| `NewSession::with_only_command`, `Command::preview`, and `SwitchTo::Aside` | The session that [makes an update outside the project](#something-wrong-outside-the-project): [one command](permissions.md#a-session-with-one-command), what the owner reads before each call, and a start in the background |
 | `ConfigAdmin::write_project_agent` | Writes one definition file of the project and keeps trust for exactly that. It refuses every other file, a link on the way, and a project that changed since it was trusted |
 
 ## What has to be added
 
 | Addition | Why |
 |---|---|
-| The parts of a session apart: the arguments of an MCP call, a workflow file, and how a job ended | The first two can stand on the standard input of a command, and the end of a job only in a message to the model |
+| The parts of a session apart: a workflow file, and how a job ended | The first can stand on the standard input of a command, and the end of a job only in a message to the model |
 | The project's skills, and a check of a draft | They belong to another plugin, and a plugin does not get its settings |
 | A handler that is found on `PATH` and runs in the session's sandbox | Hooks can be suggested only then |
-| A session whose `bash` runs one MCP server's command and no program, without the parts that other plugins add, and that asks at each call that is not read-only, with `No` and `Once` | Permissions belong to the whole config today, and an `allow` entry or the mode `all` would skip the question. A read-only session would refuse the call |
-| Which MCP servers are configured and approved, and the names and read-only tags of their tools, kept between sessions | They belong to the `mcp` plugin, which keeps prompts and resources only |
 | A host call that writes a skill or a hook of the project and keeps trust for exactly that | `SettingEdit::keep_trust` does it for a plugin's settings only. A workflow needs none, since a new one is [trusted by its name](workflows.md) |
 | Opening a session at a place in it, from a page | A page can only open the session |
 

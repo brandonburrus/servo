@@ -381,7 +381,9 @@ the kinds that the server says it has, and keeps at most 2,000 of each and 2,000
 **Kept between sessions.** What a server listed is written to `~/.servo/cache/mcp/<name>-<digest>.json`
 (directory `0700`, file `0600`), where the digest is of the server's whole definition, so that prompts and
 resources can be offered before the server has started. It holds names, titles, descriptions, addresses, and
-arguments, and never what a prompt or a resource holds.
+arguments, and never what a prompt or a resource holds. The names of its tools, and whether each is tagged read-only and not
+destructive, are in `<name>-<digest>.tools.json` beside it, for a plugin that asks which servers can change something
+(`HostContext::mcp_sources`, as [reflection](reflection.md#something-wrong-outside-the-project) does) without connecting.
 
 **Prompts.** The prompts of an approved server are the slash commands `/<server>:<prompt>`, through a
 [slash command source](plugin-system.md). A character of a prompt's name that a command cannot have is typed `_`.
@@ -639,6 +641,8 @@ The plugin uses these additive `servo-agent-sdk` contributions, documented in
 the [plugin system](plugin-system.md):
 
 - `Command::help`, for help computed when asked.
+- `Command::preview`, for what the owner reads before a call in [a session with one command](permissions.md#a-session-with-one-command):
+  the tool, every argument, and the lines that differ from the item as the session read it last, when that answer was JSON with a field of the same name.
 - `PluginConfig::extension::<Vec<SettingsLayer>>()` (with `ConfigScope`), each
   file's own settings with its scope and path.
 - `HostContext::secrets()` (a `SecretsHandle`), the build's secret store, readable

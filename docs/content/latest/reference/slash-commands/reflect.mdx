@@ -29,7 +29,8 @@ project, and lets you decide on its suggestions. The page asks no model and send
 
 The details of a suggestion show each file with the exact change, and then the words you typed or the commands that
 ran. For a workflow they also show its steps and its limits, and what you did by hand, on which days. For an agent
-definition they show whether it can change files, and how you asked for it. A suggestion to remove an entry shows why
+definition they show whether it can change files, and how you asked for it. For a ticket they show what is wrong and what
+is right, and name the MCP server that makes the change. A suggestion to remove an entry shows why
 instead. Those of a memory show the same evidence. The title row says what reflection cost today. When less was read
 than there is, an empty page says why, such as a daily limit that is used up.
 
@@ -37,9 +38,9 @@ than there is, an empty page says why, such as a daily limit that is used up.
 
 | Key | Action |
 |---|---|
-| `Enter` | Accept a suggestion and change the files, once the end of its details was on screen |
+| `Enter` | Accept a suggestion, once the end of its details was on screen. Servo changes the files. For a ticket, it starts a [session in the background](/reference/built-in-plugins/reflection/#something-that-an-mcp-server-gave) that asks before it sends anything |
 | `r` | [Review](#review) a suggestion together with Servo |
-| `e` | Edit the line or the command of a suggestion. A workflow and an agent definition have no `e` |
+| `e` | Edit the line or the command of a suggestion, or what is right in a ticket. A workflow and an agent definition have no `e` |
 | `d` | Decline a suggestion. Reflection doesn't make it again |
 | `u` | Undo the change to a memory, which reflection doesn't make again, or take a declined suggestion back |
 | `o` | Open the session it came from |
