@@ -1,0 +1,77 @@
+name: Rust with its cache
+description: >-
+  Install the toolchain of the repository and restore the compiled dependencies of a job.
+  The checkout needs `fetch-depth: 2`, for the dependencies from before the change.
+
+# Cache policy, in one place. GitHub keeps 10 GB for the repository and drops what was used
+# longest ago, so what one job saves for nothing costs another one its cache.
+#
+# - Every compiling job that gains from a cache has its own, under its own `name`. One for
+#   several would have them race to save artifacts built for different flags.
+# - Only `main` saves. A pull request restores the cache of `main` and stops there, so a branch
+#   cannot publish one that later warms an unrelated pull request.
+# - The key names the dependencies (`scripts/dependency-key.py`), so `main` saves only when one
+#   of them changed. The hash that `rust-cache` makes by itself is off, because it also changes
+#   with edits that leave every dependency as it was.
+# - When the dependencies changed, the cache from before the change is restored instead, so only
+#   the changed ones compile. Not on `main` for Linux: there it starts from nothing, which
+#   keeps old versions out of the new cache. A Mac is too slow for that.
+# - The job `Old caches` removes what a newer cache replaced (`scripts/prune-caches.py`).
+inputs:
+  name:
+    description: What the job builds. No two jobs share one.
+    required: true
+  workspace:
+    description: The folder of the Cargo.lock.
+    default: "."
+  cache-on-failure:
+    description: Save what was compiled when the job fails too.
+    default: "false"
+  save:
+    description: Whether this run may save.
+    default: ${{ github.ref == 'refs/heads/main' }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install Rust toolchain
+      uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+      with:
+        build-warnings: ""
+        cache: false
+    # After the toolchain, which sets what the key reads from the environment.
+    - name: Name the dependencies
+      id: key
+      shell: bash
+      env:
+        WORKSPACE: ${{ inputs.workspace }}
+      run: |
+        now=$(python3 scripts/dependency-key.py --workspace "$WORKSPACE")
+        # Without a commit before this one there is only no older cache to start from.
+        before=$(python3 scripts/dependency-key.py --workspace "$WORKSPACE" --rev HEAD^1) || before=$now
+        echo "now=$now" >> "$GITHUB_OUTPUT"
+        echo "before=$before" >> "$GITHUB_OUTPUT"
+    - name: Restore the dependencies
+      id: cache
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      with:
+        prefix-key: deps
+        shared-key: ${{ inputs.name }}-${{ steps.key.outputs.now }}
+        add-rust-environment-hash-key: "false"
+        workspaces: ${{ inputs.workspace }}
+        # The tools come from `install-action`, in seconds.
+        cache-bin: "false"
+        cache-on-failure: ${{ inputs.cache-on-failure }}
+        save-if: ${{ inputs.save }}
+    - name: Restore the dependencies from before the change
+      if: >-
+        steps.cache.outputs.cache-hit != 'true' && steps.key.outputs.before != steps.key.outputs.now
+        && (github.ref != 'refs/heads/main' || runner.os == 'macOS')
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      with:
+        prefix-key: deps
+        shared-key: ${{ inputs.name }}-${{ steps.key.outputs.before }}
+        add-rust-environment-hash-key: "false"
+        workspaces: ${{ inputs.workspace }}
+        cache-bin: "false"
+        save-if: "false"

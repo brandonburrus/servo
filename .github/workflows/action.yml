@@ -44,7 +44,7 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
         with:
           build-warnings: ""
-          cache-save-if: false
+          cache: false
       - run: cargo build -p servo-agent --bin servo --locked
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
