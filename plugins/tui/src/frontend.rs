@@ -641,6 +641,9 @@ impl Attended<'_> {
                     if let Some(refused) = heard.refused {
                         app.report(refused, "open /sessions to see how it stands");
                     }
+                    if let Some(said) = heard.said {
+                        app.feedback(said);
+                    }
                     if deleted {
                         // Its prompts went with it.
                         app.history.reload();

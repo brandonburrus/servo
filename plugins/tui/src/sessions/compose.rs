@@ -3,10 +3,10 @@
 //! The task is written as a prompt is, in the field of an [`App`] of its own. The folder is
 //! chosen from a list that takes the place of the task meanwhile.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crossterm::event::{KeyEvent, KeyEventKind, MouseEvent};
 use servo_agent_sdk::{Machine, resume};
