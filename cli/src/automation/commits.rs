@@ -4,10 +4,12 @@
 //! else's.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+
 use std::time::{Duration, SystemTime};
 
 use servo_agent_sdk::RunCommit;
+use servo_agent_sdk::helpers::git::HostGit;
+use servo_agent_sdk::helpers::program::Limits;
 
 /// How far back the log is read.
 const MOVES: &str = "--max-count=1000";
@@ -15,21 +17,27 @@ const MOVES: &str = "--max-count=1000";
 /// A repository keeps whole seconds.
 const SECOND: Duration = Duration::from_secs(1);
 
+/// How long git may take over the moves of a checkout.
+const GIT_PATIENCE: Duration = Duration::from_secs(30);
+
 /// The commits that were made in the checkout `cwd` since `from`, the newest first. There are
 /// none in a folder that is no checkout, or is gone.
 pub(super) fn since(cwd: &Path, from: SystemTime) -> Vec<RunCommit> {
     let from = from.checked_sub(SECOND).unwrap_or(from);
-    let log = Command::new("git")
-        .args(["--no-pager", "--no-optional-locks"])
-        // Neither has git run a program of the repository's choice.
-        .args(["-c", "core.fsmonitor=false", "-c", "log.showSignature=false"])
-        .args(["log", "--walk-reflogs", "--date=unix", MOVES])
-        .args(["--format=%H%x09%gd%x09%gs", "HEAD", "--"])
-        .current_dir(cwd)
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output();
+    let args = [
+        "--no-pager",
+        "-c",
+        "log.showSignature=false",
+        "log",
+        "--walk-reflogs",
+        "--date=unix",
+        MOVES,
+        "--format=%H%x09%gd%x09%gs",
+        "HEAD",
+        "--",
+    ];
+    let limits = Limits::new(GIT_PATIENCE);
+    let log = HostGit::at(cwd).run(args, &[], limits);
     let log = log.map(|log| log.stdout).unwrap_or_default();
     let log = String::from_utf8_lossy(&log);
     let moves = log.lines().filter_map(|line| {

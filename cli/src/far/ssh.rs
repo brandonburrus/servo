@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use servo_agent_sdk::helpers::program;
 use servo_agent_sdk::protocol::connection::PROTOCOL as SESSION_PROTOCOL;
 use servo_agent_sdk::protocol::rpc::{PROTOCOL, Welcome};
 use tokio::io::AsyncReadExt as _;
@@ -131,7 +132,11 @@ impl Unanswered {
 }
 
 fn ssh(machine: &str, options: &[&str]) -> Command {
-    let mut command = Command::new("sh");
+    let here = std::env::current_dir().unwrap_or_else(|_| "/".into());
+    // Without a system shell the spawn says that ssh could not be started.
+    let shell = program::find("sh", &here).unwrap_or_else(|_| "/bin/sh".into());
+    let mut command = Command::new(shell);
+    command.env("PATH", program::search_path(&here));
     command.args(["-c", UNBROKEN, "sh", "ssh"]);
     command.args(options).args(arguments(machine));
     command
