@@ -202,3 +202,10 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S577** — Attach a local surface to a session on another machine over SSH, with no new server or login: `servo --on <machine>` with `-r` or `--cwd`.
   - [x] **S1066** — Connect again by itself after the connection is lost, with what was typed still there.
   - [x] **S1070** — Show the other machine's sessions with `servo --on <machine>` alone and in `/sessions`, and list them with `servo session ls --on <machine>`. ([library](../../../cli/src/far/library.rs), [tests](../../../cli/src/far/library/tests.rs), [E2E](../../../testing/e2e/tests/hosts/elsewhere.rs))
+
+- [x] **F185 — GitHub Copilot and Copilot Fusion** (M11) (P2) (after `F103`) ([ADR-0106](../../adr/0106-github-copilot-through-its-own-runtime.md), [spec](../../tech/copilot.md))
+  - [x] **S854** — Run a session on a Copilot model through the installed Copilot CLI, with Servo's prompt and `bash` in place of the CLI's own, from `preset: "copilot"` and its own sign-in.
+  - [x] **S855** — Go on after a resume, a compaction, a context edit, or a fork by importing the history from Servo's log.
+  - [x] **S856** — Choose Copilot Fusion as a model with its tier as the effort, show its steps as thinking, name the models it used on the turn's closing row, and count the credits of every step as the cost.
+  - [x] **S857** — Verify all three Fusion tiers on a real account. The owner ran them: a question on each and commands on High on 2026-12-26, and Standard and Max on 2026-12-30, which they found good. ([what was run](../../tech/copilot.md#testing))
+  - [x] **S1064** — Verify on a real account [what those runs did not show](../../tech/copilot.md#testing): the Cascade and Critique patterns, a turn from imported history, the billed credits, and the sign-in in the keychain. The owner verified them.
