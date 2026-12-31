@@ -660,3 +660,46 @@ fn the_caller_environment_is_forwarded_and_a_non_utf8_value_survives_lossily() {
         "a non-UTF-8 name is not sent, and nothing panics"
     );
 }
+
+/// The session gives a connection only a moment to send its request, and what writes the
+/// pipe may need longer.
+#[test]
+fn no_connection_waits_for_what_the_pipe_brings() {
+    struct Slow(std::sync::mpsc::Receiver<Vec<u8>>);
+
+    impl io::Read for Slow {
+        fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+            let bytes = self.0.recv().unwrap_or_default();
+            into[..bytes.len()].copy_from_slice(&bytes);
+            Ok(bytes.len())
+        }
+    }
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let socket = dir.path().join("session.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bound");
+    let shim = Client {
+        socket,
+        token: "token".to_owned(),
+    };
+    let (pipe, slow) = std::sync::mpsc::channel();
+    let caller = std::thread::spawn(move || shim.call_reading(Some(Slow(slow)), "echo", &[]));
+
+    let (mut looked, _) = listener.accept().expect("it looks for the session");
+    let mut sent = Vec::new();
+    looked.read_to_end(&mut sent).expect("and leaves again");
+    assert_eq!(sent, b"");
+    pipe.send(b"late".to_vec()).expect("it waits for the pipe");
+    drop(pipe);
+
+    let (request, _) = listener.accept().expect("the request");
+    let mut line = String::new();
+    let mut request = io::BufReader::new(request);
+    request.read_line(&mut line).expect("the line");
+    let line: Request<InvokeParams> = serde_json::from_str(&line).expect("a request");
+    let stdin = line.params.stdin_b64.expect("the input");
+    assert_eq!(BASE64.decode(stdin).expect("base64"), b"late");
+    drop(request);
+    let gone = caller.join().expect("no panic").expect_err("no answer");
+    assert!(gone.problem().contains("without answering"), "{gone:?}");
+}
