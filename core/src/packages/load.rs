@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use nix::fcntl::{Flock, FlockArg};
@@ -59,7 +59,7 @@ pub fn load(home: &Path, config: &PackagesConfig, project: &Path) -> Packages {
         if config.is_disabled(&installed.name) {
             continue;
         }
-        let (installed, checked) = checked_now(&places, installed);
+        let (installed, checked) = used_now(&places, installed);
         match checked {
             Err(problem) => packages.warnings.push(PackageWarning::new(
                 format!("the Agent Plugin {} is off: {problem}", installed.name),
@@ -130,19 +130,19 @@ pub fn states(home: &Path, config: &PackagesConfig) -> Result<Vec<Status>, super
     Ok(states.collect())
 }
 
-/// [`checked`], once more when the package was updated since the record was read.
-fn checked_now(
+/// [`used`], once more when the package was updated since the record was read.
+fn used_now(
     places: &Places,
     installed: Installed,
 ) -> (Installed, Result<(Contents, usize), String>) {
-    let first = checked(places, &installed);
+    let first = used(places, &installed);
     if first.is_err()
         && let Ok(now) = record::read(places)
         && let Some(now) = now
             .into_iter()
             .find(|now| now.name == installed.name && now.digest != installed.digest)
     {
-        let again = checked(places, &now);
+        let again = used(places, &now);
         return (now, again);
     }
     (installed, first)
@@ -152,9 +152,6 @@ fn checked_now(
 /// how many parts of it were not.
 fn checked(places: &Places, installed: &Installed) -> Result<(Contents, usize), String> {
     let copy = places.copy(&installed.name, &installed.digest);
-    // Before anything is read, so that a removal at this moment leaves the files alone.
-    use_copy(places, installed, &copy)
-        .map_err(|error| format!("it could not be locked: {error}"))?;
     let changed = "its files are not the ones you approved";
     match files::fingerprint(&copy, Some(&installed.brought)) {
         Ok(now) if now.sha256 == installed.digest => {}
@@ -173,16 +170,37 @@ fn checked(places: &Places, installed: &Installed) -> Result<(Contents, usize), 
     Ok((contents, unapproved))
 }
 
-fn use_copy(places: &Places, installed: &Installed, copy: &Path) -> std::io::Result<()> {
-    let mut used = IN_USE.lock().unwrap_or_else(PoisonError::into_inner);
-    if used.contains_key(copy) {
-        return Ok(());
+/// [`checked`], with the copy held until this process ends when it passes. One that does not is
+/// let go of at once, so that the approved files can be put back in its place.
+fn used(places: &Places, installed: &Installed) -> Result<(Contents, usize), String> {
+    let copy = places.copy(&installed.name, &installed.digest);
+    // Before anything is read, so that a removal at this moment leaves the files alone.
+    let lock = hold(places, installed, &copy)
+        .map_err(|error| format!("it could not be locked: {error}"))?;
+    let checked = checked(places, installed)?;
+    if let Some(lock) = lock {
+        in_use().insert(copy, lock);
+    }
+    Ok(checked)
+}
+
+fn in_use() -> MutexGuard<'static, BTreeMap<PathBuf, Flock<File>>> {
+    IN_USE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The lock on `copy`, or `None` when this process has it already.
+fn hold(
+    places: &Places,
+    installed: &Installed,
+    copy: &Path,
+) -> std::io::Result<Option<Flock<File>>> {
+    if in_use().contains_key(copy) {
+        return Ok(None);
     }
     let file = places.use_lock(&installed.name, &installed.digest)?;
     // It is held alone only for the moment in which an unused copy is removed.
     let lock = Flock::lock(file, FlockArg::LockSharedNonblock).map_err(|(_, error)| error)?;
-    used.insert(copy.to_path_buf(), lock);
-    Ok(())
+    Ok(Some(lock))
 }
 
 /// Fills in what the parts of one package leave open.

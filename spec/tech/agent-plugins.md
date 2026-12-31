@@ -92,6 +92,9 @@ without a `node_modules`, needs them. Its programs would otherwise fail or fetch
   minute at most, in a folder with the list and the lockfile alone, so an `.npmrc` of the package has no say.
 - When it fails, nothing is installed.
 
+**An install that was cut off leaves nothing for long.** Each one works in a private folder beside the packages and holds a lock in it. The
+next install, update, or removal deletes those that nobody holds, and those without a lock after a day.
+
 ## Approval
 
 Servo writes the files to a private folder first and reads them there. Then the owner sees, and says yes to:
@@ -154,8 +157,8 @@ somebody who means it: such a command runs with the owner's rights, and could re
   and any where a list now leads to another repository or folder, or the format or the name is another. The age then counts anew.
   The terminal says so in one line, at most once a day. Everything else, a changed script included, installs by itself.
 - **A running session keeps its version until it reloads**, and its agents have the same one. A resume takes the current one. Each
-  version has its own folder. The process of a session holds a shared lock for each it uses, and a folder that nobody holds is
-  removed at the next update.
+  version has its own folder. The process of a session holds a shared lock for each it loaded, never for one whose
+  files are not the approved ones, and a folder that nobody holds is removed at the next update.
 
 ## Names
 

@@ -2,9 +2,10 @@
 //! in place.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use jiff::Timestamp;
 use nix::fcntl::{Flock, FlockArg};
@@ -18,6 +19,7 @@ use super::list::{self, List, Place};
 use super::record::{self, At, Elsewhere, Installed, Listed, Origin, Places};
 use super::shelf::{From, Shelf};
 use super::{Address, PackageError, Ref, Source, node};
+use crate::durable;
 
 /// What a source led to.
 #[derive(Debug)]
@@ -44,18 +46,66 @@ pub struct Candidate {
     date: Option<Timestamp>,
 }
 
+/// A folder for one install, which goes with everything in it when this does.
 #[derive(Debug)]
-pub(super) struct Scratch(PathBuf);
+pub(super) struct Scratch {
+    folder: PathBuf,
+    /// Says to [`Scratch::sweep`] that somebody still works here, until the process ends.
+    _lock: Option<Flock<File>>,
+}
+
+/// The file in a [`Scratch`] folder that its process holds.
+const SCRATCH_LOCK: &str = "lock";
+
+/// How long a folder without an owner stays: a moment for one whose owner is about to lock it,
+/// and a day for one that says nothing, which an older Servo may still work in.
+const SCRATCH_STAYS: Duration = Duration::from_secs(60);
+const UNKNOWN_STAYS: Duration = Duration::from_secs(24 * 60 * 60);
 
 impl Scratch {
+    pub(super) fn new(places: &Places) -> Result<Self, PackageError> {
+        Self::at(places.scratch())
+    }
+
+    fn at(folder: PathBuf) -> Result<Self, PackageError> {
+        git::scratch(&folder)?;
+        let file = durable::open_new(&folder.join(SCRATCH_LOCK)).ok();
+        let lock = file.and_then(|file| Flock::lock(file, FlockArg::LockExclusiveNonblock).ok());
+        Ok(Self {
+            folder,
+            _lock: lock,
+        })
+    }
+
+    /// Remove the folders of installs that were cut off. Call it under the lock of the record.
+    fn sweep(places: &Places) {
+        for folder in places.scratches() {
+            let mut options = OpenOptions::new();
+            let lock = durable::open_private(&folder.join(SCRATCH_LOCK), options.read(true));
+            let (lock, stays) = match lock.map(|file| {
+                Flock::lock(file, FlockArg::LockExclusiveNonblock).map_err(|(_, error)| error)
+            }) {
+                Ok(Ok(lock)) => (Some(lock), SCRATCH_STAYS),
+                Ok(Err(_)) => continue,
+                Err(_) => (None, UNKNOWN_STAYS),
+            };
+            let made = fs::symlink_metadata(&folder).and_then(|found| found.modified());
+            let age = made.ok().and_then(|made| made.elapsed().ok());
+            if age.is_some_and(|age| age >= stays) {
+                let _ = fs::remove_dir_all(&folder);
+            }
+            drop(lock);
+        }
+    }
+
     fn copy(&self) -> PathBuf {
-        self.0.join("copy")
+        self.folder.join("copy")
     }
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let _ = fs::remove_dir_all(&self.folder);
     }
 }
 
@@ -74,7 +124,7 @@ pub fn find(home: &Path, source: &Source, name: Option<&str>) -> Result<Found, P
         Source::Folder(folder) => finding.in_folder(folder),
         Source::Repository { address, at } => {
             git::check_installed()?;
-            let fetched = git::fetch(&finding.scratch.0, address, at)?;
+            let fetched = git::fetch(&finding.scratch.folder, address, at)?;
             finding.in_repository(&fetched, address, at)
         }
     }
@@ -99,12 +149,16 @@ pub(super) fn find_again(
 ) -> Result<Candidate, PackageError> {
     let mut finding = Finding::new(places, name)?;
     let fetched = match held {
-        None => git::fetch(&finding.scratch.0, address, at)?,
+        None => git::fetch(&finding.scratch.folder, address, at)?,
         Some((commit, held)) => {
             finding.held = Some(held);
             match held.by_owner {
-                true => git::fetch(&finding.scratch.0, address, &Ref::Commit(commit.to_owned()))?,
-                false => git::fetch_within(&finding.scratch.0, address, at, commit)?,
+                true => git::fetch(
+                    &finding.scratch.folder,
+                    address,
+                    &Ref::Commit(commit.to_owned()),
+                )?,
+                false => git::fetch_within(&finding.scratch.folder, address, at, commit)?,
             }
         }
     };
@@ -134,8 +188,7 @@ enum Chosen {
 
 impl<'a> Finding<'a> {
     pub(super) fn new(places: &Places, name: Option<&'a str>) -> Result<Self, PackageError> {
-        let scratch = Scratch(places.scratch());
-        git::scratch(&scratch.0)?;
+        let scratch = Scratch::new(places)?;
         Ok(Self {
             places: places.clone(),
             scratch,
@@ -273,7 +326,7 @@ impl<'a> Finding<'a> {
         place: list::Elsewhere,
         origin: impl FnOnce(Option<Listed>) -> Origin,
     ) -> Result<Found, PackageError> {
-        let scratch = self.scratch.0.join("elsewhere");
+        let scratch = self.scratch.folder.join("elsewhere");
         git::scratch(&scratch)?;
         let at = match place.commit {
             Some(commit) => Ref::Commit(commit),
@@ -444,7 +497,7 @@ impl Candidate {
         let Some(needed) = &self.contents.dependencies else {
             return Ok(());
         };
-        let folder = self.scratch.0.join("dependencies");
+        let folder = self.scratch.folder.join("dependencies");
         node::install(&self.scratch.copy(), &folder, needed, env)
     }
 
@@ -562,8 +615,10 @@ fn free(name: &str, packages: &[Installed]) -> Result<(), PackageError> {
     }
 }
 
-/// Remove the copies of the package `name` that the record does not have and no process uses.
+/// Remove the copies of the package `name` that the record does not have and no process uses,
+/// and what installs that were cut off have left.
 fn sweep(places: &Places, name: &str, packages: &[Installed]) {
+    Scratch::sweep(places);
     let Ok(copies) = fs::read_dir(places.versions(name)) else {
         return;
     };

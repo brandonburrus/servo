@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use jiff::Timestamp;
+use servo_agent_sdk::helpers::program;
 
 use super::files::{Findings, Writer};
 use super::source::{Address, Ref, check_ref, shortened_commit, whole_commit};
@@ -595,7 +596,11 @@ impl Read for Blob<'_> {
 
 /// `git`, unable to run a program for the repository or to ask the owner anything.
 fn git(cwd: &Path, protocol: &str) -> Command {
-    let mut command = Command::new("git");
+    // One that a session's commands could have put on the way is passed over. Without another
+    // the system's is named, and running it says that it is not there.
+    let git = program::find("git", cwd).unwrap_or_else(|_| "/usr/bin/git".into());
+    let mut command = Command::new(git);
+    command.env("PATH", program::search_path(cwd));
     for (name, _) in std::env::vars_os() {
         if name.as_encoded_bytes().starts_with(b"GIT_") {
             command.env_remove(name);

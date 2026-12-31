@@ -156,6 +156,41 @@ fn a_package_that_was_not_approved_leaves_nothing() {
 }
 
 #[test]
+fn what_an_install_that_was_cut_off_left_goes_with_the_next_change() {
+    let world = World::new();
+    write(&world.at("demo"), &DEMO);
+    let source = Source::Folder(world.at("demo"));
+    let long_ago = |folder: &Path, age: Duration| {
+        let then = std::time::SystemTime::now() - age;
+        File::open(folder).unwrap().set_modified(then).unwrap();
+    };
+    let packages = world.home().join("packages");
+    let hour = Duration::from_secs(60 * 60);
+    for (name, lock, age) in [
+        (".new-ended", true, hour),
+        (".new-starting", true, Duration::ZERO),
+        (".new-older", false, 48 * hour),
+        (".new-unknown", false, hour),
+    ] {
+        write(&packages.join(name), &[("copy/a", "")]);
+        if lock {
+            write(&packages.join(name), &[(SCRATCH_LOCK, "")]);
+        }
+        long_ago(&packages.join(name), age);
+    }
+    let working = world.candidate(&source, None);
+    long_ago(&working.scratch.folder, 48 * hour);
+
+    world.candidate(&source, None).install().unwrap();
+    let mut left = world.left_over();
+    left.sort();
+    let own = working.scratch.folder.file_name().unwrap();
+    let mut expected = [".new-starting", ".new-unknown", own.to_str().unwrap()];
+    expected.sort_unstable();
+    assert_eq!(left, expected);
+}
+
+#[test]
 fn files_that_change_after_they_were_shown_are_not_installed() {
     let world = World::new();
     write(&world.at("demo"), &DEMO);
@@ -249,13 +284,12 @@ fn a_list_gives_its_names_and_each_kind_of_entry() {
     // An entry can only lead to https, which a test cannot serve, so its place is made here.
     let finding = Finding {
         places: Places::new(&world.home()),
-        scratch: Scratch(world.home().join("packages/.new-x")),
+        scratch: Scratch::at(world.home().join("packages/.new-x")).unwrap(),
         name: Some("o"),
         held: None,
     };
-    git::scratch(&finding.scratch.0).unwrap();
     let fetched = git::fetch(
-        &finding.scratch.0,
+        &finding.scratch.folder,
         &Address::local(&world.at("list")),
         &Ref::Default,
     )

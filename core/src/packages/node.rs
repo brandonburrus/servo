@@ -2,17 +2,12 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read as _;
-use std::os::unix::process::CommandExt as _;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
-
-use nix::sys::signal::{Signal, killpg};
-use nix::unistd::Pid;
+use std::process::Command;
+use std::time::Duration;
 
 use serde_json::{Map, Value};
+use servo_agent_sdk::helpers::program::{End, Limits, run};
 
 use super::contents::{Dependencies, object, read_object};
 use super::{PackageError, files};
@@ -302,53 +297,28 @@ fn install_within(
     .map_err(written)?;
     fs::copy(copy.join(&needed.lockfile), folder.join(&needed.lockfile)).map_err(written)?;
 
-    let mut child = Command::new(program)
-        .args(args)
-        .current_dir(folder)
-        .env_clear()
-        .envs(env)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        // A group of its own, so that what it starts ends with it.
-        .process_group(0)
-        .spawn()
+    let mut command = Command::new(program);
+    command.args(args).current_dir(folder).env_clear().envs(env);
+    let ran = run(command, b"", Limits::new(patience))
         .map_err(|error| failed(format!("{program} could not be run: {error}")))?;
-    let errors = child.stderr.take();
-    let errors = thread::spawn(move || {
-        let mut kept = Vec::new();
-        if let Some(mut errors) = errors {
-            let _ = (&mut errors).take(64 * 1024).read_to_end(&mut kept);
-            let _ = std::io::copy(&mut errors, &mut std::io::sink());
+    match ran.end {
+        End::Exited(_) if ran.success() => {}
+        End::OutOfTime => {
+            let patience = patience.as_secs();
+            return Err(failed(format!(
+                "{program} took longer than {patience} seconds"
+            )));
         }
-        String::from_utf8_lossy(&kept).into_owned()
-    });
-    let deadline = Instant::now() + patience;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
-            waited => {
-                if let Ok(group) = i32::try_from(child.id()) {
-                    let _ = killpg(Pid::from_raw(group), Signal::SIGKILL);
-                }
-                let _ = child.wait();
-                return Err(failed(match waited {
-                    Err(error) => format!("{program} could not be waited for: {error}"),
-                    Ok(_) => format!("{program} took longer than {} seconds", patience.as_secs()),
-                }));
-            }
+        End::TooMuch => return Err(failed(format!("{program} printed too much"))),
+        _ => {
+            let errors = String::from_utf8_lossy(&ran.stderr);
+            let mut lines = errors.lines().map(str::trim);
+            let line = lines
+                .find(|line| !line.is_empty())
+                .unwrap_or("it did not say why");
+            let line: String = line.chars().filter(|c| !c.is_control()).take(300).collect();
+            return Err(failed(format!("{program} failed: {line}")));
         }
-    };
-    let errors = errors.join().unwrap_or_default();
-    if !status.success() {
-        let line = errors
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .unwrap_or("it did not say why");
-        let line: String = line.chars().filter(|c| !c.is_control()).take(300).collect();
-        return Err(failed(format!("{program} failed: {line}")));
     }
     let installed = folder.join("node_modules");
     if !installed.is_dir() {
