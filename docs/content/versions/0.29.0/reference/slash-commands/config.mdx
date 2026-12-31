@@ -1,0 +1,82 @@
+---
+title: /config
+description: "Find any setting, see what it does and what it is set to, and change it, without leaving the session."
+order: 52
+---
+
+`/config` opens a page with every setting Servo has, so you can find one, read
+what it does, and change it.
+
+```text
+/config
+/config ls
+/config get <key>
+/config set <key> <value...>
+/config unset <key>
+```
+
+The settings you have changed are first, under `Set by you`. Under `All settings`
+they are grouped by subject, such as `Permissions` or `Terminal`. `Enter` opens a
+subject, and `Esc` goes back. `/` searches every setting by its key, its
+description, and the value you gave it.
+
+## What a setting shows
+
+| Detail | What it says |
+|---|---|
+| Value | What your config sets it to, or its default. |
+| Default | What it is when you don't set it. |
+| Choices | The values it takes, when there are only a few. |
+| Applies | `At once`, `In your next session`, or `When you start Servo again`. |
+| Here | What this session uses instead of your value, and what sets it. |
+
+`Here` shows up, with a `!` in the list, when something wins over your config: a
+project's `.servo.json`, an environment variable such as `SERVO_MODEL`, or `-c`.
+You can still change your own value, and it counts wherever nothing wins over it.
+
+## Change a setting
+
+`Enter` changes the selected setting. You pick from a list when it has a few
+values, and type the value otherwise. Lists and objects are typed as JSON, such
+as `["AWS_PROFILE", "GH_TOKEN"]`. Servo checks a value before it saves it. If the
+value is wrong, the reason is shown and you can correct what you typed.
+
+`u` goes back to the default, on a setting you have set.
+
+The page writes your user config file and never a project's `.servo.json`. The
+line at the bottom says what was saved and when it counts. If a turn is running,
+a change that applies at once waits for that turn to end.
+
+Some settings have a command that shows more, and their details name it:
+[`/model`](/reference/slash-commands/model/) shows prices, and
+[`/theme`](/reference/slash-commands/theme/) shows each theme as you go through
+them.
+
+## Without the page
+
+These read and write the same file, and answer in the transcript:
+
+- `/config ls` lists each key your config sets, with its value as JSON.
+- `/config get <key>` says what your config sets a key to.
+- `/config set <key> <value...>` takes the rest of the line as the value.
+- `/config unset <key>` removes a key.
+
+Keys and values use the same [key](/reference/commands/config/#keys) and
+[value](/reference/commands/config/#values) syntax as `servo config`. There is no
+shell in between, so nothing needs shell quoting:
+`/config set bash.env_strip ["AWS_PROFILE", "GH_TOKEN"]` sets an array, and a
+value of `"true"` is the string `true`. Put a part of a key that holds a space in
+double quotes: `/config unset permissions.commands."git push"`.
+
+Setting `<plugin>.disabled` is the same change as
+[`/plugin enable` or `disable`](/reference/slash-commands/plugin/), and is
+refused for the same plugins.
+
+To edit the whole file in an editor, run `servo config edit` in a shell.
+
+## See also
+
+- [Slash commands](/reference/slash-commands/)
+- [servo config](/reference/commands/config/)
+- [config.json](/reference/configuration/config-json/)
+- [Keys on a page](/reference/configuration/keybinds/#page)
