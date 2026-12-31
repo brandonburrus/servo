@@ -21,7 +21,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S1111** — Give each session `$SESSION/scratch`, which commands can write, a resume finds again, a fork copies, and storage trims last.
   - [ ] **S82** — Hold a running session to what git would show and release it again, under `macos` and `linux`, with the folders that git ignores as a whole left writable, and say so where the sandbox can't.
   - [ ] **S1112** — Start with `/plan` or `plan start`, propose a Markdown file with `plan propose <file>`, and review it on the whole screen with its tasks, pictures, and Markdown files, and approve it, send it back, or cancel it, also after a resume (after `S82`, `S1111`).
-  - [ ] **S1113** — Keep the tasks of an approved plan, mark them with `plan done`, `drop`, `wait`, `open`, and `add`, nested up to three levels, and show them over the prompt field and on the `/plan` page (after `S1112`).
+  - [ ] **S1113** — Keep the tasks of an approved plan, mark them with `plan done`, `drop`, `wait`, `open`, and `add`, nested up to three levels and in order or in any order, and show them over the prompt field and on the `/plan` page (after `S1112`).
   - [ ] **S1114** — Remind the model of open tasks with the owner's message, after a compaction, after 15 requests without a mark, and once when a turn ends (after `S1113`).
   - [ ] **S1115** — Let `plan.model_starts` be `allow`, `ask`, or `never`, and keep the model from starting a plan in agents, automations, plain `servo run`, and under a goal (after `S1112`).
   - [ ] **S1116** — Do the same in the Mac app, in editors, and over `servo rpc` (after `S1112`, `S1113`).

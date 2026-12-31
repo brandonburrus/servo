@@ -41,8 +41,8 @@ A plan ends in one of three ways:
 
 | Answer | What happens |
 |---|---|
-| **Approve**, with a note if the owner has one | Plan mode ends, the tasks are kept, and the model starts on them |
-| **Send back**, with what to change | Plan mode goes on, and the model works on the plan |
+| **Approve**, or **Approve with notes** when the owner wrote some | Plan mode ends, the tasks are kept, and the model starts on them. Where the notes differ from the plan, it follows the notes, and adds and drops tasks to match. The plan isn't shown again |
+| **Send back**, which needs notes | Plan mode goes on, and the model works on the plan |
 | **Cancel** | Plan mode ends. The model hears of it with the owner's next message, and starts nothing |
 
 - **There is no plain "reject".** The model would not know what to do next.
@@ -158,7 +158,9 @@ A plan is a Markdown file in the scratch folder, with its tasks in the front mat
 title: Keep sessions in SQLite
 tasks:
   - Add the store:
-      - Write the schema in `src/store/schema.sql`
+      - any order:
+          - Write the schema in `src/store/schema.sql`
+          - Create 2,000 sample sessions
       - Add a migration that can run twice
   - Write sessions to both stores
   - Read from SQLite
@@ -173,6 +175,7 @@ The [measurements](timings.md) say why an index alone isn't enough.
 ```
 
 - **`title` and `tasks` are required.** A task is one line of at most 200 characters, with inline Markdown such as code. It can have tasks below it, up to three levels, and there are at most 100. A line that YAML reads as something else, such as one with a colon in it, is refused with the hint to put it in quotes.
+- **Tasks are done from top to bottom**, except those under `any order`. What comes after such a group waits for all of it. The group is no task: it has no number, no state, and is no level of its own.
 - **Files that it links to come with it**, when they are in the scratch folder: Markdown, PNG, JPEG, GIF, and WebP, at most 20 files and 10 MiB. A link to anything else stays a link. HTML pages come with [canvases](canvases.md).
 - **`plan propose <file>` takes a copy** of the plan and those files into the plugin's folder, which no command can write. The owner approves that copy, and it doesn't change afterwards. It is read through the sandbox, and [redacted](config.md).
 - **Proposing again replaces** a plan that isn't answered yet.
@@ -203,13 +206,16 @@ propose  Shows the user a plan. FILE is Markdown in $SESSION/scratch with a titl
              title: Keep sessions in SQLite
              tasks:
                - Add the store:
-                   - Write the schema
+                   - any order:
+                       - Write the schema
+                       - Create sample sessions
                    - Add a migration
                - Read from SQLite
              ---
 
          Say what you found, what you would do and why, and what you left out. Make each task
-         something you can check, and put tasks below a task when it has parts. The user reads the
+         something you can check, and put tasks below a task when it has parts. Tasks are done from
+         top to bottom. Put those that don't need each other under `any order`. The user reads the
          plan with the pictures and Markdown files that it links to, so put long details there.
          Draw diagrams as mermaid, not as pictures.
          It doesn't wait. End your turn: the answer comes as a message.
@@ -243,6 +249,8 @@ Exit codes: 0 on success, 2 for bad usage, 1 when it is refused and for anything
 
 Tasks are numbered by level, as `1`, `1.1`, and `1.2`. **Only the lowest ones have a state and are counted.** One with tasks below it is done when each of them is done or dropped, and a mark on it goes to all of them.
 
+The order is for the model and the owner to read. Servo refuses no mark because of it, and the first open task is the next one also in a group.
+
 There is no "in progress". Models mark the start of a task less reliably than its end, and a mark that isn't kept says something false.
 
 When no task is open or waiting, the plan is finished, and a line in the conversation says so.
@@ -271,7 +279,7 @@ The screens are in the [mock](https://claude.ai/artifact/AEDkFeDqysBqGCtUqwBDot)
 - **When plan mode starts**, `Plan mode: Creating a plan with tasks for you to review before making any changes`. The owner chose these words, and they are the same whoever started it. Without a sandbox, a second line says that nothing enforces it.
 - **When a plan is proposed**, the [review](#the-review) opens, and one line in the conversation has the title and the number of tasks and files.
 - **For each task that ends**, one line. Reminders are not shown.
-- **`/plan`** opens the review screen again, at the tasks, with the reasons of those that wait or were dropped.
+- **`/plan`** opens the review screen again, with the state of each task and the reasons of those that wait or were dropped.
 - **A message while a plan waits** goes to the model as always. It approves nothing, and the model is told that the plan still waits.
 
 It sends the [notification](visibility.md) `Needs you: a plan to approve`, and the session needs the owner in `/sessions`.
@@ -280,17 +288,21 @@ It sends the [notification](visibility.md) `Needs you: a plan to approve`, and t
 
 The owner asked for it on the whole screen, because a plan can be long.
 
-- **Its parts are tabs**: the plan, its tasks, and each file that it links to. `Tab` goes to the next one, and a link in the plan opens the tab of its file. Each part keeps its place.
+- **The tasks come first**, under the plan's title and before its text.
+- **They are drawn as in GitHub Copilot**, as the owner asked. A line joins a task to the one after it, and a bent line joins it to the tasks below it. A frame holds those that go in `any order`. Numbers aren't shown. The lines are characters in the terminal, where an open task keeps the mark `○`, and in the Mac app it is a dashed ring.
+- **Its parts are tabs**: the plan with its tasks, and each file that it links to. `Tab` goes to the next one, and a link in the plan opens the tab of its file. Each part keeps its place.
 - **All of it has the [regular Markdown look](../DESIGN.md)**, the linked Markdown files and the words of the tasks too.
 - **A `mermaid` block is drawn by the renderer that replies use**, as the owner asked, and none is made into a picture.
-- **Pictures are embedded where the plan has them**, and have a tab, where the terminal [shows images](terminal-attachments.md). Elsewhere the plan has the name as a link, and the tab has the name and the size, and `o` opens the picture in the owner's viewer. That copy is a file of Servo's, and nothing but a picture is opened so.
-- **`Enter` opens the three answers** in a box over the end of the plan, with a field for a note, so that no single key approves. A click only marks one.
+- **Pictures are embedded where the plan has them**, and have a tab, where the terminal [shows images](terminal-attachments.md). Elsewhere the plan has the name as a link, and the tab has the name and the size, and `Ctrl+O` opens the picture in the owner's viewer. That copy is a file of Servo's, and nothing but a picture is opened so.
+- **A notes box is always there**, under the plan and in each tab, because the owner wants to write things down while they read. What they type goes into it, and the arrow keys still scroll. `Shift+Enter` makes a new line.
+- **The notes are kept** when the tab changes, after `Esc`, after a resume, and when the model proposes the plan again before it is answered. They go to the model with an approval or when the plan is sent back, and not with a cancel.
+- **`Enter` opens the three answers** in a box over the notes, so that no single key approves. A click only marks one. `Send back` without notes goes to the notes box and asks what to change.
 - **`Esc` closes it and the plan waits**, with a line above the field. `Ctrl+Y` opens it again.
 - **It doesn't open over a draft** or another question, and takes no key in its first moment.
 
 | Other surface | What it does |
 |---|---|
-| Mac app | The same review in the whole window, with the answers as buttons below it, and the tasks folded above the message field |
+| Mac app | The same review in the whole window, with the notes and the answers as buttons below it, and the tasks folded above the message field |
 | [Editors](editors.md) | The tasks as the plan of the Agent Client Protocol, and the answer as a form |
 | `servo rpc` | The plan, its state, its tasks, and a call for the answer |
 
@@ -299,7 +311,7 @@ The owner asked for it on the whole screen, because a plan can be long.
 - **`SessionOps::hold_project`** and its release, for a plugin that keeps commands from changing the project. Core builds the held executor beside the ordinary one and chooses between them at each spawn, as the wrapper for [offline](executors.md#macos-containment) runs does. The model's commands, jobs, and lines that a plugin runs for it take the held one, and so do the permission gates in what they offer. The owner's `!` lines take the ordinary one.
 - **`ExecutorContext::read_only_except`** has the ignored folders. In the `macos` profile the rule that closes the project leaves them out, instead of a later rule that allows them, so every other deny still counts. A deny on each folder itself keeps it in place. Under `linux` each is a writable mount on the read-only project, looked at again
   at every spawn, and searched for the file names that no command can write, which a read-only session has no need of today.
-- **Events, in a new schema version**: `project.held` with the plugin, whether it is enforced, and the folders that were opened, `project.released`, and `plan.answered` with the answer and the note, which is a message for the model. The last of the first two decides after a resume. When the plugin that holds the project isn't loaded any more, core releases it and warns.
+- **Events, in a new schema version**: `project.held` with the plugin, whether it is enforced, and the folders that were opened, `project.released`, and `plan.answered` with the answer and the notes, which is a message for the model. The last of the first two decides after a resume. When the plugin that holds the project isn't loaded any more, core releases it and warns.
 - **`SESSION_SCRATCH_DIR`** beside `SESSION_TMP_DIR` in the SDK.
 - **The plan and its tasks** are in `plan.json` in the plugin's folder of the session, with the copies of proposed plans beside it.
 - **`Invocation::read_only`** is then also true in plan mode. A command that caches it at the start of a session has to read it for each call.
@@ -326,7 +338,7 @@ The owner asked for it on the whole screen, because a plan can be long.
 
 ## For the owner to decide
 
-Said by the owner on 2026-12-31: what git would show is held; the model may start a plan by itself, is encouraged to, and a setting makes that stricter; automations can't; the review takes the whole screen, with nested tasks, the regular Markdown look, and the files of the plan; the words of the line that starts plan mode; `/plan cancel` at any time, and that the model has to ask to leave.
+Said by the owner on 2026-12-31: what git would show is held; the model may start a plan by itself, is encouraged to, and a setting makes that stricter; automations can't; the review takes the whole screen, with nested tasks, the regular Markdown look, and the files of the plan; tasks drawn as in Copilot; notes while they read, and an approval with notes; the words of the line that starts plan mode; `/plan cancel` at any time, and that the model has to ask to leave.
 
 Proposed here, and open:
 
@@ -335,7 +347,8 @@ Proposed here, and open:
 3. **An ignored folder is writable and a single ignored file isn't.**
 4. `Approve`, `Send back`, and `Cancel` with no plain reject, the frozen copy, one reminder that doesn't block, Markdown and images first, and no tasks without a plan.
 5. **What a cancel means**: before there is a plan the model goes on without one, and after one was proposed it starts nothing.
-6. **The texts** for the model, which are in the mock.
+6. **What the lines and the frame mean.** The owner gave a picture of Copilot's tasks, and that a frame means `any order` was read from it.
+7. **The texts** for the model, which are in the mock.
 
 ## Testing
 
@@ -345,8 +358,8 @@ Proposed here, and open:
 | Not enforced | `none`, and `linux` without bubblewrap: the words for the owner and the model |
 | Who starts | Each value of the setting; an agent, `servo run` with and without `--detach`, an automation in a session of its own and in one that is in plan mode; an open goal; `ask` with a no |
 | Switching | In the middle of a turn; a job and an agent that run already, and `agent send` to that agent; an agent started in plan mode, after the approval; the owner's `!` line; `/reload`, a crash, a resume, and a fork in plan mode; the plugin turned off in between; the system prompt and the command list are the same bytes before and after |
-| Proposing | No title, no tasks, 101 tasks, four levels, a colon in a task, a long one; a link out of the scratch folder, through a symbolic link, and to a file that is too large; the file changed after it was proposed; proposed twice; a secret in it |
-| Answers | Each one while a turn runs, idle, and after a resume; two surfaces at once; "yes, go" typed as a message changes nothing; `/plan cancel` before and after a plan, idle and in the middle of a turn; the model asks to leave, with each answer, twice, and then proposes a plan; a held `Enter`; a draft in the field |
+| Proposing | No title, no tasks, 101 tasks, four levels, a colon in a task, a long one; `any order` at the top, in another one, empty, and with one task; a link out of the scratch folder, through a symbolic link, and to a file that is too large; the file changed after it was proposed; proposed twice; a secret in it |
+| Answers | Each one while a turn runs, idle, and after a resume; two surfaces at once; "yes, go" typed as a message changes nothing; `/plan cancel` before and after a plan, idle and in the middle of a turn; the model asks to leave, with each answer, twice, and then proposes a plan; a held `Enter`; a draft in the field; notes with each answer, over several tabs, after `Esc`, a resume, and a plan proposed again; `Send back` without notes |
 | The review | A plan of 2,000 lines; each tab with its place kept; a terminal with and without images; a picture that can't be read; a `mermaid` block that is drawn, and one that can't be; a narrow terminal with 20 files; a link to a file that isn't part of it |
 | Tasks | Each mark, an unknown number, several numbers; a mark on one with tasks below; one added below a task that was done; all done; a compaction; each reminder and each reason for none; a second plan |
 | Scratch | Kept after the end and a resume; trimmed; a fork below and above the limit; an agent reads its parent's; mode `0700` |
