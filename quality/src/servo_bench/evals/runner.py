@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import subprocess
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -57,6 +58,11 @@ class Setup:
             config["default_reasoning_effort"] = self.effort
         if trial.arm.drive == "goal":
             config["goals"] = {"limits": {"cost": trial.task.limit_usd, "turns": 50}}
+        if trial.arm.drive == "reflect":
+            # It starts to read only with room for the most that this can cost, which is many
+            # times what it does cost.
+            limits = {"day_cost": 5, "every_minutes": 1}
+            config["reflection"] = {"auto": True, "model": self.model, **limits}
         return config | {key: dict(value) for key, value in trial.arm.config.items()}
 
 
@@ -89,6 +95,8 @@ def prepare(trial: Trial, place: Place, config: Mapping[str, Any]) -> None:
     git(place.work, "add", "--all")
     git(place.work, "commit", "--quiet", "--message", "Start")
     git(place.work, "tag", "start")
+    if trial.task.leave is not None:
+        trial.task.leave(place.home, place.cwd)
 
 
 def reset(work: Path) -> None:
@@ -155,12 +163,10 @@ def goal_of(home: Path) -> dict[str, Any] | None:
     return None
 
 
-def run_goal(
-    place: Place, prompt: str, *, limit: float, seconds: int, number: int, every: float = 1.0
-) -> dict[str, float]:
-    """``/goal`` with the prompt, until it is met or Servo wants the user."""
+@contextmanager
+def opened(place: Place, number: int) -> Iterator[tuple[App, str]]:
+    """A session that somebody could sit at, and its handle. It is stopped at the end."""
     app = App(place.command(["rpc"]), env=place.env(), errors=place.root / f"errors-{number}.txt")
-    until = time.monotonic() + seconds
     session = None
     try:
         params: dict[str, Any] = {"new": {"cwd": place.cwd}}
@@ -168,17 +174,36 @@ def run_goal(
         if needs := opening.get("needs"):
             params["answers"] = {"trust": {"accept": True, "digest": needs["digest"]}}
             opening = app.call("sessions.open", params)
-        opened = opening.get("opened")
-        if not opened:
+        there = opening.get("opened")
+        if not there:
             raise TrialError(f"the session did not open: {opening}")
-        session = opened["id"]
-        app.session(opened["handle"], "open", {})
-        app.session(opened["handle"], "slash.run", {"name": "goal", "args": prompt})
+        session = there["id"]
+        app.session(there["handle"], "open", {})
+        yield app, there["handle"]
+    except RpcError as error:
+        raise TrialError(str(error)) from error
+    finally:
+        if session is not None:
+            try:
+                app.call("sessions.stop", {"id": session})
+            except RpcError:
+                pass
+        app.close()
+        place.stop()
+
+
+def run_goal(
+    place: Place, prompt: str, *, limit: float, seconds: int, number: int, every: float = 1.0
+) -> dict[str, float]:
+    """``/goal`` with the prompt, until it is met or Servo wants the user."""
+    until = time.monotonic() + seconds
+    with opened(place, number) as (app, handle):
+        app.session(handle, "slash.run", {"name": "goal", "args": prompt})
         # The command hands its text back, and the surface sends it.
         sent = [params["text"] for method, params in app.told if method == "ui.submit"]
         if not sent:
             raise TrialError(f"/goal did not start: {app.told}")
-        app.session(opened["handle"], "send", {"text": sent[0]})
+        app.session(handle, "send", {"text": sent[0]})
         goal = None
         while time.monotonic() < until:
             app.drain()
@@ -192,16 +217,20 @@ def run_goal(
             "goal_met": float(goal["stands"] == "met"),
             "goal_turns": float(goal["worked"]),
         }
-    except RpcError as error:
-        raise TrialError(str(error)) from error
-    finally:
-        if session is not None:
-            try:
-                app.call("sessions.stop", {"id": session})
-            except RpcError:
-                pass
-        app.close()
-        place.stop()
+
+
+def run_reflection(
+    place: Place, prompt: str, done: Callable[[Path], bool], *, seconds: int, number: int
+) -> None:
+    """A session with one message, open until Servo has read the finished ones by itself."""
+    until = time.monotonic() + seconds
+    with opened(place, number) as (app, handle):
+        app.session(handle, "send", {"text": prompt})
+        while not done(place.home):
+            if time.monotonic() > until:
+                raise TrialError("the finished sessions were not read")
+            app.drain()
+            time.sleep(1)
 
 
 def usage_of(place: Place) -> dict[str, Any] | None:
@@ -257,6 +286,9 @@ def run_trial(trial: Trial, setup: Setup, folder: Path) -> dict[str, Any]:
                 if trial.arm.drive == "goal":
                     counts = run_goal(place, says, limit=limit, seconds=left, number=number)
                     record["counts"] |= counts
+                    continue
+                if trial.arm.drive == "reflect" and task.until is not None:
+                    run_reflection(place, says, task.until, seconds=left, number=number)
                     continue
                 name = number if len(messages) == 1 else f"{number}-{at}"
                 run_message(place, says, limit=limit, seconds=left, number=name, more=at > 1)

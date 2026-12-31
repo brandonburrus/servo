@@ -181,6 +181,8 @@ export interface AgentInfo {
   limits?: SpendLimits;
   /** Its model, as `provider/model`, once it has a session. */
   model?: string | null;
+  /** The program that it is, in place of a session. */
+  program?: ProgramInfo | null;
   /** Whether it was started without write access to the project. */
   read_only: boolean;
   /** Why it failed, was limited, or was stopped, when there is a reason to give. */
@@ -205,6 +207,14 @@ export interface AgentLoad {
   /** Agents that have started and not ended, across the whole tree. */
   running: number;
 }
+
+/** A program that can be an agent. */
+export type AgentProgram =
+  /** A program that can be an agent. */
+  | "claude-code"
+  /** A program that can be an agent. */
+  | "codex"
+  | NewerWord;
 
 /** What a message to an agent did. */
 export type AgentSent =
@@ -539,6 +549,11 @@ export interface AskingAgent {
   id: string;
   /** What it is called: a name and never a sentence, since a model chose it. */
   label: string;
+  /**
+   * The other program that it is. What it asks is its own question, about something that
+   * Servo does not run.
+   */
+  program?: AgentProgram | null;
 }
 
 /**
@@ -1554,6 +1569,8 @@ export interface ChildSpawnSpec {
   model?: string | null;
   model_role?: ModelRole | null;
   no_tools?: boolean;
+  /** The program that it is, in place of a session. */
+  program?: ProgramVersion | null;
   read_only?: boolean;
   /** The skills it has read when it starts, by name. */
   skills?: string[];
@@ -4683,6 +4700,8 @@ export interface Hello {
 export interface HelpEntry {
   /** What is known of it, each as a label and what it says: `Model`, `openai/gpt-5`. */
   facts?: ([string, string])[];
+  /** The heading that it stands under, apart from the others and below them. */
+  group?: string;
   /** How it takes a message that `/handoff` wrote, when it is something that does work. */
   handoff?: TakesHandoff | null;
   /** What choosing it writes in the prompt, for the person to finish and send. */
@@ -4721,6 +4740,8 @@ export type HelpTopic =
   | "files"
   /** Agents, jobs, and whatever else goes on while the person does something else. */
   | "background"
+  /** What Servo remembers, and what it learns from past sessions. */
+  | "memory"
   /** What may run, and what it can reach. */
   | "permissions"
   /** Settings, colours, keys, plugins, and Servo itself. */
@@ -7130,6 +7151,27 @@ export interface Problem {
   message: string;
 }
 
+/** A program that is an agent, for whoever lists it. */
+export interface ProgramInfo {
+  /** The tokens it says it used. Its plan pays for them, so no budget counts them. */
+  input_tokens: number;
+  name: AgentProgram;
+  /** Whether a plan of the owner pays for it, by what it says of its sign-in. */
+  on_plan?: boolean;
+  output_tokens: number;
+  /** What the program calls its conversation, once it has said. */
+  session?: string | null;
+  version: string;
+}
+
+/** A program that is an agent, as the log records it. */
+export interface ProgramVersion {
+  name: AgentProgram;
+  /** Whether a plan of the owner pays for it, by what it says of its sign-in. */
+  on_plan?: boolean;
+  version: string;
+}
+
 /**
  * Show what the slash command that is running is busy with.
  *
@@ -8545,6 +8587,10 @@ export type Role =
    * the reviewer, and on a page what another level sets.
    */
   | "agent"
+  /** Claude Code, as an agent of Servo. */
+  | "claude_code"
+  /** Codex, as an agent of Servo. */
+  | "codex"
   /** Everything that is a workflow: its name, and the mark of each line about it. */
   | "workflow"
   /** What is open on GitHub: the number of an issue or a pull request. */
@@ -10095,6 +10141,8 @@ export interface TakesHandoff {
   inputs?: string[];
   /** The model it asks when that is not the session's, as `provider/model`. */
   model?: string | null;
+  /** For a program of the person's own, how it runs. It chooses its model and effort itself. */
+  runs?: string | null;
 }
 
 /**

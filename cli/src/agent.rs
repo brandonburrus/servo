@@ -156,6 +156,10 @@ impl RunAs {
     }
 }
 
+/// What an agent that goes on is told when its worktree is not the one it left.
+pub(crate) const WORKTREE_MADE_AGAIN: &str = "Your worktree was removed after you ended and has \
+     been made again from your branch. Files that git ignores are gone from it.";
+
 /// Where an agent works, and how it is told so.
 struct Workplace {
     dir: PathBuf,
@@ -192,15 +196,7 @@ fn about(spec: &ChildSpawnSpec, dir: &Path, forked: bool, hands_back: bool) -> S
         .to_owned(),
     );
     if let Some(worktree) = &spec.worktree {
-        let copied = worktree.base.as_ref().map_or_else(String::new, |_| {
-            format!(
-                " That branch starts with a commit of the changes that were not committed in {}. \
-                 They are not your work, and a push or a pull request from your branch would \
-                 include them.",
-                worktree.source
-            )
-        });
-        lines.push(worktree_note(worktree, dir, &copied, spec.read_only));
+        lines.push(worktree_note(worktree, dir, spec.read_only));
     } else if forked {
         lines.push(format!("You work in {}.", dir.display()));
     }
@@ -210,9 +206,16 @@ fn about(spec: &ChildSpawnSpec, dir: &Path, forked: bool, hands_back: bool) -> S
     lines.join("\n")
 }
 
-/// What an agent is told of the worktree that it works in. `copied` is what its branch
-/// starts with.
-fn worktree_note(worktree: &AgentWorktree, dir: &Path, copied: &str, read_only: bool) -> String {
+/// What an agent is told of the worktree that it works in.
+pub(crate) fn worktree_note(worktree: &AgentWorktree, dir: &Path, read_only: bool) -> String {
+    let copied = worktree.base.as_ref().map_or_else(String::new, |_| {
+        format!(
+            " That branch starts with a commit of the changes that were not committed in {}. \
+             They are not your work, and a push or a pull request from your branch would include \
+             them.",
+            worktree.source
+        )
+    });
     let (dir, branch) = (dir.display(), &worktree.branch);
     if !worktree.shared {
         return format!(
@@ -311,7 +314,7 @@ impl Command for Withheld {
 impl ChildSessions {
     /// The directory an agent works in when it has no worktree of its own, and is
     /// started from when it has.
-    fn agent_dir(&self, request: &ChildRequest<'_>) -> PathBuf {
+    pub(crate) fn agent_dir(&self, request: &ChildRequest<'_>) -> PathBuf {
         resolved(&request.spec.cwd.clone().map_or_else(
             || request.parent_cwd.to_path_buf(),
             |cwd| request.parent_cwd.join(cwd),
@@ -366,6 +369,11 @@ impl ChildSessions {
                 "drop --worktree or --read-only",
             ));
         }
+        if spec.program.is_some() {
+            return self
+                .with_worktree(request, &dir, AgentSetup::default())
+                .await;
+        }
         let prepared = self.prepare_in(request, &dir)?;
         if let Some(effort) = &spec.effort {
             let reasoning = prepared.config.reasoning_profile(&prepared.config.model);
@@ -383,6 +391,17 @@ impl ChildSessions {
         }
         setup.worktree.clone_from(&spec.shared_worktree);
         // Last, because it leaves something behind.
+        self.with_worktree(request, &dir, setup).await
+    }
+
+    /// `setup` with the worktree that `request` wants for an agent started from `dir`.
+    async fn with_worktree(
+        &self,
+        request: &ChildRequest<'_>,
+        dir: &Path,
+        mut setup: AgentSetup,
+    ) -> Result<AgentSetup, Fail> {
+        let spec = request.spec;
         if spec.worktree {
             let label = spec
                 .label
@@ -390,7 +409,7 @@ impl ChildSessions {
                 .or(spec.definition.as_ref().map(|definition| &definition.name))
                 .map(|label| request.parent_redaction.redact_text(label));
             let (worktree, notes) = self
-                .start_worktree(&dir, request.parent_cwd, label, &request.parent)
+                .start_worktree(dir, request.parent_cwd, label, &request.parent)
                 .await?;
             setup.worktree = worktree;
             setup.notes.extend(notes);
@@ -459,12 +478,13 @@ impl ChildSessions {
         .await
     }
 
-    pub(crate) async fn open_agent_inner(
-        self: Arc<Self>,
-        open: AgentOpen<'_>,
-    ) -> Result<OpenedAgent, Fail> {
-        let request = &open.child;
-        let recorded = open.recorded;
+    /// The folder an agent that was started works in, and whether its worktree was made for
+    /// that now, with what could not be copied into it.
+    pub(crate) async fn agent_folder(
+        &self,
+        request: &ChildRequest<'_>,
+        recorded: &ChildSpawnSpec,
+    ) -> Result<(PathBuf, bool, Vec<String>), Fail> {
         let mut uncopied = Vec::new();
         let (dir, made) = match &recorded.worktree {
             Some(worktree) => {
@@ -483,6 +503,16 @@ impl ChildSessions {
                 "start a new agent in a directory that exists",
             ));
         }
+        Ok((dir, made, uncopied))
+    }
+
+    pub(crate) async fn open_agent_inner(
+        self: Arc<Self>,
+        open: AgentOpen<'_>,
+    ) -> Result<OpenedAgent, Fail> {
+        let request = &open.child;
+        let recorded = open.recorded;
+        let (dir, made, uncopied) = self.agent_folder(request, recorded).await?;
         let closing = request
             .place
             .assignment
@@ -608,11 +638,7 @@ impl ChildSessions {
             Vec::new()
         };
         if made && open.session.is_some() {
-            notes.push(
-                "Your worktree was removed after you ended and has been made again from your \
-                 branch. Files that git ignores are gone from it."
-                    .to_owned(),
-            );
+            notes.push(WORKTREE_MADE_AGAIN.to_owned());
         }
         let session = match findings {
             Some(findings) => {
@@ -780,7 +806,7 @@ fn sent_prompt(
 }
 
 /// Run work that waits on files or processes off the threads that drive sessions.
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, Fail> + Send + 'static,
 ) -> Result<T, Fail> {
     tokio::task::spawn_blocking(work).await.map_err(|error| {

@@ -94,6 +94,30 @@ impl Command for AgentCommand {
         true
     }
 
+    /// A program works outside the sandbox, and nothing checks what it runs. So the model says
+    /// itself what one is given, where it can be read beforehand.
+    fn model_only(&self, argv: &[Option<String>]) -> bool {
+        let word = |at: usize| argv.get(at).and_then(Option::as_deref);
+        match word(0) {
+            Some("send") => self.agents.may_have_program() && word(1) != Some("--help"),
+            Some("start") => (1..argv.len()).any(|at| match word(at) {
+                Some("--agent") if at + 1 < argv.len() => {
+                    word(at + 1).is_none_or(|name| self.agents.program(name).is_some())
+                        && !self.agents.programs.is_empty()
+                }
+                Some(option) => option
+                    .strip_prefix("--agent=")
+                    .is_some_and(|name| self.agents.program(name).is_some()),
+                None => false,
+            }),
+            _ => false,
+        }
+    }
+
+    fn has_model_only(&self) -> bool {
+        !self.agents.programs.is_empty()
+    }
+
     /// What puts a model to work acts, because an agent can change things and spends.
     /// The rest reads the session's own agents, holds back their answers, or stops
     /// them. A line that is refused prints how the command is used.
@@ -160,11 +184,14 @@ impl AgentCommand {
         match request {
             Request::Start { options, task } => {
                 let task = task_from(task, invocation)?;
+                // The first start of a program waits for the user's word.
+                let waits = invocation.pause_timeout();
                 let agent = self.agents.start(session, options, task).await?;
+                drop(waits);
                 let id = agent.info().await.id;
                 say(io.stdout(), &format!("{id}\n")).await;
                 // Apart from the id, so that a script can keep what is printed.
-                note(agent.start_notes(), session, io).await;
+                note(self.agents.start_notes(agent.as_ref()).await, session, io).await;
                 if let Some(caution) = self.agents.caution(session.agent_load()) {
                     say(io.stderr(), &format!("caution: {caution}\n")).await;
                 }

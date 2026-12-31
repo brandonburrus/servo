@@ -283,8 +283,8 @@ describe.skipIf(!SERVO)("managing sessions", { timeout: 30_000 }, () => {
       await until("it is listed", () => settings.spaces.length === 1);
       settings.dress(root, { color: "teal" });
       settings.dress(root, { name: "Fresh" });
-      await until("the sidebar has it", () => desk.space(root).name === "Fresh");
-      expect(desk.space(root)).toMatchObject({ color: "teal" });
+      // Servo works on both at once, so either can be there first.
+      await until("the sidebar has both", () => desk.space(root).name === "Fresh" && desk.space(root).color === "teal");
       expect(settings.refusal(`workspace/${root}`)).toBeUndefined();
     } finally {
       await settings.server.leave();

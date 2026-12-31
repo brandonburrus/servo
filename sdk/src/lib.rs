@@ -153,6 +153,8 @@ mod pricing;
 #[cfg(all(feature = "process", unix))]
 mod process;
 #[cfg(feature = "plugin")]
+mod programs;
+#[cfg(feature = "plugin")]
 mod prompt;
 #[cfg(feature = "plugin")]
 mod provider;
@@ -466,6 +468,11 @@ pub use pricing::{
 };
 #[cfg(all(feature = "process", unix))]
 pub use process::ProcessExecutor;
+#[cfg(feature = "plugin")]
+pub use programs::{
+    FoundProgram, FoundPrograms, ProgramDriver, ProgramLaunch, ProgramNews, ProgramPlace,
+    ProgramQuestion, ProgramStep, ProgramWants,
+};
 #[cfg(feature = "plugin")]
 pub use prompt::{InstructionSource, PromptBlock, PromptContribution, PromptEntry};
 #[cfg(feature = "plugin")]

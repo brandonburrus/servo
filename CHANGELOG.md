@@ -7,6 +7,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-31
+
+### Added
+
+- **A second opinion with `/critic`.** A read-only agent on another company's model looks for
+  problems in the last answer and in the changes of the session. Your session's model checks each
+  point and asks you what to fix. The first `/critic` asks which model to use.
+- **Hand work over with `/handoff`.** The model writes a message about what is done and what comes
+  next, and you edit it before anything gets it. Then a new session, an agent, or a workflow starts
+  with that message and nothing else.
+- **Claude Code and Codex as agents.** If you have them installed, ask for `@claude-code` or
+  `@codex` as for any other agent. The model is told about them only when you name one. Their own
+  plan pays for the work, and what they ask permission for comes up in Servo. They work by their own
+  settings, outside Servo's permissions and sandbox, so Servo asks before it starts one in a
+  project.
+- **Widgets in the terminal.** `/widgets new` has Servo write a small program that adds a line, a
+  few words, a page, or a slash command, such as what you spent today. You see what it reads and
+  reaches before you turn it on, and it runs in the sandbox.
+- **Copy your setup with `/import`.** `/import` and `servo import` list the instructions, MCP
+  servers, and command rules you have in Claude Code, Codex, Cursor, GitHub Copilot, OpenCode, and
+  Pi, and copy what you tick. Keys go to your keychain. The first setup offers it when it finds one
+  of these tools.
+- **More files from other coding tools.** Servo reads a project's `.claude/CLAUDE.md`,
+  `CLAUDE.local.md`, `AGENTS.override.md`, and `.claude/rules`, and the files that `CLAUDE.md` or
+  `AGENTS.md` names with `@`. In a project you trust, it also takes agents from `.cursor/agents`,
+  MCP servers from `.cursor/mcp.json`, and slash commands from `.claude/commands`.
+- **Ignored files in new worktrees.** List files such as `.env` in a `.worktreeinclude`, and Servo
+  copies them into each worktree it makes in a project you trust.
+- **Workflows and agents from reflection.** With reflection on, steps that you keep directing by
+  hand become a suggestion for a workflow, and a helper that you keep describing one for an agent.
+- **Correct a ticket from `/reflect`.** With reflection on, Servo suggests an update when you
+  corrected a ticket that an MCP server gave it. After you accept, it prepares the change and asks
+  you before it sends anything.
+
+### Changed
+
+- **Breaking: plugins must be rebuilt for 0.31.** Plugins and applications built against
+  `servo-agent-sdk` 0.30 need to depend on 0.31 and be rebuilt to work with this release.
+- **Breaking: a newer log format.** Older versions of Servo cannot open a session this one wrote.
+- **Breaking: variables in your MCP servers.** `${NAME}` and `${NAME:-default}` in `mcp.servers` of
+  your own config are now filled in from the environment. They were passed on as written. A server
+  does not start when a variable has no value and no default.
+- **A quieter transcript.** A failed command now folds into the summary row of its turn, and errors
+  that only the model can act on are hidden. Open the row to see what went wrong. `/inspect` still
+  lists both.
+- **`Memory` in `/help`.** `/memory` and `/reflect` have a topic of their own.
+
+### Security
+
+- **Other tools' MCP settings stay closed.** These files can hold keys, so commands in the sandbox
+  can't read them by default. They are the user-wide MCP settings of Codex, Cursor, GitHub Copilot,
+  OpenCode, and Pi.
+
 ## [0.30.0] - 2026-12-31
 
 ### Added
@@ -2676,7 +2729,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/brandonburrus/servo/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/brandonburrus/servo/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/brandonburrus/servo/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/brandonburrus/servo/compare/v0.27.0...v0.28.0

@@ -1,0 +1,101 @@
+import { afterAll, beforeAll, expect } from "vitest";
+import { look, wait } from "./app";
+import { covered, crooked, unlike } from "./level";
+import { scenes } from "./shell";
+import { small } from "./small";
+import { type Browser, Driver } from "./webkit";
+
+/**
+ * What `screens*.test.ts` share. They show every screen of the app, played by the scenes of the design, and measure what the eye finds at once: an
+ * icon that is lower than its words, buttons side by side that have two shapes, and a button that something lies over. Most of the time
+ * they wait until something stands still, so there are several files, each with a window of its own, and they run side by side.
+ */
+let driver: Driver;
+export let page: Browser;
+let served: Awaited<ReturnType<typeof scenes>>;
+beforeAll(async () => {
+  [driver, served] = await Promise.all([Driver.start(), scenes()]);
+  page = await driver.browser();
+  await page.size(1440, 900);
+});
+afterAll(async () => {
+  await page?.close();
+  driver?.stop();
+  served?.close();
+});
+
+/** Where the buttons and rows are, or null while nothing is drawn. */
+const places = () => {
+  const all = [...document.querySelectorAll(".sv button, .sv .glide")].map((it) => it.getBoundingClientRect());
+  return all.length ? all.map((it) => [it.x, it.y, it.width, it.height].map(Math.round).join()).join(" ") : null;
+};
+/** Open a scene, and wait until it is drawn and stands still: a slow machine takes longer than any fixed time. */
+export async function open(query: string) {
+  await page.go(`${served.url}?${query}`);
+  await wait(400);
+  const giveUp = Date.now() + 10_000;
+  for (let was: string | null = null; ; ) {
+    const is = await page.run(places);
+    if (is !== null && is === was) return;
+    if (Date.now() > giveUp) throw new Error(`never: ${query} is drawn and stands still`);
+    was = is;
+    await wait(150);
+  }
+}
+/** Wait until `it` holds in the page. */
+export async function until(what: string, it: () => boolean) {
+  const giveUp = Date.now() + 10_000;
+  while (!(await page.run(it))) {
+    if (Date.now() > giveUp) throw new Error(`never: ${what}`);
+    await wait(50);
+  }
+}
+/** Click on the first `css` in view. It is there soon, or the test fails. */
+export async function click(css: string, text: string | null = null, count = 1) {
+  const giveUp = Date.now() + 10_000;
+  for (;;) {
+    const at = await page.run(look, css, text, true);
+    if (at) return page.click(at, count);
+    if (Date.now() > giveUp) throw new Error(`never: a click reaches ${css}`);
+    await wait(20);
+  }
+}
+/** Not texts of Servo's: what somebody wrote into a memory, and the names of who attached something. */
+const OF_OTHERS = new Set(["mara reviews everything in src/webhook", "github-actions, 2m ago", "servo, 2m ago"]);
+
+export async function isLevel(name: string, isOpen = false) {
+  await wait(250);
+  // What still slides, on a slow machine, lies over others for that long.
+  const giveUp = Date.now() + 5_000;
+  const slides = () => document.getAnimations().some((it) => it.playState === "running" && it.effect?.getTiming().iterations !== Infinity);
+  while ((await page.run(slides)) && Date.now() < giveUp) await wait(50);
+  expect(await page.run(crooked), name).toEqual([]);
+  expect((await page.run(small)).filter((it) => !OF_OTHERS.has(it)), name).toEqual([]);
+  expect(await page.run(unlike), name).toEqual([]);
+  // What is open lies over the others, as it should.
+  if (isOpen) return;
+  let found = await page.run(covered);
+  // The side panel opens by itself once changes are found, which can be between the last look and this one.
+  while (found.length && (await page.run(slides)) && Date.now() < giveUp) {
+    await wait(50);
+    found = await page.run(covered);
+  }
+  expect(found, name).toEqual([]);
+}
+
+export const QUESTION = 'aside[aria-label="Side question"]';
+/** Ask one, by the menu of the message field. */
+export async function ask() {
+  await click('button[aria-label="Add to the message"]');
+  await click('[role="menuitem"],.plus .opt', "Ask a side question");
+  await wait(400);
+}
+
+/** Opens a scene with the pull requests in the panel. */
+export async function pulls(query = "") {
+  await open(`scene=reading&github=servo${query}`);
+  await click('button[aria-label="Show the side panel"]');
+  await wait(400);
+  await click("aside .segs .sg", "Pull requests");
+}
+export const texts = (css: string) => page.run((css) => [...document.querySelectorAll<HTMLElement>(css)].map((it) => it.innerText.replace(/\s+/g, " ").trim()), css);

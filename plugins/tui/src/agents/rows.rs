@@ -7,7 +7,7 @@ use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::{
     AgentInfo, AgentState, AssistantBlock, Browser, BrowserCell, BrowserColumn, BrowserRow,
     BrowserRowKind, BrowserSource, BrowserView, Event, EventPayload, HelpEntry, Page, PageAction,
-    PageKey, PagePart, Sheet, read_only_mark,
+    PageKey, PagePart, ProgramVersion, Sheet, read_only_mark,
 };
 
 /// What can be done to a row: open the conversation of an agent, stop it, or start one that
@@ -75,16 +75,14 @@ impl Listed {
                 )
             });
         }
-        list.group("You can start", starts.iter(), |entry| {
-            let start = PageAction::new(START, Some(PageKey::Enter), "Start one");
-            (
-                BrowserRow::new(&entry.name, BrowserCell::new("+", Role::Faint), vec![0])
-                    .with_id(start_id(entry))
-                    .with_actions(vec![start]),
-                about(entry),
-                format!("{}\n{}", entry.name, entry.summary),
-            )
-        });
+        let own = starts.iter().filter(|entry| entry.group.is_empty());
+        list.group("You can start", own, startable);
+        let mut apart: Vec<&str> = starts.iter().map(|entry| entry.group.as_str()).collect();
+        apart.dedup();
+        for title in apart.into_iter().filter(|title| !title.is_empty()) {
+            let group = starts.iter().filter(|entry| entry.group == title);
+            list.group(title, group, startable);
+        }
         list
     }
 
@@ -167,6 +165,18 @@ pub(super) fn start_id(entry: &HelpEntry) -> String {
     format!("start:{}", entry.name)
 }
 
+/// The row of one that can be started, what stands beside it, and what finds it.
+fn startable(entry: &HelpEntry) -> (BrowserRow, Vec<PagePart>, String) {
+    let start = PageAction::new(START, Some(PageKey::Enter), "Start one");
+    let tone = (!entry.group.is_empty()).then(|| Role::of_agent(&entry.name));
+    let row = BrowserRow::new(&entry.name, BrowserCell::new("+", Role::Faint), vec![0])
+        .with_id(start_id(entry))
+        .with_tone(tone)
+        .with_actions(vec![start]);
+    let words = format!("{}\n{}", entry.name, entry.summary);
+    (row, about(entry), words)
+}
+
 /// What stands beside an agent that a person set up.
 fn about(entry: &HelpEntry) -> Vec<PagePart> {
     let mut parts = vec![PagePart::text(&entry.summary), PagePart::text("")];
@@ -243,7 +253,10 @@ fn ago(at_ms: u64, now_ms: u64) -> String {
 }
 
 pub(super) fn row(agent: &AgentInfo, agents: &[AgentInfo], now_ms: u64) -> BrowserRow {
-    let (mark, _, tone) = standing(agent.state);
+    let (mark, _, mut tone) = standing(agent.state);
+    if let Some(program) = agent.program.as_ref().filter(|_| tone == AT_WORK) {
+        tone = Role::of_agent(program.program.name.as_str());
+    }
     let indent = "  ".repeat(depth(agent, agents));
     BrowserRow::new(
         format!("{indent}{}", agent.label),
@@ -300,18 +313,39 @@ pub(super) fn details(
     field("Started", Some(format!("{started} ago{by}")));
     let ended = agent.ended_at_ms.filter(|_| !live);
     field("Ended", ended.map(|at| format!("{} ago", ago(at, now_ms))));
+    let program = agent.program.as_ref();
+    if let Some(it) = program {
+        let version = &it.program;
+        field(
+            "Program",
+            Some(format!("{} {}", version.name.title(), version.version)),
+        );
+        let used = it.input_tokens > 0 || it.output_tokens > 0;
+        let [input, output] = [it.input_tokens, it.output_tokens].map(crate::cost::tokens);
+        let paid = format!("on {}", whose(version));
+        field(
+            "Tokens",
+            Some(match used {
+                true => format!("{input} in, {output} out, {paid}"),
+                false => paid,
+            }),
+        );
+        field(
+            "Limits",
+            Some("its own, and Servo's budget counts none of it".to_owned()),
+        );
+        field("Open it", it.opens_with().filter(|_| !live));
+    }
     field("Model", agent.model.clone());
     let requests = match agent.requests {
         1 => "1 request".to_owned(),
         many => format!("{many} requests"),
     };
-    field(
-        "Cost",
-        Some(match agent.cost_micros {
-            Some(micros) => format!("{}, {requests}", super::cost(micros)),
-            None => requests,
-        }),
-    );
+    let cost = match agent.cost_micros {
+        Some(micros) => format!("{}, {requests}", super::cost(micros)),
+        None => requests,
+    };
+    field("Cost", program.is_none().then_some(cost));
     field("Branch", agent.branch.clone());
     // Read as the host marks it, so that no agent is said to be held where nothing holds it.
     let access = match read_only_mark(agent.read_only, agent.enforced) {
@@ -326,6 +360,14 @@ pub(super) fn details(
         parts.push(PagePart::text(answer.trim()));
     }
     parts
+}
+
+/// Whose plan or account pays for `program`.
+fn whose(program: &ProgramVersion) -> String {
+    match program.on_plan {
+        true => format!("your {}", program.paid_by()),
+        false => program.paid_by().to_owned(),
+    }
 }
 
 /// What an agent said last, from its log.

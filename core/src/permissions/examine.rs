@@ -436,7 +436,12 @@ impl Check<'_> {
             && !self.tools.on_changed_path()
             && command.quiet
             && command.name() == "agent"
-            && self.around.hosted.contains_key("agent")
+            // Nothing checks what an agent that is another program runs.
+            && self
+                .around
+                .hosted
+                .get("agent")
+                .is_some_and(|agent| !agent.model_only(&command.argv()[1..]))
             && command
                 .words
                 .get(1)

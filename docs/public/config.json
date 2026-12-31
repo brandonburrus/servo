@@ -47,6 +47,13 @@
             "null"
           ]
         },
+        "critic_model": {
+          "description": "The model that `/critic` asks, as `provider/model`. Without one the first use asks which.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "disabled": {
           "default": false,
           "description": "Turns the plugin off.",
@@ -127,6 +134,84 @@
             "type": "string"
           },
           "description": "The models that short names in definition files stand for, as `provider/model`.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "programs": {
+          "additionalProperties": false,
+          "description": "Claude Code (`claude-code`) and Codex (`codex`) as agents: another path, whether to leave one out, and variables to hand on to it. Only your own config can set this.",
+          "properties": {
+            "claude-code": {
+              "additionalProperties": false,
+              "properties": {
+                "disabled": {
+                  "default": false,
+                  "description": "Leave it out.",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "env": {
+                  "description": "Names of variables to hand on, such as an API key.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "description": "An absolute path to the program, in place of the first on PATH.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "codex": {
+              "additionalProperties": false,
+              "properties": {
+                "disabled": {
+                  "default": false,
+                  "description": "Leave it out.",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "env": {
+                  "description": "Names of variables to hand on, such as an API key.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "description": "An absolute path to the program, in place of the first on PATH.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
           "type": [
             "object",
             "null"
@@ -560,6 +645,28 @@
       "additionalProperties": false,
       "description": "Reads AGENTS.md and rule files into the system prompt.",
       "properties": {
+        "claude_rules": {
+          "additionalProperties": false,
+          "description": "Rule files of Claude Code. Their folders default to `.claude/rules`.",
+          "properties": {
+            "directories": {
+              "description": "Folders inside the workspace to read them from. Replaces the default.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Whether these files are read. Default: true.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
         "disabled": {
           "default": false,
           "description": "Turns the plugin off.",
