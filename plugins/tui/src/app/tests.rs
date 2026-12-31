@@ -307,6 +307,26 @@ fn an_approval_command_is_drawn_whole_and_with_its_escapes_spelled_out() {
     );
 }
 
+/// The session tells how a turn went after the turn itself did, and the next one can be at
+/// work by then.
+#[test]
+fn how_a_turn_went_says_nothing_of_the_one_after_it() {
+    let mut app = app();
+    started_turn(&mut app, "t1");
+    finished_turn(&mut app, "t1", TurnReason::Completed);
+    started_turn(&mut app, "t2");
+    app.apply(owner_question("q1", "Which color?"));
+    assert!(app.question.is_some());
+
+    let outcome = |turn| TurnOutcome::new(turn_id(turn), TurnReason::Completed, "");
+    app.finished(&outcome("t1"));
+    assert!(app.status.busy() && app.question.is_some());
+    assert_eq!(app.turn, Some(turn_id("t2")));
+
+    app.finished(&outcome("t2"));
+    assert!(!app.status.busy() && app.question.is_none());
+}
+
 #[test]
 fn a_request_whose_answer_never_arrived_is_dropped_with_its_turn() {
     for end in [App::unreported as fn(&mut App), |app| {

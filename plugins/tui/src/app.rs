@@ -3789,7 +3789,13 @@ impl App {
     }
 
     /// The turn that is over, once it is.
+    ///
+    /// One whose own last event was read already has nothing left to settle, and by then the
+    /// next turn can be at work, which this says nothing of.
     pub(crate) fn finished(&mut self, outcome: &TurnOutcome) {
+        if self.turn.is_some() && self.said_over.as_ref() == Some(&outcome.turn_id) {
+            return;
+        }
         self.over(Ending::of_turn(outcome.reason), outcome.reason);
     }
 

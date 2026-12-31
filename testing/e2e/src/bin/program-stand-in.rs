@@ -8,10 +8,14 @@
 //! - `wait` goes on once there is another message, and says what that was
 //! - `limit`, `die` and `garble` end the way that they say
 //!
+//! Started with `relay <port> <file>`, it stands in for the speech program instead: it
+//! listens on the port, and what connects there talks to the port that the file names.
+//!
 //! `stand-in.json` beside it can give another `version` and `signed_in`. What it was started
 //! with goes to `calls.jsonl` there.
 
 use std::io::{BufRead as _, BufReader, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -20,6 +24,12 @@ use serde_json::{Value, json};
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().collect();
+    if let [_, relay, port, file] = args.as_slice()
+        && relay == "relay"
+    {
+        relayed(port, Path::new(file));
+        return ExitCode::SUCCESS;
+    }
     let own = PathBuf::from(args.remove(0));
     let folder = own.parent().expect("a folder").to_path_buf();
     let is_codex = own.ends_with("codex");
@@ -62,6 +72,29 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// Listen on `port` once `file` names another, and pass on what comes to either.
+fn relayed(port: &str, file: &Path) {
+    let to: u16 = loop {
+        if let Ok(to) = std::fs::read_to_string(file) {
+            break to.trim().parse().expect("a port");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let port: u16 = port.parse().expect("a port");
+    let listener = TcpListener::bind(("127.0.0.1", port)).expect("the port is free");
+    for here in listener.incoming().map_while(Result::ok) {
+        let there = TcpStream::connect(("127.0.0.1", to)).expect("the test listens");
+        for (from, into) in [(&here, &there), (&there, &here)] {
+            let mut from = from.try_clone().expect("a second handle");
+            let mut into = into.try_clone().expect("a second handle");
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut from, &mut into);
+                let _ = into.shutdown(Shutdown::Write);
+            });
+        }
+    }
 }
 
 fn note_call(folder: &Path, args: &[String]) {

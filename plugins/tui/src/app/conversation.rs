@@ -100,6 +100,8 @@ pub(crate) struct Conversation {
     pub(crate) turn_since: Option<Instant>,
     /// When the turn began, in the time of the log.
     pub(super) turn_began: Option<i64>,
+    /// The turn whose own last event was read last.
+    pub(super) said_over: Option<TurnId>,
     /// How often it did what the title row's figures may change with.
     pub(crate) beats: crate::figures::Beats,
     /// The messages of the turn that runs, or of the next one.
@@ -264,6 +266,7 @@ impl Conversation {
             composing: Vec::new(),
             turn_since: None,
             turn_began: None,
+            said_over: None,
             beats: Default::default(),
             heard: Vec::new(),
             routed: None,
@@ -2106,6 +2109,7 @@ impl Conversation {
             self.ended = Some((Work::Turn, Ending::of_turn(reason)));
         }
         let own = self.turn.as_ref().is_none_or(|current| current == &turn_id);
+        self.said_over = Some(turn_id.clone());
         let began = self.turn_began.take_if(|_| own);
         let messages = match own {
             true => std::mem::take(&mut self.heard),
