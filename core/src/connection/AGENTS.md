@@ -45,11 +45,12 @@ own (`cli/src/host.rs`), and that is the one place that ships which opens a sock
   a socket that the caller made itself.
 - **A host that nobody needs ends itself through `Door::shut` only.** It decides inside the
   accept loop, with nobody taken in meanwhile, and a client is in `Attendance` from the
-  moment it is accepted (`arriving`), not from its `hello`. To look at the count and then
+  moment it is accepted (`arriving`), not from its `hello`. It is a surface from the first thing it asks
+  for after that, so one that gave up before is not taken for a lost terminal. To look at the count and then
   close loses whoever connects in between. The listener goes before anything else does, so that a late client is
   turned away at once instead of waiting in the backlog for an answer.
 - **A `ui.warn` right before the ending is why the session ended** (`Served::ended`,
-  `Seen::ended_badly`). A surface that lets go of the session gets it as an error then, so
+  `Life::Ended`). A surface that lets go of the session gets it as an error then, so
   nothing else may be said between the two.
 - **`hello` and `stop` never change.** Two versions that agree on nothing else still
   use them.
@@ -71,6 +72,10 @@ own (`cli/src/host.rs`), and that is the one place that ships which opens a sock
   the session from `Shared::turn` or `Shared::ready`, never from `Shared::session`: that
   waits while it is being settled. Take the turnstile first and the gate second, as `turn`
   does, or a later call of the client gets through ahead of an earlier one.
+  Mark the row of such a call `changes` in the SDK's `methods!`: a test sends every one that is
+  to a session that moved.
+- **What both ends go by for a call stands in its row** (`CallFacts`): whether it changes the
+  session, whether its answer keeps its place, and what it passes on its way.
 - **Never wait in line for the gate to write.** A command and a setting hold it to read for as
   long as they take, which can be a turn, and whoever comes behind a writer that waits is stuck
   with it, an interrupt too. `settle` tries again and again instead, and a session with a turn
@@ -78,7 +83,7 @@ own (`cli/src/host.rs`), and that is the one place that ships which opens a sock
 - **What moves a session is undone when nobody wants it** (`Placing`, `Asker::is_gone`), in
   a task that outlives the client. The gate stays shut until that is done.
 - **The first session does not end when it moved, for its surfaces.** `RemoteSession` reads
-  the `ended` of one as nothing (`Seen::ended`), its events end when it is told to go, and
+  the `ended` of one as nothing (`Life::Moved`), its events end when it is told to go, and
   `is_moved` says why. The host asks a client to go with `ui.switch` only while it runs no
   slash command, since a switch during one is what the command asks for (`HostSaid::Moved`
   and `HostSaid::Switch`).

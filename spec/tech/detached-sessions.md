@@ -305,6 +305,7 @@ It blocks until the session is [finished](#what-counts-as-running), prints the a
   toward it.
 - `--progress` writes what `servo run` writes to stderr, from the moment it connects, and nothing about
   what came before.
+- When the session goes on as another one meanwhile, in a worktree, `wait` names that one and exits `1`.
 - `--json` prints one object: `{"session_id","reason","exit_code","answer","result?"}`. `reason` is that of the last
   `turn.finished`, or `timeout`. `answer` is `null` when the turn said nothing or failed. `result` is there
   when the answer had to fit a [schema](visibility.md#headless-runs).
@@ -430,7 +431,9 @@ answer may get. What waits for the feature that needs it is marked *Later*.
   recovered when it catches up.
 - **`ui.switch`** names a session, or a new one with its folder and whether it gets a worktree,
   since a new session has nothing stored yet.
-- **`leave`** is a deliberate detach. A connection that ends without it is a lost terminal.
+- **`leave`** is a deliberate detach. A connection that ends without it is a lost terminal, unless it ends before
+  the client asked for anything after its greeting: that one never showed the session. A terminal that gives up
+  while it opens a session leaves it.
 - **A question to a client that leaves** is answered with nothing, as if the owner had backed out of it.
 
 **Messages reuse the types that exist.** `ui.ask`, `ui.pick`, `ui.warn`, and `ui.submit` are the ones typed

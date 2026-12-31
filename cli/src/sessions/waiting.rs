@@ -164,6 +164,13 @@ impl View {
 
     /// Say what the session came to, by its log.
     fn conclude(&self, waited: &Waited) -> Result<u8, Fail> {
+        if let Waited::Moved(to) = waited {
+            return Err(Fail::new(
+                format!("session {} goes on as session {to}", self.id),
+                format!("servo session wait {to} waits for that one"),
+            )
+            .exiting(1));
+        }
         let log = store()?.0.committed(&self.id).map_err(fail)?;
         self.say(ending::of(&self.id, &log, waited))
     }

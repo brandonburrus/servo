@@ -19,13 +19,12 @@ use servo_agent_sdk::protocol::connection::{
     CancelSlash, ChangeViews, CheckGlob, CheckPermissions, ClientKind, CloseAside, Complete, Data,
     DeliveryKind, Departed, DropQueued, FindInPage, ForAgent, GiveServers, Hello, History,
     INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, MessageBody, NOT_GREETED, OfferBrowser,
-    OnLost, Open, PARSE_ERROR, PROTOCOL, Phase, Place, Present, PreviewAnswer, ReadBlob,
-    ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadDetail, ReadFileChanges,
-    ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn,
-    RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, SetBudget, ShellStarted,
-    SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop,
-    StopHandoff, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, ViewClose, ViewOpen, Welcome,
-    WriteHandoff,
+    Open, PARSE_ERROR, PROTOCOL, Phase, Place, Present, PreviewAnswer, ReadBlob, ReadChangeViews,
+    ReadChanges, ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadModels, ReadOutput,
+    ReadSpending, ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn, RunShell, RunSlash,
+    Running, SendInput, SendUnsent, Sent, Set, SetBudget, ShellStarted, SlashEnded, SlashOutcome,
+    Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StopHandoff, StoredRequest,
+    SurfaceEnv, TakeQueued, Taken, UNKNOWN_METHOD, ViewClose, ViewOpen, Welcome, WriteHandoff,
 };
 use servo_agent_sdk::protocol::connection::{
     BLOB_PART_MOST, BlobPart, PressWidget, ReadWidgetPage,
@@ -432,11 +431,16 @@ impl Shared {
         host.frontend.sessions().close(session, reason).await
     }
 
-    /// [`end`](Self::end) for the surface that asks, when it is the only one. While another
-    /// is there, only the turn stops. Whether the session goes on.
-    async fn end_unless_shared(self: &Arc<Self>) -> Result<bool> {
-        let now = self.register.now();
-        if now.surfaces + now.arriving > 1 {
+    /// [`end`](Self::end) for a client that leaves, when nobody else is there. While a surface
+    /// is, only the turn stops. `counted` says whether the client is one of those who are.
+    /// Whether the session goes on.
+    async fn end_unless_shared(self: &Arc<Self>, counted: bool) -> Result<bool> {
+        let left = self.ready().await.host;
+        let mut people = self.register.now().people();
+        if !Arc::ptr_eq(self, &left) {
+            people += left.register.now().people();
+        }
+        if people > usize::from(counted) {
             return self.running().await.interrupt().await.map(|()| true);
         }
         self.end().await.map(|()| false)
@@ -463,7 +467,7 @@ impl Shared {
 /// A call that has been answered.
 struct Done {
     id: u64,
-    /// See [`keeps_place`].
+    /// See [`CallFacts::in_place`].
     ordered: bool,
     answer: std::result::Result<String, RpcError>,
     /// What only the loop can do about it.
@@ -516,18 +520,9 @@ struct Served {
     turnstile: Arc<tokio::sync::Mutex<()>>,
     agents_turnstiles: agents::Turnstiles,
     greeting: Greeting,
-    /// Held by a client that has not said what it is.
-    arriving: Option<Counted>,
-    /// Held by a client that is a person's screen.
-    screen: Option<Screen>,
-    /// Whether that screen draws what widgets show.
+    role: Role,
+    /// Whether it said that it draws what widgets show, as a surface.
     draws_widgets: bool,
-    /// What it means when the connection ends without a word.
-    on_lost: Option<OnLost>,
-    /// Held by a client that only looks.
-    preview: Option<Counted>,
-    /// What the session's commands have of its environment, when it is a surface.
-    lends: Option<Presence>,
     calls: FuturesUnordered<BoxFuture<'static, Done>>,
     /// What there was no room for yet, oldest first.
     due: VecDeque<Due>,
@@ -555,6 +550,54 @@ struct Served {
     sent_along: bool,
     /// What it knows of the session's pull requests, once it has read them.
     pulls_told: Option<AutoMergeStatus>,
+}
+
+/// What a client is to the session.
+enum Role {
+    /// It has not said yet, or it said that it is a surface and has asked for nothing since:
+    /// one that gave up meanwhile never showed the session.
+    Arriving {
+        _counted: Counted,
+        shows: Option<Shows>,
+    },
+    /// A person's screen.
+    Surface {
+        screen: Screen,
+        /// What the session's commands have of its environment.
+        lends: Option<Presence>,
+    },
+    /// It only looks.
+    Preview { _counted: Counted },
+    /// A script, or a client that can only leave.
+    Apart,
+}
+
+/// What a client has for a session that it is about to show.
+struct Shows {
+    env: Option<SurfaceEnv>,
+}
+
+impl Role {
+    fn screen(&self) -> Option<&Screen> {
+        match self {
+            Self::Surface { screen, .. } => Some(screen),
+            _ => None,
+        }
+    }
+
+    /// Whether [`Attendance::people`] has it.
+    fn is_counted(&self) -> bool {
+        matches!(self, Self::Arriving { .. } | Self::Surface { .. })
+    }
+
+    /// The client is gone, as `left`. What that means for the session is told by how a surface
+    /// went.
+    fn goes(&mut self, left: Left) -> Left {
+        match std::mem::replace(self, Self::Apart) {
+            Self::Surface { screen, .. } => screen.goes(left),
+            _ => left,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -592,12 +635,11 @@ impl Served {
             turnstile: Arc::default(),
             agents_turnstiles: agents::Turnstiles::default(),
             greeting: Greeting::Awaited,
-            arriving: Some(arriving),
-            screen: None,
+            role: Role::Arriving {
+                _counted: arriving,
+                shows: None,
+            },
             draws_widgets: false,
-            on_lost: None,
-            preview: None,
-            lends: None,
             calls: FuturesUnordered::new(),
             due: VecDeque::new(),
             closing: false,
@@ -619,16 +661,7 @@ impl Served {
 
     async fn serve<R: AsyncRead + Unpin>(mut self, mut reader: Reader<R>) -> Left {
         match self.serve_until_stopped(&mut reader).await {
-            Stopped::Left(left) => {
-                let left = match (left, self.on_lost) {
-                    (Left::Lost, Some(OnLost::Detach)) => Left::Deliberately,
-                    _ => left,
-                };
-                if let Some(screen) = &mut self.screen {
-                    screen.left = left;
-                }
-                left
-            }
+            Stopped::Left(left) => self.role.goes(left),
             Stopped::Unreadable(error) => {
                 let code = match error {
                     WireError::NotJson(_) => PARSE_ERROR,
@@ -636,7 +669,7 @@ impl Served {
                 };
                 let error = RpcError::with_code(code, error.to_string());
                 self.out.push(Lane::Quick, encode_refusal(None, &error));
-                Left::Lost
+                self.role.goes(Left::Lost)
             }
         }
     }
@@ -845,7 +878,7 @@ impl Served {
         let state = (self.greeting == Greeting::Given && !follow).then(|| {
             let shared = &self.shared;
             shared.surfaces.catch_up(&shared.frontend, &shared.session);
-            let screen = self.screen.as_ref();
+            let screen = self.role.screen();
             let looks = self.draws_widgets && screen.is_some_and(Screen::has_view);
             let mut state =
                 shared
@@ -927,7 +960,10 @@ impl Served {
             answer,
             then,
         } = done;
-        let answer = answer.unwrap_or_else(|error| encode_refusal(Some(id), &error));
+        let answer = answer.unwrap_or_else(|error| {
+            let session = &self.shared.session;
+            encode_refusal(Some(id), &clean(error, |text| session.redact_text(text)))
+        });
         let lane = if ordered { Lane::Ordered } else { Lane::Quick };
         self.out.push(lane, answer);
         match then {
@@ -1010,6 +1046,9 @@ impl Served {
                 ),
             };
             return Some(refused(id, NOT_GREETED, problem));
+        }
+        if self.greeting == Greeting::Given && method != Leave::METHOD {
+            self.shows();
         }
         // Before anything of it is done: a call that has begun cannot be given back.
         let most = match method {
@@ -1124,38 +1163,37 @@ impl Served {
                 // would be nowhere: it stays in the queue until the answer can go out.
                 out.below(UNREAD_MOST).await;
                 files.have_room()?;
-                let input = session.take_queued(&asked.queue_id).await?;
+                let left = shared.ready().await;
+                let input = left.host.session.take_queued(&asked.queue_id).await?;
                 let (message, attached) = MessageBody::of(input);
                 let keep = move || attached.into_iter().map(|file| files.keep(file)).collect();
                 let kept = blocking(keep).await?;
                 Ok(Taken::of(message, kept))
             }),
             DropQueued::METHOD => self.run(id, params, |asked: DropQueued| async move {
-                session.drop_queued(&asked.queue_id).await?;
+                let left = shared.ready().await;
+                left.host.session.drop_queued(&asked.queue_id).await?;
                 Ok(EmptyResult::new())
             }),
             SendUnsent::METHOD => self.run(id, params, |asked: SendUnsent| async move {
-                let first = turnstile.lock_owned().await;
+                let (session, remote) = shared.takes(shared.turn(turnstile).await, None);
                 let turn = REMOTE
-                    .scope(
-                        Remote::new(first, None),
-                        session.send_unsent(&asked.queue_id),
-                    )
+                    .scope(remote, session.send_unsent(&asked.queue_id))
                     .await?;
                 shared.place.begun();
                 Ok(Sent::new(turn))
             }),
             RetryTurn::METHOD => self.run(id, params, |_: RetryTurn| async move {
-                let first = turnstile.lock_owned().await;
-                let turn = REMOTE
-                    .scope(Remote::new(first, None), session.retry_turn())
-                    .await?;
+                let (session, remote) = shared.takes(shared.turn(turnstile).await, None);
+                let turn = REMOTE.scope(remote, session.retry_turn()).await?;
                 shared.place.begun();
                 Ok(Sent::new(turn))
             }),
             SetBudget::METHOD => self.run(id, params, |set: SetBudget| async move {
                 let cost = set.cost_micros().map_err(Error::Invalid)?;
-                session.set_budget(cost).await.map(|()| EmptyResult::new())
+                let left = shared.ready().await;
+                left.host.session.set_budget(cost).await?;
+                Ok(EmptyResult::new())
             }),
             Attach::METHOD => self.run(
                 id,
@@ -1203,7 +1241,8 @@ impl Served {
             }),
             ForkTake::METHOD => self.run(id, params, |take: ForkTake| async move {
                 // Not in turn: a message before it can wait for the take to be over.
-                session.record_take(take).await?;
+                let left = shared.ready().await;
+                left.host.session.record_take(take).await?;
                 Ok(EmptyResult::new())
             }),
             Reload::METHOD => self.run(id, params, |_: Reload| async move {
@@ -1380,7 +1419,9 @@ impl Served {
             )),
             Complete::METHOD => self.run(id, params, |asked| complete(shared, asked)),
             PressWidget::METHOD => self.run(id, params, |asked: PressWidget| async move {
-                let widgets = widgets(&shared).ok_or_else(no_widgets)?;
+                let left = shared.ready().await;
+                let widgets = widgets(&left.host).ok_or_else(no_widgets)?;
+                let session = Arc::clone(&left.host.session);
                 widgets.press(session, &asked.widget, &asked.id).await
             }),
             ReadWidgetPage::METHOD => self.run(id, params, |asked: ReadWidgetPage| async move {
@@ -1452,9 +1493,10 @@ impl Served {
                 if !leave.end {
                     return Some(left(Ok(true)));
                 }
-                self.go_on(Box::pin(
-                    async move { left(shared.end_unless_shared().await) },
-                ))
+                let counted = self.role.is_counted();
+                self.go_on(Box::pin(async move {
+                    left(shared.end_unless_shared(counted).await)
+                }))
             }
             Stop::METHOD => self.run(id, params, |_: Stop| async move {
                 shared.end().await?;
@@ -1559,17 +1601,22 @@ impl Served {
         } else {
             Greeting::Mismatched
         };
-        if greeting == Greeting::Given && hello.client == ClientKind::Surface {
-            self.screen = Some(self.shared.register.shows_surface());
-            self.draws_widgets = hello.widgets;
-            self.lends = (self.shared.attached.get().zip(hello.env.clone()))
-                .map(|(attached, env)| attached.attach(env));
+        // The one before is let go of after that, so that it is counted all the time.
+        match hello.client {
+            _ if greeting != Greeting::Given => self.role = Role::Apart,
+            ClientKind::Surface => {
+                self.draws_widgets = hello.widgets;
+                if let Role::Arriving { shows, .. } = &mut self.role {
+                    let env = hello.env.clone();
+                    *shows = Some(Shows { env });
+                }
+            }
+            ClientKind::Preview => {
+                let _counted = self.shared.register.previews();
+                self.role = Role::Preview { _counted };
+            }
+            _ => self.role = Role::Apart,
         }
-        if greeting == Greeting::Given && hello.client == ClientKind::Preview {
-            self.preview = Some(self.shared.register.previews());
-        }
-        // After that, so that it is counted as one or the other all the time.
-        self.arriving = None;
         let shared = Arc::clone(&self.shared);
         self.go_on(Box::pin(async move {
             let session = &shared.session;
@@ -1595,26 +1642,52 @@ impl Served {
         }))
     }
 
+    /// Count a client that said it is a surface as one, now that it asks for something.
+    fn shows(&mut self) {
+        if let Role::Arriving { shows, .. } = &mut self.role
+            && let Some(Shows { env }) = shows.take()
+        {
+            self.role = Role::Surface {
+                screen: self.shared.register.shows_surface(),
+                lends: self.lends(env),
+            };
+        }
+    }
+
+    fn lends(&self, env: Option<SurfaceEnv>) -> Option<Presence> {
+        let (attached, env) = self.shared.attached.get().zip(env)?;
+        Some(attached.attach(env))
+    }
+
     /// Count the client as what it says it is now.
     fn present(&mut self, present: Present) -> EmptyResult {
-        self.on_lost = present.on_lost;
+        let register = &self.shared.register;
+        // What it was is let go of only once it is something else, so that it is counted all
+        // the time.
         if present.client == ClientKind::Surface {
-            let register = &self.shared.register;
-            let screen = self.screen.get_or_insert_with(|| register.shows_surface());
-            screen.is_in_view(present.in_view);
-            if self.lends.is_none() {
-                self.lends = (self.shared.attached.get().zip(present.env))
-                    .map(|(attached, env)| attached.attach(env));
+            if self.role.screen().is_none() {
+                self.role = Role::Surface {
+                    screen: register.shows_surface(),
+                    lends: None,
+                };
             }
-            self.preview = None;
+            let has_env = matches!(&self.role, Role::Surface { lends: Some(_), .. });
+            let env = present.env.filter(|_| !has_env);
+            let lent = self.lends(env);
+            if let Role::Surface { screen, lends } = &mut self.role {
+                screen.says(present.in_view, present.on_lost);
+                *lends = lends.take().or(lent);
+            }
         } else {
-            // Before it is no surface any more, so that it is counted all the time.
-            self.preview =
-                (present.client == ClientKind::Preview).then(|| self.shared.register.previews());
-            if let Some(mut screen) = self.screen.take() {
-                screen.left = Left::Deliberately;
+            let role = match present.client {
+                ClientKind::Preview => Role::Preview {
+                    _counted: register.previews(),
+                },
+                _ => Role::Apart,
+            };
+            if let Role::Surface { screen, .. } = std::mem::replace(&mut self.role, role) {
+                screen.goes(Left::Deliberately);
             }
-            self.lends = None;
         }
         EmptyResult::new()
     }
@@ -1642,13 +1715,13 @@ impl Served {
         &mut self,
         id: u64,
         params: &RawValue,
-        work: impl FnOnce(Arc<dyn AutoMerge>, Arc<dyn SessionHandle>, C) -> F,
+        work: impl FnOnce(Arc<dyn AutoMerge>, Arc<dyn SessionHandle>, C) -> F + Send + 'static,
     ) -> Option<Done>
     where
         C: Call,
         F: Future<Output = std::result::Result<C::Reply, RpcError>> + Send + 'static,
     {
-        self.with_plugin(id, params, merges(&self.shared), work)
+        self.with_plugin(id, params, merges, work)
     }
 
     /// Have the plugin that knows the background jobs do what is asked. Stopping one goes on when
@@ -1657,33 +1730,40 @@ impl Served {
         &mut self,
         id: u64,
         params: &RawValue,
-        work: impl FnOnce(Arc<dyn SessionJobs>, Arc<dyn SessionHandle>, C) -> F,
+        work: impl FnOnce(Arc<dyn SessionJobs>, Arc<dyn SessionHandle>, C) -> F + Send + 'static,
     ) -> Option<Done>
     where
         C: Call,
         F: Future<Output = std::result::Result<C::Reply, RpcError>> + Send + 'static,
     {
-        self.with_plugin(id, params, jobs(&self.shared), work)
+        self.with_plugin(id, params, jobs, work)
     }
 
     fn with_plugin<P, C, F>(
         &mut self,
         id: u64,
         params: &RawValue,
-        plugin: std::result::Result<P, RpcError>,
-        work: impl FnOnce(P, Arc<dyn SessionHandle>, C) -> F,
+        plugin: fn(&Shared) -> std::result::Result<P, RpcError>,
+        work: impl FnOnce(P, Arc<dyn SessionHandle>, C) -> F + Send + 'static,
     ) -> Option<Done>
     where
+        P: Send + 'static,
         C: Call,
         F: Future<Output = std::result::Result<C::Reply, RpcError>> + Send + 'static,
     {
-        match parsed::<C>(params).and_then(|asked| Ok((plugin?, asked))) {
-            Ok((plugin, asked)) => {
-                let work = work(plugin, Arc::clone(&self.shared.session), asked);
-                self.own::<C, F>(id, work)
-            }
-            Err(error) => Some(answered::<C>(id, Err(error))),
-        }
+        let asked = match parsed::<C>(params) {
+            Ok(asked) => asked,
+            Err(error) => return Some(answered::<C>(id, Err(error))),
+        };
+        let shared = Arc::clone(&self.shared);
+        self.own::<C, _>(id, async move {
+            let left = shared.ready().await;
+            let plugin = plugin(&left.host)?;
+            let session = Arc::clone(&left.host.session);
+            // What only reads keeps no session where it is.
+            let _held = C::FACTS.changes.then_some(left);
+            work(plugin, session, asked).await
+        })
     }
 
     /// Answer the call `id` with what `work` comes to in a task of its own.
@@ -2036,34 +2116,6 @@ fn jobs(shared: &Shared) -> std::result::Result<Arc<dyn SessionJobs>, RpcError> 
     })
 }
 
-/// Whether an answer keeps its place among the events and the state around it, because
-/// the call changes what they say. Any other goes ahead of what is long.
-fn keeps_place(method: &str) -> bool {
-    matches!(
-        method,
-        Hello::METHOD
-            | Open::METHOD
-            | ViewOpen::METHOD
-            | Place::METHOD
-            | SendInput::METHOD
-            | SteerInput::METHOD
-            | TakeQueued::METHOD
-            | DropQueued::METHOD
-            | SendUnsent::METHOD
-            | RetryTurn::METHOD
-            | RunShell::METHOD
-            | Set::METHOD
-            | SetBudget::METHOD
-            | Reload::METHOD
-            | Apply::METHOD
-            | GiveServers::METHOD
-            | RunSlash::METHOD
-            | Leave::METHOD
-            | ReadAutoMerge::METHOD
-            | ViewClose::METHOD
-    )
-}
-
 fn pulls_answered(id: u64, read: std::result::Result<AutoMergeStatus, RpcError>) -> Done {
     let known = read.as_ref().ok().cloned();
     Done {
@@ -2091,10 +2143,20 @@ fn only_text(message: MessageBody) -> (String, bool) {
 fn answered<C: Call>(id: u64, answer: std::result::Result<C::Reply, RpcError>) -> Done {
     Done {
         id,
-        ordered: keeps_place(C::METHOD),
+        ordered: C::FACTS.in_place,
         answer: answer.map(|reply| encode_reply(id, &reply)),
         then: Then::Nothing,
     }
+}
+
+/// `error` without what the session holds back: a client has nothing to tell that by.
+fn clean(mut error: RpcError, redact: impl Fn(&str) -> String) -> RpcError {
+    error.message = redact(&error.message);
+    if let Some(data) = &mut error.data {
+        data.message = redact(&data.message);
+        data.hint = data.hint.as_deref().map(redact);
+    }
+    error
 }
 
 fn refused(id: u64, code: i32, problem: impl Into<String>) -> Done {

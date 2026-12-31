@@ -460,7 +460,7 @@ and the next `place` asks again. Once it is settled, everybody who asks is told 
 
 - **Settling begins once no slash command and no setting is at work in the session.** Only whoever asked waits for that, and a session with a turn stays at once.
 - **While it is being settled**, every client's `send`, `steer`, `shell`, `slash.run`, `set`, `reload`, `apply`, `interrupt`, and
-  `stop` wait. Then they are done to the session that is left, in the order they came. What a client says to the first
+  `stop` wait, and so does every other call that gives the session something to do or changes it. Then they are done to the session that is left, in the order they came. What a client says to the first
   session afterwards is done to the new one too, so nobody has to say anything twice.
 - **Every other client is asked to go there** with `ui.switch`, once, and after the slash command it runs. The first session
   ends when they have gone, at the latest after 5 seconds, but not while one of their commands runs.
@@ -470,7 +470,8 @@ and the next `place` asks again. Once it is settled, everybody who asks is told 
   the session is stopped meanwhile.
 
 **Order.** Events, `state`, and the answers to calls that change them (`hello`, `open`, `place`, `send`, `steer`, `queue.take`,
-`queue.drop`, `queue.send`, `turn.retry`, `shell`, `set`, `reload`, `apply`, `slash.run`, `leave`) arrive in the order they were made. The
+`queue.drop`, `queue.send`, `turn.retry`, `shell`, `set`, `budget.set`, `reload`, `apply`, `servers.give`, `slash.run`, `view.open`,
+`view.close`, `auto_merge.status`, `leave`) arrive in the order they were made. The
 host gives such an answer only after every event the session had made when it was ready, and after what had changed in
 `state` by then. After the answer to `open` come the events since its moment, and only then what changed in `state`. A
 `state` is never ahead of the events before it, and can be a moment behind them. A last turn in it that no event told of
@@ -492,8 +493,8 @@ how the last one ended, and `standing`: whether the session is `finished`, `empt
 ([what counts as running](detached-sessions.md#what-counts-as-running)). `permissions` is the mode, the entries, the answers, and where each comes from. `agents` is the
 `load` (how many of the tree run and wait) and the `list` that [`/agents`](subagents.md) shows, read at most twice a second and
 after each call that changed an agent, and once more when the session has ended. `surfaces` counts the clients that greeted as a
-`surface`. The texts in it that a person, a model, or a plugin wrote, such as an agent's task or a glob, are redacted as the
-events are. Names, IDs, and paths are not, there or here.
+`surface` and have asked for something since. The texts in it that a person, a model, or a plugin wrote, such as an agent's task or a glob, are redacted as the
+events are, and so is every error that a call is refused with. Names, IDs, and paths are not, there or here.
 
 **A client that does not read.** Past 8 MiB waiting for it, the host reads no more events for that client, holds the
 answers that keep their place behind those events, and takes no message back for it. The session's own buffer of 1,024 then runs over: pieces of a reply and

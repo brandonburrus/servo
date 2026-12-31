@@ -10,10 +10,9 @@ use std::time::Duration;
 
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
-    AgentClosed, Answer, Aside, AskOnPage, Call, CancelSlash, ChangePage, CloseAside, FillIn,
-    FillPrompt, ForAgent, Hello, INVALID_PARAMS, INVALID_REQUEST, Interrupt, PROTOCOL, PickModel,
-    Print, Progress, RunSlash, SayOnPage, SetUpProvider, ShowAgent, ShowPage, State, Stop, Tell,
-    UNKNOWN_METHOD, Welcome,
+    AgentClosed, Aside, AskOnPage, Call, CallFacts, ChangePage, FillIn, FillPrompt, ForAgent,
+    Hello, INVALID_PARAMS, INVALID_REQUEST, PROTOCOL, Passes, PickModel, Print, Progress, RunSlash,
+    SayOnPage, SetUpProvider, ShowAgent, ShowPage, State, Tell, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     AskParams, Error, EventPayload, PickParams, Result, RpcError, StreamItem, SubmitParams,
@@ -441,10 +440,10 @@ pub(super) fn lane_of<C: Call>() -> Lane {
 /// command that is cancelled. An aside is closed however much of anything is on its way.
 #[must_use]
 pub fn lane_named(method: &str) -> Lane {
-    match method {
-        Interrupt::METHOD | Answer::METHOD | CancelSlash::METHOD | Stop::METHOD => Lane::PastLong,
-        CloseAside::METHOD => Lane::Quick,
-        _ => Lane::Ordered,
+    match CallFacts::of(method).passes {
+        Passes::Nothing => Lane::Ordered,
+        Passes::Long => Lane::PastLong,
+        Passes::Everything => Lane::Quick,
     }
 }
 

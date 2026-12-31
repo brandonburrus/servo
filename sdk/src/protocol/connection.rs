@@ -99,6 +99,67 @@ pub trait Call: Serialize + DeserializeOwned + Send + 'static {
     /// Whether a key can be in what it is given. What could not be read of it is not said then,
     /// since that can be the key.
     const HOLDS_A_KEY: bool = false;
+    /// What both ends go by for a call to a host. It is said in the row of the method.
+    const FACTS: CallFacts = CallFacts::NONE;
+}
+
+/// What the two ends go by for one call to a host, beside its name and its answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CallFacts {
+    /// It gives the session something to do, or changes it. On a session that moved it is
+    /// done to the one that took its place.
+    pub changes: bool,
+    /// Its answer keeps its place among the events and the state around it, because the call
+    /// changes what they say. Any other answer goes ahead of what is long.
+    pub in_place: bool,
+    /// What it goes ahead of on its way to the host.
+    pub passes: Passes,
+}
+
+/// What a call goes ahead of among those that its client sent before it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Passes {
+    #[default]
+    Nothing,
+    /// A file that is still going out, and nothing that is short.
+    Long,
+    Everything,
+}
+
+impl CallFacts {
+    const NONE: Self = Self {
+        changes: false,
+        in_place: false,
+        passes: Passes::Nothing,
+    };
+
+    const fn changes(mut self) -> Self {
+        self.changes = true;
+        self
+    }
+
+    const fn in_place(mut self) -> Self {
+        self.in_place = true;
+        self
+    }
+
+    const fn passes_long(mut self) -> Self {
+        self.passes = Passes::Long;
+        self
+    }
+
+    const fn passes_everything(mut self) -> Self {
+        self.passes = Passes::Everything;
+        self
+    }
+
+    /// Those of the call `method`, or none for a method that is not known.
+    #[must_use]
+    pub fn of(method: &str) -> Self {
+        let row = CALLS.iter().find(|(name, _)| *name == method);
+        row.map_or(Self::NONE, |(_, facts)| *facts)
+    }
 }
 
 /// The parameters of a notification, which is not answered.
@@ -109,7 +170,7 @@ pub trait Tell: Serialize + DeserializeOwned + Send + 'static {
 
 macro_rules! methods {
     (
-        calls { $($params:ty => $method:literal -> $reply:ty,)+ }
+        calls { $($params:ty => $method:literal -> $reply:ty $([$($fact:ident)+])?,)+ }
         asks { $($asked:ty => $question:literal -> $answer:ty,)+ }
         tells { $($told:ty => $name:literal,)+ }
         agents {
@@ -120,7 +181,13 @@ macro_rules! methods {
         $(impl Call for $params {
             const METHOD: &'static str = $method;
             type Reply = $reply;
+            const FACTS: CallFacts = CallFacts::NONE$($(.$fact())+)?;
         })+
+        /// Every call to a host.
+        pub const CALLS: &[(&str, CallFacts)] =
+            &[$(($method, <$params as Call>::FACTS),)+];
+        /// Those that can be about an agent.
+        pub const AGENT_CALLS: &[&str] = &[$($same,)+];
         $(impl Call for $asked {
             const METHOD: &'static str = $question;
             type Reply = $answer;
@@ -131,6 +198,7 @@ macro_rules! methods {
         $(impl Call for ForAgent<$about> {
             const METHOD: &'static str = $same;
             type Reply = $other;
+            const FACTS: CallFacts = <$about as Call>::FACTS;
         })+
         $(impl Tell for ForAgent<$of> {
             const METHOD: &'static str = $called;
@@ -177,42 +245,42 @@ macro_rules! methods {
 
 methods! {
     calls {
-        Hello => "hello" -> Welcome,
-        Open => "open" -> Moment,
+        Hello => "hello" -> Welcome [in_place],
+        Open => "open" -> Moment [in_place],
         History => "history" -> HistoryPage,
-        ViewOpen => "view.open" -> ViewMoment,
+        ViewOpen => "view.open" -> ViewMoment [in_place],
         ReadBlocks => "view.history" -> BlockPage,
-        ViewClose => "view.close" -> EmptyResult,
-        Place => "place" -> Settled,
-        SendInput => "send" -> Sent,
-        SteerInput => "steer" -> Steered,
-        TakeQueued => "queue.take" -> Taken,
-        DropQueued => "queue.drop" -> EmptyResult,
-        SendUnsent => "queue.send" -> Sent,
-        RetryTurn => "turn.retry" -> Sent,
+        ViewClose => "view.close" -> EmptyResult [in_place],
+        Place => "place" -> Settled [in_place],
+        SendInput => "send" -> Sent [changes in_place],
+        SteerInput => "steer" -> Steered [changes in_place],
+        TakeQueued => "queue.take" -> Taken [changes in_place],
+        DropQueued => "queue.drop" -> EmptyResult [changes in_place],
+        SendUnsent => "queue.send" -> Sent [changes in_place],
+        RetryTurn => "turn.retry" -> Sent [changes in_place],
         Attach => "attachment" -> StagedFile,
         ReleaseAttachment => "attachment.release" -> EmptyResult,
-        Interrupt => "interrupt" -> EmptyResult,
-        RunShell => "shell" -> ShellStarted,
-        Set => "set" -> EmptyResult,
-        SetBudget => "budget.set" -> EmptyResult,
-        Reload => "reload" -> ReloadReport,
-        ForkTake => "session.take" -> EmptyResult,
-        Apply => "apply" -> ConfigApplied,
-        GiveServers => "servers.give" -> ServersGiven,
+        Interrupt => "interrupt" -> EmptyResult [changes passes_long],
+        RunShell => "shell" -> ShellStarted [changes in_place],
+        Set => "set" -> EmptyResult [changes in_place],
+        SetBudget => "budget.set" -> EmptyResult [changes in_place],
+        Reload => "reload" -> ReloadReport [changes in_place],
+        ForkTake => "session.take" -> EmptyResult [changes],
+        Apply => "apply" -> ConfigApplied [changes in_place],
+        GiveServers => "servers.give" -> ServersGiven [changes in_place],
         OfferBrowser => "browser.offer" -> EmptyResult,
         AskForBrowser => "browser.ask" -> BrowserAllowed,
         CheckPermissions => "permissions.check" -> PermissionCheck,
         CheckGlob => "permission.covers" -> GlobCheck,
-        Answer => "answer" -> EmptyResult,
-        RunSlash => "slash.run" -> SlashEnded,
-        CancelSlash => "slash.cancel" -> EmptyResult,
+        Answer => "answer" -> EmptyResult [passes_long],
+        RunSlash => "slash.run" -> SlashEnded [changes in_place],
+        CancelSlash => "slash.cancel" -> EmptyResult [passes_long],
         Complete => "complete" -> Completions,
         ReadDetail => "page.detail" -> DetailText,
         FindInPage => "page.find" -> FoundRows,
         ActOnPage => "page.act" -> EmptyResult,
         PreviewAnswer => "page.preview" -> DetailText,
-        CloseAside => "aside.close" -> EmptyResult,
+        CloseAside => "aside.close" -> EmptyResult [passes_everything],
         ReadData => "data" -> Data,
         ReadContextUse => "context.use" -> ContextUse,
         ReadChangeViews => "changes.views" -> ChangeViews,
@@ -223,23 +291,23 @@ methods! {
         ReadModels => "session.models" -> ModelOffers,
         WriteHandoff => "session.handoff" -> HandoffDraft,
         StopHandoff => "session.handoff.stop" -> EmptyResult,
-        ReadAutoMerge => "auto_merge.status" -> AutoMergeStatus,
-        StartAutoMerge => "auto_merge.start" -> AutoMergeStarted,
-        OpenOwnPull => "auto_merge.open" -> EmptyResult,
-        SetAutoMerge => "auto_merge.set" -> EmptyResult,
-        StopAutoMerge => "auto_merge.stop" -> EmptyResult,
-        ContinueAutoMerge => "auto_merge.continue" -> EmptyResult,
-        MergePull => "auto_merge.merge" -> EmptyResult,
+        ReadAutoMerge => "auto_merge.status" -> AutoMergeStatus [in_place],
+        StartAutoMerge => "auto_merge.start" -> AutoMergeStarted [changes],
+        OpenOwnPull => "auto_merge.open" -> EmptyResult [changes],
+        SetAutoMerge => "auto_merge.set" -> EmptyResult [changes],
+        StopAutoMerge => "auto_merge.stop" -> EmptyResult [changes],
+        ContinueAutoMerge => "auto_merge.continue" -> EmptyResult [changes],
+        MergePull => "auto_merge.merge" -> EmptyResult [changes],
         ReadJobs => "jobs.list" -> JobList,
         ReadJobLog => "jobs.log" -> JobLog,
-        StopJob => "jobs.stop" -> EmptyResult,
-        PressWidget => "widget.press" -> WidgetAnswer,
+        StopJob => "jobs.stop" -> EmptyResult [changes],
+        PressWidget => "widget.press" -> WidgetAnswer [changes],
         ReadWidgetPage => "widget.page" -> WidgetPage,
         ReadOutput => "output.read" -> OutputPart,
         ReadBlob => "blob.read" -> BlobPart,
         Present => "present" -> EmptyResult,
-        Leave => "leave" -> Departed,
-        Stop => "stop" -> EmptyResult,
+        Leave => "leave" -> Departed [in_place],
+        Stop => "stop" -> EmptyResult [changes passes_long],
     }
     asks {
         AskParams => "ui.ask" -> AskResult,

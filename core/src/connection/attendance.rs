@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
+use servo_agent_sdk::protocol::connection::OnLost;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
@@ -45,7 +46,12 @@ impl Attendance {
     /// Whether a person is there, or somebody who may turn out to be one.
     #[must_use]
     pub fn anybody(&self) -> bool {
-        self.surfaces + self.arriving > 0
+        self.people() > 0
+    }
+
+    /// How many there are of those.
+    pub(super) fn people(&self) -> usize {
+        self.surfaces + self.arriving
     }
 }
 
@@ -82,6 +88,7 @@ impl Register {
         Screen {
             of: self.clone(),
             in_view: true,
+            on_lost: None,
             left: Left::Lost,
         }
     }
@@ -111,8 +118,10 @@ impl Drop for Counted {
 pub(super) struct Screen {
     of: Register,
     in_view: bool,
-    /// Lost, unless the client says otherwise before it goes.
-    pub(super) left: Left,
+    /// What it means when it is lost.
+    on_lost: Option<OnLost>,
+    /// Lost, unless it is said to have gone otherwise.
+    left: Left,
 }
 
 impl Screen {
@@ -120,8 +129,26 @@ impl Screen {
         self.in_view
     }
 
-    /// Its owner looks at the session, or does not.
-    pub(super) fn is_in_view(&mut self, in_view: bool) {
+    /// Its owner looks at the session, or does not, and what its loss means is `on_lost`.
+    pub(super) fn says(&mut self, in_view: bool, on_lost: Option<OnLost>) {
+        self.is_in_view(in_view);
+        self.on_lost = on_lost;
+    }
+
+    /// It goes, and did so as `left`.
+    pub(super) fn goes(mut self, left: Left) -> Left {
+        self.left = left;
+        self.went()
+    }
+
+    fn went(&self) -> Left {
+        match (self.left, self.on_lost) {
+            (Left::Lost, Some(OnLost::Detach)) => Left::Deliberately,
+            (left, _) => left,
+        }
+    }
+
+    fn is_in_view(&mut self, in_view: bool) {
         if std::mem::replace(&mut self.in_view, in_view) != in_view {
             self.of.0.send_modify(|now| match in_view {
                 true => now.in_view += 1,
@@ -133,10 +160,11 @@ impl Screen {
 
 impl Drop for Screen {
     fn drop(&mut self) {
+        let left = self.went();
         self.of.0.send_modify(|now| {
             now.surfaces -= 1;
             now.in_view -= usize::from(self.in_view);
-            now.left = Some(self.left);
+            now.left = Some(left);
             now.left_at = Some(Instant::now());
         });
     }

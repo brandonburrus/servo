@@ -2,8 +2,8 @@
 
 use std::sync::atomic::AtomicBool;
 
-use servo_agent_core::connection::{Attendance, Door};
-use servo_agent_sdk::protocol::connection::Leave;
+use servo_agent_core::connection::{Attendance, Door, RemoteSession};
+use servo_agent_sdk::protocol::connection::{Leave, ReadModels};
 use tokio::net::UnixStream;
 
 use super::*;
@@ -54,12 +54,18 @@ impl Listening {
         *now.expect("the server is there")
     }
 
-    async fn connect(&self, client: ClientKind) -> Client {
-        let hello = Hello::new(client, "1.2.3");
-        match Client::connect(&self.socket, hello).await {
+    async fn connect(&self, client_kind: ClientKind) -> Client {
+        let hello = Hello::new(client_kind, "1.2.3");
+        let client = match Client::connect(&self.socket, hello).await {
             Ok(Connected::Ready { client, .. }) => client,
             other => panic!("it is greeted: {other:?}"),
+        };
+        // It counts as a surface once it asks for something.
+        if client_kind == ClientKind::Surface {
+            let asked = client.call(ReadModels::default()).await;
+            drop(asked);
         }
+        client
     }
 
     async fn turned_away(&self) -> bool {
@@ -122,6 +128,36 @@ async fn how_the_last_surface_went_is_known() {
     third.call(Leave::default()).await.expect("it may");
     let now = at.until(|now| now.surfaces == 0).await;
     assert_eq!(now.left, Some(Left::Deliberately));
+}
+
+/// It was greeted, and gone before it showed anything. What the loss of a terminal means is
+/// not done for it.
+#[tokio::test]
+async fn a_surface_that_gives_up_right_after_its_greeting_was_never_there() {
+    let at = Listening::start();
+    let hello = Hello::new(ClientKind::Surface, "1.2.3");
+    let given_up = Client::connect(&at.socket, hello).await.expect("greeted");
+    let now = at.until(|now| now.arriving == 1).await;
+    assert_eq!((now.surfaces, now.left), (0, None));
+    drop(given_up);
+    let now = at.until(|now| now.arriving == 0).await;
+    assert_eq!(now.left, None);
+}
+
+/// Whoever drops a session before it is joined takes leave of it.
+#[tokio::test]
+async fn a_surface_that_gives_up_while_it_joins_says_that_it_goes() {
+    let at = Listening::start();
+    let hello = Hello::new(ClientKind::Surface, "1.2.3");
+    let connected = Client::connect(&at.socket, hello).await.expect("greeted");
+    {
+        let joining = RemoteSession::join(connected);
+        futures::pin_mut!(joining);
+        // Polled once, so what opens the session is on its way.
+        assert!(joining.as_mut().now_or_never().is_none());
+    }
+    let now = at.until(|now| now.left.is_some()).await;
+    assert_eq!((now.surfaces, now.left), (0, Some(Left::Deliberately)));
 }
 
 #[tokio::test]

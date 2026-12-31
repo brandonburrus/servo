@@ -1,5 +1,6 @@
 //! What a surface that holds a session makes of it when another one takes its place.
 
+use servo_agent_core::connection::Waited;
 use servo_agent_sdk::protocol::connection::Moved;
 use servo_agent_sdk::{
     Completions, EventStream, Input, SessionDriver as _, SessionOps as _, SessionRef as _,
@@ -43,6 +44,17 @@ async fn a_surface_is_told_where_its_session_went() {
     other.leave().await.expect("it leaves");
     let left = soon("the host sees it leave", left).await.unwrap();
     assert_eq!(left, Left::Deliberately);
+}
+
+/// It is neither finished nor lost.
+#[tokio::test]
+async fn whoever_waits_for_a_session_that_moved_is_told_where_it_went() {
+    let two = Two::new();
+    let (asks, _left) = joined(&two.old).await;
+    two.mover.go();
+    asks.place().await.expect("it is settled");
+    let waited = soon("it is told", asks.until_finished()).await;
+    assert_eq!(waited, Waited::Moved(NEW.into()));
 }
 
 /// Its events end as soon as it is asked for them.
