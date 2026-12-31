@@ -46,6 +46,7 @@ expression: profile
 (deny file-read* (subpath "<root>/home/.servo/trust-files.json") (with message "servo-t-0"))
 (deny file-read* (subpath "<root>/home/.servo/grants.json") (with message "servo-t-0"))
 (deny file-read* (subpath "<root>/home/.servo/workspaces.json") (with message "servo-t-0"))
+(deny file-read* (subpath "<root>/home/.servo/imports.json") (with message "servo-t-0"))
 (deny file-read* (subpath "<root>/home/.servo/sessions") (with message "servo-t-0"))
 (deny file-read* (subpath "<root>/home/.servo/usage") (with message "servo-t-0"))
 (deny file-read* (subpath "<root>/home/.servo/history") (with message "servo-t-0"))

@@ -556,7 +556,7 @@ Servo's own, and both machines need Servo.
   its Servo is another one now. The terminal then ends with the reason.
 - **`-r` opens the newest session there**, or one by its ID or title. `--cwd` starts one, and the project is
   trusted by the same question. `--fork`, `--agent`, `--read-only`, and `--simple` are refused, as are
-  `/provider` and `/update`, which would act on this machine.
+  `/provider`, `/import`, and `/update`, which would act on this machine.
 - **Without either it opens the list of the sessions there**, of every project, under `Sessions on <machine>`.
   `/sessions` over a session shows the same list as on that machine, with its project first. Search, preview,
   a new session, and everything else in the list act there, and so do `/usage` and `/storage`. An export is a
@@ -646,5 +646,5 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 ## Out of scope
 
 - **A public, stable API for other people's programs.** The protocol is for Servo's own apps until a
-  version says otherwise. Scripts have `servo run` and `servo session send`.
+  version says otherwise. Scripts have `servo run` and `servo session send`. The planned [SDK for agents](agent-sdk.md) speaks it for a developer's program, with a few methods of its own.
 - **Serving a network port.** That is the [web interface](web.md).

@@ -168,7 +168,8 @@ leaves Servo. `/provider add` opens the same screens later, and so does the last
 4. **Model.** The models that key can use, in the [picker](#choosing-a-model). Skipped when the picker
    opened setup, because it comes back with them.
 5. **Permissions.** Who checks commands, [below](#who-checks-commands). Only in the first setup, and skipped without the reviewer's plugin.
-6. **Done.** The config is written, and the session starts on that model with no restart.
+6. **Your setup.** Whether to bring it from the other coding tools that are there, as [`/import`](other-harnesses.md#in-the-first-setup) does. Only in the first setup, and skipped without one of them.
+7. **Done.** The config is written, and the session starts on that model with no restart.
 
 - Nothing is written before the last step. `Esc` goes back a step, then leaves.
 - The write keeps the file's comments and order. If the file is not valid, setup says where

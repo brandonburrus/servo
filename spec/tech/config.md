@@ -198,7 +198,9 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   character or `..` component. Setting it replaces the defaults, which are
   `~/.aws`, `~/.azure`, `~/.boto`, `~/.cache/huggingface/token`,
   `~/.cargo/credentials`, `~/.cargo/credentials.toml`, `~/.claude.json`,
-  `~/.claude/.credentials.json`, `~/.codex/auth.json`,
+  `~/.claude/.credentials.json`, `~/.codex/auth.json`, `~/.codex/config.toml`,
+  `~/.copilot/mcp-config.json`, `~/.cursor/mcp.json`, `~/.config/opencode/opencode.json`,
+  `~/.config/opencode/opencode.jsonc`, `~/.pi/agent/mcp.json`,
   `~/.config/containers/auth.json`, `~/.config/doctl`, `~/.config/gcloud`,
   `~/.config/gh`, `~/.config/git/credentials`, `~/.config/github-copilot`, `~/.config/glab-cli`,
   `~/.config/heroku`, `~/.config/hub`, `~/.config/op`, `~/.config/pip/pip.conf`,

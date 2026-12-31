@@ -45,11 +45,11 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, Completions, ConfigAdmin, Dictation, Error, FilledInputs,
-    FrontendHost, FrontendServices, InputForm, ListFilter, ModelOffers, ModelPick, NoticeKind,
-    NotifyMethod, OpenPage, OwnerNotice, Page, PickItem, PluginAdmin, PromptAdornment,
-    ProviderAdmin, ProviderSetUp, Result, SessionControl, SessionHandle, SessionId, SessionLibrary,
-    SessionSurfaces, Sessions, SlashCommandEntry, StartupStep, StatusContribution, StorageAdmin,
-    StreamItem, Warning, WorktreeAdmin,
+    FrontendHost, FrontendServices, ImportAdmin, ImportReport, InputForm, ListFilter, ModelOffers,
+    ModelPick, NoticeKind, NotifyMethod, OpenPage, OwnerNotice, Page, PickItem, PluginAdmin,
+    PromptAdornment, ProviderAdmin, ProviderSetUp, Result, SessionControl, SessionHandle,
+    SessionId, SessionLibrary, SessionSurfaces, Sessions, SlashCommandEntry, StartupStep,
+    StatusContribution, StorageAdmin, StreamItem, Warning, WorktreeAdmin,
 };
 use tokio::sync::{Notify, mpsc, oneshot};
 
@@ -1128,6 +1128,11 @@ impl Shared {
         &self.places
     }
 
+    /// What brings a setup from other tools, on the computer that has one.
+    pub(crate) fn imports(&self) -> Option<Arc<dyn ImportAdmin>> {
+        self.host.imports()
+    }
+
     /// Every session there is, when the host can say.
     pub(crate) fn library(&self) -> Option<Arc<dyn SessionLibrary>> {
         self.host.library()
@@ -1565,6 +1570,17 @@ impl FrontendServices for Shared {
             seen::refused();
         }
         Ok(set_up)
+    }
+
+    async fn import_setup(&self, only: Option<&str>) -> Result<Option<ImportReport>> {
+        let admin = self.imports().ok_or_else(crate::importing::refused)?;
+        seen::asked();
+        match self.import(&*admin, only).await? {
+            Some(Ok(report)) => return Ok(Some(report)),
+            Some(Err(nothing)) => self.notice(NoticeKind::Feedback, &nothing),
+            None => seen::refused(),
+        }
+        Ok(None)
     }
 
     async fn add_provider(&self) -> Result<Option<String>> {

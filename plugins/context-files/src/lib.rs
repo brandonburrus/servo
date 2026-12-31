@@ -54,6 +54,33 @@ const DEFAULT_RULE_DIRECTORY: &str = ".cursor/rules";
 const DEFAULT_INSTRUCTION_DIRECTORY: &str = ".github/instructions";
 const DEFAULT_CLAUDE_RULE_DIRECTORY: &str = ".claude/rules";
 
+/// How many lines of `text` the model is shown when it is a file of the person's own, and how
+/// many it has. The limits are those of the config, in tokens and lines, or the defaults.
+#[must_use]
+pub fn shown_lines(text: &str, tokens: Option<usize>, lines: Option<usize>) -> (u64, u64) {
+    let limits = Limits::new(
+        tokens.unwrap_or(DEFAULT_MAX_TOKENS),
+        lines.unwrap_or(DEFAULT_MAX_LINES),
+    );
+    let total = files::lines_of(text.as_bytes());
+    let shown = files::cap_of(text, limits, text.len() as u64, total);
+    let shown = match shown.cut {
+        None => total,
+        Some(files::Cut::Lines { shown, .. }) => shown,
+        // Not even the whole first line.
+        Some(files::Cut::Bytes { .. }) => 0,
+    };
+    (shown, total)
+}
+
+/// What a rule file says without its front matter, or `None` when that sets `key`, which
+/// limits it to some files, or cannot be read.
+#[must_use]
+pub fn unlimited_rule<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let (fields, body) = rules::front_matter(text).ok()?;
+    (!fields.contains_key(key)).then_some(body)
+}
+
 /// The plugin, for the CLI composition root.
 #[must_use]
 pub fn plugin() -> Arc<dyn Plugin> {

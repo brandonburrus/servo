@@ -1,13 +1,39 @@
 ---
 title: Working with Other Harnesses
-description: "Use Servo beside Claude Code, Codex, Cursor, Copilot, or OpenCode: which of their files it reads, what works differently, and what stays theirs."
+description: "Use Servo beside Claude Code, Codex, Cursor, Copilot, OpenCode, or Pi: bring your own setup over, and see which of their files Servo reads in a project."
 order: 49
 ---
 
 You can start Servo in a project that is set up for another coding agent, such as
 Claude Code or Codex. Servo reads many of the files that these tools keep in a
-repository, so your team can go on using both. This page says which ones, and what
-you still have to set up.
+repository, so your team can go on using both. This page says which ones, and how to
+bring your own setup over.
+
+## Bring your own setup
+
+Your instructions, MCP servers, and command rules in another tool are not read where they
+are, but you can copy them once. In a session, run:
+
+<Prompt>
+  /import
+</Prompt>
+
+`servo import` does the same from your shell. The list shows what Servo found of Claude Code,
+Codex, Cursor, GitHub Copilot, OpenCode, and Pi. Press `Space` to tick or untick a row, `v` to
+read all of it, and `Enter` to copy what is ticked. Nothing is written before that, and the
+other tools' files never change.
+
+- Your instructions go to the end of `~/.servo/AGENTS.md`, which Servo reads in every project.
+- Servers and command rules go to `~/.servo/config.json`.
+- Keys go to your keychain. The config only names them.
+
+Commands that the other tool runs without asking start unticked, because here they would skip
+the check that Servo makes. What cannot be copied is listed with the reason.
+
+If you change your setup in the other tool later, run `/import` again. It offers only what is
+new or changed. [The reference](/reference/commands/import/) lists every file that is read.
+
+The first time you set up Servo, it offers this by itself when it finds one of these tools.
 
 ## Try it in a project you already have
 
@@ -161,10 +187,9 @@ Servo can use the models of your Copilot subscription through the Copilot CLI. S
 
 ## What Servo does not read
 
-- **Your settings in another tool**, such as `~/.claude/CLAUDE.md`, its permissions, its
-  hooks, or its MCP servers. Put instructions for every project in `~/.servo/AGENTS.md`,
-  add servers with [`servo mcp add`](/reference/commands/mcp/), and write your
-  [permissions](/docs/use/permissions/) in Servo's config.
+- **Your settings in another tool**, such as `~/.claude/CLAUDE.md`, its permissions, or its
+  MCP servers, until you [copy them](#bring-your-own-setup).
+- **Your hooks in another tool.** Each tool gives them other input.
 - **A project's permissions and hooks for another tool**, such as `.claude/settings.json`.
 - **Conversations** that you had in another tool.
 
