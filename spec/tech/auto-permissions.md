@@ -172,7 +172,8 @@ read-only list:
   word or option leaves open what the line runs, and to write that part out. The next one before the owner's next message is asked about.
 - **MCP tools and Servo commands that act** are reviewed with their arguments. `agent start`
   and `agent send` are not: they change nothing themselves, and every command the agent runs is
-  checked. They are for an agent that is [another program](program-agents.md), whose commands are not.
+  checked. They are for an agent that is [another program](program-agents.md), whose commands are not. On a line that
+  sets a variable they are reviewed too, because `agent` could then be another program.
 - **A Servo command that a script calls** is reviewed when it is invoked, as rules are.
 - `!` commands are the owner's and are never reviewed.
 
