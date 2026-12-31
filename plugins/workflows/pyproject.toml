@@ -2,7 +2,7 @@
 # editors and for trying a script by hand. Every release publishes it.
 [project]
 name = "servo-workflow"
-version = "0.31.0"
+version = "0.31.1"
 description = "The Python helper for workflow scripts of the Servo coding agent"
 readme = "PYPI.md"
 requires-python = ">=3.8"
