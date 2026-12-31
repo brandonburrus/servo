@@ -1690,7 +1690,7 @@ impl Manager {
             left.moved = true;
         }
         let note = made.lines().join("\n");
-        opened.warnings.extend(made.untrusted);
+        opened.warnings.extend(made.warnings);
         Ok(Move::Moved {
             opened: Box::new(opened),
             note,
@@ -2700,12 +2700,7 @@ fn arranged(
         _ => return Ok((prepared, None, Vec::new(), Vec::new())),
     };
     match made.workspace().and_then(prepare_in) {
-        Ok(next) => Ok((
-            next,
-            None,
-            made.lines(),
-            made.untrusted.into_iter().collect(),
-        )),
+        Ok(next) => Ok((next, None, made.lines(), made.warnings)),
         Err(error) => {
             worktrees.discard(&prepared.cwd, &made.created);
             Err(error)

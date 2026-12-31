@@ -251,7 +251,8 @@ fn carry_over(
     // A session can go to a worktree more than once, and what is kept for it as a fork stays.
     let key = servo_agent_core::new_session_id();
     let made = ground.relocate(from, &key).map_err(|fail| failure(&fail))?;
-    let (AgentWorktree { branch, .. }, root, untrusted) = &made;
+    let (AgentWorktree { branch, .. }, filled) = &made;
+    let (root, untrusted) = (&filled.path, &filled.untrusted);
     let cwd = below(from, root).unwrap_or_else(|| root.clone());
     let there = cwd.to_str().ok_or_else(|| {
         let problem = format!("the worktree {} is not a UTF-8 path", cwd.display());
@@ -275,6 +276,8 @@ fn carry_over(
     if let Some(why) = untrusted {
         notes.push(format!("Its worktree is not trusted: {why}."));
     }
+    let problems = filled.included.problems.iter();
+    notes.extend(problems.map(|problem| format!("{problem}.")));
     let place = MovedToWorktree::new(root.clone(), cwd, branch).with_notes(notes);
     Ok((place, untrusted.is_none()))
 }

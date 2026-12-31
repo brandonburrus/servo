@@ -4186,6 +4186,11 @@ export interface ForkWorkspace {
   branch?: string | null;
   /** Which files it started with. */
   files: ForkedFiles;
+  /**
+   * The files that git ignores and that were copied all the same, or the folders they are
+   * in when they are many.
+   */
+  included?: string[];
   /** The folder its source worked in, absolute. */
   source: string;
   /** The commit that branch started at. */

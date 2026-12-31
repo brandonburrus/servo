@@ -34,8 +34,10 @@ pub(crate) struct Dirs {
     /// The project's directories, already joined to its root, highest first.
     /// Empty when the host named no project.
     pub(crate) project: Vec<PathBuf>,
-    /// The project root, for naming it when its skills are withheld.
+    /// The project root, for its commands and for naming it when its skills are withheld.
     pub(crate) project_root: Option<PathBuf>,
+    /// The owner's home, for the commands in it.
+    pub(crate) home: Option<PathBuf>,
     /// Whether the project's own files may register skills.
     pub(crate) project_trusted: bool,
     /// The Agent Plugins that bring skills or commands.
@@ -84,6 +86,7 @@ impl Dirs {
             global,
             project,
             project_root,
+            home: host.home().map(Path::to_path_buf),
             project_trusted: host.project_trusted(),
             packages: Packages::of(host).cloned().map(Arc::new).collect(),
             warnings: without_home(&homeless).into_iter().collect(),
@@ -98,6 +101,7 @@ impl Dirs {
             global: vec![dir],
             project: Vec::new(),
             project_root: None,
+            home: None,
             project_trusted: false,
             packages: Vec::new(),
             warnings: Vec::new(),

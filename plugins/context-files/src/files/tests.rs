@@ -145,10 +145,11 @@ fn a_symlink_to_another_root_file_is_shown_once() {
             "CONTEXT.md",
             "MISSING.md",
         ]),
+        &Importer::new(dir.path(), None, None, Limits::default()),
         Limits::default(),
         &mut Seen::default(),
     );
-    let labels: Vec<&str> = found.iter().map(|(label, _)| label.as_str()).collect();
+    let labels: Vec<&str> = found.iter().map(|file| file.label.as_str()).collect();
     assert_eq!(labels, ["AGENTS.md", "CONTEXT.md"]);
 }
 
@@ -157,7 +158,9 @@ fn an_empty_file_contributes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("AGENTS.md"), "  \n").unwrap();
     let names = names(&["AGENTS.md"]);
-    let found = root_files(dir.path(), &names, Limits::default(), &mut Seen::default());
+    let importer = Importer::new(dir.path(), None, None, Limits::default());
+    let (limits, mut read) = (Limits::default(), Seen::default());
+    let found = root_files(dir.path(), &names, &importer, limits, &mut read);
     assert!(found.is_empty());
 }
 

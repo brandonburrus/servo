@@ -211,7 +211,7 @@ fn ls(loaded: &Loaded, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> 
         .map_err(write_error)?;
     }
     let file = &loaded.resolved.project_file;
-    if let Some(ignored) = &file.ignored {
+    for ignored in &file.ignored {
         writeln!(err, "{}", style::stderr(ignored)).map_err(write_error)?;
     }
     for warning in file.warnings.iter().chain(&loaded.resolved.left_out) {
@@ -221,16 +221,15 @@ fn ls(loaded: &Loaded, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> 
     Ok(0)
 }
 
-/// The untrusted projects whose MCP servers were left out, from config or `.mcp.json`.
+/// The untrusted projects whose MCP servers were left out, from config or a
+/// file of another tool.
 pub(crate) fn untrusted(skipped: &[ProjectTrustGate], resolved: &Resolved) -> BTreeSet<String> {
     let gates = skipped.iter().filter(|gate| defines_servers(gate));
-    let file = resolved.project_file.untrusted.as_deref();
+    let root = resolved.project_root.as_deref();
+    let root = root.filter(|_| !resolved.project_file.untrusted.is_empty());
     gates
         .map(|gate| gate.root().to_string())
-        .chain(
-            file.and_then(Path::parent)
-                .map(|root| root.display().to_string()),
-        )
+        .chain(root.map(|root| root.display().to_string()))
         .collect()
 }
 

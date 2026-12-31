@@ -100,6 +100,24 @@ uncommitted edit to `.servo.json` in the main checkout is a common cause: the ne
 worktree has the committed version. Files only the main checkout has, such as
 ones git ignores, make no difference.
 
+## Bring ignored files along
+
+A new worktree has only the files that Git tracks. If your project needs an ignored file to
+run, such as `.env`, list it in a `.worktreeinclude` at the top of the main checkout. It has the
+format of a `.gitignore`:
+
+```text title=".worktreeinclude"
+.env
+config/*.local.json
+```
+
+Servo then copies the matching files into each worktree it makes, for a session, a fork, or an
+agent. It copies only files that Git ignores, and only in a project you trust. Keep in mind
+that a secret in such a file then exists twice on your disk.
+
+Changes to a copy stay in the worktree.
+[The reference](/reference/built-in-plugins/worktree/#ignored-files) lists the limits.
+
 ## Clean up a worktree
 
 `/worktree rm` removes a worktree Servo made. It first shows what you would

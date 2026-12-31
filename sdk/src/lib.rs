@@ -63,6 +63,8 @@ mod browsing;
 #[cfg(feature = "plugin")]
 pub mod changes;
 #[cfg(feature = "plugin")]
+mod closed_files;
+#[cfg(feature = "plugin")]
 mod command;
 #[cfg(feature = "plugin")]
 mod context;
@@ -279,6 +281,8 @@ pub use changes::{
     FileDiff, Hunk, LineCounts, LineSide,
 };
 #[cfg(feature = "plugin")]
+pub use closed_files::ClosedFiles;
+#[cfg(feature = "plugin")]
 pub use command::{
     Audience, CallTimeout, Command, CommandEffect, CommandIo, CommandSpec, Invocation, PictureHost,
     QuestionHost, SubcommandSpec, TimeoutPaused,
@@ -410,7 +414,7 @@ pub use past::{
 #[cfg(feature = "plugin")]
 pub use paths::{
     AUTOMATIONS_CHECKS, AUTOMATIONS_DIR, BIN_DIR, BLOBS_DIR, BROWSER_DIR, CACHE_DIR, CHATS_DIR,
-    CONFIG_FILE, CREDENTIALS_FILE, DEFAULT_READ_DENY, DELETED_DIR, DROPPED_FILE,
+    CONFIG_FILE, CREDENTIALS_FILE, CURSOR_MCP_FILE, DEFAULT_READ_DENY, DELETED_DIR, DROPPED_FILE,
     EDITOR_SETTINGS_FILE, ENDED_FILE, EVENTS_FILE, GRANTS_FILE, HISTORY_DIR, HOME_PROTECTED,
     HOME_WRITE_PROTECTED, IMPORTS_FILE, JOBS_DIR, KEPT_FILE, KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX,
     LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR, PACKAGE_CACHE_DIR,
@@ -531,7 +535,7 @@ pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name,
 #[cfg(feature = "plugin")]
 pub use tokens::{calibration, estimate_tokens, scaled};
 #[cfg(all(unix, feature = "files"))]
-pub use unlinked::read_unlinked;
+pub use unlinked::{open_unlinked, read_unlinked};
 #[cfg(feature = "plugin")]
 pub use update::{AutoUpdates, UpdateAdmin, UpdateCheck};
 #[cfg(feature = "plugin")]

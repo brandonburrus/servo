@@ -4195,6 +4195,13 @@
           "description": "Which files it started with.",
           "$ref": "#/$defs/ForkedFiles"
         },
+        "included": {
+          "description": "The files that git ignores and that were copied all the same, or the folders they are\nin when they are many.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "source": {
           "description": "The folder its source worked in, absolute.",
           "type": "string"
