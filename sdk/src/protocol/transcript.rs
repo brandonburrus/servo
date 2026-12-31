@@ -509,6 +509,12 @@ impl Transcript {
                 msg_id, content, ..
             } => {
                 self.directions.insert(msg_id.clone());
+                // Words that came into a running turn do not start one: they are steered
+                // when the notice before them is.
+                let before = self.last_message_id.as_ref();
+                if before.is_some_and(|notice| self.steered.contains(notice)) {
+                    self.steered.insert(msg_id.clone());
+                }
                 change.first_changed = Some(self.entries.len());
                 self.push_entry(
                     Some(msg_id.clone()),

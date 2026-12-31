@@ -281,7 +281,7 @@ async fn a_cost_limit_anywhere_above_needs_a_price_for_this_sessions_model() {
             "budget cannot be checked: openai/gpt-5 has no known price for the cost limit the \
              agent was started with"
                 .to_owned(),
-            PRICE
+            PRICE_GIVEN
         )
     );
 }
@@ -299,6 +299,21 @@ async fn a_reply_with_no_usage_warns_when_a_limit_above_counts_it() {
     let rig = Rig::new(Limits::default(), vec![above(requests(9))], false);
     rig.answer(Usage::default()).await;
     assert!(rig.warnings.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_reply_with_no_usage_names_the_limit_an_agent_was_started_with() {
+    let rig = Rig::new(
+        Limits::default(),
+        vec![given(SpendCap::new(None, Some(9), None))],
+        false,
+    );
+    rig.answer(Usage::default()).await;
+    let warnings = format!("{:?}", rig.warnings.lock().unwrap());
+    assert!(
+        warnings.contains("the limits the agent was started with cannot count"),
+        "{warnings}"
+    );
 }
 
 /// Every session another one started has the gates, so with no limit anywhere they

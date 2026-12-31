@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{PriceTable, Pricing, SpendCap};
+use servo_agent_sdk::{LimitSource, PriceTable, Pricing, SpendCap};
 
 use super::*;
 use crate::child::ChildRequest;
@@ -243,7 +243,7 @@ async fn an_agents_own_limit_does_not_depend_on_the_logs_beside_it() {
         .expect("its own reads");
     assert!(
         tree.limit_reached(&id("agent"))
-            .is_some_and(|reached| reached.given)
+            .is_some_and(|reached| reached.source == LimitSource::Given)
     );
 }
 

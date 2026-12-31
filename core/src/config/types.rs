@@ -1094,7 +1094,7 @@ pub struct ReviewerModel {
 }
 
 /// What chose the reviewer when the config names none.
-pub const CHOSEN_BY_SERVO: &str = "Servo";
+pub use servo_agent_sdk::CHOSEN_BY_SERVO;
 
 /// Which wire protocol carries OTLP trace export.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

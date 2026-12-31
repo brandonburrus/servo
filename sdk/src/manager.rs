@@ -1165,6 +1165,9 @@ pub trait Sessions: Send + Sync + 'static {
     }
 }
 
+/// What keeps a session from running a turn, until it is dropped.
+pub type TurnHold = Box<dyn std::any::Any + Send + Sync>;
+
 /// The optional lifecycle hooks a manager may add to a session.
 ///
 /// A frontend asks for these only when its host provides them; the lifecycle
@@ -1240,6 +1243,15 @@ pub trait SessionControl: Send + Sync + 'static {
     async fn reconnect(&self, id: &SessionId, may_ask: bool) -> Result<Reconnected> {
         let _ = (id, may_ask);
         Ok(Reconnected::NotYet)
+    }
+    /// Keep the session `id` from running a turn while the answer is held, in whichever
+    /// process it is, or `None` while it runs one. A turn that starts meanwhile waits.
+    ///
+    /// The one hold that changes a session's files from outside: take it for every session
+    /// that works in them. The default holds nothing.
+    async fn hold_turns(&self, id: &SessionId) -> Result<Option<TurnHold>> {
+        let _ = id;
+        Ok(Some(Box::new(())))
     }
     /// The process that holds a stored session open, if any.
     ///

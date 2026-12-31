@@ -181,6 +181,37 @@ fn a_message_from_elsewhere_is_read_as_one_and_never_as_the_users() {
     assert!(transcript.is_steered(&MsgId::from("msg_2")));
 }
 
+/// The owner's words to an agent that come into a running turn do not open one.
+#[test]
+fn directions_after_a_steered_notice_are_steered() {
+    let notice = |id: &str, steered| EventPayload::DeveloperMessage {
+        msg_id: MsgId::from(id),
+        content: "the user told an agent".to_owned(),
+        trigger: None,
+        steered,
+        quiet: true,
+        prompt_changes: Vec::new(),
+    };
+    let words = |id: &str| EventPayload::AgentDirections {
+        msg_id: MsgId::from(id),
+        content: vec![ContentPart::Text {
+            text: "go on".to_owned(),
+        }],
+        directed: vec![1],
+    };
+    let mut transcript = Transcript::new();
+    for event in [
+        notice("msg_1", false),
+        words("msg_2"),
+        notice("msg_3", true),
+        words("msg_4"),
+    ] {
+        transcript.apply(&event);
+    }
+    assert!(!transcript.is_steered(&MsgId::from("msg_2")));
+    assert!(transcript.is_steered(&MsgId::from("msg_4")));
+}
+
 #[test]
 fn a_message_from_elsewhere_comes_after_word_of_a_move() {
     let mut transcript = Transcript::new();

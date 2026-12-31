@@ -14,7 +14,7 @@ use servo_agent_sdk::{
     ListFilter, Listing, ModelNames, Opened, Placed, Presentation, PromptAdornment,
     ReasoningEffort, Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionId,
     SessionLibrary as _, SessionRef as _, SessionSurfaces, Sessions, SlashCommandEntry,
-    StartupAnswer, StartupStep, StatusContribution, Taken, Warning,
+    StartupAnswer, StartupStep, StatusContribution, Taken, TurnHold, Warning,
 };
 
 use self::new_mode::NewMode;
@@ -350,6 +350,10 @@ impl SessionControl for Hosted {
             .unwrap_or_else(|| format!("this session goes on as {}", moved.session_id));
         let opened = Opened::new(next).with_warnings(moved.warnings);
         Ok(Placed::Moved { opened, note })
+    }
+
+    async fn hold_turns(&self, id: &SessionId) -> Result<Option<TurnHold>> {
+        self.manager.hold_turns(id).await
     }
 
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {

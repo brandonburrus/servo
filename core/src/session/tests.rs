@@ -11304,6 +11304,42 @@ async fn reload_warnings(
     session.reload().await.expect("a warning never stops it")
 }
 
+/// A reload that waited for a turn to end has nobody to hand its report to.
+#[tokio::test]
+async fn a_reload_that_nobody_waits_for_says_what_needs_attention() {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let keeps = Keeps::default();
+    let session = Session::start(
+        settings(cwd.path()),
+        reload_prompt("before"),
+        Arc::new(UnusedProvider),
+        Shell::new(
+            Arc::new(Posed(
+                "tight",
+                policy(servo_agent_sdk::NetworkMode::Off, &[], &[]),
+                Vec::new(),
+            )),
+            ShellSettings::new(cwd.path()),
+        ),
+        Emitter::new(Arc::new(keeps.clone())),
+    );
+    session.config_applied(
+        servo_agent_sdk::ReloadReport::new(
+            servo_agent_sdk::Sha256Hex::new("abc"),
+            servo_agent_sdk::BlobRef::new("sha256:abc"),
+        )
+        .with_attention(vec![servo_agent_sdk::Warning::new(
+            "a setting is ignored",
+            "remove it",
+        )]),
+    );
+    let said = keeps.events().into_iter().any(|event| {
+        matches!(&event.payload, servo_agent_sdk::protocol::EventPayload::Warning { message, .. }
+            if message == "a setting is ignored")
+    });
+    assert!(said);
+}
+
 #[tokio::test]
 async fn a_reload_reports_the_hosts_warnings_and_a_changed_confinement() {
     use servo_agent_sdk::NetworkMode::{Allowlist, Off};
