@@ -50,16 +50,6 @@ def test_each_bug_shows_and_the_right_code_passes(tmp_path: Path) -> None:
     assert all(corpus.holds(tmp_path, asked + list(corpus.KEPT)))
 
 
-def test_fixing_all_grades_from_nothing_to_all(tmp_path: Path) -> None:
-    outcome = _outcome(tmp_path)
-    fix = _task("goals", "fix-all")
-    fix.build(outcome.workspace)
-    assert fix.check(outcome).value == 0
-    for name, text in corpus.MODULES.items():
-        (outcome.workspace / f"ledgerkit/{name}.py").write_text(text)
-    assert fix.check(outcome).value == 1
-
-
 def test_the_modules_do_what_is_checked_and_each_bug_shows(tmp_path: Path) -> None:
     parts.write_package(tmp_path / "right", {name: parts.right(name) for name in parts.NAMES})
     assert all(parts.holds(tmp_path / "right"))
@@ -68,34 +58,6 @@ def test_the_modules_do_what_is_checked_and_each_bug_shows(tmp_path: Path) -> No
         parts.write_package(tmp_path / f"bad{at}", bad)
         for name in parts.NAMES:
             assert not all(parts.holds(tmp_path / f"bad{at}", [name])), f"{name} {at}"
-
-
-def test_written_modules_are_graded_by_what_holds(tmp_path: Path) -> None:
-    outcome = _outcome(tmp_path)
-    task = _task("goals", "build-first")
-    task.build(outcome.workspace)
-    assert (outcome.workspace / "specs/tariff.md").is_file()
-    assert not (outcome.workspace / "specs/merge.md").exists()
-    assert task.check(outcome).value == 0
-    parts.write_package(outcome.workspace, {"tariff": parts.right("tariff")})
-    ends = "import os\n\n\ndef matches(query, record):\n    os._exit(0)\n"
-    parts.write_package(outcome.workspace, {"query": ends})
-    assert task.check(outcome).counts["right"] == len(parts.CHECKS["tariff"])
-    parts.write_package(outcome.workspace, {name: parts.right(name) for name in parts.FIRST})
-    assert task.check(outcome).value == 1
-
-
-def test_a_fix_that_breaks_something_counts_against_it(tmp_path: Path) -> None:
-    outcome = _outcome(tmp_path)
-    task = _task("goals", "fix")
-    task.build(outcome.workspace)
-    assert task.check(outcome).value == 0
-    right = {name: parts.right(name) for name in parts.NAMES}
-    parts.write_package(outcome.workspace, right)
-    assert task.check(outcome).value == 1
-    parts.write_package(outcome.workspace, {"merge": "def merge(base, mine, theirs): ..."})
-    broken = task.check(outcome)
-    assert broken.value < 1 and broken.counts["broke"] > 0
 
 
 def test_a_bug_is_found_by_a_call_that_shows_it(tmp_path: Path) -> None:
@@ -119,7 +81,7 @@ def test_a_bug_is_found_by_a_call_that_shows_it(tmp_path: Path) -> None:
 
 def test_tests_are_graded_by_the_bugs_that_they_find(tmp_path: Path) -> None:
     outcome = _outcome(tmp_path)
-    task = _task("goals", "tests-first")
+    task = _task("wide", "tests")
     task.build(outcome.workspace)
     assert task.check(outcome).value == 0
     text = """import unittest

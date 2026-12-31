@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.2] - 2026-12-31
+
+### Changed
+
+- **Programs are found outside the project.** Servo looks for `claude`, `codex`, `copilot`, and
+  `bash` only in folders of `PATH` that commands in a session can't write, as it already did for
+  `git` and `gh`.
+- **Programs in your home folder.** When the project is your home folder itself, Servo no longer
+  finds `claude`, `codex`, or `copilot` in `~/.local/bin`. Name the program in
+  `agents.programs.<name>.path` or, for Copilot, in `COPILOT_CLI_PATH`.
+- **Lines that set a variable.** When a command line sets a variable, `manual` asks about Servo's own
+  commands on it, such as `job list`, and `auto` reviews them, as for commands that only read.
+
 ## [0.33.1] - 2026-12-31
 
 ### Fixed
@@ -2898,7 +2911,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.33.1...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.33.2...HEAD
+[0.33.2]: https://github.com/brandonburrus/servo/compare/v0.33.1...v0.33.2
 [0.33.1]: https://github.com/brandonburrus/servo/compare/v0.33.0...v0.33.1
 [0.33.0]: https://github.com/brandonburrus/servo/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/brandonburrus/servo/compare/v0.31.1...v0.32.0

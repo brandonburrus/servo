@@ -59,7 +59,7 @@ class Arm:
 
     name: str
     config: Mapping[str, Any] = field(default_factory=dict)
-    drive: Literal["message", "goal", "reflect"] = "message"
+    drive: Literal["message", "goal", "reflect", "review"] = "message"
     # What the user says before and after the task.
     before: str = ""
     after: str = ""
