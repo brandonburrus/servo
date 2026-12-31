@@ -4,6 +4,7 @@
 //! supplied the offending value when one did.
 
 use servo_agent_sdk::ApprovalPolicy;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path as FsPath, PathBuf};
 
@@ -21,6 +22,7 @@ use crate::provider::reserved_headers;
 
 use super::TRANSPORT_HEADERS;
 use super::ToolChoice;
+use super::env::Variable;
 use super::error::ConfigError;
 use super::facts::KnownFacts;
 use super::files::{KeyPath, LayerSource, Origins};
@@ -1843,13 +1845,7 @@ fn extract_theme(
         Some(_) => None,
         None => string_field(merged, "theme", origins, &path)?,
     };
-    let pinned = origins
-        .get(&path)
-        .is_some_and(|origin| origin.as_path() == std::path::Path::new(super::OVERRIDE_SOURCE));
-    let variable = env
-        .get("SERVO_THEME")
-        .map(String::as_str)
-        .filter(|value| !value.is_empty() && !pinned);
+    let variable = Variable::Theme.get(env, origins, "");
     if let (Some(pair), None) = (pair, variable) {
         return extract_theme_pair(pair, origins, env);
     }
@@ -1860,7 +1856,7 @@ fn extract_theme(
         let hint = theme::choices(env);
         if variable.is_some() {
             ConfigError::env(
-                "SERVO_THEME",
+                Variable::Theme.name(),
                 format!("is {name}, which is not a theme"),
                 hint,
             )
@@ -2117,20 +2113,10 @@ fn extract_logging(
         )?
         .unwrap_or(false),
     };
-    // A `-c logging.level` outranks the variable, as `-c` outranks every one.
-    let override_level = env
-        .get("SERVO_LOG_LEVEL")
-        .map(String::as_str)
-        .filter(|value| !value.is_empty())
-        .filter(|_| {
-            origins.get(&key("logging.level")).is_none_or(|origin| {
-                origin.as_path() != std::path::Path::new(super::OVERRIDE_SOURCE)
-            })
-        });
-    let level = if let Some(value) = override_level {
+    let level = if let Some(value) = Variable::LogLevel.get(env, origins, "") {
         LogLevel::parse(value).ok_or_else(|| {
             ConfigError::env(
-                "SERVO_LOG_LEVEL",
+                Variable::LogLevel.name(),
                 format!("must be one of: {}", AVAILABLE_LOG_LEVELS.join(", ")),
                 "set $SERVO_LOG_LEVEL to a valid log level, or unset it to use logging.level",
             )
@@ -2625,34 +2611,22 @@ pub(super) fn located(
 /// `SERVO_API_KEY_ENV` yield to one that names this provider's same key.
 pub(super) fn endpoint_for(
     (name, model): (&str, Option<&str>),
-    providers: &mut BTreeMap<String, ProviderConfig>,
+    providers: &BTreeMap<String, ProviderConfig>,
     env: &BTreeMap<String, String>,
     apply_env_overrides: bool,
     overridden: &BTreeSet<KeyPath>,
 ) -> Result<Endpoint, ConfigError> {
     let defined = providers.contains_key(name);
-    let provider = providers.entry(name.to_owned()).or_default();
-    let pinned = |field: &str| {
-        overridden.contains(&vec![
-            "providers".to_owned(),
-            name.to_owned(),
-            field.to_owned(),
-        ])
-    };
-    let env_override = if apply_env_overrides {
-        if let Some(value) = env.get("SERVO_BASE_URL").filter(|value| !value.is_empty())
-            && !pinned("base_url")
-        {
-            provider.base_url = Some(value.clone());
-            provider.base_url_by_api.clear();
+    let mut provider = providers.get(name).map(Cow::Borrowed).unwrap_or_default();
+    let mut env_override = None;
+    if apply_env_overrides {
+        if let Some(url) = Variable::BaseUrl.get(env, overridden, name) {
+            provider.to_mut().move_to(url);
         }
-        env.get("SERVO_API_KEY_ENV")
-            .filter(|value| !value.is_empty())
-            .filter(|_| !pinned("api_key_env") && !pinned("api_key_secret"))
-            .cloned()
-    } else {
-        None
-    };
+        env_override = Variable::KeyEnv
+            .get(env, overridden, name)
+            .map(str::to_owned);
+    }
     let missing = |field: &str, env_var: &str, hint_path: &str| match (defined, apply_env_overrides)
     {
         (true, true) => ConfigError::global(
@@ -2693,7 +2667,7 @@ pub(super) fn endpoint_for(
     let base_url = provider.url_for(api).map(str::to_owned).ok_or_else(|| {
         missing(
             "base_url",
-            "SERVO_BASE_URL",
+            Variable::BaseUrl.name(),
             &format!("providers.{name}.base_url"),
         )
     })?;
@@ -2709,6 +2683,23 @@ pub(super) fn endpoint_for(
         extra_body: provider.extra_body.clone(),
         headers: provider.headers.clone(),
     })
+}
+
+/// `providers` with the one called `name` at the address that the environment gives it, which
+/// can define it.
+pub(super) fn moved_by_env(
+    mut providers: BTreeMap<String, ProviderConfig>,
+    name: Option<&str>,
+    env: &BTreeMap<String, String>,
+    overridden: &BTreeSet<KeyPath>,
+) -> BTreeMap<String, ProviderConfig> {
+    if let Some(name) = name
+        && let Some(url) = Variable::BaseUrl.get(env, overridden, name)
+    {
+        let provider = providers.entry(name.to_owned()).or_default();
+        provider.move_to(url);
+    }
+    providers
 }
 
 #[cfg(test)]

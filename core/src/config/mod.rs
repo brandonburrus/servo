@@ -22,6 +22,7 @@ mod backup;
 mod diagnose;
 mod edit;
 mod entries;
+mod env;
 mod error;
 mod experimental;
 mod extract;

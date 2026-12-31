@@ -619,6 +619,12 @@ impl ProviderConfig {
         }
     }
 
+    /// Serve every API from `url`.
+    pub(super) fn move_to(&mut self, url: &str) {
+        self.base_url = Some(url.to_owned());
+        self.base_url_by_api.clear();
+    }
+
     /// Where the key of this entry, `name`, is read from. With both an `api_key_env` and
     /// an `api_key_secret` it is the first, which loading a config refuses.
     #[must_use]
@@ -1741,14 +1747,11 @@ impl Config {
         env: &BTreeMap<String, String>,
         source: &str,
     ) -> Result<(ResolvedModel, Endpoint), ConfigError> {
-        let mut providers = self.providers.clone();
-        let env_provides = ["SERVO_BASE_URL", "SERVO_API_KEY_ENV"]
-            .iter()
-            .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()));
-        let model = model::resolve(spec, &providers, env_provides, source)?;
+        let env_provides = super::env::describes_a_provider(env);
+        let model = model::resolve(spec, &self.providers, env_provides, source)?;
         let endpoint = extract::endpoint_for(
             (&model.provider, Some(&model.id)),
-            &mut providers,
+            &self.providers,
             env,
             self.env_describes(&model.provider),
             &self.overridden,
@@ -1779,10 +1782,9 @@ impl Config {
         }
         .clone();
         let overrides = self.env_describes(&model.provider);
-        let mut providers = self.providers.clone();
         let endpoint = extract::endpoint_for(
             (&model.provider, Some(&model.id)),
-            &mut providers,
+            &self.providers,
             env,
             overrides,
             &self.overridden,
@@ -1800,10 +1802,9 @@ impl Config {
         env: &BTreeMap<String, String>,
     ) -> Result<Endpoint, ConfigError> {
         let overrides = self.env_describes(&model.provider);
-        let mut providers = self.providers.clone();
         extract::endpoint_for(
             (&model.provider, Some(&model.id)),
-            &mut providers,
+            &self.providers,
             env,
             overrides,
             &self.overridden,
@@ -1821,10 +1822,9 @@ impl Config {
         env: &BTreeMap<String, String>,
     ) -> Result<Endpoint, ConfigError> {
         let overrides = self.env_describes(provider);
-        let mut providers = self.providers.clone();
         extract::endpoint_for(
             (provider, None),
-            &mut providers,
+            &self.providers,
             env,
             overrides,
             &self.overridden,
@@ -1838,10 +1838,9 @@ impl Config {
         role: &ResolvedModel,
         env: &BTreeMap<String, String>,
     ) -> Result<Endpoint, ConfigError> {
-        let mut providers = self.providers.clone();
         extract::endpoint_for(
             (&role.provider, Some(&role.id)),
-            &mut providers,
+            &self.providers,
             env,
             false,
             &self.overridden,
@@ -1869,7 +1868,7 @@ impl Config {
         }
         extract::endpoint_for(
             (&reviewer.model.provider, Some(&reviewer.model.id)),
-            &mut providers,
+            &providers,
             env,
             self.env_describes(&reviewer.model.provider),
             &self.overridden,
@@ -1897,10 +1896,9 @@ impl Config {
             return Some(self.endpoint.clone());
         }
         // The providers hold what the environment said about the session's own already.
-        let mut providers = self.providers.clone();
         let mut endpoint = extract::endpoint_for(
             (&model.provider, Some(&model.id)),
-            &mut providers,
+            &self.providers,
             &BTreeMap::new(),
             false,
             &self.overridden,

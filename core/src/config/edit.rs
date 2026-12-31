@@ -147,17 +147,6 @@ pub fn replace_user_config_if<E: From<ConfigError>>(
     write::replace_if(user_file(sources)?, expected, text, source, check)
 }
 
-/// The `SERVO_*` variables that override a setting, which a check of a file on
-/// its own leaves out: a bad variable is the environment's problem, and must not
-/// stop the file from being written.
-pub(super) const ENV_OVERRIDES: &[&str] = &[
-    "SERVO_MODEL",
-    "SERVO_BASE_URL",
-    "SERVO_API_KEY_ENV",
-    "SERVO_LOG_LEVEL",
-    "SERVO_THEME",
-];
-
 /// Validate `settings` as the whole user file at `source`, on its own.
 ///
 /// It is checked as [`LoadedConfig::read`] checks a config, without resolving a
@@ -171,53 +160,17 @@ pub fn check_user_settings(
 ) -> Result<PromptSetup, ConfigError> {
     experimental::refuse_unreleased(settings, source)?;
     schema::check_layer(settings, source, false)?;
+    let sources = Sources {
+        env: super::env::without_overrides(&sources.env),
+        ..sources.clone()
+    };
     // What the shared file sets holds in the file that is checked too.
     let mut below = sources.user_files();
     below.retain(|path| Some(path) != sources.user_config.as_ref());
-    let mut layers = read_user_layers(sources, &below)?;
-    let applied = experimental::apply(sources, &layers.value, settings.clone(), source);
+    let mut layers = read_user_layers(&sources, &below, &mut Problems::stop_at_first())?;
+    let applied = experimental::apply(&sources, &layers, settings.clone(), source, false);
     layers.add_user(source, false, applied.value, &applied.origins);
-    check_layers(sources, layers)
-}
-
-/// [`check_user_settings`] of settings whose `experimental` block was applied already.
-pub(super) fn check_applied(
-    sources: &Sources,
-    source: &Path,
-    settings: &Value,
-) -> Result<PromptSetup, ConfigError> {
-    schema::check_layer(settings, source, false)?;
-    let mut origins = Origins::new();
-    files::collect_origins(settings, &mut Vec::new(), source, &mut origins);
-    // The candidate alone: no project layers, so its own block is the only layer.
-    let layers = Layers {
-        value: settings.clone(),
-        origins: origins.clone(),
-        sources: vec![files::LayerSource {
-            scope: ConfigScope::User,
-            shared: false,
-            path: source.to_path_buf(),
-            value: settings.clone(),
-            origins,
-        }],
-        skipped: Vec::new(),
-        waiting: Vec::new(),
-    };
-    check_layers(sources, layers)
-}
-
-fn check_layers(sources: &Sources, layers: Layers) -> Result<PromptSetup, ConfigError> {
-    let env: BTreeMap<String, String> = sources
-        .env
-        .iter()
-        .filter(|(name, _)| !ENV_OVERRIDES.contains(&name.as_str()))
-        .map(|(name, value)| (name.clone(), value.clone()))
-        .collect();
-    let candidate = Sources {
-        env,
-        ..sources.clone()
-    };
-    Ok(LoadedConfig::from_layers(candidate, layers)?.prompt_setup())
+    Ok(LoadedConfig::from_layers(sources, layers)?.prompt_setup())
 }
 
 /// Set or clear `<id>.disabled` in the user config file for `sources`.
