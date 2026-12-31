@@ -535,7 +535,17 @@ impl Workspace {
     pub fn terminal(&self, mock: &Mock, args: &[&str]) -> Terminal {
         let mut command = self.command(mock);
         command.args(args);
-        let terminal = Terminal::start(&command);
+        Self::terminal_of(&command)
+    }
+
+    /// `command` in a terminal, once it has a session.
+    ///
+    /// # Panics
+    ///
+    /// If it never is.
+    #[must_use]
+    pub fn terminal_of(command: &Command) -> Terminal {
+        let terminal = Terminal::start(command);
         terminal.wait_until("a session", Screen::is_ready);
         terminal
     }

@@ -11,7 +11,7 @@ use servo_agent_sdk::{
     AskingAgent, GrantDecision, GrantId, GrantRequest, StartupQuestion, display_safe,
 };
 
-use super::{Action, App, Conversation, Standing, holds_through_approval};
+use super::{Action, App, Conversation, Standing};
 use crate::keymap::{KeyAction, Keymap};
 use crossterm::event::KeyEvent;
 
@@ -90,8 +90,7 @@ impl Grant {
 
     /// Move the selection, going round at either end as an approval does.
     pub(crate) fn step(&mut self, down: bool) {
-        let count = self.decisions.len();
-        self.pick = (self.pick + if down { 1 } else { count - 1 }) % count;
+        self.pick = super::wrapped(self.pick, self.decisions.len(), down);
     }
 }
 
@@ -108,6 +107,10 @@ impl Conversation {
         request: GrantRequest,
         agent: Option<AskingAgent>,
     ) -> bool {
+        // A log says what was asked, and nobody waits for the answer.
+        if self.replaying {
+            return false;
+        }
         self.grants.push_back(Grant::new(id, request, agent));
         true
     }
@@ -119,17 +122,19 @@ impl Conversation {
         self.grants.retain(|grant| grant.id != *id);
         let changed = self.grants.len() != before;
         if changed && front {
-            self.stand_grant();
+            self.restand();
             self.show_next_question();
         }
         changed
     }
 
-    /// Start the wait of the grant request that is on screen from now on.
-    pub(super) fn stand_grant(&mut self) {
+    /// Start the wait of what is asked again, because what covered it is gone: the grant
+    /// request that is first, and the permission question behind it.
+    pub(super) fn restand(&mut self) {
         if let Some(grant) = self.grants.front_mut() {
             grant.standing = Standing::default();
         }
+        self.stand_permission();
     }
 }
 
@@ -152,7 +157,7 @@ impl App {
             )
         };
         if !seen {
-            return self.beside_grant(keymap, key);
+            return self.beside_box(keymap, key);
         }
         match boxed {
             Some(KeyAction::ApprovalPrevious) => {
@@ -169,16 +174,7 @@ impl App {
             }
             Some(KeyAction::ApprovalChoose) if settled => self.answer_grant(decision),
             Some(KeyAction::ApprovalChoose) => Action::None,
-            _ => self.beside_grant(keymap, key),
-        }
-    }
-
-    /// A key the box does not take: only one that interrupts or moves the view
-    /// still does what it always does, as under an approval.
-    fn beside_grant(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
-        match keymap.focus(key) {
-            Some(action) if holds_through_approval(action) => self.perform(action),
-            _ => Action::None,
+            _ => self.beside_box(keymap, key),
         }
     }
 
@@ -187,7 +183,7 @@ impl App {
         let Some(grant) = self.grants.pop_front() else {
             return Action::None;
         };
-        self.stand_grant();
+        self.conversation.restand();
         self.show_next_question();
         Action::ResolveGrant(grant.id, decision)
     }

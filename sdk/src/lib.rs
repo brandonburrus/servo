@@ -147,6 +147,8 @@ mod given;
 pub use given::*;
 mod grouping;
 pub use grouping::*;
+#[cfg(feature = "plugin")]
+pub mod handoff;
 #[cfg(all(unix, feature = "helpers"))]
 pub mod helpers;
 #[cfg(feature = "plugin")]

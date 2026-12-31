@@ -15,11 +15,12 @@ gotcha there unless it spans files.
   (`calls.rs`): the call reaches the session at once and in order, and what it comes
   to lands in `Attended::land`, which drops it when another session is on screen by
   then. A wait with a limit is a state with a deadline that every pass looks at
-  (`Settling`, `Asked`), never a timeout the loop sits in. Only `Ctrl+E` is
-  awaited, because the terminal is the editor's meanwhile.
+  (`Settling`, `Asked`), never a timeout the loop sits in. Only `Ctrl+E` and a stop by the
+  shell (`surface/stopping.rs`) are awaited, because the terminal is somebody else's meanwhile.
 - **A slash command runs beside the loop, on a thread of its own**
   (`frontend/command.rs`), because a plugin's code may block. One runs at a time, what
-  is sent meanwhile is held behind it, and it lands in `Attended::command_ended`. It
+  is sent meanwhile is held behind it, and it lands in `Attended::command_ended`. Each has a
+  `JobId`, and only the one that is at work can end. It
   never reads a key: what it shows (`Shown` in `app/modal.rs`) is part of the `App`, the
   loop routes keys to it, and the answer goes back over a channel.
 - **What the session's plugins contribute can change at any time**, since another terminal
@@ -34,6 +35,9 @@ gotcha there unless it spans files.
 - **The session can end before the surface does.** A command closes it before it shows
   the next, so a stream that is over (`Attended::over`) ends the loop only when no
   command runs, and is never polled again.
+- **What the loop keeps of the session on screen is in `OnScreen`**, which a switch replaces
+  whole. State that must not reach the next session goes there, and what the person keeps
+  goes on `Attended`.
 - **A switch closes a session that ends with this process and leaves any other.** What
   is said of one that is left is counted before the switch (`left_behind` in
   `frontend/placing.rs`), so a command says nothing of it: it cannot know.
@@ -45,8 +49,10 @@ gotcha there unless it spans files.
 - **A close outlives the switch.** `Calls::close` runs on its own task and is the one
   answer still heard after a switch. A session holds its log until it is closed, so a
   slash command waits for it first (`until_closed`), or `/resume` finds the log taken.
-- **One crossterm `EventStream` for the process.** Never drop it or open a second:
-  a key typed at that moment is lost (`Keyboard` in `terminal.rs`).
+- **One thread reads the terminal** (`reader.rs`, held by `Keyboard` in `terminal.rs`). Never
+  use crossterm's `EventStream` or call its `read` elsewhere: a second reader takes keys from
+  the first. Whoever is given the terminal gets it through `Shared::lent`, which has the
+  thread wait, or the program that is started loses its first key.
 - **The session reads what a line names; the surface says where the names are**
   (`mention::names`, sent as `Input::expand`). Only here is it known what was
   pasted. The session refuses ranges that overlap or name no skill of its own, and
@@ -99,22 +105,18 @@ gotcha there unless it spans files.
 - **Boxes are modal.** While the answer box, a grant request, a permission or owner
   question, the force-stop question or the one about leaving is up, `App::handle` gives
   it every key and `App::paste` keeps pastes out of the prompt, so nothing but the box
-  decides what Ctrl+C does to the turn behind it. A new box needs
-  both, and a `fixed` key that closes it. It also decides what the wheel does, in
+  decides what Ctrl+C does to the turn behind it. A new box needs a place in `Front`, and a
+  `fixed` key that closes it. It also decides what the wheel does, in
   `App::wheel_box`. What a command shows is routed in `app/modal.rs` instead.
-- **Five boxes can want the field's place, in a fixed order**: the sandbox approval,
-  the question about leaving, grant requests oldest first, permission questions oldest
-  first, then the owner question. `App::handle`, `App::paste`, `App::wheel_box` and
-  `View::from` each encode that order and must agree, and any of the five hides the
-  `/agents` screen. `/diff` is the other way round: it hides
-  all of them but the leaving question, and says that one waits (`App::asks_behind`). Every path
-  that takes a box down restarts the wait of the next one (`stand_grant`,
-  `stand_permission`, `stand_leaving`), or the `Enter` that closed one box answers the
-  next.
+- **What covers what is said once**, in `App::stacked`. Keys, pastes, the wheel and `View::from`
+  ask `App::front` or `App::drawn` and never look at a box themselves. The two differ while
+  the transcript is read, since a question then waits with the keyboard not on it. `/diff`
+  hides every question but the one about leaving, and says that one waits (`App::asks_behind`).
 - **A box takes nothing typed before it was on screen** but what refuses it. Each goes
   by its `Standing`, which `App::settle` and `App::caught_up` drive: `seen` for a key
   that moves or edits, `settled` for one that grants, answers or ends something. A new
-  box that a key can accept joins `App::standings` and gets a place in `Front`. No held
+  box that a key can accept joins `App::standings`: a frame that did not show it starts its
+  wait again, so the `Enter` that closed one box never answers the next. No held
   line is sent while a permission question is up.
 - **A permission question always gets an answer.** Its box is gone before "always"
   is written to the config, so that task (`frontend/permission.rs`) answers even
@@ -199,6 +201,8 @@ sent messages. It only gives ranges of the text as typed and never changes a cha
   `frontend/queue.rs`: asking the session to give up, send, or drop what waits.
   `frontend/refused.rs`: the lines that no turn read, on their way back to the prompt.
   `surface.rs`: `Shared`, the terminal and the `FrontendServices` commands see.
+  `surface/stopping.rs`: giving the terminal back while the process is stopped.
+  `reader.rs`: the thread that reads the terminal, and has it wait.
 - `joining.rs`: showing a session that exists already, for `opening.rs` and `placing.rs`.
 - `app.rs`, `app/conversation.rs`: state, key routing, event folding.
   `app/blocks.rs`: the blocks and their numbers. `app/older.rs`: older pages of the log.
@@ -206,12 +210,12 @@ sent messages. It only gives ranges of the text as typed and never changes a cha
   `app/modal.rs`: the list, question or page a command shows, and its keys.
   `view.rs`: draws a `View` of the app and decides nothing.
   `view/run.rs`: draws `servo run` on a terminal, in rows that scroll away instead of a screen.
-- `commands.rs`: the slash commands that act on the terminal, and the order of every
-  built-in one in completion (`LISTED`, `OFFERED`), the `commands`
-  plugin's included. `commands/testing.rs`: stand-ins for those, since the crate
+- `commands.rs`: the slash commands that act on the terminal. `commands/order.rs`: the order of
+  every built-in one in completion (`LISTED`, `OFFERED`) and in the topics of `/help`
+  (`IN_TOPICS`), the `commands` plugin's included. A new command needs a place in each.
+  `commands/testing.rs`: stand-ins for those, since the crate
   cannot link that plugin. `keybinds.rs`: the `/keybinds` screen, which `frontend.rs`
-  opens by name, as it does `help.rs`, the `/help` screen. `help/topics.rs`: its topics, and
-  the order of Servo's commands in them (`ORDER`). A command names its topic when it registers.
+  opens by name, as it does `help.rs`, the `/help` screen. `help/topics.rs`: its topics. A command names its topic when it registers.
 - Composer: `input.rs`, `input/vim.rs` (vim's commands, undo and register, knowing
   only the field), `app/vim.rs` (which field a key is for), `menu.rs` (completion),
   `files.rs` (the agents and files the session offers), `mention.rs` (where a line names something),
