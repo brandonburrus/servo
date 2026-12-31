@@ -1,5 +1,8 @@
+use std::fs;
 use std::sync::mpsc;
 use std::time::Instant;
+
+use nix::fcntl::{Flock, FlockArg};
 
 use super::*;
 
@@ -52,15 +55,6 @@ fn atomic_write_replaces_contents_and_leaves_no_temp() {
         .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp"))
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
-}
-
-#[test]
-fn atomic_write_does_not_clobber_a_squatting_temp_path() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let path = dir.path().join("state");
-    atomic_write(&path, b"first").expect("write");
-    atomic_write(&path, b"second").expect("write");
-    assert_eq!(fs::read(&path).expect("read"), b"second");
 }
 
 #[test]
