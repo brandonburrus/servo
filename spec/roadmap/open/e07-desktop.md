@@ -43,8 +43,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S948** — Draw every shortcut in menus, hints, settings, and the quick window with Apple's symbols in Apple's order (`⌘K`, `⇧⌘Z`, `⌥⌘Esc`), never `Cmd+K`.
 - [ ] **F158 — Mac integrations** (M14) (P3) (after `F66`, `F67`) ([spec](../../tech/mac-app.md#the-release-after-the-first))
   - [ ] **S727** — Show sessions in macOS widgets.
-  - [ ] **S728** — Offer actions to Shortcuts and Siri, and session titles to Spotlight.
-  - [x] **S729** — Start a session from the Finder or with text that is selected in any app, and drag files out of `Changes` ([how it works](../../tech/mac-app.md#from-other-apps), [ADR-0178](../../adr/0178-the-crate-with-unsafe-code-holds-what-macos-calls.md)).
+  - [ ] **S728** — Offer actions to Shortcuts and Siri, and session titles to Spotlight. macOS lists an action of an app without its team's signature and refuses to run it (tried on macOS 26), so the actions come after signing. The titles need no signature.
+  - [x] **S729** — Start a session from the Finder or with text that is selected in any app, and drag files out of `Changes` ([how it works](../../tech/mac-app.md#from-other-apps), [ADR-0178](../../adr/0178-two-more-classes-in-the-crate-with-unsafe-code.md)).
   - [ ] **S1120** — Take text, links, and pictures from the Share menu of other apps.
 - [ ] **F160 — Linux app** (M18) (P3) (after `F71`, `F163`, `F165`, `F76`) ([ADR-0088](../../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [spec](../../tech/linux-app.md))
   - [ ] **S730** — Run the web interface's page in an Electron window that starts `servo rpc` by itself, with no port and no sign-in.

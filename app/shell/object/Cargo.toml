@@ -1,4 +1,4 @@
-# The pieces of the Mac app that cannot be written without `unsafe`. The owner allowed it here alone,
+# The pieces of the Mac app that cannot be written without `unsafe`. The owner allows each one, all are here,
 # and it is never published.
 [package]
 name = "servo-agent-app-object"

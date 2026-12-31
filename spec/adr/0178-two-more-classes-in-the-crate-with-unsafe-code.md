@@ -1,15 +1,15 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0178: The crate with unsafe code holds what macOS calls"
-description: The Finder's items, selected text, and a file that is dragged out each need an object of a class of the app's own. They join the application object in the one crate that may have unsafe code.
+title: "ADR-0178: Two more classes in the crate with unsafe code"
+description: The Finder's items, selected text, and a file that is dragged out each need an object of a class of the app's own. These two join the application object in the one crate that may have unsafe code, and any more need the owner's approval.
 tags: [spec, adr, desktop, security]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
 ---
 
-# ADR-0178: The crate with unsafe code holds what macOS calls
+# ADR-0178: Two more classes in the crate with unsafe code
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-31
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0157](0157-the-mac-app-has-one-crate-with-unsafe-code.md)
@@ -22,8 +22,9 @@ one what may become of a file that is dragged out. Rust can define such classes 
 
 ## Decision
 
-1. **`app/shell/object` may hold a class that macOS calls**, when macOS offers no other way. It has two more: one for services, and
-   one for a drag.
+1. **`app/shell/object` holds two more classes**: one for services, and one for a drag. macOS offers no other way to them.
+   The owner allowed these two and no kind of code in general. **Any further `unsafe` code needs the owner's approval first**,
+   in this crate too, and a decision record.
 2. **It decides nothing.** What came is read and checked in the shell, which stays without `unsafe`, as does all other code.
 3. **ADR-0157 stands otherwise**: one crate, never published, with a reason beside each `unsafe` block.
 
@@ -35,7 +36,7 @@ one what may become of a file that is dragged out. Rust can define such classes 
 
 ## Consequences
 
-- The crate grows from about 75 lines to about 280. A change to it still needs a closer look than others.
+- The crate grows from about 75 lines to about 350. A change to it still needs a closer look than others.
 
 ## Related
 
