@@ -90,6 +90,8 @@ mod github;
 mod given;
 mod grouping;
 #[cfg(feature = "plugin")]
+pub mod handoff;
+#[cfg(feature = "plugin")]
 mod home;
 #[cfg(feature = "plugin")]
 mod hook_sources;

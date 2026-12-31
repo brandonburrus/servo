@@ -18,6 +18,7 @@ use servo_agent_sdk::{
     SlashCommandEntry, SlashCommandOptions, ThemeList, Warning,
 };
 
+pub(crate) mod order;
 pub(crate) mod stored;
 
 use crate::clipboard::{self, Copied};
@@ -25,6 +26,7 @@ use crate::frontend::here;
 use crate::list;
 use crate::seen;
 use crate::view::MARK;
+use order::{LISTED, OFFERED};
 
 /// The commands this surface contributes, in the order `/help` lists them.
 pub(crate) fn builtins() -> Vec<Arc<SlashCommandEntry>> {
@@ -116,55 +118,6 @@ impl SlashCommand for Help {
         Ok(())
     }
 }
-
-/// The order that slash completion lists commands in: sessions, models,
-/// daily drivers, security, and configuration and updates, with help and the two that
-/// leave at the end. Skills are not listed here: they follow every other command.
-const LISTED: [&str; 43] = [
-    "new",
-    "sessions",
-    "fork",
-    "handoff",
-    "rename",
-    "copy",
-    "model",
-    "effort",
-    "provider",
-    "mcp",
-    "worktree",
-    "branch",
-    "undo",
-    "diff",
-    "goal",
-    "auto-merge",
-    "cost",
-    "usage",
-    "agents",
-    "jobs",
-    "workflows",
-    "automation",
-    "btw",
-    "voice",
-    "compact",
-    "plugin",
-    "memory",
-    "reflect",
-    "permissions",
-    "sandbox",
-    "inspect",
-    "storage",
-    "theme",
-    "keybinds",
-    "config",
-    "widgets",
-    "import",
-    "update",
-    "changelog",
-    "reload",
-    "help",
-    "detach",
-    "quit",
-];
 
 /// Rank every command by the canonical cross-surface order. Known commands take
 /// their listed slot, unknown ordinary commands follow the listed ones, other
@@ -365,37 +318,6 @@ pub(crate) fn help_path(docs: &[CommandDoc], name: &str, args: &str) -> Option<S
     }
     None
 }
-
-/// The order `/help` offers this surface's commands and the `commands` plugin's in: two
-/// plugins register them, and a person reads one list.
-const OFFERED: [&str; 26] = [
-    "new",
-    "sessions",
-    "fork",
-    "handoff",
-    "rename",
-    "copy",
-    "diff",
-    "cost",
-    "usage",
-    "model",
-    "inspect",
-    "effort",
-    "plugin",
-    "permissions",
-    "sandbox",
-    "storage",
-    "theme",
-    "keybinds",
-    "config",
-    "import",
-    "update",
-    "changelog",
-    "reload",
-    "help",
-    "detach",
-    "quit",
-];
 
 /// `docs` with the [`OFFERED`] ones in that order, in the places they hold between them,
 /// and every other command where it was registered.
@@ -902,20 +824,13 @@ impl SlashCommand for GoTo {
             _ => {}
         }
         let stored = Stored::of(services, session.id().as_str()).await?;
-        let chosen = match line {
-            "" => stored.pick(services, stored.all()).await?,
-            _ => match resume::named(&stored.entries, line) {
-                Named::Id(id) => Some(id.to_owned()),
-                Named::Several(matched) => stored.pick(services, matched).await?,
-                _ => {
-                    services.notice(
-                        NoticeKind::Feedback,
-                        &format!("No session's title matches `{line}`"),
-                    );
-                    stored.pick(services, stored.all()).await?
-                }
-            },
-        };
+        let none = stored.nothing_to_open();
+        let chosen = stored.named(services, line, "Open which session?", &none, || {
+            let said = format!("No session's title matches `{line}`");
+            services.notice(NoticeKind::Feedback, &said);
+            Ok(())
+        });
+        let chosen = chosen.await?;
         let Some(id) = chosen else {
             return Ok(());
         };
@@ -1052,20 +967,37 @@ impl Stored {
         }
     }
 
-    /// The id of the row picked out of `sessions`, or `None` when none was.
-    async fn pick(
+    /// The id of the session that `words` name, or of the one that is picked: among those
+    /// that they name, or among all when there are none. `unmatched` is what to do about
+    /// words that name no session, and all are offered if it does not fail.
+    async fn named(
         &self,
         services: &dyn FrontendServices,
-        sessions: Vec<&SessionMeta>,
+        words: &str,
+        question: &str,
+        none: &str,
+        unmatched: impl FnOnce() -> Result<()>,
     ) -> Result<Option<String>> {
+        let sessions = match resume::named(&self.entries, words) {
+            _ if words.is_empty() => self.all(),
+            Named::Id(id) => return Ok(Some(id.to_owned())),
+            Named::Several(matched) => matched,
+            _ => {
+                unmatched()?;
+                self.all()
+            }
+        };
+        self.choose(services, sessions, question, none).await
+    }
+
+    /// What to say when there is no other session.
+    fn nothing_to_open(&self) -> String {
         let place = match (&self.machine, self.checkouts.is_empty()) {
             (Some(machine), _) => format!("on {}", plain(&machine.name)),
             (None, true) => "in this directory".to_owned(),
             (None, false) => "in this repository".to_owned(),
         };
-        let none = format!("There is no session {place} to open");
-        self.choose(services, sessions, "Open which session?", &none)
-            .await
+        format!("There is no session {place} to open")
     }
 
     /// Ask `question` about `sessions`, or say `none` when there is not one.
