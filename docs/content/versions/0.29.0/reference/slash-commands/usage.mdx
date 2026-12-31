@@ -1,0 +1,106 @@
+---
+title: /usage
+description: "See the requests, tokens, and cost of each model and day, for this session, this project, or all sessions."
+order: 34
+---
+
+`/usage` opens a screen with what each model was asked for and what that cost: in this
+session, in this project, or in all your sessions. It sends nothing to the model.
+
+```text
+/usage [--since <date>]
+```
+
+`/usage` opens on this session. `/usage --since 2026-12-01` opens on all sessions and
+counts from that UTC day on. [`/cost`](/reference/slash-commands/cost/) splits this
+session's cost further, by agent and by message.
+
+## What it covers
+
+`Tab` and `Shift+Tab` move between three scopes. Agents are included in each.
+
+| Scope | Counts |
+|---|---|
+| This session | This session and every agent below it, with the same total as `/cost`. It keeps up while they work. |
+| This project | The sessions of this repository and all of its worktrees, or of this folder outside Git. |
+| All sessions | Every session. |
+
+The other two scopes also count the sessions you deleted, because your provider billed them, and say
+how many: `212 sessions and 38 deleted ones, agents included`.
+[`servo usage`](/reference/commands/usage/#deleted-sessions) says what Servo keeps of them and how to
+remove it.
+
+The other two scopes read the logs of the sessions the first time you open them, and the
+screen says how many it has read. `Esc` stops that and goes back to this session. The
+result is kept until you close the screen, so open `/usage` again to include newer work.
+
+## The table
+
+The first row is the total. The models follow, the most expensive first.
+
+| Column | What it shows |
+|---|---|
+| Requests | Requests sent. [Permission reviews](/docs/use/permissions/#have-a-model-review-commands) are not counted here, but their tokens and cost are. |
+| Input, Output | Tokens in and out. A narrow terminal leaves these out. |
+| From cache | The share of the input that came from the provider's cache, rounded down. It is `Cached` in a narrower terminal, and `-` when there was none. |
+| Cost | The cost at the prices in force now. |
+
+This project and all sessions also list each UTC day with a request, the latest first,
+with a bar for its share of the most expensive day.
+
+## Days and periods
+
+`Enter` on a model shows its days, and `Enter` on a day shows its models. `Esc` goes back.
+
+`Left` and `Right` choose how far back the figures go: the last 7 days, the last 30 days,
+or all time. The screen starts at 30 days, and today is one of them. A date you gave with
+`--since` is one more period to choose. This session is always counted whole.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` | Move between rows. |
+| `Enter` | Show the days of a model or the models of a day. On this session, open [`/cost`](/reference/slash-commands/cost/), at the selected model. |
+| `Left` / `Right` | Choose a shorter or longer period. |
+| `Tab` / `Shift+Tab` | Show the next or previous scope. |
+| `Esc` | Stop reading, go back, or close the screen. |
+
+The [keybinds reference](/reference/configuration/keybinds/#usage) lists every key and
+how to change it.
+
+## When the cost is not fully known
+
+A model with no known price has the cost `Unknown`. For this session that makes the total
+`Unknown` too, as in `/cost`. The other scopes show what is known, such as
+`At least $70.56` at the top and `$70.56+` in a row. The screen names the model. Set its
+price in your config, as described under
+[pricing](/reference/configuration/models/#pricing).
+
+Below the table, the screen also says what it left out:
+
+- Sessions whose log could not be read. `usage/kept.jsonl` among them is the file of deleted sessions.
+- In this project, sessions whose folder no longer exists, because nothing tells which
+  project they belong to. All sessions includes them.
+
+When you interrupt a request or its reply breaks off, the provider doesn't say what it used, and
+may bill it. The figures then have an estimate, and a note says how much of them it is, such as
+`14 requests were cut off. Their $0.3800 is an estimate.`
+[`servo usage`](/reference/commands/usage/#requests-that-were-cut-off) says how it is made.
+
+## Where the figures come from
+
+The [budgeting plugin](/reference/built-in-plugins/budgeting/) counts them from the
+session logs, as it does for [`servo usage`](/reference/commands/usage/). With the plugin
+disabled, `/usage` says that it needs it. `servo usage --session` leaves out the agents
+of a session, so its total can be lower than the one here.
+
+A session's title, the questions you ask with [`/btw`](/reference/slash-commands/btw/), and
+permission reviews are in the tokens and the cost, and not in the number of requests.
+
+## Related
+
+- [`/cost`](/reference/slash-commands/cost/)
+- [`servo usage`](/reference/commands/usage/)
+- [Budgets](/docs/use/budgets/)
+- [Slash commands](/reference/slash-commands/)

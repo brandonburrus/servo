@@ -4,7 +4,6 @@
 
 #![cfg(unix)]
 
-#[cfg(target_os = "macos")]
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -37,9 +36,11 @@ fn started(command: &str) -> Vec<Reply> {
     script
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn a_read_only_agent_writes_to_its_temporary_directory_and_not_to_the_project() {
+    if !harness::has_sandbox() {
+        return;
+    }
     let workspace = Workspace::repo();
     let command = "echo changed > README; echo \"changed $?\"
         echo new > planted; echo \"planted $?\"
@@ -74,9 +75,11 @@ fn a_read_only_agent_writes_to_its_temporary_directory_and_not_to_the_project() 
 
 /// A linked worktree keeps its history in the main checkout, outside the directory the
 /// agent works in, so that has to be closed as well.
-#[cfg(target_os = "macos")]
 #[test]
 fn a_read_only_agent_in_a_linked_worktree_cannot_write_the_history_it_shares() {
+    if !harness::has_sandbox() {
+        return;
+    }
     for (option, writes) in [("", true), ("--read-only", false)] {
         let workspace = Workspace::repo();
         let linked = workspace.project.with_file_name("linked");
@@ -113,9 +116,11 @@ fn a_read_only_agent_in_a_linked_worktree_cannot_write_the_history_it_shares() {
 
 /// The policy does allow what it is asked about outside the project, so a refusal
 /// inside it is the agent's own.
-#[cfg(target_os = "macos")]
 #[test]
 fn no_approval_gives_a_read_only_agent_the_project_back() {
+    if !harness::has_sandbox() {
+        return;
+    }
     let roots: [fn(&Workspace) -> Vec<String>; 2] = [
         |workspace| {
             ["project", "outside"]
@@ -160,15 +165,16 @@ fn no_approval_gives_a_read_only_agent_the_project_back() {
 }
 
 /// `name` beside the project.
-#[cfg(target_os = "macos")]
 fn path(workspace: &Workspace, name: &str) -> String {
     let base = workspace.project.parent().expect("the scratch directory");
     base.join(name).display().to_string()
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn what_a_read_only_agent_starts_cannot_write_either() {
+    if !harness::has_sandbox() {
+        return;
+    }
     let workspace = Workspace::repo();
     workspace.define("isolated", "worktree: true\n", "Work apart.");
     let mut script = session("ask --read-only 'look around'; agent list --all --json");
@@ -228,9 +234,11 @@ fn what_a_read_only_agent_starts_cannot_write_either() {
 }
 
 /// `job` runs outside the sandbox, and what it starts must not.
-#[cfg(target_os = "macos")]
 #[test]
 fn a_job_of_a_read_only_agent_cannot_write_to_the_project() {
+    if !harness::has_sandbox() {
+        return;
+    }
     let workspace = Workspace::repo();
     let mut script = session("ask --read-only 'look around'");
     script.extend([
@@ -248,13 +256,19 @@ fn a_job_of_a_read_only_agent_cannot_write_to_the_project() {
     workspace.succeeds(&mock, &["run", "the session"]);
 
     let result = printed(&mock, "look around");
-    assert!(result.contains("planted 1\n"), "{result}");
+    // A shell may end with any code but this one.
+    assert!(
+        result.contains("planted ") && !result.contains("planted 0"),
+        "{result}"
+    );
     assert!(!workspace.project.join("planted").exists(), "{result}");
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn a_run_that_follows_a_read_only_definition_is_held_to_it_whole() {
+    if !harness::has_sandbox() {
+        return;
+    }
     let workspace = Workspace::repo();
     workspace.define("reader", "read_only: true\n", "Only read.");
     workspace.configure(&json!({

@@ -444,9 +444,11 @@ fn a_worktree_whose_checked_out_config_is_refused_is_discarded() {
 /// Under the default `worktree.root` a worktree is inside the Servo home, which
 /// the sandbox write-denies: a session still writes and commits in its own, and
 /// nowhere else there.
-#[cfg(target_os = "macos")]
 #[test]
 fn a_sandboxed_command_cannot_write_the_servo_home_beyond_its_own_worktree() {
+    if !harness::has_sandbox() {
+        return;
+    }
     use servo_agent_e2e::common::scenario::ToolCall;
 
     let tree = Tree::new();
@@ -498,9 +500,11 @@ fn a_sandboxed_command_cannot_write_the_servo_home_beyond_its_own_worktree() {
 
 /// A session records where its directory resolves to. One rooted above it can
 /// leave a link there, which a resume must not follow with write access.
-#[cfg(target_os = "macos")]
 #[test]
 fn a_resume_is_refused_when_the_sessions_directory_became_a_link() {
+    if !harness::has_sandbox() {
+        return;
+    }
     use servo_agent_e2e::common::scenario::ToolCall;
 
     let tree = Tree::new();

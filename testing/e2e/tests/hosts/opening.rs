@@ -365,9 +365,11 @@ fn a_command_of_the_agent_cannot_start_a_host() {
 
 /// Whoever connects can approve commands too, so a sandboxed one must not get there, however
 /// much of the network it has.
-#[cfg(target_os = "macos")]
 #[test]
 fn a_sandboxed_command_cannot_connect_to_a_host() {
+    if !harness::has_sandbox() {
+        return;
+    }
     let home = Home::new();
     let mock = Mock::start(vec![says("An answer.")]);
     let (mut terminal, host) = super::stopping::answered(&home, &mock, home.path());

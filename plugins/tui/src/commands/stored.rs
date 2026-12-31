@@ -14,7 +14,7 @@ use servo_agent_sdk::{
 
 use super::{Stored, pick_label};
 use crate::app::plain;
-use crate::frontend::{here, put_up};
+use crate::frontend::put_up;
 use crate::sessions::exported;
 use crate::surface::Shared;
 
@@ -91,10 +91,7 @@ pub(crate) async fn offers(
     if let Some(Act::Delete { words }) = Act::of(args)
         && let Some((word, _)) = args.trim_start().split_once(char::is_whitespace)
     {
-        let Ok(here) = here() else {
-            return Vec::new();
-        };
-        let Ok(mut stored) = Stored::of(services, &here, current.as_str()).await else {
+        let Ok(mut stored) = Stored::of(services, current.as_str()).await else {
             return Vec::new();
         };
         stored.entries.retain(|meta| meta.parent_id.is_none());
@@ -110,10 +107,7 @@ pub(crate) async fn offers(
         let shown = |offer: &Completion| !already.iter().any(|id| id.as_str() == offer.value);
         return offered.into_iter().filter(shown).collect();
     };
-    let Ok(here) = here() else {
-        return Vec::new();
-    };
-    let Ok(mut stored) = Stored::of(services, &here, current.as_str()).await else {
+    let Ok(mut stored) = Stored::of(services, current.as_str()).await else {
         return Vec::new();
     };
     stored
@@ -148,7 +142,7 @@ async fn archive(
     archived: bool,
 ) -> Result<()> {
     let already = library.stored().await?.archived;
-    let mut stored = Stored::of(services, &here()?, current.as_str()).await?;
+    let mut stored = Stored::of(services, current.as_str()).await?;
     stored
         .entries
         .retain(|meta| changes(meta, &already, archived));
@@ -199,7 +193,7 @@ async fn to_delete(
     current: &SessionId,
     words: &str,
 ) -> Result<Option<(String, Deletion)>> {
-    let mut stored = Stored::of(services, &here()?, current.as_str()).await?;
+    let mut stored = Stored::of(services, current.as_str()).await?;
     // An agent goes with its session.
     stored.entries.retain(|meta| meta.parent_id.is_none());
     let question = "Delete which session?";
@@ -237,7 +231,10 @@ async fn export(
 ) -> Result<()> {
     let path = library.export(id, requested(words)?).await?;
     services.done();
-    services.notice(NoticeKind::Feedback, &exported(&path));
+    services.notice(
+        NoticeKind::Feedback,
+        &exported(&path, services.machine().as_deref()),
+    );
     Ok(())
 }
 

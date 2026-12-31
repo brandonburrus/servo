@@ -7884,6 +7884,16 @@ export interface ReadDetail {
   sheet?: Sheet | null;
 }
 
+/**
+ * Read the conversation of a session from its log, as the events that it is made of. Nothing is
+ * started or run for it. For a surface that draws events: an app has `ReadSession`.
+ */
+export interface ReadEvents {
+  /** The events around the one with this `seq`. Left out, the newest. */
+  around?: number | null;
+  id: SessionId;
+}
+
 /** Read a file of a project. */
 export interface ReadFile {
   /** As `ListFiles::path`. */
@@ -8561,6 +8571,8 @@ export interface RunningRow {
   chat?: boolean;
   /** The folder it works in. */
   cwd: string;
+  /** As `SessionRow::ended`, for one that rests and that no surface shows. */
+  ended?: LastEvent | null;
   id: SessionId;
   /** As `SessionRow::root`. */
   root?: string | null;
@@ -10710,6 +10722,7 @@ export interface AppCalls {
   "sessions.close": { params: CloseSession; reply: EmptyResult };
   "sessions.delete": { params: DeleteSession; reply: Deleted };
   "sessions.deletion": { params: ReadDeletion; reply: Deletion };
+  "sessions.events": { params: ReadEvents; reply: HistoryPage };
   "sessions.export": { params: ExportSession; reply: SessionExported };
   "sessions.fork": { params: ForkSession; reply: ForkAnswer };
   "sessions.fork_changes": { params: ReadForkChanges; reply: ForkChanges };

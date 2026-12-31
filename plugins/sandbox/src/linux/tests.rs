@@ -531,9 +531,15 @@ async fn a_linked_worktree_commits_and_leaves_the_other_checkout_alone() {
                   git -c user.name=a -c user.email=a@b.c commit -qm linked";
     let (ok, output) = run(&executor, spec(commit)).await;
     assert!(ok, "{output}");
+    assert_eq!(output, "", "git 2.56 locks the packed refs after a commit");
+    let delete = "git branch -q gone && git pack-refs --all && git branch -qD gone";
+    let (ok, output) = run(&executor, spec(delete)).await;
+    assert!(ok, "{output}");
     for line in [
         "echo x > ../work/file",
         "echo x > ../work/.git/HEAD",
+        "echo x > ../work/.git/index",
+        "mv ../work/.git/config ../work/.git/other",
         "echo x > .git",
         "git config core.fsmonitor x",
         "echo x > ../work/.git/worktrees/linked/commondir",
@@ -689,6 +695,17 @@ async fn a_signal_lets_the_command_clean_up_and_a_kill_ends_everything() {
     assert!(rest.ends_with("cleaned\n"), "{rest}");
     assert_eq!(child.wait().await.expect("status").code, Some(3));
 
+    // One that does not is told by the signal, as without a sandbox.
+    let line = "echo ready; while :; do sleep 0.05; done";
+    let mut child = executor.spawn(home.spec(line)).expect("started");
+    child.output().read_exact(&mut ready).await.expect("ready");
+    let handle = child.signal_handle().expect("handle");
+    handle.signal_group(Signal::Term).expect("sent");
+    let status = child.wait().await.expect("status");
+    assert_eq!((status.code, status.signal), (None, Some(15)));
+    let (status, _) = ended(executor.spawn(home.spec("exit 143")).expect("started")).await;
+    assert_eq!((status.code, status.signal), (Some(143), None));
+
     // One that left the group ends too, because its processes are all in one place.
     let line = "setsid sleep 30 & echo ready; wait";
     let mut child = executor.spawn(home.spec(line)).expect("started");
@@ -781,4 +798,181 @@ async fn a_closed_command_reads_its_list_and_writes_its_temporary_files() {
     let (ok, output) = run(&executor, ask(listed)).await;
     assert!(ok, "{output}");
     assert!(!run(&executor, ask(other)).await.0);
+}
+
+/// What `line` was refused, as `operation target` with the home left out.
+async fn refused(home: &Home, executor: &Arc<dyn Executor>, line: &str) -> Vec<Denial> {
+    let mut child = executor.spawn(home.spec(line)).expect("started");
+    let mut output = String::new();
+    let mut from = child.output();
+    let (_, status) = tokio::join!(from.read_to_string(&mut output), child.wait());
+    status.expect("status");
+    child.denials().await
+}
+
+#[tokio::test]
+async fn a_refused_write_can_be_granted_and_nothing_else_with_it() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    home.write("other/nested/.servo.json", "{}");
+    std::fs::create_dir_all(home.at("repo")).expect("folder");
+    git(&home.at("repo"), &["init", "-q"]);
+    let executor = home.executor();
+    let line = "echo x > ~/other/new";
+    let denials = refused(&home, &executor, line).await;
+    let target = home.at("other/new");
+    let expected = Denial::new("file-write-create", target.to_string_lossy());
+    assert_eq!(denials, [expected]);
+    let grant = executor.grant_for(&denials).expect("a grant");
+    assert_eq!(grant.write, [home.at("other").to_string_lossy()]);
+    let with = |line: &str| {
+        home.spec(line)
+            .with_grant(Some(Grant::Capabilities(grant.clone())))
+    };
+    assert!(run(&executor, with(line)).await.0);
+    assert!(target.exists());
+    for line in [
+        "echo x > ~/other/nested/.servo.json",
+        "rm -r ~/other",
+        "echo x > ~/repo/file",
+        "cat ~/.ssh/id_ed25519",
+    ] {
+        assert!(!run(&executor, with(line)).await.0, "{line}");
+    }
+    // It was for that one.
+    assert!(!run(&executor, home.spec(line)).await.0);
+    // One for a protected place opens nothing.
+    let mut wide = Capabilities::default();
+    wide.write = [".servo", ".ssh"]
+        .map(|path| home.at(path).display().to_string())
+        .to_vec();
+    let spec = home.spec("echo x > ~/.servo/x || echo x > ~/.ssh/x");
+    let spec = spec.with_grant(Some(Grant::Capabilities(wide)));
+    assert!(!run(&executor, spec).await.0);
+}
+
+#[tokio::test]
+async fn what_a_grant_cannot_answer_is_told_and_offers_none() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    let executor = home.executor();
+    for line in [
+        "echo x > .git/hooks/pre-commit",
+        "cat ~/.ssh/id_ed25519",
+        "echo x > ~/.servo/config.json",
+        "mkdir ~/new",
+    ] {
+        let denials = refused(&home, &executor, line).await;
+        assert_eq!(denials.len(), 1, "{line}: {denials:?}");
+        assert!(executor.grant_for(&denials).is_none(), "{line}");
+    }
+    for line in [
+        "cat missing",
+        "echo x > /proc/version",
+        "echo 'the word: Read-only file system'; false",
+        "ls /nowhere",
+    ] {
+        let denials = refused(&home, &executor, line).await;
+        assert!(denials.is_empty(), "{line}: {denials:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_host_that_the_broker_refused_can_be_granted() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    let port = answers();
+    let mut policy = NetworkPolicy::default().with_mode(NetworkMode::Allowlist);
+    policy.allow = vec![HostPort::parse("example.com:443").expect("a host")];
+    let executor = created(&home.context().with_policy(policy));
+    let line = format!("curl -sSf http://127.0.0.1:{port}/");
+    let denials = refused(&home, &executor, &line).await;
+    let grant = executor.grant_for(&denials).expect("a grant");
+    let spec = home.spec(&line);
+    let spec = spec.with_grant(Some(Grant::Capabilities(grant)));
+    let (ok, output) = run(&executor, spec).await;
+    assert!(ok, "{output}");
+}
+
+/// A rule goes by the path, so a file in a moved folder would be free for the next command.
+#[tokio::test]
+async fn a_folder_with_a_guarded_file_stays_where_it_is() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    home.write("work/a/b/guarded", "mine");
+    home.write("work/a/free", "");
+    let rule = FileRule::new(
+        PathGlob::literal(&home.at("work/a/b/guarded")),
+        PermissionAccess::Write,
+        PermissionVerdict::Deny,
+    );
+    let executor = created(&home.context().with_file_rules(vec![rule]));
+    for line in ["mv a c", "mv a/b c", "rm -r a"] {
+        let mut spec = home.spec(line);
+        spec.files = FileAccess::enforced(Vec::new());
+        assert!(!run(&executor, spec).await.0, "{line}");
+        assert!(home.at("work/a/b/guarded").exists(), "{line}");
+    }
+    let mut spec = home.spec("mv a/new c; echo x > a/new && mv a/new c");
+    spec.files = FileAccess::enforced(Vec::new());
+    assert!(run(&executor, spec).await.0);
+}
+
+/// As Servo does for the branch of an agent: a folder in `/tmp` is not shown otherwise.
+#[tokio::test]
+async fn a_grant_for_refs_shows_the_repository_and_opens_no_more_of_it() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    let folder = tempfile::tempdir_in("/tmp").expect("a folder");
+    let root = std::fs::canonicalize(folder.path()).expect("canonical");
+    let (main, linked) = (root.join("main"), root.join("linked"));
+    std::fs::create_dir(&main).expect("folder");
+    std::fs::write(root.join("beside"), "").expect("file");
+    git(&main, &["init", "-q"]);
+    git(&main, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let place = linked.to_str().expect("text");
+    git(&main, &["worktree", "add", "-q", place]);
+    let executor = home.executor();
+    let write = ["packed-refs", "refs", "logs"]
+        .map(|name| main.join(".git").join(name).display().to_string());
+    let grant = Grant::Capabilities(Capabilities::new(write.to_vec(), None));
+    let with = |line: String| home.spec(&line).with_grant(Some(grant.clone()));
+    for (name, checkout) in [("a", &main), ("b", &linked)] {
+        let at = checkout.display();
+        let line = format!("git -C {at} update-ref refs/heads/{name} HEAD");
+        let (done, said) = run(&executor, with(line)).await;
+        assert!(done, "{said}");
+        let line = format!("echo x > {at}/file");
+        assert!(!run(&executor, with(line)).await.0);
+    }
+    // As the folder of a command, a part of a checkout is enough.
+    std::fs::create_dir(linked.join("part")).expect("folder");
+    let mut spec = home.spec("git log --oneline");
+    spec.cwd = linked.join("part");
+    let (done, said) = run(&executor, spec).await;
+    assert!(done, "{said}");
+    // To delete one, git writes the packed refs again.
+    git(&main, &["pack-refs", "--all"]);
+    let at = main.display();
+    let line = format!("git -C {at} update-ref -d refs/heads/a");
+    let (done, said) = run(&executor, with(line)).await;
+    assert!(done, "{said}");
+    let packed = std::fs::read_to_string(main.join(".git/packed-refs")).expect("packed refs");
+    assert!(!packed.contains("refs/heads/a"), "{packed}");
+    for closed in ["config", "HEAD", "hooks/post-commit", "objects/x"] {
+        let line = format!("echo x >> {at}/.git/{closed}");
+        assert!(!run(&executor, with(line)).await.0, "{closed}");
+    }
+    let line = format!("cat {}/beside", root.display());
+    assert!(!run(&executor, with(line)).await.0);
 }
