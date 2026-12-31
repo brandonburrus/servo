@@ -237,10 +237,11 @@ impl FrontendServices for Services {
         let link = Arc::clone(&self.link);
         let work = tokio::spawn(async move {
             let said = AssertUnwindSafe(reply).catch_unwind().await;
+            let said =
+                said.unwrap_or_else(|_| Err(Error::Other("the command behind it panicked".into())));
             let aside = match said {
-                Ok(Ok(text)) => aside.with_text(Some(text)),
-                Ok(Err(error)) => aside.with_error(Some(error.to_string())),
-                Err(_) => aside.with_error(Some("the command behind it panicked".to_owned())),
+                Ok(text) => aside.with_text(Some(text)),
+                Err(error) => aside.with_error(Some(error.envelope())),
             };
             link.tell(&aside);
         });

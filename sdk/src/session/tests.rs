@@ -509,3 +509,102 @@ fn a_handle_that_cannot_say_claims_no_standing() {
     let handle: &dyn SessionRef = &Rooted(None, None);
     assert_eq!(handle.standing(), Standing::default());
 }
+
+#[test]
+fn a_child_that_is_no_agent_takes_nothing_that_only_an_agent_has() {
+    let spec = || ChildSpec::new("x");
+    let child = spec()
+        .with_system_prompt("p")
+        .with_model("a/b")
+        .without_tools()
+        .with_cwd("/x")
+        .with_max_depth(1);
+    assert!(child.check_child().is_ok());
+    let effort = ReasoningEffort::parse("high").unwrap();
+    for refused in [
+        spec().with_fork(true),
+        spec().with_workspace(AgentWorkspace::Own),
+        spec().with_read_only(true),
+        spec().with_allow_unenforced_read_only(true),
+        spec().with_effort(Some(effort)),
+        spec().with_instructions(Some("i".to_owned())),
+        spec().with_skills(vec!["s".to_owned()]),
+        spec().with_brief(AgentBrief::new("b", Vec::new())),
+        spec().with_label(Some("l".to_owned())),
+        spec().with_max_running(Some(1)),
+        spec().with_job(Some("1".to_owned())),
+        spec().with_step(Some("s#1".to_owned())),
+    ] {
+        let error = refused.check_child().unwrap_err().to_string();
+        assert!(error.contains("only an agent can have"), "{error}");
+        assert!(refused.check_agent().is_ok(), "{refused:?}");
+    }
+}
+
+#[test]
+fn an_agent_is_refused_two_things_that_exclude_each_other() {
+    let copy = ChildSpec::new("x").with_fork(true);
+    for own in [
+        copy.clone().with_model("a/b"),
+        copy.clone().with_system_prompt("p"),
+        copy.clone().with_instructions(Some("i".to_owned())),
+        copy.with_skills(vec!["s".to_owned()]),
+    ] {
+        let error = own.check_agent().unwrap_err().to_string();
+        assert!(
+            error.contains("a copy of this conversation keeps"),
+            "{error}"
+        );
+    }
+    let shared = AgentWorktree::new("/src", "agents/x", "abc", None).with_shared(true);
+    let reads = ChildSpec::new("x").with_read_only(true);
+    let own = reads.clone().with_workspace(AgentWorkspace::Own);
+    assert!(own.check_agent().is_err());
+    let of_a_run = reads.with_workspace(AgentWorkspace::Shared(shared));
+    assert!(of_a_run.check_agent().is_ok());
+}
+
+/// An agent is opened from its record, the first time too, so what is lost on the way there
+/// and back is lost for good.
+#[test]
+fn an_agent_comes_back_from_its_record_as_it_was_asked_for() {
+    let shared = AgentWorktree::new("/src", "agents/x", "abc", None).with_shared(true);
+    let limits = SpendLimits {
+        requests: Some(3),
+        ..SpendLimits::default()
+    };
+    let mut asked = ChildSpec::new("look")
+        .with_system_prompt("prompt")
+        .with_model("a/b")
+        .with_model_role(ModelRole::Summarizer)
+        .without_tools()
+        .with_commands(CommandFilter::Globs(vec!["job".to_owned()]))
+        .with_cwd("/work")
+        .with_max_depth(2)
+        .with_instructions(Some("be brief".to_owned()))
+        .with_skills(vec!["review".to_owned()])
+        .with_effort(Some(ReasoningEffort::parse("high").unwrap()))
+        .with_definition(Some(AgentDefinition::new(
+            "critic",
+            crate::Sha256Hex::new("00"),
+        )))
+        .with_fork(true)
+        .with_workspace(AgentWorkspace::Shared(shared))
+        .with_read_only(true)
+        .with_limits(limits)
+        .with_max_running(Some(4))
+        .with_step(Some("Test#3".to_owned()));
+    let record = asked.record(Some(&["job".to_owned()]), |text| text.to_uppercase());
+    assert_eq!(record.task, "LOOK");
+    assert_eq!(
+        record.granted.as_deref(),
+        Some(["job".to_owned()].as_slice())
+    );
+
+    asked.task = "again".to_owned();
+    asked.system_prompt = Some("PROMPT".to_owned());
+    asked.instructions = Some("BE BRIEF".to_owned());
+    asked.skills = vec!["REVIEW".to_owned()];
+    asked.step = Some("TEST#3".to_owned());
+    assert_eq!(ChildSpec::recorded(&record, "again".to_owned()), asked);
+}

@@ -97,7 +97,7 @@ impl Agents {
         };
         let mut setup = self.of(definition, Some(model))?;
         // It reads what is there, and an edit of its own is none it was asked for.
-        setup.worktree = false;
+        setup.workspace = servo_agent_sdk::AgentWorkspace::Given;
         let mut spec = self.placed_below(session, setup, options, task)?;
         spec.commands = without_agent(spec.commands);
         Ok(spec)

@@ -626,16 +626,16 @@ model was not fooled either way. It was one request for each run, not the separa
 | `SessionOps::own_model` with `OwnChoice` | One question to a model that no project setting chooses, with an answer schema, the most it can cost, and a limit. It belongs to no session, so its usage has [a line without one](usage-records.md#what-is-kept) |
 | `keyed` on `Input`, `message.queued`, `user.message`, and `permission.resolved` | The byte ranges that came from keystrokes or from the `voice` plugin. Completions, dictation by the system or another app, a line break or many characters that arrive at once, and what an [RPC](rpc.md) client sends without saying that it was typed are not `keyed`. Without the field nothing counts |
 | `undone`, a `plugin.event` of `checkpoints` | Which files `/undo` put back |
-| `HostContext::memories` | The [`MemoryStore`](memory.md#what-it-uses) |
-| `HostContext::workflow_sources` | The `WorkflowSources` of the `workflows` plugin: its guide, the workflows that are there, and a check of a draft |
-| `HostContext::agent_sources` | The `AgentSources` of the `agents` plugin: the definitions that are there, the folder for a new one, the text of a file for what a draft says, and what a text says |
-| `HostContext::skill_sources` | The `SkillSources` of the `skills` plugin, with the same four: the skills that are there, the folder for a new one, the text of a `SKILL.md` for what a draft says, and what a text says |
-| `HostContext::context_sources` | The `ContextSources` of the `context_files` plugin: the strategies with their weight, and the draft of a new line in the form of each |
+| `HostContext::service::<dyn MemoryStore>` | The [`MemoryStore`](memory.md#what-it-uses) |
+| `HostContext::service::<dyn WorkflowSources>` | The `WorkflowSources` of the `workflows` plugin: its guide, the workflows that are there, and a check of a draft |
+| `HostContext::service::<dyn AgentSources>` | The `AgentSources` of the `agents` plugin: the definitions that are there, the folder for a new one, the text of a file for what a draft says, and what a text says |
+| `HostContext::service::<dyn SkillSources>` | The `SkillSources` of the `skills` plugin, with the same four: the skills that are there, the folder for a new one, the text of a `SKILL.md` for what a draft says, and what a text says |
+| `HostContext::service::<dyn ContextSources>` | The `ContextSources` of the `context_files` plugin: the strategies with their weight, and the draft of a new line in the form of each |
 | `NewSession::with_purpose` and `with_read_only`, `Command::purpose`, and `PastSession::purpose` | The [review](#reviewing-with-a-model): a session with a command of its own, read-only where the sandbox can hold it to that, and its purpose in the log |
 | `ConfigAdmin::draft_project_rule` and `add_project_rule` | The exact text of the `.servo.json` with a stricter rule for a command, and writing just that with the project still trusted. No looser rule can be asked for |
-| `HostContext::hook_sources` | The `HookSources` of the `hooks` plugin: the programs that its handlers run |
+| `HostContext::service::<dyn HookSources>` | The `HookSources` of the `hooks` plugin: the programs that its handlers run |
 | `ConfigAdmin::draft_project_hook` and `add_project_hook` | The same for a handler that runs a program |
-| `HostContext::mcp_sources` | The `McpSources` of the `mcp` plugin: the servers that are configured and approved, and the [kept](mcp.md#prompts-and-resources) names and read-only tags of their tools |
+| `HostContext::service::<dyn McpSources>` | The `McpSources` of the `mcp` plugin: the servers that are configured and approved, and the [kept](mcp.md#prompts-and-resources) names and read-only tags of their tools |
 | `PastCommand::given` | The here-documents of an `mcp-<server>` command, where its arguments can stand |
 | `NewSession::with_only_command`, `Command::preview`, and `SwitchTo::Aside` | The session that [makes an update outside the project](#something-wrong-outside-the-project): [one command](permissions.md#a-session-with-one-command), what the owner reads before each call, and a start in the background |
 | `ConfigAdmin::write_project_part` | Writes one agent definition or one `SKILL.md` of the project and keeps trust for exactly that. It refuses every other file, a link on the way, and a project that changed since it was trusted |

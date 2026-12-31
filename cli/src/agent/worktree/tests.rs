@@ -8,8 +8,8 @@ use servo_agent_core::{
 #[cfg(target_os = "macos")]
 use servo_agent_core::{GuardedFile, PermissionsConfig};
 use servo_agent_sdk::{
-    AgentDefinition, AgentProgram, ApprovalReport, ChildSpawnSpec, ChildSpec, ProgramPlace,
-    Sha256Hex, protocol::ApprovalPolicy,
+    AgentDefinition, AgentProgram, AgentWorkspace, ApprovalReport, ChildSpawnSpec, ChildSpec,
+    ProgramPlace, Sha256Hex, protocol::ApprovalPolicy,
 };
 
 use super::*;
@@ -232,7 +232,7 @@ impl World {
 
 fn spec(label: &str) -> ChildSpec {
     ChildSpec::new("go")
-        .with_worktree(true)
+        .with_workspace(AgentWorkspace::Own)
         .with_label(Some(label.to_owned()))
 }
 
@@ -333,7 +333,7 @@ fn an_agent_is_called_by_its_label_or_its_definition() {
                 setup.worktree.expect("a worktree").branch
             };
             let named = ChildSpec::new("go")
-                .with_worktree(true)
+                .with_workspace(AgentWorkspace::Own)
                 .with_definition(Some(AgentDefinition::new("reviewer", Sha256Hex::new("00"))));
             assert_eq!(branch(&named), "agents/reviewer");
             assert_eq!(
@@ -354,8 +354,6 @@ fn an_agent_that_cannot_have_a_worktree_is_refused_and_leaves_nothing() {
             let refused = |spec: &ChildSpec, cwd: &Path| {
                 world.prepare(spec, cwd).expect_err("refused").to_string()
             };
-            let both = refused(&spec("parser").with_read_only(true), &world.project);
-            assert!(both.contains("cannot be read-only"), "{both}");
             let outside = refused(&spec("parser"), &world.home);
             assert!(outside.contains("is not in a git checkout"), "{outside}");
             put(

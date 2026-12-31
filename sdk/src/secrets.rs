@@ -7,12 +7,13 @@
 //! host that never links one sees content unchanged.
 
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde::Serialize;
 
 use crate::Result;
+use crate::service::ServiceHandle;
 
 /// A secret value.
 ///
@@ -123,30 +124,45 @@ impl fmt::Display for SecretName {
     }
 }
 
-/// A plugin's way to the build's secret store after it has registered.
-///
-/// A plugin registers before the secrets plugin may have, and reads a value only
-/// later, when a command runs or a connection opens. The handle is filled once the
-/// whole set is registered, so [`store`](Self::store) is empty only when no enabled
-/// plugin contributed a store. A reload builds a fresh set and a fresh handle.
-#[derive(Clone, Default)]
-pub struct SecretsHandle {
-    cell: Arc<OnceLock<Option<Arc<dyn SecretStore>>>>,
-}
+/// A plugin's way to the build's secret store after it has registered. It reads: no plugin can
+/// put another store behind it.
+pub type SecretsHandle = ServiceHandle<dyn SecretStore>;
 
-impl SecretsHandle {
-    /// A handle with nothing behind it yet.
-    #[cfg(any(feature = "host", test))]
+crate::service::services!(
+    dyn SecretStore => "a secret store",
+    dyn Redactor => "a redactor",
+);
+
+/// A [`ServiceSlot`](crate::ServiceSlot) for the store alone, where no set of plugins fills one.
+#[cfg(any(feature = "host", test))]
+#[derive(Clone, Debug, Default)]
+pub struct SecretsSlot(crate::service::ServiceSlot);
+
+#[cfg(any(feature = "host", test))]
+impl SecretsSlot {
+    /// One with nothing in it yet.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The store behind the handle, or `None` when the build has none or the set is
-    /// still registering.
+    /// What reads it.
+    #[must_use]
+    pub fn handle(&self) -> SecretsHandle {
+        self.0.handle()
+    }
+
+    /// Fill it. A second call is ignored.
+    pub fn provide(&self, store: Option<Arc<dyn SecretStore>>) {
+        self.0.fill_with(store);
+    }
+}
+
+impl SecretsHandle {
+    /// The store, as [`get`](Self::get) gives it.
     #[must_use]
     pub fn store(&self) -> Option<Arc<dyn SecretStore>> {
-        self.cell.get().and_then(Clone::clone)
+        self.get()
     }
 
     /// Whether the store behind the handle is currently blocked waiting for the
@@ -154,65 +170,6 @@ impl SecretsHandle {
     #[must_use]
     pub fn waiting_for_user(&self) -> bool {
         self.store().is_some_and(|store| store.waiting_for_user())
-    }
-}
-
-/// The host's writable end of a [`SecretsHandle`].
-///
-/// Only the host holds this; a plugin is given the read-only handle from
-/// [`handle`](Self::handle), so one plugin cannot replace the build's secret
-/// store behind another's back. A reload builds a fresh slot and handle.
-#[derive(Clone, Default)]
-#[cfg(any(feature = "host", test))]
-pub struct SecretsSlot {
-    cell: Arc<OnceLock<Option<Arc<dyn SecretStore>>>>,
-}
-
-#[cfg(any(feature = "host", test))]
-impl fmt::Debug for SecretsSlot {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SecretsSlot")
-            .field("provided", &self.cell.get().is_some())
-            .finish()
-    }
-}
-
-#[cfg(any(feature = "host", test))]
-impl SecretsSlot {
-    /// A slot with nothing behind it yet.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// The read-only handle to give the registry and, through it, plugins.
-    #[must_use]
-    pub fn handle(&self) -> SecretsHandle {
-        SecretsHandle {
-            cell: Arc::clone(&self.cell),
-        }
-    }
-
-    /// Fill the store. The host calls this once, after every plugin registered;
-    /// a second call is ignored.
-    pub fn provide(&self, store: Option<Arc<dyn SecretStore>>) {
-        let _ = self.cell.set(store);
-    }
-}
-
-impl PartialEq for SecretsHandle {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.cell, &other.cell)
-    }
-}
-
-impl Eq for SecretsHandle {}
-
-impl fmt::Debug for SecretsHandle {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SecretsHandle")
-            .field("store", &self.store().map(|store| store.id().to_owned()))
-            .finish()
     }
 }
 

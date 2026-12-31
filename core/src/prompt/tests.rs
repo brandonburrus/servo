@@ -21,8 +21,8 @@ fn with_base(other: Registry) -> Contributions {
     contributions
 }
 
-fn registry(plugin: &str, blocks: Vec<Arc<dyn PromptContribution>>) -> Registry {
-    let mut registry = Registry::new(plugin);
+fn registry(plugin: &str, priority: i32, blocks: Vec<Arc<dyn PromptContribution>>) -> Registry {
+    let mut registry = Registry::prioritized(plugin, priority.into());
     for block in blocks {
         registry.prompt(block);
     }
@@ -31,7 +31,7 @@ fn registry(plugin: &str, blocks: Vec<Arc<dyn PromptContribution>>) -> Registry 
 
 fn register(plugin: &str, blocks: Vec<Arc<dyn PromptContribution>>) -> Contributions {
     let mut contributions = Contributions::default();
-    contributions.add(registry(plugin, blocks));
+    contributions.add(registry(plugin, 0, blocks));
     contributions
 }
 
@@ -181,7 +181,7 @@ async fn the_sizes_account_for_every_byte() {
 
 #[tokio::test]
 async fn a_contribution_below_the_index_renders_between_the_base_and_it() {
-    let contributions = with_base(registry("jobs", vec![Stub::text("status", 50)]));
+    let contributions = with_base(registry("jobs", 0, vec![Stub::text("status", 50)]));
     let prompt = render(
         &env(),
         &contributions,
@@ -204,7 +204,7 @@ async fn a_contribution_below_the_index_renders_between_the_base_and_it() {
 
 #[tokio::test]
 async fn a_contribution_above_the_index_renders_before_the_closing_line() {
-    let contributions = with_base(registry("agents_md", vec![Stub::text("root", 150)]));
+    let contributions = with_base(registry("agents_md", 0, vec![Stub::text("root", 150)]));
     let prompt = render(
         &env(),
         &contributions,
@@ -223,6 +223,7 @@ async fn a_contribution_above_the_index_renders_before_the_closing_line() {
 async fn a_contribution_that_renders_nothing_leaves_no_separator_but_keeps_its_neighbours() {
     let contributions = with_base(registry(
         "skills",
+        0,
         vec![Stub::silent("none", 40), Stub::text("list", 60)],
     ));
     let prompt = render(&env(), &contributions, &[], SYSTEM_PROMPT_WARN_LIMIT).await;
@@ -238,8 +239,8 @@ async fn a_contribution_that_renders_nothing_leaves_no_separator_but_keeps_its_n
 #[tokio::test]
 async fn priority_orders_blocks_that_chose_the_same_order() {
     let mut contributions = base_only();
-    contributions.add(registry("late", vec![Stub::text("late", 50)]).with_priority(10.into()));
-    contributions.add(registry("early", vec![Stub::text("early", 50)]).with_priority((-10).into()));
+    contributions.add(registry("late", 10, vec![Stub::text("late", 50)]));
+    contributions.add(registry("early", -10, vec![Stub::text("early", 50)]));
     let prompt = render(&env(), &contributions, &[], SYSTEM_PROMPT_WARN_LIMIT).await;
     let ids: Vec<&str> = prompt.sizes().iter().map(|size| size.id.as_str()).collect();
     assert_eq!(
@@ -251,7 +252,7 @@ async fn priority_orders_blocks_that_chose_the_same_order() {
 
 #[tokio::test]
 async fn a_base_handed_in_replaces_the_registered_one_where_it_sat() {
-    let contributions = with_base(registry("other", vec![Stub::text("block", 0)]));
+    let contributions = with_base(registry("other", 0, vec![Stub::text("block", 0)]));
     let prompt = render_with(
         &env(),
         &contributions,
@@ -289,7 +290,7 @@ async fn a_base_handed_in_reaches_a_set_with_no_base_block() {
 
 #[tokio::test]
 async fn output_instructions_of_the_users_own_take_the_place_of_the_closing_line() {
-    let contributions = with_base(registry("other", vec![Stub::text("block", 150)]));
+    let contributions = with_base(registry("other", 0, vec![Stub::text("block", 150)]));
     let render = async |own| {
         let limit = SYSTEM_PROMPT_WARN_LIMIT;
         let said = Said {
@@ -345,6 +346,7 @@ async fn a_set_with_no_blocks_renders_the_closing_line_alone() {
 async fn two_blocks_with_one_id_share_a_budget_line() {
     let contributions = with_base(registry(
         "context",
+        0,
         vec![Stub::text("meter", 20), Stub::text("meter", 30)],
     ));
     let prompt = render(&env(), &contributions, &[], SYSTEM_PROMPT_WARN_LIMIT).await;
@@ -452,6 +454,7 @@ impl PromptContribution for Slow {
 async fn blocks_are_placed_by_order_however_long_each_takes() {
     let contributions = with_base(registry(
         "plugin",
+        0,
         vec![Arc::new(Slow("slow", -10)), Stub::text("quick", -5)],
     ));
 
@@ -504,7 +507,7 @@ fn blocks(prompt: &Prompt) -> Vec<(&str, &str)> {
 /// lines that join them. The closing line is the base's second block.
 #[tokio::test]
 async fn sections_say_where_each_block_stands() {
-    let contributions = with_base(registry("jobs", vec![Stub::text("status", 50)]));
+    let contributions = with_base(registry("jobs", 0, vec![Stub::text("status", 50)]));
     let prompt = render(
         &env(),
         &contributions,
@@ -677,7 +680,7 @@ async fn a_command_that_comes_and_goes_moves_what_is_after_the_index() {
 /// that has cached the prompt of one goes on from there for the other.
 #[tokio::test]
 async fn two_folders_share_everything_before_the_environment() {
-    let contributions = with_base(registry("agents_md", vec![Stub::text("root", 150)]));
+    let contributions = with_base(registry("agents_md", 0, vec![Stub::text("root", 150)]));
     let about = HostBlock {
         id: "agent.about".to_owned(),
         order: 1_000,

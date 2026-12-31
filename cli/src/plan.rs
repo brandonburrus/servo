@@ -773,7 +773,7 @@ impl SessionPlan {
             reasoning_selector,
             identity,
             changes,
-            accounts: SpendingSources::new(prepared.plugins.spending_sources()),
+            accounts: SpendingSources::new(prepared.plugins.spending_source()),
             context,
             hosting,
             handle,
