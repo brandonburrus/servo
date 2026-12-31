@@ -252,7 +252,7 @@ impl SessionStartHook for Lifecycle {
         self.connections.confine(move || session.confinement());
         // Started in the background: a hook that waits on a slow server would be
         // timed out and switched off for the session.
-        self.connections.warm(ctx.cwd());
+        self.connections.warm();
         Ok(SessionStartAnswer::Continue)
     }
 }

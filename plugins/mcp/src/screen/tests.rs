@@ -273,7 +273,6 @@ impl Desk {
         let screen = Screen::new(
             Arc::clone(&self.setup),
             Arc::clone(&self.session.hub),
-            PathBuf::from("/work"),
             &self.said,
             self.session.clone(),
         );
@@ -733,7 +732,7 @@ async fn typed_changes_apply_to_the_session_at_once_and_leave_the_others_running
     let resolved = testing::resolved(&["one"]);
     let desk = Desk::new(resolved, Fake::serving());
     let one = desk.setup.connections.get("one").unwrap();
-    one.tools(std::path::Path::new("/work")).await.expect("up");
+    one.tools().await.expect("up");
     desk.then(testing::resolved(&["one", "two"]));
     let hub = Arc::clone(&desk.session.hub);
     let slash = crate::slash::McpSlash::new(Arc::clone(&desk.setup), Arc::clone(&hub));

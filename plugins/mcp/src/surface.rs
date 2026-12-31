@@ -125,7 +125,8 @@ impl AddRequest {
 
     /// The validated definition, and the scope to write it to.
     ///
-    /// The entry is parsed exactly as config is when it is read back, so nothing is
+    /// The entry is parsed as config is when it is read back, and [`admin::add_edit`] checks it
+    /// once more for the scope, so nothing is
     /// written that the plugin would refuse to load. Every flag that was given is put
     /// in the entry, so a flag for the other transport is refused by the config's own
     /// rules rather than by a second set kept here.
@@ -375,13 +376,13 @@ pub fn logout_report(name: &str, was: bool) -> String {
 /// The widest a status reason or a tool description gets in a listing, in characters.
 const CELL_WIDTH: usize = 100;
 
-/// What a server runs or where it is and what it is given, one line for each, with every
+/// Everything of a definition that an approval covers, one line for each, with every
 /// value written out. It is for whoever approves the server.
 #[must_use]
 pub fn definition_text(def: &ServerDef) -> String {
     let mut text = String::new();
-    let mut last = "";
-    for (name, value) in crate::screen::definition(&def.transport, true) {
+    let mut last = String::new();
+    for (name, value) in crate::screen::definition(def, true) {
         let name = if name.is_empty() { last } else { name };
         text.push_str(&format!("  {name}: {value}\n"));
         last = name;

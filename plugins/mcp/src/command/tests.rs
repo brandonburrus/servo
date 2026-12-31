@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use super::*;
 use crate::config::Resolved;
 use crate::testing::capture::{self, Capture, Closed};
@@ -54,7 +56,7 @@ fn command(fake: &Arc<Fake>) -> McpCommand {
 }
 
 async fn run(command: &McpCommand, words: &[&str]) -> Outcome {
-    command.run(&argv(words), None, Path::new(CWD), None).await
+    command.run(&argv(words), None, None).await
 }
 
 fn invocation(words: &[&str]) -> Invocation {
@@ -303,7 +305,6 @@ async fn json_dash_reads_the_object_from_stdin() {
         .run(
             &argv(&["echo", "--json", "-"]),
             Some(br#"{"text":"from stdin"}"#),
-            Path::new(CWD),
             None,
         )
         .await;
@@ -971,7 +972,6 @@ async fn before_the_directory_is_known_no_server_is_started_to_read_tags() {
     );
     assert_eq!(fake.attempts(), 0);
 
-    run(&command, &["pid"]).await;
     let (io, _, _) = capture::io();
     command
         .invoke(invocation(&["pid"]), io)
@@ -1026,9 +1026,7 @@ async fn run_read_only(command: &McpCommand, words: &[&str]) -> Outcome {
         command: "mcp-fixture".to_owned(),
         session: None,
     };
-    command
-        .run(&argv(words), None, Path::new(CWD), Some(&hold))
-        .await
+    command.run(&argv(words), None, Some(&hold)).await
 }
 
 #[tokio::test]
@@ -1431,4 +1429,27 @@ async fn reading_a_resource_changes_nothing() {
     assert_eq!(effect, CommandEffect::Session);
     let effect = command.effect(&argv(&["--resources"])).await;
     assert_eq!(effect, CommandEffect::Session);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_call_ends_and_leaves_no_stuck_connection() {
+    let fake = Arc::new(Fake::serving());
+    let command = command(&fake);
+    fake.hang();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let (io, _, _) = capture::io();
+    let call = invocation(&["slow", "--ms", "300000"]).with_cancel(cancel.clone());
+
+    let (outcome, ()) = tokio::join!(command.invoke(call, io), async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        cancel.cancel();
+    });
+    outcome.expect_err("was cancelled");
+
+    let (io, _, _) = capture::io();
+    command
+        .invoke(invocation(&["pid"]), io)
+        .await
+        .expect("runs");
+    assert_eq!(fake.attempts(), 2);
 }

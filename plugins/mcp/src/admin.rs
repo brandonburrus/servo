@@ -9,7 +9,7 @@ use serde_json::Value;
 use servo_agent_sdk::{ConfigScope, Confinement, SecretsHandle, SettingChange, SettingEdit};
 use url::Url;
 
-use crate::config::{Resolved, ServerDef, Transport};
+use crate::config::{self, Resolved, ServerDef, Transport};
 use crate::connection::{Connections, Status, Transports};
 use crate::error::{Kind, McpError};
 use crate::oauth::LoginPlan;
@@ -110,19 +110,19 @@ pub async fn overview(
     confinement: Option<Confinement>,
 ) -> Vec<Row> {
     let connections = Connections::new(resolved.clone(), secrets, Arc::new(Transports));
+    connections.called_from(cwd);
     connections.confine(move || confinement.clone());
-    let rows = rows(&connections, resolved, cwd).await;
+    let rows = rows(&connections, resolved).await;
     connections.shutdown().await;
     rows
 }
 
 /// [`overview`] over connections that already exist, such as a session's.
-pub(crate) async fn rows(connections: &Connections, resolved: &Resolved, cwd: &Path) -> Vec<Row> {
+pub(crate) async fn rows(connections: &Connections, resolved: &Resolved) -> Vec<Row> {
     let probes = connections.servers().map(|server| {
         let server = Arc::clone(server);
-        let cwd = cwd.to_path_buf();
         async move {
-            let status = tokio::time::timeout(PROBE_TIMEOUT, server.status(&cwd))
+            let status = tokio::time::timeout(PROBE_TIMEOUT, server.status())
                 .await
                 .unwrap_or_else(|_| Status::Failed("it did not answer in time".to_owned()));
             let entry = server.entry();
@@ -191,9 +191,10 @@ pub async fn tools(
 ) -> Result<Vec<ToolInfo>, McpError> {
     in_use(resolved, name)?;
     let connections = Connections::new(resolved.clone(), secrets, Arc::new(Transports));
+    connections.called_from(cwd);
     connections.confine(move || confinement.clone());
     let server = connections.get(name).expect("the server was just found");
-    let listed = server.tools(cwd).await;
+    let listed = server.tools().await;
     connections.shutdown().await;
     let mut tools: Vec<ToolInfo> = listed?.iter().map(ToolInfo::from_tool).collect();
     tools.sort_by(|a, b| a.name.cmp(&b.name));
@@ -261,6 +262,7 @@ pub fn add_edit(
             ),
         ));
     }
+    config::check_for(def, scope)?;
     let mut entry = def.to_json();
     if def.disabled {
         entry["disabled"] = Value::Bool(true);

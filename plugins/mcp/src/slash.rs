@@ -1,7 +1,6 @@
 //! `/mcp`: the same operations as `servo mcp`, typed into a session.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 use std::result::Result as StdResult;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -68,12 +67,6 @@ impl McpSlash {
         }
     }
 
-    /// Where the session's servers run: its own directory once it has started.
-    fn cwd(&self) -> PathBuf {
-        let caller = std::env::current_dir().unwrap_or_default();
-        self.setup.connections.cwd_or(&caller)
-    }
-
     async fn dispatch(
         &self,
         args: &str,
@@ -83,7 +76,7 @@ impl McpSlash {
         let words = split_words(args)?;
         let Some((form, rest)) = words.split_first() else {
             let (setup, hub) = (Arc::clone(&self.setup), Arc::clone(&self.hub));
-            let screen = Screen::new(setup, hub, self.cwd(), services, Arc::clone(session));
+            let screen = Screen::new(setup, hub, services, Arc::clone(session));
             return match screen.run().await? {
                 Ran::Closed => Ok(()),
                 Ran::NoPages => self.ls(services).await,
@@ -122,7 +115,7 @@ impl McpSlash {
             .get(name)
             .ok_or_else(|| admin::unknown_server(&self.setup.resolved, name))?;
         let tools: Vec<ToolInfo> = server
-            .tools(&self.cwd())
+            .tools()
             .await?
             .iter()
             .map(ToolInfo::from_tool)
@@ -260,7 +253,7 @@ impl McpSlash {
     /// The session's own connections, started if they have not been, so a server that
     /// will not start is reported where it is listed.
     async fn ls(&self, services: &dyn FrontendServices) -> StdResult<(), Fail> {
-        let rows = admin::rows(&self.setup.connections, &self.setup.resolved, &self.cwd()).await;
+        let rows = admin::rows(&self.setup.connections, &self.setup.resolved).await;
         services.print(&table(&rows));
         Ok(())
     }

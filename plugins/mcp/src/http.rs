@@ -222,14 +222,20 @@ fn apply_custom_headers(
     Ok(request)
 }
 
-/// A 401 or 403 that carries a `WWW-Authenticate` challenge, as the error that asks for it.
+/// A 401, or a 403 that carries a `WWW-Authenticate` challenge, as the error that asks for it.
+/// A 401 asks for a login with or without one, as it does on the older transport.
 fn reject_auth_challenge(response: &reqwest::Response) -> Result<(), Failure> {
     let status = response.status();
     if !matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
         return Ok(());
     }
     let Some(challenge) = response.headers().get(WWW_AUTHENTICATE) else {
-        return Ok(());
+        return match status {
+            StatusCode::UNAUTHORIZED => Err(StreamableHttpError::AuthRequired(
+                AuthRequiredError::new(String::new()),
+            )),
+            _ => Ok(()),
+        };
     };
     let challenge = challenge
         .to_str()

@@ -2,17 +2,17 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use rmcp::RoleClient;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, DEFAULT_MRTR_MAX_ROUNDS, ErrorCode,
-    ErrorData, GetPromptRequestParams, GetPromptResult, InputRequest, InputRequests,
-    InputRequiredResult, InputResponses, ReadResourceRequestParams, ReadResourceResult, Task,
-    TaskStatus, Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ClientRequest,
+    DEFAULT_MRTR_MAX_ROUNDS, ErrorCode, ErrorData, GetPromptRequestParams, GetPromptResult,
+    InputRequest, InputRequests, InputRequiredResult, InputResponses, PingRequest,
+    ReadResourceRequestParams, ReadResourceResult, Task, TaskStatus, Tool,
 };
 use rmcp::service::{Peer, ServiceError};
 use servo_agent_sdk::{ConfigScope, Confinement, GivenServers, SecretsHandle};
@@ -44,8 +44,12 @@ const RETRY_DELAYS: [Duration; 3] = [
 const CONNECT_BUDGET: Duration = Duration::from_secs(75);
 
 /// How long a failed connection attempt is remembered, so queued callers do not
-/// each pay for the same retry cycle.
+/// each pay for the same attempt.
 const FAILURE_CACHE: Duration = Duration::from_secs(5);
+
+/// How long an attempt has to take for its failure to be remembered even where another
+/// attempt could not have helped, such as a handshake that never ends.
+const COSTLY: Duration = Duration::from_secs(5);
 
 /// How long listing a server's tools may take before it is reported as stuck.
 const LIST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -53,6 +57,14 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 /// The message rmcp uses for a streamable HTTP response stream that ended
 /// before its final response. A request is not safe to repeat after that.
 const STREAM_CLOSED: &str = "streamable HTTP response stream closed before its final response";
+
+/// How often a request whose time is up is looked at again while the owner still has a
+/// question of its server.
+const WHILE_ASKED: Duration = Duration::from_millis(100);
+
+/// How long a server has to answer a ping after a call to it was given up. A command that is
+/// cancelled has three seconds to leave.
+const PING_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How long closing the connections at session end may take, in all.
 ///
@@ -72,10 +84,40 @@ struct Live {
     client: Client,
     /// Told by the handler when the server says that a list changed.
     stale: Arc<Stale>,
+    /// How many requests are out on it.
+    busy: Arc<AtomicUsize>,
+    /// Its tools, once it has listed them. What they are tagged as holds for this connection
+    /// only.
+    tools: Option<Arc<Vec<Tool>>>,
     /// The program's last words, for stdio servers.
     stderr: Option<Arc<StderrTail>>,
     /// Keeps the shelf as the server lists it, and ends with the connection.
     following: JoinSet<()>,
+}
+
+/// A connection that is up, as whoever makes a request on it holds it.
+#[derive(Clone)]
+struct Line {
+    peer: Peer<RoleClient>,
+    generation: u64,
+    stale: Arc<Stale>,
+    busy: Arc<AtomicUsize>,
+}
+
+/// One request that is out, until it is answered or given up.
+struct Out(Arc<AtomicUsize>);
+
+impl Line {
+    fn out(&self) -> Out {
+        self.busy.fetch_add(1, Ordering::AcqRel);
+        Out(Arc::clone(&self.busy))
+    }
+}
+
+impl Drop for Out {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 /// Everything a start needs. `cwd` is where a stdio server runs.
@@ -321,14 +363,81 @@ pub(crate) enum Status {
 
 #[derive(Default)]
 struct State {
-    live: Option<Live>,
-    tools: Option<Arc<Vec<Tool>>>,
+    link: Link,
     next_generation: u64,
-    failure: Option<CachedFailure>,
+}
+
+/// How a server stands between two requests.
+#[derive(Default)]
+enum Link {
+    /// Not started yet, or stopped.
+    #[default]
+    Down,
+    /// The last attempt failed.
+    Failed(CachedFailure),
+    /// Started. Whether it still answers is known by asking it: see [`State::line`].
+    Up(Live),
+}
+
+impl State {
+    /// The connection that is up as `generation`, unless a newer one took its place.
+    fn live(&mut self, generation: u64) -> Option<&mut Live> {
+        match &mut self.link {
+            Link::Up(live) if live.generation == generation => Some(live),
+            _ => None,
+        }
+    }
+
+    /// The connection, when it can take a request.
+    fn line(&self) -> Option<Line> {
+        // `is_closed` stays false after the transport ends (the server exited while
+        // idle), so the transport is asked as well.
+        let Link::Up(live) = &self.link else {
+            return None;
+        };
+        if live.client.is_closed() || live.client.peer().is_transport_closed() {
+            return None;
+        }
+        Some(Line {
+            peer: live.client.peer().clone(),
+            generation: live.generation,
+            stale: Arc::clone(&live.stale),
+            busy: Arc::clone(&live.busy),
+        })
+    }
+
+    /// What stands in place of an attempt: a connection, or a failure that is recent.
+    /// Whatever else there was is dropped, so a program that died is not left running
+    /// half-way when the next one starts.
+    fn settled(&mut self) -> Option<Result<Line, McpError>> {
+        if let Some(line) = self.line() {
+            return Some(Ok(line));
+        }
+        if let Link::Failed(failure) = &self.link
+            && Instant::now() < failure.until
+        {
+            return Some(Err(failure.error.clone()));
+        }
+        self.link = Link::Down;
+        None
+    }
+
+    /// What the program on `generation` wrote to its standard error, if anything.
+    fn said(&mut self, generation: u64) -> Option<String> {
+        let tail = self.live(generation)?.stderr.as_ref()?;
+        Some(tail.text()).filter(|text| !text.is_empty())
+    }
+
+    /// Drop a connection only when it is still the one the failed request used.
+    fn drop_generation(&mut self, generation: u64) {
+        if self.live(generation).is_some() {
+            self.link = Link::Down;
+        }
+    }
 }
 
 /// A failed connection attempt, with whether remembering it can spare queued
-/// callers the same retry cycle.
+/// callers another like it.
 struct ConnectFailure {
     error: McpError,
     remember: bool,
@@ -526,11 +635,11 @@ impl Server {
         &self.entry.def.name
     }
 
-    /// A live peer and its generation, connecting first when there is none.
+    /// A connection that is up, which is made first when there is none.
     ///
     /// The state lock is only held while inspecting or installing the connection;
     /// one caller performs the attempt and the others wait to share its result.
-    async fn ready(&self, cwd: &Path) -> Result<(Peer<RoleClient>, u64), McpError> {
+    async fn ready(&self) -> Result<Line, McpError> {
         if let Some(server) = &self.entry.given
             && !self.given.has(server)
         {
@@ -541,19 +650,9 @@ impl Server {
         }
         let mut shutdown = self.shutdown.subscribe();
         let epoch = *shutdown.borrow();
-        let mut state = self.state.lock().await;
-        if let Some(ready) = live_peer(&state) {
-            return Ok(ready);
+        if let Some(settled) = self.state.lock().await.settled() {
+            return settled;
         }
-        // A closed connection is dropped before the next is made, so a program
-        // that died is not left running half-way.
-        if state.live.take().is_some() {
-            state.tools = None;
-        }
-        if let Some(error) = cached_failure(&state) {
-            return Err(error);
-        }
-        drop(state);
 
         let _connecting = tokio::select! {
             connecting = self.connecting.lock() => connecting,
@@ -564,22 +663,15 @@ impl Server {
         }
         let generation = {
             let mut state = self.state.lock().await;
-            if let Some(ready) = live_peer(&state) {
-                return Ok(ready);
+            if let Some(settled) = state.settled() {
+                return settled;
             }
-            if state.live.take().is_some() {
-                state.tools = None;
-            }
-            if let Some(error) = cached_failure(&state) {
-                return Err(error);
-            }
-            state.failure = None;
             state.next_generation = state.next_generation.wrapping_add(1).max(1);
             state.next_generation
         };
 
         let attempt = tokio::select! {
-            result = tokio::time::timeout(CONNECT_BUDGET, self.connect(cwd)) => match result {
+            result = tokio::time::timeout(CONNECT_BUDGET, self.connect(generation)) => match result {
                 Ok(result) => result,
                 Err(_) => Err(ConnectFailure {
                     error: McpError::connect(
@@ -605,20 +697,23 @@ impl Server {
         }
         match attempt {
             Ok(mut live) => {
-                live.generation = generation;
-                let peer = live.client.peer().clone();
+                let line = Line {
+                    peer: live.client.peer().clone(),
+                    generation,
+                    stale: Arc::clone(&live.stale),
+                    busy: Arc::clone(&live.busy),
+                };
                 live.following.spawn(Arc::clone(&self.shelf).follow(
-                    peer.clone(),
+                    line.peer.clone(),
                     Arc::clone(&live.stale),
                     self.name().to_owned(),
                 ));
-                state.live = Some(live);
-                state.failure = None;
-                Ok((peer, generation))
+                state.link = Link::Up(live);
+                Ok(line)
             }
             Err(failure) => {
                 if failure.remember && failure.error.kind() == Kind::Connect {
-                    state.failure = Some(CachedFailure {
+                    state.link = Link::Failed(CachedFailure {
                         error: failure.error.clone(),
                         until: Instant::now() + self.failure_cache,
                     });
@@ -635,17 +730,18 @@ impl Server {
         )
     }
 
-    async fn connect(&self, cwd: &Path) -> Result<Live, ConnectFailure> {
+    async fn connect(&self, generation: u64) -> Result<Live, ConnectFailure> {
         if !self.entry.approved {
             return Err(ConnectFailure {
                 error: McpError::needs_approval(self.name()),
                 remember: false,
             });
         }
-        let cwd = stdio_cwd(&self.entry, cwd).map_err(|error| ConnectFailure {
+        let cwd = stdio_cwd(&self.entry, &self.place.folder()).map_err(|error| ConnectFailure {
             error,
             remember: false,
         })?;
+        let begun = Instant::now();
         let mut attempt = 0;
         loop {
             let stale = Arc::<Stale>::default();
@@ -667,9 +763,11 @@ impl Server {
             {
                 Ok((client, stderr)) => {
                     return Ok(Live {
-                        generation: 0,
+                        generation,
                         client,
                         stale,
+                        busy: Arc::default(),
+                        tools: None,
                         stderr,
                         following: JoinSet::new(),
                     });
@@ -688,7 +786,7 @@ impl Server {
                 Err(failure) => {
                     return Err(ConnectFailure {
                         error: failure.error,
-                        remember: failure.retry,
+                        remember: failure.retry || begun.elapsed() >= COSTLY,
                     });
                 }
             }
@@ -696,9 +794,9 @@ impl Server {
     }
 
     /// The server's tools, fetched on first use and again after it says they changed.
-    pub(crate) async fn tools(&self, cwd: &Path) -> Result<Arc<Vec<Tool>>, McpError> {
+    pub(crate) async fn tools(&self) -> Result<Arc<Vec<Tool>>, McpError> {
         let _listing = self.listing.lock().await;
-        self.list(cwd).await.map(|(tools, _)| tools)
+        self.list(false).await.map(|(tools, _)| tools)
     }
 
     /// The names of its tools as it listed them last, without starting it.
@@ -709,73 +807,58 @@ impl Server {
     /// The tools, when the server is up and has listed them.
     pub(crate) fn known_tools(&self) -> Option<Arc<Vec<Tool>>> {
         let state = self.state.try_lock().ok()?;
-        live_peer(&state)?;
-        state.tools.clone()
+        state.line()?;
+        match &state.link {
+            Link::Up(live) => live.tools.clone(),
+            Link::Down | Link::Failed(_) => None,
+        }
     }
 
     /// The server's tools as it lists them now, and the connection that listed them. A
     /// server need not say that a tool's tags changed, so what decides on them cannot
     /// use the kept list, and holds for that connection only: see
     /// [`call_checked`](Self::call_checked).
-    pub(crate) async fn current_tools(
-        &self,
-        cwd: &Path,
-    ) -> Result<(Arc<Vec<Tool>>, u64), McpError> {
+    pub(crate) async fn current_tools(&self) -> Result<(Arc<Vec<Tool>>, u64), McpError> {
         let _listing = self.listing.lock().await;
-        self.state.lock().await.tools = None;
-        self.list(cwd).await
+        self.list(true).await
     }
 
-    /// Run with `listing` held.
-    async fn list(&self, cwd: &Path) -> Result<(Arc<Vec<Tool>>, u64), McpError> {
+    /// Run with `listing` held. The kept list will not do when it has to be `fresh`.
+    async fn list(&self, fresh: bool) -> Result<(Arc<Vec<Tool>>, u64), McpError> {
         loop {
-            let (peer, generation) = self.ready(cwd).await?;
-            let mut state = self.state.lock().await;
-            if state
-                .live
-                .as_ref()
-                .is_none_or(|live| live.generation != generation)
+            let line = self.ready().await?;
+            let generation = line.generation;
             {
-                continue;
+                let mut state = self.state.lock().await;
+                let Some(live) = state.live(generation) else {
+                    continue;
+                };
+                if line.stale.tools.swap(false, Ordering::SeqCst) || fresh {
+                    live.tools = None;
+                }
+                if let Some(tools) = &live.tools {
+                    return Ok((Arc::clone(tools), generation));
+                }
             }
-            if state
-                .live
-                .as_ref()
-                .is_some_and(|live| live.stale.tools.swap(false, Ordering::SeqCst))
-            {
-                state.tools = None;
-            }
-            if let Some(tools) = &state.tools {
-                return Ok((Arc::clone(tools), generation));
-            }
-            drop(state);
-            match tokio::time::timeout(LIST_TIMEOUT, peer.list_all_tools()).await {
+            let out = line.out();
+            let listed = tokio::time::timeout(LIST_TIMEOUT, line.peer.list_all_tools()).await;
+            drop(out);
+            match listed {
                 Ok(Ok(tools)) => {
                     let tools = Arc::new(tools);
                     self.shelf.put_tools(&tools);
-                    let mut state = self.state.lock().await;
-                    if state
-                        .live
-                        .as_ref()
-                        .is_some_and(|live| live.generation == generation)
-                    {
-                        state.tools = Some(Arc::clone(&tools));
+                    if let Some(live) = self.state.lock().await.live(generation) {
+                        live.tools = Some(Arc::clone(&tools));
                         return Ok((tools, generation));
                     }
                 }
-                Ok(Err(error)) => {
-                    let mut state = self.state.lock().await;
-                    return Err(self.broken(&mut state, generation, error));
-                }
+                Ok(Err(error)) => return Err(self.broken(generation, error).await),
                 Err(_) => {
-                    let mut state = self.state.lock().await;
-                    let said = stderr_for(&state, generation);
-                    drop_generation(&mut state, generation);
                     let detail = format!(
                         "listing its tools took too long ({} seconds); the connection was dropped; run the command again to reconnect",
                         LIST_TIMEOUT.as_secs()
                     );
-                    return Err(self.request_error(detail, said));
+                    return Err(self.stuck(generation, detail).await);
                 }
             }
         }
@@ -785,12 +868,11 @@ impl Server {
     /// calls to one server overlap.
     pub(crate) async fn call(
         &self,
-        cwd: &Path,
         tool: &str,
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> Result<CallToolResult, McpError> {
-        let (peer, generation) = self.ready(cwd).await?;
-        self.call_on(peer, generation, tool, arguments).await
+        let line = self.ready().await?;
+        self.call_on(&line, tool, arguments).await
     }
 
     /// Call one tool on the connection `generation`, whose list allowed it, and on no
@@ -801,10 +883,10 @@ impl Server {
         tool: &str,
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> Result<CallToolResult, McpError> {
-        let live = live_peer(&*self.state.lock().await);
-        match live {
-            Some((peer, live)) if live == generation => {
-                self.call_on(peer, generation, tool, arguments).await
+        let line = self.state.lock().await.line();
+        match line {
+            Some(line) if line.generation == generation => {
+                self.call_on(&line, tool, arguments).await
             }
             _ => Err(self.request_error(
                 format!(
@@ -817,8 +899,7 @@ impl Server {
 
     async fn call_on(
         &self,
-        peer: Peer<RoleClient>,
-        generation: u64,
+        line: &Line,
         tool: &str,
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> Result<CallToolResult, McpError> {
@@ -826,7 +907,7 @@ impl Server {
         let mut rounds = 0;
         let outcome = loop {
             match self
-                .within_budget(peer.call_tool_once(params.clone()))
+                .within_budget(line, line.peer.call_tool_once(params.clone()))
                 .await
             {
                 // The server asks the owner something before it can finish: answer
@@ -845,19 +926,13 @@ impl Server {
         };
         match outcome {
             Some(Ok(response)) => interpret_call_response(self.name(), tool, response),
-            Some(Err(error)) => {
-                let mut state = self.state.lock().await;
-                Err(self.broken(&mut state, generation, error))
-            }
+            Some(Err(error)) => Err(self.broken(line.generation, error).await),
             None => {
-                let mut state = self.state.lock().await;
-                let said = stderr_for(&state, generation);
-                drop_generation(&mut state, generation);
                 let detail = format!(
                     "calling tool {tool} took longer than {} seconds; the connection was dropped; run the command again to reconnect",
                     self.entry.def.call_timeout().as_secs()
                 );
-                Err(self.request_error(detail, said))
+                Err(self.stuck(line.generation, detail).await)
             }
         }
     }
@@ -873,10 +948,10 @@ impl Server {
     }
 
     /// The same, as the server lists it now.
-    pub(crate) async fn current_offers(&self, cwd: &Path) -> Result<Arc<Offers>, McpError> {
-        let (peer, generation) = self.ready(cwd).await?;
-        if let Err(problem) = self.shelf.fill(&peer).await {
-            let said = stderr_for(&*self.state.lock().await, generation);
+    pub(crate) async fn current_offers(&self) -> Result<Arc<Offers>, McpError> {
+        let line = self.ready().await?;
+        if let Err(problem) = self.shelf.fill(&line.peer).await {
+            let said = self.state.lock().await.said(line.generation);
             let detail = format!("could not list what it offers: {problem}");
             return Err(self.request_error(detail, said));
         }
@@ -886,24 +961,21 @@ impl Server {
     /// The message that a prompt makes of `arguments`.
     pub(crate) async fn prompt(
         &self,
-        cwd: &Path,
         name: &str,
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> Result<GetPromptResult, McpError> {
         let mut params = GetPromptRequestParams::new(name);
         params.arguments = Some(arguments);
-        self.ask(
-            cwd,
-            &format!("getting the prompt {name}"),
-            |peer| async move { peer.get_prompt(params).await },
-        )
+        self.ask(&format!("getting the prompt {name}"), |peer| async move {
+            peer.get_prompt(params).await
+        })
         .await
     }
 
     /// What the resource at `uri` holds.
-    pub(crate) async fn read(&self, cwd: &Path, uri: &str) -> Result<ReadResourceResult, McpError> {
+    pub(crate) async fn read(&self, uri: &str) -> Result<ReadResourceResult, McpError> {
         let params = ReadResourceRequestParams::new(uri);
-        self.ask(cwd, &format!("reading {uri}"), |peer| async move {
+        self.ask(&format!("reading {uri}"), |peer| async move {
             peer.read_resource(params).await
         })
         .await
@@ -912,44 +984,70 @@ impl Server {
     /// Make one request that changes nothing, under the time a tool call has.
     async fn ask<T, F>(
         &self,
-        cwd: &Path,
         doing: &str,
         request: impl FnOnce(Peer<RoleClient>) -> F,
     ) -> Result<T, McpError>
     where
         F: std::future::Future<Output = Result<T, ServiceError>>,
     {
-        let (peer, generation) = self.ready(cwd).await?;
-        match self.within_budget(request(peer)).await {
+        let line = self.ready().await?;
+        match self.within_budget(&line, request(line.peer.clone())).await {
             Some(Ok(answer)) => Ok(answer),
-            Some(Err(error)) => {
-                let mut state = self.state.lock().await;
-                Err(self.broken(&mut state, generation, error))
-            }
+            Some(Err(error)) => Err(self.broken(line.generation, error).await),
             None => {
-                let mut state = self.state.lock().await;
-                let said = stderr_for(&state, generation);
-                drop_generation(&mut state, generation);
                 let detail = format!(
                     "{doing} took longer than {} seconds; the connection was dropped; try again to reconnect",
                     self.entry.def.call_timeout().as_secs()
                 );
-                Err(self.request_error(detail, said))
+                Err(self.stuck(line.generation, detail).await)
             }
         }
     }
 
-    /// `request` under the server's call timeout, not counting the time the owner takes to
-    /// answer a question the server asked: a budget that runs out while one is
-    /// waiting starts again. `None` is a request that ran out of time.
-    async fn within_budget<F: std::future::Future>(&self, request: F) -> Option<F::Output> {
+    /// `request` on `line`, under the server's call timeout. The time in which the owner has
+    /// a question of that connection to answer is not counted. `None` is a request that ran
+    /// out of time.
+    async fn within_budget<F: std::future::Future>(
+        &self,
+        line: &Line,
+        request: F,
+    ) -> Option<F::Output> {
+        let _out = line.out();
+        let budget = self.entry.def.call_timeout();
+        let begun = Instant::now();
+        let (_, waited_before) = line.stale.asked.waited();
         tokio::pin!(request);
         loop {
-            match tokio::time::timeout(self.entry.def.call_timeout(), &mut request).await {
-                Ok(output) => return Some(output),
-                Err(_) if self.elicitation.waiting() => {}
-                Err(_) => return None,
+            let (asked, waited) = line.stale.asked.waited();
+            let spent = begun.elapsed().saturating_sub(waited - waited_before);
+            let left = match budget.saturating_sub(spent) {
+                Duration::ZERO if !asked => return None,
+                left if asked => left.max(WHILE_ASKED),
+                left => left,
+            };
+            if let Ok(output) = tokio::time::timeout(left, &mut request).await {
+                return Some(output);
             }
+        }
+    }
+
+    /// Whoever made a request gave it up before it was answered. When the server does not
+    /// answer a ping either it is stuck, and the next request gets a new connection. While
+    /// other requests are out, theirs is the time limit that finds out.
+    pub(crate) async fn abandoned(&self) {
+        let Some(line) = self.state.lock().await.line() else {
+            return;
+        };
+        let idle = || line.busy.load(Ordering::Acquire) == 0;
+        if !idle() {
+            return;
+        }
+        let ping = ClientRequest::PingRequest(PingRequest::default());
+        // A server that does not know the request says so, which is an answer too.
+        let answered = tokio::time::timeout(PING_TIMEOUT, line.peer.send_request(ping)).await;
+        if answered.is_err() && idle() {
+            tracing::info!(target: "servo_mcp", server = self.name(), "dropped a stuck connection");
+            self.state.lock().await.drop_generation(line.generation);
         }
     }
 
@@ -980,23 +1078,17 @@ impl Server {
     /// say so. A closed connection is dropped so the next request makes a new one;
     /// the failed request itself is not repeated, because a tool call may already
     /// have taken effect.
-    fn broken(&self, state: &mut State, generation: u64, error: ServiceError) -> McpError {
-        let matching = state
-            .live
-            .as_ref()
-            .is_some_and(|live| live.generation == generation);
+    async fn broken(&self, generation: u64, error: ServiceError) -> McpError {
+        let mut state = self.state.lock().await;
         let closed = match &error {
             ServiceError::TransportClosed | ServiceError::Timeout { .. } => true,
             ServiceError::McpError(data) => is_stream_closed(data),
             _ => false,
-        } || (matching
-            && state.live.as_ref().is_some_and(|live| {
-                live.client.is_closed() || live.client.peer().is_transport_closed()
-            }));
+        } || (state.live(generation).is_some() && state.line().is_none());
         if closed {
             // What the program wrote on its way out is usually why it went.
-            let said = stderr_for(state, generation);
-            drop_generation(state, generation);
+            let said = state.said(generation);
+            state.drop_generation(generation);
             let detail =
                 "the connection closed during the request; run the command again to reconnect";
             return self.request_error(detail.to_owned(), said);
@@ -1005,6 +1097,14 @@ impl Server {
             ServiceError::McpError(data) => McpError::request(self.name(), data.message),
             other => McpError::request(self.name(), other),
         }
+    }
+
+    /// Drop the connection that a request ran out of time on, and say `detail` of it.
+    async fn stuck(&self, generation: u64, detail: String) -> McpError {
+        let mut state = self.state.lock().await;
+        let said = state.said(generation);
+        state.drop_generation(generation);
+        self.request_error(detail, said)
     }
 
     fn request_error(&self, detail: String, said: Option<String>) -> McpError {
@@ -1018,11 +1118,11 @@ impl Server {
     }
 
     /// Connect if needed and report how the server stands.
-    pub(crate) async fn status(&self, cwd: &Path) -> Status {
+    pub(crate) async fn status(&self) -> Status {
         if !self.entry.approved {
             return Status::NeedsApproval;
         }
-        match self.tools(cwd).await {
+        match self.tools().await {
             Ok(tools) => Status::Ready { tools: tools.len() },
             Err(error) if error.kind() == crate::error::Kind::NeedsLogin => Status::NeedsLogin,
             Err(error) => Status::Failed(error.problem().to_owned()),
@@ -1039,12 +1139,10 @@ impl Server {
             };
             self.shutdown
                 .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
-            state.tools = None;
-            // Whoever starts it again after this wants it tried.
-            state.failure = None;
-            state.live.take()
+            // Not even a failure is kept: whoever starts it again after this wants it tried.
+            std::mem::take(&mut state.link)
         };
-        if let Some(mut live) = live {
+        if let Link::Up(mut live) = live {
             // `close` waits for the whole sequence, including the signals to the
             // group; a shorter wait would return at the moment they are due and leave
             // a grandchild running if the process exits right after.
@@ -1064,45 +1162,6 @@ fn is_stream_closed(data: &ErrorData) -> bool {
             .as_ref()
             .and_then(|data| data.get("io.modelcontextprotocol/transportClosed"))
             .is_some_and(serde_json::Value::is_u64)
-}
-
-/// The stderr a matching live connection has collected, if any.
-fn stderr_for(state: &State, generation: u64) -> Option<String> {
-    state
-        .live
-        .as_ref()
-        .filter(|live| live.generation == generation)
-        .and_then(|live| live.stderr.as_ref())
-        .map(|tail| tail.text())
-        .filter(|text| !text.is_empty())
-}
-
-/// Drop a connection only when it is still the one the failed request used.
-fn drop_generation(state: &mut State, generation: u64) {
-    if state
-        .live
-        .as_ref()
-        .is_some_and(|live| live.generation == generation)
-    {
-        state.live = None;
-        state.tools = None;
-    }
-}
-
-/// A usable peer and its generation.
-fn live_peer(state: &State) -> Option<(Peer<RoleClient>, u64)> {
-    // `is_closed` stays false after the transport ends (the server exited while
-    // idle), so the transport is asked as well.
-    let live = state.live.as_ref()?;
-    if live.client.is_closed() || live.client.peer().is_transport_closed() {
-        return None;
-    }
-    Some((live.client.peer().clone(), live.generation))
-}
-
-fn cached_failure(state: &State) -> Option<McpError> {
-    let failure = state.failure.as_ref()?;
-    (Instant::now() < failure.until).then(|| failure.error.clone())
 }
 
 async fn cancel_shutdown(shutdown: &mut watch::Receiver<u64>, epoch: u64) {
@@ -1140,9 +1199,6 @@ pub(crate) struct Connections {
     pid_dir: Option<PathBuf>,
     elicitation: Arc<ElicitationBridge>,
     place: Arc<Place>,
-    cwd: OnceLock<PathBuf>,
-    /// Where `cwd` falls back to when no session started it.
-    fallback: Mutex<Option<PathBuf>>,
 }
 
 impl Connections {
@@ -1167,12 +1223,6 @@ impl Connections {
         let elicitation = Arc::clone(&before.elicitation);
         let place = Arc::clone(&before.place);
         let mut after = Self::asking(resolved, secrets, starter, elicitation, place);
-        after.cwd.clone_from(&before.cwd);
-        let fallback = before
-            .fallback
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        after.fallback = Mutex::new(fallback.clone());
         for (name, server) in after.servers.iter_mut().filter(|_| keep) {
             if let Some(running) = before.servers.get(name)
                 && running.entry == server.entry
@@ -1217,8 +1267,6 @@ impl Connections {
             pid_dir,
             elicitation,
             place,
-            cwd: OnceLock::new(),
-            fallback: Mutex::new(None),
         }
     }
 
@@ -1273,7 +1321,7 @@ impl Connections {
 
     /// Record the directory the session runs in, where stdio servers start.
     pub(crate) fn set_cwd(&self, cwd: &Path) {
-        let _ = self.cwd.set(cwd.to_path_buf());
+        self.place.set_session_folder(cwd);
     }
 
     /// Say what the servers of a project run in, whenever one starts.
@@ -1281,37 +1329,27 @@ impl Connections {
         self.place.set(Arc::new(now));
     }
 
-    /// The directory servers start in, once something has settled it. A check that
-    /// is not told where its call would run must not settle it with a guess.
-    pub(crate) fn known_cwd(&self) -> Option<PathBuf> {
-        self.cwd.get().cloned().or_else(|| {
-            self.fallback
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
-        })
+    /// Whether the directory that servers start in is settled. A check that is not told where
+    /// its call would run must not settle it with a guess.
+    pub(crate) fn knows_cwd(&self) -> bool {
+        self.place.known_folder().is_some()
     }
 
-    /// The session's directory, or the caller's when no session announced one.
-    pub(crate) fn cwd_or(&self, caller: &Path) -> PathBuf {
-        if let Some(cwd) = self.cwd.get() {
-            return cwd.clone();
-        }
-        let mut fallback = self.fallback.lock().unwrap_or_else(PoisonError::into_inner);
-        fallback.get_or_insert_with(|| caller.to_path_buf()).clone()
+    /// Start servers where this caller runs, when no session announced its directory.
+    pub(crate) fn called_from(&self, caller: &Path) {
+        self.place.called_from(caller);
     }
 
     /// Start each approved server whose config asks for an eager start, in the
     /// background, so the first command finds it up. Lazy servers wait for a
     /// command, listing, or status check to need them.
-    pub(crate) fn warm(&self, cwd: &Path) {
+    pub(crate) fn warm(&self) {
         for server in self.servers.values().filter(|server| {
             server.entry().approved && server.entry().def.start == crate::config::Start::Eager
         }) {
             let server = Arc::clone(server);
-            let cwd = cwd.to_path_buf();
             tokio::spawn(async move {
-                let _ = server.status(&cwd).await;
+                let _ = server.status().await;
             });
         }
     }

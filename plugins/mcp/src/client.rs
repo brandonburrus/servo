@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
@@ -19,17 +19,71 @@ use rmcp::service::{
 use rmcp::transport::IntoTransport;
 use servo_agent_sdk::{ElicitationOutcome, ElicitationRequest, SessionOps};
 use tokio::sync::Notify;
+use tokio::time::Instant;
 
 /// How long a server has to finish the handshake before the attempt fails.
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// What a server has said is not as it listed it.
+/// What a server has sent of its own accord on one connection: that what it listed is not so
+/// any more, and what it asks the owner.
 #[derive(Debug, Default)]
 pub(crate) struct Stale {
     /// Set until the tools are listed again.
     pub(crate) tools: AtomicBool,
     /// Set off by a change to the prompts or the resources.
     pub(crate) offers: Notify,
+    /// How long the owner has been thinking about its questions.
+    pub(crate) asked: Asked,
+}
+
+/// The time in which at least one question of a connection stood open. It is the owner's, and
+/// not part of what the server took.
+#[derive(Debug, Default)]
+pub(crate) struct Asked(Mutex<Waits>);
+
+#[derive(Debug, Default)]
+struct Waits {
+    open: usize,
+    /// When the first of those that are open was asked.
+    since: Option<Instant>,
+    /// The time that is over.
+    past: Duration,
+}
+
+impl Asked {
+    fn waits(&self) -> std::sync::MutexGuard<'_, Waits> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Count a question as open until the answer is dropped.
+    pub(crate) fn open(&self) -> Open<'_> {
+        let mut waits = self.waits();
+        waits.open += 1;
+        waits.since.get_or_insert_with(Instant::now);
+        Open(self)
+    }
+
+    /// Whether a question is open, and how long there was one so far.
+    pub(crate) fn waited(&self) -> (bool, Duration) {
+        let waits = self.waits();
+        let now = waits.since.map(|since| since.elapsed());
+        (now.is_some(), waits.past + now.unwrap_or_default())
+    }
+}
+
+/// One question that waits for the owner.
+pub(crate) struct Open<'a>(&'a Asked);
+
+impl Drop for Open<'_> {
+    fn drop(&mut self) {
+        let mut waits = self.0.waits();
+        waits.open -= 1;
+        if waits.open == 0
+            && let Some(since) = waits.since.take()
+        {
+            waits.past += since.elapsed();
+        }
+    }
 }
 
 /// The session an MCP connection asks for help with server questions.
@@ -40,18 +94,6 @@ pub(crate) struct Stale {
 #[derive(Default)]
 pub(crate) struct ElicitationBridge {
     session: Mutex<Option<Weak<dyn SessionOps>>>,
-    /// How many requests are waiting on the owner, so a tool call's time budget
-    /// does not count the time a person takes to answer.
-    pending: AtomicUsize,
-}
-
-/// One request counted as waiting, until it is answered or dropped.
-struct Waiting<'a>(&'a AtomicUsize);
-
-impl Drop for Waiting<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
 }
 
 impl ElicitationBridge {
@@ -70,11 +112,6 @@ impl ElicitationBridge {
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
             .and_then(Weak::upgrade)
-    }
-
-    /// Whether a request is waiting on the owner now.
-    pub(crate) fn waiting(&self) -> bool {
-        self.pending.load(Ordering::Acquire) > 0
     }
 
     /// Ask the attached session to resolve one elicitation from `server`.
@@ -112,8 +149,6 @@ impl ElicitationBridge {
             ElicitationRequest::new(server.to_owned(), request_id, mode.to_owned(), message)
                 .with_requested_schema(requested_schema)
                 .with_url(url);
-        self.pending.fetch_add(1, Ordering::AcqRel);
-        let _waiting = Waiting(&self.pending);
         let outcome = tokio::select! {
             biased;
             () = cancelled => {
@@ -200,6 +235,7 @@ impl ClientHandler for Handler {
         request: ElicitRequestParams,
         context: RequestContext<RoleClient>,
     ) -> Result<ElicitResult, ErrorData> {
+        let _open = self.stale.asked.open();
         Ok(self
             .elicitation
             .answer(

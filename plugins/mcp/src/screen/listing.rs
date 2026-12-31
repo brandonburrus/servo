@@ -11,7 +11,7 @@ use servo_agent_sdk::{
     CommandSpec, ConfigScope, Page, PageAction, PageKey, PagePart, Role, Sheet, joined,
 };
 
-use crate::config::{Entry, Transport, ValueSource};
+use crate::config::{Entry, ServerDef, Transport};
 use crate::error::{Kind, McpError};
 use crate::escape::{escape, escape_line};
 use crate::offers::{Offers, PromptInfo, ResourceInfo};
@@ -474,7 +474,9 @@ impl Shown {
 
     fn details(&self) -> Vec<PagePart> {
         let mut parts = Vec::new();
-        if let Some(about) = &self.entry.def.description {
+        // For whoever approves it that is one of the facts.
+        let about = self.entry.def.description.as_ref();
+        if let Some(about) = about.filter(|_| self.entry.approved) {
             parts.extend([PagePart::text(about.trim()), PagePart::text("")]);
         }
         let state = |text: &str, tone| field("State", text, tone);
@@ -549,10 +551,10 @@ impl Shown {
     /// What it is, for somebody who decides whether to use it.
     pub(super) fn facts(&self) -> Vec<PagePart> {
         // Whoever approves it has to see every value, since each can change what it does.
-        let defined = definition(&self.entry.def.transport, !self.entry.approved);
+        let defined = definition(&self.entry.def, !self.entry.approved);
         let mut parts: Vec<PagePart> = defined
             .into_iter()
-            .map(|(name, value)| field(name, value, Role::Prose))
+            .map(|(name, value)| field(&name, value, Role::Prose))
             .collect();
         let variables = self.entry.def.variables();
         if !variables.is_empty() {
@@ -584,51 +586,113 @@ fn field(name: &str, value: impl Into<String>, tone: Role) -> PagePart {
     }
 }
 
-/// What a server runs or where it is, and what it is given, each by its name. A value that can
-/// be a secret is written out only when `whole` is set.
-pub(crate) fn definition(transport: &Transport, whole: bool) -> Vec<(&'static str, String)> {
+/// Everything of `def` that its approval covers, each by its name. A value that can be a secret
+/// is written out only when `whole` is set, for whoever approves it.
+///
+/// It is made from the very JSON that the approval's digest is of. What has no words here is
+/// shown by its key, so nothing that is approved can go unseen.
+pub(crate) fn definition(def: &ServerDef, whole: bool) -> Vec<(String, String)> {
+    let Value::Object(mut entry) = def.to_json() else {
+        return Vec::new();
+    };
     let mut parts = Vec::new();
-    match transport {
-        Transport::Stdio {
-            command,
-            args,
-            env,
-            cwd,
-        } => {
-            let words = std::iter::once(command)
-                .chain(args)
-                .map(|word| quoted(word));
-            parts.push(("Program", words.collect::<Vec<_>>().join(" ")));
-            if let Some(cwd) = cwd {
-                parts.push(("Starts in", place(cwd)));
-            }
-            parts.extend(sources("Sets", env, |name| whole || !says_secret(name)));
+    let mut say = |name: &str, value: String| parts.push((name.to_owned(), value));
+    if let Some(command) = entry.remove("command") {
+        let args = entry.remove("args").unwrap_or_default();
+        let words = std::iter::once(&command).chain(args.as_array().into_iter().flatten());
+        let words = words.map(|word| quoted(&plain(word)));
+        say("Program", words.collect::<Vec<_>>().join(" "));
+    }
+    if let Some(cwd) = entry.remove("cwd") {
+        say("Starts in", place(Path::new(&plain(&cwd))));
+    }
+    if let Some(env) = entry.remove("env") {
+        sources("Sets", &env, |name| whole || !says_secret(name), &mut say);
+    }
+    if let Some(url) = entry.remove("url") {
+        say("Address", escape_line(&plain(&url)));
+    }
+    let kind = entry.remove("type").map(|kind| plain(&kind));
+    if kind.as_deref() == Some("sse") {
+        say("Speaks", "the older HTTP+SSE transport".to_owned());
+    }
+    if entry.remove("insecure").is_some() {
+        say("Allows", "plain http, which is not encrypted".to_owned());
+    }
+    if let Some(headers) = entry.remove("headers") {
+        sources("Sends", &headers, |_| whole, &mut say);
+    }
+    if let Some(Value::Object(mut oauth)) = entry.remove("oauth") {
+        if let Some(client) = oauth.remove("client_id") {
+            let client = format!("the client {}", quoted(&plain(&client)));
+            say("Logs in as", client);
         }
-        Transport::Http { url, headers, .. } | Transport::Sse { url, headers, .. } => {
-            parts.push(("Address", url.as_str().to_owned()));
-            parts.extend(sources("Sends", headers, |_| whole));
+        if let Some(secret) = oauth.remove("client_secret") {
+            say("Login key", source(&secret, whole));
+        }
+        if let Some(scopes) = oauth.remove("scopes") {
+            let scopes = scopes.as_array().into_iter().flatten();
+            let scopes: Vec<String> = scopes.map(|scope| quoted(&plain(scope))).collect();
+            say("Asks for", scopes.join(", "));
+        }
+        if let Some(port) = oauth.remove("callback_port") {
+            say("Login port", plain(&port));
+        }
+        for (key, value) in &oauth {
+            say(
+                &escape_line(&format!("oauth.{key}")),
+                escape_line(&plain(value)),
+            );
         }
     }
+    if entry.remove("start").is_some_and(|start| start == "eager") {
+        say("Starts", "when a session begins".to_owned());
+    }
+    if let Some(seconds) = entry.remove("timeout_s") {
+        say("Call limit", format!("{} seconds", plain(&seconds)));
+    }
+    if let Some(about) = entry.remove("description").filter(|_| whole) {
+        say("Description", escape_line(&plain(&about)));
+    }
+    for (key, value) in &entry {
+        say(&escape_line(key), escape_line(&plain(value)));
+    }
     parts
+}
+
+/// `value` as text: a string is itself, and the rest is JSON.
+fn plain(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// What a value of a server is, which is written out only when it is `open`.
+fn source(value: &Value, open: bool) -> String {
+    match value.get("secret") {
+        Some(secret) => format!("stored key {}", escape_line(&plain(secret))),
+        None if open => escape_line(&plain(value)),
+        None => "written in the file".to_owned(),
+    }
 }
 
 /// What a server is given, each by its name. A value is shown only where `open` says that it
 /// is not one to hide.
 fn sources(
-    name: &'static str,
-    sources: &BTreeMap<String, ValueSource>,
+    name: &str,
+    sources: &Value,
     open: impl Fn(&str) -> bool,
-) -> Vec<(&'static str, String)> {
-    let said = sources.iter().enumerate().map(|(at, (key, source))| {
-        let value = match source {
-            ValueSource::Secret(secret) => format!("stored key {secret}"),
-            ValueSource::Plain(value) if open(key) => value.clone(),
-            ValueSource::Plain(_) => "written in the file".to_owned(),
-        };
+    say: &mut impl FnMut(&str, String),
+) {
+    let sources = sources.as_object().into_iter().flatten();
+    for (at, (key, value)) in sources.enumerate() {
         let name = if at == 0 { name } else { "" };
-        (name, escape_line(&format!("{key}  {value}")))
-    });
-    said.collect()
+        say(
+            name,
+            format!("{} {}", escape_line(key), source(value, open(key))),
+        );
+    }
 }
 
 /// Whether the name of a variable says that its value is a secret.

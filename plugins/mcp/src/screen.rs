@@ -1,7 +1,6 @@
 //! The `/mcp` page: the servers, how each stands, what each offers, and what can be done.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -54,7 +53,6 @@ enum Done {
 pub(crate) struct Screen<'a> {
     setup: Arc<Setup>,
     hub: Arc<Hub>,
-    cwd: PathBuf,
     services: &'a dyn FrontendServices,
     session: Arc<dyn SessionHandle>,
     servers: BTreeMap<String, Shown>,
@@ -74,14 +72,12 @@ impl<'a> Screen<'a> {
     pub(crate) fn new(
         setup: Arc<Setup>,
         hub: Arc<Hub>,
-        cwd: PathBuf,
         services: &'a dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Self {
         Self {
             setup,
             hub,
-            cwd,
             services,
             session,
             servers: BTreeMap::new(),
@@ -159,9 +155,9 @@ impl<'a> Screen<'a> {
                     Err(_) => "It failed in another way.".to_owned(),
                 });
                 if outcome.is_ok() {
-                    let (cwd, server) = (self.cwd.clone(), Arc::clone(&server));
+                    let server = Arc::clone(&server);
                     self.tasks.spawn(async move {
-                        let _ = server.current_offers(&cwd).await;
+                        let _ = server.current_offers().await;
                         Done::Listed(server)
                     });
                 }
@@ -255,9 +251,9 @@ impl<'a> Screen<'a> {
 
     /// Start `server` if it is not up, and hear how it stands.
     fn check(&mut self, server: &Arc<Server>) {
-        let (server, cwd) = (Arc::clone(server), self.cwd.clone());
+        let server = Arc::clone(server);
         self.tasks.spawn(async move {
-            let outcome = server.tools(&cwd).await;
+            let outcome = server.tools().await;
             Done::Checked(server, outcome)
         });
     }
@@ -268,10 +264,9 @@ impl<'a> Screen<'a> {
             return;
         };
         self.set(name, State::Starting);
-        let cwd = self.cwd.clone();
         self.tasks.spawn(async move {
             server.shutdown().await;
-            let outcome = server.tools(&cwd).await;
+            let outcome = server.tools().await;
             Done::Checked(server, outcome)
         });
     }
@@ -349,10 +344,9 @@ impl<'a> Screen<'a> {
         let (Some(uri), Some(server)) = (uri, self.setup.connections.get(server)) else {
             return;
         };
-        let cwd = self.cwd.clone();
         page.say(&format!("Reading {}", escape_line(&uri)));
         self.tasks.spawn(async move {
-            let read = server.read(&cwd, &uri).await;
+            let read = server.read(&uri).await;
             Done::Read(id, read.map(|read| shown_text(&read.contents)))
         });
     }
