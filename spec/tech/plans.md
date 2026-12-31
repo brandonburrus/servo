@@ -272,7 +272,7 @@ There is no "in progress". Models mark the start of a task less reliably than it
 
 A failed task isn't counted as done, and doesn't stop the ones after it: the model decides whether they still make sense, and `plan open` tries it again. No reminder asks for it, but the count names it: `4 of 7, 1 failed`.
 
-When no task is open or waiting, the plan is finished, and a line in the conversation says so, with the number that failed.
+When no task is open or waiting, the plan is finished, and the conversation says `Plan completed`, in the words of the owner, with the number that failed.
 
 ### Reminders
 
