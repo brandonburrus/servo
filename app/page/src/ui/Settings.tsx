@@ -13,6 +13,7 @@ import { useDrawn } from "./drawn";
 import { useLight } from "./App";
 import { ClearBrowser } from "./ClearBrowser";
 import { GitHubPage } from "./GitHub";
+import { GAP, edgesOf } from "./below";
 import { Icon, Line, Logo, SpaceIcon, Ui } from "./icons";
 import { ProviderForm } from "./ProviderForm";
 import { Segments } from "./Segments";
@@ -120,7 +121,7 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
           </div>
           {settings.spaces.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-              <h3 className="mh">Workspaces</h3>
+              <h3 className="mh">Projects</h3>
               {settings.spaces.map((it) => {
                 const isOn = !isSearch && it.root === root;
                 return (
@@ -142,7 +143,7 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
               <button type="button" className="ib" aria-label="Back" title="Back" style={{ margin: "0 -4px 0 -8px" }} onClick={() => go(browsed === null ? "providers" : "browser")}><Icon of="BACK" /></button>
             )}
             <h2 data-tauri-drag-region style={{ margin: 0, fontSize: 18, fontWeight: 650 }}>
-              {isSearch ? "Results" : page === null ? settings.spaces.find((it) => it.root === root)?.name ?? "Workspace" : browsed !== null ? calledAt(settings, browsed) : provider === null ? page.name : titleOf(settings, provider)}
+              {isSearch ? "Results" : page === null ? settings.spaces.find((it) => it.root === root)?.name ?? "Project" : browsed !== null ? calledAt(settings, browsed) : provider === null ? page.name : titleOf(settings, provider)}
             </h2>
             {!isSearch && page?.act && page.id === at && <button type="button" className="ch lt" style={{ marginLeft: "auto" }} onClick={page.act.run}>{page.act.name}</button>}
             {close && <button type="button" className="ib" aria-label="Close" title="Close  esc" style={{ margin: !isSearch && page?.act ? "0 -8px 0 0" : "0 -8px 0 auto" }} onClick={close}><Icon of="X" /></button>}
@@ -367,8 +368,7 @@ function NumberField({ control, label, isFixed }: { control: Numbered; label: st
   );
 }
 
-/** What stays free between a menu, its button, and the edge of the window. */
-const AWAY = 4;
+/** What stays free between a menu and the edge of the window. */
 const EDGE = 10;
 
 function Menu({ control, label, isFixed }: { control: Listed; label: string; isFixed: boolean }) {
@@ -391,15 +391,15 @@ function Menu({ control, label, isFixed }: { control: Listed; label: string; isF
     setLit(null);
     setWords("");
     setOpened(new Set());
-    const it = button.current!.getBoundingClientRect();
-    const below = innerHeight - it.bottom - AWAY - EDGE;
-    const above = it.top - AWAY - EDGE;
+    const it = edgesOf(button.current!);
+    const below = innerHeight - it.bottom - GAP - EDGE;
+    const above = it.top - GAP - EDGE;
     const isBelow = Math.min(list.current!.scrollHeight, 360) <= below || below > above;
     setSpot({
       isBelow,
       style: {
         right: innerWidth - it.right, ["--room" as string]: `${Math.min(isBelow ? below : above, 360)}px`,
-        ...(isBelow ? { top: it.bottom + AWAY } : { bottom: innerHeight - it.top + AWAY }),
+        ...(isBelow ? { top: it.bottom + GAP } : { bottom: innerHeight - it.top + GAP }),
       },
     });
   };

@@ -98,7 +98,7 @@ function HoverCard({ desk, shown, reads, enter, leave }: {
         <span className="st">{MARKS[item.mark ?? "finished"][0]}</span><span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{it.state}</span>
       </div>
       {it.command && <code className="cmd clamp" style={{ marginTop: 9, fontSize: 12 }}>{it.command}</code>}
-      {it.text && <p className="say">{it.isOwner && <span style={{ color: "var(--dim)" }}>You: </span>}{spelled(it.text)}</p>}
+      {it.text && <p className="hsay">{it.isOwner && <span style={{ color: "var(--dim)" }}>You: </span>}{spelled(it.text)}</p>}
       <div className="sepl" style={{ margin: "12px 0 9px" }} />
       <div className="fact"><SpaceIcon icon={space.icon ?? null} color={space.color ?? null} size={15} /><span className="cut">{space.name}</span></div>
       {item.branch && <Fact icon={it.isWorktree ? "folder-git-2" : "git-branch"} name={item.branch} note={it.isWorktree ? "Worktree" : ""} />}

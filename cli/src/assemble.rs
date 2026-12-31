@@ -820,6 +820,7 @@ pub(crate) struct Installed {
     pub(crate) auto_merge: Option<Arc<dyn servo_agent_sdk::AutoMerge>>,
     pub(crate) jobs: Option<Arc<dyn servo_agent_sdk::SessionJobs>>,
     pub(crate) widgets: Option<Arc<dyn servo_agent_sdk::Widgets>>,
+    pub(crate) workflows: Option<Arc<dyn servo_agent_sdk::SessionWorkflows>>,
 }
 
 impl Installed {
@@ -850,6 +851,7 @@ impl Installed {
             auto_merge: prepared.plugins.contributed(),
             jobs: prepared.plugins.contributed(),
             widgets: prepared.plugins.contributed(),
+            workflows: prepared.plugins.contributed(),
         }
     }
 

@@ -752,6 +752,110 @@ export interface AutoMergeStatus {
   pulls: AutoMergePull[];
 }
 
+/** What runs came to in a day. */
+export interface AutomationDay {
+  /** In millionths of a dollar. */
+  cost_micros: number;
+  runs: number;
+  tokens: number;
+}
+
+/** One automation whole. */
+export interface AutomationDetail {
+  /** When the owner turned on what they said yes to, as RFC 3339. */
+  approved_at?: string | null;
+  automation: OwnAutomation;
+  /** When it starts and what it may do, in the words of the page that turns it on. */
+  facts?: QuestionSection[];
+  /** Where its file is. */
+  file: string;
+  /** Whether a change to it is saved that the owner has not turned on. */
+  has_change?: boolean;
+  /** What the workflow is given. */
+  inputs?: { [key: string]: string };
+  /** Absent when its file can't be read. */
+  limits?: AutomationLimits | null;
+  /** The last lines of its log, the newest first. */
+  runs?: AutomationRan[];
+  /** The scripts that look whether there is something for it, as they are saved. */
+  scripts?: AutomationScript[];
+  /** What a run is told to do. Empty for one that starts a workflow. */
+  task?: string;
+}
+
+/** Something that an automation would start for. */
+export interface AutomationFound {
+  is_new: boolean;
+  title: string;
+}
+
+/** What the runs of an automation may use. */
+export interface AutomationLimits {
+  /**
+   * What one run may cost, in millionths of a dollar. Absent when its model has no known
+   * price, and `tokens` holds it instead.
+   */
+  cost_micros?: number | null;
+  /** The same for all of a day. */
+  day_cost_micros?: number | null;
+  day_runs: number;
+  day_tokens?: number | null;
+  /** How long one run may take, in milliseconds. */
+  time_ms: number;
+  tokens?: number | null;
+}
+
+/** The run of an automation that a session is. */
+export interface AutomationOf {
+  /** The title of what it was for, when a check found something. */
+  item?: string | null;
+  /** Absent for a session that the owner started. */
+  run?: AutomationRun | null;
+}
+
+/** What to ask the owner before an automation is on. */
+export interface AutomationOffer {
+  /** Names what the page shows, for `TurnOnAutomation` and `TestAutomation`. */
+  digest: string;
+  /** The hosts that its scripts reach now, and did not when the owner last said yes. */
+  new_hosts?: string[];
+  /** The whole automation, which begins with what is different. */
+  page: QuestionPage;
+}
+
+/** How a run ended, or why none started. */
+export type AutomationOutcome =
+  | "completed"
+  | "failed"
+  /** A limit or somebody stopped it. */
+  | "stopped"
+  /** It did not start. */
+  | "skipped"
+  /** It did not start, because the runs before it did not help. */
+  | "gave_up"
+  /**
+   * What was found was the work of an automation, or a model said that there is nothing to
+   * do about it.
+   */
+  | "ignored"
+  | NewerWord;
+
+/** A run that ended, or one that did not start. */
+export interface AutomationRan {
+  /** When it began or was passed over, as RFC 3339. */
+  at: string;
+  /** In millionths of a dollar. */
+  cost_micros: number;
+  /** As RFC 3339. */
+  ended_at?: string | null;
+  /** The title of what it was for, when a check found something. */
+  item?: string | null;
+  outcome: AutomationOutcome;
+  /** The first line of its answer, or why it stopped or did not start. */
+  says?: string | null;
+  session?: SessionId | null;
+}
+
 /** What a session is a run of, when an automation started it. */
 export interface AutomationRun {
   /** The `id` of the item that started it. Absent for one that a time or a person started. */
@@ -762,6 +866,74 @@ export interface AutomationRun {
    * `a failed check on GitHub`.
    */
   trigger?: string | null;
+}
+
+/** A script of an automation. */
+export interface AutomationScript {
+  file: string;
+  /** The language that it is in, such as `python`. */
+  language: string;
+  text: string;
+}
+
+export interface AutomationStartStarted {
+  is: "started";
+  session: SessionId;
+}
+
+/** A limit of the day is reached, which the owner can go past. */
+export interface AutomationStartFull {
+  is: "full";
+  /** Which one, and what still holds. */
+  why: string;
+}
+
+/** What became of `RunAutomation`. */
+export type AutomationStart =
+  | AutomationStartStarted
+  | AutomationStartFull;
+
+/** What a `TestAutomation` found. */
+export interface AutomationTrial {
+  /** The new ones first. */
+  found: AutomationFound[];
+  /** Whether it never looked before. What is there then starts nothing. */
+  is_first?: boolean;
+  /** What did not work, each with the end of what its script printed. */
+  problems?: string[];
+}
+
+/** What starts an automation. One that has several has the first of them. */
+export type AutomationTrigger =
+  | "time"
+  /** New commits on a branch. */
+  | "git"
+  /** Files that change. */
+  | "files"
+  /** A session that ends. */
+  | "session"
+  /** Something on GitHub. */
+  | "github"
+  /** What a script finds. */
+  | "script"
+  | NewerWord;
+
+/** An automation is on. */
+export interface AutomationTurnedOn {
+  /** When it runs, as a sentence without its full stop. */
+  says: string;
+}
+
+/** A run of an automation that has not ended. */
+export interface AutomationWork {
+  /** The title of what it is for, when a check found something. */
+  item?: string | null;
+  /** Whether all that is left of it waits for the owner. */
+  needs_you?: boolean;
+  /** Absent until its session is there. */
+  session?: SessionId | null;
+  /** As RFC 3339. */
+  started_at: string;
 }
 
 /** A stretch of a file. */
@@ -5343,6 +5515,10 @@ export interface ListAgents {
   cwd?: string | null;
 }
 
+/** Ask which automations the owner has. */
+export interface ListAutomations {
+}
+
 /**
  * List the branches that the checkout around `folder` could switch to.
  *
@@ -5467,6 +5643,15 @@ export interface ListSettings {
 export interface ListWidgets {
 }
 
+/** Ask which workflows there are. */
+export interface ListWorkflows {
+  /**
+   * Folders in the projects to look in, besides the owner's own. One that is not trusted is
+   * passed over.
+   */
+  cwds?: string[];
+}
+
 /**
  * List the projects that the owner has worked in.
  *
@@ -5504,6 +5689,11 @@ export type Logo =
   /** Nothing. */
   | "off"
   | NewerWord;
+
+/** Read what the owner has to know before an automation is on. */
+export interface LookAtAutomation {
+  name: string;
+}
 
 /** Try a widget, and read what the owner has to know before it is on. */
 export interface LookAtWidget {
@@ -6013,6 +6203,8 @@ export interface NoteBlock {
   about: NoteAbout;
   /** The models that the line names, as `provider/model`. */
   models?: string[];
+  /** The run of a workflow that the line is about. */
+  workflow?: WorkflowNote | null;
 }
 
 /** What the owner wants to be told of while they look elsewhere, and how. */
@@ -6379,6 +6571,63 @@ export interface OutsideText {
   text: string;
 }
 
+/** One automation of the owner. */
+export interface OwnAutomation {
+  /** What it is for. Empty for one whose file can't be read. */
+  about?: string;
+  /** When it looks again, as RFC 3339. */
+  check_at?: string | null;
+  /** When it last looked whether there is something for it, as RFC 3339. */
+  checked_at?: string | null;
+  /** The folder that it works in. */
+  cwd?: string | null;
+  /**
+   * Whether the owner turned it on before, and it is still what they said yes to, so that it
+   * can run and be turned on without another look.
+   */
+  is_approved?: boolean;
+  /** Its last run that ended, or what kept one from starting. */
+  last?: AutomationRan | null;
+  name: string;
+  /** Whether it does nothing until the owner looks at it, or answers a run. */
+  needs_you?: boolean;
+  /** The next times at which it starts, as RFC 3339. */
+  next?: string[];
+  /** The runs that have not ended. */
+  running?: AutomationWork[];
+  state: OwnAutomationState;
+  today: AutomationDay;
+  trigger?: AutomationTrigger;
+  /** What keeps one that is on from doing all of its work. */
+  trouble?: string | null;
+  /** What starts it, in words. */
+  when?: string;
+  /** Why Servo turned it off, or why its file can't be used. */
+  why?: string | null;
+  /** The workflow that a run starts, in place of a task. */
+  workflow?: string | null;
+}
+
+/** Whether an automation is on, or why it is not. */
+export type OwnAutomationState =
+  | "on"
+  | "off"
+  /** Its file or a script of it is not the one that the owner said yes to. */
+  | "changed"
+  /** Its file can't be read. */
+  | "broken"
+  | NewerWord;
+
+/** The automations of the owner. */
+export interface OwnAutomations {
+  /** Those that need the owner first, and each part by name. */
+  automations: OwnAutomation[];
+  /** What all of them together may cost in a day, in millionths of a dollar. */
+  day_cost_micros: number;
+  /** What all of them came to today, those that are deleted included. */
+  today: AutomationDay;
+}
+
 /** One widget of the owner. */
 export interface OwnWidget {
   /** What it is for. Empty for one whose files can't be used. */
@@ -6413,6 +6662,39 @@ export interface OwnWidgets {
   unavailable?: string | null;
   /** Those that were on once, in that order, and then the others by name. */
   widgets: OwnWidget[];
+}
+
+/** One workflow that can be started. */
+export interface OwnWorkflow {
+  /** What it does. Empty for one that can't be read. */
+  about?: string;
+  /** The folder that was asked about, for one of a project. The owner's own are for all. */
+  cwd?: string | null;
+  /** Its folder. */
+  folder: string;
+  /** What a run is given. */
+  inputs?: FormInput[];
+  limits?: WorkflowLimits;
+  /** What it is started by. */
+  name: string;
+  /** What its agents, commands, and questions are called, in the order of the file. */
+  steps?: string[];
+  /** Why it can't be used. */
+  trouble?: string | null;
+  /**
+   * When it last started, in milliseconds since 1970. Runs of sessions that are deleted are
+   * not known any more.
+   */
+  used_at_ms?: number | null;
+}
+
+/** The workflows of the owner and of their projects. */
+export interface OwnWorkflows {
+  /**
+   * The owner's own first, then those of each project in the order that was asked, and each
+   * part by name.
+   */
+  workflows: OwnWorkflow[];
 }
 
 /** What is known of one version of a package. */
@@ -7410,6 +7692,22 @@ export interface Place {
   from?: SessionId | null;
 }
 
+/** A step as the file of its workflow has it. */
+export interface PlannedStep {
+  /** How deep in groups it is. */
+  depth: number;
+  /** What one entry is called that it runs for, when it runs for each of several. */
+  each?: string | null;
+  kind: WorkflowStepKind;
+  name: string;
+  /** What makes it more than one start of one thing, in a few words each. */
+  notes?: string[];
+  /** Whether it runs again until something holds, or a number of times. */
+  repeats?: boolean;
+  /** The task, the command line, or the question, with names in `{{ }}`. Empty for a group. */
+  text?: string;
+}
+
 export interface PluginRef {
   id: string;
   version: string;
@@ -8325,6 +8623,16 @@ export interface ReadAutoMerge {
   refresh?: boolean;
 }
 
+/** Read one automation whole. */
+export interface ReadAutomation {
+  name: string;
+}
+
+/** Asks which automation started a session. */
+export interface ReadAutomationOf {
+  session: SessionId;
+}
+
 /**
  * Read a file that was sent with a message, as
  * `SessionDriver::read_blob` does, a part of at most
@@ -8585,6 +8893,26 @@ export interface ReadWidgetPage {
   widget: string;
 }
 
+/** Read one workflow whole. */
+export interface ReadWorkflow {
+  /** The `OwnWorkflow::cwd`. */
+  cwd?: string | null;
+  name: string;
+}
+
+/**
+ * Read the newest run of a workflow in the session. Nothing says when it changes, so a
+ * surface that shows it asks again while it goes on.
+ */
+export interface ReadWorkflowRun {
+}
+
+/** Read one step of the newest run in full. */
+export interface ReadWorkflowStep {
+  /** The `RunStep::id`. */
+  step: string;
+}
+
 /** What opening a session did with a process group a dead process left behind. */
 export type ReapOutcome =
   /** The group was proven to be the one the record named, and was killed. */
@@ -8737,6 +9065,11 @@ export interface ReloadReport {
   warnings: Warning[];
 }
 
+/** Delete an automation, with its scripts and its log. Its sessions stay. */
+export interface RemoveAutomation {
+  name: string;
+}
+
 /** Take an MCP server out of a config, and forget its sign-in unless another file defines it. */
 export interface RemoveMcpServer {
   cwd?: string | null;
@@ -8774,6 +9107,14 @@ export interface RenameSession {
   name: string;
 }
 
+/** Do something about a step that failed. */
+export interface RepairWorkflowStep {
+  /** Go on without it, in place of having it run again. */
+  skip?: boolean;
+  /** The `RunStep::id`. */
+  step: string;
+}
+
 /** The words of a `BlockKind::Reply`. */
 export interface ReplyBlock {
   /**
@@ -8806,6 +9147,10 @@ export type ReqId = string;
 export interface RerunCheck {
   job: number;
   root: string;
+}
+
+/** Go on with a run that is interrupted or that a limit holds up. */
+export interface ResumeWorkflow {
 }
 
 /**
@@ -9014,6 +9359,16 @@ export interface RpcError {
   message: string;
 }
 
+/** Start a run of an automation now. */
+export interface RunAutomation {
+  name: string;
+  /**
+   * Whether the owner was told that a limit of the day is reached, and goes past it. The
+   * limits of the run hold all the same.
+   */
+  past_limits?: boolean;
+}
+
 /** Run one `browser` command in the browser of this client. */
 export interface RunBrowser {
   /** The arguments after `browser`. */
@@ -9061,6 +9416,36 @@ export type RunState =
   /** Something waits for the owner's answer. */
   | "needs_you"
   | NewerWord;
+
+/**
+ * A step of a run as it stands. One that runs for several entries has a row that counts them,
+ * with one for each of them below it.
+ */
+export interface RunStep {
+  /** The number of its agent, as the session has it. */
+  agent?: string | null;
+  depth: number;
+  ended_at_ms?: number | null;
+  /** Of a row that counts its entries. */
+  entries?: WorkflowEntries | null;
+  /**
+   * Names it for `ReadWorkflowStep` and `RepairWorkflowStep`. Absent while it has not
+   * started, and for one that counts entries.
+   */
+  id?: string | null;
+  /** The entry that it works on, in a few words. */
+  input?: string | null;
+  kind: WorkflowStepKind;
+  /** How many entries this one row stands for, when there are too many for one each. */
+  many?: number | null;
+  name: string;
+  /** Whether it failed and waits for a `RepairWorkflowStep`. */
+  needs_repair?: boolean;
+  /** What it gave or why it failed, in a few words. */
+  says?: string | null;
+  started_at_ms?: number | null;
+  state: WorkflowStepState;
+}
 
 /** Which ends of a run the owner is told of. */
 export type RunTells =
@@ -9212,6 +9597,18 @@ export interface SaveMcpServer {
   /** Whether one of this name in this scope is written over. Without it that is refused. */
   replace?: boolean;
   scope?: ConfigScope;
+}
+
+/** Keep the workflow of the newest run. */
+export interface SaveWorkflow {
+  /** For every project of the owner, and not only the one of the session. */
+  global?: boolean;
+}
+
+/** A workflow is kept. */
+export interface SavedWorkflow {
+  /** Its folder. */
+  folder: string;
 }
 
 /** Say something on a page that is `ShowPage::open`. */
@@ -10314,6 +10711,10 @@ export interface StopSession {
 export interface StopVoice {
 }
 
+/** End the run, which stops everything that works for it. */
+export interface StopWorkflow {
+}
+
 export interface StoppedBy {
   /** How a person can go on, in the plugin's own words. */
   hint?: string | null;
@@ -10640,6 +11041,16 @@ export interface TellOwner {
   on: boolean;
 }
 
+/** Look once what an automation would start for. Nothing starts, and nothing counts as seen. */
+export interface TestAutomation {
+  /**
+   * What the owner saw in its `AutomationOffer`. A script that they have not said yes to
+   * only runs with this.
+   */
+  digest?: string | null;
+  name: string;
+}
+
 /** Ask a configured provider for its models, for free. */
 export interface TestProvider {
   name: string;
@@ -10828,6 +11239,21 @@ export interface TurnEndBlock {
 
 /** Identifies a turn: one user message plus every model round it causes. */
 export type TurnId = string;
+
+/** Turn an automation off. A run that is at work goes on. */
+export interface TurnOffAutomation {
+  name: string;
+}
+
+/** Turn an automation on. */
+export interface TurnOnAutomation {
+  /**
+   * What the owner saw in its `AutomationOffer`, and anything else is refused. Without one,
+   * only an automation is turned on that [is approved](OwnAutomation::is_approved).
+   */
+  digest?: string | null;
+  name: string;
+}
 
 /** Turn a widget on whose owner has seen its `WidgetOffer`. */
 export interface TurnOnWidget {
@@ -11421,6 +11847,23 @@ export interface WorkflowAt {
   waits?: boolean;
 }
 
+/** One workflow whole. */
+export interface WorkflowDetail {
+  /** What is in its folder, its own file first. */
+  files?: WorkflowFile[];
+  /** Its steps, those in a group below it. */
+  plan?: PlannedStep[];
+  /** Its last runs, the newest first. */
+  runs?: WorkflowRan[];
+  workflow: OwnWorkflow;
+}
+
+/** How many of several entries have ended. */
+export interface WorkflowEntries {
+  all: number;
+  ended: number;
+}
+
 /** What a workflow was started with. */
 export interface WorkflowFacts {
   inputs?: WorkflowGiven[];
@@ -11430,12 +11873,85 @@ export interface WorkflowFacts {
   workflow: string;
 }
 
+/** A file in the folder of a workflow. */
+export interface WorkflowFile {
+  /** Its path in the folder. */
+  name: string;
+  /** Absent when it can't be shown. */
+  text?: string | null;
+  /** Why it can't be shown. */
+  trouble?: string | null;
+}
+
 /** An input of a `WorkflowStart`. */
 export interface WorkflowGiven {
   /** Whether the value names files, each as `@path`. */
   is_file?: boolean;
   name: string;
   value: string;
+}
+
+/** What a run may use. An absent one is not limited. */
+export interface WorkflowLimits {
+  /** In millionths of a dollar. */
+  cost_micros?: number | null;
+  requests?: number | null;
+  time_ms?: number | null;
+  tokens?: number | null;
+}
+
+/** The newest run of a session. */
+export interface WorkflowLook {
+  /** Absent when no workflow has run in the session. */
+  run?: WorkflowRun | null;
+}
+
+/** What a line of a `NoteBlock` about a workflow says, besides its text. */
+export interface WorkflowNote {
+  /** Whether the run began here. */
+  is_start?: boolean;
+  /** Whether something went wrong. */
+  is_wrong?: boolean;
+  /** Its name as the text has it, such as `Review Change`. */
+  name: string;
+  /** The number of the run in its session. Absent before it runs. */
+  run?: number | null;
+}
+
+/** A run of a workflow in some session. */
+export interface WorkflowRan {
+  /** In millionths of a dollar. */
+  cost_micros?: number | null;
+  lasted_ms: number;
+  session: SessionId;
+  started_at_ms: number;
+  state: WorkflowState;
+}
+
+/** A run of a workflow, as it is now. */
+export interface WorkflowRun {
+  /** Whether it was written in the session and is kept nowhere else yet. */
+  can_save?: boolean;
+  /** In millionths of a dollar. Absent while no price is known. */
+  cost_micros?: number | null;
+  ended_at_ms?: number | null;
+  inputs?: WorkflowGiven[];
+  /** How long it has taken, without the time that it was interrupted. */
+  lasted_ms: number;
+  limits: WorkflowLimits;
+  /** Which run of the session it is, counted from 1. */
+  number: number;
+  /** The workflow as it is written. */
+  plan: PlannedStep[];
+  /** Why it stands or ended, when there is something to say. */
+  reason?: string | null;
+  started_at_ms: number;
+  state: WorkflowState;
+  /** Each step as it stands, those in a group below it. */
+  steps: RunStep[];
+  tokens: number;
+  /** What the workflow is started by. */
+  workflow: string;
 }
 
 /** A workflow that would begin, in the parts that a surface lays out for its owner. */
@@ -11455,6 +11971,77 @@ export interface WorkflowStart {
   /** Its name, as its file has it. */
   workflow: string;
 }
+
+/** Where a run is in its life. */
+export type WorkflowState =
+  /** Its files are being made ready, and no step runs yet. */
+  | "preparing"
+  /** Steps run, or are about to. */
+  | "running"
+  /** Only a repair or an answer lets it go on. */
+  | "blocked"
+  /** It was cut off when Servo exited. */
+  | "interrupted"
+  /** A limit stopped it. */
+  | "limited"
+  /** Its last step is done. */
+  | "finished"
+  /** It cannot go on. */
+  | "failed"
+  /** Somebody stopped it. */
+  | "stopped"
+  /** One that this build does not know. */
+  | "unknown"
+  | NewerWord;
+
+/** One step of a run in full. */
+export interface WorkflowStepDetail {
+  /** The branch that has its commits. */
+  branch?: string | null;
+  /** What it gave. */
+  gave?: string | null;
+  /** The command line that it ran. */
+  line?: string | null;
+  /** The end of what its command printed or its agent did, so far or before it ended. */
+  tail?: string | null;
+  /** What its agent was told to do. */
+  task?: string | null;
+  /** Why it failed. */
+  why?: string | null;
+}
+
+/** What a step of a workflow is. */
+export type WorkflowStepKind =
+  | "agent"
+  | "command"
+  /** It asks the owner. */
+  | "ask"
+  /** The steps below it run one after another. */
+  | "group"
+  /** The steps below it run together. */
+  | "together"
+  /** Another workflow runs, whose steps are below it. */
+  | "workflow"
+  /** One that this build does not know. */
+  | "unknown"
+  | NewerWord;
+
+/** How far a step of a run is. */
+export type WorkflowStepState =
+  | "running"
+  | "finished"
+  | "failed"
+  /** It has not started. */
+  | "waiting"
+  /** It was cut off, and starts again when the run goes on. */
+  | "interrupted"
+  /** It does not run, because its condition does not hold or the owner said so. */
+  | "skipped"
+  /** It did not run, or was stopped, because what it is part of had ended. */
+  | "left_out"
+  /** One that this build does not know. */
+  | "unknown"
+  | NewerWord;
 
 /** A repository or a folder with what its owner calls it. */
 export interface Workspace {
@@ -11568,6 +12155,15 @@ export interface AppCalls {
   "agents.list": { params: ListAgents; reply: DefinedAgents };
   "agents.read": { params: ReadAgent; reply: AgentText };
   "agents.write": { params: WriteAgent; reply: AgentWritten };
+  "automations.list": { params: ListAutomations; reply: OwnAutomations };
+  "automations.look": { params: LookAtAutomation; reply: AutomationOffer };
+  "automations.of": { params: ReadAutomationOf; reply: AutomationOf };
+  "automations.read": { params: ReadAutomation; reply: AutomationDetail };
+  "automations.remove": { params: RemoveAutomation; reply: EmptyResult };
+  "automations.run": { params: RunAutomation; reply: AutomationStart };
+  "automations.test": { params: TestAutomation; reply: AutomationTrial };
+  "automations.turn_off": { params: TurnOffAutomation; reply: EmptyResult };
+  "automations.turn_on": { params: TurnOnAutomation; reply: AutomationTurnedOn };
   "browser.clear": { params: ClearBrowser; reply: EmptyResult };
   "browser.forget": { params: ForgetBrowserSite; reply: EmptyResult };
   "browser.keep": { params: KeepBrowserTabs; reply: EmptyResult };
@@ -11672,6 +12268,8 @@ export interface AppCalls {
   "widgets.remove": { params: RemoveWidget; reply: EmptyResult };
   "widgets.set": { params: SetWidget; reply: EmptyResult };
   "widgets.turn_on": { params: TurnOnWidget; reply: EmptyResult };
+  "workflows.list": { params: ListWorkflows; reply: OwnWorkflows };
+  "workflows.read": { params: ReadWorkflow; reply: WorkflowDetail };
   "workspaces.branches": { params: ListBranches; reply: Branches };
   "workspaces.create": { params: CreateWorkspace; reply: FolderRoot };
   "workspaces.list": { params: ListWorkspaces; reply: Workspaces };
@@ -11768,6 +12366,12 @@ export interface SessionCalls {
   "view.open": { params: ViewOpen; reply: ViewMoment };
   "widget.page": { params: ReadWidgetPage; reply: WidgetPage };
   "widget.press": { params: PressWidget; reply: WidgetAnswer };
+  "workflow.read": { params: ReadWorkflowRun; reply: WorkflowLook };
+  "workflow.repair": { params: RepairWorkflowStep; reply: EmptyResult };
+  "workflow.resume": { params: ResumeWorkflow; reply: EmptyResult };
+  "workflow.save": { params: SaveWorkflow; reply: SavedWorkflow };
+  "workflow.step": { params: ReadWorkflowStep; reply: WorkflowStepDetail };
+  "workflow.stop": { params: StopWorkflow; reply: EmptyResult };
 }
 
 /** What an app asks about an agent of a session. Sent as `session.<method>` with {@link InSession}. */

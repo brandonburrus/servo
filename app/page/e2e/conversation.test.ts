@@ -218,7 +218,7 @@ test("a question of another session is answered in the sidebar, and the session 
     await app.click('[role="menu"] .opt', "New Session");
     await app.box(`${card} p`, "Which side?");
     // The list is where its cards end.
-    const [waiting, next] = [await app.box(card), await app.box('nav[aria-label="Sessions"] button', "Sessions")];
+    const [waiting, next] = [await app.box(card), await app.box('nav[aria-label="Sessions"] button', "Projects")];
     expect(next.top).toBeGreaterThanOrEqual(waiting.bottom);
     await app.click(`${card} button`, "Left");
     await app.page.move({ x: 900, y: 300 });

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use servo_agent_sdk::protocol::AutomationRun;
 use servo_agent_sdk::{HistoryPage, resume};
 
 use super::*;
@@ -116,11 +117,17 @@ impl SessionStore {
     /// Whether an automation started session `id`, as the first line of its log says.
     #[must_use]
     pub fn is_of_automation(&self, id: &SessionId) -> bool {
+        self.automation_of(id).is_some()
+    }
+
+    /// The run of an automation that session `id` is, as the first line of its log says.
+    #[must_use]
+    pub fn automation_of(&self, id: &SessionId) -> Option<AutomationRun> {
         self.begun_by(id).0
     }
 
-    /// Whether an automation started session `id`, and what a plugin opened it for.
-    pub(crate) fn begun_by(&self, id: &SessionId) -> (bool, Option<String>) {
+    /// The run of an automation that session `id` is, and what a plugin opened it for.
+    pub(crate) fn begun_by(&self, id: &SessionId) -> (Option<AutomationRun>, Option<String>) {
         let log = self.dir(id).ok().map(|dir| dir.join(EVENTS_FILE));
         let first = log.and_then(|log| durable::first_line(&log, MAX_PRIVATE_FILE_BYTES).ok()?);
         let first = first.and_then(|line| Logged::parse_line(&line).ok());
@@ -129,8 +136,8 @@ impl SessionStore {
                 automation,
                 purpose,
                 ..
-            }) => (automation.is_some(), purpose),
-            _ => (false, None),
+            }) => (automation, purpose),
+            _ => (None, None),
         }
     }
 

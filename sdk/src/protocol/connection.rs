@@ -56,6 +56,10 @@ use crate::view::{
     Block, BlockPage, ReadBlocks, ViewChange, ViewMoment, ViewQueue, ViewRemoved, ViewText,
 };
 use crate::warning::Warning;
+use crate::workflow_runs::{
+    ReadWorkflowRun, ReadWorkflowStep, RepairWorkflowStep, ResumeWorkflow, SaveWorkflow,
+    SavedWorkflow, StopWorkflow, WorkflowLook, WorkflowStepDetail,
+};
 
 mod browser;
 mod commands;
@@ -305,6 +309,12 @@ methods! {
         ReadJobs => "jobs.list" -> JobList,
         ReadJobLog => "jobs.log" -> JobLog,
         StopJob => "jobs.stop" -> EmptyResult [changes],
+        ReadWorkflowRun => "workflow.read" -> WorkflowLook,
+        ReadWorkflowStep => "workflow.step" -> WorkflowStepDetail,
+        RepairWorkflowStep => "workflow.repair" -> EmptyResult [changes],
+        StopWorkflow => "workflow.stop" -> EmptyResult [changes],
+        ResumeWorkflow => "workflow.resume" -> EmptyResult [changes],
+        SaveWorkflow => "workflow.save" -> SavedWorkflow [changes],
         PressWidget => "widget.press" -> WidgetAnswer [changes],
         ReadWidgetPage => "widget.page" -> WidgetPage,
         ReadOutput => "output.read" -> OutputPart,

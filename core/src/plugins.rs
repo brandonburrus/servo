@@ -2652,6 +2652,9 @@ impl Plugin for CorePlugin {
         if described.is_none_or(|agent| agent.has_command(crate::ask_user::SPEC_NAME)) {
             registry.command(std::sync::Arc::new(crate::ask_user::AskUser));
         }
+        if described.is_none() {
+            registry.command(std::sync::Arc::new(crate::view_image::ViewImage));
+        }
         if described.is_none_or(servo_agent_sdk::protocol::rpc::DescribedAgent::has_to_wait) {
             registry.command(std::sync::Arc::new(crate::wake::Wake));
         }

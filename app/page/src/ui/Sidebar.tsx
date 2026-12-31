@@ -1,5 +1,6 @@
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Desk } from "../model/desk";
+import guides from "../design/guides.json";
+import { type Desk, PROJECTS } from "../model/desk";
 import { type Details, briefly } from "../model/manage";
 import type { Place } from "../model/place";
 import { lookOf } from "../model/pulls";
@@ -7,9 +8,10 @@ import { short, spelled } from "../model/seen";
 import { nameOf, type Group, type Item, type Mark, SHOWN, SHOWN_IN_ALL, isFiltered } from "../model/sidebar";
 import { useStore } from "../model/store";
 import { ago, told } from "../model/words";
+import { GAP, edgesOf } from "./below";
 import { CreateFrom } from "./CreateFrom";
 import { useHover } from "./HoverCard";
-import { Icon, SpaceIcon, Ui } from "./icons";
+import { Icon, Line, SpaceIcon, Ui } from "./icons";
 import { isNaming, NameField } from "./NameField";
 import { MenuItem, RowMenu } from "./RowMenu";
 import { PullIcon } from "./PullParts";
@@ -26,7 +28,9 @@ export const MARKS: Record<Mark, [icon: ReactNode, words: string]> = {
 /** What a line of `--row` is higher by when it has a second line. */
 const SECOND = 17;
 /** What the card of a session that waits is high until it was measured, and the gap below it. */
-const CARD = { height: 93, gap: 6 };
+const CARD = { height: 101, gap: 6 };
+/** Above the name of a section and from there to its first row, and below a project whose sessions are shown. */
+const SECTION = { above: 13, name: 27, between: 6 };
 
 const rowHeight = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row"));
 const at = (y: number, more?: CSSProperties): CSSProperties => ({
@@ -44,72 +48,79 @@ function whereOf(item: Item, view: Desk["view"]): string {
 function layOut(desk: Desk, row: number, tall: Map<string, number>) {
   const { waiting, pinned, groups, sections } = desk.lists;
   const { view } = desk;
-  const heads: { name: string; y: number; opens?: boolean }[] = [];
+  const heads: { name: string; y: number; icon?: "pin" | "folder"; opens?: boolean; folds?: boolean }[] = [];
   const rows: { item: Item; group: Group | undefined; y: number; h: number; isApart: boolean; isOff: boolean; where: string }[] = [];
   const cards: { item: Item; group: Group | undefined; y: number; h: number; where: string }[] = [];
-  const spaces: { group: Group; y: number; isOpen: boolean }[] = [];
+  const spaces: { group: Group; y: number; isOpen: boolean; isOff: boolean }[] = [];
   const texts: { key: string; y: number; text: string; press?: () => void }[] = [];
   let y = 0;
   const put = (item: Item, group: Group | undefined, isApart: boolean, folded?: number) => {
     const where = whereOf(item, view);
     const h = row + (where ? SECOND : 0);
     rows.push({ item, group, y: folded ?? y, h, isApart, isOff: folded !== undefined, where });
-    if (folded === undefined) y += h + 1;
+    if (folded === undefined) y += h;
   };
-  const apart = (name: string, items: Item[]) => {
-    heads.push({ name, y });
-    y += 26;
+  const head = (name: string, more: Partial<(typeof heads)[number]> = {}) => {
+    if (y) y += SECTION.above;
+    heads.push({ name, y, ...more });
+    y += SECTION.name;
+  };
+  const apart = (items: Item[]) => {
     for (const item of items) put(item, groups.find((it) => it.root === item.root), true);
   };
   /** The line that shows the rest of a list, or hides it again. */
   const rest = (key: string, more: number, shown: number, most: number) => {
     if (!more && !(desk.isWhole(key) && shown > most)) return;
     texts.push({ key: `${key} `, y, text: more ? `Show ${more} more` : "Show fewer", press: () => desk.toggleWhole(key) });
-    y += row + 1;
+    y += row;
   };
-  if (waiting.length) {
-    heads.push({ name: "Needs you", y });
-    y += 26;
-    for (const item of waiting) {
-      const h = tall.get(item.id) ?? CARD.height;
-      cards.push({ item, group: groups.find((it) => it.root === item.root), y, h, where: whereOf(item, view) });
-      y += h + CARD.gap;
-    }
-    y += 12 - CARD.gap;
+  // What waits needs no heading: the cards say it.
+  for (const item of waiting) {
+    const h = tall.get(item.id) ?? CARD.height;
+    cards.push({ item, group: groups.find((it) => it.root === item.root), y, h, where: whereOf(item, view) });
+    y += h + CARD.gap;
   }
   if (pinned.length) {
-    apart("Pinned", pinned);
-    y += 12;
+    head("Pinned", { icon: "pin" });
+    apart(pinned);
   }
-  if (view.group !== "status") {
-    heads.push({ name: "Sessions", y, opens: true });
-    y += 26;
-  }
+  /** The button that arranges the rest stands on the line of its first heading. */
+  const arranged = y ? y + SECTION.above : 0;
+  if (view.group === "workspace") head("Projects", { icon: "folder", opens: true, folds: groups.some((it) => !it.isOff) });
+  if (view.group === "none") head("Sessions", { opens: true });
   for (const it of sections) {
-    if (it.name) apart(it.name, it.items);
-    else for (const item of it.items) put(item, groups.find((one) => one.root === item.root), true);
+    if (it.name) head(it.name);
+    apart(it.items);
     rest(it.id, it.more, it.items.length, SHOWN_IN_ALL);
-    y += 12;
   }
   const isEmpty = view.group === "workspace" ? groups.length > 0 && groups.every((it) => it.isOff) : !sections.length && !pinned.length;
-  if (isEmpty) texts.push({ key: "none", y, text: isFiltered(view) ? "No session matches" : "No sessions yet" });
+  if (isEmpty) {
+    // Without a heading the button has this line.
+    if (view.group === "status") y = arranged;
+    texts.push({ key: "none", y, text: isFiltered(view) ? "No session matches" : "No sessions yet" });
+    y += row;
+  }
+  /** Whether the sessions of the project above are shown. Folded ones follow each other like any rows. */
+  let isAfterRows = false;
+  const isFolded = !desk.isOpen(PROJECTS);
   for (const group of view.group === "workspace" ? groups.filter((it) => !it.isOff) : []) {
     const isOpen = desk.isOpen(group.root);
-    const head = y;
-    spaces.push({ group, y, isOpen });
-    y += row + 1;
-    for (const item of group.items) put(item, group, false, isOpen ? undefined : head);
-    if (isOpen && !group.items.length) {
-      const n = group.waiting;
-      const text = n ? (n === 1 ? "1 needs you" : `${n} need you`) : group.pinned ? `${group.pinned} pinned` : "No sessions yet";
-      texts.push({ key: group.root, y: head + row, text });
-      y += row + 1;
+    if (isFolded) {
+      // They go up into their heading.
+      const top = y - SECTION.name;
+      spaces.push({ group, y: top, isOpen, isOff: true });
+      for (const item of group.items) put(item, group, false, top);
+      continue;
     }
-    if (!isOpen) continue;
-    rest(group.root, group.more, group.items.length, SHOWN);
-    y += 4;
+    if (isAfterRows) y += SECTION.between;
+    const top = y;
+    spaces.push({ group, y, isOpen, isOff: false });
+    y += row;
+    for (const item of group.items) put(item, group, false, isOpen ? undefined : top);
+    if (isOpen) rest(group.root, group.more, group.items.length, SHOWN);
+    isAfterRows = isOpen && y > top + row;
   }
-  return { heads, rows, cards, spaces, texts, height: y };
+  return { heads, rows, cards, spaces, texts, arranged, height: y };
 }
 
 export function Sidebar({ desk, place, hide, search }: {
@@ -118,8 +129,11 @@ export function Sidebar({ desk, place, hide, search }: {
   useStore(desk);
   useStore(place);
   const manage = useStore(desk.manage);
+  const { needing } = useStore(desk.automations);
   const { view } = desk;
   const [menu, setMenu] = useState<Menu | "view" | "new" | null>(null);
+  const plus = useRef<HTMLButtonElement>(null);
+  const filter = useRef<HTMLButtonElement>(null);
   const [row] = useState(rowHeight);
   const list = useRef<HTMLDivElement>(null);
   const [, tick] = useState(0);
@@ -138,7 +152,7 @@ export function Sidebar({ desk, place, hide, search }: {
   const [tall, setTall] = useState(new Map<string, number>());
   const grew = (id: string, height: number) => setTall((all) => (all.get(id) === height ? all : new Map(all).set(id, height)));
 
-  const { heads, rows, cards, spaces, texts, height } = layOut(desk, row, tall);
+  const { heads, rows, cards, spaces, texts, arranged, height } = layOut(desk, row, tall);
   const now = place.conversation;
   const chosen = rows.find((it) => it.item.id === now?.session);
   const hover = useHover();
@@ -176,34 +190,24 @@ export function Sidebar({ desk, place, hide, search }: {
       className="side1" aria-label="Sessions"
       style={{
         position: "absolute", top: 8, bottom: 8, left: 8, width: 264, boxSizing: "border-box",
-        borderRadius: "var(--corner)", padding: "0 8px 12px", display: "flex", flexDirection: "column", gap: 18,
+        borderRadius: "var(--corner)", padding: "0 8px 12px", display: "flex", flexDirection: "column", gap: 14,
       }}
     >
-      <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", height: "calc(var(--strip) - 16px)", marginBottom: -8, flex: "none", padding: "0 2px 0 10px" }}>
+      <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", height: "calc(var(--strip) - 16px)", marginBottom: -8, flex: "none", padding: "0 0 0 10px" }}>
         <Lights margin={12} />
         <button type="button" className="ib" aria-label="Hide the sidebar" title="Hide the sidebar" onClick={hide}>
           <Icon of="SIDE" />
         </button>
         <span style={{ flex: 1 }} data-tauri-drag-region />
-        <button type="button" className="ib" aria-label="Search" title="Search  ⌘K" onClick={search}>
-          <Icon of="FINDT" />
-        </button>
         <button
-          type="button" className={`ib ${menu === "new" ? "on" : ""}`} aria-label="New" title="New session or project"
+          ref={plus} type="button" className={`ib nnew ${menu === "new" ? "on" : ""}`} aria-label="New" title="New session or project"
           aria-haspopup="menu" aria-expanded={menu === "new"} onClick={() => { hover.hide(); setMenu(menu === "new" ? null : "new"); }}
         >
-          <Icon of="PLUS" />
+          <Icon of="COMPOSE" />
         </button>
       </div>
+      <button type="button" className="nfind" aria-label="Search" title="Search everything  ⌘K" onClick={search}><Icon of="FINDS" />Search</button>
       <div style={{ position: "relative", flex: 1, minHeight: 0 }}>
-        <button
-          type="button" className={`ib sm ${menu === "view" || isFiltered(view) ? "on" : ""}`} aria-label="Group, sort and filter"
-          aria-expanded={menu === "view"} title={isFiltered(view) ? "Group, sort and filter. A filter is on" : "Group, sort and filter"}
-          onClick={() => { hover.hide(); setMenu(menu === "view" ? null : "view"); }}
-          style={{ position: "absolute", right: 4, top: -4, zIndex: 2 }}
-        >
-          <Icon of="FILTER" />
-        </button>
         <div
           ref={list} className="scroll" onKeyDown={move}
           onMouseEnter={() => desk.holdOrder(true)} onMouseLeave={() => desk.holdOrder(false)} onScroll={hover.hide}
@@ -212,31 +216,43 @@ export function Sidebar({ desk, place, hide, search }: {
           <div style={{ height }} />
           <div
             className={`glide pill ${pill ? "" : "off"}`} aria-hidden
-            style={at(last.current.y, { left: 0, right: 0, borderRadius: 9, height: last.current.h })}
+            style={at(last.current.y, { left: 0, right: 0, borderRadius: 8, height: last.current.h })}
           />
+          <button
+            ref={filter} type="button" className={`glide ib sm ${menu === "view" || isFiltered(view) ? "on" : ""}`} aria-label="Group, sort and filter"
+            aria-expanded={menu === "view"} title={isFiltered(view) ? "Group, sort and filter. A filter is on" : "Group, sort and filter"}
+            onClick={() => {
+              hover.hide();
+              setMenu(menu === "view" ? null : "view");
+            }}
+            style={at(arranged, { right: 1, zIndex: 2 })}
+          >
+            <Icon of="FILTER" />
+          </button>
           {heads.map((it) => (
-            <h3
-              key={it.name} className="glide"
-              style={at(it.y, { left: 10, margin: 0, fontSize: 12, fontWeight: 600, lineHeight: "18px", color: "var(--dim)" })}
-            >
+            <h3 key={it.name} className={`glide sech ${it.folds ? "folds" : ""} ${it.folds && !desk.isOpen(PROJECTS) ? "shut" : ""}`} style={at(it.y)}>
+              {it.folds ? (
+                <button type="button" className="sfo" aria-expanded={desk.isOpen(PROJECTS)} aria-label="Show the projects" onClick={() => { hover.hide(); desk.toggleOpen(PROJECTS); }}>
+                  <Swap isOpen={desk.isOpen(PROJECTS)}><Ui of={it.icon!} size={14} stroke={1.6} /></Swap>
+                </button>
+              ) : it.icon && <span className="sic"><Ui of={it.icon} size={14} stroke={1.6} /></span>}
               {it.opens ? (
-                <button type="button" className="hgo" title="See all sessions  ⇧⌘A" onClick={() => place.openAll()}>{it.name}<Icon of="CHEV" /></button>
+                <button type="button" className="hgo" title="See all sessions  ⇧⌘A" onClick={() => place.openAll()}>{it.name}{!it.folds && <Icon of="CHEV" />}</button>
               ) : it.name}
             </h3>
           ))}
-          {spaces.map(({ group, y, isOpen }) => (
+          {spaces.map(({ group, y, isOpen, isOff }) => (
             <Space
-              key={group.root} {...{ group, y, isOpen, desk, place }}
-              isAlert={!isOpen && group.waiting > 0}
+              key={group.root} {...{ group, y, isOpen, isOff, desk, place }}
               isChosen={place.hall?.root === group.root}
               openMenu={(x, top) => { hover.hide(); setMenu({ group, x, y: top }); }}
-              createFrom={(top) => { hover.hide(); setMenu({ from: group.root, x: 0, y: top }); }}
+              createFrom={(x, top) => { hover.hide(); setMenu({ from: group.root, x, y: top }); }}
               isFrom={typeof menu === "object" && !!menu && "from" in menu && menu.from === group.root}
             />
           ))}
           {texts.map((it) => {
             const style = at(it.y, {
-              left: 35, height: row, display: "flex", alignItems: "center", whiteSpace: "nowrap",
+              left: 32, height: row, display: "flex", alignItems: "center", whiteSpace: "nowrap",
               color: "var(--dim)",
             });
             return it.press ? (
@@ -258,9 +274,16 @@ export function Sidebar({ desk, place, hide, search }: {
           )}
         </div>
       </div>
-      <div style={{ display: "flex", alignItems: "center" }}>
-        <button type="button" className="tx t13" style={{ gap: 9, marginLeft: 2 }} title="Settings  ⌘," onClick={() => desk.host.openSettings()}>
-          <Ui of="settings" stroke={1.4} />Settings
+      <div className="at-foot">
+        <button type="button" className={`tx t13 at-nav ${place.page?.is === "automations" ? "on" : ""}`} aria-current={place.page?.is === "automations" ? "page" : undefined} onClick={() => place.toPage({ is: "automations" })}>
+          <Ui of="alarm-clock" stroke={1.4} /><span style={{ flex: 1, textAlign: "left" }}>Automations</span>
+          {needing > 0 && <b className="num at-n" title="Needs you" aria-label={`${needing} ${needing === 1 ? "needs" : "need"} you`}>{needing}</b>}
+        </button>
+        <button type="button" className={`tx t13 at-nav ${place.page?.is === "workflows" ? "on" : ""}`} aria-current={place.page?.is === "workflows" ? "page" : undefined} onClick={() => place.toPage({ is: "workflows" })}>
+          <Line d={guides.workflow} stroke={1.4} /><span style={{ flex: 1, textAlign: "left" }}>Workflows</span>
+        </button>
+        <button type="button" className="tx t13 at-nav" onClick={() => desk.host.openSettings()}>
+          <Ui of="settings" stroke={1.4} /><span style={{ flex: 1, textAlign: "left" }}>Settings</span>
         </button>
       </div>
       {manage.toast && (
@@ -271,11 +294,11 @@ export function Sidebar({ desk, place, hide, search }: {
       )}
     </nav>
     {menu && <button type="button" className="veil" aria-label="Close" onClick={closeMenu} onContextMenu={(e) => { e.preventDefault(); closeMenu(); }} />}
-    <NewMenu place={place} isOpen={menu === "new"} close={closeMenu} className="tr" style={{ top: "calc(var(--strip) - 12px)", left: 64 }} />
-    <ViewMenu desk={desk} isOpen={menu === "view"} close={closeMenu} />
+    <NewMenu place={place} isOpen={menu === "new"} close={closeMenu} button={() => plus.current} side="right" />
+    <ViewMenu desk={desk} isOpen={menu === "view"} button={() => filter.current} close={closeMenu} />
     {menu && typeof menu !== "string" && ("item" in menu
       ? <RowMenu desk={desk} place={place} item={menu.item} x={menu.x} y={menu.y} at="sidebar" close={closeMenu} />
-      : "from" in menu ? <CreateFrom key={menu.from} root={menu.from} y={menu.y} close={closeMenu} desk={desk} place={place} />
+      : "from" in menu ? <CreateFrom key={menu.from} root={menu.from} x={menu.x} y={menu.y} close={closeMenu} desk={desk} place={place} />
       : <SpaceMenu menu={menu} close={closeMenu} desk={desk} place={place} />)}
     {hover.card(desk)}
     </>
@@ -291,16 +314,24 @@ export const Lights = ({ margin }: { margin: number }) => (
   </span>
 );
 
-function Space({ group, y, isOpen, isAlert, isChosen, desk, place, openMenu, createFrom, isFrom }: {
-  createFrom: (y: number) => void; isFrom: boolean; group: Group; y: number; isOpen: boolean; isAlert: boolean; isChosen: boolean; desk: Desk; place: Place;
+/** An icon that gives way to a chevron under the pointer, where it folds what is below. */
+const Swap = ({ isOpen, children }: { isOpen: boolean; children: ReactNode }) => (
+  <span className="swap">
+    <span className="a">{children}</span>
+    <span className="b"><span className={`chev ${isOpen ? "on" : ""}`}><Icon of="CHEV" /></span></span>
+  </span>
+);
+
+function Space({ group, y, isOpen, isOff, isChosen, desk, place, openMenu, createFrom, isFrom }: {
+  createFrom: (x: number, y: number) => void; isFrom: boolean; group: Group; y: number; isOpen: boolean; isOff: boolean; isChosen: boolean; desk: Desk; place: Place;
   openMenu: (x: number, y: number) => void;
 }) {
-  const { root, name, isMissing } = group;
+  const { root, name, isMissing, waiting } = group;
   const toggle = () => desk.toggleOpen(root);
   const [renames, setRenames] = useState(false);
   return (
     <div
-      className={`glide wsh ${isMissing ? "gone" : ""} ${isChosen ? "sel" : ""}`} style={at(y, { left: 0, right: 0 })}
+      className={`glide wsh ${isOff ? "off" : ""} ${isMissing ? "gone" : ""} ${isChosen ? "sel" : ""}`} style={at(y, { left: 0, right: 0 })}
       title={isMissing ? `${root} is not there any more` : short(root)}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -308,14 +339,11 @@ function Space({ group, y, isOpen, isAlert, isChosen, desk, place, openMenu, cre
       }}
     >
       <button type="button" className="wfo" aria-expanded={isOpen} aria-label={`Show the sessions of ${name}`} onClick={toggle}>
-        <span className="swap">
-          <span className="a"><SpaceIcon icon={group.icon} color={group.color} /></span>
-          <span className="b"><span className={`chev ${isOpen ? "on" : ""}`}><Icon of="CHEV" /></span></span>
-        </span>
+        <Swap isOpen={isOpen}><SpaceIcon icon={group.icon} color={group.color} /></Swap>
       </button>
       {renames ? (
         <NameField
-          name={name} label="Name of the workspace" allowsNone
+          name={name} label="Name of the project" allowsNone
           done={(next) => {
             setRenames(false);
             if (next !== null && next !== name) desk.dress(root, { name: next }).catch((error: unknown) => desk.manage.fails(error));
@@ -327,20 +355,23 @@ function Space({ group, y, isOpen, isAlert, isChosen, desk, place, openMenu, cre
           onClick={() => place.openAll(root)} onDoubleClick={() => setRenames(true)}
         >
           <span className="cut">{name}</span>
-          {isAlert && <i className="dot" />}
+          {waiting > 0 && <span className="wnote">{waiting} {waiting === 1 ? "needs" : "need"} you</span>}
         </button>
       )}
       {!isMissing && !renames && (
         <span className="acts" style={isFrom ? { opacity: 1 } : {}}>
           <button
-            type="button" className="ib sm" data-tip="Workspace settings" aria-label={`Settings for ${name}`}
+            type="button" className="ib sm" data-tip="Project settings" aria-label={`Settings for ${name}`}
             onClick={() => desk.host.openSettings(`workspace/${root}`)}
           >
             <Icon of="WSET" />
           </button>
           <button
             type="button" className={`ib sm ${isFrom ? "on" : ""}`} data-tip="Create from…" aria-label={`Create from, in ${name}`} aria-haspopup="menu" aria-expanded={isFrom}
-            onClick={(event) => createFrom(event.currentTarget.getBoundingClientRect().bottom + 4)}
+            onClick={(event) => {
+              const { left, bottom } = edgesOf(event.currentTarget);
+              createFrom(left, bottom + GAP);
+            }}
           >
             <Ui of="git-branch" size={15} />
           </button>
@@ -420,7 +451,7 @@ function Waiting({ item, group, y, where, desk, isChosen, grew, open, openMenu, 
         openMenu(event.clientX, event.clientY);
       }}
     >
-      <span className="wh"><SpaceIcon icon={group?.icon ?? null} color={group?.color ?? null} /></span>
+      <span className="wh"><Ui of="triangle-alert" size={15} /></span>
       {rename ? (
         <div className="nmf"><NameField name={item.name} label="Name of the session" done={rename} /></div>
       ) : (
@@ -441,7 +472,7 @@ function Waiting({ item, group, y, where, desk, isChosen, grew, open, openMenu, 
           <div className="as">
             {brief ? brief.choices.map((it, n) => (
               <button key={n} type="button" className="ch" disabled={ask!.order === answered} onClick={answer(it)}>{it.name}</button>
-            )) : isKnown && <button type="button" className="ch go" onClick={open}>Answer</button>}
+            )) : isKnown && <button type="button" className="ch" onClick={open}>Answer</button>}
           </div>
         </>
       )}
@@ -472,7 +503,7 @@ function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime
   };
   if (rename)
     return (
-      <div className={`glide rw ${isOff ? "off" : ""}`} style={at(y, { left: 0, right: 0, height: h, display: "flex", padding: "2px 4px 0 28px", boxSizing: "border-box" })}>
+      <div className={`glide rw ${isOff ? "off" : ""}`} style={at(y, { left: 0, right: 0, height: h, display: "flex", padding: "1px 4px 0 25px", boxSizing: "border-box" })}>
         <NameField name={item.name} label="Name of the session" done={rename} />
       </div>
     );
@@ -492,13 +523,10 @@ function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime
         }}
         aria-label={[item.name, isApart && group && `in ${group.name}`, item.mark && MARKS[item.mark][1], item.pull && `Pull request ${item.pull.number}, ${lookOf(item.pull.state, item.pull.isMerging).name}`].filter(Boolean).join(", ")}
         style={{
-          width: "100%", height: "100%", boxSizing: "border-box", borderRadius: 9, padding: "calc((var(--row) - 18px) / 2) 10px",
-          display: "flex", gap: 9, alignItems: "flex-start",
+          width: "100%", height: "100%", boxSizing: "border-box", borderRadius: 8, padding: "calc((var(--row) - 18px) / 2) 7px 0 32px",
+          display: "flex", gap: 8, alignItems: "flex-start",
         }}
       >
-        <span className="st" style={{ width: 16 }}>
-          {isApart ? <SpaceIcon icon={group?.icon ?? null} color={group?.color ?? null} /> : item.pull && <PullIcon of={item.pull} isMerging={item.pull.isMerging} />}
-        </span>
         <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 1 }}>
           <span ref={title} className="ttl" style={{ lineHeight: "18px", color: item.isArchived ? "var(--dim)" : "var(--ink)" }}>
             <span><span>{item.name}</span><span aria-hidden>{item.name}</span></span>
@@ -506,6 +534,7 @@ function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime
           {where && <span className="cut" style={{ fontSize: 12, lineHeight: "16px", color: "var(--dim)" }}>{where}</span>}
         </span>
         <span className={`tm ${showsTime ? "on" : ""}`}>{ago(item.used)}</span>
+        {item.pull && <span className="st"><PullIcon of={item.pull} isMerging={item.pull.isMerging} /></span>}
         {item.mark && <span className="st">{MARKS[item.mark][0]}</span>}
       </button>
     </div>
@@ -525,7 +554,7 @@ function SpaceMenu({ menu, close, desk, place }: {
       style={{ position: "absolute", left: menu.x, top: Math.min(menu.y, innerHeight - 170), width: 196, boxSizing: "border-box", borderRadius: 16, padding: 6 }}
     >
       {!isMissing && act("New Session", "plus", () => place.new(root))}
-      {!isMissing && act("Workspace Settings…", "settings", () => desk.host.openSettings(`workspace/${root}`))}
+      {!isMissing && act("Project Settings…", "settings", () => desk.host.openSettings(`workspace/${root}`))}
       {!isMissing && !desk.host.isAway && act("Show in Finder", "folder", () => desk.host.reveal(root))}
       {!isMissing && <div className="sepl" />}
       {act("Remove from Sidebar", "panel-left", () => desk.remove(root))}

@@ -19,6 +19,28 @@ disabled.
 - The [`wake`](/reference/built-in-plugins/jobs/#wakes) command, which waits for
   background jobs and agents. It is listed only in a session that has `job` or
   `agent`.
+- The `view-image` command, with which the model looks at picture files:
+
+  ```text
+  view-image <path>...
+  view-image --region X,Y,WIDTH,HEIGHT <path>
+  ```
+
+  It shows up to four PNG, JPEG, GIF, or WebP files in one `bash` call and prints
+  the size of each. `--region` shows a part of one file, counted in its pixels from the
+  top left corner. The [pictures](#pictures-from-commands) come with the command's
+  result.
+
+  The command is not in the prompt's command list. Servo tells the model about it the first time
+  a picture file is named in a message, a command, or its output.
+
+  It opens only what `cat` could open in the same call, so the
+  [sandbox](/docs/use/sandbox/) and your file rules hold for it, also through a
+  link. It runs without a question in the `manual` permission mode. In a background job, and
+  for a model that takes no images, it fails and says why.
+
+  It exits with 0 when every picture is shown, 1 when one or more are not, and 2 when it
+  is used wrongly.
 - The owner-only `ask-user` command, which asks the person at the session one question and
   prints the answer as ordinary output:
 
@@ -65,6 +87,19 @@ disabled.
   sends the folded messages unchanged and is selected internally with no config
   key.
 - The core system prompt blocks and their budget accounting.
+
+## Pictures from commands
+
+`view-image`, a tool of an [MCP server](/reference/built-in-plugins/mcp/), and a plugin's
+command can show the model a picture. Servo prepares each one first:
+
+- A side over 1,568 pixels is scaled down to that. Smaller pictures keep their size.
+- The picture is saved again without its Exif data, such as where a photo was taken.
+  A JPEG stays a JPEG, and other kinds become a PNG. A PNG over 3.75 MB becomes a JPEG.
+- A file can be at most 32 MiB and 64 million pixels. An animated file shows its first frame.
+- One `bash` call can show four pictures. The output says when one is left out.
+
+Servo cannot redact what a picture shows. It goes to your model provider as it is.
 
 ## Chat Completions encoding
 

@@ -1,5 +1,7 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { webcrypto } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type * as Servo from "servo-protocol";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { nameOfBrowser, pickOf } from "../src/host/browser";
@@ -61,6 +63,7 @@ test("the settings list the browsers, and show a link only while it is asked for
   const seen = { address: "http://localhost:5470", since: 0, seen: Date.now() / 1000 - 7200, is_here: false, is_own: false };
   const all: SignedIn = { password: true, browsers: [{ ...seen, id: "a", name: "Safari on Mac", is_here: true, is_own: true }, { ...seen, id: "b", name: "Firefox on Mac", by: "Safari on Mac" }] };
   let isThere = true;
+  let canMake = false;
   const it = new Browsers({
     list: async () => {
       if (!isThere) throw Problem.gone();
@@ -68,21 +71,37 @@ test("the settings list the browsers, and show a link only while it is asked for
     },
     link: async () => "http://localhost:5470/#7K3M-Q9TX-4HBC",
     forget: async (id) => ({ ...all, browsers: all.browsers.filter((one) => one.id !== id) }),
+    passkey: {
+      add: async () => {
+        if (!canMake) throw new Problem("No passkey was added");
+        return { ...all, browsers: all.browsers.map((one) => ({ ...one, has_passkey: one.is_own })) };
+      },
+      drop: async () => all,
+    },
   }, () => {});
   const rows = () => browserGroups(it).flatMap((group) => group.rows.map((row) => `${row.label}: ${row.help}`));
   expect(rows()).toEqual([]);
   await it.read();
   expect(rows().slice(0, 2)).toEqual(["Safari on Mac: localhost:5470, now", "Firefox on Mac: localhost:5470, 2h ago, let in by Safari on Mac"]);
   expect(browserGroups(it)[0]!.rows.map((row) => row.act?.name)).toEqual([undefined, "Forget"]);
+  const passkey = () => browserGroups(it).find((group) => group.name === "Passkey")!.rows[0]!;
+  await it.flipPasskey();
+  expect([passkey().label, passkey().bad, passkey().act!.name]).toEqual(["No passkey in this browser", "No passkey was added", "Add"]);
+  canMake = true;
+  await it.flipPasskey();
+  expect([passkey().label, passkey().bad, passkey().act!.name]).toEqual(["This browser has a passkey", undefined, "Remove"]);
+  expect(rows()[0]).toBe("Safari on Mac: localhost:5470, now, with a passkey");
+  await it.flipPasskey();
+  expect(passkey().act!.name).toBe("Add");
   await it.asksLink();
-  expect(rows().at(3)).toContain("http://localhost:5470/#7K3M-Q9TX-4HBC: Or open localhost:5470 there and type 7K3M-Q9TX-4HBC.");
+  expect(rows().at(4)).toContain("http://localhost:5470/#7K3M-Q9TX-4HBC: Or open localhost:5470 there and type 7K3M-Q9TX-4HBC.");
   await it.asksLink();
-  expect(rows()).toHaveLength(4);
+  expect(rows()).toHaveLength(5);
   await it.forget("b");
   // While Servo is away, what was read stays.
   isThere = false;
   await it.read();
-  expect(rows()).toHaveLength(3);
+  expect(rows()).toHaveLength(4);
 });
 
 describe("a folder", () => {
@@ -180,11 +199,26 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
       const it = `[...document.querySelectorAll("button:enabled")].find((it) => it.innerText.trim() === ${JSON.stringify(name)})`;
       const giveUp = Date.now() + 15_000;
       while (!(await run(`(() => { const it = ${it}; it?.click(); return !!it; })()`))) {
-        if (Date.now() > giveUp) throw new Error(`there never was a button ${name}`);
+        if (Date.now() > giveUp) throw new Error(`there never was a button ${name}, but: ${await run("document.body.innerText")}`);
         await new Promise((done) => setTimeout(done, 30));
       }
     };
-    return { run, shows, type, enter, press, go: (url: string) => ask("Page.navigate", { url }) };
+    /** Wait until this is true in the page. */
+    const becomes = async (what: string, is: string) => {
+      const giveUp = Date.now() + 15_000;
+      while (!(await run(is))) {
+        if (Date.now() > giveUp) throw new Error(`never: ${what}, but: ${await run("document.body.innerText")}`);
+        await new Promise((done) => setTimeout(done, 30));
+      }
+    };
+    /** Drag from the middle of one element to that of another. */
+    const drag = async (from: string, to: string) => {
+      const spot = (it: string) => run(`(() => { const { left, top, width, height } = (${it}).getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })()`) as Promise<{ x: number; y: number }>;
+      const [a, b] = [await spot(from), await spot(to)];
+      for (const [type, at] of [["mousePressed", a], ["mouseMoved", { x: a.x + 8, y: a.y }], ["mouseMoved", b], ["mouseReleased", b]] as const)
+        await ask("Input.dispatchMouseEvent", { type, ...at, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+    };
+    return { ask, run, becomes, shows, type, enter, press, drag, go: (url: string) => ask("Page.navigate", { url }) };
   }
 
   test("lets a browser in once, works in a session, and goes on after a restart", () =>
@@ -235,6 +269,217 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
         web = await serves(world, port);
         await own.shows("Still here.");
 
+      } finally {
+        await web.end();
+      }
+    }), 60_000);
+
+  /** An element of the page with just this text. */
+  const named = (text: string, inside = "") => `[...document.querySelectorAll(${JSON.stringify(`${inside} *`)})].find((it) => !it.children.length && it.textContent.trim() === ${JSON.stringify(text)})`;
+
+  test("shows changes, agents, and jobs beside the conversation, and an agent has its own address", () =>
+    World.with([
+      { run: ["sed -i.old 's/two/TWO/' a.txt && rm a.txt.old", "agent start --name Look 'Look around'", "job start --name Server -- sh -c 'echo up; sleep 60'"] }, { text: "Started." },
+      { to: "Look around", text: "Looked." }, { to: "Look around", run: ["sleep 60"] }, { text: "I see." }, { text: "Because." },
+    ], "all", async (world) => {
+      const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b.c", ...args], { cwd: world.project, env: world.env });
+      git("init", "-q");
+      writeFileSync(join(world.project, "a.txt"), "one\ntwo\nthree\n");
+      git("add", ".");
+      git("commit", "-qm", "one");
+      const web = await serves(world);
+      try {
+        const own = await tab();
+        const tells = async (text: string) => {
+          await own.run(`document.querySelector(".mdin").focus()`);
+          await own.type(text);
+          await own.enter();
+        };
+        await own.go(web.link);
+        await own.press("Choose a folder…");
+        await own.becomes("the folder is there", `!!${named("work", "dialog")}`);
+        await own.run(`${named("work", "dialog")}.closest("button").click()`);
+        await own.press("Open work");
+        await own.press("Trust this folder");
+        await own.press("Not now\nIt stays in the settings");
+        await own.shows("New session in work");
+        await tells("Begin");
+        // The agent ends, which Servo is told.
+        await own.shows("I see.");
+
+        // The changes, and a comment on one of their lines.
+        await own.run(`document.querySelector('[aria-label="Show the side panel"]').click()`);
+        await own.becomes("the changes are there", `(() => { const it = ${named("Changes", "aside")}; it?.closest("button").click(); return !!${named("TWO", "aside")}; })()`);
+        await own.drag(named("one", "aside .codec"), named("TWO", "aside .codec"));
+        await own.becomes("lines are picked", `!!document.querySelector(".selbar")`);
+        await own.run(`document.querySelector('.selbar [aria-label="Comment"]').click()`);
+        await own.type("Why so loud?");
+        await own.enter();
+        await own.becomes("the comment is attached", `!document.querySelector(".selbar")`);
+        await tells("See there");
+        await own.shows("Because.");
+        expect(world.requests().at(-1)).toContain("Why so loud?");
+        expect(await own.run("location.pathname")).toMatch(/^\/s\/[0-9A-Z]{26}$/);
+
+        // The agent, whose address leads back to it, and which hears what it is told and stops.
+        await own.run(`${named("Agents", "aside")}.closest("button").click()`);
+        await own.becomes("the agent is there", `!!${named("Look", "aside")}`);
+        await own.run(`${named("Look", "aside")}.closest("button").click()`);
+        await own.shows("Looked.");
+        const path = String(await own.run("location.pathname"));
+        expect(path).toMatch(/^\/s\/[0-9A-Z]{26}\/1$/);
+        await own.go("about:blank");
+        await own.go(web.address + path);
+        await own.shows("Looked.");
+        await tells("Go on");
+        await own.becomes("it works", `!!document.querySelector('[aria-label="Stop this agent"]')`);
+        await own.run(`document.querySelector('[aria-label="Stop this agent"]').click()`);
+        await own.becomes("it stops", `!document.querySelector('[aria-label="Stop this agent"]')`);
+        expect(await own.run("location.pathname")).toBe(path);
+
+        // The background jobs of the session, where one is stopped.
+        // An agent that isn't there leaves the session, and its address.
+        await own.go(web.address + path.replace(/1$/, "9"));
+        await own.becomes("the address is that of the session", `location.pathname === ${JSON.stringify(path.replace(/\/1$/, ""))}`);
+        await own.shows("Because.");
+        await tells("/jobs");
+        await own.shows("sh -c");
+        await own.run(`document.querySelector('[aria-label="Stop Server"]').click()`);
+        await own.becomes("the job is stopped", `!document.querySelector('[aria-label="Stop Server"]')`);
+      } finally {
+        await web.end();
+      }
+    }), 60_000);
+
+  test("shows automations, and starts a workflow", () =>
+    World.with([{ text: "Hello Ada." }, { text: "She was greeted." }], "all", async (world) => {
+      const put = (path: string, text: string) => {
+        mkdirSync(join(world.home, ".servo", path, ".."), { recursive: true });
+        writeFileSync(join(world.home, ".servo", path), text);
+      };
+      put("automations/tidy.md", `---\ndescription: Tidy the folder\ncwd: ${world.project}\non:\n  - every: 1d\nlimits: { tokens: 1000, day_tokens: 1000 }\n---\nTidy it.\n`);
+      put("workflows/greet/WORKFLOW.md", "---\nname: greet\ndescription: Say hello to somebody\ninputs:\n  who (text): Whom to greet\n---\n\n# Greet\n\nSay hello to {{who}}.\n");
+      const web = await serves(world);
+      try {
+        const own = await tab();
+        await own.go(web.link);
+        await own.press("Choose a folder…");
+        await own.becomes("the folder is there", `!!${named("work", "dialog")}`);
+        await own.run(`${named("work", "dialog")}.closest("button").click()`);
+        await own.press("Open work");
+        await own.press("Not now\nIt stays in the settings");
+        await own.shows("New session in work");
+        await own.run(`${named("Automations")}.closest("button").click()`);
+        await own.becomes("the automation is listed", `!!document.querySelector('[aria-label="Open Tidy the folder"]')`);
+        await own.run(`document.querySelector('[aria-label="Open Tidy the folder"]').click()`);
+        await own.shows("It has not run yet.");
+
+        await own.run(`${named("Workflows")}.closest("button").click()`);
+        await own.press("Start…");
+        await own.becomes("it asks whom", `!!document.querySelector("dialog input")`);
+        await own.run(`document.querySelector("dialog input").focus()`);
+        await own.type("Ada");
+        await own.press("Start");
+        await own.shows("Greet workflow finished");
+        expect(world.requests().some((it) => it.includes("Say hello to Ada."))).toBe(true);
+        expect(await own.run("location.pathname")).toMatch(/^\/s\/[0-9A-Z]{26}$/);
+      } finally {
+        await web.end();
+      }
+    }), 60_000);
+
+  test("asks for a passkey after a while away, and goes on without one that is gone", () =>
+    World.with([], "all", async (world) => {
+      let web = await serves(world);
+      const kept = join(world.home, ".servo/web/browsers.json");
+      const away = async () => {
+        await web.end();
+        const all = JSON.parse(readFileSync(kept, "utf8")) as { browsers: { seen: number }[] };
+        for (const it of all.browsers) it.seen -= 13 * 60 * 60;
+        writeFileSync(kept, JSON.stringify(all));
+        web = await serves(world, web.address.split(":")[2]);
+      };
+      try {
+        const own = await tab();
+        const keeper = async (isThere: boolean) => {
+          await own.ask("WebAuthn.disable", {});
+          await own.ask("WebAuthn.enable", {});
+          await own.ask("WebAuthn.addVirtualAuthenticator", {
+            options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: isThere, automaticPresenceSimulation: true },
+          });
+        };
+        await keeper(true);
+        await own.go(web.link);
+        await own.shows("When you come back after 12 hours away");
+        await own.press("Add a passkey");
+        await own.shows("Where is your code?");
+        expect(JSON.parse(says(world, ["status", "--json"])).browsers[0].passkey).toBe(true);
+        // It is not asked for while the browser comes and goes.
+        await own.go("about:blank");
+        await own.go(web.address);
+        await own.shows("Where is your code?");
+        await own.go("about:blank");
+        await away();
+        await own.go(web.address);
+        await own.shows("Use your passkey to go on.");
+        await own.press("Use passkey");
+        await own.shows("Where is your code?");
+
+        // The settings let go of it, and make another.
+        await own.go(`${web.address}/?settings=browsers`);
+        await own.shows("This browser has a passkey");
+        await own.press("Remove");
+        await own.shows("No passkey in this browser");
+        await own.press("Add");
+        await own.shows("This browser has a passkey");
+
+        // It is gone from the computer.
+        await own.go("about:blank");
+        await away();
+        await keeper(true);
+        await own.go(web.address);
+        await own.press("Use passkey");
+        await own.shows("The passkey wasn’t used.");
+        await own.press("My passkey is gone");
+        const gives = async (code: string) => {
+          await own.run(`document.querySelector("input").select()`);
+          await own.type(code);
+          await own.enter();
+        };
+        await own.shows("Go on without the passkey");
+        await gives("0000-0000-0000");
+        await own.shows("This code doesn’t work.");
+        // The passkey stands until a right one, so there is nothing to offer.
+        expect(await own.run(`localStorage.getItem("servo.passkey")`)).toBe("1");
+        await gives(web.link.split("#")[1]!);
+        // It is offered another.
+        await own.shows("When you come back after 12 hours away");
+        await own.press("Not now");
+        await own.shows("Where is your code?");
+        const { browsers } = JSON.parse(says(world, ["status", "--json"])) as { browsers: { passkey: boolean }[] };
+        expect(browsers.map((it) => it.passkey)).toEqual([false]);
+
+        // The password can stand in for a passkey, too.
+        await own.go(`${web.address}/?settings=browsers`);
+        await own.press("Add");
+        await own.shows("This browser has a passkey");
+        says(world, ["password"], "correct horse\n");
+        const types = async (text: string) => {
+          await own.run(`document.querySelector("input[type=password]").focus()`);
+          await own.type(text);
+          await own.enter();
+        };
+        await own.shows("This Servo asks for a password now.");
+        await types("correct horse");
+        await own.shows("This browser has a passkey");
+        await own.go("about:blank");
+        await away();
+        await own.go(web.address);
+        await own.press("Use the password");
+        await types("wrong");
+        await own.shows("That isn’t the password. 4 more tries");
+        await types("correct horse");
+        await own.shows("Where is your code?");
       } finally {
         await web.end();
       }
@@ -304,12 +549,12 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
         for (const only of ["Keep in the menu bar", "Quick window"])
           expect(await own.run(`${layer}.innerText.includes("${only}")`)).toBe(false);
         await own.run("history.back()");
-        await until("the settings are closed", () => own.run(`!${layer}`));
+        await own.becomes("the settings are closed", `!${layer}`);
         await own.run(settings);
         await own.press("Browsers");
         await own.shows("This browser");
         await own.run(`${layer}.querySelector('[aria-label=Close]').click()`);
-        await until("the settings are closed again", () => own.run(`!${layer} && !location.search`));
+        await own.becomes("the settings are closed again", `!${layer} && !location.search`);
         expect(await own.run("window.stays")).toBe(true);
         await own.go(`${web.address}/?settings=browsers`);
         await own.shows("This browser");

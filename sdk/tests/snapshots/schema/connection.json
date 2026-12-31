@@ -10724,6 +10724,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "workflow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkflowNote"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run of a workflow that the line is about."
         }
       },
       "required": [
@@ -12944,6 +12955,51 @@
       },
       "type": "object"
     },
+    "PlannedStep": {
+      "description": "A step as the file of its workflow has it.",
+      "properties": {
+        "depth": {
+          "description": "How deep in groups it is.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "each": {
+          "description": "What one entry is called that it runs for, when it runs for each of several.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/WorkflowStepKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "notes": {
+          "description": "What makes it more than one start of one thing, in a few words each.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "repeats": {
+          "description": "Whether it runs again until something holds, or a number of times.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "The task, the command line, or the question, with names in `{{ }}`. Empty for a group.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "depth",
+        "name",
+        "kind"
+      ],
+      "type": "object"
+    },
     "PluginRef": {
       "properties": {
         "id": {
@@ -14576,6 +14632,23 @@
       ],
       "type": "object"
     },
+    "ReadWorkflowRun": {
+      "description": "Read the newest run of a workflow in the session. Nothing says when it changes, so a\nsurface that shows it asks again while it goes on.",
+      "type": "object"
+    },
+    "ReadWorkflowStep": {
+      "description": "Read one step of the newest run in full.",
+      "properties": {
+        "step": {
+          "description": "The [`RunStep::id`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "step"
+      ],
+      "type": "object"
+    },
     "ReapOutcome": {
       "description": "What opening a session did with a process group a dead process left behind.",
       "oneOf": [
@@ -14759,6 +14832,23 @@
       ],
       "type": "object"
     },
+    "RepairWorkflowStep": {
+      "description": "Do something about a step that failed.",
+      "properties": {
+        "skip": {
+          "description": "Go on without it, in place of having it run again.",
+          "type": "boolean"
+        },
+        "step": {
+          "description": "The [`RunStep::id`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "step"
+      ],
+      "type": "object"
+    },
     "ReplyBlock": {
       "description": "The words of a [`BlockKind::Reply`].",
       "properties": {
@@ -14823,6 +14913,10 @@
     "ReqId": {
       "description": "Identifies one attempt to call the model. A retry gets a new `req_id`.",
       "type": "string"
+    },
+    "ResumeWorkflow": {
+      "description": "Go on with a run that is interrupted or that a limit holds up.",
+      "type": "object"
     },
     "RetryTurn": {
       "description": "Go on with the newest turn, which failed, as a turn of its own and without a new message.\nIt asks the model that is chosen now, with what the log has. Refused as `busy` while a turn\nruns, and as `not_available` when the newest turn did not fail.",
@@ -15225,6 +15319,100 @@
       ],
       "type": "object"
     },
+    "RunStep": {
+      "description": "A step of a run as it stands. One that runs for several entries has a row that counts them,\nwith one for each of them below it.",
+      "properties": {
+        "agent": {
+          "description": "The number of its agent, as the session has it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "depth": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ended_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "entries": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkflowEntries"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Of a row that counts its entries."
+        },
+        "id": {
+          "description": "Names it for [`ReadWorkflowStep`] and [`RepairWorkflowStep`]. Absent while it has not\nstarted, and for one that counts entries.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "input": {
+          "description": "The entry that it works on, in a few words.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/WorkflowStepKind"
+        },
+        "many": {
+          "description": "How many entries this one row stands for, when there are too many for one each.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "needs_repair": {
+          "description": "Whether it failed and waits for a [`RepairWorkflowStep`].",
+          "type": "boolean"
+        },
+        "says": {
+          "description": "What it gave or why it failed, in a few words.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "started_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/WorkflowStepState"
+        }
+      },
+      "required": [
+        "depth",
+        "name",
+        "kind",
+        "state"
+      ],
+      "type": "object"
+    },
     "RunTells": {
       "description": "Which ends of a run the owner is told of.",
       "oneOf": [
@@ -15539,6 +15727,29 @@
         "sandboxed",
         "summary",
         "network"
+      ],
+      "type": "object"
+    },
+    "SaveWorkflow": {
+      "description": "Keep the workflow of the newest run.",
+      "properties": {
+        "global": {
+          "description": "For every project of the owner, and not only the one of the session.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "SavedWorkflow": {
+      "description": "A workflow is kept.",
+      "properties": {
+        "folder": {
+          "description": "Its folder.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "folder"
       ],
       "type": "object"
     },
@@ -17193,6 +17404,10 @@
       "description": "What a stop was for, which is what a host decides by: `servo run` maps it to an\nexit code. An open string like [`ErrorKind`], so a new kind does not break a\nstored log or a host that has not heard of it.",
       "type": "string"
     },
+    "StopWorkflow": {
+      "description": "End the run, which stops everything that works for it.",
+      "type": "object"
+    },
     "StoppedBy": {
       "properties": {
         "hint": {
@@ -18779,6 +18994,26 @@
       ],
       "type": "object"
     },
+    "WorkflowEntries": {
+      "description": "How many of several entries have ended.",
+      "properties": {
+        "all": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ended": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ended",
+        "all"
+      ],
+      "type": "object"
+    },
     "WorkflowFacts": {
       "description": "What a workflow was started with.",
       "properties": {
@@ -18821,6 +19056,189 @@
       "required": [
         "name",
         "value"
+      ],
+      "type": "object"
+    },
+    "WorkflowLimits": {
+      "description": "What a run may use. An absent one is not limited.",
+      "properties": {
+        "cost_micros": {
+          "description": "In millionths of a dollar.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "requests": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "time_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WorkflowLook": {
+      "description": "The newest run of a session.",
+      "properties": {
+        "run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkflowRun"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent when no workflow has run in the session."
+        }
+      },
+      "type": "object"
+    },
+    "WorkflowNote": {
+      "description": "What a line of a [`NoteBlock`] about a workflow says, besides its text.",
+      "properties": {
+        "is_start": {
+          "description": "Whether the run began here.",
+          "type": "boolean"
+        },
+        "is_wrong": {
+          "description": "Whether something went wrong.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Its name as the text has it, such as `Review Change`.",
+          "type": "string"
+        },
+        "run": {
+          "description": "The number of the run in its session. Absent before it runs.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "WorkflowRun": {
+      "description": "A run of a workflow, as it is now.",
+      "properties": {
+        "can_save": {
+          "description": "Whether it was written in the session and is kept nowhere else yet.",
+          "type": "boolean"
+        },
+        "cost_micros": {
+          "description": "In millionths of a dollar. Absent while no price is known.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "ended_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/WorkflowGiven"
+          },
+          "type": "array"
+        },
+        "lasted_ms": {
+          "description": "How long it has taken, without the time that it was interrupted.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limits": {
+          "$ref": "#/$defs/WorkflowLimits"
+        },
+        "number": {
+          "description": "Which run of the session it is, counted from 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "plan": {
+          "description": "The workflow as it is written.",
+          "items": {
+            "$ref": "#/$defs/PlannedStep"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "description": "Why it stands or ended, when there is something to say.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "started_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/WorkflowState"
+        },
+        "steps": {
+          "description": "Each step as it stands, those in a group below it.",
+          "items": {
+            "$ref": "#/$defs/RunStep"
+          },
+          "type": "array"
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "workflow": {
+          "description": "What the workflow is started by.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "workflow",
+        "state",
+        "started_at_ms",
+        "lasted_ms",
+        "tokens",
+        "limits",
+        "plan",
+        "steps"
       ],
       "type": "object"
     },
@@ -18878,6 +19296,179 @@
         "limits"
       ],
       "type": "object"
+    },
+    "WorkflowState": {
+      "description": "Where a run is in its life.",
+      "oneOf": [
+        {
+          "const": "preparing",
+          "description": "Its files are being made ready, and no step runs yet.",
+          "type": "string"
+        },
+        {
+          "const": "running",
+          "description": "Steps run, or are about to.",
+          "type": "string"
+        },
+        {
+          "const": "blocked",
+          "description": "Only a repair or an answer lets it go on.",
+          "type": "string"
+        },
+        {
+          "const": "interrupted",
+          "description": "It was cut off when Servo exited.",
+          "type": "string"
+        },
+        {
+          "const": "limited",
+          "description": "A limit stopped it.",
+          "type": "string"
+        },
+        {
+          "const": "finished",
+          "description": "Its last step is done.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "It cannot go on.",
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "Somebody stopped it.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkflowStepDetail": {
+      "description": "One step of a run in full.",
+      "properties": {
+        "branch": {
+          "description": "The branch that has its commits.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gave": {
+          "description": "What it gave.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "The command line that it ran.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tail": {
+          "description": "The end of what its command printed or its agent did, so far or before it ended.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task": {
+          "description": "What its agent was told to do.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "description": "Why it failed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WorkflowStepKind": {
+      "description": "What a step of a workflow is.",
+      "oneOf": [
+        {
+          "enum": [
+            "agent",
+            "command"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "ask",
+          "description": "It asks the owner.",
+          "type": "string"
+        },
+        {
+          "const": "group",
+          "description": "The steps below it run one after another.",
+          "type": "string"
+        },
+        {
+          "const": "together",
+          "description": "The steps below it run together.",
+          "type": "string"
+        },
+        {
+          "const": "workflow",
+          "description": "Another workflow runs, whose steps are below it.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkflowStepState": {
+      "description": "How far a step of a run is.",
+      "oneOf": [
+        {
+          "enum": [
+            "running",
+            "finished",
+            "failed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "waiting",
+          "description": "It has not started.",
+          "type": "string"
+        },
+        {
+          "const": "interrupted",
+          "description": "It was cut off, and starts again when the run goes on.",
+          "type": "string"
+        },
+        {
+          "const": "skipped",
+          "description": "It does not run, because its condition does not hold or the owner said so.",
+          "type": "string"
+        },
+        {
+          "const": "left_out",
+          "description": "It did not run, or was stopped, because what it is part of had ended.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
     },
     "WorktreeChoice": {
       "description": "Whether a new session works in a git worktree of its own.",
@@ -19798,6 +20389,60 @@
       },
       "reply": {
         "$ref": "#/$defs/WidgetAnswer"
+      }
+    },
+    "workflow.read": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadWorkflowRun"
+      },
+      "reply": {
+        "$ref": "#/$defs/WorkflowLook"
+      }
+    },
+    "workflow.repair": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/RepairWorkflowStep"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "workflow.resume": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ResumeWorkflow"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "workflow.save": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/SaveWorkflow"
+      },
+      "reply": {
+        "$ref": "#/$defs/SavedWorkflow"
+      }
+    },
+    "workflow.step": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadWorkflowStep"
+      },
+      "reply": {
+        "$ref": "#/$defs/WorkflowStepDetail"
+      }
+    },
+    "workflow.stop": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/StopWorkflow"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
       }
     }
   },

@@ -587,7 +587,7 @@ fn waiting_for(name: &str, address: Option<&str>) -> PageQuestion {
 
 /// What a resource holds, as far as the page shows it.
 fn shown_text(contents: &[rmcp::model::ResourceContents]) -> String {
-    let mut text = resources::text(contents);
+    let mut text = resources::text(contents, &[]);
     if text.len() > MOST {
         let end = (0..=MOST).rev().find(|at| text.is_char_boundary(*at));
         text.truncate(end.unwrap_or_default());

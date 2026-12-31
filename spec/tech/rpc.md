@@ -396,6 +396,25 @@ The owner's [widgets](widgets.md), for a settings page. What they show in a sess
 
 A change reaches every session that is open. None of these can be called from a command of the model, except `widgets.list`.
 
+### About automations and workflows
+
+The owner's [automations](automations.md), as `/automation` has them, and the [workflows](workflows.md) that a session could start.
+
+| Call | It gets | It gives |
+|---|---|---|
+| `automations.list` | none | Each one: `name`, what it is `about`, `when` it runs, its `state` (`on`, `off`, `changed`, or `broken`), `why` it is off, the runs that work now, the `last` one, the `next` times, and what it cost `today`. Beside them what all of them cost today, and the limit |
+| `automations.read` | `name` | One in full: its task or workflow, its scripts, its limits, the last runs, and the `facts` of its page without the parts that stand apart |
+| `automations.of` | `session` | Which automation started a session, what set it off, and the title of what was found. Empty for one that the owner started |
+| `automations.look` | `name` | The page that the owner has to see before it is on, the hosts that it did not reach before, and the `digest` of all of it |
+| `automations.turn_on` | `name`, `digest?` | What happens next, as a sentence. One that is not what was approved needs the digest of what was looked at |
+| `automations.turn_off`, `automations.remove` | `name` | `{}` |
+| `automations.run` | `name`, `past_limits?` | `started` with the session, or `full` with why, when a limit of the day is in the way |
+| `automations.test` | `name`, `digest?` | What its checks find now, and which of it is new. It starts nothing. A script that is not approved needs the digest |
+| `workflows.list` | `cwds?` | Each one of the owner and of these folders that are trusted: `name`, `about`, `inputs`, `limits`, its first `steps`, its `folder`, when it was last used, and what is wrong with its file |
+| `workflows.read` | `name`, `cwd?` | One with the `plan` of its steps, its files, and its past runs |
+
+A command of the model can list and read them, and none of the others. What is returned has secrets taken out. A workflow is started as the owner would type it, as `/<name>` in a session.
+
 ### About Servo
 
 Each takes `cwd` where the answer depends on the project.
@@ -526,6 +545,7 @@ shows the same conversation.
 | `servers.give` | `servers`, the MCP servers of this client, in place of the ones given before. The answer has `waits` when a turn has to end first, and what came of each: its `command`, or why it is left out |
 | `budget.set` | `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
 | `jobs.list`, `jobs.log`, `jobs.stop` | The commands that run in the background, the end of what one printed, and an end to it. The terminal has `/jobs` for the same, which is a page and shows a job and its log apart |
+| `workflow.read`, `workflow.step`, `workflow.repair`, `workflow.stop`, `workflow.resume`, `workflow.save` | The newest run of a workflow in the session: its plan, each step and entry with how it stands, and what it cost, then one step in full. A failed step can run again or be skipped. `activity.workflow` says that one runs and where it is, and a `note` has `workflow` when it is a line about one |
 | `widgets` in `hello`, `widget.press`, `widget.page` | Whether this client draws [widgets](widgets.md). It then hears what they show with each change, and can press a button. A page has only its title, its command, and a `version` there. `widget.page` reads its rows |
 | `warnings` in the answer to `open` | What startup had to say. `sessions.open` gives the same ones for a session that it starts, so an app shows them once |
 

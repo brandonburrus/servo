@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rmcp::model::Tool;
+use rmcp::model::{CallToolResult, ReadResourceResult, Tool};
 use servo_agent_sdk::helpers::flags;
 use servo_agent_sdk::{
     Command, CommandEffect, CommandIo, CommandPreview, CommandSpec, Error, Invocation, Result,
@@ -13,6 +13,7 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::connection::{Connections, Server};
 use crate::error::{Kind, McpError};
+use crate::pictures::{self, Seen, Sent};
 use crate::preview::Reads;
 use crate::render;
 use crate::resources;
@@ -40,6 +41,52 @@ impl Outcome {
             stdout: String::new(),
             stderr: format!("error: {}\nhint: {}\n", error.problem(), error.hint()),
             exit_code: if error.kind() == Kind::Usage { 2 } else { 1 },
+        }
+    }
+}
+
+/// What a run got, before it is known which of the pictures in it the model sees.
+pub(crate) enum Answer {
+    /// Something Servo says, which has none.
+    Said(Outcome),
+    Called(Box<CallToolResult>),
+    Read(ReadResourceResult),
+}
+
+impl From<Outcome> for Answer {
+    fn from(outcome: Outcome) -> Self {
+        Self::Said(outcome)
+    }
+}
+
+impl Answer {
+    fn pictures(&self) -> Vec<Sent<'_>> {
+        match self {
+            Self::Said(_) => Vec::new(),
+            Self::Called(result) => pictures::of_result(result),
+            Self::Read(answer) => pictures::of_contents(&answer.contents),
+        }
+    }
+
+    /// What to print, with what became of each picture.
+    pub(crate) fn printed(self, seen: &[Seen]) -> Outcome {
+        match self {
+            Self::Said(outcome) => outcome,
+            Self::Called(result) => {
+                let rendered = render::result(&result, seen);
+                Outcome {
+                    stdout: rendered.stdout,
+                    stderr: rendered.stderr,
+                    exit_code: rendered.exit_code,
+                }
+            }
+            Self::Read(answer) => {
+                let mut text = resources::text(&answer.contents, seen);
+                if !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                Outcome::ok(text)
+            }
         }
     }
 }
@@ -228,16 +275,10 @@ impl McpCommand {
         }
     }
 
-    async fn read_resource(&self, address: &str) -> Outcome {
+    async fn read_resource(&self, address: &str) -> Answer {
         match self.server.read(address).await {
-            Ok(answer) => {
-                let mut text = resources::text(&answer.contents);
-                if !text.ends_with('\n') {
-                    text.push('\n');
-                }
-                Outcome::ok(text)
-            }
-            Err(error) => Outcome::failed(&error),
+            Ok(answer) => Answer::Read(answer),
+            Err(error) => Outcome::failed(&error).into(),
         }
     }
 
@@ -303,57 +344,51 @@ impl McpCommand {
         })
     }
 
-    /// Run the command line, returning what to print rather than printing it.
+    /// Run the command line, returning what came rather than printing it.
     pub(crate) async fn run(
         &self,
         argv: &[String],
         stdin: Option<&[u8]>,
         hold: Option<&Hold>,
-    ) -> Outcome {
+    ) -> Answer {
         let (name, arguments) = match self.read(argv) {
-            Ok(Request::List(narrow)) => return self.listing(hold, false, narrow).await,
-            Ok(Request::Resources(narrow)) => return self.resources(narrow).await,
+            Ok(Request::List(narrow)) => return self.listing(hold, false, narrow).await.into(),
+            Ok(Request::Resources(narrow)) => return self.resources(narrow).await.into(),
             Ok(Request::Read(address)) => return self.read_resource(address).await,
             Ok(Request::Tool { name, arguments }) => (name, arguments),
-            Err(error) => return Outcome::failed(&error),
+            Err(error) => return Outcome::failed(&error).into(),
         };
         let (tools, checked_on) = match self.tools(hold.is_some()).await {
             Ok(tools) => tools,
-            Err(error) => return Outcome::failed(&error),
+            Err(error) => return Outcome::failed(&error).into(),
         };
         let Some(tool) = tools.iter().find(|tool| tool.name == name) else {
             return Outcome::failed(&McpError::usage(
                 format!("{name} is not a tool of the {} server", self.server.name()),
                 format!("run mcp-{} to list its tools", self.server.name()),
-            ));
+            ))
+            .into();
         };
         let Some(arguments) = arguments else {
-            return Outcome::ok(render::tool_help(self.server.name(), tool));
+            return Outcome::ok(render::tool_help(self.server.name(), tool)).into();
         };
         if let Some(hold) = hold
             && let Some(why) = hold.refusal(tool, arguments)
         {
-            return Outcome::failed(&hold.error(name, why));
+            return Outcome::failed(&hold.error(name, why)).into();
         }
         let arguments =
             match flags::parse(&tool.input_schema, arguments, stdin).map_err(McpError::from) {
                 Ok(arguments) => arguments,
-                Err(error) => return Outcome::failed(&error),
+                Err(error) => return Outcome::failed(&error).into(),
             };
         let called = match checked_on {
             Some(connection) => self.server.call_checked(connection, name, arguments).await,
             None => self.server.call(name, arguments).await,
         };
         match called {
-            Ok(result) => {
-                let rendered = render::result(&result);
-                Outcome {
-                    stdout: rendered.stdout,
-                    stderr: rendered.stderr,
-                    exit_code: rendered.exit_code,
-                }
-            }
-            Err(error) => Outcome::failed(&error),
+            Ok(result) => Answer::Called(Box::new(result)),
+            Err(error) => Outcome::failed(&error).into(),
         }
     }
 }
@@ -454,13 +489,20 @@ impl Command for McpCommand {
         let hold = self.hold(&invocation);
         let stdin = invocation.stdin.as_deref();
         let run = self.run(&invocation.argv, stdin, hold.as_ref());
-        let outcome = tokio::select! {
-            outcome = run => outcome,
+        let answer = tokio::select! {
+            answer = run => answer,
             () = invocation.cancel.cancelled() => {
                 self.server.abandoned().await;
                 return Err(Error::Other("the call was cancelled".to_owned()));
             }
         };
+        let seen = tokio::select! {
+            seen = pictures::show(answer.pictures(), &mut io) => seen,
+            () = invocation.cancel.cancelled() => {
+                return Err(Error::Other("the call was cancelled".to_owned()));
+            }
+        };
+        let outcome = answer.printed(&seen);
         let session = invocation.session.as_ref();
         if outcome.exit_code == 0 && session.is_some_and(|it| it.only_command().is_some()) {
             self.reads.note(&invocation.argv, &outcome.stdout);

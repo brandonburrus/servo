@@ -114,6 +114,7 @@ pub use tree::*;
 mod trust;
 mod unsettled;
 mod view;
+mod view_image;
 mod wake;
 pub use wake::*;
 mod warn_once;

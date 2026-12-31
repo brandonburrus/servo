@@ -6,6 +6,7 @@ import { Branches } from "./branches";
 import { type Ask, type Choice, type Question, type Rule, answerWith, askOf, widgetIn } from "./ask";
 import { Changes } from "./changes";
 import type { Desk, Handoff } from "./desk";
+import { FlowRun } from "./flow-run";
 import { Files, isElsewhere, plainPath } from "./files";
 import { Find } from "./find";
 import { FindInFile } from "./find-in-file";
@@ -20,7 +21,7 @@ import { fitting } from "./offers";
 import { FullOutput } from "./output";
 import { Pictures } from "./pictures";
 import { Merging } from "./merging";
-import { type PullMark, type Pulls, PullsView } from "./pulls";
+import { type PullMark, type Pulls, PullsView, isPending } from "./pulls";
 import { orderOf } from "./rows";
 import { Problem } from "./server";
 import { Slash } from "./slash";
@@ -80,7 +81,7 @@ interface Chosen {
 }
 
 /** The parts of the side panel, in their order. The pages of widgets come after them. */
-export const TABS = ["Files", "Changes", "Terminal", "Browser", "Agents", "Pull requests"] as const;
+export const TABS = ["Files", "Changes", "Terminal", "Browser", "Agents", "Workflow", "Pull requests"] as const;
 const WIDGET = "widget:";
 export type Tab = (typeof TABS)[number] | `${typeof WIDGET}${string}`;
 /** The tab with the page of the widget `name`, and the widget of a tab that is one. */
@@ -132,7 +133,19 @@ export class Conversation extends Store {
   /** The shells of the owner beside it, in an app that can have them. */
   readonly terminals: Terminals | null;
   agents: Servo.AgentInfo[] = [];
+  /** Whether the open session has said which agents it has, which it does a moment after it opened. */
+  hasListed = false;
   readonly jobs = new Jobs(this.inSession);
+  /** The newest run of a workflow in it. */
+  readonly flow = new FlowRun(this.inSession, (text) => this.desk.manage.tell(text));
+  /** Its number, as far as the conversation is loaded. */
+  get newestRun(): number | null {
+    const last = this.transcript.loaded.findLast(({ block }) => block.kind === "note" && !!block.workflow?.is_start);
+    return last?.block.kind === "note" ? (last.block.workflow?.run ?? null) : null;
+  }
+  get hasFlow() {
+    return !this.inside && (!!this.activity?.workflow || this.flow.isKnown || this.newestRun !== null);
+  }
   /** For the conversation of an agent, the session that has it, and what that calls it. */
   readonly inside: { of: Conversation; id: string } | null = null;
   /** The conversations of its agents that were shown. */
@@ -574,6 +587,7 @@ export class Conversation extends Store {
   private async reallyOpen(answers?: Servo.Answers): Promise<string> {
     const wasNew = this.isNew;
     this.beganHere ||= wasNew;
+    this.hasListed = false;
     this.stands({ is: "opening" });
     try {
       const what: Servo.OpenSession = {
@@ -895,12 +909,15 @@ export class Conversation extends Store {
       if (cwd) this.worksIn(cwd);
       if (branch !== this.branch) {
         this.branch = branch;
+        this.merging.forgetsWork();
+        this.seeksWork();
         void this.branches.read();
         this.files.touch();
       }
     }
     if (state.agents) {
       this.agents = state.agents.list;
+      this.hasListed = true;
       for (const it of this.agents) this.within.get(it.id)?.isAs(it);
     }
     if (state.jobs) this.jobs.run(state.jobs);
@@ -915,11 +932,14 @@ export class Conversation extends Store {
       this.usualWay = state.display.submit_while_running === "queue" ? "queue" : "steer";
     if (state.activity) {
       const was = this.isWorking;
+      const flow = JSON.stringify(this.activity?.workflow ?? null);
       this.activity = state.activity;
+      if (flow !== JSON.stringify(state.activity.workflow ?? null)) this.flow.touch();
       if (was !== this.isWorking) this.read();
       if (was && !this.isWorking) {
         this.keepUnsent();
         this.refresh();
+        this.seeksWork();
         this.closeIfIdle();
         this.browser?.marks.ended(state.activity.last_turn?.reason === "completed");
       }
@@ -960,13 +980,19 @@ export class Conversation extends Store {
   get panelTab(): Tab {
     // Nothing is said about them once Servo can't see them, and the browser can be turned off.
     const widget = this.tab && widgetOf(this.tab);
-    const isGone = widget ? !this.widgets.pageOf(widget) : this.tab === "Pull requests" ? !this.repository.isShown : this.tab === "Browser" && !this.browser;
+    const isGone = widget ? !this.widgets.pageOf(widget) : this.tab === "Pull requests" ? !this.repository.isShown : this.tab === "Workflow" ? !this.hasFlow : this.tab === "Browser" && !this.browser;
     return isGone ? "Files" : (this.tab ?? "Files");
   }
   showPanel(is: boolean, tab: Tab | null = null) {
     this.panel = is;
     this.tab = tab ?? this.tab;
     if (is && tab === "Terminal") this.terminals?.opened();
+    this.changed();
+  }
+  /** It has no side panel until there is a reason for one again. */
+  shutPanel() {
+    this.panel = null;
+    this.hasChanged = false;
     this.changed();
   }
   /** The model opened its first page, or needs the owner in one. Only for that the browser opens by itself. */
@@ -1013,6 +1039,7 @@ export class Conversation extends Store {
     if (this.inside) return this.inside.of.filesChanged();
     this.changes.touch();
     this.files.touch();
+    this.seeksWork();
     if (this.panel !== null || this.hasChanged || this.looksForChanges !== null) return;
     this.looksForChanges = setTimeout(async () => {
       const { handle } = this;
@@ -1341,6 +1368,17 @@ export class Conversation extends Store {
   }
   /** What auto-merge does about `number`, when it is one of the session's. */
   mergeOf = (number: number): Servo.AutoMergePull | null => this.merge?.pulls.find((it) => it.number === number) ?? null;
+  /** Whether a pull request could be created from here, if there is something to create it for. */
+  get canPull(): boolean {
+    return !this.isNew && !this.inside && this.stage.is !== "needs" && this.repository.isShown && !(this.pull && isPending(this.pull.state));
+  }
+  /** Look for that something soon. A session that is not open stays so. */
+  private seeksWork() {
+    if (!this.canPull) return;
+    clearTimeout(this.workLater);
+    this.workLater = setTimeout(() => void (this.handle && this.merging.seeksWork()), 300);
+  }
+  private workLater: ReturnType<typeof setTimeout> | undefined;
   async readMerge() {
     if (this.isNew || this.inside || this.stage.is === "needs") return;
     try {
@@ -1351,6 +1389,7 @@ export class Conversation extends Store {
   }
   private takesMerge(merge: Servo.AutoMergeStatus) {
     this.merge = merge;
+    this.seeksWork();
     this.merging.looks();
     this.changed();
     this.desk.mergeChanged();

@@ -781,6 +781,8 @@ pub(crate) struct Checkpoint {
     pub(crate) clocks: Arc<CallClocks>,
     /// Whether a run is at work that gets no network.
     pub(crate) offline: Arc<AtomicBool>,
+    /// What the session's programs run in, for the one that reads a file for a command.
+    pub(crate) confinement: crate::dispatch::Confinement,
 }
 
 impl Checkpoint {

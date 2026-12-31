@@ -1,9 +1,11 @@
 import type * as Servo from "servo-protocol";
+import { Automations } from "./automations";
 import type { Browser } from "./browser/browser";
 import { Views } from "./browser/views";
 import { Conversation } from "./conversation";
 import { Edits } from "./edits";
 import type { KeptTabs } from "./files";
+import { Flows } from "./flows";
 import type { Host, StoreFile } from "./host";
 import { Notices } from "./notices";
 import { Pulls } from "./pulls";
@@ -23,6 +25,7 @@ import type { Terminal } from "./terminals";
 export interface Own {
   roots: string[];
   sessions: string[];
+  /** The projects whose sessions are folded away, and `PROJECTS` when all projects are. */
   closed: string[];
   /** How the sidebar is grouped, ordered, and filtered. */
   view?: Partial<View>;
@@ -46,6 +49,9 @@ export interface Handoff {
   words: string;
 }
 
+/** What stands for the section with the projects among those that are closed. A project has a whole path. */
+export const PROJECTS = "projects";
+
 /** The open files of so many sessions are kept. */
 const TABS_OF = 300;
 const draftOfNew = (root: string) => `new:${root}`;
@@ -60,6 +66,9 @@ export class Desk extends Store implements Listener {
   readonly notices: Notices;
   /** What the owner does with sessions beside working in them. */
   readonly manage: Manage;
+  /** What starts by itself. */
+  readonly automations: Automations;
+  readonly flows: Flows;
   /** The browser of the app, where it has one. */
   readonly views: Views | null;
   lists: Lists = { waiting: [], pinned: [], groups: [], sections: [] };
@@ -112,6 +121,9 @@ export class Desk extends Store implements Listener {
     this.server.listener = this;
     this.notices = new Notices(this, host);
     this.manage = new Manage(this);
+    this.automations = new Automations(this.server, (text, session) =>
+      this.manage.tell(text, session ? { name: "Open", does: () => { this.manage.hush(); this.manage.opens(session); } } : undefined));
+    this.flows = new Flows(this.server, () => this.own.roots);
     this.views = host.chromium ? new Views(host.chromium, () => this.server) : null;
   }
 
@@ -275,6 +287,7 @@ export class Desk extends Store implements Listener {
     void this.list();
     this.readSettings();
     this.readWidgets();
+    void this.automations.read();
     for (const it of this.everyone) {
       if (it.viewers > 0) it.look();
       // What was on its way is sent again, in the same words and once.
@@ -432,6 +445,8 @@ export class Desk extends Store implements Listener {
     if (isAllKnown) this.regroupSoon();
     else void this.list();
     this.readsAfter(before);
+    // A run that began, ended, or asks changes what its automation says.
+    if ([...change.changed.map((it) => it.id), ...change.removed].some((id) => this.rows.get(id)?.source === "automation")) this.automations.touch();
     for (const row of change.changed) {
       const shown = this.conversations.get(row.id);
       if (!shown) continue;
@@ -559,6 +574,10 @@ export class Desk extends Store implements Listener {
     this.server.call("sessions.seen", { id }, () => {});
     this.regroupSoon();
   }
+  /** The sessions here that have a workflow at work. */
+  get flowing(): Conversation[] {
+    return [...this.conversations.values()].filter((it) => !!it.session && !!it.activity?.workflow);
+  }
   /** The conversation of the session, if it is open here. */
   openHere = (id: string) => {
     const it = this.conversations.get(id);
@@ -603,6 +622,7 @@ export class Desk extends Store implements Listener {
   }
   isWhole = (root: string) => this.whole.has(root);
 
+  /** Whether the sessions of a project are shown, or with `PROJECTS` the projects themselves. */
   isOpen = (root: string) => !this.own.closed.includes(root);
   toggleOpen(root: string) {
     const { closed } = this.own;
@@ -680,7 +700,7 @@ export class Desk extends Store implements Listener {
     this.owns({ closed: this.areClosed ? [] : [...this.own.roots] });
   }
   get areClosed() {
-    return this.own.roots.every((root) => !this.isOpen(root));
+    return !this.isOpen(PROJECTS) || this.own.roots.every((root) => !this.isOpen(root));
   }
 
   /** Take a folder that the owner chose. It gives back the project it belongs to. */

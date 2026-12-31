@@ -10,6 +10,7 @@ use serde_json::json;
 
 use crate::escape::{escape, escape_json, escape_line};
 use crate::offers::ResourceInfo;
+use crate::pictures::{Seen, is_picture};
 
 /// The longest description a listing line carries.
 const LISTING_WIDTH: usize = 100;
@@ -354,9 +355,11 @@ pub(crate) struct Rendered {
 }
 
 /// Print a result the way the spec says: text as text, other blocks as one JSON line
-/// each with binary payloads elided, structured content as JSON when no text was
-/// printed, and `isError` as exit code 1 with the content on stderr.
-pub(crate) fn result(result: &CallToolResult) -> Rendered {
+/// each with binary payloads elided and, for a picture, what `seen` says became of it,
+/// structured content as JSON when no text was printed, and `isError` as exit code 1 with
+/// the content on stderr.
+pub(crate) fn result(result: &CallToolResult, seen: &[Seen]) -> Rendered {
+    let mut seen = seen.iter();
     let mut body = String::new();
     let mut printed_text = false;
     for block in &result.content {
@@ -371,29 +374,29 @@ pub(crate) fn result(result: &CallToolResult) -> Rendered {
                     printed_text = true;
                 }
                 ResourceContents::BlobResourceContents { uri, mime_type, blob, .. } => {
-                    push_line(
-                        &mut body,
-                        &escape_json(
-                            &sorted(json!({
-                                "type": "resource",
-                                "uri": uri,
-                                "mimeType": mime_type,
-                                "blob": elided(blob),
-                            }))
-                            .to_string(),
-                        ),
-                    );
+                    let mut line = json!({
+                        "type": "resource",
+                        "uri": uri,
+                        "mimeType": mime_type,
+                        "blob": elided(blob),
+                    });
+                    if is_picture(mime_type.as_deref()) {
+                        say_seen(&mut line, seen.next());
+                    }
+                    push_line(&mut body, &escape_json(&sorted(line).to_string()));
                 }
                 #[allow(unreachable_patterns)]
                 _ => push_line(&mut body, &json_of(block)),
             },
-            ContentBlock::Image(image) => push_line(
-                &mut body,
-                &escape_json(
-                    &sorted(json!({ "type": "image", "mimeType": image.mime_type, "data": elided(&image.data) }))
-                        .to_string(),
-                ),
-            ),
+            ContentBlock::Image(image) => {
+                let mut line = json!({
+                    "type": "image",
+                    "mimeType": image.mime_type,
+                    "data": elided(&image.data),
+                });
+                say_seen(&mut line, seen.next());
+                push_line(&mut body, &escape_json(&sorted(line).to_string()));
+            }
             ContentBlock::Audio(audio) => push_line(
                 &mut body,
                 &escape_json(
@@ -425,6 +428,15 @@ pub(crate) fn result(result: &CallToolResult) -> Rendered {
         stdout: body,
         stderr: String::new(),
         exit_code: 0,
+    }
+}
+
+/// Say on the line of a picture whether the model sees it.
+fn say_seen(line: &mut serde_json::Value, seen: Option<&Seen>) {
+    match seen {
+        Some(Seen::Shown(number)) => line["picture"] = json!(number),
+        Some(Seen::Not(why)) => line["not_shown"] = json!(why),
+        None => {}
     }
 }
 

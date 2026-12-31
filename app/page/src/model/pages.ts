@@ -50,7 +50,7 @@ export interface Row {
   warn?: string;
   provider?: string;
   isCode?: boolean;
-  icon?: "app-window" | "lock-keyhole" | "globe" | "noentry" | "cookie" | "newer" | "triangle-alert";
+  icon?: "app-window" | "key-round" | "lock-keyhole" | "globe" | "noentry" | "cookie" | "newer" | "triangle-alert";
   /** The icon stands for something to look at. */
   isWarning?: boolean;
   /** The workspace that it is about, by its icon. */
@@ -230,7 +230,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     },
     {
       name: "Sessions", rows: [{
-        id: "terminal", label: "Show terminal sessions", help: "Those started in a terminal, in the workspaces you opened here",
+        id: "terminal", label: "Show terminal sessions", help: "Those started in a terminal, in the projects you opened here",
         control: { is: "switch", on: !!look.terminal, set: (on) => prefer({ terminal: on || null }) },
       }],
     },
@@ -332,7 +332,13 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     },
     {
       name: "Layout", rows: [{
-        id: "icons", label: "Workspace icons and colors",
+        id: "tree", label: "File tree", help: "Where the files stand in the side panel",
+        control: {
+          is: "segments", at: look.tree ?? "right", choices: choices({ left: "Left", right: "Right", above: "Above" }),
+          set: (id) => prefer({ tree: id === "right" ? null : (id as Look["tree"]) }),
+        },
+      }, {
+        id: "icons", label: "Project icons and colors",
         control: { is: "switch", on: look.icons !== false, set: (on) => prefer({ icons: on ? null : false }) },
       }],
     },
@@ -479,7 +485,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     {
       name: "Sandbox", rows: [
         {
-          ...kept("sandbox.mode", "Run commands in the sandbox", "They can write only to the workspace and package caches"),
+          ...kept("sandbox.mode", "Run commands in the sandbox", "They can write only to the project and package caches"),
           control: { is: "switch", on: isConfined, set: (on) => it.set("sandbox.mode", on ? null : NONE) },
         },
         ...(isConfined ? [{
@@ -704,15 +710,24 @@ export function browserGroups(it: Browsers): Group[] {
   const { now, link, problem } = it;
   if (!now) return problem ? [{ name: "", rows: [{ id: "browsers", label: "Signed in", bad: problem.message }] }] : [];
   const [address, code] = link?.split("/#") ?? [];
+  const has = now.browsers.some((one) => one.is_own && one.has_passkey);
   return [
     {
       name: "Signed in", note: "Forgetting a browser also signs out those that it let in.",
       rows: now.browsers.map((one) => ({
         id: `browser/${one.id}`, label: one.name, icon: "app-window",
-        help: [hostOf(one.address), one.is_here ? "now" : ago(one.seen * 1000).replace(/\d+.$/, "$& ago"), one.by && `let in by ${one.by}`].filter(Boolean).join(", "),
+        help: [hostOf(one.address), one.is_here ? "now" : ago(one.seen * 1000).replace(/\d+.$/, "$& ago"), one.by && `let in by ${one.by}`, one.has_passkey && "with a passkey"].filter(Boolean).join(", "),
         ...(one.is_own ? { text: "This browser" } : { act: { name: "Forget", run: () => void it.forget(one.id) } }),
       })),
     },
+    ...(it.canHavePasskey ? [{
+      name: "Passkey",
+      rows: [{
+        id: "passkey", label: has ? "This browser has a passkey" : "No passkey in this browser", icon: "key-round" as const, bad: it.noPasskey?.message,
+        help: has ? "Asked after 12 hours away" : "Your fingerprint, face or security key, asked after 12 hours away",
+        act: { name: has ? "Remove" : "Add", run: () => void it.flipPasskey() },
+      }],
+    }] : []),
     {
       name: "Another browser",
       rows: [

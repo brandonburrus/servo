@@ -71,6 +71,23 @@ impl Proposal {
         &self.name
     }
 
+    /// Its file, whole.
+    pub(crate) fn written(&self) -> &str {
+        &self.text
+    }
+
+    /// What a yes to it approves.
+    pub(crate) fn approved(&self) -> Approved {
+        let workflow = self.outlook.workflow.as_ref();
+        Approved {
+            text: self.text.clone(),
+            agent_sha256: self.outlook.agent_sha256.clone(),
+            workflow_sha256: workflow.map(|workflow| workflow.sha256.clone()),
+            scripts: self.scripts.clone(),
+            gh: self.gh.clone(),
+        }
+    }
+
     /// Everything that the owner has to have seen.
     #[must_use]
     pub fn page(&self) -> &QuestionPage {
@@ -238,7 +255,7 @@ impl Automations {
     }
 
     /// What is kept, or nothing when it cannot be read. Every automation is off then.
-    fn state(&self) -> Result<State, String> {
+    pub(crate) fn state(&self) -> Result<State, String> {
         match self.store().read() {
             Ok(state) => Ok(state),
             Err(StateError::Unreadable(_)) => Ok(State::default()),
@@ -315,13 +332,14 @@ impl Automations {
                     .text(&self.store().script(file))
                     .unwrap_or(None)
             };
-            let was = was.and_then(|was| was.get(file));
-            different.extend(script_changes(
-                file,
-                was,
-                was.is_none().then(saved).flatten(),
-                script,
-            ));
+            let known = was.and_then(|was| was.get(file));
+            let before = match (known, was) {
+                (Some(known), _) => Some(known.text.clone()),
+                // What was approved had no such script, so all of it is new.
+                (None, Some(_)) => Some(String::new()),
+                (None, None) => saved(),
+            };
+            different.extend(script_changes(file, known, before, script));
         }
         if let Some(name) = automation.agent.as_ref().filter(|_| agent) {
             different.push(note(format!("The definition of the agent {name} changed.")));
@@ -489,17 +507,7 @@ impl Automations {
     ) -> Result<String, String> {
         self.put(proposal)?;
         let name = &proposal.name;
-        let approved = Approved {
-            text: proposal.text.clone(),
-            agent_sha256: proposal.outlook.agent_sha256.clone(),
-            workflow_sha256: proposal
-                .outlook
-                .workflow
-                .as_ref()
-                .map(|workflow| workflow.sha256.clone()),
-            scripts: proposal.scripts.clone(),
-            gh: proposal.gh.clone(),
-        };
+        let approved = proposal.approved();
         self.desk.turn_on(name, approved, now).await.map_err(said)?;
         // After it is on, because a service that finds none that is on goes away.
         let installed = {
@@ -903,16 +911,16 @@ fn shown(
     each.collect()
 }
 
-/// What is different in the script `file`, which `was` approved, or is only `saved`.
+/// What is different in the script `file`, which had the text `before`, and `was` approved.
 fn script_changes(
     file: &str,
     was: Option<&script::Approved>,
-    saved: Option<String>,
+    before: Option<String>,
     is: &script::Approved,
 ) -> Vec<QuestionLine> {
     let mut lines = Vec::new();
-    if let Some(before) = was.map(|was| &was.text).or(saved.as_ref()) {
-        let changed = changes(before, &is.text);
+    if let Some(before) = before {
+        let changed = changes(&before, &is.text);
         if !changed.is_empty() {
             lines.push(note(file));
             lines.extend(changed);

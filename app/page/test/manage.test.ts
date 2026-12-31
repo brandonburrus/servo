@@ -3,7 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 import { type Ask, askOf } from "../src/model/ask";
 import { type Desk } from "../src/model/desk";
 import { dayOf } from "../src/model/hall";
-import { briefly, fileOf, quickly } from "../src/model/manage";
+import { Manage, briefly, fileOf, quickly } from "../src/model/manage";
 import { runsHere } from "../src/model/own";
 import { Palette } from "../src/model/palette";
 import { Place } from "../src/model/place";
@@ -57,6 +57,18 @@ test("only a short question with a few short choices is answered in the sidebar"
   expect(briefly(ask("Which one?\nOr none", ["a", "b"]))).toBeNull();
 });
 
+test("a question that is not in the log yet is read again", async () => {
+  const row = { id: "s", running: { state: "needs_you" } };
+  const block = { id: "1.0", order: 1, kind: "question", state: "live", text: "", question_id: "q", question: "Which side?", choices: ["Left", "Right"] };
+  let reads = 0;
+  // The list says that a session waits a moment before its log has what it waits for.
+  const ask = async (method: string) => (method === "sessions.read" ? { blocks: (reads += 1) > 2 ? [block] : [] } : null);
+  const manage = new Manage({ server: { ask }, row: () => row } as unknown as Desk);
+  manage.about("s");
+  await vi.waitFor(() => expect(manage.known("s")).not.toBeNull());
+  expect(briefly(manage.known("s")!.ask)?.choices.map((it) => it.name)).toEqual(["Left", "Right"]);
+});
+
 /** A desk with a session of one turn, which nobody looks at. */
 async function begun(world: World, text = "Say hello") {
   const desk = await world.desk();
@@ -86,7 +98,7 @@ describe.skipIf(!SERVO)("managing sessions", { timeout: 30_000 }, () => {
       const { desk, id } = await begun(world);
       expect(await desk.manage.pin(id)).toBe(true);
       expect(desk.lists.pinned.map((it) => it.id)).toEqual([id]);
-      expect(desk.lists.groups[0]).toMatchObject({ items: [], pinned: 1 });
+      expect(desk.lists.groups[0]).toMatchObject({ items: [] });
       desk.manage.rename(id);
       await desk.manage.renamed(id, "  Lemons  ");
       expect(desk.item(id)?.name).toBe("Lemons");

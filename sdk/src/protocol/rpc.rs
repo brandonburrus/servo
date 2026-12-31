@@ -30,6 +30,7 @@ use crate::view::{BlockPage, ReadBlocks};
 use crate::warning::Warning;
 
 mod agents;
+mod automations;
 mod branches;
 mod browser;
 mod described;
@@ -42,11 +43,20 @@ mod pulls;
 mod settings;
 mod voice;
 mod widgets;
+mod workflows;
 mod workspaces;
 
 pub use agents::{
     AgentText, AgentWritten, DefinedAgent, DefinedAgents, DeleteAgent, ListAgents, ReadAgent,
     WriteAgent,
+};
+pub use automations::{
+    AutomationDay, AutomationDetail, AutomationFound, AutomationLimits, AutomationOf,
+    AutomationOffer, AutomationOutcome, AutomationRan, AutomationScript, AutomationStart,
+    AutomationTrial, AutomationTrigger, AutomationTurnedOn, AutomationWork, ListAutomations,
+    LookAtAutomation, OwnAutomation, OwnAutomationState, OwnAutomations, ReadAutomation,
+    ReadAutomationOf, RemoveAutomation, RunAutomation, TestAutomation, TurnOffAutomation,
+    TurnOnAutomation,
 };
 pub use branches::{
     BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, SwitchBranch, WorktreeRow,
@@ -100,6 +110,10 @@ pub use voice::{
 pub use widgets::{
     ListWidgets, LookAtWidget, OwnWidget, OwnWidgetState, OwnWidgets, RemoveWidget, SetWidget,
     TurnOnWidget, WidgetOffer,
+};
+pub use workflows::{
+    ListWorkflows, OwnWorkflow, OwnWorkflows, ReadWorkflow, WorkflowDetail, WorkflowFile,
+    WorkflowRan,
 };
 pub use workspaces::{
     AttachFile, BranchPull, BranchPulls, ContentKind, CreateWorkspace, EntryKind, FileContent,
@@ -288,6 +302,17 @@ methods! {
         SignInToMcp => "mcp.sign_in" -> McpSignInPage,
         CancelMcpSignIn => "mcp.cancel" -> EmptyResult,
         SignOutOfMcp => "mcp.sign_out" -> EmptyResult,
+        ListAutomations => "automations.list" -> OwnAutomations,
+        ReadAutomation => "automations.read" -> AutomationDetail,
+        ReadAutomationOf => "automations.of" -> AutomationOf,
+        LookAtAutomation => "automations.look" -> AutomationOffer,
+        TurnOnAutomation => "automations.turn_on" -> AutomationTurnedOn,
+        TurnOffAutomation => "automations.turn_off" -> EmptyResult,
+        RunAutomation => "automations.run" -> AutomationStart,
+        TestAutomation => "automations.test" -> AutomationTrial,
+        RemoveAutomation => "automations.remove" -> EmptyResult,
+        ListWorkflows => "workflows.list" -> OwnWorkflows,
+        ReadWorkflow => "workflows.read" -> WorkflowDetail,
         ListWidgets => "widgets.list" -> OwnWidgets,
         LookAtWidget => "widgets.look" -> WidgetOffer,
         TurnOnWidget => "widgets.turn_on" -> EmptyResult,

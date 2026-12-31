@@ -4029,6 +4029,7 @@ dependencies = [
  "getrandom 0.4.4",
  "icu_normalizer",
  "ignore",
+ "image",
  "insta",
  "jiff 1.1.1",
  "jsonc-parser",
@@ -4142,6 +4143,7 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "servo-agent-sdk",
+ "sha2 0.11.3",
  "tempfile",
  "tokio",
 ]

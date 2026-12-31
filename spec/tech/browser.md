@@ -379,20 +379,20 @@ A site that the owner opens can still load from Google itself.
 
 ### Pictures for the model
 
-A command hands one over with `CommandIo::picture(name, bytes)`. Its first bytes say whether it is a PNG, JPEG, GIF, or
+A command hands one over with [`CommandIo::pictures`](pictures.md#making-a-picture-fit), which makes it fit. Its first bytes say whether it is a PNG, JPEG, GIF, or
 WebP file, and any other is refused. The picture belongs to the `bash` call that the command ran in, and is stored as an
 attached file is.
 
 - **`tool.finished` holds it in `parts`** by its ID, and the message for the model has it after the text. The provider sends
   it [with the result, or right after it](provider-apis.md#rules-for-every-encoder) where the API takes only text there.
-- **At most 4 for each call.** More are refused with a line that says so. The command makes each fit 1,568 pixels.
+- **At most 4 for each call.** More are refused with a line that says so.
 - **Fields for passwords, cards, and one-time codes are covered**, as `read` leaves them out, before
   the picture is kept or sent, and so is a frame of a site that is not allowed. The same holds for the picture in an [annotation](canvases.md#notes). Servo
   looks up where they are before and after it takes the picture, and takes it again when they moved.
   After the third time the command fails and says why. What a page shows as ordinary text cannot be
   told apart, here or in `read`.
 - **A model that cannot see** gets an error that names `browser read`.
-- **It is not only for this**: [picture files and MCP servers](pictures.md) are planned uses, and any plugin's command can use it, but not in a job, whose result is a
+- **It is not only for this**: [picture files and MCP servers](pictures.md) use it, and any plugin's command can, but not in a job, whose result is a
   file of text.
 
 ## Servers in the sandbox

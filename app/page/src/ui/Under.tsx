@@ -7,6 +7,7 @@ import type { Place } from "../model/place";
 import { isShell } from "../model/typed";
 import { MODES, cost, effortName } from "../model/words";
 import { tokens } from "../model/usage";
+import { GAP, edgesOf } from "./below";
 import { Icon, Logo, SpaceIcon, Ui } from "./icons";
 import { ModelCard } from "./ModelCard";
 import { Heading, More, Search, useLit } from "./menus";
@@ -50,8 +51,7 @@ export function heat(part: number): string {
   return `color-mix(in oklab,var(${to}) ${Math.round(((part - low) / (high - low)) * 100)}%,var(${from}))`;
 }
 
-/** What stays free between a menu, its button, and the edge of the window. */
-const AWAY = 4;
+/** What stays free between a menu and the edge of the window. */
 const EDGE = 10;
 /** How high the field over a long list is. */
 const FIND = 44;
@@ -178,10 +178,10 @@ export function Under({ at, desk, place, offers, load }: {
     const button = bar.current!.querySelector<HTMLElement>(`[aria-label="${open}"]`);
     if (!button) return;
     const place = () => {
-      const it = button.getBoundingClientRect();
+      const it = edgesOf(button);
       const col = menu.current!.offsetParent!.getBoundingClientRect();
-      const below = innerHeight - it.bottom - AWAY - EDGE;
-      const above = it.top - AWAY - EDGE;
+      const below = innerHeight - it.bottom - GAP - EDGE;
+      const above = it.top - GAP - EDGE;
       const list = menu.current!.querySelector(".opts")!;
       const isBelow = Math.min(list.scrollHeight + (hasSearch ? FIND : 0), 0.6 * innerHeight, 520) <= below || below > above;
       const isRight = open === "Project";
@@ -189,7 +189,7 @@ export function Under({ at, desk, place, offers, load }: {
         isBelow,
         style: {
           ["--room" as string]: `${isBelow ? below : above}px`,
-          ...(isBelow ? { top: it.bottom - col.top + AWAY } : { bottom: col.bottom - it.top + AWAY }),
+          ...(isBelow ? { top: it.bottom - col.top + GAP } : { bottom: col.bottom - it.top + GAP }),
           ...(isRight ? { right: col.right - it.right } : { left: Math.max(0, Math.min(it.left - col.left, col.width - width)) }),
         },
       });
@@ -298,9 +298,11 @@ function Room({ at, desk, place, part, isOpen, bar, close }: {
   useLayoutEffect(() => {
     if (!isOpen) return;
     const place = () => {
-      const button = bar.current?.querySelector("[data-room]")?.getBoundingClientRect();
+      const button = bar.current?.querySelector("[data-room]");
       const col = own.current!.offsetParent!.getBoundingClientRect();
-      if (button) setSpot({ bottom: col.bottom - button.top + AWAY, right: col.right - button.right });
+      if (!button) return;
+      const it = edgesOf(button);
+      setSpot({ bottom: col.bottom - it.top + GAP, right: col.right - it.right });
     };
     place();
     window.addEventListener("resize", place);

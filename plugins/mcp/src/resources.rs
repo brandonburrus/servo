@@ -5,6 +5,7 @@ use rmcp::model::ResourceContents;
 use servo_agent_sdk::Reference;
 
 use crate::escape::{escape, escape_line};
+use crate::pictures::{Seen, is_picture};
 use crate::render::{bytes_of, size_text};
 
 /// The block that stands for a resource, before what it holds.
@@ -37,16 +38,27 @@ pub(crate) fn reference(
             .with_attribute("type", escape_line(mime_type))
             .with_attribute("size", size_text(bytes_of(blob)));
     }
-    named.with_body(Some(text(contents)))
+    named.with_body(Some(text(contents, &[])))
 }
 
-/// What a resource holds, as text.
-pub(crate) fn text(contents: &[ResourceContents]) -> String {
+/// What a resource holds, as text, with what `seen` says became of each picture in it.
+pub(crate) fn text(contents: &[ResourceContents], seen: &[Seen]) -> String {
+    let mut seen = seen.iter();
     let parts = contents.iter().map(|part| match part {
         ResourceContents::TextResourceContents { text, .. } => escape(text).into_owned(),
         ResourceContents::BlobResourceContents {
             mime_type, blob, ..
-        } => unread(mime_type.as_deref().unwrap_or("binary data"), blob),
+        } => {
+            let seen = is_picture(mime_type.as_deref())
+                .then(|| seen.next())
+                .flatten();
+            let became = match seen {
+                Some(Seen::Shown(number)) => format!("picture {number}"),
+                Some(Seen::Not(why)) => format!("not shown: {why}"),
+                None => "not read".to_owned(),
+            };
+            sized(mime_type.as_deref().unwrap_or("binary data"), blob, &became)
+        }
         _ => "[something Servo cannot read]".to_owned(),
     });
     parts.collect::<Vec<_>>().join("\n\n")
@@ -54,8 +66,12 @@ pub(crate) fn text(contents: &[ResourceContents]) -> String {
 
 /// What stands for data that is not text.
 pub(crate) fn unread(mime_type: &str, data: &str) -> String {
+    sized(mime_type, data, "not read")
+}
+
+fn sized(mime_type: &str, data: &str, became: &str) -> String {
     format!(
-        "[{}, {}, not read]",
+        "[{}, {}, {became}]",
         escape_line(mime_type),
         size_text(bytes_of(data))
     )

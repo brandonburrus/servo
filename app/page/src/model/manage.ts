@@ -45,6 +45,8 @@ const PATIENCE = 5000;
 const GRACE = 1500;
 /** How many of the newest blocks are looked through for a question. */
 const LOOKED_AT = 60;
+/** After so many milliseconds each, a question that was not there is looked for again. */
+const AGAIN = [100, 200, 400, 800];
 
 /** What the owner does with sessions beside working in them. */
 export class Manage extends Store {
@@ -352,9 +354,15 @@ export class Manage extends Store {
   }
   private async look(id: string): Promise<Details> {
     const card = this.server.ask("sessions.card", { id }).catch(() => null);
-    const waits = this.desk.row(id)?.running?.state === "needs_you";
-    const ask = waits ? this.asks(id).catch(() => null) : null;
-    return { card: await card, ask: await ask };
+    const waits = () => this.desk.row(id)?.running?.state === "needs_you";
+    let ask = waits() ? await this.asks(id).catch(() => null) : null;
+    // The list says that a session waits a moment before its log has the question.
+    for (const time of AGAIN) {
+      if (ask || !waits()) break;
+      await new Promise((done) => setTimeout(done, time));
+      ask = await this.asks(id).catch(() => null);
+    }
+    return { card: await card, ask };
   }
   /** The question that waits in a session, read from its log. */
   private async asks(id: string): Promise<Ask | null> {
@@ -430,7 +438,7 @@ export interface Brief {
 }
 export function briefly(ask: Ask | null): Brief | null {
   const it = ask?.question;
-  if (!ask || !it || it.takesSeveral || ask.page || ask.lines || ask.warning || ask.title.length > BRIEF.text || ask.title.includes("\n")) return null;
+  if (!ask || !it || it.takesSeveral || ask.page || ask.sheet || ask.lines || ask.warning || ask.title.length > BRIEF.text || ask.title.includes("\n")) return null;
   if (it.choices.length < 2 || it.choices.length > BRIEF.choices) return null;
   const names = it.choices.map(spelled);
   if (names.some((name) => name.length > BRIEF.choice || name.includes("\n"))) return null;
