@@ -25,8 +25,7 @@ export default defineConfig({
   build: { target: "safari26", assetsInlineLimit: 0, chunkSizeWarningLimit: 2000 },
   test: {
     include: ["test/*.test.ts"],
-    // Most of them wait for a `servo` or a Chromium, so a machine with four processors can do more of them at once than its default of three.
-    maxWorkers: 5,
+    // No `maxWorkers`: with five on GitHub's four processors, each test took twice as long and one ran out of time.
     sequence: { sequencer: longestFirst("sessions", "notices", "browser", "manage", "slash", "changes", "agents", "files") },
   },
 } as never);
