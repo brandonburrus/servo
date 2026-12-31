@@ -86,7 +86,12 @@ pub(in crate::agents) fn scripted(
         ("SESSION", open.session.unwrap_or("none").to_owned()),
     ];
     let env = env.map(|(name, value)| (name.to_owned(), value));
-    ProgramLaunch::new("/bin/sh", cwd, Box::new(Scripted))
+    // Without a script there is nothing to run.
+    let program = match script {
+        "" => "/nowhere/at/all",
+        _ => "/bin/sh",
+    };
+    ProgramLaunch::new(program, cwd, Box::new(Scripted))
         .with_args(args)
         .with_env(env.to_vec())
         .with_side(Some(open.side.clone()))
@@ -391,4 +396,51 @@ async fn it_is_told_once_what_it_has_not_committed() {
     let answer = agent.wait().await.unwrap().answer.unwrap();
     assert!(answer.contains("1 file that is not committed"), "{answer}");
     assert!(answer.contains("draft"), "{answer}");
+}
+
+/// What it said before it was asked to commit is still its answer.
+#[tokio::test]
+async fn failing_after_its_answer_does_not_lose_the_answer() {
+    let script = "read a; echo done early; read b; echo failed badly; read c";
+    let top = top(Some(ProgramPlace::Worktree), script).await;
+    *top.world.uncommitted.lock().unwrap() = vec!["draft".to_owned()];
+    let spec = spec().with_worktree(true);
+    let agent = top.model.start_child(spec).await.unwrap();
+    let outcome = agent.wait().await.unwrap();
+    assert_eq!(outcome.info.state, AgentState::Failed);
+    assert_eq!(outcome.answer.as_deref(), Some("early"));
+}
+
+#[tokio::test]
+async fn one_that_is_killed_or_cannot_run_says_so() {
+    for (script, said) in [
+        ("read a; kill -9 $$", "was ended by signal 9"),
+        ("", "nowhere"),
+    ] {
+        let top = top(Some(ProgramPlace::Folder), script).await;
+        let agent = top.model.start_child(spec()).await.unwrap();
+        let outcome = agent.wait().await.unwrap();
+        assert_eq!(outcome.info.state, AgentState::Failed);
+        let why = outcome.info.reason.unwrap_or_default();
+        assert!(why.contains(said), "{why}");
+    }
+}
+
+/// It is told to stop in its own words first, and has the time to say that it did.
+#[tokio::test]
+async fn stopping_it_takes_its_question_back() {
+    let script = "read a; echo runs make x; read b; echo \"$b\" > told; echo done; read c";
+    let top = attended(Some(ProgramPlace::Folder), script).await;
+    let agent = top.model.start_child(spec()).await.unwrap();
+    asked(&top, |payload| {
+        matches!(payload, EventPayload::PermissionRequested { .. }).then_some(())
+    })
+    .await;
+    assert_eq!(agent.stop().await.unwrap().state, AgentState::Stopped);
+    asked(&top, |payload| {
+        matches!(payload, EventPayload::PermissionResolved { .. }).then_some(())
+    })
+    .await;
+    let told = std::fs::read_to_string(top.world.cwd().join("told"));
+    assert_eq!(told.unwrap().trim(), "interrupt");
 }
