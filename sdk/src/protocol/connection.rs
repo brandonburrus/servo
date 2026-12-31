@@ -636,16 +636,13 @@ impl Moved {
     );
 }
 
-/// Send a message as a turn of its own.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A message as it goes over the connection: all of an [`Input`](crate::Input) but its files,
+/// which each call names in its own way.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
-pub struct SendInput {
+pub struct MessageBody {
     pub text: String,
-    /// Files uploaded with [`Attach`]. They go with the message, also when it is refused: one
-    /// that is sent again needs them uploaded again.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub attachments: Vec<AttachmentId>,
     /// Where in `text` the person typed the name of a file or a skill, in bytes: see
     /// [`Input::expand`](crate::Input::expand). A client that has no person at it sends
     /// none.
@@ -688,27 +685,124 @@ pub struct SendInput {
     pub beside: Vec<OutsideText>,
 }
 
-impl SendInput {
+impl MessageBody {
     /// A message that says `text`.
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
-            attachments: Vec::new(),
-            expand: Vec::new(),
-            keyed: Vec::new(),
-            excerpts: Vec::new(),
-            front: false,
-            from: None,
-            typed: None,
-            send_id: None,
-            terms: None,
-            beside: Vec::new(),
+            ..Self::default()
         }
     }
 
-    with_fields!(
-        with_attachments => attachments: Vec<AttachmentId>,
+    /// `input` without its files, and the files. Both this and
+    /// [`into_input`](Self::into_input) name every field, so that neither can leave one out.
+    #[must_use]
+    pub fn of(input: crate::Input) -> (Self, Vec<crate::Attachment>) {
+        let crate::Input {
+            text,
+            attachments,
+            front,
+            expand,
+            keyed,
+            excerpts,
+            from,
+            typed,
+            send_id,
+            terms,
+            beside,
+        } = input;
+        let message = Self {
+            text,
+            expand,
+            keyed,
+            excerpts,
+            front,
+            from,
+            typed,
+            send_id,
+            terms: terms.map(|terms| *terms),
+            beside,
+        };
+        (message, attachments)
+    }
+
+    /// The message with `attachments` as its files.
+    #[must_use]
+    pub fn into_input(self, attachments: Vec<crate::Attachment>) -> crate::Input {
+        let Self {
+            text,
+            expand,
+            keyed,
+            excerpts,
+            front,
+            from,
+            typed,
+            send_id,
+            terms,
+            beside,
+        } = self;
+        crate::Input {
+            text,
+            attachments,
+            front,
+            expand,
+            keyed,
+            excerpts,
+            from,
+            typed,
+            send_id,
+            terms: terms.map(Box::new),
+            beside,
+        }
+    }
+}
+
+/// The builders of a call that carries a [`MessageBody`].
+macro_rules! of_the_message {
+    ($($name:ident => $field:ident: $type:ty),* $(,)?) => {
+        $(
+            #[must_use]
+            pub fn $name(mut self, $field: $type) -> Self {
+                self.message.$field = $field;
+                self
+            }
+        )*
+    };
+}
+
+/// Send a message as a turn of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SendInput {
+    #[serde(flatten)]
+    pub message: MessageBody,
+    /// Files uploaded with [`Attach`]. They go with the message, also when it is refused: one
+    /// that is sent again needs them uploaded again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentId>,
+}
+
+impl SendInput {
+    /// A message that says `text`.
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self::of(MessageBody::new(text))
+    }
+
+    /// `message`, with no files yet.
+    #[must_use]
+    pub fn of(message: MessageBody) -> Self {
+        Self {
+            message,
+            attachments: Vec::new(),
+        }
+    }
+
+    with_fields!(with_attachments => attachments: Vec<AttachmentId>);
+
+    of_the_message!(
         with_expand => expand: Vec<Range<usize>>,
         with_keyed => keyed: Vec<Range<usize>>,
         with_excerpts => excerpts: Vec<Excerpt>,
@@ -800,52 +894,32 @@ const MICROS_PER_USD: f64 = 1.0e6;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct SteerInput {
-    pub text: String,
+    #[serde(flatten)]
+    pub message: MessageBody,
     /// As for [`SendInput::attachments`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentId>,
-    /// As for [`SendInput::expand`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub expand: Vec<Range<usize>>,
-    /// As for [`SendInput::keyed`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keyed: Vec<Range<usize>>,
-    /// As for [`SendInput::excerpts`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub excerpts: Vec<Excerpt>,
-    /// As for [`SendInput::from`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from: Option<String>,
-    /// As for [`SendInput::typed`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub typed: Option<String>,
-    /// As for [`SendInput::send_id`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub send_id: Option<QueueId>,
-    /// As for [`SendInput::beside`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub beside: Vec<OutsideText>,
 }
 
 impl SteerInput {
     /// A message that says `text`.
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
+        Self::of(MessageBody::new(text))
+    }
+
+    /// `message`, with no files yet.
+    #[must_use]
+    pub fn of(message: MessageBody) -> Self {
         Self {
-            text: text.into(),
+            message,
             attachments: Vec::new(),
-            expand: Vec::new(),
-            keyed: Vec::new(),
-            excerpts: Vec::new(),
-            from: None,
-            typed: None,
-            send_id: None,
-            beside: Vec::new(),
         }
     }
 
-    with_fields!(
-        with_attachments => attachments: Vec<AttachmentId>,
+    with_fields!(with_attachments => attachments: Vec<AttachmentId>);
+
+    of_the_message!(
         with_expand => expand: Vec<Range<usize>>,
         with_keyed => keyed: Vec<Range<usize>>,
         with_excerpts => excerpts: Vec<Excerpt>,
@@ -904,38 +978,29 @@ impl TakeQueued {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Taken {
-    pub text: String,
+    #[serde(flatten)]
+    pub message: MessageBody,
     /// Its files, held for this client so that sending it again uploads nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<StagedFile>,
-    /// Where in `text` its names are, as they were sent.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub expand: Vec<Range<usize>>,
-    /// What of it came from the keyboard, as it was sent.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keyed: Vec<Range<usize>>,
-    /// The lines of files that went with it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub excerpts: Vec<Excerpt>,
-    /// The words that went with it and are not its sender's.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub beside: Vec<OutsideText>,
 }
 
 impl Taken {
     #[must_use]
     pub fn new(text: impl Into<String>, attachments: Vec<StagedFile>) -> Self {
+        Self::of(MessageBody::new(text), attachments)
+    }
+
+    /// `message`, with `attachments` held for its taker.
+    #[must_use]
+    pub fn of(message: MessageBody, attachments: Vec<StagedFile>) -> Self {
         Self {
-            text: text.into(),
+            message,
             attachments,
-            expand: Vec::new(),
-            keyed: Vec::new(),
-            excerpts: Vec::new(),
-            beside: Vec::new(),
         }
     }
 
-    with_fields!(
+    of_the_message!(
         with_expand => expand: Vec<Range<usize>>,
         with_keyed => keyed: Vec<Range<usize>>,
         with_excerpts => excerpts: Vec<Excerpt>,

@@ -18,7 +18,7 @@ use servo_agent_sdk::protocol::connection::{
     ActOnPage, AgentClosed, AgentViewed, Answer, Apply, AskForBrowser, Attach, AttachmentId, Call,
     CancelSlash, ChangeViews, CheckGlob, CheckPermissions, ClientKind, CloseAside, Complete, Data,
     DeliveryKind, DropQueued, FindInPage, ForAgent, GiveServers, Hello, History, INVALID_PARAMS,
-    INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, OfferBrowser, OnLost, Open, PARSE_ERROR,
+    INVALID_REQUEST, Interrupt, Leave, MessageBody, NOT_GREETED, OfferBrowser, OnLost, Open, PARSE_ERROR,
     PROTOCOL, Phase, Place, Present, PreviewAnswer, ReadBlob, ReadChangeViews, ReadChanges,
     ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadModels, ReadOutput, ReadSpending,
     ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn, RunShell, RunSlash, Running,
@@ -1087,17 +1087,8 @@ impl Served {
                 self.run(id, params, |sent: SendInput| async move {
                     let _named = files.named(&sent.attachments);
                     let turn = shared.turn(turnstile).await;
-                    let mut input = files
-                        .input(sent.text, &sent.attachments)?
-                        .with_expand(sent.expand)
-                        .with_keyed(sent.keyed)
-                        .with_excerpts(sent.excerpts)
-                        .with_front(sent.front)
-                        .with_from(sent.from);
-                    input.typed = sent.typed;
-                    input.send_id = sent.send_id;
-                    input.terms = sent.terms.map(Box::new);
-                    input.beside = sent.beside;
+                    let attached = files.input(String::new(), &sent.attachments)?.attachments;
+                    let input = sent.message.into_input(attached);
                     let (session, remote) = shared.takes(turn, typed_in);
                     let turn = REMOTE.scope(remote, session.send(input)).await?;
                     shared.place.begun();
@@ -1109,15 +1100,8 @@ impl Served {
                 self.run(id, params, |sent: SteerInput| async move {
                     let _named = files.named(&sent.attachments);
                     let turn = shared.turn(turnstile).await;
-                    let mut input = files
-                        .input(sent.text, &sent.attachments)?
-                        .with_expand(sent.expand)
-                        .with_keyed(sent.keyed)
-                        .with_excerpts(sent.excerpts)
-                        .with_from(sent.from);
-                    input.typed = sent.typed;
-                    input.send_id = sent.send_id;
-                    input.beside = sent.beside;
+                    let attached = files.input(String::new(), &sent.attachments)?.attachments;
+                    let input = sent.message.into_input(attached);
                     let (session, remote) = shared.takes(turn, typed_in);
                     let delivery = REMOTE.scope(remote, session.steer(input)).await?;
                     shared.place.begun();
@@ -1138,14 +1122,10 @@ impl Served {
                 out.below(UNREAD_MOST).await;
                 files.have_room()?;
                 let input = session.take_queued(&asked.queue_id).await?;
-                let attached = input.attachments;
+                let (message, attached) = MessageBody::of(input);
                 let keep = move || attached.into_iter().map(|file| files.keep(file)).collect();
                 let kept = blocking(keep).await?;
-                Ok(Taken::new(input.text, kept)
-                    .with_expand(input.expand)
-                    .with_keyed(input.keyed)
-                    .with_excerpts(input.excerpts)
-                    .with_beside(input.beside))
+                Ok(Taken::of(message, kept))
             }),
             DropQueued::METHOD => self.run(id, params, |asked: DropQueued| async move {
                 session.drop_queued(&asked.queue_id).await?;
@@ -1515,43 +1495,21 @@ impl Served {
             }),
             SendInput::METHOD => self.run(id, params, |asked: ForAgent<SendInput>| {
                 let SendInput {
-                    text,
+                    message,
                     attachments,
-                    expand,
-                    excerpts,
-                    from,
-                    send_id,
-                    terms,
-                    beside,
                     ..
                 } = asked.call;
-                let alone = attachments.is_empty()
-                    && expand.is_empty()
-                    && excerpts.is_empty()
-                    && from.is_none()
-                    && send_id.is_none()
-                    && terms.is_none()
-                    && beside.is_empty();
-                agents::tell(shared, turnstile, agent, text, alone)
+                let (text, alone) = only_text(message);
+                agents::tell(shared, turnstile, agent, text, alone && attachments.is_empty())
             }),
             SteerInput::METHOD => self.run(id, params, |asked: ForAgent<SteerInput>| {
                 let SteerInput {
-                    text,
+                    message,
                     attachments,
-                    expand,
-                    excerpts,
-                    from,
-                    send_id,
-                    beside,
                     ..
                 } = asked.call;
-                let alone = attachments.is_empty()
-                    && expand.is_empty()
-                    && excerpts.is_empty()
-                    && from.is_none()
-                    && send_id.is_none()
-                    && beside.is_empty();
-                agents::tell(shared, turnstile, agent, text, alone)
+                let (text, alone) = only_text(message);
+                agents::tell(shared, turnstile, agent, text, alone && attachments.is_empty())
             }),
             Interrupt::METHOD => self.run(id, params, |_: ForAgent<Interrupt>| {
                 agents::stop(shared, agent)
@@ -2094,6 +2052,17 @@ fn pulls_answered(id: u64, read: std::result::Result<AutoMergeStatus, RpcError>)
 /// Work in a task of its own that ended without an answer.
 fn cut_short(error: &tokio::task::JoinError) -> RpcError {
     RpcError::failed(&Error::Other(format!("it was cut short: {error}")))
+}
+
+/// The text of a message for an agent, and whether it asks for nothing that only a session
+/// can do. An agent takes no notice of the order, or of what was typed.
+fn only_text(message: MessageBody) -> (String, bool) {
+    let mut plain = MessageBody::new(message.text.clone());
+    plain.front = message.front;
+    plain.keyed.clone_from(&message.keyed);
+    plain.typed.clone_from(&message.typed);
+    let alone = message == plain;
+    (message.text, alone)
 }
 
 fn answered<C: Call>(id: u64, answer: std::result::Result<C::Reply, RpcError>) -> Done {

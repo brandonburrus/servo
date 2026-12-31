@@ -10008,20 +10008,55 @@ export interface Stays {
 export interface SteerInput {
   /** As for `SendInput::attachments`. */
   attachments?: AttachmentId[];
-  /** As for `SendInput::beside`. */
+  /**
+   * What is read right after it, as words that are not its sender's: see
+   * `Input::beside`.
+   */
   beside?: OutsideText[];
-  /** As for `SendInput::excerpts`. */
+  /**
+   * Lines of files that the person selected: see
+   * `Input::excerpts`. An agent takes none.
+   */
   excerpts?: Excerpt[];
-  /** As for `SendInput::expand`. */
+  /**
+   * Where in `text` the person typed the name of a file or a skill, in bytes: see
+   * `Input::expand`. A client that has no person at it sends
+   * none.
+   */
   expand?: Range_of_uint[];
-  /** As for `SendInput::from`. */
+  /**
+   * Where the text came from, when it is not the sender's own: see
+   * `Input::from`.
+   */
   from?: string | null;
-  /** As for `SendInput::keyed`. */
+  /**
+   * Whether it goes ahead of the messages that already wait, as in
+   * `Input::front`: a person who edits the one that is next
+   * gets it back where it was. An agent reads its messages in the order they come,
+   * and takes no notice of it.
+   */
+  front?: boolean;
+  /**
+   * Which bytes of what the person typed came from their keyboard: see
+   * `Input::keyed`. A client that cannot tell sends none.
+   */
   keyed?: Range_of_uint[];
-  /** As for `SendInput::send_id`. */
+  /**
+   * A name of the client's own for this message: see
+   * `Input::send_id`. A client that heard no answer sends the
+   * same message again with the same name, and it is sent once.
+   */
   send_id?: QueueId | null;
+  /**
+   * What the session is held to for a run that begins with this message: see
+   * `Input::terms`. Refused as `busy` while anything is at work.
+   */
+  terms?: RunTerms | null;
   text: string;
-  /** As for `SendInput::typed`. */
+  /**
+   * The line as the person typed it, when `text` is not that: see
+   * `Input::typed`.
+   */
   typed?: string | null;
 }
 
@@ -10309,15 +10344,56 @@ export interface TakeQueued {
 export interface Taken {
   /** Its files, held for this client so that sending it again uploads nothing. */
   attachments?: StagedFile[];
-  /** The words that went with it and are not its sender's. */
+  /**
+   * What is read right after it, as words that are not its sender's: see
+   * `Input::beside`.
+   */
   beside?: OutsideText[];
-  /** The lines of files that went with it. */
+  /**
+   * Lines of files that the person selected: see
+   * `Input::excerpts`. An agent takes none.
+   */
   excerpts?: Excerpt[];
-  /** Where in `text` its names are, as they were sent. */
+  /**
+   * Where in `text` the person typed the name of a file or a skill, in bytes: see
+   * `Input::expand`. A client that has no person at it sends
+   * none.
+   */
   expand?: Range_of_uint[];
-  /** What of it came from the keyboard, as it was sent. */
+  /**
+   * Where the text came from, when it is not the sender's own: see
+   * `Input::from`.
+   */
+  from?: string | null;
+  /**
+   * Whether it goes ahead of the messages that already wait, as in
+   * `Input::front`: a person who edits the one that is next
+   * gets it back where it was. An agent reads its messages in the order they come,
+   * and takes no notice of it.
+   */
+  front?: boolean;
+  /**
+   * Which bytes of what the person typed came from their keyboard: see
+   * `Input::keyed`. A client that cannot tell sends none.
+   */
   keyed?: Range_of_uint[];
+  /**
+   * A name of the client's own for this message: see
+   * `Input::send_id`. A client that heard no answer sends the
+   * same message again with the same name, and it is sent once.
+   */
+  send_id?: QueueId | null;
+  /**
+   * What the session is held to for a run that begins with this message: see
+   * `Input::terms`. Refused as `busy` while anything is at work.
+   */
+  terms?: RunTerms | null;
   text: string;
+  /**
+   * The line as the person typed it, when `text` is not that: see
+   * `Input::typed`.
+   */
+  typed?: string | null;
 }
 
 export interface TakenDownload {

@@ -1194,7 +1194,7 @@ async fn one_client_takes_back_what_another_queued() {
         .call(TakeQueued::new(QueueId::new("queue_2")))
         .await
         .expect("nobody read it");
-    assert_eq!(taken.text, "second");
+    assert_eq!(taken.message.text, "second");
     assert_eq!(taken.attachments[0].name, "a.png");
     for surface in [&mut one, &mut two] {
         loop {
@@ -1256,7 +1256,7 @@ async fn a_client_finds_what_was_not_sent_and_takes_it_back_with_its_file() {
 
     let take = || TakeQueued::new(QueueId::new("queue_2"));
     let mut taken = two.client.call(take()).await.expect("nobody decided");
-    assert_eq!(taken.text, "second");
+    assert_eq!(taken.message.text, "second");
     let file = taken.attachments.remove(0);
     assert_eq!(file.name, "a.png");
     let left = loop {

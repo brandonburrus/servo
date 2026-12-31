@@ -18,7 +18,7 @@ use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::connection::PressWidget;
 use servo_agent_sdk::protocol::connection::{
     Answer, Apply, Attach, AttachmentId, Call, CheckGlob, CheckPermissions, ClientKind, Complete,
-    Data, DeliveryKind, DropQueued, HandoffDraft, HandoffTo, History, Interrupt, Leave, Moved,
+    Data, DeliveryKind, DropQueued, HandoffDraft, HandoffTo, History, Interrupt, Leave, MessageBody, Moved,
     Open, OutputPart, Phase, Place, Present, ReadBlob, ReadChangeViews, ReadChanges,
     ReadContextUse, ReadData, ReadFileChanges, ReadModels, ReadOutput, ReadSpending,
     ReadSpendingTotals, Reload, RetryTurn, RunShell, SendInput, SendUnsent, Set, SetBudget,
@@ -837,40 +837,24 @@ impl SessionDriver for RemoteSession {
     async fn send(&self, input: Input) -> Result<TurnId> {
         let message = self.message();
         let first = Arc::clone(&self.turnstile).lock_owned().await;
-        let (files, hashes) = self.upload(&input.attachments).await?;
-        let sent = SendInput::new(input.text)
-            .with_attachments(files)
-            .with_expand(input.expand)
-            .with_keyed(input.keyed)
-            .with_excerpts(input.excerpts)
-            .with_front(input.front)
-            .with_from(input.from)
-            .with_typed(input.typed)
-            .with_send_id(input.send_id)
-            .with_terms(input.terms.map(|terms| *terms))
-            .with_beside(input.beside);
+        let (wire, attached) = MessageBody::of(input);
+        let (files, hashes) = self.upload(&attached).await?;
+        let sent = SendInput::of(wire).with_attachments(files);
         let sent = message.hand_over(first, sent, |sent| &sent.turn_id).await?;
-        self.keep(input.attachments, hashes);
+        self.keep(attached, hashes);
         Ok(sent.turn_id)
     }
 
     async fn steer(&self, input: Input) -> Result<Delivery> {
         let message = self.message();
         let first = Arc::clone(&self.turnstile).lock_owned().await;
-        let (files, hashes) = self.upload(&input.attachments).await?;
-        let steered = SteerInput::new(input.text)
-            .with_attachments(files)
-            .with_expand(input.expand)
-            .with_keyed(input.keyed)
-            .with_excerpts(input.excerpts)
-            .with_from(input.from)
-            .with_typed(input.typed)
-            .with_send_id(input.send_id)
-            .with_beside(input.beside);
+        let (wire, attached) = MessageBody::of(input);
+        let (files, hashes) = self.upload(&attached).await?;
+        let steered = SteerInput::of(wire).with_attachments(files);
         let steered = message
             .hand_over(first, steered, |steered| &steered.turn_id)
             .await?;
-        self.keep(input.attachments, hashes);
+        self.keep(attached, hashes);
         match steered.delivery {
             DeliveryKind::Steered => Ok(Delivery::Steered(steered.turn_id)),
             DeliveryKind::Queued => Ok(Delivery::Queued(steered.turn_id)),
@@ -986,12 +970,7 @@ impl SessionDriver for RemoteSession {
         for file in taken.attachments {
             held.add(file.attachment_id);
         }
-        Ok(Input::new(taken.text)
-            .with_attachments(files)
-            .with_expand(taken.expand)
-            .with_keyed(taken.keyed)
-            .with_excerpts(taken.excerpts)
-            .with_beside(taken.beside))
+        Ok(taken.message.into_input(files))
     }
 
     async fn drop_queued(&self, id: &QueueId) -> Result<()> {

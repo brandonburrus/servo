@@ -168,7 +168,10 @@ async fn a_message_that_waits_is_given_back_with_its_names() {
     assert_eq!(listed, [one(3..9), one(4..10)]);
     let take = TakeQueued::new(QueueId::new("queue_2"));
     let taken = surface.client.call(take).await.expect("nobody read it");
-    assert_eq!((taken.text.as_str(), taken.expand), ("see @a.txt", expand));
+    assert_eq!(
+        (taken.message.text.as_str(), taken.message.expand),
+        ("see @a.txt", expand)
+    );
 }
 
 /// Lines that the person selected are put after the text, wait with the message, and are
@@ -202,7 +205,10 @@ async fn lines_of_a_file_go_with_a_message() {
         .call(TakeQueued::new(waits.id))
         .await
         .unwrap();
-    assert_eq!((taken.text.as_str(), taken.excerpts), ("and?", lines));
+    assert_eq!(
+        (taken.message.text.as_str(), taken.message.excerpts),
+        ("and?", lines)
+    );
 
     host.model.say(0, "because").await;
     let read = "why?\n\n<file path=\"a.txt\" lines=\"2\">\ntwo\n</file>";
