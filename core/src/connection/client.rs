@@ -537,7 +537,8 @@ impl Reading {
     }
 
     /// Pass on what the host tells. A method this build does not know is skipped: a
-    /// later host may tell more.
+    /// later host may tell more. One that it knows and cannot read counts as an event that was
+    /// lost, so that the surface says so.
     fn told(&mut self, method: &str, params: &RawValue) {
         let said = match method {
             StreamItem::METHOD => {
@@ -553,11 +554,13 @@ impl Reading {
             Aside::METHOD => read(params).map(HostSaid::Aside),
             ChangePage::METHOD => read(params).map(HostSaid::ChangePage),
             SayOnPage::METHOD => read(params).map(HostSaid::SayOnPage),
-            _ => None,
+            _ => return,
         };
-        if let Some(said) = said {
-            self.keep(said, params.get().len());
-        }
+        let said = said.unwrap_or_else(|| {
+            let agent = read::<About>(params).and_then(|about| about.agent);
+            event_of(agent, StreamItem::Lagged { dropped: 1 })
+        });
+        self.keep(said, params.get().len());
     }
 
     fn asked(&mut self, id: u64, method: &str, params: &RawValue) {

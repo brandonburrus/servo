@@ -22,12 +22,14 @@ use std::sync::{Arc, RwLock};
 use serde_json::{Map, Value};
 use servo_agent_sdk::PluginRef;
 use servo_agent_sdk::packages::Packages;
+pub(crate) use servo_agent_sdk::redaction::without_notices;
 use servo_agent_sdk::{
     AssistantBlock, CommandSpec, ConfigScope, ContentPart, Contributions, Error, ErrorKind,
     HostContext, Manifest, Message, ModelDelta, ModelRequest, NarrowCheck, NarrowRule, Plugin,
-    PluginConfig, Redactor, RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand,
-    RegisteredHook, RegisteredProvider, Registry, Result, SecretStore, SettingsLayer,
-    SlashCommandOptions, StreamRedaction, ToolCall, Warning,
+    PluginConfig, Redactor, Registered, RegisteredCommand, RegisteredContextPolicy,
+    RegisteredExternalCommand, RegisteredHook, RegisteredProvider, Registry, Result, SecretStore,
+    Service, ServiceHandle, ServiceSlot, SettingsLayer, SlashCommandOptions, StreamRedaction,
+    ToolCall, Warning,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -347,10 +349,10 @@ impl PluginSet {
         self.contributions.change_sources()
     }
 
-    /// The sources of what was spent, in registration order.
+    /// The source of what was spent, when an enabled plugin is one.
     #[must_use]
-    pub fn spending_sources(&self) -> &[servo_agent_sdk::RegisteredSpendingSource] {
-        self.contributions.spending_sources()
+    pub fn spending_source(&self) -> Option<Arc<dyn servo_agent_sdk::SpendingSource>> {
+        self.contributed()
     }
 
     /// The spend limits the config sets, and `None` when no enabled plugin keeps a
@@ -498,22 +500,30 @@ impl PluginSet {
         &self.contributions
     }
 
+    /// What an enabled plugin offers as this service, when one does.
+    #[must_use]
+    pub fn contributed<T: Service + ?Sized>(&self) -> Option<Arc<T>> {
+        self.contributions.service().map(Registered::item_arc)
+    }
+
+    /// The same, as a plugin of the set reaches it.
+    #[must_use]
+    pub fn service<T: Service + ?Sized>(&self) -> ServiceHandle<T> {
+        self.contributed()
+            .map(ServiceHandle::of)
+            .unwrap_or_default()
+    }
+
     /// The secret store the enabled plugins contributed, when one did.
     #[must_use]
     pub fn secret_store(&self) -> Option<Arc<dyn SecretStore>> {
-        self.contributions
-            .secret_stores()
-            .first()
-            .map(|registered| Arc::clone(&registered.item_arc()))
+        self.contributed()
     }
 
     /// The redactor the enabled plugins contributed, when one did.
     #[must_use]
     pub fn redactor(&self) -> Option<Arc<dyn Redactor>> {
-        self.contributions
-            .redactors()
-            .first()
-            .map(|registered| Arc::clone(&registered.item_arc()))
+        self.contributed()
     }
 
     /// The host boundary that applies the contributed redactor and secret store
@@ -1620,25 +1630,6 @@ impl RedactionFamily {
     }
 }
 
-/// `text` without the line the pattern redactor adds to say how much it took
-/// out, which counts per string and so differs between a block and a run of
-/// blocks. Another redactor's notice stays, which only makes two results look
-/// different, and different results are treated as the unsafe case.
-pub(crate) fn without_notices(text: &str) -> String {
-    let mut parts = text.split("\n[redacted ");
-    let mut kept = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        match part.split_once(" secret(s)]") {
-            Some((count, rest)) if count.parse::<usize>().is_ok() => kept.push_str(rest),
-            _ => {
-                kept.push_str("\n[redacted ");
-                kept.push_str(part);
-            }
-        }
-    }
-    kept
-}
-
 /// A stream that also scrubs the values the session learns while it runs.
 ///
 /// A redactor fixes a stream's values when the stream is opened, so when new ones
@@ -2067,55 +2058,18 @@ fn check_statuses(contributions: &Contributions) -> std::result::Result<(), Plug
     Ok(())
 }
 
-/// Two plugins cannot contribute one secret store.
-fn check_secret_stores(contributions: &Contributions) -> std::result::Result<(), PluginError> {
-    let mut seen: Option<&str> = None;
-    for registered in contributions.secret_stores() {
-        if let Some(first) = seen {
-            return Err(PluginError::new(
-                format!(
-                    "the {first} and {} plugins both install a secret store",
-                    registered.plugin()
-                ),
-                "a host has one place secrets live; remove one of the plugins",
-            ));
-        }
-        seen = Some(registered.plugin());
-    }
-    Ok(())
-}
-
-/// Two plugins cannot contribute one redactor.
-fn check_redactors(contributions: &Contributions) -> std::result::Result<(), PluginError> {
-    let mut seen: Option<&str> = None;
-    for registered in contributions.redactors() {
-        if let Some(first) = seen {
-            return Err(PluginError::new(
-                format!(
-                    "the {first} and {} plugins both install a redactor",
-                    registered.plugin()
-                ),
-                "a host has one redaction policy; remove one of the plugins",
-            ));
-        }
-        seen = Some(registered.plugin());
-    }
-    Ok(())
-}
-
-/// Two plugins cannot both write what they hear into one prompt field.
-fn check_dictations(contributions: &Contributions) -> std::result::Result<(), PluginError> {
-    if let [first, second, ..] = contributions.dictations() {
-        return Err(PluginError::new(
-            format!(
-                "the {} and {} plugins both install a source of spoken text",
-                first.plugin(),
-                second.plugin()
-            ),
-            "a prompt field listens to one source; remove one of the plugins",
-        ));
-    }
-    Ok(())
+/// A build has at most one of each service: with two, which one answers would hang on the
+/// order the plugins are listed in.
+fn check_services(
+    contributions: &Contributions,
+) -> impl Iterator<Item = std::result::Result<(), PluginError>> {
+    let doubled = contributions.doubled_services();
+    doubled.map(|(what, first, second)| {
+        Err(PluginError::new(
+            format!("the {first} and {second} plugins both install {what}"),
+            "a build has at most one; turn one of the plugins off",
+        ))
+    })
 }
 
 /// Names a plugin command cannot take, and why, because the harness answers to them.
@@ -2326,29 +2280,11 @@ async fn assemble(
 
     let mut installed = Vec::with_capacity(manifests.len());
     let mut contributions = Contributions::default();
-    let secrets = servo_agent_sdk::SecretsSlot::new();
-    let github = servo_agent_sdk::GitHubHandle::default();
-    let memories = servo_agent_sdk::MemoryHandle::default();
-    let context_sources = servo_agent_sdk::ContextSourcesHandle::default();
-    let workflow_sources = servo_agent_sdk::WorkflowSourcesHandle::default();
-    let agent_sources = servo_agent_sdk::AgentSourcesHandle::default();
-    let skill_sources = servo_agent_sdk::SkillSourcesHandle::default();
-    let hook_sources = servo_agent_sdk::HookSourcesHandle::default();
-    let mcp_sources = servo_agent_sdk::McpSourcesHandle::default();
-    let handed = host
-        .clone()
-        .with_secrets(secrets.handle())
-        .with_github(github.clone())
-        .with_memories(memories.clone())
-        .with_context_sources(context_sources.clone())
-        .with_workflow_sources(workflow_sources.clone())
-        .with_agent_sources(agent_sources.clone())
-        .with_skill_sources(skill_sources.clone())
-        .with_hook_sources(hook_sources.clone())
-        .with_mcp_sources(mcp_sources.clone());
+    let services = ServiceSlot::new();
+    let handed = host.clone().with_services(services.clone());
     for ((at, manifest), mut enabled) in manifests.into_iter().zip(decided) {
         if enabled {
-            let mut registry = Registry::new(&*manifest.id).with_priority(manifest.priority);
+            let mut registry = Registry::prioritized(&*manifest.id, manifest.priority);
             let scoped = plugin_config(settings, &manifest.id, &handed);
             match plugins[at].register(&mut registry, &scoped).await {
                 Ok(()) => contributions.add(registry),
@@ -2378,30 +2314,16 @@ async fn assemble(
     check(check_frontends(&contributions))?;
     let yielded = drop_yielding_slash_commands(&mut contributions);
     check(check_slash_commands(&contributions))?;
-    check(check_secret_stores(&contributions))?;
-    check(check_redactors(&contributions))?;
-    check(check_dictations(&contributions))?;
+    for doubled in check_services(&contributions) {
+        check(doubled)?;
+    }
     check(check_providers(&contributions))?;
     check(check_reviewers(&contributions))?;
     check(check_context_policies(&contributions))?;
     check(check_statuses(&contributions))?;
     check(check_external_commands(&contributions, program, runnable))?;
-    // Every plugin has registered, so the handle can name the store the build
-    // actually has. A plugin kept a clone to read stored values later.
-    secrets.provide(
-        contributions
-            .secret_stores()
-            .first()
-            .map(|registered| registered.item_arc()),
-    );
-    github.provide(contributions.github_reader());
-    memories.provide(contributions.memory_store());
-    context_sources.provide(contributions.context_sources());
-    workflow_sources.provide(contributions.workflow_sources());
-    agent_sources.provide(contributions.agent_sources());
-    skill_sources.provide(contributions.skill_sources());
-    hook_sources.provide(contributions.hook_sources());
-    mcp_sources.provide(contributions.mcp_sources());
+    // Every plugin has registered, so a handle that one kept can give what another offers.
+    services.fill(&contributions);
     let mut warnings = summary_warnings(&contributions);
     warnings.extend(builtin_warnings(&contributions));
     warnings.extend(contributions.warnings().iter().map(|warning| {
@@ -2948,8 +2870,7 @@ pub async fn diagnose_plugins(
     diagnosis.reviews = !assembled.contributions.reviewers().is_empty();
     diagnosis.secret_store_id = assembled
         .contributions
-        .secret_stores()
-        .first()
+        .service::<dyn SecretStore>()
         .map(|registered| registered.item().id().to_owned());
     diagnosis
 }

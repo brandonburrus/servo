@@ -388,7 +388,7 @@ the kinds that the server says it has, and keeps at most 2,000 of each and 2,000
 resources can be offered before the server has started. It holds names, titles, descriptions, addresses, and
 arguments, and never what a prompt or a resource holds. The names of its tools, and whether each is tagged read-only and not
 destructive, are in `<name>-<digest>.tools.json` beside it, for a plugin that asks which servers can change something
-(`HostContext::mcp_sources`, as [reflection](reflection.md#something-wrong-outside-the-project) does) without connecting.
+(`HostContext::service::<dyn McpSources>`, as [reflection](reflection.md#something-wrong-outside-the-project) does) without connecting.
 
 **Prompts.** The prompts of an approved server are the slash commands `/<server>:<prompt>`, through a
 [slash command source](plugin-system.md). A character of a prompt's name that a command cannot have is typed `_`.

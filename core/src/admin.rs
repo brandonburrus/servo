@@ -116,8 +116,8 @@ fn held<'a>(
         return Some(Held::Executor(executor.item().id()));
     }
     let key = stored_key?;
-    let mut stores = contributions.secret_stores().iter();
-    let store = stores.find(|store| store.plugin() == id)?;
+    let store = contributions.service::<dyn servo_agent_sdk::SecretStore>();
+    let store = store.filter(|store| store.plugin() == id)?;
     Some(Held::Key {
         store: store.item().id(),
         key,

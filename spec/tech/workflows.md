@@ -1021,7 +1021,7 @@ The owner approved these additions. These are built:
 | `ChildSpec` with `step`, `job`, and `assignment` | An agent that answers to a plugin. `Assigner` takes what it hands back and hears of its end |
 | `SessionOps::run_line`, `PluginLine` | A command that no model ran, under the session's rules, hooks, and sandbox |
 | `PluginLine::with_file`, `LineFile` | A command whose output goes into a file of the plugin, byte for byte. Workflows copy files with it |
-| `SessionOps::start_worktree`, `end_worktree`, `ChildSpec::shared_worktree`, `PluginLine::with_worktree` | A worktree that a run owns, for its agents and commands |
+| `SessionOps::start_worktree`, `end_worktree`, `AgentWorkspace::Shared`, `PluginLine::with_worktree` | A worktree that a run owns, for its agents and commands |
 | `ChildHandle::assign` | An agent that has ended goes on for another step |
 | `Assigner::attachments` | The images that go with a child's task |
 | `SessionOps::allow_start`, `StartRequest` | The question at a start |

@@ -203,6 +203,16 @@ impl HookOutcome {
     pub fn is_deny(&self) -> bool {
         matches!(self, Self::Deny { .. } | Self::Block { .. })
     }
+
+    /// Why the operation that a hook was asked about does not go on, when it does not. For a
+    /// caller of [`fire_hook`](crate::SessionHandle::fire_hook).
+    #[must_use]
+    pub fn refusal(self) -> Option<String> {
+        match self {
+            Self::Block { reason } | Self::Deny { reason } | Self::Stop { reason } => Some(reason),
+            Self::Continue | Self::Allow { .. } | Self::Ask { .. } | Self::Context { .. } => None,
+        }
+    }
 }
 
 /// The state one session's plugins keep, and the only source of the contexts they
