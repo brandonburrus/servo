@@ -50,7 +50,8 @@ wakes the model for what is new, keeps the guardrails, and merges never, after a
 ```
 
 - **Every key is user-only.** A project could otherwise make Servo change GitHub with the owner's login.
-- **They hold for the turns that Servo starts.** In a turn of the owner's the model does what the owner asks for, with the same [commands](#what-the-model-can-do).
+- **They hold in every turn that no message of the owner's is in**, whether Servo started it for the pull request, for a [goal](goals.md), or for something else, and so do the
+  [limits](#stopping-and-pausing). In a turn of the owner's the model does what the owner asks for, with the same [commands](#what-the-model-can-do).
 - **A wake lists only the commands that the settings allow.** The others are refused with the reason.
 - **What is off is left to the owner.** Servo says once that it is in the way, and changes nothing. The model hears of it [with the owner's next message](#what-the-model-hears-of-the-rest).
 - **The form opens by itself** at the first `/auto-merge`, which is when the user config has none of the keys above but `limits`. What the owner
@@ -90,7 +91,7 @@ wakes the model for what is new, keeps the guardrails, and merges never, after a
 ## Which pull requests
 
 A pull request belongs to the session when its head is a branch, in this repository, that the session or one of its agents had
-checked out while it worked. Only an open one can be followed. Servo asks GitHub for [pull requests by branch](github.md#pull-requests-by-branch), whoever opened them. What a
+checked out while it worked, or that the `github` plugin [knows it left work on](github.md#the-branches-of-a-session), such as one in another worktree. Only an open one can be followed. Servo asks GitHub for [pull requests by branch](github.md#pull-requests-by-branch), whoever opened them. What a
 command printed counts only [while one that the owner asked for is to be opened](#opening-one).
 
 | The session has | `/auto-merge` does |
@@ -125,7 +126,7 @@ read that login. The pull request goes into the default branch.
 - **The model may open it in its own way**, such as with `gh`. When a turn ends, Servo looks for a pull request on the session's branches, and for those of this repository
   whose address a command of the session printed since `/auto-merge`. It follows one that GitHub says is open, not from a fork, by the owner, and opened since then. Where it would
   [ask first](#which-pull-requests), it only offers it. If its commits change `.github/`, or can't be read, the question before the merge says so, and `auto` asks.
-- **Once a pull request is followed**, opening another needs the owner's yes.
+- **Once a pull request is followed**, opening another needs the owner's yes. The new one is [offered, not followed](#which-pull-requests): the settings of the first were chosen for that one.
 - **When the owner doesn't want it opened**, the model is told to leave it, and `/auto-merge` has to run again.
 - **The branch has to be new on GitHub.** One that is there already, without a pull request, needs the owner's yes, and the default or a protected one is refused.
 - **The [text is made harmless](#text-that-servo-posts) first.**
@@ -134,6 +135,12 @@ read that login. The pull request goes into the default branch.
 
 Servo asks GitHub for the state of each followed pull request: every 30 seconds while checks run or a merge is under way, and otherwise every 2
 minutes. It waits longer when GitHub says that a rate limit is near. No model is involved until there is something for it.
+
+- **Lists are read to their end**: checks, review threads and what was said in each, reviews, commits, and the pull requests of a branch. One that goes on after 20 more pages counts as an answer
+  that can't be read, never as the whole.
+- **What is followed belongs to one repository**, which is kept with it. When the project's repository is another one, everything followed is paused, and nothing is asked of the new one.
+  Once nothing is followed, Servo goes by the new one.
+- **A pull request that GitHub no longer has** is paused when it is followed, and else left out. It holds up no other.
 
 ### What wakes the model
 
@@ -242,6 +249,7 @@ The model commits, and [`auto-merge push`](#what-the-model-can-do) has Servo pus
   object, and pushes from there. It names its objects as the project does, by SHA-1 or SHA-256,
   and one that doesn't is made anew, since all that it holds came from the project and GitHub. That repository never has a working tree or
   submodules, and the sandbox can't write it. What comes from GitHub goes the other way.
+  Each exchange has a folder of its own, whose name is never used again, and Servo opens a file there without following a link.
 - **The owner's global Git settings apply there**, so their login does too, without hooks. The project's settings do not, and neither do
   settings that the owner includes only for the project's folder. Servo makes the address itself from the host, the owner, and the name that it
   showed at the start. Nothing is pushed when `git`, `ssh`, the login's helper, or a global settings file is somewhere that the session's commands can write.
@@ -272,7 +280,9 @@ A commit in the checkout that is not pushed doesn't hold it up, once the model w
 The first answer lists each push with what it was for and its commits, in the question itself. Without a push it lists all the changes. It is selected first, so that an `Enter` meant for the prompt merges nothing. After `Not yet`
 Servo asks again once the pull request has changed, and until then the progress page can merge.
 
-- **A yes is for one commit and one base branch.** Servo sends the commit's ID, and GitHub refuses when the branch has moved. GitHub does not check the base, so Servo looks
+- **A yes is for what the owner saw**: one commit, one base branch, the `merge` setting, and what the question said was not as usual. When something else comes up before the merge, or the
+  setting changes, Servo asks again. A pause and a new start end a yes.
+- **It names the commit.** Servo sends the commit's ID, and GitHub refuses when the branch has moved. GitHub does not check the base, so Servo looks
   again right before it merges, and asks again when the pull request goes somewhere else.
 - **A yes also covers a merge of the base branch** on top of that commit, and nothing else in the push. Servo makes the same merge in its own repository and compares the
   files. Then the pull request has to be ready again.
@@ -287,7 +297,7 @@ Servo asks again once the pull request has changed, and until then the progress 
   - Other pull requests would be merged with it. One in a stack is such a case, and the question names each of them.
 - **No rule is bypassed**: the request says so, and never uses an admin's right.
 - **The method** is the one the repository allows. If it allows several, it is the one GitHub offers the owner first.
-- **GitHub merges in the background.** Servo waits for the result. With a merge queue it follows the pull request until it leaves the queue.
+- **GitHub merges in the background.** Servo waits for the result. When the request got no answer, it looks for 2 minutes whether the pull request was merged before it says that it was refused. With a merge queue it follows the pull request until it leaves the queue.
 - **When GitHub refuses**, the owner gets its reason, and Servo goes on following. The same commit is tried again only when the owner says so.
 - **Where nobody is attached**, the question waits by [`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached). A refusal there counts as `Not yet`.
 
@@ -303,13 +313,16 @@ It pauses, tells the owner, and goes on when they say so on the progress page:
 
 | Reason | Limit |
 |---|---|
-| Pushes in turns that Servo started, since the owner last started or continued it | `limits.fixes` |
+| Pushes in turns that are not the owner's, since the owner last started or continued it | `limits.fixes` |
 | What those turns cost, agents included | `limits.cost`, in USD. For a model without a known price only the other limits hold |
 | The same check still fails after the model was woken for it that many times | `limits.same_check` |
 | A turn that Servo started was interrupted, or ended with an error | Once |
 | The owner didn't want a push, or nobody was there to be asked, or it has Git LFS files | Once |
 | GitHub can't be asked, or the login is gone | After 10 minutes |
 | Servo, or the computer, was started again | Always |
+| The project's repository is another one, or GitHub no longer has the pull request | Always |
+
+What is followed is kept in `state.json` in the plugin's folder of the session. One that can't be read is renamed to `state.json.broken`, and the owner is told.
 
 A followed pull request keeps a [detached session](detached-sessions.md#what-counts-as-running) from being empty, as a development server does, and
 not from being finished.
@@ -329,7 +342,7 @@ not from being finished.
 - GitHub answers for the log of a job with an address elsewhere, which Servo fetches without the login.
 - **Without a login that can write** the model still fixes and pushes, and `merge` counts as `none`. For the rest it gives the owner the address on GitHub, and the form says so beside those settings.
   `/auto-merge` offers to [sign in](github.md#from-the-terminal) first.
-- **`gh` is the program that was found when Servo started**, by its whole path. One in a folder that the session's commands can write is refused.
+- **`gh` is started by its whole path** and outside the project. One in a folder that the session's commands can write is not used.
 - **Each request that writes is fixed by Servo**, with the repository and number it follows. None takes an address or a path from GitHub or
   the model.
 - **Running a check again** needs write access to Actions. Where the owner has not agreed to that yet for Servo's app, the model is told that GitHub refused it.
@@ -397,8 +410,8 @@ What the owner's `/auto-merge` started is there as [`command.ran`](protocols.md)
 
 | Need | What there is |
 |---|---|
-| Reading GitHub | `GitHubReader`, which the `github` plugin contributes with `Registry::github_reader` and others reach by `HostContext::github`. It has a path under the project's repository, a GraphQL query, and the end of a job's log |
-| Changing GitHub | `GitHubWriter`, which `GitHubReader::writer` gives where Servo's sign-in reaches the repository. It sends a body to a path under it or a GraphQL mutation, and has the password for Git |
+| Reading GitHub | `GitHubReader`, which the `github` plugin contributes with `Registry::github_reader` and others reach by `HostContext::github`. It has a path under the project's repository, a GraphQL query, the end of a job's log, and the branches that a session left work on |
+| Changing GitHub | `GitHubWriter`, which `GitHubReader::writer` gives where Servo's sign-in reaches the repository, and `GitHubReader::owners_writer` also where only `gh` does. It sends a body to a path under it or a GraphQL mutation, and has the password for Git |
 | A turn that a plugin starts in the background | `SessionOps::start_turn` with an `OwnTurn`: the plugin's words, text from outside with its name, and the cause for the activation note, which the log keeps as `WakeTrigger::Plugin` |
 | A question to the owner outside a turn | `SessionOps::ask_owner`. It keeps a [detached session](detached-sessions.md#what-counts-as-running) from being finished. `QuestionLook` has the line of warning, and whether the choices are all there is to answer |
 | A notification | `SessionOps::tell_owner` with an `OwnerNews`, each of which is one fixed line |

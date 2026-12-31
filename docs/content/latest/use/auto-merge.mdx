@@ -109,7 +109,8 @@ With `ask`, Servo asks once every check has passed, no comment is open, and noth
 `Show the changes` lists what was pushed and why. Pick it before you say yes, because the merge includes
 those commits.
 
-`Not yet` keeps Auto-Merge on. Servo asks again after the pull request has changed.
+`Not yet` keeps Auto-Merge on. Servo asks again after the pull request has changed. It also asks again when
+something unusual comes up between your yes and the merge, or when you change the `merge` setting.
 
 Even with `auto`, Servo asks first when something is unusual. An example is a comment by a colleague
 that the model resolved: nobody has checked that the fix is what they meant.
