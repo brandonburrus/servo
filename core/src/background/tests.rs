@@ -1353,11 +1353,17 @@ async fn reconcile_retries_known_unverified_jobs_until_the_guard_settles() {
     );
     assert!(bg.guard_dir().join("stuck.guard").exists());
 
+    // Why Servo ended it, which the retry that settles it keeps.
+    let job = bg.lookup("stuck").unwrap();
+    job.status
+        .send_modify(|status| status.reason = Some("It listened everywhere".to_owned()));
+
     let second = bg.reconcile();
     assert_eq!(second.reaped, vec![Reaped::Gone]);
     let status = bg.status("stuck").await.unwrap();
     assert_eq!(status.unverified, None);
     assert_eq!(status.state, BackgroundState::Killed(reaped_kill_status()));
+    assert_eq!(status.reason.as_deref(), Some("It listened everywhere"));
     assert!(!bg.guard_dir().join("stuck.guard").exists());
     assert!(bg.reconcile().reaped.is_empty());
 }

@@ -742,16 +742,7 @@ impl Background {
     /// stopped.
     pub fn reconcile(&self) -> BackgroundReconciliation {
         let mut found = BackgroundReconciliation::default();
-        let entries = match std::fs::read_dir(&self.guard_dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return found,
-            Err(error) => {
-                found
-                    .failed
-                    .push(format!("{}: {error}", self.guard_dir.display()));
-                return found;
-            }
-        };
+        let guards = self.left_guards(&mut found);
         let (executor, _, _) = self.config();
         let known: BTreeMap<String, Arc<Job>> = self
             .jobs
@@ -760,22 +751,55 @@ impl Background {
             .iter()
             .map(|(id, job)| (id.clone(), Arc::clone(job)))
             .collect();
+        for guard in guards {
+            if let Some(job) = known.get(&guard.raw_id) {
+                let Ok(_kill) = job.kill.try_lock() else {
+                    continue;
+                };
+                if job.status().unverified.is_none() {
+                    continue;
+                }
+                let result = executor.reap(&guard.path);
+                self.settle_reconciled_guard(&mut found, guard, result, Some(job));
+                continue;
+            }
+            let result = executor.reap(&guard.path);
+            self.settle_reconciled_guard(&mut found, guard, result, None);
+        }
+        found
+    }
+
+    /// The guards in the guard folder that no start of this host holds. What cannot be read
+    /// is noted in `found`.
+    fn left_guards(&self, found: &mut BackgroundReconciliation) -> Vec<GuardEntry> {
+        let mut note = |error: io::Error| {
+            found
+                .failed
+                .push(format!("{}: {error}", self.guard_dir.display()));
+        };
+        let entries = match std::fs::read_dir(&self.guard_dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                if error.kind() != io::ErrorKind::NotFound {
+                    note(error);
+                }
+                return Vec::new();
+            }
+        };
         let inflight = self
             .inflight
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
+        let mut guards = Vec::new();
         for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
+            let path = match entry {
+                Ok(entry) => entry.path(),
                 Err(error) => {
-                    found
-                        .failed
-                        .push(format!("{}: {error}", self.guard_dir.display()));
+                    note(error);
                     continue;
                 }
             };
-            let path = entry.path();
             if path.extension().and_then(std::ffi::OsStr::to_str) != Some("guard") {
                 continue;
             }
@@ -787,114 +811,73 @@ impl Background {
                 continue;
             }
             let started_at_ms = file_mtime_ms(&path).unwrap_or_else(now_ms);
-            let id = safe_id(&raw_id).then_some(raw_id.clone());
-            if let Some(job) = known.get(&raw_id) {
-                let Ok(_guard) = job.kill.try_lock() else {
-                    continue;
-                };
-                if job.status().unverified.is_none() {
-                    continue;
-                }
-                let result = executor.reap(&path);
-                self.settle_reconciled_guard(
-                    &mut found,
-                    &path,
-                    &raw_id,
-                    id,
-                    started_at_ms,
-                    result,
-                    Some(job),
-                );
-                continue;
-            }
-            let result = executor.reap(&path);
-            self.settle_reconciled_guard(
-                &mut found,
-                &path,
-                &raw_id,
-                id,
+            guards.push(GuardEntry {
+                path,
+                raw_id,
                 started_at_ms,
-                result,
-                None,
-            );
+            });
         }
-        found
+        guards
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn settle_reconciled_guard(
         &self,
         found: &mut BackgroundReconciliation,
-        path: &Path,
-        raw_id: &str,
-        id: Option<String>,
-        started_at_ms: u64,
+        guard: GuardEntry,
         result: Result<Reaped>,
         existing: Option<&Arc<Job>>,
     ) {
+        let GuardEntry {
+            path,
+            raw_id,
+            started_at_ms,
+        } = guard;
+        let id = safe_id(&raw_id).then_some(raw_id.as_str());
+        let unverified = |reason: &str| {
+            if let Some(job) = existing {
+                job.status.send_modify(|status| {
+                    status.unverified = Some(reason.to_owned());
+                });
+            } else if let Some(id) = id {
+                let status = BackgroundStatus::new(
+                    BackgroundState::Running,
+                    self.log_path(id),
+                    started_at_ms,
+                )
+                .with_unverified(Some(reason.to_owned()));
+                self.insert_reconciled(id, status);
+            }
+        };
         match result {
             Ok(verdict @ (Reaped::Stopped { .. } | Reaped::Gone)) => {
-                let _ = std::fs::remove_file(path);
+                let _ = std::fs::remove_file(&path);
                 if let Some(job) = existing {
-                    let current = job.status();
-                    let status = BackgroundStatus::new(
-                        BackgroundState::Killed(reaped_kill_status()),
-                        current.log,
-                        current.started_at_ms,
-                    )
-                    .with_truncated(current.truncated)
-                    .with_ended_at_ms(Some(now_ms()));
-                    job.status.send_replace(status);
+                    job.status.send_replace(reaped_status(job.status()));
                     found.reaped.push(verdict);
                 } else if let Some(id) = id {
                     let status = BackgroundStatus::new(
-                        BackgroundState::Killed(reaped_kill_status()),
-                        self.log_path(&id),
+                        BackgroundState::Running,
+                        self.log_path(id),
                         started_at_ms,
-                    )
-                    .with_ended_at_ms(Some(now_ms()));
-                    self.insert_reconciled(&id, status);
+                    );
+                    self.insert_reconciled(id, reaped_status(status));
                     found.reaped.push(verdict);
                 }
             }
             Ok(Reaped::Unverified { pid, reason }) => {
-                if let Some(job) = existing {
-                    job.status.send_modify(|status| {
-                        status.unverified = Some(reason.clone());
-                    });
-                } else if let Some(id) = id {
-                    let status = BackgroundStatus::new(
-                        BackgroundState::Running,
-                        self.log_path(&id),
-                        started_at_ms,
-                    )
-                    .with_unverified(Some(reason.clone()));
-                    self.insert_reconciled(&id, status);
-                }
+                unverified(&reason);
                 found
                     .unverified
-                    .push(BackgroundUnverified::new(raw_id.to_owned(), reason.clone()));
+                    .push(BackgroundUnverified::new(raw_id.clone(), reason.clone()));
                 found.reaped.push(Reaped::Unverified { pid, reason });
             }
             Ok(_) => {}
             Err(error) => {
                 let reason = error.to_string();
-                if let Some(job) = existing {
-                    job.status.send_modify(|status| {
-                        status.unverified = Some(reason.clone());
-                    });
-                } else if let Some(id) = id {
-                    let status = BackgroundStatus::new(
-                        BackgroundState::Running,
-                        self.log_path(&id),
-                        started_at_ms,
-                    )
-                    .with_unverified(Some(reason.clone()));
-                    self.insert_reconciled(&id, status);
-                }
+                unverified(&reason);
                 found
                     .unverified
-                    .push(BackgroundUnverified::new(raw_id.to_owned(), reason));
+                    .push(BackgroundUnverified::new(raw_id.clone(), reason));
                 found.failed.push(format!("{}: {error}", path.display()));
             }
         }
@@ -902,75 +885,22 @@ impl Background {
 
     async fn reconcile_unknown_guards(&self) -> BackgroundReconciliation {
         let mut found = BackgroundReconciliation::default();
-        let entries = match std::fs::read_dir(&self.guard_dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return found,
-            Err(error) => {
-                found
-                    .failed
-                    .push(format!("{}: {error}", self.guard_dir.display()));
-                return found;
-            }
-        };
+        let mut guards = self.left_guards(&mut found);
         let (executor, _, _) = self.config();
-        let known: BTreeSet<String> = self
-            .jobs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .keys()
-            .cloned()
-            .collect();
-        let inflight = self
-            .inflight
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let mut guards = Vec::new();
-        for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    found
-                        .failed
-                        .push(format!("{}: {error}", self.guard_dir.display()));
-                    continue;
-                }
-            };
-            let path = entry.path();
-            if path.extension().and_then(std::ffi::OsStr::to_str) != Some("guard") {
-                continue;
-            }
-            let raw_id = path
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if known.contains(&raw_id) || inflight.contains(&raw_id) {
-                continue;
-            }
-            let started_at_ms = file_mtime_ms(&path).unwrap_or_else(now_ms);
-            let id = safe_id(&raw_id).then_some(raw_id.clone());
-            guards.push((path, raw_id, id, started_at_ms));
+        {
+            let known = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+            guards.retain(|guard| !known.contains_key(&guard.raw_id));
         }
-        let results = futures::future::join_all(guards.into_iter().map(
-            |(path, raw_id, id, started_at_ms)| {
-                let executor = Arc::clone(&executor);
-                async move {
-                    let result = reap_offloaded(executor, path.clone()).await;
-                    (path, raw_id, id, started_at_ms, result)
-                }
-            },
-        ))
+        let results = futures::future::join_all(guards.into_iter().map(|guard| {
+            let executor = Arc::clone(&executor);
+            async move {
+                let result = reap_offloaded(executor, guard.path.clone()).await;
+                (guard, result)
+            }
+        }))
         .await;
-        for (path, raw_id, id, started_at_ms, result) in results {
-            self.settle_reconciled_guard(
-                &mut found,
-                &path,
-                &raw_id,
-                id,
-                started_at_ms,
-                result,
-                None,
-            );
+        for (guard, result) in results {
+            self.settle_reconciled_guard(&mut found, guard, result, None);
         }
         found
     }
@@ -1186,14 +1116,7 @@ impl Background {
         child: Box<dyn ExecChild>,
         output: Box<dyn AsyncRead + Send + Unpin>,
     ) {
-        let Launch {
-            id,
-            job,
-            guard,
-            log,
-            redaction,
-            held,
-        } = launch;
+        let (id, job) = (launch.id.clone(), Arc::clone(&launch.job));
         // Watched before anything can see the process end, so a job that ends at once
         // still wakes the session.
         {
@@ -1236,14 +1159,7 @@ impl Background {
                 monitor_listen(job, monitor, sink).await;
             });
         }
-        let (signal, sender) = (job.signal.clone(), job.status.clone());
-        tokio::spawn(async move {
-            let _held = held;
-            supervise(
-                child, output, log, redaction, guard, executor, signal, sender,
-            )
-            .await;
-        });
+        tokio::spawn(supervise(launch, child, output, executor));
     }
 
     fn listens(&self) -> bool {
@@ -1323,6 +1239,14 @@ impl Background {
             id: id.to_owned(),
         })
     }
+}
+
+/// A guard file that was left in the guard folder.
+struct GuardEntry {
+    path: PathBuf,
+    /// Its file name, which is a job's id when it is a safe one.
+    raw_id: String,
+    started_at_ms: u64,
 }
 
 /// A job whose process runs, about to be listed.
@@ -2184,10 +2108,7 @@ impl BackgroundProcesses for Background {
         match reap_offloaded(executor, guard_path.clone()).await {
             Ok(Reaped::Stopped { .. }) | Ok(Reaped::Gone) => {
                 let _ = std::fs::remove_file(&guard_path);
-                let mut status = current;
-                status.state = BackgroundState::Killed(reaped_kill_status());
-                status.ended_at_ms = Some(now_ms());
-                status.unverified = None;
+                let status = reaped_status(current);
                 job.status.send_replace(status.clone());
                 Ok(status)
             }
@@ -2464,17 +2385,22 @@ impl JobLog {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn supervise(
+    launch: Launch,
     mut child: Box<dyn ExecChild>,
     mut output: Box<dyn AsyncRead + Send + Unpin>,
-    mut log: JobLog,
-    mut redaction: Option<LogRedaction>,
-    guard: PathBuf,
     executor: Arc<dyn Executor>,
-    signal: Option<Arc<dyn ProcessSignal>>,
-    status: watch::Sender<BackgroundStatus>,
 ) {
+    let Launch {
+        job,
+        guard,
+        mut log,
+        mut redaction,
+        held: _held,
+        id: _,
+    } = launch;
+    let (signal, status) = (job.signal.clone(), job.status.clone());
+    drop(job);
     let mut buffer = [0u8; 8 * 1024];
     let mut exited: Option<Result<ExitStatus>> = None;
     let mut wait_failure: Option<String> = None;
@@ -2695,6 +2621,15 @@ fn mark_truncated(status: &watch::Sender<BackgroundStatus>) {
             true
         }
     });
+}
+
+/// What a job that was left running reads as once it was stopped: what was known of it, such
+/// as why Servo ended it, and ended now by a kill.
+fn reaped_status(mut status: BackgroundStatus) -> BackgroundStatus {
+    status.state = BackgroundState::Killed(reaped_kill_status());
+    status.ended_at_ms = Some(now_ms());
+    status.unverified = None;
+    status
 }
 
 fn safe_id(id: &str) -> bool {
