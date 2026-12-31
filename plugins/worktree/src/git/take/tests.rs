@@ -384,3 +384,27 @@ fn what_was_taken_is_kept() {
     back.note("ses_2", &sandboxed).expect("noted");
     assert_eq!(run(&world.source, &["for-each-ref", "refs/servo"]), "");
 }
+
+#[test]
+fn nothing_is_written_through_a_link_that_a_command_left() {
+    let world = World::new();
+    world.work_in_fork();
+    let changes = world.new_in_fork(None).expect("compared");
+    let temp = tempfile::tempdir().expect("temp");
+    let elsewhere = temp.path().join("elsewhere");
+    fs::write(&elsewhere, "as it was").expect("written");
+    scratched(|scratch| {
+        // What the first command runs, such as a filter, can write to the folder too.
+        let leaves_links = |line: &str| {
+            for name in ["copy.sh", "back.sh"] {
+                let _ = symlink(&elsewhere, scratch.dir.join(name));
+            }
+            sandboxed(line)
+        };
+        assert_eq!(changes.apply(scratch, &leaves_links), Ok(Vec::new()));
+        assert!(scratch.write("copy.sh", "x").is_ok(), "one is replaced");
+    });
+    let kept = fs::read_to_string(&elsewhere).expect("a file");
+    assert_eq!(kept, "as it was");
+    assert!(world.read("edited").starts_with("one"));
+}

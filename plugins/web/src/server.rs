@@ -19,17 +19,22 @@ use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, ReadHalf, WriteHalf};
 
-use crate::browsers::{Browser, Browsers, Tried};
+use crate::base64;
+use crate::browsers::{Browser, Browsers, Tried, Wants};
 use crate::code::Codes;
 use crate::door::{Answer, Door, Gives, Refused};
 use crate::listen::Listeners;
+use crate::passkey::{Asker, Made, Passkey};
 use crate::password::Password;
 use crate::rooms::{Room, Rooms};
 
 /// How long a browser has to say who it is.
 const DOOR: Duration = Duration::from_secs(10);
-/// How long one that is known has for the password.
+/// How long one that is known has for the password or the passkey.
 const PASSWORD: Duration = Duration::from_secs(5 * 60);
+/// How long the settings can go on asking on one connection. The browser is only known to have been
+/// allowed in when it came.
+const ERRAND: Duration = Duration::from_secs(5 * 60);
 /// How often a page is asked whether it is there, and after how long without a word it is not.
 const ASKS: Duration = Duration::from_secs(15);
 const GONE: Duration = Duration::from_secs(30);
@@ -99,6 +104,9 @@ pub struct Seen {
     pub is_here: bool,
     /// Whether it is the one that asks.
     pub is_own: bool,
+    /// Whether it is asked for a passkey when it comes back.
+    #[serde(default)]
+    pub has_passkey: bool,
 }
 
 /// `browsers` as they are shown. Neither their keys nor how often they were wrong is said.
@@ -113,6 +121,7 @@ pub(crate) fn seen(browsers: Vec<Browser>, own: &str, is_here: &dyn Fn(&str) -> 
         .map(|it| Seen {
             is_here: is_here(&it.id),
             is_own: it.id == own,
+            has_passkey: it.passkey.is_some(),
             by: it.by.as_deref().and_then(name),
             id: it.id,
             name: it.name,
@@ -181,6 +190,12 @@ impl Web {
         })
     }
 
+    /// What `browser` has to give before it is let in.
+    fn asks(&self, browser: &str) -> Option<Wants> {
+        let is_here = self.rooms.there().contains(browser);
+        self.browsers.asks(browser, SystemTime::now(), is_here)
+    }
+
     /// End the pages of browsers that are not known any more, and void their codes.
     fn settle(&self) {
         let known = self.browsers.list(SystemTime::now());
@@ -202,8 +217,8 @@ impl Web {
         Ok(gone.len())
     }
 
-    /// Set the password that is asked for on top of the link, or take it away. Every page
-    /// ends, and each browser is asked for the new one. It answers how many there are.
+    /// Set the password that is asked for on top of the link, or take it away. For a new one every page
+    /// ends, and each browser is asked for it. It answers how many there are.
     ///
     /// # Errors
     ///
@@ -213,6 +228,9 @@ impl Web {
         let count = self.browsers.set_password(password, SystemTime::now())?;
         if is_set {
             self.rooms.end(|_| true);
+        } else {
+            // One that waits can have a passkey, which it has to use now.
+            self.rooms.end_known();
         }
         Ok(count)
     }
@@ -377,32 +395,37 @@ async fn admit(here: &Here, mut socket: WebSocket, errand: Errand) {
         return;
     };
     match errand {
-        Errand::Talks => talk(socket, (web.pipe)(), &room).await,
+        Errand::Talks => {
+            // Only this one is asked whether it is still there, so only this one says so.
+            room.is_awake();
+            talk(socket, (web.pipe)(), &room).await;
+        }
         Errand::Manages => tokio::select! {
             () = manage(here, &mut socket, &browser) => {}
             () = room.ends.cancelled() => {}
         },
     }
     // How long it was away is counted from here on.
+    let Some(last) = room.last() else {
+        return;
+    };
     let web = Arc::clone(web);
-    let sees = move || web.browsers.see(&browser, SystemTime::now());
+    let sees = move || web.browsers.see(&browser, last);
     let _ = tokio::task::spawn_blocking(sees).await;
 }
 
-/// See who it is, and have them give the password when they need to. It answers the ID of the
+/// See who it is, and have them give the password or the passkey when they need to. It answers the ID of the
 /// browser that is in.
 async fn enter(here: &Here, socket: &mut WebSocket, room: &Room) -> Option<String> {
     let web = &here.web;
     let known = tokio::time::timeout(DOOR, greet(here, socket, room));
     let (browser, is_new) = known.await.ok()??;
-    let has_given = match web.browsers.asks(&browser.id, SystemTime::now()) {
-        Some(left) => {
-            let gives = password(web, socket, room, &browser, left);
-            tokio::time::timeout(PASSWORD, gives).await.ok()??;
-            true
-        }
-        None => false,
-    };
+    let wants = web.asks(&browser.id);
+    let is_first = matches!(wants, Some(Wants::Password { away: false, .. }));
+    if let Some(wants) = wants {
+        let gives = give(here, socket, room, &browser.id, wants);
+        tokio::time::timeout(PASSWORD, gives).await.ok()??;
+    }
     if !room.enter() {
         let _ = say(socket, &Answer::Refused(Refused::Full)).await;
         return None;
@@ -412,7 +435,7 @@ async fn enter(here: &Here, socket: &mut WebSocket, room: &Room) -> Option<Strin
         let _ = say(socket, &Answer::Refused(Refused::Browser)).await;
         return None;
     }
-    if is_new || (has_given && !browser.has_passed) {
+    if is_new || is_first {
         (web.signed_in)(&browser);
     }
     let id = browser.id;
@@ -426,25 +449,118 @@ async fn enter(here: &Here, socket: &mut WebSocket, room: &Room) -> Option<Strin
     Some(id)
 }
 
-/// Ask for the password until it is right.
+/// Ask for what `wants` says until it is given.
+async fn give(
+    here: &Here,
+    socket: &mut WebSocket,
+    room: &Room,
+    browser: &str,
+    wants: Wants,
+) -> Option<()> {
+    let (left, away, given) = match wants {
+        Wants::Password { left, away } => (left, away, None),
+        Wants::Passkey { passkey, left } => {
+            let password = used(here, socket, browser, passkey, left).await?;
+            let (Some(password), Some(left)) = (password, left) else {
+                return Some(());
+            };
+            (left, true, Some(password))
+        }
+    };
+    password(&here.web, socket, room, browser, (left, away), given).await
+}
+
+/// Ask for the passkey, once. It answers with the password when that is given in its place, and
+/// is nothing when the browser stays outside.
+async fn used(
+    here: &Here,
+    socket: &mut WebSocket,
+    browser: &str,
+    passkey: Passkey,
+    left: Option<u32>,
+) -> Option<Option<String>> {
+    let mut challenge = [0; 32];
+    getrandom::fill(&mut challenge).ok()?;
+    let asks = Answer::Passkey {
+        browser: browser.to_owned(),
+        passkey: passkey.id.clone(),
+        challenge: base64::encode(&challenge),
+        left,
+    };
+    say(socket, &asks).await?;
+    let gives = Gives::read(&hear_text(socket).await?);
+    let (web, id) = (Arc::clone(&here.web), browser.to_owned());
+    let refused = match gives {
+        Some(Gives::Password(text)) if left.is_some() => return Some(Some(text)),
+        Some(Gives::Passkey(used)) => {
+            let asker = Asker {
+                address: &here.address,
+                challenge: &challenge,
+            };
+            if passkey.is_used(&used, asker) {
+                let sees = move || web.browsers.see(&id, SystemTime::now());
+                match tokio::task::spawn_blocking(sees).await.ok()? {
+                    Ok(true) => return Some(None),
+                    Ok(false) => Refused::Browser,
+                    Err(_) => Refused::Failed,
+                }
+            } else {
+                Refused::Passkey
+            }
+        }
+        Some(Gives::Code(code)) if left.is_none() => {
+            let takes = move || {
+                web.codes
+                    .take(&code, Instant::now(), |by| match by {
+                        // Another browser can be the one that was stolen too.
+                        Some(_) => Err(None),
+                        None => web.browsers.set_passkey(&id, None).map_err(Some),
+                    })
+                    .map(|done| {
+                        done.and_then(|_| {
+                            let seen = web.browsers.see(&id, SystemTime::now());
+                            seen.map_err(Some)
+                        })
+                    })
+            };
+            match tokio::task::spawn_blocking(takes).await.ok()? {
+                Some(Ok(true)) => return Some(None),
+                Some(Ok(false)) => Refused::Browser,
+                Some(Err(Some(_))) => Refused::Failed,
+                Some(Err(None)) | None => Refused::Code,
+            }
+        }
+        _ => Refused::Unreadable,
+    };
+    let _ = say(socket, &Answer::Refused(refused)).await;
+    None
+}
+
+/// Ask for the password until it is right. The first one can be `given` already.
 async fn password(
     web: &Arc<Web>,
     socket: &mut WebSocket,
     room: &Room,
-    known: &Browser,
-    mut left: u32,
+    known: &str,
+    (mut left, away): (u32, bool),
+    mut given: Option<String>,
 ) -> Option<()> {
     loop {
-        let browser = known.id.clone();
-        let asks = Answer::Password {
-            browser: browser.clone(),
-            left,
-            away: known.has_passed,
-        };
-        say(socket, &asks).await?;
-        let Some(text) = Gives::read(&hear_text(socket).await?) else {
-            let _ = say(socket, &Answer::Refused(Refused::Unreadable)).await;
-            return None;
+        let browser = known.to_owned();
+        let text = if let Some(text) = given.take() {
+            text
+        } else {
+            let asks = Answer::Password {
+                browser: browser.clone(),
+                left,
+                away,
+            };
+            say(socket, &asks).await?;
+            let Some(Gives::Password(text)) = Gives::read(&hear_text(socket).await?) else {
+                let _ = say(socket, &Answer::Refused(Refused::Unreadable)).await;
+                return None;
+            };
+            text
         };
         let (web, number) = (Arc::clone(web), room.number);
         let tries = move || {
@@ -481,16 +597,59 @@ enum Asks {
     Forget {
         browser: String,
     },
+    /// What to have a new passkey sign.
+    Passkey,
+    /// Ask this browser for the passkey that was made, from now on.
+    KeepPasskey {
+        passkey: Made,
+    },
+    DropPasskey,
 }
 
 /// Answer what a page of the settings asks, one after the other.
 async fn manage(here: &Here, socket: &mut WebSocket, own: &str) {
-    while let Some(said) = hear_text(socket).await {
+    let (ends, came) = (Instant::now() + ERRAND, SystemTime::now());
+    // Good for one passkey.
+    let mut challenge: Option<[u8; 32]> = None;
+    while let Ok(Some(said)) = tokio::time::timeout_at(ends.into(), hear_text(socket)).await {
+        // The computer can have slept meanwhile, which only the clock on the wall shows.
+        if came.elapsed().is_ok_and(|it| it >= ERRAND) {
+            return;
+        }
         let web = Arc::clone(&here.web);
+        let asks = serde_json::from_str(&said);
+        let asked = challenge.take();
+        if matches!(asks, Ok(Asks::Passkey)) {
+            let mut bytes = [0; 32];
+            if getrandom::fill(&mut bytes).is_err() {
+                return;
+            }
+            challenge = Some(bytes);
+            let answer = serde_json::json!({
+                "passkey": { "browser": own, "challenge": base64::encode(&bytes) },
+            });
+            if say(socket, &answer).await.is_none() {
+                return;
+            }
+            continue;
+        }
         let (own, address) = (own.to_owned(), here.address.clone());
         let answers = move || {
-            let answer = match serde_json::from_str(&said) {
-                Ok(Asks::List) => Ok(()),
+            let answer = match asks {
+                Ok(Asks::List | Asks::Passkey) => Ok(()),
+                Ok(Asks::DropPasskey) => web.browsers.set_passkey(&own, None).map(drop),
+                Ok(Asks::KeepPasskey { passkey }) => {
+                    let made = asked.and_then(|challenge| {
+                        passkey.by(Asker {
+                            address: &address,
+                            challenge: &challenge,
+                        })
+                    });
+                    match made {
+                        Some(made) => web.browsers.set_passkey(&own, Some(made)).map(drop),
+                        None => Err(io::Error::other("this passkey can't be used here")),
+                    }
+                }
                 Ok(Asks::Link) => {
                     return match web.codes.make(Some(own), Instant::now()) {
                         Ok(code) => serde_json::json!({ "link": format!("{address}/#{code}") }),
@@ -543,7 +702,9 @@ async fn greet(here: &Here, socket: &mut WebSocket, room: &Room) -> Option<(Brow
         // It waits for the disk.
         let hears = move || {
             let now = (Instant::now(), SystemTime::now());
-            door.hear(&said, &web.browsers, &web.codes, now)
+            let there = web.rooms.there();
+            let is_here = |id: &str| there.contains(id);
+            door.hear(&said, &web.browsers, &web.codes, now, is_here)
         };
         tokio::task::spawn_blocking(hears).await.ok()?
     };
@@ -563,16 +724,20 @@ async fn talk(socket: WebSocket, pipe: DuplexStream, room: &Room) {
     let (to_page, from_page) = socket.split();
     let (from_servo, to_servo) = tokio::io::split(pipe);
     tokio::select! {
-        () = hear(from_page, to_servo) => {}
-        () = tell(from_servo, to_page) => {}
+        () = hear(from_page, to_servo, room) => {}
+        () = tell(from_servo, to_page, room) => {}
         () = room.ends.cancelled() => {}
     }
 }
 
-async fn hear(mut page: SplitStream<WebSocket>, mut servo: WriteHalf<DuplexStream>) {
+async fn hear(mut page: SplitStream<WebSocket>, mut servo: WriteHalf<DuplexStream>, room: &Room) {
     // An answer to what `tell` asks counts as a word. Over a slow line that question waits behind
     // all that is sent, so a page also says something empty by itself.
     while let Ok(Some(Ok(said))) = tokio::time::timeout(GONE, page.next()).await {
+        // What is typed right after a long sleep is not known to be the owner's.
+        if !room.is_awake() {
+            break;
+        }
         let written = match &said {
             Message::Text(text) => servo.write_all(text.as_bytes()).await,
             Message::Binary(bytes) => servo.write_all(bytes).await,
@@ -585,7 +750,11 @@ async fn hear(mut page: SplitStream<WebSocket>, mut servo: WriteHalf<DuplexStrea
     }
 }
 
-async fn tell(mut servo: ReadHalf<DuplexStream>, mut page: SplitSink<WebSocket, Message>) {
+async fn tell(
+    mut servo: ReadHalf<DuplexStream>,
+    mut page: SplitSink<WebSocket, Message>,
+    room: &Room,
+) {
     let mut asks = tokio::time::interval(ASKS);
     asks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut part = vec![0; SENT_MOST];
@@ -595,7 +764,12 @@ async fn tell(mut servo: ReadHalf<DuplexStream>, mut page: SplitSink<WebSocket, 
                 Ok(0) | Err(_) => break,
                 Ok(count) => Message::Binary(part[..count].to_vec().into()),
             },
-            _ = asks.tick() => Message::Ping(Vec::new().into()),
+            _ = asks.tick() => {
+                if !room.is_awake() {
+                    break;
+                }
+                Message::Ping(Vec::new().into())
+            }
         };
         // A slow page slows this down, and with it what Servo sends.
         if page.send(message).await.is_err() {

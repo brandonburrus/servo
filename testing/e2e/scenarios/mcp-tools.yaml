@@ -47,9 +47,9 @@ reply:
           command: "mcp-fixture image"
           description: "Call a tool that returns binary content"
   - assert:
-      # The payload is a hint of its size, not eight bytes of base64 the model
+      # The payload is a hint of its size, not its bytes in base64 the model
       # could do nothing with.
-      last_tool_result: '"data":"<8 bytes elided>","mimeType":"image/png","type":"image"'
+      last_tool_result: '"data":"<67 bytes elided>","mimeType":"image/png","picture":1,"type":"image"'
     tool_calls:
       - name: bash
         arguments:

@@ -6,7 +6,8 @@
 use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::text as message_text;
 use servo_agent_e2e::common::agents::{
-    Terminal, Workspace, after, git, messages, never, runs, says, stderr, text, to, tool_result,
+    Terminal, Workspace, after, git, messages, never, newest, runs, says, stderr, text, to,
+    tool_result,
 };
 use servo_agent_e2e::common::mock::Mock;
 
@@ -581,7 +582,7 @@ fn a_group_works_in_a_worktree_and_an_image_is_handed_on() {
     workspace.succeeds(&mock, &["run", "make it work"]);
 
     let looks = mock.requests_to("Look at");
-    let content = messages(&looks[0]).last().expect("a task")["content"].to_string();
+    let content = newest(&looks[0])["content"].to_string();
     assert!(
         content.contains("data:image/png;base64,iVBORw0KGgpyZXN0"),
         "{content}"

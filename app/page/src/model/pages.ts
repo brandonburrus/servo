@@ -50,7 +50,7 @@ export interface Row {
   warn?: string;
   provider?: string;
   isCode?: boolean;
-  icon?: "app-window" | "lock-keyhole" | "globe" | "noentry" | "cookie" | "newer" | "triangle-alert";
+  icon?: "app-window" | "key-round" | "lock-keyhole" | "globe" | "noentry" | "cookie" | "newer" | "triangle-alert";
   /** The icon stands for something to look at. */
   isWarning?: boolean;
   /** The workspace that it is about, by its icon. */
@@ -710,15 +710,24 @@ export function browserGroups(it: Browsers): Group[] {
   const { now, link, problem } = it;
   if (!now) return problem ? [{ name: "", rows: [{ id: "browsers", label: "Signed in", bad: problem.message }] }] : [];
   const [address, code] = link?.split("/#") ?? [];
+  const has = now.browsers.some((one) => one.is_own && one.has_passkey);
   return [
     {
       name: "Signed in", note: "Forgetting a browser also signs out those that it let in.",
       rows: now.browsers.map((one) => ({
         id: `browser/${one.id}`, label: one.name, icon: "app-window",
-        help: [hostOf(one.address), one.is_here ? "now" : ago(one.seen * 1000).replace(/\d+.$/, "$& ago"), one.by && `let in by ${one.by}`].filter(Boolean).join(", "),
+        help: [hostOf(one.address), one.is_here ? "now" : ago(one.seen * 1000).replace(/\d+.$/, "$& ago"), one.by && `let in by ${one.by}`, one.has_passkey && "with a passkey"].filter(Boolean).join(", "),
         ...(one.is_own ? { text: "This browser" } : { act: { name: "Forget", run: () => void it.forget(one.id) } }),
       })),
     },
+    ...(it.canHavePasskey ? [{
+      name: "Passkey",
+      rows: [{
+        id: "passkey", label: has ? "This browser has a passkey" : "No passkey in this browser", icon: "key-round" as const, bad: it.noPasskey?.message,
+        help: has ? "Asked after 12 hours away" : "Your fingerprint, face or security key, asked after 12 hours away",
+        act: { name: has ? "Remove" : "Add", run: () => void it.flipPasskey() },
+      }],
+    }] : []),
     {
       name: "Another browser",
       rows: [
