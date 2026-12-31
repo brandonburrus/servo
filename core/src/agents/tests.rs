@@ -1017,6 +1017,7 @@ async fn an_agent_past_the_slots_waits_its_turn_and_takes_messages_meanwhile() {
         top.model.agent_load(),
         servo_agent_sdk::AgentLoad::new(1, 1)
     );
+    assert_eq!(top.model.only_command(), None);
     assert_eq!(two.send("and more").await.expect("sent"), AgentSent::Queued);
     top.world.open("a");
     top.told(2).await;

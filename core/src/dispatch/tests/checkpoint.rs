@@ -66,6 +66,8 @@ struct World {
     owner: Arc<OwnerRequests>,
     clocks: Arc<CallClocks>,
     offline: Arc<AtomicBool>,
+    gate: Gate,
+    around: Surroundings,
     log: QuestionLog,
 }
 
@@ -95,41 +97,43 @@ impl World {
         ));
         let clocks = Arc::new(CallClocks::default());
         let offline = Arc::new(AtomicBool::new(false));
-        dispatcher.install_checkpoint(Checkpoint {
-            gate: Gate {
-                permissions: Arc::clone(&permissions),
-                desk: Desk {
-                    owner: Arc::clone(&owner),
-                    emitter: emitter.clone(),
-                    redaction: RedactionBoundary::default(),
-                    ids: Ids::new(),
-                },
-                agent: None,
-                only: only.map(Into::into),
-                seat: None,
-                hooks: crate::HookChain::new(
-                    &[],
-                    &BTreeMap::new(),
-                    SessionId::from("01J0000000000000000000000D"),
-                    home.path().to_path_buf(),
-                    emitter,
+        let gate = Gate {
+            permissions: Arc::clone(&permissions),
+            desk: Desk {
+                owner: Arc::clone(&owner),
+                emitter: emitter.clone(),
+                redaction: RedactionBoundary::default(),
+                ids: Ids::new(),
+            },
+            agent: None,
+            only: only.map(Into::into),
+            seat: None,
+            hooks: crate::HookChain::new(
+                &[],
+                &BTreeMap::new(),
+                SessionId::from("01J0000000000000000000000D"),
+                home.path().to_path_buf(),
+                emitter,
+            ),
+            read_only: false,
+            reviews: Reviews {
+                session: SessionId::from("01J0000000000000000000000D"),
+                tree: crate::tree::Tree::new(),
+                posture: servo_agent_sdk::SandboxPosture::from_executor(
+                    &crate::LocalExecutor::new(),
+                    true,
                 ),
-                read_only: false,
-                reviews: Reviews {
-                    session: SessionId::from("01J0000000000000000000000D"),
-                    tree: crate::tree::Tree::new(),
-                    posture: servo_agent_sdk::SandboxPosture::from_executor(
-                        &crate::LocalExecutor::new(),
-                        true,
-                    ),
-                    session_dir: None,
-                },
+                session_dir: None,
             },
-            around: Surroundings {
-                checkout: home.path().to_path_buf(),
-                hosted: Arc::new(dispatcher.hosted()),
-                ..Surroundings::default()
-            },
+        };
+        let around = Surroundings {
+            checkout: home.path().to_path_buf(),
+            hosted: Arc::new(dispatcher.hosted()),
+            ..Surroundings::default()
+        };
+        dispatcher.install_checkpoint(Checkpoint {
+            gate: gate.clone(),
+            around: around.clone(),
             clocks: Arc::clone(&clocks),
             offline: Arc::clone(&offline),
         });
@@ -140,6 +144,8 @@ impl World {
             owner,
             clocks,
             offline,
+            gate,
+            around,
             log,
         }
     }
@@ -331,6 +337,34 @@ async fn the_one_command_of_a_session_does_nothing_without_an_answer() {
     let ran = other.invoke("tool act", &token(scope.env())).await;
     assert!(ran.expect_err("refused").contains("cannot run `tool act`"));
     assert_eq!(other.questions(), 0);
+}
+
+#[tokio::test]
+async fn a_line_that_is_not_the_one_command_of_the_session_is_refused_before_it_runs() {
+    let allows = config(PermissionMode::All, &[("*", PermissionVerdict::Allow)]);
+    let world = World::with_only(&allows, true, Some("tool"));
+    let examined = async |line: &str| {
+        let around = world.around.clone();
+        let cancel = CancellationToken::new();
+        let examined = world.gate.examine(line, around, &cancel).await;
+        examined.expect("it can be looked at")
+    };
+    for line in ["ls", "tool act; ls", "tool $(ls)", "tool act > file"] {
+        let refused = examined(line).await;
+        assert_eq!(refused.verdict(), PermissionVerdict::Deny, "{line}");
+        let why = format!("{:?}", refused.items);
+        assert!(why.contains("it can run only `tool`"), "{why}");
+    }
+    for line in ["tool act", "tool act <<'END'\n$(ls)\nEND"] {
+        let runs = examined(line).await;
+        assert_eq!(runs.verdict(), PermissionVerdict::Allow, "{line}");
+    }
+
+    // The mode asks nothing here. The question comes when the command is invoked.
+    let world = World::with_only(&config(PermissionMode::Manual, &[]), true, Some("tool"));
+    let (around, cancel) = (world.around.clone(), CancellationToken::new());
+    let runs = world.gate.examine("tool act", around, &cancel).await;
+    assert_eq!(runs.expect("read").verdict(), PermissionVerdict::Allow);
 }
 
 #[tokio::test]

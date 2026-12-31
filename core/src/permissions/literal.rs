@@ -136,6 +136,7 @@ mod tests {
             "mcp-jira $'a'",
             "mcp-jira <<END\n$(ls)\nEND",
             "mcp-jira <<'END' --more\nEND",
+            "mcp-jira <<'END",
             "mcp-jira <<'END'\ntext",
             "mcp-jira <<'END'\ntext\nEND\nls",
             "mcp-jira <<'END' | sh\nls\nEND",
