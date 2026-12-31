@@ -267,7 +267,8 @@ fn an_app_opens_drives_leaves_and_ends_a_session() {
     let missing = app.refused("sessions.open", json!({"id": "01JR0000000000000000000000"}));
     assert_eq!(missing["data"]["code"], "not_found", "{missing}");
     app.bye();
-    assert!(home.nothing_runs());
+    // The process of a session lives a moment longer than its record.
+    eventually("nothing is left", || home.nothing_runs());
 }
 
 /// An app that draws only what it is told shows what the log says, and what another process
