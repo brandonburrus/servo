@@ -11,6 +11,8 @@
 //! division nvim's tree-sitter highlighter makes, which is why the result
 //! matches the captures taken from the author's editor.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxSet};
 
 use servo_agent_sdk::palette::Code as Group;
@@ -262,7 +264,7 @@ fn classify(
     if token.is_empty() {
         return Group::Normal;
     }
-    let has = |prefix: &str| has_scope(stack, prefix);
+    let has = |prefix: &'static str| has_scope(stack, prefix);
     let ident = is_ident(token);
 
     if has("invalid") {
@@ -371,7 +373,7 @@ fn classify_script(
     start: usize,
     end: usize,
 ) -> Group {
-    let has = |prefix: &str| has_scope(stack, prefix);
+    let has = |prefix: &'static str| has_scope(stack, prefix);
     let is_ts = lang == Lang::TypeScript;
     let ident = is_ident(token);
 
@@ -513,7 +515,7 @@ fn classify_script(
 }
 
 fn classify_python(token: &str, stack: &[Scope], line: &str, start: usize, end: usize) -> Group {
-    let has = |prefix: &str| has_scope(stack, prefix);
+    let has = |prefix: &'static str| has_scope(stack, prefix);
     let ident = is_ident(token);
 
     if has("storage.type.string") {
@@ -610,7 +612,7 @@ fn classify_python(token: &str, stack: &[Scope], line: &str, start: usize, end: 
 }
 
 fn classify_rust(token: &str, stack: &[Scope], line: &str, end: usize) -> Group {
-    let has = |prefix: &str| has_scope(stack, prefix);
+    let has = |prefix: &'static str| has_scope(stack, prefix);
     let ident = is_ident(token);
 
     if has("keyword.operator") {
@@ -667,7 +669,7 @@ fn classify_rust(token: &str, stack: &[Scope], line: &str, end: usize) -> Group 
 }
 
 fn classify_csharp(token: &str, stack: &[Scope], line: &str, end: usize) -> Group {
-    let has = |prefix: &str| has_scope(stack, prefix);
+    let has = |prefix: &'static str| has_scope(stack, prefix);
     let ident = is_ident(token);
 
     if has("keyword.operator.logical")
@@ -739,7 +741,7 @@ fn classify_csharp(token: &str, stack: &[Scope], line: &str, end: usize) -> Grou
 }
 
 fn classify_json(token: &str, stack: &[Scope]) -> Group {
-    let has = |prefix: &str| has_scope(stack, prefix);
+    let has = |prefix: &'static str| has_scope(stack, prefix);
     if has("constant.language") {
         return if token == "null" {
             Group::Type
@@ -757,7 +759,7 @@ fn classify_json(token: &str, stack: &[Scope]) -> Group {
 }
 
 fn classify_toml(token: &str, stack: &[Scope]) -> Group {
-    let has = |prefix: &str| has_scope(stack, prefix);
+    let has = |prefix: &'static str| has_scope(stack, prefix);
     if has("entity.name.table") || has("entity.name.tag") {
         return Group::Variable;
     }
@@ -774,7 +776,7 @@ fn classify_toml(token: &str, stack: &[Scope]) -> Group {
 }
 
 fn classify_other(token: &str, stack: &[Scope]) -> Group {
-    let has = |prefix: &str| has_scope(stack, prefix);
+    let has = |prefix: &'static str| has_scope(stack, prefix);
     if has("keyword.operator.logical") {
         return Group::Keyword;
     }
@@ -816,10 +818,18 @@ fn classify_other(token: &str, stack: &[Scope]) -> Group {
     Group::Normal
 }
 
-fn has_scope(stack: &[Scope], prefix: &str) -> bool {
-    stack
-        .iter()
-        .any(|scope| scope.build_string().starts_with(prefix))
+fn has_scope(stack: &[Scope], prefix: &'static str) -> bool {
+    // Spelling a scope out takes a lock and a string, and this is asked of every scope
+    // of every token, so each prefix is made into a scope once.
+    thread_local! {
+        static MADE: RefCell<HashMap<&'static str, Option<Scope>>> = RefCell::default();
+    }
+    let made = MADE.with_borrow_mut(|made| {
+        *made
+            .entry(prefix)
+            .or_insert_with(|| Scope::new(prefix).ok())
+    });
+    made.is_some_and(|made| stack.iter().any(|scope| made.is_prefix_of(*scope)))
 }
 
 fn is_ident(text: &str) -> bool {
