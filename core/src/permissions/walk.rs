@@ -1045,6 +1045,9 @@ fn comments(text: &str, tokens: &[Token]) -> Vec<Span> {
 
 /// Whether a `<<` was taken for a shift in something that turns out not to be
 /// arithmetic, as in `((a <<END`. What follows was then read as commands.
+///
+/// One in a substitution there counts too. Bash writes what it took for arithmetic out again
+/// before it reads it as commands, which loses the quotes of a tag.
 fn hides_here_document(tokens: &[Token]) -> bool {
     let operator = |at: usize| match tokens.get(at) {
         Some(Token::Operator(text, loc)) => Some((text.as_str(), loc)),
@@ -1068,8 +1071,9 @@ fn hides_here_document(tokens: &[Token]) -> bool {
         let mut open = 0_usize;
         let mut shifts = false;
         while let Some(token) = tokens.get(at) {
-            if let Token::Operator(text, _) = token {
-                match text.as_str() {
+            match token {
+                Token::Word(text, _) => shifts |= text.contains("<<"),
+                Token::Operator(text, _) => match text.as_str() {
                     "(" => open += 1,
                     ")" if open == 2 && touches(at, ")") => {
                         // The two that end arithmetic.
@@ -1079,7 +1083,7 @@ fn hides_here_document(tokens: &[Token]) -> bool {
                     ")" => open = open.saturating_sub(1),
                     "<<" | "<<-" => shifts = true,
                     _ => {}
-                }
+                },
             }
             at += 1;
             if open == 0 {

@@ -2,9 +2,7 @@
 
 use std::time::Duration;
 
-use servo_agent_sdk::{ExitStatus, RunLimits, SessionCtx, SpawnSpec};
-
-use crate::words::tail;
+use servo_agent_sdk::{self as sdk, ExitStatus, RunLimits, SessionCtx, SpawnSpec};
 
 /// How long the owner's check may take.
 const CHECK: Duration = Duration::from_secs(20 * 60);
@@ -33,7 +31,7 @@ async fn run(ctx: &SessionCtx, line: &str, within: Duration, keep: Keep) -> Resu
     let spec = SpawnSpec::new("bash", ctx.cwd())
         .with_args(vec!["-c".to_owned(), line.to_owned()])
         .with_errors_apart(keep == Keep::Answer);
-    let limits = RunLimits::new(within, OUTPUT).with_keep(servo_agent_sdk::Keep::End);
+    let limits = RunLimits::new(within, OUTPUT).with_keep(sdk::Keep::End);
     let ended = ctx.run_to_end(spec, limits).await;
     let ended = ended.map_err(|error| error.to_string())?;
     let Some(how) = ended.status else {
@@ -42,9 +40,8 @@ async fn run(ctx: &SessionCtx, line: &str, within: Duration, keep: Keep) -> Resu
             within.as_secs() / 60
         ));
     };
-    let printed = String::from_utf8_lossy(&ended.output);
-    let printed = servo_agent_sdk::without_escapes(&printed).to_string();
-    let output = ctx.redact(tail(printed.trim_end(), OUTPUT));
+    let printed = sdk::without_escapes(&String::from_utf8_lossy(&ended.output)).to_string();
+    let output = ctx.redact(printed.trim_end());
     Ok(Ended { how, output })
 }
 
