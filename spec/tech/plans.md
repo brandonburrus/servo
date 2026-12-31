@@ -302,7 +302,7 @@ The owner asked for it on the whole screen, because a plan can be long.
 - **All of it has the [regular Markdown look](../DESIGN.md)**, the linked Markdown files and the words of the tasks too.
 - **A `mermaid` block is drawn by the renderer that replies use**, as the owner asked, and none is made into a picture.
 - **Pictures are embedded where the plan has them**, and have a tab, where the terminal [shows images](terminal-attachments.md). Elsewhere the plan has the name as a link, and the tab has the name and the size, and `Ctrl+O` opens the picture in the owner's viewer. That copy is a file of Servo's, and nothing but a picture is opened so.
-- **A notes box is always there**, under the plan and in each tab, because the owner wants to write things down while they read. What they type goes into it, and the arrow keys still scroll. `Shift+Enter` makes a new line.
+- **A notes box is always there**, under the plan and in each tab, because the owner wants to write things down while they read. What they type goes into it, and the arrow keys still scroll. `Shift+Enter` makes a new line, as in the prompt, and the hints always name it.
 - **The notes are kept** when the tab changes, after `Esc`, after a resume, and when the model proposes the plan again before it is answered. They go to the model with an approval or when the plan is sent back, and not with a cancel.
 - **`Enter` opens the three answers** in a box over the notes, so that no single key approves. A click only marks one. `Send back` without notes goes to the notes box and asks what to change.
 - **`Esc` closes it and the plan waits**, with a line above the field. `Ctrl+Y` opens it again.
