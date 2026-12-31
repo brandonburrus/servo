@@ -1,0 +1,24 @@
+> the tide import fell over last night, log is in logs/import.log
+$ tail -n 60 logs/import.log
+< It stopped at line 8812 with `could not convert string to float: '--'`. The office writes `--` when a gauge was offline.
+> since when do they do that
+$ grep -c -- "--" data/tides/2026-02.csv
+$ grep -c -- "--" data/tides/2026-01.csv
+< Not once in January, and 14 times in February, all for the gauge at the north quay from the 19th on.
+> ok so what do we do with those rows
+< I see two ways. Leave the rows out, and the chart joins the points on both sides with a line that nobody measured. Or keep them with an empty height, and the chart shows a gap. The second one is honest.
+> second
+$ python3 scripts/edit.py server/tides/load.py
+! task server:test
+< `test_heights_are_numbers` goes over every row and meets an empty height now. The test is right to look, so I'll have it skip only rows that are marked as offline.
+$ python3 scripts/edit.py server/tests/test_load.py
+$ task server:test
+$ python3 -m server.tides.load --file data/tides/2026-02.csv --dry-run
+< The dry run reads all 9,120 rows, 14 of them without a height.
+> and the chart?
+$ grep -n "height" web/src/components/TideChart.tsx
+< It maps every height with `Number(...)`, which makes a zero of an empty one. That would draw a drop to the sea floor. I'll leave a gap where there is none.
+$ python3 scripts/edit.py web/src/components/TideChart.tsx
+$ task web:test
+> looks right. commit both together
+$ git add -A && git commit -m "Keep tide rows of an offline gauge without a height"

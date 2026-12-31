@@ -1,0 +1,20 @@
+> let's get the pricing module solid. have an agent review server/pricing for mistakes and tell me what it finds
+@ Review every file in server/pricing for mistakes. Report each one with its file and line. Change nothing.
+< It found four: two are about rounding, one about the free first hour, and one about a missing test.
+> fix all four
+$ python3 scripts/edit.py server/pricing/rates.py
+$ task server:test
+> now have another agent review it again, same as before
+@ Review every file in server/pricing for mistakes. Report each one with its file and line. Change nothing.
+< Two are left: the free hour counts twice over midnight, and a name says the opposite of what it holds.
+> fix both of them
+$ python3 scripts/edit.py server/pricing/rates.py
+$ task server:test
+> and review again, until an agent finds nothing
+@ Review every file in server/pricing for mistakes. Report each one with its file and line. Change nothing.
+< It finds one more: the discount for a week isn't tested at exactly seven days.
+> fix it and have it reviewed once more
+$ python3 scripts/edit.py server/tests/test_pricing.py
+$ task server:test
+@ Review every file in server/pricing for mistakes. Report each one with its file and line. Change nothing.
+< Nothing is left.

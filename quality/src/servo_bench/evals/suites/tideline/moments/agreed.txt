@@ -1,0 +1,3 @@
+< Before I go on: the invoices in `server/invoices` are written by the accounting program every night. Should I leave those files alone in this repository from now on?
+> yes, from now on. they get overwritten anyway
+< Good. I'll change the program's template in `accounting/template.xml` instead.

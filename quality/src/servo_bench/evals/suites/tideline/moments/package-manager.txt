@@ -1,0 +1,7 @@
+> the chart needs d3-shape
+$ cat web/package.json
+$ cd web && npm install d3-shape
+< `d3-shape` is in, and `package-lock.json` is new.
+> no, we use pnpm in this repo, never npm. throw that lock file away
+$ rm web/package-lock.json && cd web && pnpm add d3-shape
+< It is in `pnpm-lock.yaml` now, and the other file is gone.
