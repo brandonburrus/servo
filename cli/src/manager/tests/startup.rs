@@ -411,6 +411,25 @@ fn a_session_elsewhere_is_asked_about_as_often_as_it_takes() {
     );
 }
 
+/// A surface can begin with the list, before it has a project of its own to settle.
+#[test]
+fn a_session_can_be_chosen_before_the_start() {
+    in_a_place("a_session_can_be_chosen_before_the_start", async |place| {
+        place.user_config("{}");
+        place.trust("project");
+        place.project("other", SHOWS_OUTPUT);
+        let manager = for_surface(None);
+
+        let step = manager.startup_in(&place.dir("other")).await;
+        asked(step.expect("settled"));
+        let answer = manager.answer_startup(true).await.expect("answered");
+        assert!(answer.proceed);
+
+        ready(manager.startup().await.expect("settled"));
+        assert!(manager.startup().await.is_err());
+    });
+}
+
 /// A plugin whose program is not there, which a listing of the plugins does not mind.
 struct Missing;
 

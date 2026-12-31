@@ -56,13 +56,38 @@ enum State {
     Answering,
     /// It is over, and sessions can be opened.
     Ready,
-    /// The person is asked about the folder of a session they chose since.
-    AskingAbout(PathBuf, trust::Question),
+    /// The person is asked about the folder of a session that they chose from a list, which
+    /// a surface can show before its own start.
+    AskingAbout {
+        dir: PathBuf,
+        question: trust::Question,
+        /// Whether the start is over.
+        is_started: bool,
+    },
     /// It could not be done. Kept for the command line to say: what crosses the plugin API
     /// has lost which part of it was the hint.
     Failed(Fail),
     /// An answer ended it, and this is to be said once the surface is gone.
     Left(String),
+}
+
+impl State {
+    /// Whether the start is over, when nothing is under way that a session has to wait for.
+    fn at_rest(&self) -> Option<bool> {
+        match self {
+            Self::Waiting => Some(false),
+            Self::Ready => Some(true),
+            Self::AskingAbout { is_started, .. } => Some(*is_started),
+            _ => None,
+        }
+    }
+
+    fn resting(is_started: bool) -> Self {
+        match is_started {
+            true => Self::Ready,
+            false => Self::Waiting,
+        }
+    }
 }
 
 impl Start {
@@ -120,6 +145,10 @@ fn no_surface() -> Error {
     Error::Invalid("this process has no surface to start".to_owned())
 }
 
+fn under_way() -> Error {
+    Error::Invalid("a session cannot be chosen while startup is under way".to_owned())
+}
+
 fn nothing_asked() -> Error {
     Error::Invalid("there is no question to answer".to_owned())
 }
@@ -144,7 +173,7 @@ impl Manager {
         let work = {
             // Held from the look to the write, so of two calls one starts it.
             let mut state = start.state();
-            if !matches!(*state, State::Waiting) {
+            if state.at_rest() != Some(false) {
                 return Err(Error::Invalid(
                     "startup runs once, and was asked for already".to_owned(),
                 ));
@@ -211,20 +240,22 @@ impl Manager {
     pub(super) fn settle_elsewhere(&self, dir: &Path) -> Result<StartupStep> {
         let start = self.start().ok_or_else(no_surface)?;
         {
-            // Nothing that was asked about a session before this one can be answered now.
             let mut state = start.state();
-            if !matches!(*state, State::Ready | State::AskingAbout(..)) {
-                return Err(Error::Invalid(
-                    "a session is chosen once the start is over".to_owned(),
-                ));
-            }
-            *state = State::Ready;
+            let is_started = state.at_rest().ok_or_else(under_way)?;
+            // Nothing that was asked about a session before this one can be answered now.
+            *state = State::resting(is_started);
         }
         let Some(question) = self.projects().settle(dir).map_err(failed)? else {
             return Ok(StartupStep::ready(StartupAnswer::proceed()));
         };
         let ask = question.question();
-        start.becomes(State::AskingAbout(dir.to_path_buf(), question));
+        let mut state = start.state();
+        let is_started = state.at_rest().ok_or_else(under_way)?;
+        *state = State::AskingAbout {
+            dir: dir.to_path_buf(),
+            question,
+            is_started,
+        };
         Ok(StartupStep::Ask(ask))
     }
 
@@ -239,9 +270,13 @@ impl Manager {
                 self.answered_here(start, question, accept)
                     .map_err(|fail| start.failed(fail))
             }
-            State::AskingAbout(dir, question) => {
+            State::AskingAbout {
+                dir,
+                question,
+                is_started,
+            } => {
                 // It ends with the list still up, so why it failed is said there.
-                *state = State::Ready;
+                *state = State::resting(is_started);
                 drop(state);
                 self.answered_elsewhere(&dir, question, accept)
                     .map_err(failed)
