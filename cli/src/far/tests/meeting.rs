@@ -265,6 +265,13 @@ fn the_list_does_there_what_it_does_here() {
             control.startup_in(&project).await.expect("it answers");
             let answer = control.answer_startup(true).await;
             assert!(answer.expect("it is trusted").proceed);
+            // The Servo there may not know of such a limit, and would leave it out.
+            let one = NewSession::default()
+                .with_cwd(project.clone())
+                .with_only_command("mcp-jira");
+            let refused = library.start(one, "tidy up").await;
+            let refused = refused.expect_err("not from here").to_string();
+            assert!(refused.contains("only on its own machine"), "{refused}");
             let id = {
                 let new = NewSession::default().with_cwd(project.clone());
                 library.start(new, "tidy up").await.expect("it starts")
