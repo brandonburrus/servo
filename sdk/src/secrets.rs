@@ -42,6 +42,87 @@ impl fmt::Debug for SecretValue {
     }
 }
 
+/// The prefix that every account of the keychain carries, and that a name may have.
+pub const SECRET_PREFIX: &str = "servo-agent/";
+
+/// The most bytes in the name of a secret.
+const LONGEST_NAME: usize = 200;
+
+/// The name of a stored secret, as every part of Servo compares it: without the
+/// [`SECRET_PREFIX`] that a person may write before it.
+///
+/// Whoever takes a name from a config, a command or a file makes one of these first, so that a
+/// check of the name and the lookup in the store speak of the same secret.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SecretName(String);
+
+/// Whose a secret is, by its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SecretOwner {
+    /// `mcp/`: what a login to an MCP server left. Only the MCP plugin reads and writes it.
+    McpLogin,
+    /// `github/`: the GitHub sign-in. Only the GitHub plugin reads and writes it.
+    GitHub,
+    /// `provider/`: the key of a model provider, which the owner stores.
+    Provider,
+    /// Anything else, which the owner stores for a use of their own.
+    Other,
+}
+
+impl SecretName {
+    /// The name that `written` stands for: 1 to 200 letters, digits, `.`, `_`, `-` and `/`,
+    /// after one optional [`SECRET_PREFIX`]. `None` for anything else, a second prefix
+    /// included.
+    #[must_use]
+    pub fn parse(written: &str) -> Option<Self> {
+        let name = written.strip_prefix(SECRET_PREFIX).unwrap_or(written);
+        let fits = (1..=LONGEST_NAME).contains(&name.len())
+            && !name.starts_with(SECRET_PREFIX)
+            && !name.starts_with('/')
+            && !name.ends_with('/')
+            && !name.contains("//")
+            && name
+                .bytes()
+                .all(|at| at.is_ascii_alphanumeric() || b"._-/".contains(&at));
+        fits.then(|| Self(name.to_owned()))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    #[must_use]
+    pub fn owner(&self) -> SecretOwner {
+        match self.0.split_once('/') {
+            Some(("mcp", _)) => SecretOwner::McpLogin,
+            Some(("github", _)) => SecretOwner::GitHub,
+            Some(("provider", _)) => SecretOwner::Provider,
+            _ => SecretOwner::Other,
+        }
+    }
+
+    /// Whether only the plugin that made it may use it, so that no config can name it and
+    /// `servo secret set` does not store it.
+    #[must_use]
+    pub fn is_reserved(&self) -> bool {
+        matches!(self.owner(), SecretOwner::McpLogin | SecretOwner::GitHub)
+    }
+
+    /// The account of the keychain.
+    #[must_use]
+    pub fn account(&self) -> String {
+        format!("{SECRET_PREFIX}{}", self.0)
+    }
+}
+
+impl fmt::Display for SecretName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// A plugin's way to the build's secret store after it has registered.
 ///
 /// A plugin registers before the secrets plugin may have, and reads a value only

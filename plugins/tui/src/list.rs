@@ -14,7 +14,6 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use unicode_width::UnicodeWidthChar;
 
 use servo_agent_sdk::palette::{Palette, Role};
 
@@ -354,17 +353,11 @@ pub(crate) fn cells(text: &str) -> usize {
     Line::from(text).width()
 }
 
-/// The cells one character takes.
-fn cell(ch: char) -> usize {
-    UnicodeWidthChar::width(ch).unwrap_or(0)
-}
-
 /// The longest front of `text` that fits in `room` cells.
 fn head(text: &str, room: usize) -> String {
     let mut kept = String::new();
     let mut used = 0;
-    for ch in text.chars() {
-        let wide = cell(ch);
+    for (ch, wide) in crate::cells::steps(text) {
         if used + wide > room {
             break;
         }
@@ -377,19 +370,21 @@ fn head(text: &str, room: usize) -> String {
 /// The longest tail of `text` that fits in `room` cells, taken from after the
 /// first `skip` characters so the two ends of a `mid` never meet.
 fn tail(text: &str, room: usize, skip: usize) -> String {
-    let mut kept: Vec<char> = Vec::new();
+    let rest = text
+        .char_indices()
+        .nth(skip)
+        .map_or("", |(at, _)| &text[at..]);
+    let pieces: Vec<&str> = crate::cells::clusters(rest).collect();
+    let mut from = rest.len();
     let mut used = 0;
-    let chars: Vec<char> = text.chars().collect();
-    for ch in chars.into_iter().skip(skip).rev() {
-        let wide = cell(ch);
-        if used + wide > room {
+    for piece in pieces.into_iter().rev() {
+        used += crate::cells::width(piece);
+        if used > room {
             break;
         }
-        used += wide;
-        kept.push(ch);
+        from -= piece.len();
     }
-    kept.reverse();
-    kept.into_iter().collect()
+    rest[from..].to_owned()
 }
 
 /// Which row a list is on, and which row its box starts at.

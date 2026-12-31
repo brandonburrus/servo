@@ -1,10 +1,15 @@
 //! The parts that a screen with a list and the details of its row beside it is drawn from,
 //! as `/diff` and `/cost` are.
 
+use ratatui::Frame;
+use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
+use ratatui::widgets::Clear;
 use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_sdk::{Result, SpendingReport};
 
+use crate::app::plain;
 pub(crate) use crate::changed::draw::{Drawn, Spans, bold, wrapped};
 use crate::clicks::Zone;
 use crate::list::{self, cells, fit};
@@ -32,6 +37,53 @@ pub(crate) struct Around<'a> {
     pub(crate) running: bool,
     /// What waits for an answer.
     pub(crate) asks: Option<&'a str>,
+}
+
+/// Clear `area` for a screen of this kind, or say that it is too small for one.
+pub(crate) fn cleared(frame: &mut Frame<'_>, area: Rect, palette: &Palette) -> bool {
+    if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
+        return false;
+    }
+    frame.render_widget(Clear, area);
+    // Clearing puts back the terminal's own background, which would leave a hole
+    // in a page the theme paints.
+    frame.buffer_mut().set_style(area, palette.page_style());
+    true
+}
+
+/// The place in `places` that the cursor is on: `at`, and `first` when that is gone.
+pub(crate) fn picked_of<T: Clone + PartialEq>(places: &[T], at: &T, first: T) -> T {
+    match places.contains(at) {
+        true => at.clone(),
+        false => first,
+    }
+}
+
+/// Whether a notch of the wheel moves a list whose cursor is on `picked`: it stops at
+/// the ends.
+pub(crate) fn wheels<T: PartialEq>(places: &[T], picked: &T, down: bool) -> bool {
+    let end = match down {
+        true => places.last(),
+        false => places.first(),
+    };
+    end.is_some_and(|end| end != picked)
+}
+
+/// Keep what a question about spending answered. Says whether that is something new.
+pub(crate) fn spent(
+    kept: &mut Option<std::result::Result<Option<SpendingReport>, String>>,
+    answer: Result<Option<SpendingReport>>,
+) -> bool {
+    let answer = match answer {
+        Ok(report) => Ok(report),
+        // What is shown was right when it was asked for, and the next answer may be.
+        Err(_) if matches!(kept, Some(Ok(Some(_)))) => return false,
+        Err(error) => Err(plain(&error.to_string())),
+    };
+    let answer = Some(answer);
+    let new = *kept != answer;
+    *kept = answer;
+    new
 }
 
 pub(crate) fn left_edge(picked: bool, palette: &Palette) -> Span<'static> {

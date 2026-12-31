@@ -56,7 +56,7 @@ impl Source {
                 || trimmed.starts_with("accTitle")
                 || trimmed.starts_with("accDescr"))
             {
-                lines.push(line.trim_end().replace('\t', "    "));
+                lines.push(line.trim_end().replace('\t', crate::cells::TAB));
             }
         }
         if lines.is_empty() {

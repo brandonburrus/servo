@@ -33,7 +33,7 @@ impl Default for Whole {
 }
 
 /// How many rows above the first one shown are kept, for a reader who scrolls up a little.
-const KEPT_ABOVE: usize = 2_000;
+pub(super) const KEPT_ABOVE: usize = 2_000;
 
 /// Where the count of arrived rows starts, high enough that taking units away
 /// never reaches zero. Only differences in it are read.
@@ -304,18 +304,21 @@ fn build(blocks: BlocksRef<'_>, job: Job<'_>, changed: Changed<'_>, state: State
             Some(caches) => &mut caches[at - first],
             None => &mut scratch,
         };
+        let showing = Showing {
+            width: settings.width - indent,
+            ink,
+            commands: settings.commands,
+            live: settings.live,
+            expanded,
+            suppress_thought: suppress,
+            hide_timers: settings.hide_timers,
+            thinking: settings.thinking,
+        };
         let (arrived, _) = spaced(
             lines,
             &blocks[at],
             after_tool,
-            settings.width - indent,
-            ink,
-            settings.commands,
-            settings.live,
-            expanded,
-            suppress,
-            settings.hide_timers,
-            settings.thinking,
+            showing,
             &mut streams[at - first],
             cache,
         );
@@ -923,6 +926,10 @@ impl Rendered {
             self.place(blocks, index, coloured, Changed::NOTHING);
         }
         self.blocks[index].len()
+    }
+
+    pub(super) fn is_laid(&self, index: usize) -> bool {
+        self.laid.get(index).copied().unwrap_or(false)
     }
 
     /// Let go of the rows far above the unit at `top`, where the view starts, which follows

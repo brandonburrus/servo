@@ -17,6 +17,32 @@ const AWAY: Duration = Duration::from_secs(30);
 ///
 /// It is told by its name and never asked, because its answer would arrive as typed
 /// characters.
+/// What stands between Servo and the terminal, which may not pass on what is meant for
+/// it. Each part of the surface asks this one value what it can still use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Between {
+    Tmux,
+    Screen,
+    /// It keeps the name of the terminal around it.
+    Zellij,
+}
+
+impl Between {
+    /// What the environment that `read` reads says is between.
+    pub(crate) fn of(read: impl Fn(&str) -> String) -> Option<Self> {
+        let set = |name| !read(name).is_empty();
+        let term = read("TERM");
+        // tmux calls its terminal `screen` too, so it is asked first.
+        if set("TMUX") || read("TERM_PROGRAM") == "tmux" || term.starts_with("tmux") {
+            Some(Self::Tmux)
+        } else if set("STY") || term.starts_with("screen") {
+            Some(Self::Screen)
+        } else {
+            set("ZELLIJ").then_some(Self::Zellij)
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Known {
     Kitty,
@@ -34,6 +60,19 @@ impl Known {
     pub(crate) fn here() -> Self {
         let read = |name| std::env::var(name).unwrap_or_default();
         Self::of(&read("TERM_PROGRAM"), &read("TERM"))
+    }
+
+    /// The terminal that a notification reaches: one behind something that may not pass
+    /// it on is told as any other, by its bell.
+    pub(crate) fn reached() -> Self {
+        Self::behind(|name| std::env::var(name).unwrap_or_default())
+    }
+
+    fn behind(read: impl Fn(&str) -> String) -> Self {
+        match Between::of(&read) {
+            Some(_) => Self::Other,
+            None => Self::of(&read("TERM_PROGRAM"), &read("TERM")),
+        }
     }
 
     /// `TERM` goes first: each of these sets it, and a terminal that was started from

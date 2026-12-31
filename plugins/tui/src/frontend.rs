@@ -193,7 +193,7 @@ impl Interactive {
             self.adornments.get().cloned().unwrap_or_default(),
             host,
         ));
-        shared.is_in(Known::here());
+        shared.is_in(Known::reached());
         if daylight::tells(|name| std::env::var(name).unwrap_or_default()) {
             shared.follow_page();
         }
@@ -640,6 +640,9 @@ impl Attended<'_> {
                     );
                     if let Some(refused) = heard.refused {
                         app.report(refused, "open /sessions to see how it stands");
+                    }
+                    if let Some(said) = heard.said {
+                        app.feedback(said);
                     }
                     if deleted {
                         // Its prompts went with it.

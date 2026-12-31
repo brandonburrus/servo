@@ -1,6 +1,7 @@
 //! What the list shows: which sessions, in which group, in which order, and in what words.
 
 use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use servo_agent_sdk::{
@@ -195,6 +196,9 @@ fn saved(screen: &Screen, meta: &SessionMeta, here: bool, ended: Option<&Ended>)
 /// Every session that is listed without a search, or that one looks through.
 fn every(screen: &Screen, seeks: bool) -> Vec<Row> {
     let running = screen.running.as_deref().unwrap_or_default();
+    // Built once, so that nothing below goes through every session for each one.
+    let index = Index::of(screen);
+    let runs: HashSet<&SessionId> = running.iter().map(|session| &session.id).collect();
     let mut rows: Vec<Row> = Vec::new();
     for session in running {
         let current = screen.is_current(&session.id);
@@ -212,7 +216,7 @@ fn every(screen: &Screen, seeks: bool) -> Vec<Row> {
             (false, _) => plain(session.line.as_deref().unwrap_or_default()),
         };
         let title = plain(session.title.as_deref().unwrap_or(UNTITLED));
-        let saved = as_saved(screen, &session.id);
+        let saved = index.saved.get(&session.id).copied();
         let of_project = saved.is_some_and(|saved| saved.here);
         if seeks && screen.only && !of_project {
             continue;
@@ -237,14 +241,14 @@ fn every(screen: &Screen, seeks: bool) -> Vec<Row> {
         });
     }
     if let Some(stored) = &screen.stored {
-        let runs = |id: &SessionId| running.iter().any(|session| session.id == *id);
+        let ended: HashMap<&SessionId, &Ended> =
+            stored.ended.iter().map(|(id, ended)| (id, ended)).collect();
         for session in &stored.sessions {
             let Saved { meta, here, .. } = session;
-            if runs(&meta.id) || screen.is_current(&meta.id) {
+            if runs.contains(&meta.id) || screen.is_current(&meta.id) {
                 continue;
             }
-            let ended = stored.ended.iter().find(|(id, _)| *id == meta.id);
-            let ended = ended.map(|(_, ended)| ended);
+            let ended = ended.get(&meta.id).copied();
             let shown = match seeks {
                 true => *here || !screen.only,
                 false if session.archived => false,
@@ -262,43 +266,63 @@ fn every(screen: &Screen, seeks: bool) -> Vec<Row> {
         }
     }
     for row in &mut rows {
-        names_the_other(screen, row);
+        names_the_other(screen, &index, row);
     }
     rows
 }
 
 /// Say in `row` whom the session was handed off to, or whom it has its first message from.
 /// What it is doing, or came to, says more, and so does its place among those of every folder.
-fn names_the_other(screen: &Screen, row: &mut Row) {
+fn names_the_other(screen: &Screen, index: &Index<'_>, row: &mut Row) {
     let current = screen.is_current(&row.id);
     let rests = row.mark == Mark::None && !screen.everywhere;
     if !current && !rests && !row.line.is_empty() {
         return;
     }
-    let Some(link) = handed_off(screen, &row.id) else {
+    let Some(link) = index.handed_off(&row.id) else {
         return;
     };
     row.line = format!("Handed off {link}");
 }
 
-/// The session that the work of `id` went on in, or else the one it came from: `to "Refunds"`.
-fn handed_off(screen: &Screen, id: &SessionId) -> Option<String> {
-    let all = || screen.stored.iter().flat_map(|stored| &stored.sessions);
-    let to = all().filter(|saved| saved.meta.handed_off_from.as_ref() == Some(id));
-    // Whoever handed off twice went on in the last one.
-    let to = to.max_by_key(|saved| &saved.meta.created_at);
-    let from = || as_saved(screen, as_saved(screen, id)?.meta.handed_off_from.as_ref()?);
-    let (word, other) = match to {
-        Some(to) => ("to", to),
-        None => ("from", from()?),
-    };
-    Some(format!("{word} \"{}\"", plain(&pick_label(&other.meta))))
+/// What is stored, found by id.
+struct Index<'a> {
+    /// What is stored of each session, which can be running.
+    saved: HashMap<&'a SessionId, &'a Saved>,
+    /// The last session that the work of each one was handed off to.
+    went: HashMap<&'a SessionId, &'a Saved>,
 }
 
-/// What is stored of the session `id`, which can be running.
-fn as_saved<'a>(screen: &'a Screen, id: &SessionId) -> Option<&'a Saved> {
-    let mut stored = screen.stored.iter().flat_map(|stored| &stored.sessions);
-    stored.find(|saved| saved.meta.id == *id)
+impl<'a> Index<'a> {
+    fn of(screen: &'a Screen) -> Self {
+        let all = || screen.stored.iter().flat_map(|stored| &stored.sessions);
+        let saved = all().map(|saved| (&saved.meta.id, saved)).collect();
+        let mut went: HashMap<&SessionId, &Saved> = HashMap::new();
+        for saved in all() {
+            let Some(from) = saved.meta.handed_off_from.as_ref() else {
+                continue;
+            };
+            let last = went.entry(from).or_insert(saved);
+            if saved.meta.created_at >= last.meta.created_at {
+                *last = saved;
+            }
+        }
+        Self { saved, went }
+    }
+
+    /// The session that the work of `id` went on in, or else the one it came from:
+    /// `to "Refunds"`.
+    fn handed_off(&self, id: &SessionId) -> Option<String> {
+        let from = || {
+            let from = self.saved.get(id)?.meta.handed_off_from.as_ref()?;
+            self.saved.get(from)
+        };
+        let (word, other) = match self.went.get(id) {
+            Some(to) => ("to", *to),
+            None => ("from", *from()?),
+        };
+        Some(format!("{word} \"{}\"", plain(&pick_label(&other.meta))))
+    }
 }
 
 fn came_to(ended: &Ended) -> Mark {
