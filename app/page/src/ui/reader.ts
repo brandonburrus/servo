@@ -55,7 +55,7 @@ export function reader(
   let isAway = false;
   let rest: ReturnType<typeof setTimeout> | undefined;
   /** What is held in place while more comes, and where it stands in the column. Where it stands in the window says nothing: that changes with each turn of the wheel. */
-  let anchor: { row: Element; at: number } | null = null;
+  let anchor: { row: Element; at: number; scrolled: number } | null = null;
   /** When the owner last went up with the wheel. */
   let turnedUp = -Infinity;
   /** While it follows, the first row in view and the last row, and where they stand in the column. */
@@ -128,7 +128,7 @@ export function reader(
     const row = rows[low] as HTMLElement | undefined;
     const end = column.lastElementChild as HTMLElement | null;
     seen = follows && row && end ? [row, end].map((it) => ({ row: it, at: it.offsetTop })) : [];
-    if (row && !follows) anchor = { row, at: placeOf(row) };
+    if (row && !follows) anchor = { row, at: placeOf(row), scrolled: box.scrollTop };
   };
   /** How far what is read was pushed: all of it by what is above the window, or its end by a row in the middle. */
   const pushed = () => {
@@ -140,6 +140,7 @@ export function reader(
     const under = foot();
     const rows = column.offsetHeight;
     const was = box.scrollTop;
+    const isCut = was > box.scrollHeight - height - 1;
     const old = last;
     // Only what comes at the end glides. Another width moves everything at once, and so does what is there at first.
     if (settled === Infinity && column.lastElementChild) settled = performance.now() + SETTLES;
@@ -167,7 +168,8 @@ export function reader(
       end = last;
       const by = anchor?.row.isConnected ? placeOf(anchor.row) - anchor.at : 0;
       // Nothing is written where nothing moved: that would stop a scroll that still runs out.
-      if (Math.abs(by) >= 0.5) to(was + by);
+      // The browser moves it itself when there is less than before, which is a part of `by`.
+      if (Math.abs(by) >= 0.5) to((isCut ? Math.max(was, anchor!.scrolled) : was) + by);
       if (box.scrollTop > most) to(most);
     }
     hold();
@@ -207,6 +209,7 @@ export function reader(
   };
   /** The owner goes up, also while it glides. */
   const turned = (event: WheelEvent) => {
+    if (event.deltaY > 0) turnedUp = -Infinity;
     if (event.deltaY >= 0 || box.scrollTop <= 0) return;
     const inner = (event.target as Element).closest(".scroll");
     if (inner !== box && inner && inner.scrollTop > 0) return;
@@ -254,7 +257,7 @@ export function reader(
       follows = false;
       kept = performance.now() + OPENS;
       halt();
-      anchor = { row, at: placeOf(row) };
+      anchor = { row, at: placeOf(row), scrolled: box.scrollTop };
     },
     stop() {
       eye.disconnect();

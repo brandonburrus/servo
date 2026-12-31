@@ -76,7 +76,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
   const isShown = isOpen && hasRoomForPanel(window.innerWidth);
   const wideName = isWide ? "Back to the conversation" : tab === "Browser" ? "Browse in the whole window" : "Review in the whole window";
   const usual = beside ? panelBeside(width ?? WIDTH.usual, hasSide, beside) : `min(${width ?? WIDTH.usual}px, max(${WIDTH.small}px, 100vw - ${left}))`;
-  const whole = `calc(100vw - ${(hasSide ? 288 : 16) + beside}px)`;
+  const whole = `calc(100vw - ${hasSide ? "var(--sw)" : "0px"} - ${16 + beside}px)`;
   // A page of the browser lies over the app, so it comes back once the question is out of its way.
   const [isClear, setClear] = useState(!isCovered);
   useEffect(() => {

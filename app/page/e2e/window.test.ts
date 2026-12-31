@@ -185,6 +185,13 @@ test("the sidebar is dragged to another width, keeps it, and gets its usual one 
     expect(await edge()).toBe(480);
     await app.again();
     expect(await edge()).toBe(480);
+    // The panel in the whole window begins beside it too.
+    await app.click("button", "Show the side panel");
+    await app.click("button", "Review in the whole window");
+    await app.until("the panel is as wide as it can be", () => Math.abs(document.querySelector('aside[aria-label="Side panel"]')!.getBoundingClientRect().left - 488) < 1);
+    await app.click("button", "Back to the conversation");
+    await app.click("button", "Hide the side panel");
+    await app.frames(30);
     await app.click("button", "Hide the sidebar");
     await app.until("it is hidden", () => document.querySelector("main")!.getBoundingClientRect().left === 0);
     await app.click("button", "Show the sidebar");

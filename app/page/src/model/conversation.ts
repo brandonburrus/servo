@@ -420,8 +420,8 @@ export class Conversation extends Store {
   }
   /** Put the prompt before the one in the field there, or the one after it, and after the newest what was being typed. Returns whether there is one. */
   recalls(by: -1 | 1): boolean {
-    // Who empties the field begins anew.
-    if (!this.draft) this.recall = null;
+    // What the owner made of a prompt is what they are writing, as is a text that they began anew.
+    if (!this.isRecalled) this.recall = null;
     const { recall } = this;
     const { prompts } = this.desk;
     const next = prompts.beside(recall?.at ?? null, by);
@@ -446,7 +446,9 @@ export class Conversation extends Store {
     this.draft = text;
   }
   private keepDraft() {
-    this.desk.keepDraft(this.desk.draftKey(this), this.attachments.forDisk(this.draft));
+    // A prompt from before is only looked at.
+    const kept = this.isRecalled ? this.recall! : { attachments: this.attachments, draft: this.draft };
+    this.desk.keepDraft(this.desk.draftKey(this), kept.attachments.forDisk(kept.draft));
   }
 
   say(notice: Problem | null) {
@@ -1288,7 +1290,8 @@ export class Conversation extends Store {
   }
   /** Whether it has something that is nowhere else. */
   get holdsFiles() {
-    return this.isAttaching || this.marks.length > 0 || this.attached.some((it) => it.path === null || !!it.excerpt || !!it.remark);
+    const kept = this.isRecalled ? this.recall! : null;
+    return this.isAttaching || this.marks.length > 0 || [...this.attached, ...(kept?.attachments.of(kept.draft) ?? [])].some((it) => it.path === null || !!it.excerpt || !!it.remark);
   }
   get attachedCount() {
     return this.attached.length + this.marks.length;
@@ -1873,6 +1876,11 @@ export class Conversation extends Store {
     this.comesBack(line ?? (marks.length ? split(text).text : text), own ?? attached);
   }
   private comesBack(text: string, own: Attachments) {
+    if (this.isRecalled) {
+      this.draft = this.recall!.draft;
+      this.attachments = this.recall!.attachments;
+    }
+    this.recall = null;
     this.wrote(this.attachments.before(this.draft, text, own));
   }
 

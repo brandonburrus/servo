@@ -78,10 +78,11 @@ export function App({ desk, place, looks, shellAnswered }: {
   const [column, setColumn] = useState(() => Number(localStorage.getItem("question")) || null);
   const [keepsSide, setKeeps] = useState(false);
   const [chosenSide, setSide] = useState(() => Number(localStorage.getItem("sidebar")) || null);
-  const side = sideFor(width, hasPanel, chosenSide);
+  const others = { window: width, hasPanel, isWide, question: hasQuestion ? { chosen: column } : null };
+  const side = sideFor(others, chosenSide);
   const win = useRef<HTMLDivElement>(null);
   const dragSide = (event: React.PointerEvent) => {
-    const most = sideMost(width, hasPanel);
+    const most = sideMost(others);
     // Only what depends on the width is laid out while it is dragged, and nothing is drawn anew.
     dragEdge(event, side, (to) => {
       const next = Math.round(Math.min(most, Math.max(SIDEBAR.least, to)));

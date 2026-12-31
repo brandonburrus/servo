@@ -512,8 +512,8 @@ How these pages work:
   saw them](terminal-attachments.md#lines-of-a-file), with the path and the numbers.
 - **Waiting messages** are listed above the field, and can be edited or taken back.
 - **Prompts are recalled** with the up and down arrows, from the history that the terminal shares. In text that the owner
-  wrote, the arrows move through its lines first, and only on from the first or the last one. In a recalled prompt that is unchanged they go on at
-  once from its start or end. Down past the newest prompt brings back what was being written, with its attachments. While a question is answered there, the arrows only move the caret.
+  wrote, the arrows move through its lines first, and only on from the first or the last one. A recalled prompt that is unchanged counts as
+  one line where it only wraps. One that was changed is a new text, which the arrows bring back like any other. Down past the newest prompt brings back what was being written, with its attachments. While a question is answered there, the arrows only move the caret.
 - **What is typed stays where it is.** A letter changes only the piece of text that it is in, and macOS suggests nothing inline.
 
 

@@ -27,8 +27,17 @@ test("a column that was made wide gives way first, and a narrow one leaves more 
 });
 
 test("the sidebar is as wide as the owner made it, as far as the others leave room", () => {
-  const side = (window: number, chosen: number | null, hasPanel = false) => sideFor(window, hasPanel, chosen);
+  const side = (window: number, chosen: number | null, hasPanel = false) => sideFor({ window, hasPanel, isWide: false, question: null }, chosen);
   expect([null, 100, 240, 480, 900].map((it) => side(1440, it))).toEqual([272, 200, 240, 480, 480]);
   expect([780, 672, 600].map((it) => side(it, 480))).toEqual([380, 272, 272]);
   expect([side(1440, 480, true), side(1100, 480, true)]).toEqual([480, 340]);
+});
+
+test("a sidebar that is dragged wider never takes the room of a side question", () => {
+  for (const window of [1440, 1500, 1700, 2000]) for (const chosen of [null, 308, 500]) {
+    const side = sideFor({ window, hasPanel: true, isWide: false, question: { chosen } }, 480);
+    expect(room(window, { side, chosen })).toMatch(/^beside \d+$/);
+  }
+  // Without its panel there is room for more.
+  expect(sideFor({ window: 1440, hasPanel: false, isWide: false, question: { chosen: null } }, 480)).toBe(480);
 });

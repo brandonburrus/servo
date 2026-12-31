@@ -29,6 +29,7 @@ class Sheet {
     Object.defineProperties(this.column, { lastElementChild: { get: () => this.rows.at(-1) ?? null } });
     Object.defineProperties(this.box, {
       scrollTop: { get: () => this.top, set: (it: number) => (this.y = it) },
+      scrollHeight: { get: () => this.column.offsetHeight + this.room },
       addEventListener: { value: (name: string, run: () => void) => (this.heard[name] = run) },
     });
   }
@@ -273,4 +274,23 @@ test("follows again once the owner is back at the end", () => {
   wheel(40);
   change(() => sheet.add(200), 100);
   expect(under()).toBeCloseTo(0, 0);
+});
+
+test("back at the end right after a turn up, it follows again", () => {
+  change(() => {}, 100);
+  const reply = sheet.rows.at(-1)!;
+  wheel(-40);
+  sheet.now += 60;
+  wheel(40);
+  for (let n = 0; n < 10; n++) change(() => (reply.height += 26), 4);
+  change(() => {}, 100);
+  expect(under()).toBeCloseTo(0, 0);
+});
+
+test("what is read stays when something above it folds, also as far down as it goes", () => {
+  sheet.scroll(1e6);
+  const row = sheet.rows.at(-1)!;
+  const at = row.getBoundingClientRect().top;
+  change(() => (sheet.rows[3]!.height -= 60), 20);
+  expect(row.getBoundingClientRect().top).toBe(at);
 });

@@ -20,6 +20,12 @@ export interface Room {
   tucks: boolean;
 }
 
+/** A column that was made wide gives way before anything else does. */
+const leastOf = (chosen: number | null) => Math.min(chosen ?? QUESTION.usual, QUESTION.usual);
+/** What is left for a side question and the sidebar. */
+const freeFor = (it: { window: number; hasPanel: boolean; isWide: boolean }) =>
+  it.window - (!hasRoomForPanel(it.window) || !it.hasPanel ? TALK : it.isWide ? REVIEW : TALK + PANEL);
+
 /** Where a side question goes in a window that is `window` wide. */
 export function roomFor(it: {
   window: number; hasPanel: boolean; isWide: boolean; hasSide: boolean;
@@ -31,9 +37,8 @@ export function roomFor(it: {
   chosen: number | null;
 }): Room {
   const wanted = it.chosen ?? QUESTION.usual;
-  // A column that was made wide gives way before anything else does.
-  const least = Math.min(wanted, QUESTION.usual);
-  const free = it.window - (!hasRoomForPanel(it.window) || !it.hasPanel ? TALK : it.isWide ? REVIEW : TALK + PANEL);
+  const least = leastOf(it.chosen);
+  const free = freeFor(it);
   const besideSide = free - (it.hasSide ? it.side : 0);
   if (besideSide >= least) return { is: "beside", width: Math.min(wanted, besideSide), tucks: false };
   if (!it.keepsSide && free >= least) return { is: "beside", width: Math.min(wanted, free), tucks: true };
@@ -42,11 +47,18 @@ export function roomFor(it: {
 
 export const hasRoomForPanel = (window: number) => window > NO_PANEL;
 
-/** The most that the sidebar has in a window that is `window` wide. The usual width it has in any. */
-export const sideMost = (window: number, hasPanel: boolean) =>
-  Math.min(SIDEBAR.most, Math.max(SIDEBAR.usual, window - LEFT.talk - (hasPanel && hasRoomForPanel(window) ? LEFT.panel : 0)));
-export const sideFor = (window: number, hasPanel: boolean, chosen: number | null) =>
-  Math.min(sideMost(window, hasPanel), Math.max(SIDEBAR.least, chosen ?? SIDEBAR.usual));
+/** What the sidebar shares the window with. */
+interface Beside {
+  window: number; hasPanel: boolean; isWide: boolean;
+  /** How wide the owner made the column of the side question that is open. */
+  question: { chosen: number | null } | null;
+}
+/** The most that the sidebar has. The usual width it has in any window. A side question keeps its column beside it. */
+export const sideMost = (it: Beside) =>
+  Math.min(SIDEBAR.most, Math.max(SIDEBAR.usual, it.question
+    ? freeFor(it) - leastOf(it.question.chosen)
+    : it.window - LEFT.talk - (it.hasPanel && hasRoomForPanel(it.window) ? LEFT.panel : 0)));
+export const sideFor = (it: Beside, chosen: number | null) => Math.min(sideMost(it), Math.max(SIDEBAR.least, chosen ?? SIDEBAR.usual));
 
 /** How wide the side panel is beside the column, as a length in CSS, where `--sw` is the width of the sidebar. */
 export const panelBeside = (chosen: number, hasSide: boolean, question: number) =>
