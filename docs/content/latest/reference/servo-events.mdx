@@ -1250,6 +1250,23 @@ An MCP server asked the person for something. It has `server`, `request_id`, `mo
 | `source` | What decided: `user`, `hook`, `policy`, or `cancel`. |
 | `reason?` | Why. |
 
+#### `project.held`
+
+A plugin keeps the session's commands from changing the project, as in [plan mode](/reference/built-in-plugins/plan/). It
+holds until `project.released`, also after a resume.
+
+| Field | Meaning |
+|---|---|
+| `plugin` | The plugin that holds it. |
+| `why` | What the model is told when a write is refused. |
+| `places` | The folders that the model is told to write to instead. |
+| `enforced` | Whether the sandbox enforces it. |
+| `folders` | The ignored folders that stay writable. |
+
+#### `project.released`
+
+The project can be changed again. It has the `plugin` that held it.
+
 #### `plugin.event`
 
 An event of a plugin's own. It has `plugin`, `kind`, and `data`, an object the plugin
@@ -1266,6 +1283,9 @@ The `auto_merge` plugin writes what it did, for the pull request in `number`:
 | `auto_merge.paused`, `auto_merge.stopped` | The `reason` |
 | `auto_merge.merged` | The commit, the merge commit, the method, and in `by` who said yes |
 | `auto_merge.refused` | The commit and the reason GitHub gave |
+
+The `plan` plugin writes `plan.answered` when you answer a plan. Its `data` has the `id` of the plan, the `answer`, such
+as `approve` or `send_back`, and your `notes`.
 
 The `checkpoints` plugin writes `undone` after an `/undo`. Its `data` has `files`, the names of up to 200 files it
 put back, and `of_undo`, `true` when it took back an earlier undo.
@@ -1345,7 +1365,7 @@ A neutral outcome that needs no action.
 
 | Field | Meaning |
 |---|---|
-| `kind` | `compaction` when automatic compaction replaced messages with summaries, `feedback` for a short status, or one about the session's [goal](/reference/built-in-plugins/goals/): `goal_set`, `goal_goes_on`, `goal_changed`, `goal_not_met`, `goal_needs_input`, `goal_paused`, `goal_met`, `goal_ended`, or `goal_replaced`. |
+| `kind` | `compaction` when automatic compaction replaced messages with summaries, `feedback` for a short status, or one about the session's [goal](/reference/built-in-plugins/goals/): `goal_set`, `goal_goes_on`, `goal_changed`, `goal_not_met`, `goal_needs_input`, `goal_paused`, `goal_met`, `goal_ended`, or `goal_replaced`. One about a [plan](/reference/built-in-plugins/plan/) is `plan_mode`, `plan_not_enforced`, `plan_off`, `plan_proposed`, `plan_approved`, `plan_kept`, `plan_task_done`, `plan_task_failed`, `plan_task_waits`, `plan_task_dropped`, `plan_task_added`, `plan_task_open`, or `plan_completed`. |
 | `message` | What happened. |
 | `models?` | The IDs of the models that `message` names. |
 

@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Plans
-description: "The planned plan mode: how a session is kept from changing the project until the owner approves a plan, what can still be written, the tasks that come out of a plan, when the model is reminded of them, and the plan and scratch folders that are kept with the session."
+description: "Plan mode: how a session is kept from changing the project until the owner approves a plan, what can still be written, the tasks that come out of a plan, when the model is reminded of them, and the plan and scratch folders that are kept with the session."
 tags: [spec, tech, plugins, sandbox, sessions, tui]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
 
 # Plans
 
-**Status**: Planned. The owner approved this design, its [mock](https://claude.ai/artifact/AEDkFeDqysBqGCtUqwBDot), the texts for the model, and the new crate on 2026-12-31. A later change to a screen or a text goes to them again. [What they decided](#what-the-owner-decided) is listed at the end · **Owner**: @brandonburrus
+**Status**: Built, by the [mock](https://claude.ai/artifact/AEDkFeDqysBqGCtUqwBDot), the texts for the model, and the new crate that the owner approved on 2026-12-31. A later change to a screen or a text goes to them again. [What they decided](#what-the-owner-decided) is listed at the end. Nothing of it has run on macOS yet · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F116`) · **Decisions**: [ADR-0175](../adr/0175-plan-mode-holds-what-git-would-show.md)
 
 In plan mode the model looks around, writes a plan, and can't change the project. The owner approves the plan, sends it back, or cancels it. The tasks of an approved plan
@@ -89,7 +89,7 @@ The owner wants the plan pinned, so that the model can't drop it while it works.
 
 ### When the model may start one
 
-The setting is experimental until the feature is released, and user-only.
+The setting is user-only.
 
 ```jsonc
 "plan": { "model_starts": "allow" }
@@ -122,7 +122,7 @@ The rule: **no command of the model makes a change that git would show.** The [s
 | Anywhere else | As before |
 
 - **No question opens the project.** A refused write there is never offered as a grant, and an unsandboxed rerun stays held, as in a read-only session.
-- **Servo's own commands** are held as in a read-only session: one that doesn't honor read-only is refused, and [MCP tools go by their tags](subagents.md#read-only-agents). `context`, `memory`, `job`, and `wake` work there today. `ask-user` and `goal` don't yet, and both change nothing in the project, so they are to honor it.
+- **Servo's own commands** are held as in a read-only session: one that doesn't honor read-only is refused, and [MCP tools go by their tags](subagents.md#read-only-agents). `context`, `memory`, `job`, `wake`, `ask-user`, and `goal` change nothing in the project and work.
 - **An agent that starts now is read-only**, and stays so after the plan is approved. Claude Code and Codex [can't be held](program-agents.md), so they are refused.
 - **No new work for an old agent.** `agent send` to one that can write is refused, and so are `workflow redo` and `resume`. A workflow that runs already goes on, its later steps included.
 - **A project's MCP server that runs already** keeps the access it was started with, so only the tags of its tools hold it.
@@ -417,22 +417,25 @@ The owner asked for it on the whole screen, because a plan can be long.
 | Other surface | What it does |
 |---|---|
 | Mac app | Notes on a running plan go into the message field, below the tasks. The same review in the whole window, with the notes and the answers as buttons below it, the two other ways to approve in a menu beside `Approve`, and the tasks folded above the message field |
-| [Editors](editors.md) | The tasks as the plan of the Agent Client Protocol, and the answer as a form |
-| `servo rpc` | The plan, its state, its tasks, and a call for the answer |
+| [Editors](editors.md) | The tasks as the plan of the Agent Client Protocol, the plan in the chat, and the answer as a form. Handing off is not offered, because an editor can't follow to a new session |
+| `servo rpc` | The plan, its state, its tasks, and the question, which `session.answer` takes the answer to |
 
 ## Contracts
 
-- **`SessionOps::hold_project`** and its release, for a plugin that keeps commands from changing the project. Core builds the held executor beside the ordinary one and chooses between them at each spawn, as the wrapper for [offline](executors.md#macos-containment) runs does. The model's commands, jobs, and lines that a plugin runs for it take the held one, and so do the permission gates in what they offer. The owner's `!` lines take the ordinary one.
+- **`SessionOps::hold_project`** and `release_project`, for a plugin that keeps commands from changing the project. Core builds the held executor beside the ordinary one and chooses between them at each spawn, as the wrapper for [offline](executors.md#macos-containment) runs does. The model's commands, jobs, and lines that a plugin runs for it take the held one, and so do the permission gates in what they offer. The owner's `!` lines take the ordinary one.
 - **`ExecutorContext::read_only_except`** has the ignored folders. In the `macos` profile the rule that closes the project leaves them out, instead of a later rule that allows them, so every other deny still counts. A deny on each folder itself keeps it in place. Under `linux` each is a writable mount on the read-only project, looked at again
-  at every spawn, and searched for the file names that no command can write, which a read-only session has no need of today.
-- **Events, in a new schema version**: `project.held` with the plugin, whether it is enforced, and the folders that were opened, `project.released`, and `plan.answered` with the answer and the notes, which is a message for the model. The last of the first two decides after a resume. When the plugin that holds the project isn't loaded any more, core releases it and warns.
-- **A pin can belong to a plugin**, which `context` and a compaction can't withdraw, only the plugin. When the plugin isn't loaded any more, it is an ordinary pin.
-- **A plugin can give a new session its state**: files for its folder and the first message, with which part of it the owner wrote. A handoff asks each plugin for it. That is how a plan goes along.
-- **A plugin can set the goal** in the owner's name after their answer, with a check, limits, and facts of its own for the second model. The goals plugin offers it, and `plan` asks whether it is there.
+  at every spawn, and searched for the file names that no command can write, which a session that is read-only as a whole has no need of.
+- **Two events in the log**, `project.held` with the plugin, what a refusal says, whether it is enforced, and the folders that were opened, and `project.released`. The last of the two decides after a resume. When the plugin that holds the project isn't loaded any more, core releases it and warns.
+- **`SessionOps::tell_model`** gives the model a message in the plugin's name. It can start a turn, and can be pinned. `context` and a compaction can't withdraw such a pin, only the plugin. When the plugin isn't loaded any more, it is an ordinary pin.
+- **The review is a question of the session**, as those of [`ask-user`](questions.md) are, whose page is a `QuestionReview`: tabs with their parts, notes, and answers. The answer is a `ReviewReply`. So it is asked, answered once, and asked again after a resume as any question is, on each surface, and a surface that doesn't know a part of it offers no approval.
+- **The plugin writes `plan.answered`** as an event of its own, with the answer and the notes, and nothing that isn't the owner's.
+- **`PlanFacts`** says how a plan stands: its state, its title, its tasks with their states, and its files. It is in the log as what a command left behind, in the [page of blocks](rpc.md#the-conversation-as-blocks) as `plan`, and comes as `session.view.plan` when it changes.
+- **`PromptAdornment::waits`** names what waits for the owner and the slash command that opens it, for the line above the field and `Ctrl+Y`.
+- **A plugin can give a new session its state.** `/plan hand-off`, which only the review runs, writes the plan into the folder of the new session, and `SessionOptions::first` has the first message with the part of it that the owner wrote. A `/handoff` asks the plugin for the plan that runs.
+- **Two services between plugins.** `PlanGoals` of `goals` sets a goal in the owner's name after their answer, with a check, limits, and facts for the second model. `GoalPlans` of `plan` says whether the plan waits and which tasks are left. Neither plugin holds a lock while it calls the other.
 - **`SESSION_SCRATCH_DIR` and `SESSION_PLAN_DIR`** beside `SESSION_TMP_DIR` in the SDK.
 - **The plan and its tasks** are in `plan.json` in the plugin's folder of the session, with the copies of proposed plans beside it.
-- **`Invocation::read_only`** is then also true in plan mode. A command that caches it at the start of a session has to read it for each call.
-- **What becomes false elsewhere when this is built**: that `session.read_only` alone decides whether a session is read-only, in the [protocol](protocols.md), [subagents](subagents.md), and [executors](executors.md); that only `tmp/` in the session's folder can be written, in [executors](executors.md) and [config](config.md); the list of what is [trimmed](storage.md); what a [handoff](handoff.md#around-it) brings along; and what the second model of a [goal](goals.md#whether-it-is-met) gets.
+- **`Invocation::read_only`** is true in plan mode too. A command reads it for each call.
 
 ## Security
 

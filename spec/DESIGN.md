@@ -1280,6 +1280,17 @@ grants. Over the trust question it does nothing, for the same reason. The two
 choices of the question before leaving, which grants nothing, move under it as
 under the arrows, without wrapping.
 
+### Plan review
+
+A [plan](tech/plans.md#the-review) that waits for the owner takes the whole screen. The same screen shows one that is worked on.
+
+- **The tabs are on top**: the plan, its tasks, and each file. The one in view is in `ACCENT`, with a `DIM` note such as the number of tasks.
+- **Tasks have their marks**: `○` `✓` `…` `✗` `–`. A line of characters joins a task to the next, a bent one to those below it, and a frame holds tasks that can be done in any order. Reasons are `DIM` below the task, and numbers aren't shown.
+- **A dim line** divides the tasks from the text, which has the look of a [reply](#markdown).
+- **The notes box** is always at the bottom, with the frame of the prompt field. `Enter` turns it into the answers, with the notes below them. No answer is marked while there are notes.
+- **What waits** is one row above the prompt field, `A plan waits for your answer  Ctrl+Y Review`.
+- **Over the prompt field** stands `Plan: Planning` in `ACCENT`, `Plan: Needs you` in `WARN`, or `Plan: 4 of 7, 1 failed`, with the failed ones in the alert tone.
+
 ### Questions and lists
 
 Every box that asks something or lists something has the same look, whichever part of Servo draws it:

@@ -56,7 +56,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":1,"client":{"name":"servo-mac","version":"0.15.0"}}}
-{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"0.15.0","home":"/Users/me/.servo","user_home":"/Users/me","session_protocol":6}}
+{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"0.15.0","home":"/Users/me/.servo","user_home":"/Users/me","session_protocol":7}}
 ```
 
 - **The number changes only when it must**, by the rule of [versions and
@@ -462,6 +462,7 @@ shows the same conversation.
 | `session.view.text` | A block's `id`, the `part` it adds to (`markdown`, `command`, or the `output`'s `end`), and what to `add`, while something is being written |
 | `session.view.removed` | The `id` of a block that is not part of the conversation after all: a reply that is asked for again, or a command that never started |
 | `session.view.queue` | The messages that wait now, as in the answer to `session.view.open` |
+| `session.view.plan` | How the [plan](plans.md) stands: its `state`, title, tasks, and files. The last one says `completed` or `ended`. A plan that is open is also `plan` in the answer to `session.view.open` |
 | `session.view.close` | Nothing more is told, and `session.view.history` is refused again |
 | `session.view.agent` | A change to the blocks of an agent that is open: its name as `agent`, and as `change` one of `block`, `text`, `removed`, and `queue` with what those hold |
 

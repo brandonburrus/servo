@@ -1421,6 +1421,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `acp` | servo-agent-plugin-acp | `servo acp`: Servo in an editor, through the Agent Client Protocol. It registers nothing in a session, and the CLI starts it ([editors](editors.md)) |
 | `auto_merge` | servo-agent-plugin-auto-merge | `/auto-merge`, the `auto-merge` command of the model, and what follows a pull request until it is merged ([auto-merge](auto-merge.md)) |
 | `goals` | servo-agent-plugin-goals | `/goal`, the `goal` command of the model, and the turns that keep a session working until the goal is met ([goals](goals.md)) |
+| `plan` | servo-agent-plugin-plan | `/plan`, the `plan` command of the model, plan mode, and the tasks of an approved plan ([plans](plans.md)) |
 | `automations` | servo-agent-plugin-automations | `automation` command (`propose`, `enable`, `ls`, `show`) and `/automation`, for tasks that start without the owner ([automations](automations.md)) |
 | `search` | servo-agent-plugin-search | `search` command: pages of the web through a service that the owner chose, asked for in the first search ([web search](web-search.md)) |
 | `reflection` | servo-agent-plugin-reflection | Reads finished sessions again in the background and changes memories by them, `/reflect`, `/reflect here`, and `/reflect setup` ([reflection](reflection.md)) |

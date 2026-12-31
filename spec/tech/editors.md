@@ -165,6 +165,8 @@ curl https://crates.io/api/v1/crates/serde
   question that waits is named in the chat, and its form comes when the turn has ended.
 - **A question with a page to read first**, such as one that turns on an [automation](automations.md), waits for a terminal, and the chat says how to open the session there.
   Its choices count only once the page was read to its end, which an editor cannot tell.
+- **A [plan](plans.md) is written into the chat**, whole, and the form below it has the answers and a field for notes. Without forms, the answers that need no
+  notes are asked as a permission is. A plan with a part that this version doesn't know waits for a terminal. Its tasks are the protocol's `plan`, one flat list, in which one that failed or waits says so in its words.
 - **Commands never run in the editor's terminal**, and files never go through the editor. Both would be outside the sandbox and the permission rules.
 
 ## MCP servers from the editor

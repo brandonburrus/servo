@@ -1,0 +1,150 @@
+---
+title: Plan
+description: "The plan built-in plugin: plan mode, what it keeps from changing, the plan file, its tasks, and the plan command."
+order: 31
+---
+
+`plan` adds [`/plan`](/reference/slash-commands/plan/) and the `plan` command, with which the model starts a plan,
+shows it to you, and marks its tasks. Only you can approve one.
+
+## Settings
+
+Only your user config can hold this one.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `plan.model_starts` | `allow` \| `ask` \| `never` | `allow` | Whether the model may start plan mode by itself. |
+
+- `ask` asks you first. After a no, the model goes on without a plan.
+- `never` leaves `plan` out of the model's list of commands. `/plan` still works.
+
+The model starts none in an agent, in `servo run` without `--detach`, in an
+[automation](/reference/built-in-plugins/automations/), or while a [goal](/reference/built-in-plugins/goals/) is open.
+
+## What plan mode holds
+
+The model's commands can't make a change that git would show.
+
+| Place | In plan mode |
+|---|---|
+| Tracked files, and new ones that git would list | Read-only |
+| `.git` | Read-only, so no commit, stash, branch, or fetch |
+| A folder that git ignores as a whole | Writable |
+| A single ignored file | Read-only |
+| `$SESSION/plan/<id>`, `$SESSION/scratch`, and `$TMPDIR` | Writable |
+| A folder without git | Read-only as a whole |
+
+An ignored folder stays read-only when it
+
+- lies outside the session's folder;
+- is a repository or a worktree, or has one within two levels;
+- is reached through a symbolic link;
+- holds a path that is closed to every command;
+- is named `.servo`, `.agents`, `.claude`, or `.cursor`.
+
+A folder that doesn't exist yet can't be made. The list is made when plan mode starts, and again when
+the session is opened. If git doesn't answer within 5 seconds, no folder is opened.
+
+Agents that start in plan mode are read-only, and stay so. A job or an agent that ran before keeps its access, and the
+line that says plan mode is on names it. An agent that can write takes no new work until you have answered.
+
+The `macos` and `linux` [executors](/reference/built-in-plugins/sandbox/) enforce this. With `sandbox.mode` set to
+`none`, the model is only told.
+
+## The plan file
+
+The model writes `plan.md` in `$SESSION/plan/<id>`, where ids count up from 1:
+
+```markdown
+---
+title: Keep sessions in SQLite
+tasks:
+  - Add the store:
+      - any order:
+          - Write the schema in `src/store/schema.sql`
+          - Create 2,000 sample sessions
+      - Add a migration that can run twice
+  - Read from SQLite
+---
+
+Sessions are one JSON file each, and listing 2,000 of them takes 1.4 seconds.
+```
+
+| What | Limit |
+|---|---|
+| `plan.md` | 64 KiB, with a title and at least one task |
+| Tasks | 100, three levels deep |
+| A task | One line of 200 characters |
+| Files in the folder | 20, and 10 MiB together |
+| Kinds of files | Markdown, text, PNG, JPEG, GIF, and WebP |
+
+The list is read line by line and not as YAML, so a task needs no quotes. `plan propose` takes a copy of the folder. You read and
+approve that copy, which no command can change.
+
+An approved plan stays in the model's context until it is completed, canceled, replaced, or handed off. The model can't
+drop it, and [compaction](/reference/built-in-plugins/compaction/) keeps it.
+
+## The `plan` command
+
+```text
+plan start WHY
+plan propose [WHY]
+plan done|open N...
+plan fail|drop|wait N WHY
+plan add [--under N|--before N] TASK
+plan show [--source]
+plan cancel WHY
+```
+
+| Form | What it does |
+|---|---|
+| `plan start` | Turns plan mode on. |
+| `plan propose` | Shows you the plan, or a changed one with the reason. |
+| `plan done`, `fail`, `wait`, `drop`, `open` | Marks tasks by number. |
+| `plan add` | Adds a task at the end, below another, or before one. |
+| `plan show` | Prints the tasks. `--source` prints them as the plan file has them. |
+| `plan cancel` | Leaves plan mode. It asks you first, except when the model started it and showed you nothing yet. |
+
+It exits with 0 on success, 2 for bad usage, and 1 when it is refused and for anything else.
+
+## Tasks
+
+A number stays with its task. Only tasks with none below them are counted. When none is open or
+waiting, the plan is completed.
+
+The model is reminded of the next task
+
+- with each message of yours;
+- after a compaction, with the whole list;
+- after 15, 30, and 60 requests in a turn without a mark;
+- once when a turn ends with open tasks. The turn ends after that, whatever the model does.
+
+## A changed plan
+
+The model can add, drop, and fail tasks by itself, and you see a line for each. For another approach it has to
+propose the plan again. Your project is held from then until you answer. `Keep the old plan` takes
+the place of `Cancel the plan`, and finished tasks stay finished.
+
+## A plan as a goal
+
+The [goal](/reference/built-in-plugins/goals/) is `Carry out plan 1 until every task is done`, with the limits of your
+config unless you change them with `Tab`. A task that is open, waiting, or failed keeps it from being met. The answer is not
+offered when the `goals` plugin is off.
+
+## Folders of the session
+
+`$SESSION/plan/<id>` and `$SESSION/scratch` are kept as long as the session.
+[`servo storage`](/reference/commands/storage/) counts and trims them as `plan` and `scratch`. A fork gets a copy up to
+100 MiB, and no open tasks.
+
+## Turning it off
+
+Setting `plan.disabled` to `true` in your config removes `/plan` and the `plan` command. A session that was in plan
+mode is let go, and says so. The scratch folder stays.
+
+## Related
+
+- [Plans](/docs/use/plans/)
+- [`/plan`](/reference/slash-commands/plan/)
+- [Goals](/reference/built-in-plugins/goals/)
+- [Sandbox](/reference/built-in-plugins/sandbox/)
