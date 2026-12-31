@@ -96,6 +96,22 @@ async fn going_back_from_the_first_form_does_nothing() {
 }
 
 #[tokio::test]
+async fn the_conversation_has_the_line_that_turned_it_on() {
+    let world = World::new();
+    world.opened(312, "retry");
+    let ran = || world.session.log.lock().unwrap().clone();
+    type_(&world, &Screen::doing([]), "status").await;
+    type_(&world, &Screen::doing([]), "9").await;
+    assert_eq!(ran(), [], "neither turned anything on");
+    type_(&world, &Screen::doing([]), "312 ci comments ").await;
+    let facts = serde_json::json!({
+        "kind": "auto_merge", "pulls": [312], "ci": true, "comments": true, "merges": "owner",
+    });
+    let data = serde_json::json!({"line": "/auto-merge 312 ci comments", "facts": facts});
+    assert_eq!(ran(), [("command.ran".to_owned(), data)]);
+}
+
+#[tokio::test]
 async fn words_are_for_one_start_and_change_no_default() {
     let world = World::new();
     world.opened(312, "retry");

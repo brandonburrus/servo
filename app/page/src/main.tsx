@@ -8,6 +8,7 @@ import "./design/reading.css";
 import "./design/web.css";
 import "./design/quick.css";
 import "./design/pulls.css";
+import "./design/began.css";
 import "./design/inspector.css";
 import "./design/browser.css";
 import "./design/widgets.css";

@@ -7,10 +7,10 @@ use servo_agent_sdk::testing::{FakeAgent, FakeSession};
 use servo_agent_sdk::{
     BlobRef, ChangeSet, ChangeStatus, ChangeView, ChangedFile, ChildHandle, CommandDoc,
     CommandFilter, DiffLine, Event, EventStream, FileDiff, HistoryPage, HostContext, Hunk, Input,
-    LineSide, ModelInfo, ModelOffers, OfferedModel, OfferedPrice, OffersState, PickItem,
-    ProviderOffers, QuestionReply, QuestionRequest, ReloadReport, SessionDriver, SessionId,
-    SessionOps, SessionRef, SessionSnapshot, Sessions, Sha256Hex, Spawned, SwitchTo, Switched,
-    TurnId, TurnOutcome, Unusable,
+    LineCounts, LineSide, ModelInfo, ModelOffers, OfferedModel, OfferedPrice, OffersState,
+    PickItem, ProviderOffers, QuestionReply, QuestionRequest, ReloadReport, SessionDriver,
+    SessionId, SessionOps, SessionRef, SessionSnapshot, Sessions, Sha256Hex, Spawned, SwitchTo,
+    Switched, TurnId, TurnOutcome, Unusable,
 };
 
 use super::*;
@@ -28,6 +28,7 @@ struct Session {
     answers: Mutex<VecDeque<QuestionReply>>,
     questions: Mutex<Vec<QuestionRequest>>,
     notes: Mutex<Vec<String>>,
+    log: Mutex<Vec<(String, Value)>>,
     /// Whether a turn runs, so that the config applies later.
     busy: bool,
 }
@@ -47,6 +48,7 @@ impl Session {
             answers: Mutex::default(),
             questions: Mutex::default(),
             notes: Mutex::default(),
+            log: Mutex::default(),
             busy: false,
         }
     }
@@ -200,6 +202,12 @@ impl SessionOps for Session {
             return Err(Error::Invalid("$OPENAI_API_KEY is not set".to_owned()));
         }
         self.fake.start_child(spec).await
+    }
+
+    fn log_event(&self, plugin: &str, kind: &str, data: Value) -> Result<()> {
+        assert_eq!(plugin, "agents");
+        self.log.lock().unwrap().push((kind.to_owned(), data));
+        Ok(())
     }
 
     fn leave_note(&self, line: &str) -> Result<()> {
@@ -418,6 +426,24 @@ async fn it_starts_read_only_with_what_was_asked_answered_and_changed() {
     assert_eq!(beside, [("answer", "Refunds are in."), ("changes", diff)]);
     assert_eq!(*session.notes.lock().unwrap(), [note(&id)]);
     assert!(session.questions.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_conversation_has_the_line_and_what_the_critic_got() {
+    let mut session = Session::at_work();
+    session.files[0].0.counts = Some(LineCounts::new(2, 1));
+    let (_, session) = typed("the hunter2 part ", session.configured("openai/sol")).await;
+    let id = session.started().info().await.id;
+    let log = session.log.lock().unwrap().clone();
+    let facts = json!({
+        "kind": "critic", "model": "openai/sol", "agent": id, "answer": true, "files": 1,
+        "added": 2, "removed": 1,
+    });
+    let data = json!({"line": "/critic the [redacted] part", "facts": facts});
+    assert_eq!(*log, [("command.ran".to_owned(), data)]);
+    drop(log);
+    let (_, session) = typed("", Session::new().configured("openai/sol")).await;
+    assert!(session.log.lock().unwrap().is_empty(), "nothing began");
 }
 
 #[tokio::test]

@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 pub use crate::protocol::NamedFile;
 use crate::protocol::{
     AgentState, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, BlobRef,
-    CallId, ContentPart, ErrorKind, Escalation, GrantDecision, GrantId, GrantRequest, HookPoint,
-    MsgId, PermissionDecision, PermissionId, PermissionItem, QuestionId, QuestionLook,
+    CallId, CommandFacts, ContentPart, ErrorKind, Escalation, GrantDecision, GrantId, GrantRequest,
+    HookPoint, MsgId, PermissionDecision, PermissionId, PermissionItem, QuestionId, QuestionLook,
     QuestionOutcome, QuestionPage, QueueId, QueuedInput, SessionId, StoppedBy, TurnId, TurnReason,
     UnsentInput,
 };
@@ -301,7 +301,7 @@ pub enum BlockKind {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct UserBlock {
-    /// Absent for the slash command that started a workflow, which the model does not read.
+    /// Absent for a slash command that sent the model no message, such as `/critic`.
     pub msg_id: Option<MsgId>,
     /// What they wrote, without what the session added to it.
     pub message: String,
@@ -322,6 +322,13 @@ pub struct UserBlock {
     /// What it was called while it waited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_id: Option<QueueId>,
+    /// What the slash command began that the message starts with, as it stands now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<CommandFacts>,
+    /// What the owner typed after `/handoff`, in the message that it wrote for them. It is empty
+    /// when they typed nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_off: Option<String>,
 }
 
 /// A file that was sent with a message.

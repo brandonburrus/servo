@@ -3,6 +3,7 @@ import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from "reac
 import { createPortal } from "react-dom";
 import { type Attached, FROM_GITHUB, type Remark, isTerminal } from "../model/attach";
 import type { Conversation } from "../model/conversation";
+import { beganBy, leadOf } from "../model/began";
 import { type Remedy, remedyName } from "../model/failed";
 import { type Mention, type Said, saidIn } from "../model/mention";
 import { type Pictures, urlOf } from "../model/pictures";
@@ -11,6 +12,7 @@ import { type Row, kindOf, opens, tookOf, typedIn } from "../model/rows";
 import { endedAs, printed } from "../model/said";
 import { output, spelled } from "../model/seen";
 import { clock, ended, type Part, sentence, took } from "../model/words";
+import { BeganCard } from "./Began";
 import { Picture, Shots, StoredPicture } from "./Attached";
 import { FullOutputDialog } from "./FullOutputDialog";
 import { FixCard } from "./FixCard";
@@ -234,10 +236,15 @@ function Live({ row, at }: { row: Blocked; at: Conversation }) {
 }
 
 /** What the owner said. `sent` is on its way, and `block` is what Servo has of it. */
-export function Message({ text: whole, sent = [], block, order, pictures, undo, nameOf, open }: {
+export function Message({ text: whole, sent = [], block, order, pictures, undo, nameOf, open, at, known }: {
+  /** The commands there are, which say where the one comes from that it begins with. */
+  known: Servo.SlashState[] | null; at: Conversation;
   text: string; open: (it: Mention) => void; nameOf?: ((tag: string) => string | undefined) | undefined; order?: number; sent?: Attached[]; block?: Servo.UserBlock & { beside?: ReadonlyMap<string, string> }; pictures?: Pictures; undo?: (() => void) | undefined;
 }) {
-  const { text, notes } = useMemo(() => split(whole), [whole]);
+  const { text: typed, notes } = useMemo(() => split(whole), [whole]);
+  const began = beganBy(typed, block?.command);
+  const lead = began ? null : leadOf(typed, known, block?.skills);
+  const text = began ? began.words : typed;
   const files = block?.attachments ?? [];
   const images = files.filter((it) => it.media_type.startsWith("image/"));
   const names: Said[] = [
@@ -247,6 +254,13 @@ export function Message({ text: whole, sent = [], block, order, pictures, undo, 
   // The text says the others.
   const rest = files.filter((it) => !images.includes(it) && !names.some((name) => name.mention?.held?.id === it.blob));
   const [isDone, copy] = useCopy(() => whole);
+  const beside = (
+    <>
+      {notes.map((it) => <span key={it.n} className="tagf"><span className="wnum">{it.n}</span><b>{spelled(nameOf?.(it.tag) ?? it.tag)}</b> {spelled(it.note)}</span>)}
+      {rest.map((it, n) => <span key={n} className="tagf"><b>{spelled(it.name ?? "File")}</b></span>)}
+    </>
+  );
+  const words = <>{beside}<SaidText text={text} names={names} open={open} lead={lead} /></>;
   return (
     <div className="mew" data-b={order}>
       <span className="mact">
@@ -262,11 +276,7 @@ export function Message({ text: whole, sent = [], block, order, pictures, undo, 
       <div className="mec">
         {sent.filter((it) => it.is === "picture" && it.data).map((it) => <Picture key={it.tag} name={spelled(it.name)} url={urlOf(it)} />)}
         {pictures && images.map((it, n) => <StoredPicture key={n} file={it} pictures={pictures} />)}
-        <div className="me">
-          {notes.map((it) => <span key={it.n} className="tagf"><span className="wnum">{it.n}</span><b>{spelled(nameOf?.(it.tag) ?? it.tag)}</b> {spelled(it.note)}</span>)}
-          {rest.map((it, n) => <span key={n} className="tagf"><b>{spelled(it.name ?? "File")}</b></span>)}
-          <SaidText text={text} names={names} open={open} />
-        </div>
+        {began ? <BeganCard it={began} at={at} order={order} words={(text || notes.length > 0 || rest.length > 0) && words} /> : <div className="me">{words}</div>}
       </div>
     </div>
   );
@@ -345,7 +355,9 @@ function Remarks({ text }: { text: string }) {
 }
 
 export const RowView = memo(
-  function RowView({ whole, at, beside, cost, remedies, next, reply, canUndo }: {
+  function RowView({ whole, at, known, beside, cost, remedies, next, reply, canUndo }: {
+    /** The commands there are, for a message that begins with one. */
+    known: Servo.SlashState[] | null;
     /** What a terminal showed that went with this message, by its name there. */
     beside: ReadonlyMap<string, string> | null;
     /** Whether something ran after this message that can have changed files. */
@@ -360,7 +372,7 @@ export const RowView = memo(
         const request = at.requestOf(block.queue_id, row.order);
         const undo = canUndo ? () => at.openUndo(block.message) : undefined;
         if (request) return <FixCard request={request} at={at} order={block.order} undo={undo} />;
-        return <Message text={typedIn(block.message)} open={(it) => at.opens(it)} nameOf={(tag) => at.markedAs(tag, row.order)} block={beside ? { ...block, beside } : block} order={block.order} pictures={at.pictures} undo={undo} />;
+        return <Message at={at} known={known} text={typedIn(block.message)} open={(it) => at.opens(it)} nameOf={(tag) => at.markedAs(tag, row.order)} block={beside ? { ...block, beside } : block} order={block.order} pictures={at.pictures} undo={undo} />;
       }
       case "reply":
         return (
@@ -413,7 +425,7 @@ export const RowView = memo(
     }
   },
   (one, other) =>
-    one.canUndo === other.canUndo && one.beside?.size === other.beside?.size && one.cost === other.cost && one.level === other.level && one.at === other.at &&
+    one.canUndo === other.canUndo && one.beside?.size === other.beside?.size && one.cost === other.cost && one.level === other.level && one.at === other.at && one.known === other.known &&
     one.remedies.join() === other.remedies.join() && one.next === other.next && one.whole.row === other.whole.row &&
     ("inside" in one.whole ? one.whole.inside : []).every((it, n) => it === ("inside" in other.whole ? other.whole.inside[n] : null)) &&
     ("inside" in one.whole ? one.whole.inside.length : 0) === ("inside" in other.whole ? other.whole.inside.length : 0),

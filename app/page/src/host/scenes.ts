@@ -12,7 +12,7 @@ import { inspected } from "./scene-inspect";
 import { manage } from "./scene-manage";
 import { pulls } from "./scene-pulls";
 import { commands } from "./scene-commands";
-import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TESTED, TRUST, type Scene } from "./scene-data";
+import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TESTED, TRUST, type Scene, user } from "./scene-data";
 import { tree } from "./scene-tree";
 import { SETTINGS } from "./scene-settings";
 import { shells } from "./scene-shells";
@@ -92,8 +92,10 @@ export class SceneHost implements Host {
       case "config.app": return SETTINGS[method];
       case "workspaces.list": return { workspaces: SPACES };
       case "sessions.watch": return { sessions: [] };
-      case "sessions.list": return { more: false, sessions: ROWS } satisfies Servo.SessionList;
-      case "sessions.read": return { blocks: this.blocks } satisfies Servo.BlockPage;
+      case "sessions.list": return { more: false, sessions: scene.handed ? [...ROWS, scene.handed] : ROWS } satisfies Servo.SessionList;
+      case "sessions.read":
+        if (scene.handedFor && params.id === scene.handed?.id) return { blocks: [user("Finish the refund flow.", { handed_off: scene.handedFor })] } satisfies Servo.BlockPage;
+        return { blocks: this.blocks } satisfies Servo.BlockPage;
       case "sessions.open":
         return scene.needs ? { needs: scene.needs } : { opened: { handle: "h", id: params.id ?? "made" } };
       case "session.view.open":

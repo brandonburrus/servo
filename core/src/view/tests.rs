@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::protocol::WorkflowNews;
+use servo_agent_sdk::protocol::{
+    CommandFacts, CommandNews, CriticFacts, GoalFacts, WorkflowFacts, WorkflowGiven, WorkflowNews,
+};
 use servo_agent_sdk::view::{
     BlockKind, BlockPart, BlockState, CommandBlock, CommandState, NoteAbout, ReplyBlock,
 };
@@ -1072,6 +1074,90 @@ fn the_answer_to_a_workflow_joins_its_question_though_its_choices_are_in_between
     let lines = script.lines();
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert_eq!(lines[0], "note: A workflow asks: Go on?\nyes");
+}
+
+#[test]
+fn the_message_of_a_command_says_how_that_stands() {
+    let mut script = Script::new();
+    let ran = |script: &mut Script, plugin: &str, (kind, data): (String, serde_json::Value)| {
+        script.log(json!({"type": "plugin.event", "plugin": plugin, "kind": kind, "data": data}));
+    };
+    let goal = |goal: &str, turns: u32| {
+        let mut facts = GoalFacts::default();
+        facts.goal = goal.to_owned();
+        facts.turns = turns;
+        CommandFacts::Goal(facts)
+    };
+    let stands = |facts, begins| CommandNews::stands(facts, begins).event();
+    ran(&mut script, "goals", stands(goal("nobody asked", 1), false));
+    script.says("The first goal");
+    ran(&mut script, "goals", stands(goal("one", 1), true));
+    script.says("Something else");
+    ran(&mut script, "goals", stands(goal("one", 2), false));
+    script.says("The second goal");
+    ran(&mut script, "goals", stands(goal("two", 1), true));
+    ran(&mut script, "goals", stands(goal("two", 5), false));
+    let critic = CommandFacts::Critic(CriticFacts::new("maker/small", "2"));
+    ran(
+        &mut script,
+        "agents",
+        CommandNews::ran("/critic", critic.clone()).event(),
+    );
+    ran(
+        &mut script,
+        "stranger",
+        CommandNews::ran("/critic", critic.clone()).event(),
+    );
+    let given = vec![WorkflowGiven::new("to", "async", false)];
+    let asked = WorkflowNews::asked("convert", "/convert to=async").with_inputs(given.clone());
+    ran(&mut script, "workflows", asked.event());
+    let steps = vec!["Find".to_owned(), "Convert".to_owned()];
+    ran(
+        &mut script,
+        "workflows",
+        WorkflowNews::started("convert", 1, steps.clone()).event(),
+    );
+    ran(
+        &mut script,
+        "workflows",
+        WorkflowNews::started("convert", 2, steps[1..].to_vec()).event(),
+    );
+    let mut convert = WorkflowFacts::new("convert", given);
+    convert.steps = 2;
+    let commands = script
+        .blocks()
+        .into_iter()
+        .filter_map(|block| match block.kind {
+            BlockKind::User(user) => Some((user.message, user.command)),
+            _ => None,
+        });
+    assert_eq!(
+        commands.collect::<Vec<_>>(),
+        [
+            ("The first goal".to_owned(), Some(goal("one", 2))),
+            ("Something else".to_owned(), None),
+            ("The second goal".to_owned(), Some(goal("two", 5))),
+            ("/critic".to_owned(), Some(critic)),
+            (
+                "/convert to=async".to_owned(),
+                Some(CommandFacts::Workflow(convert))
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_message_that_a_handoff_wrote_says_what_was_asked_of_it() {
+    let mut script = Script::new();
+    script.log(json!({
+        "type": "user.message", "msg_id": "m", "typed": "the refund page", "drafted": true,
+        "content": [{"type": "text", "text": "Refunds work. Build the page."}],
+    }));
+    let BlockKind::User(user) = script.blocks().remove(0).kind else {
+        panic!("it is the owner's message");
+    };
+    assert_eq!(user.message, "Refunds work. Build the page.");
+    assert_eq!(user.handed_off.as_deref(), Some("the refund page"));
 }
 
 #[test]

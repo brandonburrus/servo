@@ -70,7 +70,7 @@ pub(crate) enum Who<'a> {
 
 impl Who<'_> {
     /// Have the conversation show the line that asked for `workflow`.
-    fn log(&self, session: &dyn SessionOps, workflow: &str) {
+    fn log(&self, session: &dyn SessionOps, workflow: &str, given: Option<&Given>) {
         let line = match self {
             Self::Person {
                 line,
@@ -79,7 +79,12 @@ impl Who<'_> {
             | Self::Automation { line, .. } => line,
             _ => return,
         };
-        let (kind, data) = WorkflowNews::asked(workflow, line.trim_end()).event();
+        let inputs = given.into_iter().flatten().map(|(name, values)| {
+            let value = show::brief(&values.join(", "), SHOWN_MAX);
+            WorkflowGiven::new(name, session.redact_text(&value), false)
+        });
+        let news = WorkflowNews::asked(workflow, line.trim_end()).with_inputs(inputs.collect());
+        let (kind, data) = news.event();
         // The start does not depend on it.
         let _ = session.log_event(ID, &kind, data);
     }
@@ -595,7 +600,7 @@ impl Workflows {
         let job = HostedJob::new(ID, title, Arc::new(Hosted(Arc::clone(&live))));
         let post = session.host_job(job.with_limits(limits)).await?;
         if !was_asked {
-            who.log(session.as_ref(), &found.name);
+            who.log(session.as_ref(), &found.name, Some(given));
         }
         live.go(post);
         Ok(Begun::Runs(live))
@@ -646,7 +651,7 @@ impl Workflows {
         let session = session.as_ref();
         let answer = findings.ask(name, session, line.is_some(), cancel).await;
         if let Some(label) = answer.label() {
-            who.log(session, name);
+            who.log(session, name, given);
             findings.log(session, name, label);
         }
         match answer {

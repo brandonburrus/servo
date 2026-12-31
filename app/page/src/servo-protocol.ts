@@ -622,6 +622,17 @@ export interface AttachedFile {
 /** Names a file a client uploaded and has not sent yet. */
 export type AttachmentId = string;
 
+/** What auto-merge was turned on with. */
+export interface AutoMergeFacts {
+  /** What the model is woken for. */
+  ci?: boolean;
+  comments?: boolean;
+  conflicts?: boolean;
+  merges?: WhoMerges;
+  /** The pull requests. None yet when the model is to open one first. */
+  pulls?: number[];
+}
+
 /** What auto-merge does for a pull request, and has done. */
 export interface AutoMergeOn {
   /** What its turns have cost since then, in millionths of a US dollar, and what they may. */
@@ -670,7 +681,7 @@ export interface AutoMergeSettings {
   comments: boolean;
   /** Whether the model is woken for conflicts, and for a branch that is out of date. */
   conflicts: boolean;
-  merge: WhoMerges;
+  merge: WhoMerges2;
   /** Whether it may answer them there, under the owner's name. */
   reply: boolean;
   /** Whether it may resolve those, in a turn that Servo started. */
@@ -1720,6 +1731,35 @@ export interface CommandDoc {
   usage?: string;
 }
 
+export interface CommandFactsCritic extends CriticFacts {
+  kind: "critic";
+}
+
+export interface CommandFactsAutoMerge extends AutoMergeFacts {
+  kind: "auto_merge";
+}
+
+export interface CommandFactsGoal extends GoalFacts {
+  kind: "goal";
+}
+
+export interface CommandFactsWorkflow extends WorkflowFacts {
+  kind: "workflow";
+}
+
+/** One that this build does not know. */
+export interface CommandFactsUnknown {
+  kind: "unknown";
+}
+
+/** What a slash command began, with what is known of it by now. */
+export type CommandFacts =
+  | CommandFactsCritic
+  | CommandFactsAutoMerge
+  | CommandFactsGoal
+  | CommandFactsWorkflow
+  | CommandFactsUnknown;
+
 /** Only the named ones. */
 export interface CommandFilterOnly {
   only: string[];
@@ -2152,6 +2192,20 @@ export interface CreateWorkspace {
   /** As `SetWorkspace::name`. */
   name?: string | null;
   path: string;
+}
+
+/** What a critic was started with. */
+export interface CriticFacts {
+  added?: number;
+  /** The number of the agent that it is, such as `2`. */
+  agent: string;
+  /** Whether it got the last answer. */
+  answer?: boolean;
+  /** How many changed files it was told of, and the lines in them. */
+  files?: number;
+  /** The model that looks, as `provider/model`. */
+  model: string;
+  removed?: number;
 }
 
 export interface DataPrompt {
@@ -4569,6 +4623,38 @@ export interface GlobCheck {
   /** Why it is not a glob that an answer takes. */
   problem?: string | null;
 }
+
+/** A goal, and how far it is. */
+export interface GoalFacts {
+  /** The command that has to succeed before it is met. */
+  check?: string | null;
+  /** Whether that command succeeded when it last ran. */
+  checked?: boolean | null;
+  /** What it cost, in millionths of a dollar. Absent when the price of the model is not known. */
+  cost_micros?: number | null;
+  goal: string;
+  most_cost_micros?: number;
+  /** How many Servo may start for it. */
+  most_turns?: number;
+  state?: GoalState;
+  /** How many turns worked on it, the one that runs included. */
+  turns?: number;
+}
+
+/** How a goal stands. */
+export type GoalState =
+  | "working"
+  | "paused"
+  | "met"
+  /** Something else starts the next turn, such as a job that ends. */
+  | "waiting"
+  /** The owner's next message goes on with it. */
+  | "needs_input"
+  /** The owner gave it up, or another one took its place. */
+  | "ended"
+  /** One that this build does not know. */
+  | "unknown"
+  | NewerWord;
 
 /** What a `BlockKind::Grant` asks for. */
 export interface GrantBlock {
@@ -10537,11 +10623,18 @@ export interface UserBlock {
   /** The agents that it names. */
   agents?: string[];
   attachments?: AttachedFile[];
+  /** What the slash command began that the message starts with, as it stands now. */
+  command?: CommandFacts | null;
   /** The files that the message names, in the order it names them. */
   files?: NamedFile[];
+  /**
+   * What the owner typed after `/handoff`, in the message that it wrote for them. It is empty
+   * when they typed nothing.
+   */
+  handed_off?: string | null;
   /** What they wrote, without what the session added to it. */
   message: string;
-  /** Absent for the slash command that started a workflow, which the model does not read. */
+  /** Absent for a slash command that sent the model no message, such as `/critic`. */
   msg_id?: MsgId | null;
   /** What it was called while it waited. */
   queue_id?: QueueId | null;
@@ -10804,8 +10897,18 @@ export interface Welcome {
   version: string;
 }
 
-/** Who merges a pull request once nothing is in the way. */
+/** Who merges a pull request that auto-merge is on for. */
 export type WhoMerges =
+  /** The owner does it themselves. */
+  | "owner"
+  /** Servo does, once the owner has said yes. */
+  | "asks"
+  /** Servo does it by itself. */
+  | "servo"
+  | NewerWord;
+
+/** Who merges a pull request once nothing is in the way. */
+export type WhoMerges2 =
   /** The owner, by themselves. */
   | "none"
   /** Servo, once it has asked the owner. */
@@ -10982,6 +11085,15 @@ export interface WorkflowAt {
   step: string;
   /** Whether a step waits for a decision. */
   waits?: boolean;
+}
+
+/** What a workflow was started with. */
+export interface WorkflowFacts {
+  inputs?: WorkflowGiven[];
+  /** How many steps it has, with a group as one. 0 until it runs. */
+  steps?: number;
+  /** Its name, as its file has it. */
+  workflow: string;
 }
 
 /** An input of a `WorkflowStart`. */

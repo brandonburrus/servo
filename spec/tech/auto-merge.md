@@ -389,6 +389,8 @@ The state is in the plugin's folder of the session. The log has these events, wh
 | `auto_merge.merged` | The commit, the method, the merge commit, and who said yes: `asked` with the time of the answer, or `auto` with the start it goes back to |
 | `auto_merge.refused` | The commit and GitHub's reason |
 
+What the owner's `/auto-merge` started is there as [`command.ran`](protocols.md): the pull requests, what is looked after, and who merges.
+
 ## What the SDK and the protocol have for it
 
 | Need | What there is |

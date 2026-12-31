@@ -11,6 +11,7 @@ import { filesSource, numbersSource } from "../model/mentions";
 import { Finder } from "../model/offers";
 import type { Notices } from "../model/notices";
 import type { Place } from "../model/place";
+import { leadOf } from "../model/began";
 import { firstNewer } from "../model/rows";
 import { spelled } from "../model/seen";
 import { Problem } from "../model/server";
@@ -22,6 +23,7 @@ import { twins } from "../design/orbit.js";
 import { AgentsButton } from "./Agents";
 import { AskCard, NeedCard } from "./Cards";
 import { AttachedRow } from "./Attached";
+import { HandoffCard } from "./Began";
 import { FixCard, FixWaits } from "./FixCard";
 import { Field, type FieldHandle } from "./Field";
 import { iconUrlOf } from "./FileIcon";
@@ -178,7 +180,7 @@ function SaidLine({ at }: { at: Conversation }) {
 const Waiting = ({ at, what, text, names = [], request, act, press }: { at: Conversation; what: string; text: string; names?: Said[]; request?: Request | null; act?: string; press?: () => void }) => (
   <div className="waits" style={{ display: "flex", alignItems: "center", gap: 9, margin: "0 0 8px", padding: "4px 8px 4px 14px", borderRadius: 14, fontSize: 13, lineHeight: "26px" }}>
     <span style={{ color: "var(--need)", fontWeight: 600 }}>{what}</span>
-    {request ? <FixWaits request={request} /> : <span className="cut" style={{ flex: 1 }} title={text}><SaidText text={text} names={names} open={(it) => at.opens(it)} /></span>}
+    {request ? <FixWaits request={request} /> : <span className="cut" style={{ flex: 1 }} title={text}><SaidText text={text} names={names} open={(it) => at.opens(it)} lead={leadOf(text, at.knownCommands)} size={14} /></span>}
     {act && <button type="button" className="tx" onClick={press}>{act}</button>}
   </div>
 );
@@ -228,7 +230,13 @@ function Talk({ at, above, dock, read, isAway, setAway, end }: {
     ends.current = end;
   }, [end]);
 
-  const { spending, failed } = at;
+  const { spending, failed, knownCommands: commands, handoffs } = at;
+  // Each stands after what was there when it was handed off, or nowhere while that is not loaded.
+  const handedAt = handoffs.map((it) => {
+    const last = transcript.loaded.findLast(({ block }) => Date.parse(block.at ?? "") <= Date.parse(it.at));
+    if (!last) return transcript.hasOlder ? -1 : 0;
+    return Math.max(all.findLastIndex(({ row }) => row.order <= last.order), 0);
+  });
   const began = at.browserSince === null ? -1 : all.findIndex(({ row }) => (row.kind === "fold" ? row.last : row.order) >= at.browserSince!);
   const lastWork = all.findLastIndex((it) => "inside" in it || it.row.block.kind === "command" || it.row.block.kind === "shell" || it.row.block.kind === "agent");
   const firstNew = since ? firstNewer(all.map((it) => it.row), since.newest) : -1;
@@ -250,7 +258,7 @@ function Talk({ at, above, dock, read, isAway, setAway, end }: {
             const cost = block?.kind === "turn_end" && spending ? at.costOf(block) : null;
             const view = (
               <RowView
-                key={row.id} whole={it} at={at} beside={block?.kind === "user" && block.message.includes("@terminal") ? at.besideOf(row.order) : null} canUndo={n < lastWork && !at.inside} cost={cost === null ? null : Words.cost(cost)}
+                key={row.id} whole={it} at={at} known={block?.kind === "user" && /^(\/|<skill)/u.test(block.message) ? commands : null} beside={block?.kind === "user" && block.message.includes("@terminal") ? at.besideOf(row.order) : null} canUndo={n < lastWork && !at.inside} cost={cost === null ? null : Words.cost(cost)}
                 remedies={failed?.order === row.order ? failed.remedies : NONE}
                 next={at.hasNewKey && failed?.order === row.order ? "tryAgain" : null} level={transcript.detail.commands}
                 reply={() => replyBefore(all, n)}
@@ -259,12 +267,13 @@ function Talk({ at, above, dock, read, isAway, setAway, end }: {
             return [
               n === firstNew && <div key="since" className="since" role="separator"><span>New since {since!.time}</span></div>,
               view,
+              ...handoffs.filter((_, h) => handedAt[h] === n).map((one) => <HandoffCard key={one.id} it={one} at={at} />),
               n === began && <FirstPage key="first" at={at} />,
             ];
           })}
           {begins.map((it) => {
             const request = at.requestOf(it.id);
-            return request ? <FixCard key={it.id} request={request} at={at} /> : <Message key={it.id} text={it.text} sent={it.files} open={(one) => at.opens(one)} nameOf={(tag) => at.markedAs(tag)} />;
+            return request ? <FixCard key={it.id} request={request} at={at} /> : <Message key={it.id} at={at} known={commands} text={it.text} sent={it.files} open={(one) => at.opens(one)} nameOf={(tag) => at.markedAs(tag)} />;
           })}
         </div>
         <div className="past" aria-hidden />

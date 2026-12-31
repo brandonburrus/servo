@@ -38,6 +38,14 @@ export const ownLists = (own: Own, row: Servo.SessionRow, showsTerminal: boolean
 export const ownSpaces = (own: Pick<Own, "roots">, known: Servo.Workspace[]): Servo.Workspace[] =>
   own.roots.map((root) => known.find((it) => it.root === root) ?? { name: nameOf(root), root });
 
+/** A session that `/handoff` began, and when. `words` is what was typed for it, once that is known. */
+export interface Handoff {
+  id: string;
+  title: string;
+  at: string;
+  words: string;
+}
+
 /** The open files of so many sessions are kept. */
 const TABS_OF = 300;
 const draftOfNew = (root: string) => `new:${root}`;
@@ -479,6 +487,25 @@ export class Desk extends Store implements Listener {
     return row ? itemOf(row, this.known) : null;
   }
   row = (id: string) => this.rows.get(id);
+  handedOffFrom(id: string): Handoff[] {
+    const all = [...this.rows.values()].filter((it) => it.handed_off_from === id);
+    return all.sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .map((it) => ({ id: it.id, title: itemOf(it, this.known).name, at: it.created_at, words: this.wordsFor(it) }));
+  }
+  /** What was typed after `/handoff` for the session `row`, which its first message has. It is read once that is there. */
+  private wordsFor({ id, updated_at }: Servo.SessionRow): string {
+    const known = this.handedWords.get(id);
+    if (known && (known.isRead || known.at === updated_at)) return known.words;
+    this.handedWords.set(id, { at: updated_at, words: "", isRead: false });
+    this.server.call("sessions.read", { id, after: "0.0", limit: 20 }, (it) => {
+      const first = it instanceof Problem ? null : it.blocks.find((block) => block.kind === "user");
+      if (first?.kind !== "user") return;
+      this.handedWords.set(id, { at: updated_at, words: first.handed_off ?? "", isRead: true });
+      if (first.handed_off) this.changed();
+    });
+    return "";
+  }
+  private handedWords = new Map<string, { at: string; words: string; isRead: boolean }>();
   /** The branches there are to filter by. */
   get branches(): string[] {
     return [...new Set(this.items().flatMap((it) => it.branch ?? []))].sort((a, b) => a.localeCompare(b));

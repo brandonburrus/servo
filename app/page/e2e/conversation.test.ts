@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import type { Reply } from "../test/world";
 import { type App, inApp } from "./app";
@@ -15,6 +17,23 @@ test("a message is sent, answered, and listed", () =>
     await app.click("button", "Send");
     await app.says("Again.");
     expect((await app.field()).text).toBe("");
+  }));
+
+test("a goal is a card that says how it stands, and a skill's command begins its message", () =>
+  inApp({ replies: [{ text: "Hello." }, { run: ["sleep 60"] }] }, async (app) => {
+    const folder = join(app.world.home, ".servo/skills/greet");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "SKILL.md"), "---\nname: greet\ndescription: Greets\n---\nSay hello.");
+    await app.send("/greet the team");
+    await app.says("Hello.");
+    await app.box(".me .stk", "/greet");
+    await app.send("/goal the tests pass");
+    await app.box(".sym .sys", "Working");
+    await app.box(".sym .syb", "The tests pass");
+    await app.box(".sym .syp", "Turn 1 of 50");
+    await app.send("/goal end");
+    await app.box(".sym .sys", "Ended");
+    await app.box(".sym .syp", "1 turn");
   }));
 
 test("a card is answered with one click", () =>
