@@ -15,6 +15,7 @@ use rmcp::model::{
     ReadResourceRequestParams, ReadResourceResult, Task, TaskStatus, Tool,
 };
 use rmcp::service::{Peer, ServiceError};
+use servo_agent_sdk::helpers::groups;
 use servo_agent_sdk::{ConfigScope, Confinement, GivenServers, SecretsHandle};
 use tokio::sync::{Mutex as AsyncMutex, watch};
 use tokio::task::JoinSet;
@@ -26,7 +27,6 @@ use crate::confined::Place;
 use crate::error::{Kind, McpError};
 use crate::offers::{Offers, Shelf, ToolInfo};
 use crate::packaged::Ready;
-use crate::pids;
 use crate::remote::{self, RemoteRequest};
 use crate::stdio::{self, StderrTail};
 
@@ -1287,15 +1287,18 @@ impl Connections {
         let Some(dir) = self.pid_dir.clone() else {
             return;
         };
-        match tokio::task::spawn_blocking(move || pids::reap_stale(&dir)).await {
-            Ok(0) => {}
-            Ok(count) => tracing::info!(
+        match tokio::task::spawn_blocking(move || groups::reap_stale(&dir)).await {
+            Ok(Ok(0)) => {}
+            Ok(Ok(count)) => tracing::info!(
                 target: "servo_mcp",
                 count,
                 "reaped stale MCP server process groups"
             ),
+            Ok(Err(error)) => {
+                tracing::warn!(target: "servo_mcp", "could not reap stale MCP servers: {error}");
+            }
             Err(error) => {
-                tracing::warn!(target: "servo_mcp", "could not reap stale MCP servers: {error}")
+                tracing::warn!(target: "servo_mcp", "could not reap stale MCP servers: {error}");
             }
         }
     }

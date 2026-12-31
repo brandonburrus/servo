@@ -1435,7 +1435,12 @@ async fn reading_a_resource_changes_nothing() {
 async fn a_cancelled_call_ends_and_leaves_no_stuck_connection() {
     let fake = Arc::new(Fake::serving());
     let command = command(&fake);
-    fake.hang();
+    let (io, _, _) = capture::io();
+    command
+        .invoke(invocation(&["pid"]), io)
+        .await
+        .expect("runs");
+    fake.hang(true);
     let cancel = tokio_util::sync::CancellationToken::new();
     let (io, _, _) = capture::io();
     let call = invocation(&["slow", "--ms", "300000"]).with_cancel(cancel.clone());
@@ -1445,6 +1450,7 @@ async fn a_cancelled_call_ends_and_leaves_no_stuck_connection() {
         cancel.cancel();
     });
     outcome.expect_err("was cancelled");
+    fake.hang(false);
 
     let (io, _, _) = capture::io();
     command

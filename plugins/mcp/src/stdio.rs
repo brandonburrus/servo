@@ -8,13 +8,13 @@ use std::time::Duration;
 
 use rmcp::RoleClient;
 use rmcp::transport::{IntoTransport, TokioChildProcess};
+use servo_agent_sdk::helpers::groups;
 use servo_agent_sdk::{BASE_ENV, Confinement, SpawnSpec, Stdin};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
 use crate::client::{self, Client, ElicitationBridge, Stale, StartError};
 use crate::confined::ConfinedProcess;
-use crate::pids;
 
 /// How many of a server's last stderr lines are kept to explain a failure.
 const TAIL_LINES: usize = 20;
@@ -105,7 +105,7 @@ pub(crate) async fn start(
         let stderr = child.errors();
         let transport = ConfinedProcess::new(child)
             .map_err(|error| StartError::Permanent(spawn_problem(shown, &error)))?;
-        pids::register(pid_dir, server, transport.id());
+        record(pid_dir, server, transport.id()).await;
         let served = serve(transport, stderr, server, project_root, stale, elicitation).await;
         return served.map_err(|error| match error {
             // A sandbox names the program that it could not start.
@@ -130,8 +130,24 @@ pub(crate) async fn start(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| StartError::Permanent(spawn_problem(shown, &error)))?;
-    pids::register(pid_dir, server, transport.id());
+    record(pid_dir, server, transport.id()).await;
     serve(transport, stderr, server, project_root, stale, elicitation).await
+}
+
+/// Record the group of a server that just started, so that a later `servo` can end it.
+async fn record(dir: Option<&Path>, server: &str, pid: Option<u32>) {
+    let (Some(dir), Some(pid)) = (dir.map(Path::to_path_buf), pid) else {
+        return;
+    };
+    let label = server.to_owned();
+    let recording = tokio::task::spawn_blocking(move || groups::record(&dir, &label, pid));
+    if let Ok(Err(error)) = recording.await {
+        tracing::warn!(
+            target: "servo_mcp",
+            server,
+            "could not record the server's process group: {error}"
+        );
+    }
 }
 
 /// `detail` with what to do when it is the sandbox that keeps the server from starting.

@@ -154,8 +154,8 @@ impl Fake {
     }
 
     /// Make every served connection stop reading, as a program that hangs does.
-    pub(crate) fn hang(&self) {
-        self.hang.store(true, Ordering::SeqCst);
+    pub(crate) fn hang(&self, hangs: bool) {
+        self.hang.store(hangs, Ordering::SeqCst);
     }
 
     /// End every served connection from the server's side, as a crashed program does.

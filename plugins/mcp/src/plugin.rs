@@ -246,10 +246,12 @@ impl SessionStartHook for Lifecycle {
         for ignored in &self.ignored {
             ctx.notice(NoticeKind::Feedback, ignored);
         }
-        self.connections.reap_stale_pids().await;
+        // First what every server needs to start: the rest can take longer than a hook has.
         self.connections.set_cwd(ctx.cwd());
         let session = ctx.clone();
         self.connections.confine(move || session.confinement());
+        // One that is left over can hold what the new one needs.
+        self.connections.reap_stale_pids().await;
         // Started in the background: a hook that waits on a slow server would be
         // timed out and switched off for the session.
         self.connections.warm();

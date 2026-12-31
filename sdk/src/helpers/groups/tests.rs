@@ -43,7 +43,6 @@ fn write_test_record(
             owner_pid,
             owner_start: owner_start.to_owned(),
             pid: child,
-            pgid: child,
             start,
         },
     )
@@ -58,16 +57,26 @@ fn a_record_round_trips() {
         owner_pid: 123,
         owner_start: "owner".to_owned(),
         pid,
-        pgid: pid,
         start: "child".to_owned(),
     };
     let path = write_record(dir.path(), "demo", &record).unwrap();
     assert_eq!(read_record(&path), Some(record));
     assert_eq!(parse_record("version=other\n"), None);
-    assert_eq!(
-        parse_record("version=servo-mcp-pid-v1\npid=1\npgid=2\n"),
-        None
-    );
+    let numbered = |pid: &str, pgid: &str| {
+        parse_record(&format!(
+            "version={VERSION}\nowner_pid=9\nowner_start=o\npid={pid}\npgid={pgid}\nstart=s\n"
+        ))
+    };
+    assert!(numbered("77", "77").is_some());
+    // None of these is the number of a group that a child could lead.
+    for (pid, pgid) in [
+        ("77", "78"),
+        ("0", "0"),
+        ("1", "1"),
+        ("4294967295", "4294967295"),
+    ] {
+        assert_eq!(numbered(pid, pgid), None, "{pid} {pgid}");
+    }
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -80,7 +89,7 @@ fn an_absent_owner_makes_the_record_stale_and_reaping_stops_the_group() {
     let (pid, mut child) = spawn_group();
     let path = write_test_record(dir.path(), "demo", pid, owner, "dead-owner");
 
-    assert_eq!(reap_stale(dir.path()), 1);
+    assert_eq!(reap_stale(dir.path()).unwrap(), 1);
     child.wait().unwrap();
     wait_gone(pid);
     assert!(!path.exists());
@@ -93,7 +102,7 @@ fn an_owner_number_reused_by_another_process_does_not_keep_a_stale_group_alive()
     let owner = std::process::id();
     let path = write_test_record(dir.path(), "demo", pid, owner, "a previous servo process");
 
-    assert_eq!(reap_stale(dir.path()), 1);
+    assert_eq!(reap_stale(dir.path()).unwrap(), 1);
     child.wait().unwrap();
     wait_gone(pid);
     assert!(!path.exists());
@@ -110,7 +119,7 @@ fn a_live_owner_keeps_its_server_running() {
     };
     let path = write_test_record(dir.path(), "demo", pid, owner, &owner_start);
 
-    assert_eq!(reap_stale(dir.path()), 0);
+    assert_eq!(reap_stale(dir.path()).unwrap(), 0);
     assert!(path.exists());
     match probe_identity(pid) {
         Probe::Found(_) => {}
@@ -134,7 +143,6 @@ fn a_reused_child_number_is_never_signaled_and_its_record_is_dropped() {
         owner_pid: owner,
         owner_start: owner_start.clone(),
         pid,
-        pgid: pid,
         start: "a previous incarnation".to_owned(),
     };
     let path = write_record(dir.path(), "demo", &record).unwrap();
@@ -154,7 +162,7 @@ fn a_reused_child_number_is_never_signaled_and_its_record_is_dropped() {
         },
     )
     .unwrap();
-    assert_eq!(reap_stale(dir.path()), 0);
+    assert_eq!(reap_stale(dir.path()).unwrap(), 0);
     assert!(!path_dead.exists());
     assert!(!path.exists() || read_record(&path).is_some());
     match probe_identity(pid) {
@@ -167,7 +175,7 @@ fn a_reused_child_number_is_never_signaled_and_its_record_is_dropped() {
 }
 
 #[test]
-fn registering_prunes_ended_groups_for_the_same_owner() {
+fn recording_prunes_ended_groups_for_the_same_owner() {
     let dir = tempfile::tempdir().unwrap();
     let (dead, mut dead_child) = spawn_group();
     let owner = std::process::id();
@@ -181,7 +189,9 @@ fn registering_prunes_ended_groups_for_the_same_owner() {
     wait_gone(dead);
 
     let (live, mut live_child) = spawn_group();
-    let new = register(Some(dir.path()), "new", Some(live)).expect("records the live child");
+    let new = record(dir.path(), "new", live)
+        .unwrap()
+        .expect("the child is alive");
     assert!(!old.exists());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     assert_eq!(read_record(&new).unwrap().pid, live);
@@ -189,4 +199,15 @@ fn registering_prunes_ended_groups_for_the_same_owner() {
     live_child.kill().unwrap();
     live_child.wait().unwrap();
     fs::remove_file(new).unwrap();
+}
+
+#[test]
+fn ps_tells_a_process_that_runs_from_one_that_does_not() {
+    let own = ps_probe(std::process::id());
+    assert!(
+        matches!(&own, Probe::Found(start) if start.starts_with("ps:")),
+        "{own:?}"
+    );
+    assert_eq!(own, ps_probe(std::process::id()));
+    assert_eq!(ps_probe(4_194_305), Probe::Absent);
 }

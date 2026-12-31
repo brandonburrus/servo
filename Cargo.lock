@@ -4331,7 +4331,6 @@ dependencies = [
  "futures",
  "http",
  "insta",
- "nix 0.32.0",
  "reqwest 0.12.28",
  "rmcp",
  "schemars 1.2.3",

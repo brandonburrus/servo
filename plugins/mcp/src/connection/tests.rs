@@ -1625,7 +1625,7 @@ async fn a_call_that_is_given_up_drops_only_a_connection_that_is_stuck() {
     let running = async {
         // Read before it hangs.
         tokio::time::sleep(Duration::from_millis(100)).await;
-        fake.hang();
+        fake.hang(true);
         give_up().await;
     };
     let long = server.call("slow", arguments(json!({ "ms": 60_000 })));
@@ -1639,6 +1639,7 @@ async fn a_call_that_is_given_up_drops_only_a_connection_that_is_stuck() {
         started.elapsed() < Duration::from_secs(4),
         "in the time a command has"
     );
+    fake.hang(false);
     server.tools().await.expect("connects again");
     assert_eq!(fake.attempts(), 2);
 }
