@@ -2275,10 +2275,7 @@ fn saying(text: &str) -> Reply {
 
 /// The role and the words of the last message a request carried.
 fn last_message(request: &serde_json::Value) -> (String, String) {
-    let last = request["messages"]
-        .as_array()
-        .and_then(|messages| messages.last())
-        .expect("a request carries messages");
+    let last = agents::newest(request);
     (
         last["role"].as_str().unwrap_or("?").to_owned(),
         last["content"].as_str().unwrap_or_default().to_owned(),

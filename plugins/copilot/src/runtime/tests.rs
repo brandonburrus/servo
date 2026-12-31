@@ -10,22 +10,33 @@ fn program(folder: &Path, script: &str) -> PathBuf {
 }
 
 #[test]
-fn the_program_is_the_named_one_or_the_first_on_an_absolute_path() {
+fn the_program_is_the_named_one_or_the_first_that_no_command_could_write() {
     let folder = tempfile::tempdir().expect("a folder");
-    let there = program(folder.path(), "exit 0");
-    let path = std::env::join_paths([Path::new("relative"), Path::new("/nowhere"), folder.path()]);
-    let path = Some(path.expect("a path"));
-    assert_eq!(find_program(None, path.clone()), Ok(there.clone()));
+    let (work, good) = (folder.path().join("work"), folder.path().join("good"));
+    for folder in [&work, &good] {
+        std::fs::create_dir(folder).expect("made");
+    }
+    let (its_own, there) = (program(&work, "exit 0"), program(&good, "exit 0"));
+    let path = [Path::new("relative"), Path::new("/nowhere"), &work, &good];
+    let path = std::env::join_paths(path).expect("a path");
+    assert_eq!(find_program(None, &path, &work), Ok(there.clone()));
     let named = Some(there.clone().into_os_string());
-    assert_eq!(find_program(named, None), Ok(there));
+    assert_eq!(find_program(named, OsStr::new(""), &work), Ok(there));
     assert!(matches!(
-        find_program(Some("copilot".into()), path),
+        find_program(Some("copilot".into()), &path, &work),
         Err(Error::Invalid(_))
     ));
-    let Err(Error::Secret { hint, .. }) = find_program(None, Some("bin:".into())) else {
-        panic!("found one");
+    let missing = |path: &OsStr| match find_program(None, path, &work) {
+        Err(Error::Secret { problem, hint }) => (problem, hint),
+        found => panic!("{found:?}"),
     };
-    assert!(hint.contains("copilot login"));
+    assert!(missing(OsStr::new("bin:")).1.contains("copilot login"));
+    let (problem, hint) = missing(work.as_os_str());
+    assert!(
+        problem.contains(&*its_own.display().to_string()),
+        "{problem}"
+    );
+    assert!(hint.contains("outside the project"), "{hint}");
 }
 
 #[test]

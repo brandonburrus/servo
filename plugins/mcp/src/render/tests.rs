@@ -1,4 +1,8 @@
-use super::*;
+use super::{result as printed, *};
+
+fn result(result: &CallToolResult) -> Rendered {
+    printed(result, &[])
+}
 use std::sync::Arc;
 
 fn tool(name: &str, description: Option<&str>, schema: Value) -> Tool {

@@ -1,6 +1,7 @@
 //! Claude Code and Codex as agents: finding what the owner installed, asking it who it is,
 //! and what it is started with.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
@@ -10,7 +11,7 @@ use servo_agent_plugin_agents::{PLUGIN_ID as AGENTS, Program, Start};
 use servo_agent_plugin_worktree::git::Checkout;
 use servo_agent_sdk::{
     AgentProgram, FoundProgram, FoundPrograms, HostContext, PluginConfig, ProgramLaunch,
-    ProgramPlace, ProgramVersion, Warning,
+    ProgramPlace, ProgramVersion, Warning, helpers,
 };
 
 use crate::agent::{WORKTREE_MADE_AGAIN, blocking, worktree_note};
@@ -64,28 +65,33 @@ pub(crate) fn join(path: Option<std::ffi::OsString>) -> ExitCode {
 /// project of `host`.
 pub(crate) fn found(path: Option<&String>, host: &HostContext) -> FoundPrograms {
     let grants = host.servo_home().map(ProgramGrants::at);
+    let cwd = host.cwd().unwrap_or(Path::new("/"));
     let programs = AgentProgram::ALL.into_iter().map(|program| {
         let allowed = grants.as_ref().zip(host.project_identity());
         let allowed = allowed.and_then(|(grants, root)| grants.allowed(root, program));
-        FoundProgram::new(program, on_path(path, program), allowed)
+        FoundProgram::new(program, on_path(path, program, cwd), allowed)
     });
     FoundPrograms::new(programs.collect())
 }
 
-/// The first `program` in an absolute folder of `path`.
-fn on_path(path: Option<&String>, program: AgentProgram) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt as _;
+/// The first `program` on `path` that no command of a session could have put there, for work
+/// in `cwd`.
+fn on_path(path: Option<&String>, program: AgentProgram, cwd: &Path) -> Option<PathBuf> {
     let name = match program {
         AgentProgram::Codex => "codex",
         _ => "claude",
     };
-    std::env::split_paths(path?)
-        .filter(|folder| folder.is_absolute())
-        .map(|folder| folder.join(name))
-        .find(|file| {
-            let known = file.metadata();
-            known.is_ok_and(|it| it.is_file() && it.permissions().mode() & 0o111 != 0)
-        })
+    helpers::program::find_on(name, path?.as_ref(), cwd).ok()
+}
+
+/// `given` with a `PATH` that leaves out where commands can write, for work in `cwd`: the
+/// program finds what it needs to start there too.
+fn with_search_path(mut given: BTreeMap<String, String>, cwd: &Path) -> BTreeMap<String, String> {
+    if let Some(path) = given.get_mut("PATH") {
+        let kept = helpers::program::search_path_of(path.as_ref(), cwd);
+        *path = kept.to_string_lossy().into_owned();
+    }
+    given
 }
 
 /// A program in the project of one session.
@@ -116,7 +122,7 @@ impl ChildSessions {
             .and_then(|found| found.get(name)?.path.clone());
         let program = servo_agent_plugin_agents::program(&settings, name, path)
             .map_err(|error| Fail::new(error.message().to_owned(), "start another agent"))?;
-        let env = program.environment(sources.env.clone());
+        let env = program.environment(with_search_path(sources.env.clone(), &sources.cwd));
         Ok(Here { program, env, host })
     }
 

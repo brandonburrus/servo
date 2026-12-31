@@ -6,7 +6,7 @@ use base64::engine::general_purpose::STANDARD;
 use servo_agent_sdk::helpers::words::asks_help;
 use servo_agent_sdk::{
     Audience, BrowserDone, BrowserLink, Command, CommandEffect, CommandIo, CommandSpec, Error,
-    Invocation, Result, WorkOrigin,
+    Invocation, Picture, Result, WorkOrigin,
 };
 use tokio::io::AsyncWriteExt as _;
 
@@ -92,9 +92,12 @@ impl Command for BrowserCommand {
             Ok(done) => done,
             Err(error) => BrowserDone::new(1, "", problem(&error)),
         };
-        let done = match done.picture.as_deref().map(|it| hand_over(&io, it)) {
-            Some(Err(error)) => BrowserDone::new(1, "", unseen(&error)),
-            _ => done,
+        let done = match done.picture.as_deref() {
+            Some(picture) => match hand_over(&mut io, picture).await {
+                Err(error) => BrowserDone::new(1, "", unseen(&error)),
+                Ok(()) => done,
+            },
+            None => done,
         };
         let out = io.stdout().write_all(done.stdout.as_bytes()).await;
         let err = io.stderr().write_all(done.stderr.as_bytes()).await;
@@ -105,11 +108,12 @@ impl Command for BrowserCommand {
 }
 
 /// Give the model `picture`, which came as base64.
-fn hand_over(io: &CommandIo, picture: &str) -> Result<()> {
+async fn hand_over(io: &mut CommandIo, picture: &str) -> Result<()> {
     let bytes = STANDARD
         .decode(picture)
         .map_err(|error| Error::Other(format!("the app sent a broken picture: {error}")))?;
-    io.picture("page.jpg", bytes)
+    let shown = io.pictures(vec![Picture::new("page.jpg", bytes)]).await;
+    shown.into_iter().collect::<Result<Vec<_>>>().map(|_| ())
 }
 
 /// What the model reads instead of a picture that it cannot get.

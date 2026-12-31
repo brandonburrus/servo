@@ -90,11 +90,6 @@ decision before it becomes a feature.
   keeps no default cap and never compacts on its own; re-propose only as a plugin
   change. Automatic compaction is off by default on purpose: the model manages its own
   context.
-- **Plan and execute mode.** A no-write planning phase before execution is parked
-  (`F116`). `S82` keeps the evaluation open; nothing may be built on it first.
-- **Model-managed task tracking.** A todo/task list the model updates is not
-  committed. Long sessions show models stop maintaining such a list, so a design
-  is needed before it is specced.
 - **Notebook (`.ipynb`) input.** `S276` covers PDF only; notebooks wait for a
   concrete use case.
 - **Interactive provider login.** `F13` stores credentials and redacts secrets

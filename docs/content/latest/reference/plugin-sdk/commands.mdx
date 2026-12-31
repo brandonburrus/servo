@@ -170,12 +170,19 @@ message; question text, title, and choices are redacted before they reach the
 event or surface, and the answer and context return to the model only as command
 output.
 
-`CommandIo::picture(name, bytes)` shows the model a picture along with the
-command's output. It takes PNG, JPEG, GIF, and WebP files, up to four for each
-`bash` call. Scale a picture to at most 1,568 pixels a side first: a larger one
-costs more tokens, and some providers refuse it. The call fails for a model that
-takes no images, in a background job, and outside a `bash` call. Print the
-error's message, so that the model reads why it sees nothing.
+`CommandIo::pictures(vec![Picture::new(name, bytes)])` shows the model pictures along
+with the command's output. It takes PNG, JPEG, GIF, and WebP files, up to four for each
+`bash` call, and [scales down](/reference/built-in-plugins/core/#pictures-from-commands)
+the large ones. `Picture::with_region` shows only a part. The answer has an entry for each
+picture: its number in the call and its sizes, or an error. A picture is refused for a model
+that takes no images, in a background job, and outside a `bash` call. Print the error's
+message, so that the model reads why it sees nothing. `CommandIo::picture_refusal` gives
+that reason before you do the work for a picture.
+
+`CommandIo::read_file(cwd, path, most)` reads a file that the model named, up to `most`
+bytes. Your command runs outside the sandbox, so do not open such a path yourself:
+`read_file` reads through the sandbox and holds to the user's file rules. It works only in
+a `bash` call of the model.
 
 `cancel` fires when the call is interrupted, the shim disconnects, or the
 session shuts down. A command that starts child work should watch it, stop that

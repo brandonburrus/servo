@@ -1,0 +1,47 @@
+---
+title: /widgets
+description: "Have Servo make a widget, or list yours to turn on, move, or remove."
+order: 48
+---
+
+`/widgets` lists your [widgets](/docs/customize/widgets/), and `/widgets new` has Servo make one. `/widget` is the same
+command. It comes from the [widgets plugin](/reference/built-in-plugins/widgets/).
+
+```text
+/widgets
+/widgets new <what it should show>
+```
+
+## `/widgets`
+
+| Mark | State |
+|---|---|
+| `●` | On |
+| `○` | Off |
+| `▲` | Its files changed since you turned it on, so it is off until you approve them |
+| `✕` | It can't be used. The row says why |
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` or `k` / `j` | Move between widgets. The selected one shows what it reads, reaches, and runs. |
+| `Space` | Turn it on or off. One that you never approved, or whose files changed, asks first. |
+| `m` | Move its line to another place. |
+| `x` | Remove it with its files, after a question. |
+| `Esc` | Close the list. |
+
+## `/widgets new <what it should show>`
+
+Sends your words to the model as a message and gives the session the
+[`widget` command](/reference/built-in-plugins/widgets/#the-widget-command). It is refused where no sandbox can hold a
+widget, and in the session of an agent.
+
+## Commands of your widgets
+
+A widget can bring one slash command. It is listed after Servo's own while the widget is on. A name that Servo, a skill,
+or another plugin already has stays theirs.
+
+## Related
+
+- [Widgets guide](/docs/customize/widgets/)
+- [Widgets plugin](/reference/built-in-plugins/widgets/)
+- [Slash Commands](/reference/slash-commands/)
