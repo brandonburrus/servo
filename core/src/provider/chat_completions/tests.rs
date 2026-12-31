@@ -2031,6 +2031,35 @@ async fn a_status_failure_carries_what_the_error_envelope_said() {
     server.await.expect("the server finishes");
 }
 
+/// OpenRouter numbers the error and names no quota, in the body of a failed response or
+/// inside a stream.
+#[tokio::test]
+async fn a_402_means_there_is_no_credit_whatever_its_body_says() {
+    use futures::StreamExt as _;
+
+    let body = r#"{"error":{"code":402,"message":"Insufficient credits"}}"#;
+    let streamed = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {body}\n\n"
+    );
+    for response in [failing("402 Payment Required", body), streamed] {
+        let (base_url, server) = serve_once(response).await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let sent = provider.send(wire, CancellationToken::new()).await;
+        let error = match sent {
+            Err(error) => error,
+            Ok(mut stream) => stream
+                .next()
+                .await
+                .expect("an event")
+                .expect_err("an error"),
+        };
+        assert!(error.is_quota(), "{error:?}");
+        assert!(!error.is_retryable(), "{error:?}");
+        server.await.expect("the server finishes");
+    }
+}
+
 /// Redacting the body as text can break its JSON: `"token":null` loses its
 /// quotes-free value to the placeholder. The envelope is read first, so a
 /// permanent 429 is still known as one.

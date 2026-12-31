@@ -4,6 +4,7 @@
 
 mod chat_completions;
 mod check;
+mod classify;
 mod conversation;
 mod generate_content;
 #[cfg(test)]

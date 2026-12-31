@@ -25,6 +25,7 @@ use servo_agent_sdk::{Error, ErrorKind, Provider, ProviderError, Result};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{DEFAULT_API, Endpoint, KeySource};
+use crate::provider::classify::InReply;
 use crate::provider::http::{self, Timeouts, build_headers, label};
 
 mod encoder;
@@ -864,10 +865,7 @@ where
 /// HTTP error, retaining its envelope fields for the caller.
 ///
 /// A gateway often names no type: a numeric `code` is then the HTTP status it
-/// stands for, and an error with neither is a broken stream, which is tried
-/// again within the retry limit. A type or code this build does not know stays
-/// a decode failure, because a guess there could repeat a request the endpoint
-/// refused for good.
+/// stands for. What this table does not know is read by [`InReply`]'s rules.
 fn in_band_error(error: WireError) -> ProviderError {
     let message = format!(
         "the endpoint reported an error: {}",
@@ -878,32 +876,29 @@ fn in_band_error(error: WireError) -> ProviderError {
         .and_then(|code| code.parse::<u16>().ok())
         .filter(|status| (400..=599).contains(status));
     let status = match (error.error_type.as_deref(), code) {
-        (_, Some("context_length_exceeded")) => 400,
-        (Some("context_length_exceeded"), _) => 400,
-        (_, Some("insufficient_quota" | "rate_limit_exceeded")) => 429,
-        (Some("insufficient_quota" | "rate_limit_error"), _) => 429,
-        (_, Some("server_error")) => 500,
-        (_, Some("overloaded_error")) => 503,
-        (Some("server_error"), _) => 500,
-        (Some("overloaded_error"), _) => 503,
-        (Some("invalid_request_error"), _) => 400,
-        (Some("authentication_error"), _) => 401,
-        (Some("permission_error"), _) => 403,
-        (Some("not_found_error"), _) => 404,
-        (kind, code) => match numbered {
-            Some(status) => status,
-            None if kind.is_none() && code.is_none() => return ProviderError::Stream(message),
-            None => return ProviderError::Decode(message),
-        },
+        (_, Some("context_length_exceeded")) => Some(400),
+        (Some("context_length_exceeded"), _) => Some(400),
+        (_, Some("insufficient_quota" | "rate_limit_exceeded")) => Some(429),
+        (Some("insufficient_quota" | "rate_limit_error"), _) => Some(429),
+        (_, Some("server_error")) => Some(500),
+        (_, Some("overloaded_error")) => Some(503),
+        (Some("server_error"), _) => Some(500),
+        (Some("overloaded_error"), _) => Some(503),
+        (Some("invalid_request_error"), _) => Some(400),
+        (Some("authentication_error"), _) => Some(401),
+        (Some("permission_error"), _) => Some(403),
+        (Some("not_found_error"), _) => Some(404),
+        _ => numbered,
     };
-    ProviderError::Status {
-        status,
+    InReply {
         message,
-        retry_after_ms: None,
+        status,
+        unnamed: error.error_type.is_none() && code.is_none(),
         error_type: error.error_type,
         code: error.code,
         param: error.param,
     }
+    .error()
 }
 
 /// The usage object, with the three spellings gateways give a prompt cache.
