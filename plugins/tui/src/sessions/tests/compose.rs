@@ -284,3 +284,27 @@ async fn vim_editing_works_in_the_task() {
     surface.press(KeyCode::Esc);
     assert!(surface.screen().compose.is_none());
 }
+
+/// A start that was gone back from says nothing to the one that is written after it.
+#[tokio::test(start_paused = true)]
+async fn what_comes_of_one_start_is_not_taken_for_another() {
+    let mut surface = Surface::over(a_day()).await;
+    surface.library.refuses("no room");
+    surface.ctrl('n');
+    surface.types("first");
+    let first = surface.app.key(KeyCode::Enter.into());
+    surface.ctrl('c');
+    surface.ctrl('n');
+    surface.types("second");
+    let second = surface.app.key(KeyCode::Enter.into());
+    for action in [first, second] {
+        let Action::Sessions(ask) = action else {
+            panic!("nothing was asked");
+        };
+        surface.watch.ask(ask, &surface.shared);
+    }
+    surface.comes_of_it().await;
+    let screen = surface.screen();
+    let compose = screen.compose.as_ref().expect("the second is up");
+    assert!(compose.waits.is_some(), "it still waits for its own");
+}

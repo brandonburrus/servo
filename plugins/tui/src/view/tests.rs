@@ -4484,19 +4484,22 @@ fn a_reused_reply_starts_its_thought_window_over() {
         thought: Some(Duration::from_millis(1_000)),
         thinking: true,
     };
+    let showing = Showing {
+        width: 80,
+        ink: ink(),
+        commands: level(),
+        live: 20,
+        expanded: false,
+        suppress_thought: false,
+        hide_timers: false,
+        thinking: ThinkingVerbosity::Block,
+    };
     let mut stream = ThoughtStream::default();
     let mut rows = Vec::new();
     block_lines_stream(
         &mut rows,
         &reply(&old),
-        80,
-        ink(),
-        level(),
-        20,
-        false,
-        false,
-        false,
-        ThinkingVerbosity::Block,
+        showing,
         &mut stream,
         &mut MarkdownCache::default(),
     );
@@ -4504,14 +4507,7 @@ fn a_reused_reply_starts_its_thought_window_over() {
     block_lines_stream(
         &mut rows,
         &reply(""),
-        80,
-        ink(),
-        level(),
-        20,
-        false,
-        false,
-        false,
-        ThinkingVerbosity::Block,
+        showing,
         &mut stream,
         &mut MarkdownCache::default(),
     );
@@ -4519,14 +4515,7 @@ fn a_reused_reply_starts_its_thought_window_over() {
     block_lines_stream(
         &mut rows,
         &reply(&new),
-        80,
-        ink(),
-        level(),
-        20,
-        false,
-        false,
-        false,
-        ThinkingVerbosity::Block,
+        showing,
         &mut stream,
         &mut MarkdownCache::default(),
     );

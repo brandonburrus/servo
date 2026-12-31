@@ -141,8 +141,8 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
 }
 
 fn picked(app: &AppHandle, id: &str) {
-    // These are the keys that the owner tries for a shortcut.
-    if quick::is_recording() {
+    // These are the keys that the owner tries for a shortcut, which can't be the ones that every app has.
+    if quick::is_recording() && !["quit", "open-settings"].contains(&id) {
         return;
     }
     let choose = |name: &str, value: Value| {

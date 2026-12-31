@@ -28,8 +28,8 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use servo_agent_sdk::{Attachment, AttachmentKind, display_safe};
-use unicode_width::UnicodeWidthChar;
 
+use crate::cells;
 use crate::keymap::{KeyAction, Keymap};
 
 /// A paste of more lines than this is held as a placeholder.
@@ -1413,17 +1413,14 @@ fn held_place(pastes: &[Paste], read: ReadId) -> Option<Range<usize>> {
 
 /// How many display cells `text` takes.
 fn columns(text: &str) -> usize {
-    text.chars()
-        .map(|ch| UnicodeWidthChar::width(ch).unwrap_or(0))
-        .sum()
+    cells::width(text)
 }
 
 /// The byte offset in `line` nearest display column `column`.
 fn at_column(line: &str, column: usize) -> usize {
     let mut used = 0usize;
     let mut at = 0usize;
-    for (index, ch) in line.char_indices() {
-        let wide = UnicodeWidthChar::width(ch).unwrap_or(0);
+    for ((index, ch), (_, wide)) in line.char_indices().zip(cells::steps(line)) {
         if used + wide > column {
             return index;
         }

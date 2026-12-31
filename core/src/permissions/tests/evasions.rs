@@ -318,6 +318,12 @@ fn a_line_that_shells_read_differently_is_unreadable() {
         "cat <<\"E O\"F\nE OF\n",
         // This is no arithmetic, so it has a here-document.
         "((a <<END\nit's\nEND\nrm x; echo '\n) )",
+        // Nor is this, and bash then reads the text of a quoted tag as an unquoted one's.
+        "((a; b \"$(cat <<'END'\n$(rm x)\nEND\n)\") )",
+        "((a; b $(cat <<'END'\n$(rm x)\nEND\n)) )",
+        "(('a'a; 'a'a \"$(cc \"$(cc <<'END'\n\"($'\\x61'a \"$(aa x\n)\")\" it\nEND\n)\"\n)\" $HOME/x\n) )",
+        "((aa # x\nV=! b\"b\" $(cc \"$(cc <<'END'\n\"(ff $(aa x\n))\" it\nEND\n)\" # x\naa\n) x\n) )",
+        "echo $( ((a; b \"$(cat <<'END'\n$(rm x)\nEND\n)\") ) )",
         // Newer than the parser, or older.
         "echo ${ rm x; }",
         "echo ${| rm x; }",

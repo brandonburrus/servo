@@ -175,3 +175,16 @@ fn a_carriage_return_is_not_a_character() {
     assert_eq!(text(&painter.paint("one\rtwo")), "onetwo");
     assert_eq!(text(&painter.paint("tab\tkept")), "tab\tkept");
 }
+
+#[test]
+fn a_sequence_that_is_no_color_leaves_the_color() {
+    let mut painter = Painter::new(base(), false);
+    let painted =
+        painter.paint("\u{1b}[32m\u{1b}[4:3ma\u{1b}[>4;2mb\u{1b}[38;5;300mc\u{1b}[38;2;1;2md");
+    for (ch, style) in painted {
+        assert_eq!(style.fg, Some(Color::Indexed(2)), "{ch}");
+        assert!(style.add_modifier.contains(Modifier::UNDERLINED), "{ch}");
+    }
+    let painted = painter.paint("\u{1b}[38:2::255:0:0me");
+    assert_eq!(painted[0].1.fg, Some(Color::Rgb(255, 0, 0)));
+}

@@ -524,6 +524,9 @@ impl Eq for PagePreview {}
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct PageChoice {
+    /// What an app knows this answer by, for one that it gives itself. The label is only for a person.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
     pub label: String,
     /// What there is to know of it, beside it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -538,6 +541,7 @@ impl PageChoice {
     #[must_use]
     pub fn new(label: impl Into<String>) -> Self {
         Self {
+            id: String::new(),
             label: label.into(),
             note: String::new(),
             opens: None,
@@ -545,6 +549,7 @@ impl PageChoice {
     }
 
     with_fields!(
+        with_id => id: String,
         with_note => note: String,
         with_opens => opens: Option<String>,
     );

@@ -552,12 +552,8 @@ fn skill_marks(draft: &crate::input::Draft, candidates: &[Candidate]) -> Vec<(Ra
 impl View<'_> {
     /// Whether something other than the field has the keyboard, so that its keys are taught
     /// whatever the status line shows.
-    fn boxed(&self) -> bool {
-        self.on_a_screen()
-            || self.agents.is_some()
-            || self.diff.is_some()
-            || self.sessions.is_some()
-            || self.page.is_some()
+    pub(crate) fn boxed(&self) -> bool {
+        self.screened()
             || self.picker.is_some()
             || self.inputs.is_some()
             || self.aside.is_some()
@@ -568,6 +564,23 @@ impl View<'_> {
             || self.force_stop
             || self.cancellable
             || self.dictating
+    }
+
+    /// Whether any screen has the band between the title and the status row: a command's
+    /// page, or one of [`View::own_screen`]. Ask this or that, and never list the screens
+    /// again, so that a new one is added here alone.
+    fn screened(&self) -> bool {
+        self.own_screen() || self.page.is_some()
+    }
+
+    /// The screens that are not a command's page.
+    fn own_screen(&self) -> bool {
+        self.on_a_screen()
+            || self.agents.is_some()
+            || self.diff.is_some()
+            || self.cost.is_some()
+            || self.used.is_some()
+            || self.sessions.is_some()
     }
 
     /// Whether a screen a command opened has the band between the title and the status
@@ -1003,13 +1016,7 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     view.begins();
     let whole = frame.area();
     // A screen has the whole width, and so have the lines around it.
-    let screened = view.on_a_screen()
-        || view.agents.is_some()
-        || view.diff.is_some()
-        || view.cost.is_some()
-        || view.used.is_some()
-        || view.sessions.is_some()
-        || view.page.is_some();
+    let screened = view.screened();
     let (band, beside) = match view.aside.is_some() && !screened {
         true => columns(whole, view.max_width),
         false => (column(whole, view.max_width), None),
@@ -1237,15 +1244,7 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             rows,
             // Under a list that came up in the middle of a line, that is still where
             // letters go.
-            !view.on_a_screen()
-                && view.agents.is_none()
-                && view.diff.is_none()
-                && view.cost.is_none()
-                && view.used.is_none()
-                && view.sessions.is_none()
-                && view.aside.is_none()
-                && view.browse.is_none()
-                && view.page.is_none(),
+            !view.screened() && view.aside.is_none() && view.browse.is_none(),
         );
     }
     if view.browse.is_some() {
@@ -3027,9 +3026,16 @@ fn unit_of(sheet: &Sheet<'_>, block: usize) -> Option<usize> {
 }
 
 /// How many rows there are from `top` to the end of `block`, or none when it is above.
-fn rows_to(sheet: &mut Sheet<'_>, top: Pos, block: usize) -> Option<usize> {
+/// Counting stops past `most`, since no unit under a window is laid out for it.
+fn rows_to(sheet: &mut Sheet<'_>, top: Pos, block: usize, most: usize) -> Option<usize> {
     let last = unit_of(sheet, block).filter(|&last| last >= top.unit)?;
-    let rows: usize = (top.unit..=last).map(|unit| sheet.shown(unit).len()).sum();
+    let mut rows = 0;
+    for unit in top.unit..=last {
+        rows += sheet.shown(unit).len();
+        if rows > most + top.row {
+            break;
+        }
+    }
     rows.checked_sub(top.row)
 }
 
@@ -3195,7 +3201,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     let fading = written
         .filter(|_| fade.goes_on())
         .and_then(|(written, rows)| {
-            let end = rows_to(&mut sheet, top, written.block)? + usize::from(marker);
+            let end = rows_to(&mut sheet, top, written.block, height)? + usize::from(marker);
             (end <= height).then(|| (end.saturating_sub(rows).max(usize::from(marker)), end))
         });
     let captured = sheet.anchor(top);
@@ -3411,7 +3417,7 @@ fn pinned(
     // What it takes under the gap above it.
     let first = Pos { unit, row: 0 };
     let blank = gap(&sheet.shown(unit));
-    let count = if top.unit - unit > COUNTED {
+    let count = if top.unit - unit > COUNTED || !sheet.counts(first, top) {
         "↑".to_owned()
     } else {
         let up = sheet
@@ -3768,12 +3774,7 @@ fn waits_for_programs(view: &View<'_>) -> Option<Piece> {
 /// The row under the field: what waits for the person, what stays to be said about this
 /// start of the surface, and the prompt adornments, which a screen hides.
 fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let screen = view.on_a_screen()
-        || view.agents.is_some()
-        || view.sessions.is_some()
-        || view.diff.is_some()
-        || view.cost.is_some()
-        || view.used.is_some();
+    let screen = view.own_screen();
     let adorned = |slot| match screen {
         true => Vec::new(),
         false => prompt_adornment_pieces(view, slot),
@@ -5905,6 +5906,7 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
         drawn.push(Line::from(spans));
     }
     drawn.push(field_edge('╰', '╯', width, border));
+    spread(&mut drawn);
     frame.render_widget(Paragraph::new(drawn), area);
     // A border that says something, such as that the line goes to the shell, keeps its color.
     let (lights, kind) = view.lights;
@@ -6156,10 +6158,10 @@ fn elapsed(ms: u64) -> String {
 
 /// `text` in at most `room` cells, ended with an ellipsis when it does not fit.
 ///
-/// Counted the way the terminal counts, one character at a time, so the result is
-/// never wider than the room it was given and never splits a character in half.
+/// Counted the way the terminal counts, so the result is never wider than the room it
+/// was given and never splits a symbol in half.
 pub(crate) fn clip(text: &str, room: usize) -> String {
-    if Span::raw(text).width() <= room {
+    if cells(text) <= room {
         return text.to_owned();
     }
     if room == 0 {
@@ -6168,9 +6170,7 @@ pub(crate) fn clip(text: &str, room: usize) -> String {
     // The ellipsis is a cell of its own, so the text keeps `room - 1`.
     let mut out = String::new();
     let mut used = 0;
-    for character in text.chars() {
-        let mut buffer = [0u8; 4];
-        let width = Span::raw(character.encode_utf8(&mut buffer).to_owned()).width();
+    for (character, width) in crate::cells::steps(text) {
         if used + width > room - 1 {
             break;
         }
@@ -6618,19 +6618,11 @@ fn lead(mark: char, style: Style) -> Vec<Span<'static>> {
 /// Returns the block's arrival count — its own rows before any gap — or zero if
 /// it drew nothing, so the caller can find the block before the next one
 /// without an empty reply resetting the rhythm.
-#[allow(clippy::too_many_arguments)]
 fn spaced(
     out: &mut Vec<Line<'static>>,
     block: &Block,
     after_tool: bool,
-    width: usize,
-    ink: Ink,
-    commands: CommandLevel,
-    live: usize,
-    expanded: bool,
-    suppress_thought: bool,
-    hide_timers: bool,
-    thinking_as: ThinkingVerbosity,
+    showing: Showing,
     stream: &mut ThoughtStream,
     cache: &mut MarkdownCache,
 ) -> (usize, usize) {
@@ -6639,24 +6631,12 @@ fn spaced(
     // a gap above nothing would be a second blank row where its neighbours only
     // asked for one.
     let mut lines = Vec::new();
-    let content = block_lines_stream(
-        &mut lines,
-        block,
-        width,
-        ink,
-        commands,
-        live,
-        expanded,
-        suppress_thought,
-        hide_timers,
-        thinking_as,
-        stream,
-        cache,
-    );
+    let content = block_lines_stream(&mut lines, block, showing, stream, cache);
     if lines.is_empty() {
         return (0, 0);
     }
-    let adjacent = commands == CommandLevel::Description && listed_command(block) && after_tool;
+    let adjacent =
+        showing.commands == CommandLevel::Description && listed_command(block) && after_tool;
     let gap = if adjacent { 0 } else { BLOCK_GAP };
     // The first block of a transcript draws its row too: the transcript is
     // bottom-anchored, so that row scrolls away rather than leaving the opening
@@ -6706,38 +6686,83 @@ fn block_lines(
     live: usize,
     expanded: bool,
 ) -> usize {
-    block_lines_stream(
-        out,
-        block,
+    let showing = Showing {
         width,
         ink,
         commands,
         live,
         expanded,
-        false,
-        false,
-        ThinkingVerbosity::Block,
+        suppress_thought: false,
+        hide_timers: false,
+        thinking: ThinkingVerbosity::Block,
+    };
+    block_lines_stream(
+        out,
+        block,
+        showing,
         &mut ThoughtStream::default(),
         &mut MarkdownCache::default(),
     )
 }
 
 /// One block's lines, keeping the streaming thought's bounded tail in `stream`.
-#[allow(clippy::too_many_arguments)]
-fn block_lines_stream(
-    out: &mut Vec<Line<'static>>,
-    block: &Block,
+/// How a block is drawn: what the frame and the settings say of it.
+#[derive(Clone, Copy)]
+struct Showing {
     width: usize,
     ink: Ink,
     commands: CommandLevel,
+    /// The rows a running command or thought may take.
     live: usize,
     expanded: bool,
     suppress_thought: bool,
     hide_timers: bool,
-    thinking_as: ThinkingVerbosity,
+    thinking: ThinkingVerbosity,
+}
+
+/// The rows of a block, ready to draw.
+fn block_lines_stream(
+    out: &mut Vec<Line<'static>>,
+    block: &Block,
+    showing: Showing,
     stream: &mut ThoughtStream,
     cache: &mut MarkdownCache,
 ) -> usize {
+    let before = out.len();
+    let arrived = block_rows(out, block, showing, stream, cache);
+    spread(&mut out[before..]);
+    arrived
+}
+
+/// Write the tabs of `lines` as the spaces they were measured as, since the renderer
+/// draws a tab as nothing.
+fn spread(lines: &mut [Line<'_>]) {
+    for line in lines {
+        for span in &mut line.spans {
+            if span.content.contains('\t') {
+                span.content = span.content.replace('\t', crate::cells::TAB).into();
+            }
+        }
+    }
+}
+
+fn block_rows(
+    out: &mut Vec<Line<'static>>,
+    block: &Block,
+    showing: Showing,
+    stream: &mut ThoughtStream,
+    cache: &mut MarkdownCache,
+) -> usize {
+    let Showing {
+        width,
+        ink,
+        commands,
+        live,
+        expanded,
+        suppress_thought,
+        hide_timers,
+        thinking: thinking_as,
+    } = showing;
     let before = out.len();
     match block {
         Block::User {
@@ -8239,8 +8264,10 @@ fn wrap_cells_guarded<T: Copy>(
     let mut current: Vec<(char, T)> = Vec::new();
     let mut used = 0usize;
     let mut index = 0usize;
+    let text: String = cells.iter().map(|&(ch, _)| ch).collect();
+    let wides: Vec<usize> = crate::cells::steps(&text).map(|(_, wide)| wide).collect();
     while let Some(&(ch, style)) = cells.get(index) {
-        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        let wide = wides[index];
         if used + wide > width && used > 0 {
             // If the overflow is a word, start it on the next row when the
             // current row has a space to end on. A space that overflows stays
@@ -8253,10 +8280,7 @@ fn wrap_cells_guarded<T: Copy>(
                 .filter(|&at| at > guard);
             if let Some(at) = split {
                 let tail = current.split_off(at);
-                used = tail
-                    .iter()
-                    .map(|&(c, _)| unicode_width::UnicodeWidthChar::width(c).unwrap_or(0))
-                    .sum();
+                used = wides[index - tail.len()..index].iter().sum();
                 rows.push(std::mem::take(&mut current));
                 current = tail;
                 continue;
@@ -8278,8 +8302,8 @@ fn wrap_cells_guarded<T: Copy>(
 fn clamp_styled(cells: &[(char, Style)], width: usize) -> Vec<(char, Style)> {
     let mut out = Vec::new();
     let mut used = 0usize;
-    for &(ch, style) in cells {
-        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+    let text: String = cells.iter().map(|&(ch, _)| ch).collect();
+    for (&(ch, style), (_, wide)) in cells.iter().zip(crate::cells::steps(&text)) {
         if used + wide > width {
             out.push(('…', style));
             break;
@@ -8340,9 +8364,7 @@ pub(crate) fn prompt_cursor(prompt: &str, cursor: usize, width: usize) -> (usize
 /// How many cells a line occupies, which is what the terminal measures: a
 /// character wider than one cell takes more of the row than it is long.
 fn cells(line: &str) -> usize {
-    line.chars()
-        .map(|ch| unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0))
-        .sum()
+    crate::cells::width(line)
 }
 
 /// How many rows the prompt needs, capped at what the layout gives it.
@@ -8390,12 +8412,13 @@ pub(crate) fn one_line(text: &str, width: usize) -> String {
 /// stop short of the whole line.
 fn prompt_clamp(line: &str, width: usize) -> (&str, bool) {
     let mut used = 0usize;
-    for (at, ch) in line.char_indices() {
-        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+    let mut at = 0;
+    for (ch, wide) in crate::cells::steps(line) {
         if used + wide > width {
             return (&line[..at], true);
         }
         used += wide;
+        at += ch.len_utf8();
     }
     (line, false)
 }
@@ -8403,8 +8426,7 @@ fn prompt_clamp(line: &str, width: usize) -> (&str, bool) {
 fn clamp(line: &str, width: usize) -> String {
     let mut out = String::new();
     let mut used = 0usize;
-    for ch in line.chars() {
-        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+    for (ch, wide) in crate::cells::steps(line) {
         if used + wide > width {
             out.push('…');
             break;

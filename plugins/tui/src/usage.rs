@@ -30,6 +30,7 @@ use crate::app::{App, notch, plain};
 use crate::clicks::{Clicked, Clicks, Zone};
 use crate::keymap::{Context, KeyAction, Keymap, Scroll};
 use crate::list;
+use crate::panes;
 
 pub(crate) use draw::draw;
 use sum::Fact;
@@ -249,10 +250,7 @@ impl Screen {
 
     /// What the cursor is on: where it was put, and the first row when that is gone.
     fn picked(&self) -> Place {
-        match self.places().contains(&self.at) {
-            true => self.at.clone(),
-            false => Place::Total,
-        }
+        panes::picked_of(&self.places(), &self.at, Place::Total)
     }
 
     pub(crate) fn mode(&self) -> Mode {
@@ -417,12 +415,7 @@ impl Screen {
         let Some(down) = notch(event) else {
             return false;
         };
-        let places = self.places();
-        let end = match down {
-            true => places.last(),
-            false => places.first(),
-        };
-        if end.is_none_or(|end| *end == self.picked()) {
+        if !panes::wheels(&self.places(), &self.picked(), down) {
             return false;
         }
         self.step(down);
@@ -431,16 +424,7 @@ impl Screen {
 
     /// Take what this session used. Says whether that is something new.
     fn counted(&mut self, report: Result<Option<SpendingReport>>) -> bool {
-        let report = match report {
-            Ok(report) => Ok(report),
-            // What is shown was right when it was asked for, and the next answer may be.
-            Err(_) if self.spending().is_some() => return false,
-            Err(error) => Err(plain(&error.to_string())),
-        };
-        let report = Some(report);
-        let new = self.session != report;
-        self.session = report;
-        new
+        panes::spent(&mut self.session, report)
     }
 }
 

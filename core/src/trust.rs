@@ -1878,7 +1878,7 @@ impl TrustStore {
     }
 
     fn read_state(&self) -> Result<StoreState, TrustError> {
-        let text = match files::read_text(&self.path, MOST_STORED) {
+        let text = match crate::config::read_own(&self.path, MOST_STORED) {
             Ok(Some(text)) => text,
             Ok(None) => return Ok(StoreState::default()),
             Err(error) => {

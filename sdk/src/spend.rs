@@ -118,6 +118,7 @@ impl From<SpendLimits> for SpendCap {
 
 /// Where a limit was set, which decides what it is called and how it is raised.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LimitSource {
     /// In the session's config.
     Config,

@@ -19,7 +19,6 @@ async-trait.workspace = true
 futures.workspace = true
 schemars = { workspace = true, optional = true }
 serde.workspace = true
-serde-saphyr.workspace = true
 serde_json.workspace = true
 servo-agent-sdk = { workspace = true, features = ["front-matter"] }
 sha2.workspace = true

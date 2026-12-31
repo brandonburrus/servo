@@ -46,14 +46,17 @@ impl Page {
 
     fn write(&mut self, x: usize, y: usize, text: &str, part: Part, emphasis: Modifier) -> usize {
         let mut at = x;
-        for glyph in text.chars() {
+        for glyph in crate::cells::clusters(text) {
             // A control character has no width and no place in a drawing.
-            let Some(width) = glyph.width() else { continue };
+            if glyph.chars().any(char::is_control) {
+                continue;
+            }
+            let width = crate::cells::width(glyph);
             if width == 0 {
                 if at > x && y < self.rows.len() {
                     let before = self.rows[y][x..at].iter_mut();
                     if let Some(cell) = before.rev().find(|cell| !cell.text.is_empty()) {
-                        cell.text.push(glyph);
+                        cell.text.push_str(glyph);
                     }
                 }
                 continue;

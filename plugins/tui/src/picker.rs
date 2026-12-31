@@ -322,36 +322,7 @@ pub(crate) fn draw_in_field(
     rows
 }
 
-/// One edge of the box, exactly `width` cells wide.
-///
-/// Every edge is built here and nowhere else, and the rule is what is left after the
-/// corners and whatever the edge carries: a corner cannot land inside the rows' own
-/// edge because nothing but this function decides where the edge ends. `ahead` sits
-/// against the left corner, `behind` against the right one, and the rule fills
-/// between them.
-pub(crate) fn seam(
-    corner: char,
-    close: char,
-    ahead: Vec<Span<'static>>,
-    behind: Vec<Span<'static>>,
-    width: usize,
-    palette: &Palette,
-) -> Line<'static> {
-    let dim = palette.style(Role::Dim);
-    let carried: usize = ahead
-        .iter()
-        .chain(behind.iter())
-        .map(Span::width)
-        .sum::<usize>()
-        + 2;
-    let rule = width.saturating_sub(carried);
-    let mut spans = vec![Span::styled(corner.to_string(), dim)];
-    spans.extend(ahead);
-    spans.push(Span::styled("─".repeat(rule), dim));
-    spans.extend(behind);
-    spans.push(Span::styled(close.to_string(), dim));
-    Line::from(spans)
-}
+pub(crate) use crate::list::{bottom, seam};
 
 /// The keys that move through a box and take a row. Over a line being typed they are the
 /// ones of a box that grants something, which no binding can give a character to.
@@ -434,20 +405,6 @@ fn top(width: usize, picker: &Picker, keys: &str, palette: &Palette) -> Line<'st
         false => ahead.push(Span::raw(" ")),
     }
     seam('╭', '╮', ahead, Vec::new(), width, palette)
-}
-
-/// The box's bottom edge, with the rows on screen against its end when the list is
-/// longer than the box.
-pub(crate) fn bottom(width: usize, range: Option<String>, palette: &Palette) -> Line<'static> {
-    let behind = match range.map(|range| list::fit(&range, width.saturating_sub(6))) {
-        Some(marker) => vec![
-            Span::raw(" "),
-            Span::styled(marker, palette.style(Role::Faint)),
-            Span::raw(" "),
-        ],
-        None => Vec::new(),
-    };
-    seam('╰', '╯', Vec::new(), behind, width, palette)
 }
 
 /// One row of the list: the label, what the row is known by beside it, and the

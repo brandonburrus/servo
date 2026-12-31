@@ -137,13 +137,9 @@ impl Painter {
 
     /// Act on one `ESC [ … m` sequence.
     fn sgr(&mut self, params: &str) {
-        let mut numbers = params
-            .split(';')
-            .map(|part| part.parse::<u16>().unwrap_or(0))
-            .collect::<Vec<_>>();
-        if numbers.is_empty() {
-            numbers.push(0);
-        }
+        let Some(numbers) = numbers(params) else {
+            return;
+        };
         let mut at = 0;
         while at < numbers.len() {
             match numbers[at] {
@@ -201,13 +197,47 @@ impl Painter {
     }
 }
 
-/// The colour an extended sequence names, and how many parameters it used.
+/// The parameters of a sequence that says how text is drawn, or `None` for one that
+/// says something else, such as a key mode, which also ends in `m`.
+fn numbers(params: &str) -> Option<Vec<u16>> {
+    let number = |part: &str| match part {
+        "" => Some(0),
+        part => part.parse::<u16>().ok(),
+    };
+    let mut numbers = Vec::new();
+    for part in params.split(';') {
+        let Some((first, rest)) = part.split_once(':') else {
+            numbers.push(number(part)?);
+            continue;
+        };
+        // The form with colons, which keeps what belongs to one parameter together.
+        let rest = rest.split(':').map(number).collect::<Option<Vec<_>>>()?;
+        match (number(first)?, rest.as_slice()) {
+            (4, [0, ..]) => numbers.push(24),
+            (4, _) => numbers.push(4),
+            (colour @ (38 | 48), [5, n]) => numbers.extend([colour, 5, *n]),
+            // A colour space can stand before the three.
+            (colour @ (38 | 48), [2, r, g, b] | [2, _, r, g, b]) => {
+                numbers.extend([colour, 2, *r, *g, *b]);
+            }
+            _ => {}
+        }
+    }
+    Some(numbers)
+}
+
+/// The colour an extended sequence names, and how many parameters it used. One that is
+/// cut short or names no colour takes the rest with it, so none of it is read as an
+/// attribute.
 fn extended(params: &[u16]) -> (Option<Color>, usize) {
+    let byte = |value: &u16| u8::try_from(*value).ok();
     match params {
-        [5, n, ..] => (Some(Color::Indexed(*n as u8)), 2),
-        [2, r, g, b, ..] => (Some(Color::Rgb(*r as u8, *g as u8, *b as u8)), 4),
-        [_, n, ..] => (Some(Color::Indexed(*n as u8)), 2),
-        _ => (None, 0),
+        [5, n, ..] => (byte(n).map(Color::Indexed), 2),
+        [2, r, g, b, ..] => {
+            let colour = byte(r).zip(byte(g)).zip(byte(b));
+            (colour.map(|((r, g), b)| Color::Rgb(r, g, b)), 4)
+        }
+        _ => (None, params.len()),
     }
 }
 

@@ -11271,6 +11271,10 @@
     "PageChoice": {
       "description": "One answer to choose.",
       "properties": {
+        "id": {
+          "description": "What an app knows this answer by, for one that it gives itself. The label is only for a person.",
+          "type": "string"
+        },
         "label": {
           "type": "string"
         },

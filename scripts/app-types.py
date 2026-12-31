@@ -156,6 +156,9 @@ class Method:
 @dataclass
 class Protocol:
     number: int
+    # What no schema says: how blocks are counted, and which characters nobody sees.
+    block_places: int
+    hidden: list[list[int]]
     decls: dict[str, Decl] = field(default_factory=dict)
     app_calls: list[Method] = field(default_factory=list)
     app_tells: list[Method] = field(default_factory=list)
@@ -323,8 +326,8 @@ def names_in(schema: object) -> set[str]:
     return {named(ref) for ref in re.findall(r'"\$ref": "([^"]+)"', json.dumps(schema))}
 
 
-def read_protocol(app: dict, session: dict) -> Protocol:
-    protocol = Protocol(app["protocol"])
+def read_protocol(app: dict, session: dict, facts: dict) -> Protocol:
+    protocol = Protocol(app["protocol"], facts["block_places"], facts["hidden_characters"])
     wanted: list[tuple[str, dict]] = [("RpcError", app["$defs"])]
 
     def method(name: str, of: dict, defs: dict) -> Method:
@@ -486,7 +489,18 @@ def write_typescript(protocol: Protocol) -> str:
     lines += [f"// {line}" for line in textwrap.wrap(about, 86)]
     lines += ["", "/** The version of the protocol, which an app names in `hello`. */"]
     lines.append(f"export const PROTOCOL = {protocol.number};")
+    # A space that breaks no line keeps the two of each together.
+    ranges = " ".join(f"[{start:#x},\N{NO-BREAK SPACE}{end:#x}]," for start, end in protocol.hidden)
+    wrapped = textwrap.wrap(ranges, 96, initial_indent="  ", subsequent_indent="  ")
     lines += [
+        "",
+        "/** The blocks an event can have: `seq.place` stands at `seq` times this and `place`. */",
+        f"export const BLOCK_PLACES = {protocol.block_places};",
+        "",
+        "/** The characters that nobody could see, as in Servo's `is_hidden`: from and to. */",
+        "export const HIDDEN_CHARACTERS: readonly (readonly [number, number])[] = [",
+        *(line.replace("\N{NO-BREAK SPACE}", " ") for line in wrapped),
+        "];",
         "",
         "/** A word that is newer than this app: any string, with the known ones still offered. */",
         "export type NewerWord = string & {};",
@@ -645,7 +659,8 @@ def write_samples(protocol: Protocol, to: Path) -> None:
 
 
 def main(arguments: list[str]) -> int:
-    schemas = [json.loads((SCHEMAS / f"{name}.json").read_text()) for name in ("rpc", "connection")]
+    names = ("rpc", "connection", "facts")
+    schemas = [json.loads((SCHEMAS / f"{name}.json").read_text()) for name in names]
     protocol = read_protocol(*schemas)
     match arguments:
         case ["--samples", to]:

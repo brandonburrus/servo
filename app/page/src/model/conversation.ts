@@ -701,6 +701,7 @@ export class Conversation extends Store {
   forget() {
     if (this.stage.is !== "needs") return;
     this.outbox = [];
+    this.desk.sends(this, false);
     this.sending = [];
     this.stands({ is: this.session ? "stored" : "new" });
   }
@@ -1565,6 +1566,7 @@ export class Conversation extends Store {
     const attached = line === undefined ? own : own.asArguments(text, line.replace(COMMAND, "").trim());
     const letter: Letter = { id, text, way, attached, marks, ...(line ? { line, own } : {}) };
     this.outbox.push(letter);
+    this.desk.sends(this, true);
     const waits = this.isWorking ? (way === "steer" ? "Now" : "Next") : this.sending.length ? "Next" : null;
     this.sending = [...this.sending, { id: letter.id, text: line ?? text, files: [...attached.of(text), ...loadFor(marks).pictures.map((it) => pictureOf(it.name, it.data))], waits }];
     this.changed();
@@ -1615,6 +1617,8 @@ export class Conversation extends Store {
         const handle = await this.open();
         const steers = this.isWorking && letter.way === "steer";
         const load = await this.upload(handle, letter);
+        // Servo began anew while files were read, and gave the handle to another session.
+        if (!load || this.handle !== handle) continue;
         await this.server.askIn(handle, steers ? "steer" : "send", { send_id: letter.id, text: letter.text, ...(letter.line ? { typed: letter.line } : {}), ...load });
         this.sent.set(letter.id, letter);
         this.outbox.shift();
@@ -1629,6 +1633,7 @@ export class Conversation extends Store {
       else this.fail(problem);
     } finally {
       this.isPumping = false;
+      if (!this.outbox.length) this.desk.sends(this, false);
       this.joins();
       this.changed();
     }
@@ -1661,6 +1666,7 @@ export class Conversation extends Store {
     const request = this.requests.get(id);
     if (request) return { beside: [{ from: FROM_GITHUB, text: written(request).beside }] };
     await attached.look(text);
+    if (this.handle !== handle) return null;
     const { files, excerpts, expand, beside: printed } = attached.loadOf(text);
     const attachments: string[] = [];
     for (const it of files) {

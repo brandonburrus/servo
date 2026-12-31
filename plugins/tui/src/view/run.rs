@@ -23,11 +23,12 @@ use servo_agent_sdk::{
 };
 
 use super::{
-    BLOCK_GAP, HINT, Ink, MARK, ThoughtStream, ansi, block_lines_stream, cells, clip, elapsed,
-    finished, labeled_lines, lead, printed_rows, prompt_lines, ran_rows, runs, spinner, tool_title,
-    turning, wrap_styled,
+    BLOCK_GAP, HINT, Ink, MARK, Showing, ThoughtStream, ansi, block_lines_stream, cells, clip,
+    elapsed, finished, labeled_lines, lead, printed_rows, prompt_lines, ran_rows, runs, spinner,
+    tool_title, turning, wrap_styled,
 };
 use crate::app::{Block, Conversation, ToolState};
+use crate::cells;
 use crate::links;
 use crate::markdown::MarkdownCache;
 
@@ -543,20 +544,27 @@ impl RunOutput {
         pieces
     }
 
+    /// How a block is drawn here, where nothing is opened or withheld.
+    fn showing(&self, width: usize) -> Showing {
+        Showing {
+            width,
+            ink: self.ink,
+            commands: self.look.commands,
+            live: RUNNING_ROWS,
+            expanded: false,
+            suppress_thought: false,
+            hide_timers: false,
+            thinking: self.look.thinking,
+        }
+    }
+
     /// The rows of a block that has no thought and no reply in it.
     fn thought_free_lines(&self, rows: &mut Vec<Line<'static>>, at: usize, width: usize) {
         if let Some(block) = self.conversation.blocks.get(at) {
             block_lines_stream(
                 rows,
                 block,
-                width,
-                self.ink,
-                self.look.commands,
-                RUNNING_ROWS,
-                false,
-                false,
-                false,
-                self.look.thinking,
+                self.showing(width),
                 &mut ThoughtStream::default(),
                 &mut MarkdownCache::default(),
             );
@@ -568,14 +576,7 @@ impl RunOutput {
         block_lines_stream(
             &mut rows,
             block,
-            width,
-            self.ink,
-            self.look.commands,
-            RUNNING_ROWS,
-            false,
-            false,
-            false,
-            self.look.thinking,
+            self.showing(width),
             &mut self.thought,
             &mut self.markdown,
         );
@@ -760,6 +761,9 @@ fn escaped(out: &mut String, row: &Line<'static>) {
             true => span.content.trim_end(),
             false => &span.content,
         };
+        // The last step before the bytes reach the terminal, so nothing it would act
+        // on gets there, whatever laid the row out.
+        let text = &*cells::drawn(text);
         if text.is_empty() {
             continue;
         }

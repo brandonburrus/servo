@@ -99,6 +99,8 @@ class SelectTest(unittest.TestCase):
         self.assertTrue(planned["app"])
         self.assertTrue(self.plan("app/page/src/servo-protocol.ts")["app"])
         self.assertTrue(self.plan("Taskfile.yml")["app"])
+        # The app reads and answers the pages of `/undo` in a view of its own.
+        self.assertTrue(self.plan("plugins/checkpoints/src/undo.rs")["app"])
         for path in ("Cargo.lock", "core/src/lib.rs"):
             with self.subTest(path=path):
                 self.assertFalse(self.plan(path)["app"])
