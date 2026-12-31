@@ -72,7 +72,7 @@ def build_run_command(
 class ServoAgent(BaseInstalledAgent):
     """Run the Servo binary inside a Harbor environment."""
 
-    capabilities: ClassVar[AgentCapabilities] = AgentCapabilities()
+    capabilities: ClassVar[AgentCapabilities] = AgentCapabilities(skills=True)
     MODEL_CONNECTION: ClassVar[ModelConnectionSpec] = ModelConnectionSpec(
         agent_provider_access=ProviderAccess(
             api_key_candidate_names=[KEY], base_url_candidate_names=[]
@@ -148,10 +148,12 @@ class ServoAgent(BaseInstalledAgent):
         del context
         identity = await self._agent_identity(environment)
         await self._upload_instruction(environment, instruction, identity)
+        # Some tasks bring skills, in a folder of the container.
+        skills = {"skills": {"global_dirs": [self.skills_dir]}} if self.skills_dir else {}
         command = build_run_command(
             logs_dir=self.environment_logs_dir,
             instruction_path=PurePosixPath(REMOTE_INSTRUCTION_PATH),
-            config=self._servo_config,
+            config={**self._servo_config, **skills},
             limit_usd=self._limit_usd,
             seconds=self._seconds,
         )

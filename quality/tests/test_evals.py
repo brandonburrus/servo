@@ -380,7 +380,20 @@ def test_two_builds_are_compared(tmp_path: Path, capsys: pytest.CaptureFixture[s
         ]
         write_files(tmp_path / side, {"trials.jsonl": "\n".join(map(json.dumps, lines)) + "\n{"})
     assert cli.main(["evals", "compare", str(tmp_path / "old"), str(tmp_path / "new")]) == 0
-    assert "- Score: better: +100 points" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "- Score: better: +100 points" in said
+    assert "tasks that both ran" not in said
+
+
+def test_a_report_says_when_it_compares_only_some_tasks() -> None:
+    records = [
+        {"task": task, "arm": arm, "score": 1.0, "error": None, "counts": {}}
+        | {"cost_usd": 0.1, "seconds": 60}
+        for task, repeats in (("often", 2), ("once", 1))
+        for arm in ("off", "on")
+        for _ in range(repeats)
+    ]
+    assert "the 1 of 2 tasks that both ran" in compare_arms("wide", ("off", "on"), records)
 
 
 def test_a_script_is_a_session_of_what_was_typed_and_pasted(tmp_path: Path) -> None:
