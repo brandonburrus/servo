@@ -4,7 +4,7 @@ import { colored } from "../model/colors";
 import { Diff, languageOf } from "../model/diff";
 import { destination } from "../model/rich";
 import { output, spelled } from "../model/seen";
-import { sentence } from "../model/words";
+import { capital, sentence } from "../model/words";
 import { Icon } from "./icons";
 import { Lines } from "./Lines";
 import { Grow } from "./Parts";
@@ -12,10 +12,14 @@ import { OpenLink, Rich } from "./Rich";
 
 const TONES: Record<string, string> = {
   prose: "--ink", heading: "--ink", accent: "--accent", key: "--accent", steer: "--accent", user: "--accent", paste: "--c2",
-  queued: "--need", warn: "--need", alert: "--bad", agent: "--c3", workflow: "--c4", session: "--c13", shell: "--c8",
+  queued: "--need", warn: "--need", alert: "--bad", agent: "--c3", workflow: "--flow", session: "--c13", shell: "--c8",
   github_open: "--ok", github_merged: "--c3", github_closed: "--bad",
 };
 export const toneOf = (role: Servo.Role | null | undefined) => `var(${TONES[role ?? "dim"] ?? "--dim"})`;
+
+/** A value begins small in the terminal. One that begins with a command or a name stays, so only words that begin a text of Servo's are here. */
+const PLAIN = /^(yes|no|on|off|never|none|nobody|not|user|project|your|the|as|a|an|asks|allowed|refused|unknown|any|every|only)(?=[ ,.]|$)/u;
+const valued = (text: string) => (PLAIN.test(text) ? capital(text) : text);
 
 /** Some text in the color of its job. */
 export const Cell = ({ it }: { it: Servo.BrowserCell }) =>
@@ -170,7 +174,7 @@ export function PageParts({ parts }: { parts: Servo.PagePart[] }) {
         Array.isArray(it) ? (
           <dl key={at}>
             {it.map((one, n) => (
-              <Fragment key={n}><dt>{spelled(one.name)}</dt><dd style={{ color: toneOf(one.tone ?? "prose") }}>{spelled(one.value)}</dd></Fragment>
+              <Fragment key={n}><dt>{spelled(one.name)}</dt><dd style={{ color: toneOf(one.tone ?? "prose") }}>{spelled(valued(one.value))}</dd></Fragment>
             ))}
           </dl>
         ) : <Part key={at} it={it} />)}

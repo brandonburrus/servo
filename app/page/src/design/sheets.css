@@ -12,7 +12,7 @@
 .sheet::backdrop{background:rgba(0,0,0,.18)}
 .sheet>header{display:flex;align-items:center;gap:10px;min-height:32px;flex:none}.sheet>header h2{margin:0;font-size:18px;line-height:24px;font-weight:650;flex:1}
 .sheet>footer{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex:none;min-height:26px}.cut2{flex:1;font-size:13px;line-height:20px;color:var(--dim);overflow-wrap:anywhere}
-.sheet .sback{margin:0 -4px 0 -8px}
+.sheet .sback{margin:0 0 0 -8px}
 .sbody{flex:1 1 auto;min-height:0;margin:-4px;padding:4px;scroll-padding:4px;overflow:auto;display:flex;flex-direction:column;gap:12px}.sbody>*{flex:none}
 .sgroups{display:flex;flex-direction:column;gap:18px}
 .sfind{display:flex;align-items:center;gap:7px;height:30px;width:200px;padding:0 10px;border-radius:15px;box-sizing:border-box}.sfind input{flex:1;min-width:0;width:0}
