@@ -32,11 +32,13 @@ fn main() {
         )
         .manage(servo::Servo::default())
         .manage(opened::Opened::default())
+        .manage(commands::Saves::default())
         .manage(terminals::Terminals::default())
         // A page that starts again knows nothing of the terminals it had.
         .on_page_load(|page, load| {
             if load.event() == PageLoadEvent::Started {
                 page.state::<terminals::Terminals>().end(page.label());
+                quick::records(page.label(), false);
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -49,6 +51,7 @@ fn main() {
             commands::choose_folder,
             opened::opened,
             commands::choose_save,
+            commands::saved,
             commands::choose_files,
             commands::copied_files,
             commands::open_link,
@@ -121,7 +124,10 @@ fn main() {
                 WindowEvent::Moved(_) if window.label() == look::MAIN => {
                     let _ = look::remember(window.app_handle());
                 }
+                // The keys of a shortcut are pressed in the window that asks for them.
+                WindowEvent::Focused(false) => quick::records(window.label(), false),
                 WindowEvent::Destroyed => {
+                    quick::records(window.label(), false);
                     let (app, label) = (window.app_handle().clone(), window.label().to_owned());
                     std::thread::spawn(move || app.state::<servo::Servo>().close(&label));
                 }

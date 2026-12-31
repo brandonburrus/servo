@@ -73,6 +73,40 @@ describe.skipIf(!SERVO)("the quick window", { timeout: 30_000 }, () => {
       expect(linesOf(place.conversation!).filter((it) => it.startsWith("user"))).toEqual(["user: Make a thing", "user: And more"]);
     }));
 
+  test("reaches the same session after Servo began anew, also one that nobody looks at", () =>
+    opened([
+      { text: "word ".repeat(40), pause: 0.05, to: "First" }, { text: "First again.", to: "First" }, { text: "Second one.", to: "Second" },
+    ], async ({ desk, host, panel, fresh }) => {
+      expect(await panel.send("First", fresh)).toBeNull();
+      await until("it works", () => knownOf(desk).works.length === 1);
+      const first = knownOf(desk).works[0]!;
+      const { child } = host;
+      host.kill();
+      await until("Servo is there again", () => host.child !== child && desk.server.state.is === "ready");
+      expect(desk.hasOpen(first.session)).toBe(false);
+      // It is opened before the first one is again, so it has the handle that one had.
+      expect(await panel.send("Second", fresh)).toBeNull();
+      await until("both are listed", () => desk.items().length === 2);
+      const second = desk.items().find((it) => it.id !== first.session)!;
+      expect(await panel.send("For the first", { ...fresh, session: first.session })).toBeNull();
+      const said = (id: string) => {
+        const it = desk.conversation(id)!;
+        if (!it.viewers) desk.shows(it);
+        return linesOf(it).filter((line) => line.startsWith("user"));
+      };
+      await until("each has its own", () => said(first.session).length === 2 && said(second.id).length === 1);
+      expect(said(first.session)).toEqual(["user: First", "user: For the first"]);
+      expect(said(second.id)).toEqual(["user: Second"]);
+    }));
+
+  test("sends the message of a new session that Servo lost before it was open", () =>
+    opened([{ text: "Made." }], async ({ desk, host, panel, fresh }) => {
+      host.kill();
+      await host.gone;
+      expect(await panel.send("Make a thing", fresh)).toBeNull();
+      await until("it is there", () => desk.items().length === 1);
+    }));
+
   test("shows a session that asks, and doesn't send past the question", () =>
     opened([{ run: ["touch hi.txt"] }, { text: "Done." }], async ({ desk, host, place, panel, fresh }) => {
       expect(await panel.send("Say hi", fresh)).toBeNull();

@@ -179,7 +179,8 @@ only what happens there.
   "deny"}`. A project can deny, and not allow.
 - **A click can lead to another site.** The browser stops before it, asks, and goes on or stays. A
   redirect is the same.
-- **The owner goes anywhere** in a tab without being asked. When the tab ends up at a site that is not
+- **The owner goes anywhere** in a tab without being asked: where they type, and where their click leads. Only what they
+  type is let through to a server on this computer or in the local network. When the tab ends up at a site that is not
   allowed, the model can neither see nor use it until that is answered.
 - **While nobody is there** it follows
   [`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached). A session that should
@@ -207,9 +208,10 @@ One lets the model go there. The other lets a page send there what it holds, wit
   It holds until the app quits. A site that the model may open is not on that list by itself. `canvas.sites` will settle
   it in config, once there are [pages](canvases.md#sites).
 - **When such a page goes to another site by itself**, without a click or a key in the 2 seconds
-  before, it stays where it is, also for a site that may be opened, and the bottom line says so. The address could carry
+  before, it stays where it is, whoever has the tab, also for a site that may be opened, and the bottom line says so. A new
+  tab that a page wants without a click is not opened either. The address could carry
   something. A redirect counts as what led to it. A script that waits for a click gets past that, and what it sends goes
-  to a site that the owner allowed.
+  to a site that the owner allowed, or where their own click led.
 - **A page of another site** loads what it likes from the internet, or few sites would work. It
   reaches nothing on this computer or in the local network.
 

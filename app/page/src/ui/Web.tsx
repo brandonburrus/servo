@@ -227,6 +227,10 @@ function barOf(at: Conversation, browser: Browser, leaf: Leaf | null): Said | nu
   if (leaf?.wish) {
     return { icon: "hand", says: spelled(leaf.wish), isNeed: true, acts: [["No", () => browser.refuse(leaf)], ["Take over", () => browser.take(leaf)]] };
   }
+  if (tab?.holder === "owner" && tab.stayed) {
+    const says = `The page wanted to go to ${spelled(tab.stayed)} by itself, and stayed`;
+    return { icon: "hand", says, isNeed: true, isShort: true, acts: isUnseen(leaf!) ? [] : [["Give back", () => browser.giveBack(leaf!)]] };
+  }
   if (leaf && isUnseen(leaf)) return { says: "Only you see this tab", isShort: true, acts: [] };
   if (leaf && tab?.holder === "owner") {
     return { icon: "hand", says: "You have it. Servo waits, and doesn’t see the page", isNeed: true, acts: [["Give back", () => browser.giveBack(leaf)]] };

@@ -606,8 +606,7 @@ export class Browser extends Store {
       isInView: () => leaf.isInView,
       isElsewhere: (address) => this.profileOf(address) !== leaf.profile,
       elsewhere: async (address) => {
-        // The owner went there, or the model may.
-        await this.names(address);
+        // Where the owner or the model went is let through already, and what a page leads to is not for that.
         return this.profileOf(address) === leaf.profile ? null : this.opens(leaf, address);
       },
     };
@@ -685,7 +684,7 @@ export class Browser extends Store {
     const admitted = await this.views.admit(this, this.need(profile));
     const { view, wire } = await this.views.open(admitted, {
       touched: () => leaf.view === view && this.touched(leaf),
-      wants: (it) => leaf.view === view && this.wants(leaf, it),
+      wants: (address, isByClick) => leaf.view === view && this.wants(leaf, address, isByClick),
       gives: (it) => (leaf.view === view ? this.gives(leaf, view, it) : this.views.take(view, it.id, false)),
       writes: (it) => leaf.view === view && leaf.writing.hears(it),
       crashed: () => {
@@ -693,6 +692,7 @@ export class Browser extends Store {
         leaf.hasCrashed = true;
         this.changed();
       },
+      closed: () => leaf.view === view && this.close(leaf),
     });
     if (!this.leaves.includes(leaf)) {
       this.views.close(view);
@@ -720,15 +720,16 @@ export class Browser extends Store {
     return tab;
   }
 
-  private wants(from: Leaf, address: string) {
-    const isOwners = from.tab?.holder === "owner";
+  private wants(from: Leaf, address: string, isByClick: boolean) {
+    const isOwners = from.tab?.holder === "owner" && isByClick;
     if (!addressOf(address)) return;
     // The model hears of it with its step, and opens it when it wants to.
     if (!isOwners) return from.tab?.say(`The page wants a new tab for ${address.slice(0, 200)}`);
-    void this.goes(address, this.plus(from.isShared));
+    void this.goes(address, this.plus(from.isShared), false);
   }
 
   private touched(leaf: Leaf) {
+    leaf.tab?.touch();
     if (leaf.isShared) this.take(leaf);
   }
 
@@ -752,15 +753,15 @@ export class Browser extends Store {
     }
   }
 
-  /** Go to what the owner typed. */
-  async goes(typed: string, leaf: Leaf | null = this.shown ?? this.plus()) {
+  /** Go to what the owner typed, or where a page leads after their click, which lets no more through. */
+  async goes(typed: string, leaf: Leaf | null = this.shown ?? this.plus(), isTyped = true) {
     if (!leaf) return;
     const address = addressOf(typed);
     leaf.problem = address ? null : "That is not an address";
     this.changed();
     if (!address) return;
     try {
-      await this.names(address);
+      if (isTyped) await this.names(address);
       const tab = await this.tabOf(leaf, address);
       const wrong = await tab.visit(address);
       if (wrong && !wrong.includes("ERR_ABORTED")) leaf.problem = `${siteOf(address)} did not open: ${wrong.replace("net::", "")}`;

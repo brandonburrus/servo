@@ -195,8 +195,13 @@ export class Undo extends Store {
     if (method === "ui.page.ask") {
       // The dialog showed what becomes of each file, and the owner pressed `Restore` there.
       const { question } = params as Servo.AskOnPage;
-      const yes = (question.choices ?? []).findIndex((it) => it.label === "Restore");
-      answer(this.isRestoring && yes >= 0 ? { answer: { chosen: yes } } : {});
+      const yes = (question.choices ?? []).findIndex((it) => it.id === "restore");
+      if (this.isRestoring && yes < 0) {
+        this.said = "This Servo asks something that the app can't answer. Use `/undo` in a terminal.";
+        this.isRestoring = false;
+        this.changed();
+      }
+      answer(this.isRestoring ? { answer: { chosen: yes } } : {});
       return true;
     }
     return false;

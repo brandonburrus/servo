@@ -176,7 +176,7 @@ What the context menu does:
   menu's `Show` has `Archived`, which lists them dimmed, and [using one brings it back](session-library.md#archiving). A
   session that runs has no `Archive` and no `Delete…`.
 - **`Export…` asks for the form**, [Markdown or JSON](session-library.md#exporting), and for Markdown whether to include
-  thinking. It says that keys which Servo does not know may still be in it. macOS then asks where to save.
+  thinking. It says that keys which Servo does not know may still be in it. macOS then asks where to save. A file that the owner replaces stays until the new one is whole.
 - **`Delete…` says what goes and what stays** before it does anything: the messages and agents, the size, the cost that leaves the
   totals, and the branch or worktree that is kept. `Cancel` has the keyboard. When it would lose [the only copy of some
   work](session-library.md#deleting), the dialog says that first.
@@ -598,7 +598,7 @@ strikethrough, and `#123` as a link in a project on GitHub.
 - **Inline code shorter than 28 characters stays on one line**, except in a narrow column.
 - **No word stands alone on the last line of a paragraph**, once the paragraph is complete. While it is written, its words stay where they are.
 - **A `mermaid` fence is drawn as a picture** by [mermaid](https://mermaid.js.org) itself, in the
-  app's colors, whatever the fence says about its look. The library is part of the app and runs in a worker that can't reach the network, and gets the
+  app's colors, whatever the fence says about its look. The library is part of the app and runs in a worker that can't reach the network, since its script comes with a policy of its own, and gets the
   text of the fence and nothing else. One that takes longer than 8 seconds is given up. `Show source` switches to the text, which is also what is shown
   while the fence is open, when it does not parse, and when it has characters that can't be seen. A diagram wider than its place scrolls and can be opened in a dialog
   over the whole window.
@@ -1143,7 +1143,9 @@ and act only by opening the app.
 
 | What happens | What the app does |
 |---|---|
-| `servo rpc` ends or does not answer for 10 seconds | Starts it again up to 3 times in a minute, then says so with a button. Sessions go on. The field keeps its text, and sending waits |
+| `servo rpc` ends or does not answer for 10 seconds | Starts it again up to 3 times in a minute, then says so with a button. Sessions go on. The field keeps its text, and sending waits. While the app waits for an answer and hears nothing for 5 seconds, it asks whether Servo is there |
+| Servo speaks another version of the protocol than the app | Says so, and that the app needs an update. Trying again would change nothing, so there is no button |
+| Chromium closes a page by itself | Its tab closes |
 | No network | The turn retries and fails as in the terminal, and the conversation says so. Everything stored can still be read |
 | A project's folder is gone | Its sessions can be read. A message to one says which folder is missing |
 | A file is too large to show, is no text, or is gone | Says which, in place of its text. A picture is shown |
@@ -1157,7 +1159,7 @@ and act only by opening the app.
 | No model is configured | Opens the guided setup of [provider setup](provider-setup.md) in place of the window, also when there are workspaces already. The owner can leave it, and `Choose a model` under the field opens it again |
 | A project is not trusted | Shows the question with the files it is about, before anything of the project loads |
 | Servo's home belongs to a newer Servo | Says which version is needed, and offers the update |
-| The shell does not answer | Goes on with macOS's own environment, and says which tools may be missing |
+| The shell does not answer, or prints without end | Goes on with macOS's own environment, and says which tools may be missing |
 
 ## Performance targets
 

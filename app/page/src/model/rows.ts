@@ -1,4 +1,5 @@
 import type * as Servo from "servo-protocol";
+import { BLOCK_PLACES } from "servo-protocol";
 import type { Commands } from "./pace";
 import * as Words from "./words";
 
@@ -47,11 +48,11 @@ export interface Held {
 /** `<seq>.<place>` as one number. */
 export function orderOf(id: Servo.BlockId): number | null {
   const found = /^(\d+)\.(\d+)$/.exec(id);
-  return found ? Number(found[1]) * 4096 + Number(found[2]) : null;
+  return found ? Number(found[1]) * BLOCK_PLACES + Number(found[2]) : null;
 }
 
 /** The last order that a block of the event `seq` can have. */
-export const lastOf = (seq: number) => seq * 4096 + 4095;
+export const lastOf = (seq: number) => (seq + 1) * BLOCK_PLACES - 1;
 
 const blank = (text: string) => !text.trim();
 

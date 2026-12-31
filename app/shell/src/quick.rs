@@ -21,7 +21,7 @@ use serde_json::{Map, Value};
 use std::{
     cell::OnceCell,
     sync::{
-        Mutex, PoisonError,
+        Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -60,8 +60,8 @@ enum Shows {
 static SHOWS: Mutex<Option<Shows>> = Mutex::new(None);
 /// Whether the page is there and hears what it should show. Before that, the panel would open with nothing on it.
 static HEARS: AtomicBool = AtomicBool::new(false);
-/// Whether the owner presses the keys of a new shortcut, which then are no command to the app.
-static RECORDS: AtomicBool = AtomicBool::new(false);
+/// The window in which the owner presses the keys of a new shortcut, which then are no command to the app.
+static RECORDS: Mutex<Option<String>> = Mutex::new(None);
 
 struct Panel {
     panel: Retained<NSPanel>,
@@ -83,7 +83,21 @@ pub fn is_open() -> bool {
 }
 
 pub fn is_recording() -> bool {
-    RECORDS.load(Ordering::Relaxed)
+    recording().is_some()
+}
+
+fn recording() -> MutexGuard<'static, Option<String>> {
+    RECORDS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The window begins to listen for a shortcut, or does no more, as when it goes. Only it can end that.
+pub fn records(window: &str, is_on: bool) {
+    let mut now = recording();
+    if is_on {
+        *now = Some(window.to_owned());
+    } else if now.as_deref() == Some(window) {
+        *now = None;
+    }
 }
 
 pub fn set_up(app: &AppHandle, look: &Look) -> tauri::Result<()> {
@@ -97,6 +111,7 @@ pub fn set_up(app: &AppHandle, look: &Look) -> tauri::Result<()> {
         // It has to answer a shortcut at once, however long ago the last one was.
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
         .on_navigation(|url| url.scheme() == "tauri")
+        .on_web_resource_request(look::guard)
         .build()?;
     look.scale(&page);
     app.run_on_main_thread(|| {
@@ -394,7 +409,7 @@ pub async fn quick_open(app: AppHandle) {
 #[tauri::command]
 pub async fn quick_hide(app: AppHandle) -> Result<(), String> {
     HEARS.store(true, Ordering::Relaxed);
-    RECORDS.store(false, Ordering::Relaxed);
+    records(QUICK, false);
     app.run_on_main_thread(|| {
         *SHOWS.lock().unwrap_or_else(PoisonError::into_inner) = None;
         PANEL.with(|it| {
@@ -409,8 +424,8 @@ pub async fn quick_hide(app: AppHandle) -> Result<(), String> {
 
 /// The owner begins or stops to press the keys of a new shortcut.
 #[tauri::command]
-pub async fn quick_records(is_on: bool) {
-    RECORDS.store(is_on, Ordering::Relaxed);
+pub async fn quick_records(window: WebviewWindow, is_on: bool) {
+    records(window.label(), is_on);
 }
 
 /// Take `key` for the quick window, such as `Alt+Cmd+KeyS`, or none. It says why it can't be that one.
@@ -451,6 +466,15 @@ mod tests {
 
     fn rect(x: f64, y: f64, width: f64, height: f64) -> NSRect {
         NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
+    }
+
+    #[test]
+    fn only_the_window_that_listens_for_a_shortcut_ends_that() {
+        records(SETTINGS, true);
+        records(MAIN, false);
+        assert!(is_recording());
+        records(SETTINGS, false);
+        assert!(!is_recording());
     }
 
     #[test]
