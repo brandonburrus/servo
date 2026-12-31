@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommittedPayload, Error, Event, EventPayload, LimitReached, LimitSource, ModelRef, Result, SessionId, Spend,
-    SpendLimit, Spending, counts_as_request,
+    CommittedPayload, Error, Event, EventPayload, LimitReached, LimitSource, ModelRef, Result,
+    SessionId, Spend, SpendLimit, Spending, counts_as_request,
 };
 
 use crate::child::ChildHost;
@@ -275,7 +275,9 @@ pub(crate) async fn count_unread(tree: &Tree, top: &SessionId) -> Result<()> {
 /// it.
 pub(crate) async fn count_limited(tree: &Tree, session: &SessionId) -> Result<()> {
     let on = |limit: &SpendLimit| limit.above.clone().unwrap_or_else(|| session.clone());
-    let needs_logs = |limit: &&SpendLimit| limit.source != LimitSource::Run || tree.run_since(&on(limit)).is_some();
+    let needs_logs = |limit: &&SpendLimit| {
+        limit.source != LimitSource::Run || tree.run_since(&on(limit)).is_some()
+    };
     match tree.limits(session).iter().rfind(needs_logs) {
         Some(highest) => count_unread(tree, &on(highest)).await,
         None => Ok(()),

@@ -15,8 +15,8 @@
 use std::collections::HashMap;
 
 use servo_agent_sdk::{
-    CacheTtl, LimitReached, LimitSource, ModelRef, PriceTable, Pricing, SessionId, Spend, SpendCap, SpendLimit,
-    Usage, cost_of_reply,
+    CacheTtl, LimitReached, LimitSource, ModelRef, PriceTable, Pricing, SessionId, Spend, SpendCap,
+    SpendLimit, Usage, cost_of_reply,
 };
 
 /// As many sessions as can sit one below another. The bound keeps a log that names
@@ -135,7 +135,11 @@ pub(super) struct Total {
 impl Total {
     /// What `limit` covers of the requests that were sent.
     fn covered(&self, limit: &SpendLimit) -> Spend {
-        if limit.source == LimitSource::Run { self.live } else { self.spent }
+        if limit.source == LimitSource::Run {
+            self.live
+        } else {
+            self.spent
+        }
     }
 
     /// What `limit` is judged against: a reserved request is a used one.

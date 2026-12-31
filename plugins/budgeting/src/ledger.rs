@@ -375,11 +375,7 @@ impl Parser {
                 ..
             } => {
                 let next = self.ledger.requests.len();
-                if self
-                    .rounds
-                    .sent(&turn_id, &req_id, attempt, next)
-                    .is_none()
-                {
+                if self.rounds.sent(&turn_id, &req_id, attempt, next).is_none() {
                     self.push_request(
                         RequestRecord {
                             turn_id: Some(turn_id),

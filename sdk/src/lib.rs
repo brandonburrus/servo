@@ -388,8 +388,8 @@ pub use manager::{
     ConfigAdmin, ConfigDraft, CreateOpts, ForkChanges, ForkFiles, ForkOpts, ForkStart, Forked,
     ListFilter, Listing, OpenOptions, Opened, Placed, PluginAdmin, Presentation, Reconnected,
     ResumeOpts, ResumeTarget, SessionControl, SessionSurfaces, Sessions, StartupAnswer,
-    StartupQuestion, StartupStep, StricterRule, Taken, ThemeAdmin, WorktreeAdmin, WorktreeChoice,
-    WorktreeRemoved,
+    StartupQuestion, StartupStep, StricterRule, Taken, ThemeAdmin, TurnHold, WorktreeAdmin,
+    WorktreeChoice, WorktreeRemoved,
 };
 #[cfg(feature = "plugin")]
 pub use manifest::{
@@ -535,8 +535,8 @@ pub use skill_sources::{KnownSkill, SkillDraft, SkillSources, SkillSourcesHandle
 pub use snippet::{Snippet, SnippetInk, SnippetReader, SnippetSpan};
 #[cfg(feature = "plugin")]
 pub use spend::{
-    COST_UNITS_PER_USD, LimitReached, LimitSource, Spend, SpendCap, SpendKind, SpendLimit, Spending,
-    format_count, format_usd,
+    COST_UNITS_PER_USD, LimitReached, LimitSource, Spend, SpendCap, SpendKind, SpendLimit,
+    Spending, format_count, format_usd,
 };
 #[cfg(feature = "plugin")]
 pub use spending::{

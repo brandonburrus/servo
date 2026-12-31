@@ -623,7 +623,11 @@ fn the_limit_on_the_run_is_listed_first_for_the_session_it_is_on() {
         ]
     );
     tree.limit_run(&top, FREE);
-    assert!(tree.limits(&agent).iter().all(|limit| limit.source != LimitSource::Run));
+    assert!(
+        tree.limits(&agent)
+            .iter()
+            .all(|limit| limit.source != LimitSource::Run)
+    );
 }
 
 fn cost(micros: u64) -> SpendCap {

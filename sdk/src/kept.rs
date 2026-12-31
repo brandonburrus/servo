@@ -95,13 +95,7 @@ impl Rounds {
     /// The host gives every try of a request a new id, so a retry is told from a new
     /// request by its attempt number, and its reply arrives under the id of the try that
     /// worked.
-    pub fn sent(
-        &mut self,
-        turn: &TurnId,
-        req: &ReqId,
-        attempt: u32,
-        next: usize,
-    ) -> Option<usize> {
+    pub fn sent(&mut self, turn: &TurnId, req: &ReqId, attempt: u32, next: usize) -> Option<usize> {
         let again = self
             .last
             .as_ref()
