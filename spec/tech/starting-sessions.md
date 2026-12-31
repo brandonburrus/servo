@@ -272,12 +272,13 @@ servo run --trust --deny "git push" "fix the flaky test"
 
 Servo starts without what the owner or the project added to it, to tell whether that is the cause of a problem.
 
-- **Still on**: `core`, `tui`, `secrets`, `sandbox`, `budgeting`, `compaction`, `context`, and the plugin of the model's
-  provider, with their settings. So the sandbox, permission rules, redaction, and budget limits hold, and a stored
-  session reads as it did. A project's own rules that only tighten these still apply.
+- **Still on**: `core`, `tui`, `secrets`, `sandbox`, `budgeting`, `compaction`, `context`, `reviewer`, and the plugin of
+  the model's provider, with their settings. So the sandbox, permission rules, command review in `auto`, redaction, and
+  budget limits hold, and a stored session reads as it did. A project's own rules that only tighten these still apply.
 - **Off**: every other plugin, and with them skills, hooks, MCP servers, instruction files, and agents.
 - **Hooks are off, also one that blocks commands.** That is the one protection `--simple` drops.
-- A plugin that another flag needs stays on, such as `worktree` with `--worktree`.
+- A plugin that another flag needs stays on: `worktree` with `--worktree` or `--fork`, `agents` with `--agent`, and
+  `workflows` with `--workflow`.
 - The terminal is given the line as `FrontendStart::notice`. It says `Simple start: skills, hooks, MCP servers, and instructions are off` for as long as it is open, and
   `servo run` says it once on stderr.
 - **Refused from a `bash` call**, because of those hooks.

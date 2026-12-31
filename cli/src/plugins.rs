@@ -57,8 +57,9 @@ pub(crate) fn install(program: &str, plugins: Vec<Arc<dyn Plugin>>) {
 }
 
 /// What a `--simple` start keeps, beside the plugin of each provider: what the person's
-/// rules, keys, and limits are kept by, and what a stored session is read with.
-const SIMPLE: [&str; 7] = [
+/// rules, keys, and limits are kept by, who reviews a command in the mode `auto`, and what
+/// a stored session is read with.
+const SIMPLE: [&str; 8] = [
     "core",
     "tui",
     "secrets",
@@ -66,6 +67,7 @@ const SIMPLE: [&str; 7] = [
     "budgeting",
     "compaction",
     "context",
+    "reviewer",
 ];
 
 /// What a surface says for as long as a `--simple` start lasts.
@@ -88,15 +90,6 @@ pub(crate) fn simple(needed: &[&str]) -> Vec<ConfigOverride> {
             })
         })
         .collect()
-}
-
-/// Whether `overrides` are those of a `--simple` start, which has nothing of an Agent Plugin.
-pub(crate) fn is_simple(overrides: &[ConfigOverride]) -> bool {
-    ["skills", "hooks", "mcp"].iter().all(|id| {
-        overrides
-            .iter()
-            .any(|it| it.key == [*id, "disabled"] && it.value == Value::Bool(true))
-    })
 }
 
 /// Whether `plugin` registers a provider, asked with no settings, which need not be

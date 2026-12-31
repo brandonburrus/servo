@@ -231,7 +231,8 @@ fn serve() -> Result<Option<Answer>, Fail> {
         .map_err(|error| failure("the session's process could not read what to open", &error))?;
     // Before there is a child that would stay behind.
     let _ = leaving.join();
-    let start: Start = serde_json::from_slice(&asked)
+    // Before anything reads the config, which finds the key among its variables.
+    let start = start::heard(&asked)
         .map_err(|error| failure("the session's process could not read what to open", &error))?;
     crate::driving_runtime()?.block_on(host(start))
 }

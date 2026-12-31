@@ -905,3 +905,21 @@ fn the_files_of_one_line_are_limited_together() {
         "{refused:?}"
     );
 }
+
+#[test]
+fn a_simple_start_keeps_the_plugin_that_another_option_uses() {
+    let needed = |uses| super::needed(uses);
+    let worktree = servo_agent_plugin_worktree::ID;
+    let workflows = servo_agent_plugin_workflows::ID;
+    assert!(needed(super::Uses::default()).is_empty());
+    let fork = super::Uses {
+        fork: true,
+        ..super::Uses::default()
+    };
+    assert_eq!(needed(fork), [worktree]);
+    let workflow = super::Uses {
+        workflow: true,
+        ..super::Uses::default()
+    };
+    assert_eq!(needed(workflow), [workflows]);
+}

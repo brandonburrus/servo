@@ -268,7 +268,8 @@ fn installed_packages(sources: &Sources, host: &HostContext) -> Packages {
     let Some(home) = host.servo_home() else {
         return Packages::default();
     };
-    if plugins::is_simple(&sources.overrides) {
+    // A simple start has nothing of an Agent Plugin.
+    if sources.simple() {
         return Packages::default();
     }
     let config = match servo_agent_core::load_packages_config(sources) {
@@ -587,6 +588,7 @@ pub(crate) fn sources_at(
 ) -> Result<Sources, Fail> {
     Ok(with_cwd(process_sources().map_err(fail_from)?, cwd)
         .with_project_config(policy)
+        .with_simple(overrides.simple)
         .with_overrides(&overrides.overrides)
         .with_overrides(&overrides.entries.now())
         .with_run_trust(overrides.trust.clone())

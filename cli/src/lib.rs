@@ -93,8 +93,8 @@ use servo_agent_sdk::{
 use app::Given;
 
 use args::{
-    Access, Command, Fail, InspectArgs, PluginArgs, Reopen, RunArgs, SandboxArgs, SessionArgs,
-    TerminalArgs,
+    Access, AutomationArgs, Command, Fail, InspectArgs, PluginArgs, Reopen, RunArgs, SandboxArgs,
+    SessionArgs, TerminalArgs,
 };
 use driver::Driver;
 use verbs::{Load, Needs, Verb};
@@ -209,10 +209,11 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
     {
         return usage(fail);
     }
-    // Before anything is started, so that nothing finds the file.
+    // Before anything is started, so that nothing finds the file. A command that starts no
+    // session leaves it for the one that does.
     if access == Access::Human
         && let Some(path) = std::env::var_os("SERVO_API_KEY_FILE").filter(|path| !path.is_empty())
-        && let Err(error) = servo_agent_core::hold_key(std::path::Path::new(&path))
+        && let Err(error) = take_key(&invocation.command, std::path::Path::new(&path))
     {
         return usage(Fail::new(
             format!("could not take the key from $SERVO_API_KEY_FILE: {error}"),
@@ -599,10 +600,12 @@ fn run_task(
 /// one, which the person typed for the same key or not.
 fn run_settings(args: &RunArgs, mut overrides: Vec<ConfigOverride>) -> Given {
     if args.simple {
-        overrides.extend(plugins::simple(&needed(
-            &args.worktree,
-            args.agent.is_some(),
-        )));
+        overrides.extend(plugins::simple(&needed(Uses {
+            worktree: matches!(args.worktree, WorktreeChoice::New(_)),
+            fork: args.fork,
+            agent: args.agent.is_some(),
+            workflow: args.workflow.is_some(),
+        })));
     }
     let mut entries = Vec::new();
     for (globs, rule) in [(&args.allow, "allow"), (&args.deny, "deny")] {
@@ -618,12 +621,22 @@ fn run_settings(args: &RunArgs, mut overrides: Vec<ConfigOverride>) -> Given {
     }
 }
 
-/// The plugins a `--simple` start keeps because another option uses them.
-fn needed(worktree: &WorktreeChoice, agent: bool) -> Vec<&'static str> {
-    let worktree = matches!(worktree, WorktreeChoice::New(_));
+/// The options of a start that lean on a plugin.
+#[derive(Clone, Copy, Debug, Default)]
+struct Uses {
+    worktree: bool,
+    fork: bool,
+    agent: bool,
+    workflow: bool,
+}
+
+/// The plugins a `--simple` start keeps because another option uses them. A fork gets a
+/// worktree of its own, so it uses that plugin too.
+fn needed(uses: Uses) -> Vec<&'static str> {
     [
-        worktree.then_some(servo_agent_plugin_worktree::ID),
-        agent.then_some(servo_agent_plugin_agents::PLUGIN_ID),
+        (uses.worktree || uses.fork).then_some(servo_agent_plugin_worktree::ID),
+        uses.agent.then_some(servo_agent_plugin_agents::PLUGIN_ID),
+        uses.workflow.then_some(servo_agent_plugin_workflows::ID),
     ]
     .into_iter()
     .flatten()
@@ -839,6 +852,27 @@ fn frontend_for(
     Ok((chosen, config.tui()))
 }
 
+/// Hold the key at `path`, and remove the file when `command` starts a session.
+fn take_key(command: &Command, path: &std::path::Path) -> std::io::Result<()> {
+    let starts_a_session = matches!(
+        command,
+        Command::Tui(_)
+            | Command::Run(_)
+            | Command::Rpc
+            | Command::Acp { .. }
+            | Command::Web(_)
+            | Command::Session(
+                SessionArgs::Resume(_) | SessionArgs::Send(_) | SessionArgs::Wait(_)
+            )
+            | Command::Automation(AutomationArgs::Run { .. })
+    );
+    if starts_a_session {
+        servo_agent_core::hold_key(path)
+    } else {
+        servo_agent_core::read_key(path).map(drop)
+    }
+}
+
 /// Whether somebody is at a terminal that can show the list of sessions.
 fn lists_on_screen() -> bool {
     use std::io::IsTerminal as _;
@@ -884,10 +918,12 @@ fn surface(
         _ => None,
     };
     if terminal.simple {
-        overrides.extend(plugins::simple(&needed(
-            &terminal.worktree,
-            terminal.agent.is_some(),
-        )));
+        overrides.extend(plugins::simple(&needed(Uses {
+            worktree: matches!(terminal.worktree, WorktreeChoice::New(_)),
+            fork: terminal.fork,
+            agent: terminal.agent.is_some(),
+            workflow: false,
+        })));
     }
     let overrides = Given {
         simple: terminal.simple,
