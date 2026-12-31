@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use jiff::Timestamp;
 
 use super::files::{Findings, Writer};
-use super::source::{Address, Ref, check_ref, whole_commit};
+use super::source::{Address, Ref, check_ref, shortened_commit, whole_commit};
 use super::{PackageError, files};
 
 /// The longest output of a git command that lists something.
@@ -164,6 +164,14 @@ impl Fetching<'_> {
                     (Reached::Tag(written.clone()), tag)
                 } else if remote.of(&branch).is_some() {
                     (Reached::Branch(written.clone()), branch)
+                } else if shortened_commit(written) {
+                    return Err(self.failed(
+                        &format!(
+                            "{written} is a shortened commit, and another commit can be made to \
+                             match it. Write all 40 digits"
+                        ),
+                        "write all 40 digits of the commit, or the name of a tag or a branch",
+                    ));
                 } else {
                     return Err(self.failed(
                         &format!("it has no branch and no tag called {written}"),

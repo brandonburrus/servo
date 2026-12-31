@@ -56,8 +56,8 @@ its own.
 | `<repository>@<sha>` | Exactly that commit | No |
 | A folder (`./`, `/`, or `~/` in front) | A copy of the folder | Only by `update` by hand |
 
-- **A commit is pinned by its whole SHA**, of 40 or 64 hex digits. A shorter one is refused, because another commit can be made to
-  match it. It has to be on a branch or a tag of the repository, because GitHub also serves the commits of forks under the
+- **A commit is pinned by its whole SHA**, of 40 or 64 hex digits. A shorter one is never taken for a commit, because another commit
+  can be made to match it: a tag or a branch of exactly that name is taken, and without one it is refused. It has to be on a branch or a tag of the repository, because GitHub also serves the commits of forks under the
   address of the original. One that is not is refused.
 - **`<name>` picks one plugin from a list.** A repository with a `marketplace.json`, in `.claude-plugin/`, `.agents/plugins/`, `.github/plugin/`, `.plugin/`, or the root,
   the first that is there, can hold many plugins or point to other repositories. Without a name, and with no plugin in the root, the command lists the names and

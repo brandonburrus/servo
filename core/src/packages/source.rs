@@ -167,13 +167,8 @@ impl Ref {
         if let Some(commit) = whole_commit(written) {
             return Ok(Self::Commit(commit));
         }
-        let hex = written.chars().all(|c| c.is_ascii_hexdigit());
-        if hex && (7..64).contains(&written.len()) {
-            return Err(format!(
-                "{written} is a shortened commit, and another commit can be made to match it. \
-                 Write all 40 digits"
-            ));
-        }
+        // One that reads like a shortened commit can be a tag or a branch, which only the
+        // repository can say.
         check_ref(written)?;
         Ok(Self::Named(written.to_owned()))
     }
@@ -183,6 +178,12 @@ impl Ref {
 pub(super) fn whole_commit(written: &str) -> Option<String> {
     let hex = written.chars().all(|c| c.is_ascii_hexdigit());
     (hex && matches!(written.len(), 40 | 64)).then(|| written.to_ascii_lowercase())
+}
+
+/// Whether `written` reads like the start of a commit, which is not taken for one.
+pub(super) fn shortened_commit(written: &str) -> bool {
+    let hex = written.chars().all(|c| c.is_ascii_hexdigit());
+    hex && (7..64).contains(&written.len())
 }
 
 /// The rules that git has for the name of a branch, and no more.
