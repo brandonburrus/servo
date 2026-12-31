@@ -18,7 +18,7 @@ const costOf = (it: Servo.SpendingCost | null | undefined) =>
 type Entry = Parameters<typeof usageOf>[0][number];
 
 export function UsageDialog({ at, desk, offers, close }: { at: Conversation; desk: Desk; offers: Servo.ModelOffers | null; close: () => void }) {
-  const [scope, setScope] = useState<Scope>("This project");
+  const [scope, setScope] = useState<Scope>(at.isChat ? "This session" : "This project");
   const [range, setRange] = useState(1);
   const [read, setRead] = useState<Partial<Record<Scope, { entries: Entry[]; notes: string[] } | Problem>>>({});
   useEffect(() => {
@@ -80,7 +80,7 @@ export function UsageDialog({ at, desk, offers, close }: { at: Conversation; des
       )}
     >
       <Segments label="Count" style={{ alignSelf: "flex-start" }}>
-        {SCOPES.map((one) => <button key={one} type="button" className={`sg ${one === scope ? "on" : ""}`} aria-pressed={one === scope} onClick={() => setScope(one)}>{one}</button>)}
+        {SCOPES.filter((one) => !at.isChat || one !== "This project").map((one) => <button key={one} type="button" className={`sg ${one === scope ? "on" : ""}`} aria-pressed={one === scope} onClick={() => setScope(one)}>{one}</button>)}
       </Segments>
       <div className="scroll sbody" style={{ gap: 20, minHeight: 220 }}>
         {it instanceof Problem ? <Told isError text={it.message} hint={it.hint} />

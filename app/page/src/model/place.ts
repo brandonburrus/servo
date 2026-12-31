@@ -6,7 +6,7 @@ import { runsHere } from "./own";
 import { NewProject } from "./project";
 import type * as Servo from "servo-protocol";
 import { Problem } from "./server";
-import { itemsOf } from "./sidebar";
+import { CHATS, itemsOf } from "./sidebar";
 import { type From, fromPull } from "./starts";
 import { Store } from "./store";
 
@@ -55,12 +55,16 @@ export class Place extends Store {
   branchCalls = 0;
   /** The new project that the owner is asked about. */
   project: NewProject | null = null;
+  /** The project that the chat in view is about to become. */
+  chatProject: NewProject | null = null;
   quits: () => void = () => {};
   private past: Spot[] = [];
   private at = -1;
   private halls: Hall[] = [];
   /** The workspace that was in view last. */
   private last: string | null = null;
+  /** The same, without the chats. */
+  private lastFolder: string | null = null;
 
   constructor(readonly desk: Desk) {
     super();
@@ -155,9 +159,14 @@ export class Place extends Store {
   toPage(page: Page) {
     this.go({ page });
   }
-  /** The workspace that is in view. */
+  /** The workspace that is in view, or `CHATS`. */
   get root(): string | null {
-    return this.conversation?.root ?? this.hall?.root ?? this.last ?? this.desk.lists.groups[0]?.root ?? null;
+    return this.conversation?.root ?? this.hall?.root ?? this.last ?? this.desk.lists.groups[0]?.root ?? (this.desk.own.chats ? CHATS : null);
+  }
+  /** The workspace that is in view or was last, for what needs one. A chat has none. */
+  get folder(): string | null {
+    const { root } = this;
+    return root !== CHATS ? root : (this.lastFolder ?? this.desk.lists.groups[0]?.root ?? null);
   }
 
   /** What is in view when these are gone: the session used last, or a new one. */
@@ -240,7 +249,9 @@ export class Place extends Store {
     const at = next instanceof Conversation ? next : null;
     const agent = (at && "agent" in spot && spot.agent && at.agent(spot.agent)) || null;
     if (next === (old ?? this.hall ?? this.page) && agent === left && !this.inspector && !("inspect" in spot)) return;
+    this.lastFolder = this.folder;
     this.last = this.root;
+    this.chatProject = null;
     this.hall = next instanceof Hall ? next : null;
     this.page = "page" in spot ? spot.page : null;
     this.conversation = at;
@@ -371,9 +382,23 @@ export class Place extends Store {
 
   /** Ask about a new project, or stop asking. */
   projects(asks: boolean) {
-    // The first start shows its own page.
-    if (asks && (this.project || this.desk.first)) return;
+    const { first } = this.desk;
+    // Past its first step the first start has a folder.
+    if (asks && (this.project || (first && (first.step !== "Folder" || first.isBusy)))) return;
     this.project = asks ? new NewProject(this) : null;
+    this.changed();
+  }
+
+  /** The chat in view, if it can become a project: it has begun, and is not busy. */
+  get canMakeProject(): boolean {
+    const at = this.conversation;
+    return !!at?.isChat && !!at.session && !at.isBlank && !at.isBusy;
+  }
+  /** Ask about the project that the chat in view is to become, or stop asking. */
+  makesProject(asks: boolean) {
+    if (asks && !this.canMakeProject) return;
+    if (asks && (this.agent || this.inspector)) this.enter(null);
+    this.chatProject = asks ? new NewProject(this, this.conversation) : null;
     this.changed();
   }
 }

@@ -79,20 +79,26 @@ export interface Section {
 export interface Lists {
   waiting: Item[];
   pinned: Item[];
+  /** The sessions without a project. They stand apart however the others are grouped. */
+  chats: Group;
   /** Every workspace. They have their sessions when these are grouped by workspace. */
   groups: Group[];
   sections: Section[];
 }
 
 export const itemsOf = (lists: Lists): Item[] =>
-  [lists.waiting, lists.pinned, ...lists.groups.map((it) => it.items), ...lists.sections.map((it) => it.items)].flat();
+  [lists.waiting, lists.pinned, lists.chats.items, ...lists.groups.map((it) => it.items), ...lists.sections.map((it) => it.items)].flat();
 
 /** How many sessions of a workspace are shown before the owner asks for the rest, and of all together. */
 export const SHOWN = 10;
 export const SHOWN_IN_ALL = 40;
 
 export const nameOf = (root: string) => root.split("/").findLast(Boolean) ?? root;
-export const rootOf = (row: Servo.SessionRow) => row.root ?? row.cwd;
+/** What stands for the project of a chat, which has none: each one works in a folder of its own. A project has a whole path. */
+export const CHATS = "chats";
+export const CHATS_SPACE = { name: "Chats", root: CHATS, icon: CHATS, color: null } as const satisfies Servo.Workspace;
+export const NO_CHATS: Group = { ...CHATS_SPACE, isMissing: false, items: [], more: 0, waiting: 0, isOff: false };
+export const rootOf = (row: Servo.SessionRow) => (row.chat ? CHATS : (row.root ?? row.cwd));
 
 /** The latest first. */
 export const byUse = (a: Item, b: Item) => b.used - a.used || (a.id < b.id ? 1 : -1);
@@ -127,7 +133,7 @@ export function listsOf(
   },
 ): Lists {
   const view = now.view ?? VIEW;
-  const byRoot = new Map<string, Item[]>();
+  const byRoot = new Map<string, Item[]>([[CHATS, []]]);
   for (const it of workspaces) byRoot.set(it.root, []);
   for (const row of rows) {
     if (isAgent(row) || (row.archived && !view.archived)) continue;
@@ -150,30 +156,33 @@ export function listsOf(
   const waiting: Item[] = [];
   const pinned: Item[] = [];
   const others: Item[] = [];
-  const groups = [...byRoot].map(([root, all]) => {
+  const made = [...byRoot].map(([root, all]) => {
     const calm = all.filter((it) => !waits(it));
     const pins = calm.filter((it) => it.isPinned);
     const rest = calm.filter((it) => !it.isPinned && fits(it));
     waiting.push(...all.filter(waits));
     pinned.push(...pins.filter(fits));
-    others.push(...rest);
-    const known = workspaces.find((it) => it.root === root);
+    const isChats = root === CHATS;
+    if (!isChats) others.push(...rest);
+    const known: Servo.Workspace | undefined = isChats ? CHATS_SPACE : workspaces.find((it) => it.root === root);
     const group: Group = {
       root, name: known?.name ?? nameOf(root), icon: known?.icon ?? null,
       color: known?.color ?? null, isMissing: known?.missing ?? false,
-      ...(view.group === "workspace" ? cut(rest, root, SHOWN) : { items: [], more: 0 }),
+      ...(isChats || view.group === "workspace" ? cut(rest, root, SHOWN) : { items: [], more: 0 }),
       waiting: all.length - calm.length, isOff: isFiltered(view) && !rest.length,
     };
     return { group, used: all.reduce((latest, it) => Math.max(latest, it.used), -Infinity) };
   });
   waiting.sort((a, b) => (a.since ?? a.used) - (b.since ?? b.used) || (a.id < b.id ? -1 : 1));
+  const chats = made.find((it) => it.group.root === CHATS)!.group;
+  const groups = made.filter((it) => it.group !== chats);
   groups.sort((a, b) => (a.used === b.used ? (a.group.root < b.group.root ? -1 : 1) : b.used - a.used));
   const section = (id: Section["id"], name: string, all: Item[]): Section => ({ id, name, ...cut(all, id, SHOWN_IN_ALL) });
   const sections =
     view.group === "workspace" ? []
     : view.group === "none" ? [section("all", "", others)]
     : RANK.map((state) => section(state, STATES[state], others.filter((it) => it.state === state))).filter((it) => it.items.length);
-  return { waiting, pinned: pinned.sort(order), groups: groups.map((it) => it.group), sections };
+  return { waiting, pinned: pinned.sort(order), chats, groups: groups.map((it) => it.group), sections };
 }
 
 /** An agent's session is part of the one that started it. */
@@ -189,7 +198,7 @@ function firstOf(items: Item[], most: number): Item[] {
 
 export function itemOf(row: Servo.SessionRow, known: Known): Item {
   const item: Item = {
-    id: row.id, name: row.title ?? "New session", used: Date.parse(row.updated_at) || 0,
+    id: row.id, name: row.title ?? (row.chat ? "New chat" : "New session"), used: Date.parse(row.updated_at) || 0,
     root: rootOf(row), state: "idle", branch: row.branch ?? null, pull: known.pullOf?.(row) ?? null,
     from: row.source === "automation" ? "automation" : !known.own || known.own.has(row.id) ? "app" : "terminal",
     isPinned: row.pinned === true, isArchived: row.archived === true,
@@ -231,6 +240,7 @@ export function heldAs(next: Lists, shown: Lists): Lists {
   return {
     waiting: ordered(next.waiting, shown.waiting, (it) => it.id),
     pinned: ordered(next.pinned, shown.pinned, (it) => it.id),
+    chats: { ...next.chats, items: ordered(next.chats.items, shown.chats.items, (it) => it.id) },
     sections: next.sections.map((it) => ({ ...it, items: ordered(it.items, parts.get(it.id) ?? [], (one) => one.id) })),
     groups: ordered(next.groups, shown.groups, (it) => it.root).map((group) => ({
       ...group, items: ordered(group.items, before.get(group.root) ?? [], (it) => it.id),

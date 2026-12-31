@@ -6,6 +6,7 @@ import { GitHub } from "./github";
 import { spelled } from "./seen";
 import { Problem } from "./server";
 import { Setup } from "./setup";
+import { CHATS } from "./sidebar";
 import { Store } from "./store";
 
 const STEPS = ["Folder", "Trust", "Provider", "Model", "Permissions", "GitHub"] as const;
@@ -65,6 +66,7 @@ export function broughtBy(need: Servo.TrustNeed): Brought[] {
 /** The first start: a folder, whether it is trusted, and who runs the models. */
 export class Start extends Store {
   step: Step = "Folder";
+  /** The project, or `CHATS` for none. */
   folder: string | null = null;
   need: Servo.TrustNeed | null = null;
   problem: Problem | null = null;
@@ -153,6 +155,15 @@ export class Start extends Store {
       else await this.afterTrust();
     });
 
+  /** Go on without a project, so there is no folder to trust. */
+  chat = () =>
+    this.does(async () => {
+      await this.desk.server.ready();
+      this.folder = CHATS;
+      this.need = null;
+      await this.afterTrust();
+    });
+
   trust = () =>
     this.does(async () => {
       const { folder, need } = this;
@@ -203,7 +214,7 @@ export class Start extends Store {
   private async toGitHub() {
     if (this.from) return this.finish();
     // What was asked at the start may not be answered yet, and the step must not depend on that.
-    await this.github.read([this.folder!]);
+    await this.github.read(this.folder === CHATS ? [] : [this.folder!]);
     this.asksGitHub = this.github.standing?.via === "none";
     if (!this.asksGitHub) return this.finish();
     this.step = "GitHub";
@@ -214,7 +225,7 @@ export class Start extends Store {
   async finish() {
     this.github.cancel();
     if (this.from) return this.desk.hasSetUp(null, this.from === "model" ? null : this.from);
-    this.desk.hasSetUp(await this.desk.add(this.folder!), null);
+    this.desk.hasSetUp(this.folder === CHATS ? CHATS : await this.desk.add(this.folder!), null);
   }
 
   close() {

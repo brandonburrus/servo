@@ -4,6 +4,7 @@ import logos from "../design/logos.json";
 import spaces from "../design/spaces.json";
 import ui from "../design/ui.json";
 import work from "../design/work.json";
+import { CHATS } from "../model/sidebar";
 import type { Kind } from "../model/words";
 
 const styleOf = (text: string) =>
@@ -76,6 +77,7 @@ export function SpaceIcon({ icon, color, size = 16, stroke }: {
   icon: string | null; color: string | null; size?: number; stroke?: number;
 }) {
   const isPlain = useContext(PlainSpaces);
+  if (icon === CHATS) return <Ui of="message-circle" color="var(--dim)" size={size} {...(stroke ? { stroke } : {})} />;
   const it = (!isPlain && icon && drawnAs.get(icon)) || drawnAs.get("folder")!;
   const own = !isPlain && color && COLORS[color.toLowerCase()];
   return <Line d={it.d} low={it.low ?? 0} size={size} color={own ? `var(${own})` : "var(--dim)"} {...(stroke ? { stroke } : {})} />;
