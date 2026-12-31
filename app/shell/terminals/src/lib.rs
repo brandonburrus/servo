@@ -187,6 +187,10 @@ impl Terminal {
 impl Drop for Terminal {
     fn drop(&mut self) {
         self.shared.change(|it| it.is_closed = true);
+        // One that ended has no number any more, and another program of the owner's can have it now.
+        if self.shared.flow().ended.is_some() {
+            return;
+        }
         // As when a window of Terminal is closed: the shell hears that, and tells what runs in it.
         let mut shell = self.shell.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = shell.kill();
@@ -254,6 +258,45 @@ fn tell(shared: &Shared, master: &Master, own: Option<u32>, heard: &impl Fn(Said
         if now.is_none() || name.is_some() {
             ran = now;
             heard(Said::Runs(name));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Debug, Clone, Default)]
+    struct Counts(Arc<AtomicUsize>);
+    impl ChildKiller for Counts {
+        fn kill(&mut self) -> io::Result<()> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+        fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+            Box::new(self.clone())
+        }
+    }
+
+    #[test]
+    fn only_a_shell_that_still_runs_is_hung_up() {
+        for (ended, signals) in [(None, 1), (Some(Instant::now()), 0)] {
+            let size = Size {
+                columns: 80,
+                rows: 24,
+            };
+            let pair = native_pty_system().openpty(size.into()).unwrap();
+            let shared = Arc::new(Shared::default());
+            shared.change(|it| it.ended = ended);
+            let hung_up = Counts::default();
+            drop(Terminal {
+                master: Arc::new(Mutex::new(pair.master)),
+                typed: mpsc::channel().0,
+                shell: Mutex::new(Box::new(hung_up.clone())),
+                shared,
+            });
+            assert_eq!(hung_up.0.load(Ordering::Relaxed), signals);
         }
     }
 }

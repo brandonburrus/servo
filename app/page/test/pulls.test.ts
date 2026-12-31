@@ -269,6 +269,15 @@ describe("signing in to GitHub", () => {
     github.cancel();
     expect(calls.length).toBe(1);
   });
+
+  test("can be taken back before there is a code, which is not shown then", async () => {
+    const { github, calls, next } = setUp();
+    void github.signIn();
+    github.cancel();
+    expect(calls.map((it) => it.method)).toEqual(["github.sign_in", "github.cancel"]);
+    await next({ code: "AB-CD", expires_in: 900, url: "u" });
+    expect([github.code, github.problem, github.isBusy]).toEqual([null, null, false]);
+  });
 });
 
 /** The app's state against a real `servo rpc`, and a `gh` that knows two pull requests. */

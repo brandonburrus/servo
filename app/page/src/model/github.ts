@@ -86,8 +86,19 @@ export class GitHub extends Store {
   signIn = () =>
     this.does(async () => {
       this.isWaiting = false;
-      this.code = await this.server.ask("github.sign_in", {});
+      const mine = (this.asking = {});
+      try {
+        const code = await this.server.ask("github.sign_in", {});
+        if (this.asking === mine) this.code = code;
+      } catch (error) {
+        // One that was cancelled has nothing to say.
+        if (this.asking === mine) throw error;
+      } finally {
+        if (this.asking === mine) this.asking = null;
+      }
     });
+  /** Stands for the sign-in whose code is on its way. */
+  private asking: object | null = null;
   /** Copy the code, and open the page that asks for it. */
   open = () => {
     if (!this.code) return;
@@ -97,8 +108,9 @@ export class GitHub extends Store {
     this.changed();
   };
   cancel = () => {
-    if (!this.code) return;
+    if (!this.code && !this.asking) return;
     this.code = null;
+    this.asking = null;
     this.isWaiting = false;
     this.server.call("github.cancel", {}, () => {});
     this.changed();

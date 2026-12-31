@@ -7,7 +7,7 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
     path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
-    sync::{Mutex, OnceLock, PoisonError, mpsc},
+    sync::{Arc, Mutex, OnceLock, PoisonError, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -23,7 +23,8 @@ pub enum Said {
 
 struct Running {
     child: Child,
-    input: Option<ChildStdin>,
+    /// Whoever writes has it for that long, so that nobody else waits for them.
+    input: Arc<Mutex<ChildStdin>>,
 }
 
 #[derive(Default)]
@@ -37,8 +38,11 @@ pub struct Servo {
 const MOST_LINES: usize = 500;
 /// How much of its standard error is kept.
 const MOST_SAID: usize = 4096;
-/// How long one that nobody needs any more has to end.
+/// How long one that nobody needs any more has to end. It may be renewing the sign-in to GitHub, which would be
+/// lost if it were cut off.
 const ENDS: Duration = Duration::from_secs(10);
+/// How long the app waits for that when it ends too.
+const MOMENT: Duration = Duration::from_secs(2);
 
 impl Servo {
     fn running(&self) -> std::sync::MutexGuard<'_, HashMap<String, Running>> {
@@ -71,7 +75,8 @@ impl Servo {
             .spawn()
             .map_err(|error| format!("Servo did not start: {error}"))?;
         let (output, errors) = (child.stdout.take(), child.stderr.take());
-        let input = child.stdin.take();
+        let input = child.stdin.take().ok_or("Servo has no input")?;
+        let input = Arc::new(Mutex::new(input));
         let running = Running { child, input };
         self.running().insert(window.to_owned(), running);
         let said = thread::spawn(move || errors.map(last_of).unwrap_or_default());
@@ -103,11 +108,10 @@ impl Servo {
     }
 
     pub fn send(&self, window: &str, line: &str) -> io::Result<()> {
-        let mut running = self.running();
-        let input = running
-            .get_mut(window)
-            .and_then(|it| it.input.as_mut())
-            .ok_or(io::ErrorKind::BrokenPipe)?;
+        let input = self.running().get(window).map(|it| it.input.clone());
+        let input = input.ok_or(io::ErrorKind::BrokenPipe)?;
+        // It waits for as long as Servo does not read, and only the next line of this window waits with it.
+        let mut input = input.lock().unwrap_or_else(PoisonError::into_inner);
         input.write_all(line.as_bytes())?;
         input.write_all(b"\n")?;
         input.flush()
@@ -115,32 +119,43 @@ impl Servo {
 
     /// Close what it reads, and wait a moment for it to end.
     pub fn close(&self, window: &str) {
-        // The others go on meanwhile.
-        let Some(Running { mut child, input }) = self.running().remove(window) else {
-            return;
-        };
-        drop(input);
-        let until = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < until && matches!(child.try_wait(), Ok(None)) {
-            thread::sleep(Duration::from_millis(10));
+        if let Some(mut child) = self.let_go(window)
+            && !has_ended(&mut child, MOMENT)
+        {
+            thread::spawn(move || stop(child, ENDS - MOMENT));
         }
     }
 
-    /// Let it end by itself, without waiting. One that does not is stopped.
+    /// Let it end by itself, without waiting.
     pub fn end(&self, window: &str) {
-        let running = self.running().remove(window);
-        if let Some(Running { mut child, input }) = running {
-            // It may be renewing the sign-in to GitHub, which would be lost if it were cut off.
-            drop(input);
-            thread::spawn(move || {
-                let until = Instant::now() + ENDS;
-                while Instant::now() < until && matches!(child.try_wait(), Ok(None)) {
-                    thread::sleep(Duration::from_millis(10));
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-            });
+        if let Some(child) = self.let_go(window) {
+            thread::spawn(move || stop(child, ENDS));
         }
+    }
+
+    /// Its input closes with this, or once the line is written that is on its way.
+    fn let_go(&self, window: &str) -> Option<Child> {
+        self.running().remove(window).map(|it| it.child)
+    }
+}
+
+/// Whether it ends in `most`.
+fn has_ended(child: &mut Child, most: Duration) -> bool {
+    let until = Instant::now() + most;
+    while matches!(child.try_wait(), Ok(None)) {
+        if Instant::now() >= until {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    true
+}
+
+/// Stop one that does not end in `most`. Either way nothing is left of it.
+fn stop(mut child: Child, most: Duration) {
+    if !has_ended(&mut child, most) {
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
@@ -187,6 +202,46 @@ mod tests {
     fn sending_without_a_servo_is_an_error() {
         let error = Servo::default().send("main", "{}").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    /// One that runs `line` in place of Servo.
+    fn runs(servo: &Servo, window: &str, line: &str) -> u32 {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", line])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (id, input) = (child.id(), child.stdin.take().unwrap());
+        let input = Arc::new(Mutex::new(input));
+        servo
+            .running()
+            .insert(window.into(), Running { child, input });
+        id
+    }
+
+    #[test]
+    fn one_that_does_not_read_holds_up_nobody_else() {
+        let servo = Arc::new(Servo::default());
+        runs(&servo, "main", "exec sleep 5");
+        runs(&servo, "settings", "exec cat > /dev/null");
+        let (writer, (done, wrote)) = (servo.clone(), mpsc::channel());
+        thread::spawn(move || done.send(writer.send("main", &"x".repeat(1024 * 1024))));
+        // More than a pipe holds, so it is still at it.
+        assert!(wrote.recv_timeout(Duration::from_millis(300)).is_err());
+        let began = Instant::now();
+        servo.send("settings", "{}").unwrap();
+        servo.close("settings");
+        servo.end("main");
+        assert!(began.elapsed() < Duration::from_secs(2));
+        assert!(servo.send("main", "{}").is_err());
+    }
+
+    #[test]
+    fn one_that_does_not_end_is_stopped() {
+        let child = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        let began = Instant::now();
+        stop(child, Duration::from_millis(50));
+        assert!(began.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

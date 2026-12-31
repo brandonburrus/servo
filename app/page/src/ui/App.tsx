@@ -345,7 +345,7 @@ function Main({ desk, place, hasSide, isGone, show, showPanel }: {
   return (
     <main className={isGone ? "gone" : ""} style={{ flex: 1, minWidth: 0, position: "relative" }}>
       {state.is === "failed" ? (
-        <Page title={state.problem.message} text={state.problem.hint} act="Try again" press={() => void desk.server.start()} />
+        <Page title={state.problem.message} text={state.problem.hint} {...(state.isOther ? {} : { act: "Try again", press: () => void desk.server.start() })} />
       ) : hall ? <Hall key={keyOf(hall)} hall={hall} desk={desk} place={place} />
       : view && (
         <>
@@ -529,11 +529,11 @@ function HallTrail({ desk, hall }: { desk: Desk; hall: NonNullable<Place["hall"]
   );
 }
 
-const Page = ({ title, text, act, press }: { title: string; text?: string | undefined; act: string; press: () => void }) => (
+const Page = ({ title, text, act, press }: { title: string; text?: string | undefined; act?: string; press?: () => void }) => (
   <div className="page">
     <h2>{title}</h2>
     {text && <p>{text}</p>}
-    <button type="button" className="ch go" onClick={press}>{act}</button>
+    {act && <button type="button" className="ch go" onClick={press}>{act}</button>}
   </div>
 );
 

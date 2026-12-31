@@ -230,7 +230,8 @@ export class Manage extends Store {
       if (ids.length === 1) {
         const out = await this.desk.host.chooseSave(`${fileOf(this.nameOf(ids[0]!))}.${end}`);
         if (!out) return;
-        const { path } = await write(ids[0]!, out);
+        await write(ids[0]!, out);
+        const path = await this.desk.host.saved(out);
         return this.tell(`Saved ${path.split("/").at(-1)}`, this.shows(path));
       }
       const folder = await this.desk.host.chooseFolder();

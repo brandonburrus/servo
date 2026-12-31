@@ -1,29 +1,20 @@
 /** Text that a person agrees to, with everything in it made visible. */
 
+import { HIDDEN_CHARACTERS } from "servo-protocol";
+
 export interface Range {
   from: number;
   to: number;
 }
 
-const HIDDEN: [number, number][] = [
-  [0xad, 0xad], [0x34f, 0x34f], [0x600, 0x605], [0x61c, 0x61c], [0x6dd, 0x6dd], [0x70f, 0x70f],
-  [0x890, 0x891], [0x8e2, 0x8e2], [0x115f, 0x1160], [0x17b4, 0x17b5], [0x180b, 0x180f],
-  [0x200b, 0x200f], [0x2028, 0x202e], [0x2060, 0x206f], [0x2800, 0x2800], [0x3164, 0x3164],
-  [0xfe00, 0xfe0f], [0xfeff, 0xfeff], [0xffa0, 0xffa0], [0xfff0, 0xfffb], [0x110bd, 0x110bd],
-  [0x110cd, 0x110cd], [0x13430, 0x1343f], [0x1bca0, 0x1bca3], [0x1d173, 0x1d17a],
-  [0xe0000, 0xe0fff],
-];
-
-/** Whether a reader could not see `character`. The same characters as Servo's own `is_hidden`. */
+/** Whether a reader could not see `character`. */
 export function isHidden(character: string): boolean {
-  if (character === " ") return false;
-  if (/[\p{White_Space}\p{Cc}]/u.test(character)) return true;
   const code = character.codePointAt(0)!;
-  return HIDDEN.some(([from, to]) => code >= from && code <= to);
+  return HIDDEN_CHARACTERS.some(([from, to]) => code >= from && code <= to);
 }
 
 /** Finds what {@link isHidden} says of, but for the end of a line and a tab. */
-export const HIDDEN_ONES = new RegExp(`(?![ \\t\\n])[\\p{White_Space}\\p{Cc}${HIDDEN.map(([from, to]) => `\\u{${from.toString(16)}}-\\u{${to.toString(16)}}`).join("")}]`, "gu");
+export const HIDDEN_ONES = new RegExp(`(?![\\t\\n])[${HIDDEN_CHARACTERS.map(([from, to]) => `\\u{${from.toString(16)}}-\\u{${to.toString(16)}}`).join("")}]`, "gu");
 
 export const hasHidden = (text: string) => [...text].some(isHidden);
 
