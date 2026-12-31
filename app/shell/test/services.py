@@ -140,7 +140,7 @@ def goes_out(app: App, home: Path) -> None:
     mouse(Quartz.kCGEventLeftMouseDown, *at)
     for step in range(1, 41):
         mouse(Quartz.kCGEventLeftMouseDragged, at[0] + (to[0] - at[0]) * step / 40, at[1] + (to[1] - at[1]) * step / 40)
-        if step == 20:
+        if step == 30:
             Screen().show("drag")
     time.sleep(1)
     mouse(Quartz.kCGEventLeftMouseUp, *to)
