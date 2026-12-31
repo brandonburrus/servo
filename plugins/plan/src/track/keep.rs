@@ -9,7 +9,7 @@ use servo_agent_sdk::SessionCtx;
 use servo_agent_sdk::helpers::files;
 use tokio::sync::watch;
 
-use super::{State, Track, lock};
+use super::{Goals, State, Track, lock};
 use crate::plan::Plan;
 
 /// The file in the plugin's folder of the session.
@@ -53,7 +53,7 @@ pub(super) struct Keeping {
 }
 
 impl Track {
-    pub(super) fn load(ctx: SessionCtx) -> Self {
+    pub(super) fn load(ctx: SessionCtx, goals: Goals) -> Self {
         let (kept, stuck) = match ctx.plugin_dir() {
             Some(home) => read_or_move(&ctx, &home.join(FILE)),
             None => (Kept::default(), false),
@@ -72,6 +72,7 @@ impl Track {
             changed: watch::Sender::new(0),
             keeping: Mutex::new(Keeping { stuck, says }),
             one: tokio::sync::Mutex::default(),
+            goals,
         }
     }
 

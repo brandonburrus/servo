@@ -12,15 +12,9 @@ use crate::words;
 
 /// The plan whose tasks take marks.
 fn worked_on(state: &mut State) -> Said<&mut Plan> {
-    let plan = match state.plan().is_some() {
-        true => state.plan_mut(),
-        // The last one can be taken up again.
-        false => {
-            let last = state.kept.plans.last_mut();
-            last.filter(|plan| plan.state == PlanState::Completed)
-        }
-    };
-    let plan = plan.ok_or("there is no plan. `plan start WHY` starts one")?;
+    let plan = state
+        .taken_up()
+        .ok_or("there is no plan. `plan start WHY` starts one")?;
     match plan.approved {
         Some(_) => Ok(plan),
         None => Err(format!("the user hasn't approved plan {} yet", plan.id)),

@@ -1,6 +1,7 @@
 //! What a session knows of its plans, and what Servo does about them.
 
 mod answer;
+mod goal;
 mod keep;
 mod remind;
 mod work;
@@ -11,8 +12,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use servo_agent_sdk::helpers::files;
 use servo_agent_sdk::protocol::{CommandFacts, CommandNews, PlanFacts, PlanState, QuestionReview};
 use servo_agent_sdk::{
-    AgentState, BackgroundKind, ContextEdit, HoldRequest, NoticeKind, PlanNote, SESSION_PLAN_DIR,
-    SessionCtx, SessionId, SessionOps, TurnId,
+    AgentState, BackgroundKind, ContextEdit, HoldRequest, NoticeKind, PlanGoals, PlanNote,
+    SESSION_PLAN_DIR, ServiceHandle, SessionCtx, SessionId, SessionOps, TurnId,
 };
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
@@ -81,6 +82,15 @@ impl State {
         plans.find(|plan| plan.is_open())
     }
 
+    /// The same, or else the last one when it is completed, which can be taken up again.
+    fn taken_up(&mut self) -> Option<&mut Plan> {
+        if self.plan().is_some() {
+            return self.plan_mut();
+        }
+        let last = self.kept.plans.last_mut();
+        last.filter(|plan| plan.state == PlanState::Completed)
+    }
+
     fn drop_question(&mut self) {
         if let Some(task) = self.question.take() {
             task.abort();
@@ -88,17 +98,22 @@ impl State {
     }
 }
 
+/// The way to the session's goal, which a reload replaces.
+type Goals = Arc<Mutex<ServiceHandle<dyn PlanGoals>>>;
+
 /// What does not depend on the session.
 #[derive(Default)]
 pub(crate) struct Hub {
     model_starts: Mutex<ModelStarts>,
+    goals: Goals,
     tracks: Mutex<HashMap<SessionId, Arc<Track>>>,
 }
 
 impl Hub {
     /// Go by what was just registered.
-    pub(crate) fn set_up(&self, model_starts: ModelStarts) {
+    pub(crate) fn set_up(&self, model_starts: ModelStarts, goals: ServiceHandle<dyn PlanGoals>) {
         *lock(&self.model_starts) = model_starts;
+        *lock(&self.goals) = goals;
     }
 
     pub(crate) fn model_starts(&self) -> ModelStarts {
@@ -106,13 +121,17 @@ impl Hub {
     }
 
     pub(crate) fn track(&self, ctx: &SessionCtx) -> Arc<Track> {
-        Self::track_in(&mut lock(&self.tracks), ctx)
+        self.track_in(&mut lock(&self.tracks), ctx)
     }
 
-    fn track_in(tracks: &mut HashMap<SessionId, Arc<Track>>, ctx: &SessionCtx) -> Arc<Track> {
+    fn track_in(
+        &self,
+        tracks: &mut HashMap<SessionId, Arc<Track>>,
+        ctx: &SessionCtx,
+    ) -> Arc<Track> {
         let track = tracks
             .entry(ctx.session_id().clone())
-            .or_insert_with(|| Arc::new(Track::load(ctx.clone())));
+            .or_insert_with(|| Arc::new(Track::load(ctx.clone(), Arc::clone(&self.goals))));
         Arc::clone(track)
     }
 
@@ -120,7 +139,7 @@ impl Hub {
     pub(crate) fn shown(&self, ctx: &SessionCtx) -> Option<Arc<Track>> {
         // Looked at under the lock, so that a session is not let go of in between.
         let mut tracks = lock(&self.tracks);
-        (!ctx.session_ending()).then(|| Self::track_in(&mut tracks, ctx))
+        (!ctx.session_ending()).then(|| self.track_in(&mut tracks, ctx))
     }
 
     pub(crate) fn known(&self, id: &SessionId) -> Option<Arc<Track>> {
@@ -145,6 +164,7 @@ pub(crate) struct Track {
     keeping: Mutex<Keeping>,
     /// Held by whatever starts, proposes, answers, or ends a plan, which takes a while.
     one: tokio::sync::Mutex<()>,
+    goals: Goals,
 }
 
 const NO_SESSION: &str = "the session is over";
@@ -254,6 +274,9 @@ impl Track {
         }
         if let Some(plan) = self.state().plan().filter(|plan| plan.holds()) {
             return Err(format!("plan mode is on already, for plan {}", plan.id));
+        }
+        if self.has_goal() {
+            return Err(words::HAS_GOAL.to_owned());
         }
         match starts {
             ModelStarts::Never => Err("only the user starts a plan here, with /plan".to_owned()),
@@ -373,6 +396,7 @@ impl Track {
 
     /// The same, where nothing else is done to the plan meanwhile.
     async fn end_for_owner(&self) -> Said<()> {
+        let id = self.state().plan().map(|plan| plan.id);
         let (title, was_shown, runs, unread) = self
             .update(|state| {
                 state.drop_question();
@@ -388,6 +412,7 @@ impl Track {
             })
             .ok_or("There is no plan to cancel. /plan starts one")?;
         self.let_go().await;
+        self.goal_ends(id);
         match title {
             Some(title) => self.say(PlanNote::Off, &format!("Plan canceled {title}")),
             None => self.say(PlanNote::Off, "Plan mode is off"),

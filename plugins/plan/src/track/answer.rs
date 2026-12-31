@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use servo_agent_sdk::protocol::{PlanAnswered, PlanState};
 use servo_agent_sdk::{
-    OwnerNews, PlanNote, QuestionPage, QuestionReply, QuestionRequest, ReviewReply, SessionOps,
-    Told as Message,
+    OwnerNews, PlanGoal, PlanNote, QuestionPage, QuestionReply, QuestionRequest, ReviewReply,
+    SessionOps, Told as Message,
 };
 
 use super::keep::Owed;
@@ -14,7 +14,7 @@ use super::{Said, Track};
 use crate::ID;
 use crate::folder::{self, session_dir};
 use crate::plan::{self, Answered, Copy, Plan};
-use crate::review::{self, APPROVE, CANCEL, KEEP, SEND_BACK};
+use crate::review::{self, APPROVE, CANCEL, GOAL, KEEP, SEND_BACK};
 use crate::words::{self, Whole};
 
 /// How much of the model's window a plan may take, at about four bytes a token.
@@ -46,9 +46,9 @@ impl Track {
             );
         }
         let (id, number, approved) = {
-            let state = self.state();
+            let mut state = self.state();
             let plan = state
-                .plan()
+                .taken_up()
                 .ok_or("there is no plan. `plan start WHY` starts one")?;
             (plan.id, plan.copies + 1, plan.approved.is_some())
         };
@@ -80,7 +80,7 @@ impl Track {
         };
         let says = self.update(|state| {
             state.drop_question();
-            let plan = state.plan_mut()?;
+            let plan = state.taken_up()?;
             let tasks = plan.with(&taken.draft);
             let says = review::line(&copy, &tasks);
             plan.copies = number;
@@ -122,13 +122,14 @@ impl Track {
 
     fn waits(&self) -> Said<Asks> {
         let home = self.home()?;
+        let goal = self.goal_offer();
         let state = self.state();
         let plan = state.plan().ok_or("there is no plan")?;
         if let Some(why) = &plan.leave {
             return Ok(Asks::Leave(why.clone()));
         }
         let copy = plan.proposed.as_ref().ok_or("no plan waits")?;
-        let review = review::of_proposed(&home, plan, &state.kept.notes)?;
+        let review = review::of_proposed(&home, plan, &state.kept.notes, goal.as_ref())?;
         let labels = review.answers.iter().map(|answer| answer.label.clone());
         let labels: Vec<String> = labels.collect();
         let title = match plan.approved {
@@ -254,7 +255,7 @@ impl Track {
                     .state()
                     .plan()
                     .is_some_and(|plan| plan.approved.is_some());
-                let answers = review::answers(changed);
+                let answers = review::answers(changed, self.goal_offer().as_ref());
                 let answer = answers
                     .iter()
                     .find(|answer| choices.contains(&answer.label));
@@ -289,7 +290,11 @@ impl Track {
                 self.update(|state| state.kept.notes = notes);
                 return;
             }
-            Some(APPROVE) => self.approve(&notes).await,
+            Some(APPROVE) => self.approve(&notes, None).await,
+            Some(GOAL) => match self.goal(&reply.given) {
+                Ok(goal) => self.approve(&notes, Some(goal)).await,
+                Err(problem) => Err(problem),
+            },
             Some(SEND_BACK) => self.send_back(&notes).await,
             Some(KEEP) => self.keep_old().await,
             Some(CANCEL) => {
@@ -299,6 +304,7 @@ impl Track {
             Some(_) => return,
         };
         if let Err(problem) = done {
+            self.keep_notes(&notes);
             self.ctx.warn(
                 &format!("Your answer to the plan couldn't be carried out: {problem}"),
                 "type /plan to answer it again",
@@ -317,7 +323,7 @@ impl Track {
         }
     }
 
-    async fn approve(&self, notes: &str) -> Said<()> {
+    async fn approve(&self, notes: &str, goal: Option<PlanGoal>) -> Said<()> {
         let home = self.home()?;
         let (id, copy) = {
             let state = self.state();
@@ -325,7 +331,7 @@ impl Track {
             (plan.id, plan.proposed.clone().ok_or("no plan waits")?)
         };
         let draft = plan::read(&home, id, copy.number)?;
-        self.answered(APPROVE, notes);
+        self.answered(if goal.is_some() { GOAL } else { APPROVE }, notes);
         let done = self.update(|state| {
             state.kept.notes.clear();
             let plan = state.plan_mut()?;
@@ -342,17 +348,20 @@ impl Track {
             plan.state = PlanState::Working;
             let tasks = plan.tasks.clone();
             // The one that was set aside for it has no tasks any more.
+            let mut replaced = Vec::new();
             for other in &mut state.kept.plans {
                 if other.id != id && other.is_open() {
+                    replaced.push(other.id);
                     other.tasks.give_up(&format!("replaced by plan {id}"));
                     other.end();
                 }
             }
             state.requests = 0;
-            Some((changed, line, tasks))
+            Some((changed, line, tasks, replaced))
         });
-        let (changed, line, tasks) = done.ok_or("there is no plan any more")?;
+        let (changed, line, tasks, replaced) = done.ok_or("there is no plan any more")?;
         self.release();
+        replaced.into_iter().for_each(|id| self.goal_ends(Some(id)));
         let head = if changed {
             "Changed plan approved"
         } else {
@@ -370,10 +379,19 @@ impl Track {
             only_at: (!self.fits(draft.text.len()).await)
                 .then(|| format!("{}/{}", words::folder(id), folder::PLAN)),
         };
-        let says = match changed {
+        let mut says = match changed {
             true => words::change_approved(notes, &whole),
             false => words::approved(notes, &whole),
         };
+        if let Some(goal) = goal {
+            match self.set_goal(goal).await {
+                Ok(ways) => says.push_str(&format!("\n\n{ways}")),
+                Err(problem) => self.ctx.warn(
+                    &format!("The plan is approved, but it is no goal: {problem}"),
+                    "/goal sets one",
+                ),
+            }
+        }
         self.answer(says, Some(words::PIN_PLAN));
         self.finish_if_over().await;
         Ok(())

@@ -69,9 +69,15 @@ pub(crate) fn brief(goal: &Goal) -> String {
     )
 }
 
+/// What it reads with the answer that has it carry out a plan, of which `says` tells.
+pub(crate) fn of_plan(goal: &Goal, says: &str) -> String {
+    format!("{says}\n{}", ways(goal))
+}
+
 /// What the model reads when a turn ended too early. How to end the goal is in it only when
-/// the model was not told yet.
-pub(crate) fn push(goal: &Goal) -> String {
+/// the model was not told yet. `next` is the task of its plan that comes next.
+pub(crate) fn push(goal: &Goal, next: Option<&str>) -> String {
+    let next = next.map_or_else(String::new, |next| format!("{next}\n"));
     let missing = match goal.missing.as_str() {
         "" => String::new(),
         missing => format!("Still missing: {missing}\n"),
@@ -81,7 +87,7 @@ pub(crate) fn push(goal: &Goal) -> String {
         false => format!("\n{}", ways(goal)),
     };
     format!(
-        "Your turn ended, and the goal that the user set is still open:\n\n{}\n\n{missing}Go on \
+        "Your turn ended, and the goal that the user set is still open:\n\n{}\n\n{missing}{next}Go on \
          with it.{ways}",
         goal.text
     )

@@ -67,6 +67,6 @@ fn the_model_is_not_told_of_it_when_it_may_not_start_one() {
     let hub = Arc::new(Hub::default());
     let command = PlanCommand(Arc::clone(&hub));
     assert!(!command.spec().unlisted);
-    hub.set_up(ModelStarts::Never);
+    hub.set_up(ModelStarts::Never, Default::default());
     assert!(command.spec().unlisted);
 }

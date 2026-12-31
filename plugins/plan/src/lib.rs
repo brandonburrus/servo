@@ -10,6 +10,7 @@
 mod adornment;
 mod command;
 mod folder;
+mod goal;
 mod help;
 mod hooks;
 mod parse;
@@ -27,7 +28,7 @@ mod words;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
+    GoalPlans, HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
 };
 
 pub use settings::ID;
@@ -60,13 +61,14 @@ impl Plugin for Plans {
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let raw: settings::Raw = config.parse()?;
-        self.hub.set_up(raw.model_starts);
+        self.hub.set_up(raw.model_starts, config.host().service());
         registry.command(Arc::new(command::PlanCommand(Arc::clone(&self.hub))));
         registry.slash_command_with(
             Arc::new(slash::PlanSlash(Arc::clone(&self.hub))),
             SlashCommandOptions::new().topic(HelpTopic::Conversation),
         );
         registry.prompt_adornment(Arc::new(adornment::Line::new(Arc::clone(&self.hub))));
+        registry.service::<dyn GoalPlans>(Arc::new(goal::ForGoals(Arc::clone(&self.hub))));
         hooks::register(registry, &self.hub);
         Ok(())
     }

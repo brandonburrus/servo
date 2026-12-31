@@ -298,6 +298,62 @@ pub(crate) fn still_open(tasks: &Tasks) -> Option<String> {
     ))
 }
 
+// As a goal.
+
+/// The words of the goal, which count as the owner's. The title is the model's, so it is not
+/// in them.
+pub(crate) fn goal(id: u32) -> String {
+    format!("Carry out plan {id} until every task is done")
+}
+
+pub(crate) fn is_goal(id: u32) -> String {
+    format!(
+        "The plan is also your goal: carry out plan {id} until every task is done.\nA task that \
+         you drop needs a reason that the user would accept. One that failed keeps the goal open: \
+         try another way, propose a changed plan, drop it with a reason, or ask with `goal \
+         blocked`."
+    )
+}
+
+pub(crate) const GOAL_WAITS: &str = "Not met. The plan waits for the user's answer. End your turn. Their answer comes as a message.";
+pub(crate) const GOAL_PLANS: &str = "Not met. The user hasn't approved the plan yet. Write it and \
+     run `plan propose`.";
+pub(crate) const HAS_GOAL: &str = "the user set a goal and wants you to work on it without a plan. \
+     Go on with it";
+
+/// Why a goal is not met that is to carry out these tasks.
+pub(crate) fn not_met(tasks: &Tasks) -> Option<String> {
+    let kinds = [
+        (TaskState::Open, ("is open", "are open"), "open"),
+        (TaskState::Waiting, ("is waiting", "are waiting"), "waiting"),
+        (TaskState::Failed, ("failed", "failed"), "failed"),
+    ];
+    let mut parts: Vec<String> = Vec::new();
+    for (state, (one, many), later) in kinds {
+        let those = tasks.that_are(state);
+        let how = match (those.len(), parts.is_empty()) {
+            (0, _) => continue,
+            (1, true) => format!("1 task {one}"),
+            (count, true) => format!("{count} tasks {many}"),
+            (count, false) => format!("{count} {later}"),
+        };
+        let those = few(&those);
+        parts.push(format!("{how}: {}.", those.trim_end_matches('.')));
+    }
+    (!parts.is_empty()).then(|| {
+        format!(
+            "Not met. {}\nDo them, propose a changed plan, or drop one with a reason.",
+            parts.join(" ")
+        )
+    })
+}
+
+/// What a turn is to do that Servo starts for the goal.
+pub(crate) fn to_do(tasks: &Tasks) -> Option<String> {
+    let failed = tasks.that_are(TaskState::Failed);
+    next(tasks).or_else(|| (!failed.is_empty()).then(|| format!("Failed: {}", few(&failed))))
+}
+
 /// The first of many, so that a long list doesn't fill the message.
 fn few(items: &[String]) -> String {
     const MOST: usize = 8;

@@ -856,11 +856,7 @@ pub struct Waiting {
 
 impl Waiting {
     #[must_use]
-    pub fn new(
-        says: impl Into<String>,
-        verb: impl Into<String>,
-        opens: impl Into<String>,
-    ) -> Self {
+    pub fn new(says: impl Into<String>, verb: impl Into<String>, opens: impl Into<String>) -> Self {
         Self {
             says: says.into(),
             verb: verb.into(),

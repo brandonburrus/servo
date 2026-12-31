@@ -1780,6 +1780,11 @@ impl Fold {
             Some(CommandNews::Ran { line, facts, .. }) => {
                 self.ran(&line, facts);
             }
+            // No message of the owner shows how a plan stands.
+            Some(CommandNews::Stands {
+                facts: CommandFacts::Plan(_),
+                ..
+            }) => {}
             Some(CommandNews::Stands { begins, facts, .. }) => {
                 if begins {
                     self.goal = self.user;

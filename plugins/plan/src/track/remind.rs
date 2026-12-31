@@ -62,6 +62,7 @@ impl Track {
     /// Read a message of the owner. Says what the model is to know with it.
     pub(crate) fn heard(&self) -> Option<Told> {
         self.owner_spoke();
+        let goal = self.has_goal();
         let state = self.state();
         if let Some(owed) = state.kept.owed.as_ref().filter(|_| !state.handed) {
             return Some(Told::News(owed.text.clone()));
@@ -72,6 +73,8 @@ impl Track {
         let plan = state.plan()?;
         match plan.state {
             PlanState::Waiting => Some(Told::Reminder(words::WAITS.to_owned())),
+            // The goal has a reminder of its own.
+            PlanState::Working if goal => None,
             PlanState::Working => words::reminder(&plan.tasks).map(Told::Reminder),
             _ => None,
         }
@@ -105,6 +108,7 @@ impl Track {
     }
 
     fn needs(&self, messages: usize) -> Needs {
+        let goal = self.has_goal();
         let mut state = self.state();
         let State {
             pin,
@@ -121,8 +125,8 @@ impl Track {
         let works = state.plan().filter(|plan| plan.state == PlanState::Working);
         let reminder = works.and_then(|plan| match UNMARKED.contains(&requests) {
             _ if shorter => Some(words::after_compaction(&plan.tasks)),
-            true => words::unmarked(&plan.tasks),
-            false => None,
+            true if !goal => words::unmarked(&plan.tasks),
+            _ => None,
         });
         Needs { pin, reminder }
     }
@@ -162,7 +166,7 @@ impl Track {
         let Ok(session) = self.session() else {
             return;
         };
-        if session.goes_on() || session.automation().is_some() {
+        if session.goes_on() || session.automation().is_some() || self.has_goal() {
             return;
         }
         self.state().reminded = true;

@@ -2,8 +2,11 @@
 
 use std::path::Path;
 
+use servo_agent_sdk::GoalLimits;
 use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::protocol::{QuestionReview, ReviewChoice, ReviewPart, ReviewTab, TaskChange};
+use servo_agent_sdk::protocol::{
+    QuestionReview, ReviewChoice, ReviewField, ReviewMore, ReviewPart, ReviewTab, TaskChange,
+};
 
 use crate::folder::{File, Kind};
 use crate::plan::{self, Copy, Plan};
@@ -15,6 +18,7 @@ const SHOWN: usize = 64 * 1024;
 
 /// The ids of the answers.
 pub(crate) const APPROVE: &str = "approve";
+pub(crate) const GOAL: &str = "goal";
 pub(crate) const SEND_BACK: &str = "send_back";
 pub(crate) const CANCEL: &str = "cancel";
 /// It leaves a plan as it was that the model wants to change.
@@ -25,8 +29,46 @@ const WANTED: &str = "What should Servo change?";
 const WHILE_IT_WORKS: &str = "Type what to change. Servo goes on working.";
 pub(crate) const SENT: &str = "Sent. Servo reads it before its next step.";
 
-/// The answers to a plan. `changed` says that one was approved before.
-pub(crate) fn answers(changed: bool) -> Vec<ReviewChoice> {
+/// What the owner can be offered about a goal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GoalOffer {
+    pub(crate) limits: GoalLimits,
+    /// Whether the session has a goal, which the new one replaces.
+    pub(crate) replaces: bool,
+}
+
+/// The ids of what can be said about the goal.
+pub(crate) const CHECK: &str = "check";
+pub(crate) const COST: &str = "cost";
+pub(crate) const TURNS: &str = "turns";
+
+fn as_goal(offer: &GoalOffer) -> ReviewChoice {
+    let mut says = match offer.limits.cost {
+        Some(_) => {
+            "Servo goes on until every task is done, for at most ${cost} and {turns} turns{check}."
+        }
+        None => "Servo goes on until every task is done, for at most {turns} turns{check}.",
+    }
+    .to_owned();
+    if offer.replaces {
+        says.push_str(" This replaces the goal that is open.");
+    }
+    let mut fields = vec![
+        ReviewField::new(CHECK, "Check", "")
+            .with_hint("A command that has to pass, such as cargo test".to_owned())
+            .with_said(Some(", and until your check passes".to_owned())),
+    ];
+    if let Some(cost) = &offer.limits.cost {
+        fields.push(ReviewField::new(COST, "Cost in $", cost.clone()));
+    }
+    fields.push(ReviewField::new(TURNS, "Turns", offer.limits.turns.clone()));
+    let more = ReviewMore::new("Check and limits", "Run as a goal", "", fields);
+    ReviewChoice::new(GOAL, "Approve and run as a goal", says).with_more(Some(more))
+}
+
+/// The answers to a plan. `changed` says that one was approved before, and then it goes on as it
+/// was carried out so far.
+pub(crate) fn answers(changed: bool, goal: Option<&GoalOffer>) -> Vec<ReviewChoice> {
     let (starts, noted, again) = match changed {
         true => (
             "Servo goes on with the changed plan.",
@@ -51,8 +93,10 @@ pub(crate) fn answers(changed: bool) -> Vec<ReviewChoice> {
             "Servo stops here and waits for you.",
         ),
     };
-    vec![
-        ReviewChoice::new(APPROVE, "Approve", starts).once_noted("Approve with notes", noted),
+    let mut answers =
+        vec![ReviewChoice::new(APPROVE, "Approve", starts).once_noted("Approve with notes", noted)];
+    answers.extend(goal.filter(|_| !changed).map(as_goal));
+    answers.extend([
         ReviewChoice::new(
             SEND_BACK,
             "Send back with notes",
@@ -62,11 +106,17 @@ pub(crate) fn answers(changed: bool) -> Vec<ReviewChoice> {
         .with_needs_notes(true),
         ReviewChoice::new(last, label, says)
             .once_noted(label, format!("{says} Your notes are not sent.")),
-    ]
+    ]);
+    answers
 }
 
 /// The review of the copy that waits, with what the owner wrote of it before.
-pub(crate) fn of_proposed(home: &Path, plan: &Plan, notes: &str) -> Result<QuestionReview, String> {
+pub(crate) fn of_proposed(
+    home: &Path,
+    plan: &Plan,
+    notes: &str,
+    goal: Option<&GoalOffer>,
+) -> Result<QuestionReview, String> {
     let copy = plan.proposed.as_ref().ok_or("no plan waits")?;
     let draft = plan::read(home, plan.id, copy.number)?;
     let before = plan.answered.as_ref();
@@ -112,7 +162,7 @@ pub(crate) fn of_proposed(home: &Path, plan: &Plan, notes: &str) -> Result<Quest
     Ok(QuestionReview::new(tabs, HINT)
         .with_notes(notes.to_owned())
         .with_wanted(WANTED.to_owned())
-        .with_answers(answers(plan.approved.is_some())))
+        .with_answers(answers(plan.approved.is_some(), goal)))
 }
 
 /// An approved plan and how far it is, on the tab of its tasks.

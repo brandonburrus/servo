@@ -22,6 +22,8 @@ use crate::track::{Hub, Told, Track};
 #[derive(Clone, Debug)]
 pub(crate) enum Owner {
     Answers(&'static str, &'static str),
+    /// The same with fields that they filled in.
+    Fills(&'static str, &'static [(&'static str, &'static str)]),
     Later(&'static str),
     Chooses(&'static str),
     IsAway,
@@ -116,6 +118,13 @@ impl SessionOps for Session {
             Some(Owner::Later(notes)) => Some(QuestionReply::Reviewed(ReviewReply::later(notes))),
             Some(Owner::Answers(answer, notes)) => {
                 Some(QuestionReply::Reviewed(ReviewReply::new(answer, notes)))
+            }
+            Some(Owner::Fills(answer, given)) => {
+                let given = given
+                    .iter()
+                    .map(|(id, value)| (id.to_string(), value.to_string()));
+                let reply = ReviewReply::new(answer, "").with_given(given.collect());
+                Some(QuestionReply::Reviewed(reply))
             }
             Some(Owner::Chooses(choice)) => Some(QuestionReply::AnsweredChoices {
                 choices: vec![choice.to_owned()],
