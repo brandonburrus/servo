@@ -644,6 +644,34 @@ async fn commands_run_while_git_makes_worktrees_beside_them() {
     making.join().expect("the worktrees are made");
 }
 
+/// The lock can go away while bubblewrap mounts, much faster than git would take it away.
+#[tokio::test]
+async fn commands_run_while_a_lock_comes_and_goes() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    let work = home.work();
+    git(&work, &["worktree", "add", "-q", "linked"]);
+    let executor = home.executor();
+    let lock = work.join(".git/worktrees/linked/locked");
+    let (done, is_done) = std::sync::mpsc::channel::<()>();
+    let locking = std::thread::spawn(move || {
+        let pause = std::time::Duration::from_micros(300);
+        while is_done.recv_timeout(pause) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            std::fs::write(&lock, WORKTREE_MARK).expect("locked");
+            std::thread::sleep(pause);
+            std::fs::remove_file(&lock).expect("unlocked");
+        }
+    });
+    for ran in 0..300 {
+        let (ok, output) = run(&executor, home.spec("true")).await;
+        assert!(ok, "after {ran}: {output}");
+    }
+    drop(done);
+    locking.join().expect("the lock came and went");
+}
+
 #[tokio::test]
 async fn a_nested_repository_keeps_its_hooks_and_a_project_that_is_the_home_its_secrets() {
     if !can_run() {
