@@ -1,5 +1,5 @@
 {
-  "commit": "adcfa481454f432c476710297e501be363e3b10dbc6ac99f984bfc5846d0af4e",
+  "commit": "daaab18b5295ac2d5e1195e7ebe30fe1661fad1e488df778b6735cc27e03ae27",
   "files": {
     "customize/agent-plugins-dark.mp4": "4a14ecbefbe857298ab38d47b11fec59438ea0d702bd4425b6ada5ae4f545e48",
     "customize/agent-plugins-light.mp4": "4f17600f8d24a6a62e7a317ca915580e46185981611174012fe2968719e3c207",
@@ -33,8 +33,8 @@
     "start/first-session-light.mp4": "110f6cdf056e2cda7b031cf3452854bde1ca4c172dfa625481c012360e65c917",
     "start/install-dark.mp4": "3c491efd7fe303cfe23f86bf0586271fdd47f6bdc67703e90d17eff2fdf8959c",
     "start/install-light.mp4": "31c6c642600eb6da67c5d7617180104cb23190dfd11b56bfef06417d97671cdc",
-    "start/setup-provider-dark.mp4": "f6ca2f43f4ec7fa37e075bf58ace857cee1373b5fd5812740663bfb82d27e25e",
-    "start/setup-provider-light.mp4": "6055ed628b7f9a711ac9ecbd828b6d2e23e1d8dd3eebc0548cd7b8d4d6f58743",
+    "start/setup-provider-dark.mp4": "10a845c5d0b1bf2543792092165e3b533dabc01dfcfc5a349451f223a24d81a8",
+    "start/setup-provider-light.mp4": "d74a6ed46753126650c4c281fec832a4c48241fbc77f9afb6285cf825ce10aad",
     "start/what-is-servo-dark.mp4": "a51b51ebf7cb9ddb139158d41df0213f2665079fce46cbad6c43bfb0f92090bd",
     "start/what-is-servo-light.mp4": "1e76a5844e46989afe90c3f68138dbfe82ee6f9b9dd759a48001914c6986ccef",
     "use/agents-dark.mp4": "eaab207b8582d6133ce1bfd223d977295c0faca0694f163c974fb8b8d36dbacd",
