@@ -1,3 +1,6 @@
 # Clippy configuration. Thresholds land here as the loop gets real work to lint.
 too-many-arguments-threshold = 6
 type-complexity-threshold = 250
+disallowed-methods = [
+  { path = "std::env::vars", reason = "it panics on a value that is not UTF-8; decode vars_os lossily" },
+]

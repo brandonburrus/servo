@@ -46,9 +46,11 @@ fn wrote(same_as: Option<&str>, name: &str, says: &str) -> Value {
 
 async fn read(world: &World, past: &PastSession) -> String {
     let (reflection, session) = (&world.reflection, world.session.as_ref());
-    let done = reflection.read(world.notes.as_ref(), session, past).await;
+    let done = reflection
+        .read(Some(world.notes.as_ref()), session, past)
+        .await;
     assert_eq!(done, Ok(true));
-    let passes = reflection.kept.about(&past.id).passes;
+    let passes = reflection.kept.about(&past.id).unwrap().passes;
     passes.last().expect("a pass").dropped.join("\n")
 }
 
@@ -114,7 +116,7 @@ async fn the_second_time_it_becomes_a_skill_that_the_owner_accepts() {
     world.says(&seen(&json!([[3, 5, 6]]), None));
     let why = read(&world, &first).await;
     assert!(why.contains("came up only once"), "{why}");
-    let noted = world.reflection.kept.noted("/work/shop");
+    let noted = world.reflection.kept.noted("/work/shop").unwrap();
     assert!(noted[0].came == Came::Job && noted[0].messages == [3, 5, 6]);
 
     let second = world.had("ses_2", 5 * HOUR, did_at(4));
@@ -182,7 +184,7 @@ async fn other_steps_under_the_same_name_do_not_count() {
     let past = world.had("ses_1", 5 * HOUR, parts);
     world.says(&seen(&json!([[3, 5, 6], [11, 12, 13]]), None));
     assert!(read(&world, &past).await.contains("only once"));
-    let noted = world.reflection.kept.noted("/work/shop");
+    let noted = world.reflection.kept.noted("/work/shop").unwrap();
     assert_eq!(noted[0].messages, [11, 12, 13], "the last one waits");
 }
 
@@ -241,6 +243,7 @@ async fn one_that_is_there_is_changed_or_left_alone() {
 
     let kept = &world.reflection.kept;
     kept.change_suggestions("/work/shop", |there| there[0].state = State::Declined)
+        .await
         .unwrap();
     let again = next(10, &[better]).await;
     assert!(again.contains("declined it"), "{again}");

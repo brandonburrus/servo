@@ -223,15 +223,18 @@ async fn http_a_401_with_a_challenge_is_an_authorization_required_error_carrying
 }
 
 #[tokio::test]
-async fn http_a_401_without_a_challenge_is_a_plain_failure_naming_the_status() {
+async fn http_a_401_without_a_challenge_asks_for_authorization_too() {
     let fixture = Fixture::answering(
         StatusCode::UNAUTHORIZED,
         &[("content-type", "text/plain")],
         "nope",
     )
     .await;
-    let error = post(&fixture, PING).await.unwrap_err();
-    assert!(error.to_string().contains("401"), "{error}");
+    let StreamableHttpError::AuthRequired(required) = post(&fixture, PING).await.unwrap_err()
+    else {
+        panic!("expected AuthRequired");
+    };
+    assert_eq!(required.www_authenticate_header, "");
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 //! Running a project's server as the model's commands run.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use rmcp::RoleClient;
@@ -16,22 +17,54 @@ const LEAVING: Duration = Duration::from_secs(3);
 type Reads = Box<dyn AsyncRead + Send + Unpin>;
 type Writes = Box<dyn AsyncWrite + Send + Unpin>;
 
-/// Where the connections of a session learn what its commands run in now.
+/// Where the connections of a session learn what its commands run in now, and in which folder.
 #[derive(Default)]
-pub(crate) struct Place(Mutex<Option<Now>>);
+pub(crate) struct Place {
+    now: Mutex<Option<Now>>,
+    /// The folder of the session, once it has started.
+    session: OnceLock<PathBuf>,
+    /// The folder of the first caller, where no session started it.
+    caller: OnceLock<PathBuf>,
+}
 
 /// Says what the commands run in when it is asked, since a reload replaces it.
 type Now = Arc<dyn Fn() -> Option<Confinement> + Send + Sync>;
 
 impl Place {
     pub(crate) fn set(&self, now: Now) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
+        *self.now.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
     }
 
     pub(crate) fn now(&self) -> Option<Confinement> {
-        let now = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
         let now = now.clone();
         now.and_then(|now| now())
+    }
+
+    /// Record the folder that the session runs in. The first one stays.
+    pub(crate) fn set_session_folder(&self, folder: &Path) {
+        let _ = self.session.set(folder.to_path_buf());
+    }
+
+    /// Record where a caller runs, which counts while no session has said. The first one
+    /// stays, so a server is in the same folder whoever asks for it next.
+    pub(crate) fn called_from(&self, folder: &Path) {
+        let _ = self.caller.set(folder.to_path_buf());
+    }
+
+    /// The folder that servers start in, once a session or a caller has settled it.
+    pub(crate) fn known_folder(&self) -> Option<&Path> {
+        let known = self.session.get().or_else(|| self.caller.get());
+        known.map(PathBuf::as_path)
+    }
+
+    /// The same, or that of this process when nothing has settled it. That guess settles
+    /// nothing.
+    pub(crate) fn folder(&self) -> PathBuf {
+        match self.known_folder() {
+            Some(folder) => folder.to_path_buf(),
+            None => std::env::current_dir().unwrap_or_default(),
+        }
     }
 }
 

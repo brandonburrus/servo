@@ -179,6 +179,17 @@ pub(crate) fn handle_connection(
     let Some((command_id, extra_allow)) = authenticated else {
         return reject_unauthorized(&mut client);
     };
+    // Whoever revokes the credential ends what is noted here. What was noted too late for that
+    // finds the credential gone.
+    let is_revoked = || {
+        let known = credentials
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        proxy_auth
+            .as_deref()
+            .is_none_or(|value| !known.contains_key(value))
+    };
+    tracked.held_by(proxy_auth.as_deref().unwrap_or_default());
     let remember = |host: &str, port: u16, operation: &str| {
         let target = HostPort {
             host: host.to_owned(),
@@ -308,6 +319,9 @@ pub(crate) fn handle_connection(
         return reject(&mut client, 502, "Bad Gateway");
     };
     tracked.track(&upstream);
+    if is_revoked() {
+        return reject_unauthorized(&mut client);
+    }
 
     if is_connect {
         client.set_read_timeout(None)?;

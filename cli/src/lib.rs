@@ -915,7 +915,7 @@ fn surface(
         }
     };
     start.sessions |= plain && tui.start == TuiStart::Sessions && lists_on_screen();
-    start.presentation = manager::presentation_of(&tui);
+    start.presentation = tui.shown;
     style::adopt(&tui.theme);
     start.theme = tui.theme;
     if chosen
@@ -1038,7 +1038,7 @@ fn surface_on(
     let attached = runtime.block_on(far::Attached::to(machine, terminal))?;
     let policy = ProjectConfigPolicy::UserOnly;
     let (names, _) = app::names_at_policy(None, policy, &given, ProjectWalk::default());
-    let presentation = manager::presentation_of(&tui);
+    let presentation = tui.shown;
     let start = FrontendStart::default()
         .with_resume(attached.resume.clone())
         .with_sessions(attached.lists)
@@ -1120,7 +1120,7 @@ fn attend(
         let ran =
             opened_by(manager, own).and_then(|host| runtime.block_on(frontend.run(host, start)));
         if let Some(farewell) = manager.farewell() {
-            style::say(style::literal(farewell));
+            style::say(style::literal(&farewell));
         }
         ran
     };

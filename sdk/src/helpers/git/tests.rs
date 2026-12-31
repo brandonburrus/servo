@@ -64,3 +64,47 @@ fn the_folder_alone_says_which_repository_is_meant() {
         .expect("git runs");
     assert!(!ran.success());
 }
+
+#[test]
+fn a_checkout_is_read_from_its_files() {
+    let temp = tempfile::tempdir().expect("temp");
+    let main = temp.path().join("main");
+    std::fs::create_dir_all(main.join("src")).expect("a folder");
+    assert_eq!(Checkout::around(&main.join("src")).expect("read"), None);
+    git(&main, &["init", "--quiet", "-b", "main"]);
+    git(&main, &["config", "user.name", "a"]);
+    git(&main, &["config", "user.email", "a@b"]);
+    git(&main, &["commit", "--quiet", "--allow-empty", "-m", "one"]);
+    let found = |at: &Path| Checkout::around(at).expect("read").expect("one");
+    let first = found(&main.join("src"));
+    assert_eq!(first.branch.as_deref(), Some("main"));
+    assert_eq!(first.own, first.common);
+    let tree = temp.path().join("tree");
+    let at = tree.to_str().expect("text");
+    git(
+        &main,
+        &["worktree", "add", "--quiet", "-b", "agents/one", at],
+    );
+    let linked = found(&tree);
+    assert_eq!(linked.branch.as_deref(), Some("agents/one"));
+    let same = |at: &Path| at.canonicalize().expect("there");
+    assert_eq!(same(&linked.common), same(&first.common));
+    assert_ne!(same(&linked.own), same(&first.common));
+    git(&tree, &["checkout", "--quiet", "--detach"]);
+    assert_eq!(found(&tree).branch, None);
+    std::fs::write(tree.join(".git"), "something else").expect("written");
+    assert!(Checkout::at(&tree).is_err());
+}
+
+#[test]
+fn a_branch_has_a_plain_name() {
+    for name in ["main", "agents/one", "v1.2", "a-b_c", "ünïcode"] {
+        assert!(is_branch(name), "{name}");
+    }
+    for name in [
+        "", "-x", "/a", "a/", "a//b", ".a", "a/.b", "a..b", "..", "a/../b", "a@{1}", "a b", "a:b",
+        "a\nb", "a*",
+    ] {
+        assert!(!is_branch(name), "{name:?}");
+    }
+}

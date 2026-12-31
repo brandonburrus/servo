@@ -9,8 +9,10 @@ use std::sync::OnceLock;
 use crate::{Redaction, RedactionStream, Redactor, StreamRedaction};
 
 mod clean;
+mod scrub;
 mod separator;
 
+pub use scrub::Scrub;
 use separator::Around;
 
 /// The fixed placeholder every match is replaced with.

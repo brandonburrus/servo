@@ -946,10 +946,7 @@ impl CacheTtl {
     /// The value this lifetime is written as, in config and on the wire.
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::FiveMinutes => "5m",
-            Self::OneHour => "1h",
-        }
+        crate::protocol::wire_name(&self)
     }
 
     /// The lifetime a config value names, or `None` for anything else.

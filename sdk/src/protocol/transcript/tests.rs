@@ -181,6 +181,37 @@ fn a_message_from_elsewhere_is_read_as_one_and_never_as_the_users() {
     assert!(transcript.is_steered(&MsgId::from("msg_2")));
 }
 
+/// The owner's words to an agent that come into a running turn do not open one.
+#[test]
+fn directions_after_a_steered_notice_are_steered() {
+    let notice = |id: &str, steered| EventPayload::DeveloperMessage {
+        msg_id: MsgId::from(id),
+        content: "the user told an agent".to_owned(),
+        trigger: None,
+        steered,
+        quiet: true,
+        prompt_changes: Vec::new(),
+    };
+    let words = |id: &str| EventPayload::AgentDirections {
+        msg_id: MsgId::from(id),
+        content: vec![ContentPart::Text {
+            text: "go on".to_owned(),
+        }],
+        directed: vec![1],
+    };
+    let mut transcript = Transcript::new();
+    for event in [
+        notice("msg_1", false),
+        words("msg_2"),
+        notice("msg_3", true),
+        words("msg_4"),
+    ] {
+        transcript.apply(&event);
+    }
+    assert!(!transcript.is_steered(&MsgId::from("msg_2")));
+    assert!(transcript.is_steered(&MsgId::from("msg_4")));
+}
+
 #[test]
 fn a_message_from_elsewhere_comes_after_word_of_a_move() {
     let mut transcript = Transcript::new();
@@ -411,4 +442,97 @@ fn a_command_that_became_a_job_is_no_error_and_says_where_it_went() {
         assert_eq!(message["content"][0]["text"], text);
         assert_ne!(message["is_error"], true);
     }
+}
+
+fn reply(id: &str, calls: &[&str], interrupted: bool) -> EventPayload {
+    let calls = calls.iter().map(|call| {
+        serde_json::json!({
+            "type": "tool_call", "call_id": call, "name": "bash", "arguments_raw": "{}",
+        })
+    });
+    let blocks: Vec<_> = std::iter::once(serde_json::json!({"type": "text", "text": id}))
+        .chain(calls)
+        .collect();
+    serde_json::from_value(serde_json::json!({
+        "type": "model.response", "req_id": "r", "msg_id": id, "blocks": blocks,
+        "interrupted": interrupted, "finish_reason": "stop", "latency_ms": 1,
+        "usage": {"input_tokens": 1, "output_tokens": 1},
+    }))
+    .unwrap()
+}
+
+fn result(call: &str) -> EventPayload {
+    EventPayload::ToolVetoed {
+        call_id: crate::CallId::from(call),
+        plugin: "guard".to_owned(),
+        reason: "no".to_owned(),
+        content: None,
+    }
+}
+
+/// How many calls each message holds, with a result as -1.
+fn calls_held(events: &[EventPayload]) -> Vec<i32> {
+    let mut transcript = Transcript::new();
+    for event in events {
+        transcript.apply(event);
+    }
+    let held = |message: &Message| match message {
+        Message::Assistant { blocks, .. } => blocks
+            .iter()
+            .filter(|block| matches!(block, AssistantBlock::ToolCall(_)))
+            .count()
+            .try_into()
+            .unwrap(),
+        Message::Tool { .. } => -1,
+        _ => 0,
+    };
+    let read = transcript.messages().iter().map(held).collect();
+    assert_eq!(transcript.snapshot().messages, transcript.messages());
+    assert_eq!(transcript.clone().into_snapshot(), transcript.snapshot());
+    read
+}
+
+/// A log can end between a reply that was cut short and the result of its call, which
+/// opening the session writes. The call has to be there then, or no provider takes it.
+#[test]
+fn a_result_that_comes_after_a_log_was_read_brings_its_call_back() {
+    let mut cut = serde_json::to_value(reply("a", &["one", "two"], true)).unwrap();
+    cut["seq"] = 1.into();
+    let events = vec![serde_json::from_value::<Event>(cut).unwrap()];
+    let mut transcript = Transcript::from_events(events);
+    let calls = |transcript: &Transcript| match &transcript.messages()[0] {
+        Message::Assistant { blocks, .. } => blocks.len() - 1,
+        _ => panic!("a reply"),
+    };
+    assert_eq!(calls(&transcript), 0);
+    let change = transcript.apply(&result("two"));
+    assert_eq!(change.first_changed, Some(0));
+    assert_eq!(calls(&transcript), 1);
+}
+
+/// Ids repeat in a session, so an older result of the same id answers nothing.
+#[test]
+fn a_result_is_paired_with_the_newest_call_of_its_id() {
+    let first = [reply("a", &["x"], false), result("x")];
+    let again = reply("b", &["x"], true);
+    let mut events = first.to_vec();
+    events.push(again);
+    assert_eq!(calls_held(&events), [1, -1, 0]);
+    events.push(result("x"));
+    assert_eq!(calls_held(&events), [1, -1, 1, -1]);
+    // Two of one id in one reply are two calls.
+    let twice = [reply("c", &["x", "x"], true), result("x"), result("x")];
+    assert_eq!(calls_held(&twice[..2]), [1, -1]);
+    assert_eq!(calls_held(&twice), [2, -1, -1]);
+}
+
+/// What a session holds of its own does not grow with every interrupt.
+#[test]
+fn a_reply_is_let_go_once_all_its_calls_have_a_result() {
+    let mut transcript = Transcript::new();
+    transcript.apply(&reply("a", &[], true));
+    transcript.apply(&reply("b", &["x"], true));
+    assert_eq!(transcript.waiting.len(), 1);
+    transcript.apply(&result("x"));
+    assert!(transcript.waiting.is_empty());
 }

@@ -16,7 +16,7 @@ use servo_agent_sdk::{
 };
 use tokio::task::JoinHandle;
 
-use super::{Manager, Registered, failed, holds, refusal};
+use super::{Manager, Registered, failed, forget, holds, refusal};
 use crate::args::Fail;
 use crate::assemble::{self, OpenError};
 use crate::hint;
@@ -197,7 +197,7 @@ impl Manager {
 
     /// Remove the worktree of `session`, which has just closed, if it is a fork that did
     /// nothing in it.
-    pub(super) async fn tidy(&self, session: &Arc<dyn SessionHandle>) {
+    async fn tidy(&self, session: &Arc<dyn SessionHandle>) {
         let Some(store) = super::store_of(session) else {
             return;
         };
@@ -214,16 +214,56 @@ impl Manager {
         reason: EndReason,
         answer: Option<AnswerResult>,
     ) -> (Option<Error>, Option<SinkError>) {
-        let registered = match self.take(session) {
-            Ok(registered) => registered,
-            Err(error) => return (Some(error), None),
+        match self.closing(session, reason, answer).await {
+            Ok(Some((closer, ended))) => {
+                let stopping = ended.err().filter(|error| !closer.is_log_failure(error));
+                (stopping, closer.log_failure())
+            }
+            Ok(None) => (None, None),
+            Err(error) => (Some(error), None),
+        }
+    }
+
+    /// Close `session`, and give back its closer and how that went. `None` is a session that
+    /// another call closed, which is over by then.
+    pub(super) async fn closing(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        reason: EndReason,
+        answer: Option<AnswerResult>,
+    ) -> Result<Option<(Closer, Result<(), Error>)>, Error> {
+        // Decided in one step, so of two calls for a handle one closes it and
+        // the other returns only once that is done.
+        let first = {
+            let mut closed = self.closed();
+            closed.retain(|(handle, _)| handle.strong_count() > 0);
+            match closed.iter().find(|(handle, _)| holds(handle, session)) {
+                Some((_, done)) => Err(Arc::clone(done)),
+                None => {
+                    let registered = self.take(session)?;
+                    let done = Arc::new(tokio::sync::Mutex::new(()));
+                    // A lock nothing else has seen is free to take.
+                    let held = Arc::clone(&done).try_lock_owned().ok();
+                    closed.push((Arc::downgrade(session), done));
+                    Ok((registered, held))
+                }
+            }
         };
-        let closer = registered.closer;
-        let closed = closer.close_with(reason, answer).await;
-        crate::storage::ended(&**session).await;
-        let stopping = closed.err().filter(|error| !closer.is_log_failure(error));
-        self.tidy(session).await;
-        (stopping, closer.log_failure())
+        let (registered, _held) = match first {
+            Err(done) => {
+                drop(done.lock().await);
+                return Ok(None);
+            }
+            Ok(first) => first,
+        };
+        let ended = registered.closer.close_with(reason, answer).await;
+        if registered.moved {
+            forget(session).await;
+        } else {
+            crate::storage::ended(&**session).await;
+            self.tidy(session).await;
+        }
+        Ok(Some((registered.closer.clone(), ended)))
     }
 
     pub(super) fn keep_refresh(&self, refresh: JoinHandle<()>) {

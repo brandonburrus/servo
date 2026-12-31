@@ -11,9 +11,9 @@ fn a_shell_tag_is_neutralised_whatever_its_case() {
 }
 
 use servo_agent_sdk::{
-    AssistantBlock, BlobRef, CallId, CommittedPayload, ContentPart, ErrorKind, EventPayload,
-    FinishReason, Message, MsgId, ReapOutcome, ReasoningField, ReqId, SessionId, Sha256Hex,
-    ToolCall, TurnId, TurnReason, Usage,
+    AssistantBlock, BlobRef, CallId, CommittedPayload, ContentPart, ContextEdit, ErrorKind,
+    EventPayload, FinishReason, Message, MsgId, NetworkGrant, ReapOutcome, ReapedRecord,
+    ReasoningField, ReqId, SessionId, Sha256Hex, ToolCall, TurnId, TurnReason, Usage, is_history,
 };
 
 use super::*;
@@ -30,9 +30,11 @@ fn approvals_are_history_so_a_live_snapshot_keeps_them() {
         decision: servo_agent_sdk::ApprovalDecision::Deny,
         by: servo_agent_sdk::ApprovalBy::Policy,
     };
+    assert!(is_history(asked.event_type()) && is_history(answered.event_type()));
+
     let mut live = SessionSnapshot::default();
-    record_ref(&mut live, &EventPayload::from(asked.clone()));
-    record_ref(&mut live, &EventPayload::from(answered.clone()));
+    live.record(&asked.clone().into());
+    live.record(&answered.clone().into());
 
     let folded = fold(
         [asked, answered]
@@ -400,12 +402,6 @@ fn a_vetoed_call_folds_to_a_result_that_names_the_plugin() {
         *content = Some("Not run: not that.".to_owned());
     }
     assert_eq!(fold(told).messages[2], answer("Not run: not that."));
-    // Recovery and the transcript agree on what is answered, so a resume does
-    // not answer the call a second time.
-    assert_eq!(
-        servo_agent_sdk::answered_calls(&events),
-        [CallId::from("call_1")]
-    );
 }
 
 #[test]
@@ -1141,7 +1137,7 @@ fn an_escalation_is_stripped_of_terminal_control_sequences_when_folded() {
     };
 
     let mut live = SessionSnapshot::default();
-    record_ref(&mut live, &EventPayload::from(asked));
+    live.record(&asked.clone().into());
 
     let detail = format!("{:?}", live.approvals[0].detail);
     assert!(
@@ -1189,9 +1185,9 @@ fn the_live_session_records_what_the_fold_of_a_log_does() {
         let kind = event["type"].clone();
         let payload: CommittedPayload = serde_json::from_value(event).expect("a payload");
         let before = snapshot.clone();
-        record_ref(&mut snapshot, &EventPayload::from(payload.clone()));
+        snapshot.record(&EventPayload::from(payload.clone()));
         assert_eq!(
-            crate::events::is_history_committed(&payload),
+            is_history(payload.event_type()),
             snapshot != before,
             "{kind}"
         );

@@ -68,10 +68,7 @@ fn becomes(status: ChangeStatus) -> (&'static str, &'static str, Role) {
 }
 
 fn sum(files: &[ChangedFile]) -> LineCounts {
-    let counts = files.iter().filter_map(|file| file.counts);
-    counts.fold(LineCounts::default(), |sum, counts| {
-        LineCounts::new(sum.added + counts.added, sum.removed + counts.removed)
-    })
+    files.iter().filter_map(|file| file.counts).sum()
 }
 
 /// The line that the points under it were made after.

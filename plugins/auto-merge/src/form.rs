@@ -1,39 +1,19 @@
 //! The settings to tick, alone or beside the pull requests they are for.
 
 use servo_agent_sdk::{
-    Browser, BrowserCell, BrowserSource, BrowserView, FormItem, FormLevel, FormSwitch,
-    FrontendServices, GitHubRepository, GithubState, OpenPage, Page, PageAnswer, PageChoice,
-    PageForm, PagePart, PageQuestion, PromptAdornmentSpan, Result, Role, Sheet,
+    BrowserCell, FormItem, FormLevel, FormSwitch, FrontendServices, GitHubRepository, GithubState,
+    OpenPage, Page, PageAnswer, PageChoice, PageForm, PagePart, PageQuestion, PromptAdornmentSpan,
+    Result, Role,
 };
 
 use crate::pull::Pull;
-use crate::settings::{Merge, Settings};
+use crate::settings::{Merge, Settings, Switch};
 
 pub(crate) const NAME: &str = "Auto-Merge";
 
-/// A page with nothing on it, for a question that has the whole of it.
-struct Nothing;
-
-impl BrowserSource for Nothing {
-    fn read(&self, _row: usize, _sheet: Sheet) -> Vec<PagePart> {
-        Vec::new()
-    }
-
-    fn find(&self, _text: &str) -> Vec<usize> {
-        Vec::new()
-    }
-}
-
 /// Open a page to ask on.
 pub(crate) async fn empty(services: &dyn FrontendServices) -> Result<Box<dyn OpenPage>> {
-    let browser = Browser::new(
-        vec![BrowserView::new("", Vec::new())],
-        Vec::new(),
-        Vec::new(),
-    );
-    services
-        .open_page(Page::browser(NAME, browser, Nothing))
-        .await
+    services.open_page(Page::empty(NAME)).await
 }
 
 /// Whether the owner signs in, before Servo can do anything for `pull` in `repository`.
@@ -72,6 +52,15 @@ pub(crate) fn sign_in(pull: Option<Pull>, repository: &GitHubRepository) -> Page
         ])
 }
 
+/// The switches in the order that the form has them.
+const SWITCHES: [Switch; Switch::ALL.len()] = [
+    Switch::Ci,
+    Switch::Comments,
+    Switch::Conflicts,
+    Switch::Resolve,
+    Switch::Reply,
+];
+
 /// The settings as a form.
 fn form(settings: Settings, gh: bool) -> PageForm {
     let posts = if gh {
@@ -79,43 +68,43 @@ fn form(settings: Settings, gh: bool) -> PageForm {
     } else {
         ". Needs gh, which is not installed"
     };
-    let switches = vec![
-        FormSwitch::new("Wake it for failed checks", settings.ci),
-        FormSwitch::new("Wake it for review comments", settings.comments),
-        FormSwitch::new(
-            "Wake it for merge conflicts and an outdated branch",
-            settings.conflicts,
-        ),
-        FormSwitch::new(format!("Let it resolve comments{posts}"), settings.resolve),
-        FormSwitch::new(
-            format!("Let it reply to comments (posts as you){posts}"),
-            settings.reply,
-        ),
-    ];
+    let switches = SWITCHES.map(|switch| {
+        let label = match switch {
+            Switch::Ci => "Wake it for failed checks".to_owned(),
+            Switch::Comments => "Wake it for review comments".to_owned(),
+            Switch::Conflicts => "Wake it for merge conflicts and an outdated branch".to_owned(),
+            Switch::Resolve => format!("Let it resolve comments{posts}"),
+            Switch::Reply => format!("Let it reply to comments (posts as you){posts}"),
+        };
+        FormSwitch::new(label, settings.has(switch))
+    });
     let levels = Merge::ALL.map(|merge| {
         let level = FormLevel::new(merge.name(), merge.tone(), merge.note());
         match merge {
             Merge::Auto => level.with_also(
                 "It still asks if the model resolved a person's comment",
-                vec![3],
+                SWITCHES
+                    .iter()
+                    .position(|one| *one == Switch::Resolve)
+                    .into_iter()
+                    .collect(),
             ),
             _ => level,
         }
     });
     let at = Merge::ALL.iter().position(|merge| *merge == settings.merge);
-    PageForm::new(switches).with_levels("Merge", levels.to_vec(), at.unwrap_or(0))
+    PageForm::new(switches.to_vec()).with_levels("Merge", levels.to_vec(), at.unwrap_or(0))
 }
 
 fn filled(on: &[bool], level: usize) -> Settings {
-    let on = |at: usize| on.get(at).copied().unwrap_or(false);
-    Settings {
-        ci: on(0),
-        comments: on(1),
-        conflicts: on(2),
-        resolve: on(3),
-        reply: on(4),
+    let mut settings = Settings {
         merge: Merge::ALL.get(level).copied().unwrap_or_default(),
+        ..Settings::NOTHING
+    };
+    for (switch, on) in SWITCHES.into_iter().zip(on) {
+        settings.set(switch, *on);
     }
+    settings
 }
 
 /// Which settings are asked for.

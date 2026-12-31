@@ -491,7 +491,7 @@ pub(super) fn hidden(
 pub(super) async fn list(app: Arc<App>, _: ListWorkspaces) -> Result<Workspaces> {
     let places = Arc::clone(&app.places);
     if !places.watched.swap(true, Ordering::Relaxed) {
-        tokio::spawn(tell_changes(app));
+        app.go_on_with(tell_changes(Arc::clone(&app)));
     }
     beside(move || places.list()).await
 }

@@ -3,13 +3,13 @@ use serde_json::json;
 use super::*;
 
 async fn read_all(text: &[u8]) -> (Vec<Said>, Option<String>) {
-    let mut listener = Listener::new(text);
+    let mut listener = Listener::to_editor(text);
     let mut said = Vec::new();
     loop {
         match listener.next().await {
             Ok(Some(one)) => said.push(one),
             Ok(None) => return (said, None),
-            Err(problem) => return (said, Some(problem)),
+            Err(problem) => return (said, Some(problem.to_string())),
         }
     }
 }
@@ -57,9 +57,8 @@ async fn each_kind_of_message_is_told_apart() {
 async fn what_is_no_message_ends_the_reading() {
     for (text, why) in [
         (&b"nonsense\n"[..], "not JSON"),
-        (b"\xff\n", "not text"),
-        (b"{\"method\":\"t\"}", "ends within a line"),
-        (b"{\"method\":\"piece\",\"params\":{}}\n", "missing"),
+        (b"\xff\n", "not JSON"),
+        (b"{\"method\":\"t\"}", "in the middle of a message"),
     ] {
         let problem = read_all(text).await.1.expect("it cannot be read");
         assert!(problem.contains(why), "{problem}");

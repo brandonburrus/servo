@@ -12,7 +12,9 @@ fn a_sign_in_is_told_once_unless_something_ends_it() {
             let mut other = Other::greeting(&app).await;
             let ends = |app: &Arc<App>| {
                 let (end, ended) = oneshot::channel();
-                app.sign_in_with(async move { ended.await.expect("it ends") });
+                let mine = app.signing.next();
+                app.sign_in_with(mine, async move { ended.await.expect("it ends") })
+                    .expect("nothing ended it");
                 end
             };
             let mut first = ends(&app);
@@ -35,6 +37,14 @@ fn a_sign_in_is_told_once_unless_something_ends_it() {
             let answer = other.call("github.cancel", json!({})).await;
             assert_eq!(answer["result"], json!({}));
             cancelled.closed().await;
+
+            // One that waits for GitHub's code has no task yet to end.
+            let mine = app.signing.next();
+            other.call("github.cancel", json!({})).await;
+            let refused = app.sign_in_with(mine, async { Ok("octo-cat".to_owned()) });
+            assert_eq!(refused, Err(crate::rpc::signing::cancelled()));
+            // The answer to a call comes after whatever was told before it.
+            assert!(other.call("github.cancel", json!({})).await["id"].is_u64());
         },
     );
 }

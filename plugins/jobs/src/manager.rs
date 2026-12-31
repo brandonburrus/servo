@@ -767,21 +767,6 @@ pub(crate) async fn logs(
     }
 }
 
-/// Read part of the log at `path`, safe-rendered and redacted, on this thread. A log that
-/// is not there is empty.
-pub(crate) fn read_log(
-    path: &Path,
-    selection: LogSelection,
-    redact: &(dyn Fn(&str) -> String + Send + Sync),
-) -> io::Result<String> {
-    Ok(match read_log_selection(path, selection)? {
-        LogSelectionRead::Selected { context, selected } => {
-            render_redacted_log(&context, &selected, redact)
-        }
-        LogSelectionRead::PastEnd(_) => String::new(),
-    })
-}
-
 /// The last `lines` of the log at `path`, but no more than `bytes` of it, safe-rendered and
 /// redacted, on this thread. Beside them is whether it has more before that.
 pub(crate) fn read_end(

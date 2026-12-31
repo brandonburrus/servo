@@ -107,7 +107,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 | `sessions.search` | `text`, `project?`, `since?`, `limit?` (50) | `sessions`, each with its row as `session`, its `matches`, and how many `more`, and the `skipped`. Another search ends the one before, which answers what it found with `cut: true` |
 | `sessions.rename` | `id`, `name` | `title`, the name as it is kept |
 | `sessions.seen` | `id` | `{}`. Its row has no `ended` any more |
-| `sessions.keep`, `sessions.archive` | `id`, and `kept` or `archived` | `{}` |
+| `sessions.keep`, `sessions.archive` | `id`, and `kept` or `archived` | `changed`, which is `false` when it was so already |
 | `sessions.deletion` | `id` | What would go with the session and what stays. It changes nothing |
 | `sessions.delete` | `agreed`, that answer as it was shown | What is `left` for the next start and what a hook `kept`. Refused with `changed` when something else would go now |
 
@@ -177,8 +177,8 @@ Also for the [Mac app](mac-app.md):
   `id`, `seen`, and a `path`, and answers how that file differs.
 - **`sessions.take`** takes `id` and `seen` and brings those files. It is refused with `changed` when they are no longer
   the same. `sessions.untake` puts the last ones back. A row of `sessions.list` says `forked_from`.
-- **`sessions.export`** takes `id`, `format` (`markdown` or `json`), `thinking?`, and `out?`, an absolute path where there is no
-  file, and answers `path` and `bytes`. Without `out` it goes to the `exports` of the Servo home, named after the title. It writes what `servo session export` does.
+- **`sessions.export`** takes `id`, `format` (`markdown` or `json`), `thinking?`, and `out?`, a path where there is no
+  file, and answers `path` and `bytes`. It goes to the `exports` of the Servo home when `out` is not absolute, and without `out` it is named after the title there. It writes what `servo session export` does.
 - **A row has `root`**, by which surfaces group: the main checkout of its repository, as in the
   [sessions screen](sessions-screen.md), or its folder.
 - **`sessions.card`** takes `id`, and answers what [the card about a session](mac-app.md#a-card-about-a-session) needs beyond its row: `text` {`from`, `text`}, the start
@@ -224,6 +224,7 @@ A workspace is such a `root` with what the owner calls it.
 - **`pulls.choices`** takes `root` and answers `people`, the logins that can be asked for a review, and `labels`, or `why` and `reason`. Teams are left out, since the sign-in may not list them.
 - **`pulls.change`** takes `root`, `number`, and any of `text`, `label` and `unlabel`, `ask` and `unask`, and `ready`, which ends a draft. `text` has the new text and `was`, the one that it was made from. It is refused with `changed` when
   GitHub has another text now, and with `invalid` when what the owner saw was cut or had something hidden, since saving it would lose that.
+  A refusal names the parts that were done before it, and the same call can be made again.
 - **`pulls.log`** takes `root` and the `job` of a check, and answers the last 256 KiB of its log without times and colors, the `step` that failed, and `failed_line`. It goes through the redactor.
 - **`pulls.rerun`** takes `root` and `job`, and has GitHub Actions run it again.
 - **These write with the [sign-in that auto-merge uses](auto-merge.md#logins)**, for a trusted project, and only what the owner pressed ([ADR-0166](../adr/0166-the-app-changes-pull-requests-for-the-owner.md)).
@@ -297,8 +298,8 @@ one recording at a time and refuses another with `busy`. The settings are read a
 the helper, which reports how loud it is only to `servo rpc`.
 
 **It is only for an app on the same machine.** `voice.*` is refused with `not_available` unless `hello`
-had `local_voice: true`, and always when `SSH_CONNECTION` is set. [`servo web`](web.md) never says it and
-refuses these calls from a page, so a phone that is signed in cannot turn on this machine's microphone.
+had `local_voice: true`, and always when `SSH_CONNECTION` is set. [`servo web`](web.md)
+refuses these calls from every page, so a phone that is signed in cannot turn on this machine's microphone.
 `voice.start` is for a person's click or key only.
 
 ### About GitHub
@@ -544,7 +545,8 @@ Servo's own, and both machines need Servo.
 
 - **The terminal starts `ssh <machine>` with `servo rpc`** in a login shell, with `~/.local/bin` added to
   `PATH`, since a shell that is not one mostly finds neither `servo` nor a provider's key. `ssh` may ask
-  for a passphrase before anything is drawn. `Ctrl+C` in the session does not reach it.
+  for a passphrase before anything is drawn. `Ctrl+C` in the session does not reach it. Three minutes
+  without an answer from the other Servo end the attempt.
 - **The terminal keeps its own drawing.** It opens the session with `sessions.open`, takes what is said about
   it out of its handle, and gives it to the client of a session on this machine, unchanged. That client's
   `hello` is answered here, `present` and `leave` become `sessions.present` and `sessions.close`, and
@@ -575,8 +577,9 @@ Servo's own, and both machines need Servo.
 - **Without either it opens the list of the sessions there**, of every project, under `Sessions on <machine>`.
   `/sessions` over a session shows the same list as on that machine, with its project first. Search, preview,
   a new session, and everything else in the list act there, and so do `/usage` and `/storage`. An export is a
-  file there. The list reads the projects from the rows, so a folder that is typed for a new session is only
-  checked when it starts. If the connection is lost while there is only the list, that connects again too.
+  file there, in the exports folder unless a path there is given. The list reads the projects from the
+  rows, so a folder that is typed for a new session is only checked when it starts. If the connection is
+  lost while there is only the list, that connects again too.
 - **`servo session ls --on <machine>`** prints the sessions of every folder there, with `--running`,
   `--archived`, `--limit`, and `--json` as here. It is refused for the agent, as every use of `--on` is.
 

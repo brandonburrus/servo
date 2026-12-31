@@ -4,6 +4,7 @@ use super::*;
 use crate::kept::now;
 use crate::settings::Change;
 use crate::slash::ReflectSlash;
+use crate::testing::at_once;
 use crate::testing::{Does as Do, HOUR, Screen, World, ran, replied, settings, typed};
 
 const DAY: i64 = 24 * HOUR;
@@ -26,8 +27,7 @@ fn world(ago: i64) -> World {
     (line.id, line.state) = ("one".to_owned(), State::Accepted);
     line.decided = Some(now() - ago);
     let kept = &world.reflection.kept;
-    kept.change_suggestions(&world.reflection.project, |there| there.push(line))
-        .unwrap();
+    at_once(kept.change_suggestions(&world.reflection.project, |there| there.push(line))).unwrap();
     world
 }
 
@@ -57,7 +57,9 @@ async fn read(world: &World, id: &str, ago: i64, seen: &Value) {
     past.started_at = Some(started.to_string());
     world.says(seen);
     let (reflection, session) = (&world.reflection, world.session.as_ref());
-    let done = reflection.read(world.notes.as_ref(), session, &past).await;
+    let done = reflection
+        .read(Some(world.notes.as_ref()), session, &past)
+        .await;
     assert_eq!(done, Ok(true));
 }
 
@@ -126,6 +128,7 @@ async fn a_line_that_did_not_help_leads_to_a_question_before_the_command() {
     kept.change_suggestions(&world.reflection.project, |there| {
         there[1].state = State::Declined;
     })
+    .await
     .unwrap();
     read(
         &world,
@@ -174,7 +177,9 @@ async fn a_line_that_did_not_help_can_become_a_hook() {
         world.says(&serde_json::from_str(&text).unwrap());
         world.says(&note);
         let (reflection, session) = (&world.reflection, world.session.as_ref());
-        let done = reflection.read(world.notes.as_ref(), session, &past).await;
+        let done = reflection
+            .read(Some(world.notes.as_ref()), session, &past)
+            .await;
         assert_eq!(done, Ok(true));
     };
     // Without a command the files still say it already.

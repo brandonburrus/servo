@@ -3,8 +3,9 @@
 use serde_json::Value;
 use servo_agent_sdk::{
     ApprovalDecision, AssistantBlock, COMPACTION_PURPOSE, ContentPart, EventPayload, InspectedStep,
-    Message, PERMISSIONS_ID, PagePart, QuestionOutcome, REVIEW_PURPOSE, ReviewResult, Role,
-    SentRequest, Sheet, StepKind, ToolDefinition, hook_words, protocol::ExecOutcome,
+    Message, PERMISSIONS_ID, PagePart, PromptSection, QuestionOutcome, REVIEW_PURPOSE,
+    ReviewResult, Role, SentRequest, Sheet, StepKind, ToolDefinition, hook_words,
+    protocol::ExecOutcome,
 };
 
 use super::beside::{blocked_details, called_details, calls, hooks, refused_by};
@@ -14,7 +15,6 @@ use super::figures::{Figures, Span, Spent, count, covered, many, money, share, t
 use super::message;
 use super::permissions::{asked_because, decided, ran_because, reviewed, who};
 use super::words::{Outcome, asked_reviewer, ended, failure, first, said, told};
-use crate::prompt::pieces;
 
 /// How many steps a list of the slowest or the most expensive names.
 const TOP: usize = 3;
@@ -294,7 +294,7 @@ impl Book {
         ];
         let named = self.prompt.as_ref().filter(|now| now.text == step.text);
         let sections = named.map(|now| now.sections.as_slice()).unwrap_or_default();
-        for (id, text) in pieces(&step.text, sections) {
+        for (id, text) in PromptSection::pieces(&step.text, sections) {
             parts.push(PagePart::heading(id.unwrap_or("Text")));
             parts.push(PagePart::text(text));
         }

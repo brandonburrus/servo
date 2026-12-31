@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::Arc;
 
 use servo_agent_sdk::PastSession;
@@ -196,7 +197,7 @@ async fn it_looks_when_they_changed_and_not_twice_in_a_week() {
     assert_eq!(world.asked().len(), 1, "it is too soon");
     let kept = &world.reflection.kept;
     let ages = |by: i64| {
-        let looked = kept.looked_over("/work/shop");
+        let looked = kept.looked_over("/work/shop").unwrap();
         let at = looked.at - by;
         kept.look_over("/work/shop", Looked { at, ..looked })
             .unwrap();
@@ -204,11 +205,12 @@ async fn it_looks_when_they_changed_and_not_twice_in_a_week() {
     ages(WEEK);
     // It was declined, so it is not made again.
     kept.change_suggestions("/work/shop", |there| there[0].state = State::Declined)
+        .await
         .unwrap();
     world.says(&against());
     world.round().await;
     assert_eq!(world.asked().len(), 2);
-    assert!(kept.looked_over("/work/shop").offered.is_empty());
+    assert!(kept.looked_over("/work/shop").unwrap().offered.is_empty());
     assert_eq!(world.reflection.suggestions().len(), 1);
     ages(WEEK);
     world.round().await;
@@ -226,7 +228,7 @@ async fn it_waits_when_it_cannot_look() {
     let (world, _) = self::world();
     world.says(&json!("no idea"));
     assert!(world.round().await.is_some());
-    let looked = world.reflection.kept.looked_over("/work/shop");
+    let looked = world.reflection.kept.looked_over("/work/shop").unwrap();
     assert!(now() - looked.at < HOUR && looked.read == 0);
 
     let (world, _) = self::world();

@@ -99,7 +99,7 @@ sessions, the newest first, and tries at most six. A session is read when all of
 [reviewer](auto-permissions.md#the-reviewing-model) a project's `model.*` does not count here. What a pass costs is recorded with the purpose `reflection` and shown by `/usage` for all sessions.
 
 `day_cost` counts everything of the day in UTC, over all running Servos and projects. It does not count toward the limit of any session. **The most that a whole pass can cost has to fit in what is left before anything is
-sent**, and the most of each request is taken from it before that one is sent. When it does not fit, reflection waits for the next day. A model without a known price is not used.
+sent**, and the most of each request is taken from it before that one is sent. A provider that was not reached, or refused the request, gives that back. When it does not fit, reflection waits for the next day. A model without a known price is not used.
 
 ### Who receives the text
 
@@ -648,7 +648,7 @@ model was not fooled either way. It was one request for each run, not the separa
 | Opening a session at a place in it, from a page | A page can only open the session |
 
 What came of a session, with the owner's words that it rests on, is in `plugins/reflection/passes.json` in the folder of that session, so it goes when the session is deleted. What a day cost and when each project was looked at are in
-`~/.servo/plugins/reflection/state.json`. The suggestions of each project, without the owner's words that they rest on, are in `suggestions.json` beside it, with what the owner accepted and declined, the last look at its files in `files.json`, and what came up once in `notebook.json`. A declined memory is kept by the `memory` plugin, with the notes of the project.
+`~/.servo/plugins/reflection/state.json`. The suggestions of each project, without the owner's words that they rest on, are in `suggestions.json` beside it, with what the owner accepted and declined, the last look at its files in `files.json`, and what came up once in `notebook.json`. A declined memory is kept by the `memory` plugin, with the notes of the project. While one of these files is damaged, nothing that needs it is done and nobody writes it, and what a later version of Servo put in one stays there.
 
 ## Out of scope
 

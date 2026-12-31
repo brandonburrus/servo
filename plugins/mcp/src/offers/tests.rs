@@ -13,16 +13,12 @@ fn docs(connections: &Connections) -> Arc<Server> {
     connections.get("docs").expect("the server")
 }
 
-fn cwd() -> &'static Path {
-    Path::new("/work")
-}
-
 #[tokio::test]
 async fn what_a_server_offers_is_listed_when_it_connects() {
     let connections = connections(Fake::offering(), None);
     let docs = docs(&connections);
     assert_eq!(*docs.offers(), Offers::default());
-    docs.tools(cwd()).await.expect("connects");
+    docs.tools().await.expect("connects");
     eventually("the offers are listed", || async {
         docs.offers().prompts.len() == 2
     })
@@ -43,8 +39,8 @@ async fn what_a_server_offers_is_listed_when_it_connects() {
 async fn a_change_the_server_tells_of_is_listed_without_being_asked_for() {
     let connections = connections(Fake::offering(), None);
     let docs = docs(&connections);
-    docs.current_offers(cwd()).await.expect("listed");
-    docs.call(cwd(), "grow", serde_json::Map::new())
+    docs.current_offers().await.expect("listed");
+    docs.call("grow", serde_json::Map::new())
         .await
         .expect("it grows");
     eventually("the new prompt is listed", || async {
@@ -57,8 +53,8 @@ async fn a_change_the_server_tells_of_is_listed_without_being_asked_for() {
 async fn a_list_that_did_not_change_stays_the_same_one() {
     let connections = connections(Fake::offering(), None);
     let docs = docs(&connections);
-    let first = docs.current_offers(cwd()).await.expect("listed");
-    let second = docs.current_offers(cwd()).await.expect("listed");
+    let first = docs.current_offers().await.expect("listed");
+    let second = docs.current_offers().await.expect("listed");
     assert!(Arc::ptr_eq(&first, &second));
 }
 
@@ -69,7 +65,7 @@ async fn a_later_session_knows_what_is_offered_before_the_server_starts() {
     let dir = cache.path().join("mcp");
     let first = connections(Fake::offering(), Some(&dir));
     assert!(docs(&first).unknown());
-    docs(&first).current_offers(cwd()).await.expect("listed");
+    docs(&first).current_offers().await.expect("listed");
 
     let fake = Fake::offering();
     let later = connections(fake, Some(&dir));
@@ -120,7 +116,7 @@ async fn a_later_session_knows_which_tools_only_read_before_the_server_starts() 
     let dir = tempfile::tempdir().expect("a directory");
     let first = connections(Fake::offering(), Some(dir.path()));
     assert!(docs(&first).kept_tools().is_empty());
-    let listed = docs(&first).tools(cwd()).await.expect("connects");
+    let listed = docs(&first).tools().await.expect("connects");
     let kept = docs(&first).kept_tools();
     let names: Vec<&str> = kept.iter().map(|tool| tool.name.as_str()).collect();
     let all: Vec<&str> = listed.iter().map(|tool| &*tool.name).collect();

@@ -11,12 +11,12 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use jiff::ZonedDateTime;
+use jiff::{Timestamp, ZonedDateTime};
 use servo_agent_core::ConfigOverride;
 use servo_agent_plugin_automations::Automations;
 
 use super::super::host::{Runs, tell};
-use super::{ENVIRONMENT, LOOP, ONCE, PART, Service, environment};
+use super::{BARE, ENVIRONMENT, LOOP, ONCE, PART, Service, environment};
 use crate::args::Fail;
 use crate::verbs::Verb;
 use crate::{host, sessions, style};
@@ -24,12 +24,21 @@ use crate::{host, sessions, style};
 /// How often the service looks whether something is to be done.
 const LOOK: Duration = Duration::from_secs(5);
 
-/// How long it waits when there is something to do right after all of it was done, as when a
-/// file cannot be written.
+/// How long it waits when there is something to do right after all of it was done twice, as
+/// when a file cannot be written.
 const REST: Duration = Duration::from_secs(60);
 
 /// How long doing all that is due may take, which starts sessions one after the other.
 const PATIENCE: Duration = Duration::from_secs(15 * 60);
+
+/// How long the service has not looked when the machine was asleep. It does so at least once
+/// in [`REST`] otherwise, also while a process does what is due.
+const ASLEEP: jiff::SignedDuration = jiff::SignedDuration::from_secs(2 * 60);
+
+/// How long after the owner's shell did not say what the environment is it is asked again. Each
+/// time is twice as long as the one before, up to the longest.
+const ASK_AGAIN: Duration = Duration::from_secs(60);
+const LONGEST: Duration = Duration::from_secs(60 * 60);
 
 /// How long the program may be gone while something replaces it.
 const REPLACING: Duration = Duration::from_secs(60);
@@ -43,22 +52,33 @@ const GUARDED: [&str; 3] = ["Desktop", "Documents", "Downloads"];
 /// was started for.
 pub(in crate::automation) fn run(verb: &Verb, given: &[ConfigOverride]) -> Result<u8, Fail> {
     let program = program()?;
-    match std::env::var(PART).as_deref() {
-        Ok(ENVIRONMENT) => {
+    let part = std::env::var(PART).unwrap_or_default();
+    let (part, awake) = part.split_once(' ').unwrap_or((&part, ""));
+    match part {
+        ENVIRONMENT => {
             let printed = environment::print();
             // Whoever asked may have given up on it.
             return Ok(if printed.is_ok() { 0 } else { 1 });
         }
-        Ok(ONCE) => return once(verb, given),
-        Ok(LOOP) => {}
+        ONCE => return once(verb, given, awake.parse().ok()),
+        LOOP | BARE => {}
         // Somebody who starts it by hand has their environment already.
         _ if std::io::stdin().is_terminal() => {}
         _ => {
-            let theirs = environment::of_shell(&environment::shell(), &program);
+            let shell = environment::shell();
+            let theirs = environment::of_shell(&shell, &program, environment::PATIENCE);
             let mut again = again(&program);
-            again.envs(theirs.unwrap_or_default());
+            let part = if theirs.is_ok() { LOOP } else { BARE };
+            match theirs {
+                Ok(theirs) => drop(again.envs(theirs)),
+                Err(why) => style::say(style::error(format!(
+                    "The environment of {} could not be read, so what runs has no PATH and no \
+                     keys of yours for now: {why}",
+                    shell.display()
+                ))),
+            }
             // Its own home is the one that the service was installed for.
-            again.env("SERVO_HOME", sessions::home()?).env(PART, LOOP);
+            again.env("SERVO_HOME", sessions::home()?).env(PART, part);
             return Err(not_again(&program, &again.exec()));
         }
     }
@@ -70,6 +90,9 @@ pub(in crate::automation) fn run(verb: &Verb, given: &[ConfigOverride]) -> Resul
         return Ok(0);
     };
     let mut looks = Looks::new(program, automations, Service::of_this_home()?);
+    if part == BARE {
+        looks.bare = Some(Bare::new(environment::shell()));
+    }
     loop {
         match looks.look() {
             Next::In(wait) => sleep(wait),
@@ -96,8 +119,9 @@ fn program() -> Result<PathBuf, Fail> {
 }
 
 /// Do all that is due, once.
-fn once(verb: &Verb, given: &[ConfigOverride]) -> Result<u8, Fail> {
-    let automations = crate::automation::load(verb, given)?;
+fn once(verb: &Verb, given: &[ConfigOverride], awake: Option<i64>) -> Result<u8, Fail> {
+    let awake = awake.and_then(|since| Timestamp::from_second(since).ok());
+    let automations = crate::automation::load(verb, given)?.awake_since(awake);
     let done = crate::driving_runtime()?.block_on(automations.tick(&ZonedDateTime::now()));
     done.map_err(|why| Fail::new(why, HINT).exiting(1))?;
     Ok(0)
@@ -132,6 +156,46 @@ fn version(program: &Path) -> Option<Version> {
     Some((meta.dev(), meta.ino(), meta.mtime(), meta.mtime_nsec()))
 }
 
+/// Since when the service has looked without a break.
+struct Awake {
+    since: Timestamp,
+    last: Timestamp,
+}
+
+impl Awake {
+    fn new(now: Timestamp) -> Self {
+        Self {
+            since: now,
+            last: now,
+        }
+    }
+
+    /// It looks `now`.
+    fn look(&mut self, now: Timestamp) {
+        if now.duration_since(self.last) > ASLEEP {
+            self.since = now;
+        }
+        self.last = now;
+    }
+}
+
+/// An environment that the owner's shell has yet to say.
+struct Bare {
+    shell: PathBuf,
+    next: Instant,
+    gap: Duration,
+}
+
+impl Bare {
+    fn new(shell: PathBuf) -> Self {
+        Self {
+            shell,
+            next: Instant::now() + ASK_AGAIN,
+            gap: ASK_AGAIN,
+        }
+    }
+}
+
 /// What the service keeps from one look to the next.
 struct Looks {
     program: PathBuf,
@@ -143,6 +207,12 @@ struct Looks {
     said: Option<String>,
     /// The folders that were tried.
     tried: BTreeSet<PathBuf>,
+    awake: Awake,
+    /// Whether something was still to be done at the last look, right after it was done.
+    twice: bool,
+    bare: Option<Bare>,
+    /// What the shell said later on, for what is started from then on.
+    theirs: environment::Environment,
 }
 
 impl Looks {
@@ -155,10 +225,15 @@ impl Looks {
             service,
             said: None,
             tried: BTreeSet::new(),
+            awake: Awake::new(Timestamp::now()),
+            twice: false,
+            bare: None,
+            theirs: environment::Environment::new(),
         }
     }
 
     fn look(&mut self) -> Next {
+        self.awake.look(Timestamp::now());
         match version(&self.program) {
             None => {
                 let gone = *self.gone.get_or_insert_with(Instant::now);
@@ -173,6 +248,7 @@ impl Looks {
         if cfg!(target_os = "macos") {
             self.try_folders();
         }
+        self.ask_again();
         let wants = |looks: &Self| looks.automations.wants(&ZonedDateTime::now());
         let done = match wants(self) {
             Ok(false) => return Next::In(LOOK),
@@ -187,7 +263,13 @@ impl Looks {
             Ok((true, _)) => Next::End,
             Ok((false, more)) => {
                 self.said = None;
-                Next::In(if more { REST } else { LOOK })
+                // Something can have become due while the rest was done.
+                let before = std::mem::replace(&mut self.twice, more);
+                Next::In(match (more, before) {
+                    (true, true) => REST,
+                    (true, false) => Duration::ZERO,
+                    (false, _) => LOOK,
+                })
             }
             Err(why) => {
                 self.say(why);
@@ -196,21 +278,41 @@ impl Looks {
         }
     }
 
-    /// Have a process of its own do all that is due.
-    fn work(&self) -> Result<(), String> {
-        let failed = |error: std::io::Error| {
-            let program = self.program.display();
-            format!("{program} could not be run: {error}")
+    /// Ask the owner's shell once more for the environment that it did not say before.
+    fn ask_again(&mut self) {
+        let Some(bare) = self
+            .bare
+            .as_mut()
+            .filter(|bare| bare.next <= Instant::now())
+        else {
+            return;
         };
+        let asked = environment::of_shell(&bare.shell, &self.program, environment::MORE);
+        if let Ok(theirs) = asked {
+            self.theirs = theirs;
+            self.bare = None;
+            style::say(style::stderr("The environment is read now."));
+            return;
+        }
+        bare.gap = (bare.gap * 2).min(LONGEST);
+        bare.next = Instant::now() + bare.gap;
+    }
+
+    /// Have a process of its own do all that is due.
+    fn work(&mut self) -> Result<(), String> {
+        let program = self.program.display().to_string();
+        let failed = |error: std::io::Error| format!("{program} could not be run: {error}");
         let mut child = Command::new(&self.program)
             .args(["automation", "serve"])
-            .env(PART, ONCE)
+            .envs(&self.theirs)
+            .env(PART, format!("{ONCE} {}", self.awake.since.as_second()))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .spawn()
             .map_err(failed)?;
         let give_up = Instant::now() + PATIENCE;
         loop {
+            self.awake.look(Timestamp::now());
             match child.try_wait().map_err(failed)? {
                 Some(ended) if ended.success() => return Ok(()),
                 Some(ended) => return Err(format!("what was due could not be done: {ended}")),
@@ -235,7 +337,7 @@ impl Looks {
     /// Read each folder that macOS guards as soon as an automation works there. macOS asks
     /// the owner about that, who has just turned it on and is there to answer.
     fn try_folders(&mut self) {
-        let Some(home) = crate::app::user_home(&std::env::vars().collect()) else {
+        let Some(home) = crate::app::own_home() else {
             return;
         };
         for cwd in self.automations.folders().unwrap_or_default() {

@@ -37,16 +37,34 @@ struct Lists {
     projects: BTreeMap<PathBuf, List>,
 }
 
-/// What is known of one project.
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct List {
-    /// The paths of its trust files below its root, sorted. `None` while only a first search
-    /// is under way.
-    files: Option<Vec<String>>,
+/// What is known of one project. One that nobody searched has none of these.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum List {
+    /// A first search is under way, under this mark.
+    Searching(String),
+    /// What the last search found, for the next start to use.
+    Known(Found),
+    /// A start used it, and its search is still to be finished, under this mark.
+    InUse(Found, String),
+}
+
+impl List {
+    /// Whose search is still to be finished.
+    fn mark(&self) -> Option<&String> {
+        match self {
+            Self::Searching(mark) | Self::InUse(_, mark) => Some(mark),
+            Self::Known(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Found {
+    /// The paths of the trust files below the root, sorted.
+    files: Vec<String>,
     /// The main checkout that was looked at too.
     checkout: Option<PathBuf>,
-    /// Whose search is still to be finished.
-    mark: Option<String>,
 }
 
 /// The right to say what is known of `roots`, for as long as nobody else claimed them.
@@ -68,25 +86,32 @@ impl KnownFiles {
     /// search, or when the claim cannot be written.
     pub(crate) fn claim(&self, root: &ProjectRoot) -> Option<(ProjectWalk, Claim)> {
         // Most projects have no list, and this is all it costs them.
-        self.read().projects.get(root.as_path())?;
+        let List::Known(_) = self.read().projects.get(root.as_path())? else {
+            return None;
+        };
         let mark = new_mark()?;
         let mut taken = None;
         // A start waits for this. A power cut can lose the mark, and then the next start uses the
         // list once more and searches after that.
         self.change(START_PATIENCE, atomic_write_before_log, |lists| {
-            let checkout = lists.projects.get(root.as_path())?.checkout.clone();
+            let List::Known(Found { checkout, .. }) = lists.projects.get(root.as_path())? else {
+                return None;
+            };
+            let checkout = checkout.clone();
             let roots: Vec<ProjectRoot> = std::iter::once(root.clone())
                 .chain(checkout.map(ProjectRoot))
                 .collect();
             let mut found = BTreeMap::new();
             for root in &roots {
                 let list = lists.projects.get_mut(root.as_path())?;
-                if list.mark.is_some() {
+                let List::Known(known) = list else {
+                    return None;
+                };
+                if !are_below(&known.files) {
                     return None;
                 }
-                let files = list.files.clone().filter(|files| are_below(files))?;
-                found.insert(root.0.clone(), Ok(files));
-                list.mark = Some(mark.clone());
+                found.insert(root.0.clone(), Ok(known.files.clone()));
+                *list = List::InUse(known.clone(), mark.clone());
             }
             let walk = ProjectWalk {
                 found,
@@ -104,7 +129,8 @@ impl KnownFiles {
         let mark = new_mark()?;
         self.change(LOCK_PATIENCE, atomic_write, |lists| {
             for root in &roots {
-                lists.projects.entry(root.0.clone()).or_default().mark = Some(mark.clone());
+                let list = List::Searching(mark.clone());
+                lists.projects.insert(root.0.clone(), list);
             }
             Some(())
         })?;
@@ -122,6 +148,11 @@ impl KnownFiles {
         }
     }
 
+    /// End `claim` without a search, which leaves no list.
+    pub(crate) fn let_go(&self, claim: &Claim) {
+        self.settle(claim, None);
+    }
+
     /// End `claim` with what its search found, or with `None` for one that did not find the
     /// project trusted, which leaves no list. What was claimed anew since is left alone.
     fn settle(&self, claim: &Claim, review: Option<&TrustReview>) {
@@ -137,33 +168,32 @@ impl KnownFiles {
             .map(|checkout| checkout.root.0.clone());
         // What cannot be written keeps its mark, so the next start searches the project.
         let _ = self.change(LOCK_PATIENCE, atomic_write, |lists| {
-            let is_ours = |list: &List| list.mark.as_ref() == Some(&claim.mark);
+            let is_ours = |list: &List| list.mark() == Some(&claim.mark);
             if !claim.roots.iter().all(|root| {
                 let list = lists.projects.get(root.as_path());
                 list.is_some_and(is_ours)
             }) {
                 found.clear();
             }
+            let mut changed = false;
             for root in &claim.roots {
                 let root = root.as_path();
                 if !lists.projects.get(root).is_some_and(is_ours) {
                     continue;
                 }
+                changed = true;
                 match found.remove(root) {
                     Some(Ok(files)) => {
                         let checkout = checkout.clone().filter(|checkout| checkout != root);
-                        let list = List {
-                            files: Some(files),
-                            checkout,
-                            mark: None,
-                        };
+                        let list = List::Known(Found { files, checkout });
                         lists.projects.insert(root.to_path_buf(), list);
                     }
                     _ => drop(lists.projects.remove(root)),
                 }
             }
             lists.projects.retain(|root, _| root.is_dir());
-            Some(())
+            // With nothing of its own here, the file can be one that another version wrote.
+            changed.then_some(())
         });
     }
 
@@ -188,10 +218,8 @@ impl KnownFiles {
 
     fn read(&self) -> Lists {
         let version = env!("CARGO_PKG_VERSION");
-        let lists = fs::read(&self.path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .filter(|lists: &Lists| lists.servo == version);
+        let lists = files::read_json(&self.path, MOST_STORED).ok().flatten();
+        let lists = lists.filter(|lists: &Lists| lists.servo == version);
         lists.unwrap_or_else(|| Lists {
             servo: version.to_owned(),
             ..Lists::default()

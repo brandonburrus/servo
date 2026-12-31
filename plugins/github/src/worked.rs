@@ -6,13 +6,15 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
-use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
-use std::path::{Component, Path, PathBuf};
+use std::io::{self, Read as _, Seek as _, SeekFrom};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use servo_agent_sdk::helpers::files;
+use servo_agent_sdk::helpers::git::{Checkout, is_branch};
 use servo_agent_sdk::{
     CallId, FaultPolicy, Registry, Result, SessionCtx, ToolAfterAnswer, ToolAfterHook,
     ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnStartAnswer,
@@ -23,6 +25,8 @@ use servo_agent_sdk::{
 const FILE: &str = "worked.json";
 /// How many branches are kept, the last ones.
 const MOST: usize = 50;
+/// The most of the file that is read.
+const MOST_BYTES: u64 = 1024 * 1024;
 /// How much of a log's end is read.
 const TAIL: u64 = 64 * 1024;
 /// At most so long after the end of a command its hooks run.
@@ -31,11 +35,13 @@ const LATE: Duration = Duration::from_secs(1);
 const WORDS: usize = 300;
 
 /// The branches that the session with this folder of the plugin worked on, the last one last.
-#[must_use]
-pub fn worked_on(plugin_dir: &Path) -> Vec<String> {
-    let kept = std::fs::read(plugin_dir.join(FILE)).ok();
-    let kept = kept.and_then(|kept| serde_json::from_slice::<Kept>(&kept).ok());
-    kept.unwrap_or_default().branches
+///
+/// # Errors
+///
+/// What it wrote down cannot be read.
+pub fn worked_on(plugin_dir: &Path) -> io::Result<Vec<String>> {
+    let kept: Option<Kept> = files::read_json(&plugin_dir.join(FILE), MOST_BYTES)?;
+    Ok(kept.unwrap_or_default().branches)
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -105,8 +111,15 @@ impl Worked {
 }
 
 /// Add `found` to what the plugin has in `dir`.
-fn keep(dir: &Path, found: &BTreeSet<String>) -> std::io::Result<()> {
-    let known = worked_on(dir);
+fn keep(dir: &Path, found: &BTreeSet<String>) -> io::Result<()> {
+    let known = match worked_on(dir) {
+        Ok(known) => known,
+        Err(_) => {
+            // It is moved out of the way and not written over.
+            files::set_aside(&dir.join(FILE))?;
+            Vec::new()
+        }
+    };
     if known
         .last()
         .is_some_and(|last| found.len() == 1 && found.contains(last))
@@ -118,10 +131,8 @@ fn keep(dir: &Path, found: &BTreeSet<String>) -> std::io::Result<()> {
     branches.extend(found.iter().cloned());
     let over = branches.len().saturating_sub(MOST);
     branches.drain(..over);
-    std::fs::create_dir_all(dir)?;
-    let fresh = dir.join(format!("{FILE}.new"));
-    File::create(&fresh)?.write_all(&serde_json::to_vec(&Kept { branches })?)?;
-    std::fs::rename(fresh, dir.join(FILE))
+    files::private_dir(dir)?;
+    files::replace(&dir.join(FILE), &serde_json::to_vec(&Kept { branches })?)
 }
 
 /// The hooks of a session that a person started.
@@ -197,25 +208,31 @@ impl ToolAfterHook for Below {
 /// Another session can work in the same repository meanwhile. So only the branch of `cwd` is
 /// looked at, and those that the command names, itself or by the folder of a worktree.
 fn branches(cwd: &Path, command: &str, since: u64, succeeded: bool) -> BTreeSet<String> {
-    let Some(here) = Checkout::around(cwd) else {
+    let Ok(Some(here)) = Checkout::around(cwd) else {
+        return BTreeSet::new();
+    };
+    let Ok(common) = here.common.canonicalize() else {
         return BTreeSet::new();
     };
     let ends = |letter: char| letter.is_whitespace() || "'\"`;:&|=()<>+".contains(letter);
     let words = command.split(ends).filter(|word| !word.is_empty());
     let words: BTreeSet<&str> = words.take(WORDS).collect();
     let there = words.iter().filter_map(|word| {
-        let there = Checkout::at(&cwd.join(word))?;
-        (there.common == here.common)
+        let there = Checkout::at(&cwd.join(word)).ok()??;
+        (there.common.canonicalize().ok()? == common)
             .then_some(there.branch)
             .flatten()
     });
     let there: BTreeSet<String> = there.collect();
+    let logs = Logs {
+        common: common.clone(),
+    };
     // `gh` refuses to open a second one, so one that it opened is the session's.
     let opened = succeeded && command.contains("gh pr create");
     let mut found = BTreeSet::new();
     if opened {
         // The branch that it goes into can be named beside its own.
-        let by_name = words.iter().filter(|word| here.has(word));
+        let by_name = words.iter().filter(|word| logs.has(word));
         if command.contains("--head") {
             found.extend(by_name.map(|word| (*word).to_owned()));
         }
@@ -230,43 +247,18 @@ fn branches(cwd: &Path, command: &str, since: u64, succeeded: bool) -> BTreeSet<
     let named = named.map(str::to_owned).chain(there);
     let moved = named
         .chain(here.branch.clone())
-        .filter(|branch| here.was_worked_on(branch, since));
+        .filter(|branch| logs.was_worked_on(branch, since));
     found.extend(moved);
     found
 }
 
-/// A folder of a repository with files in it.
-struct Checkout {
+/// The branches of the repository of a checkout, by the logs that git keeps of them.
+struct Logs {
     /// Where the repository keeps what its worktrees share.
     common: PathBuf,
-    /// None when it is on no branch.
-    branch: Option<String>,
 }
 
-impl Checkout {
-    fn around(cwd: &Path) -> Option<Self> {
-        cwd.ancestors().find_map(Self::at)
-    }
-
-    fn at(dir: &Path) -> Option<Self> {
-        let dot = dir.join(".git");
-        let own = if dot.is_dir() {
-            dot
-        } else {
-            // A worktree has a file there, which says where the rest is.
-            let says = std::fs::read_to_string(&dot).ok()?;
-            dir.join(says.trim().strip_prefix("gitdir:")?.trim())
-        };
-        let common = std::fs::read_to_string(own.join("commondir"));
-        let common = common.map_or_else(|_| own.clone(), |at| own.join(at.trim()));
-        let head = std::fs::read_to_string(own.join("HEAD")).ok()?;
-        let branch = head.trim_end().strip_prefix("ref: refs/heads/");
-        Some(Self {
-            common: common.canonicalize().ok()?,
-            branch: branch.filter(|name| is_branch(name)).map(str::to_owned),
-        })
-    }
-
+impl Logs {
     fn has(&self, branch: &str) -> bool {
         is_branch(branch) && self.common.join("logs/refs/heads").join(branch).is_file()
     }
@@ -315,19 +307,6 @@ fn is_made(how: &str) -> bool {
         "rebase" => what.contains("finish"),
         _ => false,
     }
-}
-
-/// Whether `name` can be the name of a branch, and no way out of the folder of the logs.
-fn is_branch(name: &str) -> bool {
-    let odd = |letter: char| letter.is_control() || " ~^:?*[\\".contains(letter);
-    !name.is_empty()
-        && name.len() <= 255
-        && !name.starts_with('-')
-        && !name.contains("@{")
-        && !name.contains(odd)
-        && Path::new(name)
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)))
 }
 
 #[cfg(test)]

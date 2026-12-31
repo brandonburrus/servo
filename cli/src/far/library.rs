@@ -102,19 +102,14 @@ impl SessionLibrary for Far {
 
     async fn archive(&self, id: &SessionId, archived: bool) -> Result<bool> {
         let archive = ArchiveSession::new(id.clone(), archived);
-        self.link().call(&archive).await.map(|_| true)
+        Ok(self.link().call(&archive).await?.changed)
     }
 
-    /// The file is on the other machine, where no path of this one says anything.
+    /// The file is on the other machine, which puts a name in its own exports.
     async fn export(&self, id: &SessionId, request: ExportRequest) -> Result<PathBuf> {
-        // A name is that of a file beside what the session on screen works on.
-        let folder = self.folder();
-        let file = request
-            .file
-            .map(|file| folder.unwrap_or_default().join(file));
         let export = ExportSession::new(id.clone(), request.format)
             .with_thinking(request.thinking)
-            .with_out(file);
+            .with_out(request.file);
         Ok(self.link().call(&export).await?.path)
     }
 
@@ -214,7 +209,7 @@ impl StorageAdmin for Far {
 
     async fn keep(&self, session: &SessionId, kept: bool) -> Result<bool> {
         let keep = KeepSession::new(session.clone(), kept);
-        self.link().call(&keep).await.map(|_| true)
+        Ok(self.link().call(&keep).await?.changed)
     }
 }
 

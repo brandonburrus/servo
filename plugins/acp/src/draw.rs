@@ -41,7 +41,8 @@ pub(crate) struct Drawing {
 }
 
 enum Live {
-    Text(String),
+    /// What was said of it, and in which voice, whatever else was said meanwhile.
+    Text(Voice, String),
     Command(Box<Shown>),
 }
 
@@ -118,10 +119,9 @@ impl Drawing {
     /// What to say of more text of a block.
     pub(crate) fn more(&mut self, more: &ViewText) -> Vec<SessionUpdate> {
         match self.live.get_mut(&more.id) {
-            Some(Live::Text(said)) if more.part == BlockPart::Markdown => {
+            Some(Live::Text(voice, said)) if more.part == BlockPart::Markdown => {
                 said.push_str(&more.add);
-                let voice = self.last.unwrap_or(Voice::Agent);
-                vec![spoken(voice, more.id.to_string(), more.add.clone())]
+                vec![spoken(*voice, more.id.to_string(), more.add.clone())]
             }
             Some(Live::Command(shown)) if more.part == BlockPart::Output => {
                 let output = shown.command.output.get_or_insert_default();
@@ -181,7 +181,7 @@ impl Drawing {
                 content: Some(vec![ToolContent::text("It did not run.")]),
                 ..ToolCall::default()
             })],
-            Some(Live::Text(said)) if !said.is_empty() && self.last == Some(Voice::Agent) => {
+            Some(Live::Text(Voice::Agent, said)) if !said.is_empty() => {
                 self.line("_This reply broke off. What it says from here on takes its place._")
             }
             _ => Vec::new(),
@@ -218,7 +218,7 @@ impl Drawing {
         }
         let id = block.id.to_string();
         let mut said = match self.live.remove(&block.id) {
-            Some(Live::Text(said)) => said,
+            Some(Live::Text(_, said)) => said,
             _ => String::new(),
         };
         let mut updates = Vec::new();
@@ -235,7 +235,7 @@ impl Drawing {
                 self.done.insert(block.id);
             }
             _ => {
-                self.live.insert(block.id, Live::Text(said));
+                self.live.insert(block.id, Live::Text(voice, said));
             }
         }
         updates

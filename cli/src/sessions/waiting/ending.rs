@@ -6,8 +6,8 @@
 use std::collections::BTreeSet;
 
 use serde::Serialize;
-use servo_agent_core::HeldRun;
 use servo_agent_core::connection::Waited;
+use servo_agent_core::{HeldRun, leaves_agents};
 use servo_agent_sdk::protocol::AnswerResult;
 use servo_agent_sdk::{
     AssistantBlock, Event, EventPayload, QueueId, SessionId, StoppedBy, TurnId, TurnReason,
@@ -228,13 +228,11 @@ fn said<'a>(mut turn: impl Iterator<Item = &'a Event>) -> Option<String> {
 fn cut_off(log: &[Event]) -> bool {
     let mut turn = false;
     let mut queued: BTreeSet<&QueueId> = BTreeSet::new();
-    let mut agents: BTreeSet<&str> = BTreeSet::new();
     for event in log {
         match &event.payload {
             EventPayload::SessionResumed { .. } => {
                 turn = false;
                 queued.clear();
-                agents.clear();
             }
             EventPayload::TurnStarted { .. } => turn = true,
             EventPayload::TurnFinished { reason, .. } => {
@@ -254,20 +252,11 @@ fn cut_off(log: &[Event]) -> bool {
                 queue_id: Some(queue_id),
                 ..
             } => drop(queued.remove(queue_id)),
-            EventPayload::AgentQueued { id, .. } => drop(agents.insert(id)),
-            EventPayload::AgentEnded {
-                id, reported: true, ..
-            } => drop(agents.remove(id.as_str())),
-            EventPayload::AgentReport { agents: named, .. } => {
-                for agent in named {
-                    agents.remove(agent.id.as_str());
-                }
-            }
             _ => {}
         }
     }
     // The run says itself when it is over, also of what no other record tells, such as a wake.
-    turn || !queued.is_empty() || !agents.is_empty() || HeldRun::left_open(log).is_some()
+    turn || !queued.is_empty() || leaves_agents(log) || HeldRun::left_open(log).is_some()
 }
 
 #[cfg(test)]

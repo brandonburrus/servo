@@ -4,6 +4,7 @@
 //! about, by the ids it names, and one that names nothing goes on the step before it, so
 //! that whoever reads all the steps has read the whole log.
 
+use servo_agent_sdk::NETWORK_DENIED;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -19,9 +20,6 @@ use crate::clock::{local_clock, millis_of};
 use crate::decision::{Kept, kept_at};
 use crate::replay;
 use crate::session::KEPT_DIR;
-
-/// What the sandbox calls the record of a host it kept a command from.
-const NETWORK_DENIED: &str = "network.denied";
 
 /// The code of the warning that follows a turn that failed.
 const TURN_FAILED: &str = "turn.failed";

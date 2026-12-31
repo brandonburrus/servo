@@ -2014,6 +2014,23 @@ pub(super) fn deepest(key: &[String]) -> Option<&'static Entry> {
     Some(entry)
 }
 
+/// The words that `key` can be set to, as the tree lists them.
+pub(super) fn words(key: &[String]) -> &'static [&'static str] {
+    match deepest(key).map(|entry| &entry.node) {
+        Some(Node::OneOf(words) | Node::StringsOf(words)) => words,
+        _ => &[],
+    }
+}
+
+/// The names of the settings in the block at `key`.
+#[cfg(test)]
+pub(super) fn names_below(key: &[String]) -> Vec<&'static str> {
+    match deepest(key).map(|entry| &entry.node) {
+        Some(Node::Object(fields)) => fields.iter().map(|field| field.name).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Where a key a person typed lands: in a core block, or in the block of the
 /// plugin whose id is its first segment.
 #[derive(Debug, PartialEq, Eq)]

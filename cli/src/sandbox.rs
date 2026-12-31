@@ -226,7 +226,9 @@ impl Bare {
     pub(crate) fn unconfined() -> Self {
         let info = servo_agent_sdk::ExecutorInfo::new(false, "none");
         let executor = servo_agent_sdk::ProcessExecutor::new("none", info);
-        let env = std::env::vars().filter(|(name, _)| name == "PATH");
+        let env = crate::app::process_env()
+            .into_iter()
+            .filter(|(name, _)| name == "PATH");
         Self {
             confinement: Confinement::new(std::sync::Arc::new(executor), env.collect()),
             _scratch: tempfile::tempdir().expect("a folder"),

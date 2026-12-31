@@ -44,7 +44,10 @@ impl TurnStartHook for Own {
     async fn call(&self, input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer> {
         let track = self.hub.track(ctx, &self.around);
         track.on_branch(ctx.cwd());
-        track.state().turn = Some(input.turn);
+        let mut state = track.state();
+        state.turn = Some(input.turn);
+        state.owners = std::mem::take(&mut state.wrote);
+        drop(state);
         Ok(TurnStartAnswer::Continue)
     }
 }
@@ -85,7 +88,9 @@ impl UserMessageHook for Own {
         if input.from.is_some() {
             return Ok(UserMessageAnswer::unchanged());
         }
-        let Some(facts) = self.hub.track(ctx, &self.around).tell() else {
+        let track = self.hub.track(ctx, &self.around);
+        track.wrote();
+        let Some(facts) = track.tell() else {
             return Ok(UserMessageAnswer::unchanged());
         };
         Ok(UserMessageAnswer::Continue {

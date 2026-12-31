@@ -785,6 +785,18 @@ impl SessionRef for Driven {
         self.hosted.is_offline()
     }
 
+    fn assignment(&self) -> Option<servo_agent_sdk::Assignment> {
+        self.hosted.assignment()
+    }
+
+    fn automation(&self) -> Option<servo_agent_sdk::AutomationRun> {
+        self.hosted.automation()
+    }
+
+    fn plugin_dir(&self, plugin: &str) -> Option<std::path::PathBuf> {
+        self.hosted.plugin_dir(plugin)
+    }
+
     fn read_denied(&self) -> Option<Vec<std::path::PathBuf>> {
         self.hosted.read_denied()
     }
@@ -803,18 +815,6 @@ impl SessionRef for Driven {
 
     fn reasoning(&self) -> ReasoningInfo {
         self.hosted.reasoning()
-    }
-
-    fn assignment(&self) -> Option<servo_agent_sdk::Assignment> {
-        self.hosted.assignment()
-    }
-
-    fn automation(&self) -> Option<servo_agent_sdk::AutomationRun> {
-        self.hosted.automation()
-    }
-
-    fn plugin_dir(&self, plugin: &str) -> Option<std::path::PathBuf> {
-        self.hosted.plugin_dir(plugin)
     }
 
     fn approval_report(&self) -> Option<ApprovalReport> {
@@ -1124,18 +1124,6 @@ impl SessionOps for Driven {
         self.hosted.elicit(request).await
     }
 
-    async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
-        self.hosted.spawn(spec).await
-    }
-
-    async fn start_child(&self, spec: ChildSpec) -> Result<Arc<dyn ChildHandle>> {
-        self.hosted.start_child(spec).await
-    }
-
-    async fn host_job(&self, job: HostedJob) -> Result<Arc<dyn JobPost>> {
-        self.hosted.host_job(job).await
-    }
-
     async fn grant_listen(
         &self,
         ports: &[u16],
@@ -1167,6 +1155,18 @@ impl SessionOps for Driven {
 
     fn stay_open(&self) -> Option<servo_agent_sdk::StayOpen> {
         self.hosted.stay_open()
+    }
+
+    async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
+        self.hosted.spawn(spec).await
+    }
+
+    async fn start_child(&self, spec: ChildSpec) -> Result<Arc<dyn ChildHandle>> {
+        self.hosted.start_child(spec).await
+    }
+
+    async fn host_job(&self, job: HostedJob) -> Result<Arc<dyn JobPost>> {
+        self.hosted.host_job(job).await
     }
 
     async fn start_turn(&self, turn: servo_agent_sdk::OwnTurn) -> Result<TurnId> {
@@ -1488,7 +1488,9 @@ impl SessionDriver for Driven {
 
     async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize> {
         reached_itself(&self.hosted.id())?;
-        self.permissions.forget(pattern)
+        let permissions = Arc::clone(&self.permissions);
+        let pattern = pattern.map(str::to_owned);
+        off_the_runtime(move || permissions.forget(pattern.as_deref())).await
     }
 
     async fn resolve_grant(&self, grant_id: &GrantId, decision: GrantDecision) -> Result<()> {
@@ -3712,12 +3714,13 @@ async fn serve(
             Served::Continue
         }
         Call::Apply { reply: Some(reply) } => {
-            let _ = reply.send(session.reload().await.map(ConfigApplied::Now));
+            let _ = reply.send(session.apply_config().await.map(ConfigApplied::Now));
             Served::Continue
         }
         Call::Apply { reply: None } => {
-            if let Err(error) = session.reload().await {
-                session.config_not_applied(&error);
+            match session.apply_config().await {
+                Ok(report) => session.config_applied(report),
+                Err(error) => session.config_not_applied(&error),
             }
             Served::Continue
         }
