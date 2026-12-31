@@ -121,7 +121,7 @@ export class Conversation extends Store {
   readonly branches = new Branches((method, params) => this.server.ask(method, params as Servo.ListBranches & Servo.SwitchBranch), () => this.cwd);
   readonly files: Files;
   /** What the model and the owner browse beside it, in an app that can. */
-  readonly browser: Browser | null;
+  browser: Browser | null = null;
   /** The shells of the owner beside it, in an app that can have them. */
   readonly terminals: Terminals | null;
   agents: Servo.AgentInfo[] = [];
@@ -226,7 +226,7 @@ export class Conversation extends Store {
       },
     });
     this.terminals = desk.host.shells ? new Terminals(desk.host.shells, () => this.cwd) : null;
-    this.browser = desk.views && new Browser(around(this, (isUrgent) => this.showsBrowser(isUrgent)), desk.views, () => this.server);
+    this.hasBrowser(desk.hasBrowser);
   }
 
   static fresh(root: string, desk: Desk): Conversation {
@@ -910,8 +910,9 @@ export class Conversation extends Store {
   }
   /** What the panel shows: what was chosen here last, and the files before that. */
   get panelTab(): Tab {
-    // Nothing is said about them once Servo can't see them.
-    return this.tab === "Pull requests" && !this.repository.isShown ? "Files" : (this.tab ?? "Files");
+    // Nothing is said about them once Servo can't see them, and the browser can be turned off.
+    const isGone = this.tab === "Pull requests" ? !this.repository.isShown : this.tab === "Browser" && !this.browser;
+    return isGone ? "Files" : (this.tab ?? "Files");
   }
   showPanel(is: boolean, tab: Tab | null = null) {
     this.panel = is;
@@ -919,14 +920,44 @@ export class Conversation extends Store {
     if (is && tab === "Terminal") this.terminals?.opened();
     this.changed();
   }
-  /** The model opened a page. A panel that the owner closed stays closed, unless it needs them. */
+  /** The model opened its first page, or needs the owner in one. Only for that the browser opens by itself. */
   private showsBrowser(isUrgent: boolean) {
-    if (isUrgent || this.panel !== false) this.panel = true;
-    if (isUrgent || !this.hasShownBrowser) this.tab = "Browser";
-    this.hasShownBrowser = true;
+    if (isUrgent) return this.showPanel(true, "Browser");
+    this.browserSince = this.transcript.newest ?? 0;
+    this.hasNewBrowser = !this.isPanelOpen || this.panelTab !== "Browser";
     this.changed();
   }
-  private hasShownBrowser = false;
+  /** Have a browser, or none while the owner has turned it off. */
+  hasBrowser(is: boolean) {
+    const { views } = this.desk;
+    if (!views || is === !!this.browser) return;
+    if (is) {
+      this.browser = new Browser(around(this, (isUrgent) => this.showsBrowser(isUrgent)), views, () => this.server);
+      if (this.handle && this.stage.is === "open") this.browser.offer(this.handle);
+      void this.browser.recalls();
+    } else {
+      this.browser!.isOff();
+      this.browser = null;
+      this.hasNewBrowser = false;
+      this.browserSince = null;
+    }
+    this.changed();
+  }
+  /** The owner has not looked at the browser that Servo began to use. */
+  hasNewBrowser = false;
+  /** After which block it did. */
+  browserSince: number | null = null;
+  sawBrowser() {
+    if (!this.hasNewBrowser) return;
+    this.hasNewBrowser = false;
+    this.changed();
+  }
+  /** Show the page that Servo opened first. */
+  opensFirst() {
+    const leaf = this.browser?.first?.leaf;
+    if (leaf && this.browser!.leaves.includes(leaf)) this.browser!.pick(leaf);
+    this.showPanel(true, "Browser");
+  }
 
   /** Something ran that can have changed files. */
   filesChanged(): void {

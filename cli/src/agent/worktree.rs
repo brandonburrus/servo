@@ -454,8 +454,8 @@ impl Ground {
         })
     }
 
-    /// Make the worktree `tree` found no files of. What its source had not committed since `loose` is not committed there
-    /// either, when that is given.
+    /// Make the worktree `tree` found no files of. What its source had not committed since
+    /// `loose` is not committed there either, when that is given.
     fn make(
         &self,
         tree: &agent::Tree<'_>,

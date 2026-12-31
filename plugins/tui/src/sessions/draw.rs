@@ -10,7 +10,7 @@ use unicode_width::UnicodeWidthStr;
 use super::compose::{Compose, Folders};
 use super::rows::{Group, Mark, Row};
 use super::{Over, Screen, range};
-use crate::app::shorten;
+use crate::app::shorten_on;
 use crate::clicks::Zone;
 use crate::input::Input;
 use crate::keymap::{KeyAction, Keymap};
@@ -207,6 +207,7 @@ fn draw_folders(
 ) -> Option<Position> {
     let (width, height) = (area.width as usize, area.height as usize);
     let airy = area.height >= AIRY;
+    let machine = screen.machine().map(|machine| &**machine);
     let blank = || plain_row(width, "", Role::Dim, palette);
     let mut lines = vec![list::top(width, "New session \u{203a} Folder", "", palette)];
     if airy {
@@ -239,7 +240,7 @@ fn draw_folders(
     let rows = shown.iter().enumerate().skip(window.first).take(room);
     for (at, dir) in rows {
         screen.clicks.add_row(area, lines.len(), Zone::Row(at));
-        let name = list::mid(&shorten(dir), width.saturating_sub(4));
+        let name = list::mid(&shorten_on(dir, machine), width.saturating_sub(4));
         let name = vec![Span::styled(name, palette.style(Role::Prose))];
         lines.push(list::row(
             width,
@@ -280,7 +281,12 @@ fn draw_list(
     let (width, height) = (area.width as usize, area.height as usize);
     let airy = area.height >= AIRY;
     let blank = || plain_row(width, "", Role::Dim, palette);
-    let mut lines = vec![list::top(width, "Sessions", "", palette)];
+    let mut lines = vec![list::top_on(
+        width,
+        "Sessions",
+        screen.machine().map(|it| &*it.name),
+        palette,
+    )];
     if airy {
         lines.push(blank());
     }
@@ -425,7 +431,7 @@ fn listed(screen: &Screen, airy: bool) -> Vec<Drawn> {
                 Group::Running => "Running".to_owned(),
                 Group::Finished => "Finished".to_owned(),
                 Group::Saved if screen.everywhere => "Saved in all projects".to_owned(),
-                Group::Saved => format!("Saved in {}", shorten(screen.project())),
+                Group::Saved => format!("Saved in {}", screen.shorten(screen.project())),
                 Group::Titles => "Titles".to_owned(),
                 Group::Said => "In conversations".to_owned(),
             }));

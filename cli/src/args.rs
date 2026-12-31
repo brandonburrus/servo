@@ -273,6 +273,10 @@ impl Access {
                 .refusal(self)
                 .or_else(|| match command {
                     Command::Run(args) => widening_flag(args),
+                    Command::Session(SessionArgs::LsThere { .. }) => Some(Fail::new(
+                        "--on is not available from a bash tool call",
+                        "ask the user to run it; servo session ls lists the sessions here",
+                    )),
                     _ => None,
                 }),
         }
@@ -458,6 +462,14 @@ pub(crate) enum SessionArgs {
         /// `--limit`: only this many of the newest.
         limit: Option<usize>,
     },
+    /// `ls --on`: the sessions of another machine.
+    LsThere {
+        machine: String,
+        running: bool,
+        archived: bool,
+        json: bool,
+        limit: Option<usize>,
+    },
     /// Find sessions by what was said in them.
     Search(SearchArgs),
     /// Bring a stored session back in the terminal, as `servo --resume` does.
@@ -530,7 +542,7 @@ pub(crate) struct WaitArgs {
 ///
 /// Bare `servo` and `servo session resume` both fill it, so the two spellings of a
 /// resume are one operation.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TerminalArgs {
     /// The stored session to bring back, in place of starting one.
     pub resume: Option<Reopen>,
@@ -585,9 +597,20 @@ impl TerminalArgs {
         }
     }
 
+    /// Whether it opens the list of the sessions of another machine, which it does when nothing
+    /// says which session or what a new one is to be.
+    pub(crate) fn lists_there(&self) -> bool {
+        let said = Self {
+            on: None,
+            sessions: false,
+            ..self.clone()
+        };
+        self.on.is_some() && said == Self::default()
+    }
+
     /// Refuse options that cannot be used together.
     fn check(&self) -> Result<(), Fail> {
-        if self.sessions && *self != Self::at_the_sessions() {
+        if self.sessions && *self != Self::at_the_sessions() && !self.lists_there() {
             return Err(Fail::new(
                 "--sessions opens the list of sessions, and only --cwd goes with it",
                 "drop the other options, or drop --sessions to start a session with them",
@@ -628,7 +651,7 @@ impl TerminalArgs {
                 format!("run servo there with it: ssh {machine}, then servo {option}"),
             ));
         }
-        if self.resume.is_none() && self.folder.is_none() {
+        if self.resume.is_none() && self.folder.is_none() && !self.lists_there() {
             return Err(Fail::new(
                 format!("--on {machine} needs a session or a folder"),
                 "add -r for the latest session there, -r <id> for another one, or --cwd <dir> \
@@ -1598,10 +1621,7 @@ fn machine_name(on: &mut Option<String>, parser: &mut lexopt::Parser) -> Result<
         return Err(takes());
     }
     if on.replace(name).is_some() {
-        return Err(Fail::new(
-            "servo opens a session on one machine",
-            "pass --on only once",
-        ));
+        return Err(Fail::new("--on names one machine", "pass --on only once"));
     }
     Ok(())
 }
@@ -2898,7 +2918,15 @@ pub(crate) fn session(line: &mut Line<'_>) -> Result<Command, Fail> {
     if line.parser.raw_args()?.peek().is_none() {
         return Ok(Command::Session(SessionArgs::Browse));
     }
-    let flags = ["all", "running", "archived", "unreadable", "json", "limit"];
+    let flags = [
+        "all",
+        "running",
+        "archived",
+        "unreadable",
+        "json",
+        "limit",
+        "on",
+    ];
     group(line, "ls", &flags)
 }
 
@@ -2908,7 +2936,10 @@ pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
     let mut archived = line.lead == Some("archived");
     let mut unreadable = line.lead == Some("unreadable");
     let mut json = line.lead == Some("json");
-    let mut limit = None;
+    let (mut limit, mut on) = (None, None);
+    if line.lead == Some("on") {
+        machine_name(&mut on, line.parser)?;
+    }
     if line.lead == Some("limit") {
         session_limit(&mut limit, line.parser)?;
     }
@@ -2920,6 +2951,7 @@ pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
             Long("unreadable") => unreadable = true,
             Short('j') | Long("json") => json = true,
             Short('l') | Long("limit") => session_limit(&mut limit, line.parser)?,
+            Long("on") => machine_name(&mut on, line.parser)?,
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionLs)),
             other => return Err(other.unexpected().into()),
         }
@@ -2930,6 +2962,22 @@ pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
             format!("--unreadable and {other} cannot be used together"),
             "a session that cannot be read does not say what it is, so ask for one of them",
         ));
+    }
+    if let Some(machine) = on {
+        if unreadable {
+            return Err(Fail::new(
+                "--unreadable cannot be used with --on",
+                format!("run it there: ssh {machine} servo session ls --unreadable"),
+            ));
+        }
+        // Every one is listed, since this terminal is in no folder there.
+        return Ok(Command::Session(SessionArgs::LsThere {
+            machine,
+            running,
+            archived,
+            json,
+            limit,
+        }));
     }
     Ok(Command::Session(SessionArgs::Ls {
         all,
@@ -4515,6 +4563,7 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
                         "List MCP servers and their tools",
                     ),
                 HelpTopic::Run => without_options(&text, &RUN_FOR_A_PERSON),
+                HelpTopic::Session | HelpTopic::SessionLs => without_options(&text, &["--on"]),
                 _ => text,
             }
         }
@@ -5149,6 +5198,8 @@ Options:
       --unreadable
                    List only the sessions that cannot be read, from every directory,
                    and why, such as those a newer Servo wrote
+      --on <machine>
+                   List every session of another machine, which SSH reaches
   -l, --limit N    List only the N newest of them
   -j, --json       Print one JSON object per session
 ";

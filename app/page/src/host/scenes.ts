@@ -110,6 +110,8 @@ export class SceneHost implements Host {
       case "providers.reviewers": return REVIEWERS;
       case "browser.proxy": return { address: "127.0.0.1:9", password: "p", profile: "scene" } satisfies Servo.BrowserAdmitted;
       case "browser.tabs": return { names: 0, opened: 0 } satisfies Servo.BrowserTabs;
+      case "browser.take": return { path: "/Users/sam/.servo/downloads/invoices-2026.zip" } satisfies Servo.TakenDownload;
+      case "session.browser.ask": return { decision: "once" } satisfies Servo.BrowserAllowed;
       case "browser.keep": case "session.browser.offer": return {};
       case "session.permission.covers": return { covers: true };
       case "session.output.read": {

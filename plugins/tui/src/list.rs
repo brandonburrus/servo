@@ -174,6 +174,29 @@ pub(crate) fn top(width: usize, title: &str, keys: &str, palette: &Palette) -> L
     top_with(width, title, None, keys, palette)
 }
 
+/// [`top`] of a list of what is on another `machine`, which it names.
+pub(crate) fn top_on(
+    width: usize,
+    title: &str,
+    machine: Option<&str>,
+    palette: &Palette,
+) -> Line<'static> {
+    let Some(machine) = machine else {
+        return top(width, title, "", palette);
+    };
+    let name = fit(
+        &crate::app::plain(machine),
+        width.saturating_sub(cells(title) + 9),
+    );
+    let ahead = vec![
+        Span::styled(format!(" {title}"), palette.style(Role::Prose)),
+        Span::styled(" on ", palette.style(Role::Dim)),
+        Span::styled(name, palette.style(Role::Steer)),
+        Span::raw(" "),
+    ];
+    seam('╭', '╮', ahead, Vec::new(), width, palette)
+}
+
 /// `title` with the `workflow` that it begins with in the color of workflows, and the rest in
 /// `style`.
 pub(crate) fn naming(

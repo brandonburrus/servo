@@ -61,7 +61,7 @@ pub(in crate::rpc) async fn keep(app: Arc<App>, asked: KeepBrowserTabs) -> Resul
 }
 
 /// Whether there is such a session. A name that is no session's could lead out of the folder.
-fn has(home: &Path, id: &SessionId) -> bool {
+pub(super) fn has(home: &Path, id: &SessionId) -> bool {
     is_session(id.as_str()) && home.join(SESSIONS_DIR).join(id.as_str()).is_dir()
 }
 

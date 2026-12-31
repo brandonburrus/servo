@@ -93,7 +93,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
               <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", marginBottom: 2, padding: `0 9px 0 ${isWide && !hasSide ? "var(--clear)" : "12px"}` }}>
                 <Segments label="Show">
                   {tabs.map((it) => (
-                    <button key={it} type="button" className={`sg ${tab === it ? "on" : ""}`} aria-pressed={tab === it} onClick={() => {
+                    <button key={it} type="button" className={`sg ${tab === it ? "on" : ""} ${it === "Browser" && at.hasNewBrowser ? "isnew" : ""}`} aria-pressed={tab === it} onClick={() => {
                       // Once more, and it goes from one of them to the list.
                       if (it === "Pull requests" && it === tab) at.pulls.show(null);
                       at.showPanel(true, it);

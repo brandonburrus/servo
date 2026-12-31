@@ -68,12 +68,7 @@ impl Question {
             let file = file.strip_prefix(root).ok()?;
             Some(file.to_string_lossy().into_owned())
         }));
-        let more = [COMMANDS_FOLDER, INCLUDE_FILE];
-        files.extend(
-            more.iter()
-                .filter(|name| root.join(name).exists())
-                .map(|name| (*name).to_owned()),
-        );
+        files.extend(unlocked(root).map(str::to_owned));
         TrustNeed::new(root.to_path_buf(), self.content.digest().as_str())
             .with_why(self.why.clone())
             .with_files(files)
@@ -149,12 +144,23 @@ fn server_files(cwd: &Path) -> impl Iterator<Item = PathBuf> {
     files.into_iter().filter(|file| file.is_file())
 }
 
+/// What only does something in a trusted project at `root`, beside its servers and what trust
+/// covers.
+fn unlocked(root: &Path) -> impl Iterator<Item = &'static str> {
+    let names = [COMMANDS_FOLDER, INCLUDE_FILE];
+    names
+        .into_iter()
+        .filter(move |name| root.join(name).exists())
+}
+
+/// Whether trust in the project at `root` does something that its content does not show.
+pub(crate) fn has_uncovered(root: &Path) -> bool {
+    server_files(root).next().is_some() || unlocked(root).next().is_some()
+}
+
 /// Whether the project at `cwd` has anything that needs the owner's trust.
 pub(crate) fn asks_about(cwd: &Path) -> bool {
-    in_repository(cwd)
-        || !project_config_files(cwd).is_empty()
-        || server_files(cwd).next().is_some()
-        || cwd.join(COMMANDS_FOLDER).is_dir()
+    in_repository(cwd) || !project_config_files(cwd).is_empty() || has_uncovered(cwd)
 }
 
 pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {

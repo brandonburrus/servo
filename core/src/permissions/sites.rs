@@ -26,7 +26,8 @@ impl Permissions {
         let name = match &wants {
             GrantRequest::Site { site, .. }
             | GrantRequest::Script { site, .. }
-            | GrantRequest::Upload { site, .. } => site,
+            | GrantRequest::Upload { site, .. }
+            | GrantRequest::Download { site, .. } => site,
             _ => return Err(Error::Invalid("a browser does not need this".to_owned())),
         };
         let site = HostPort::parse(name)
@@ -45,6 +46,7 @@ impl Permissions {
         let refused = match &wants {
             GrantRequest::Site { .. } => format!("the user did not allow {name}"),
             GrantRequest::Script { .. } => "the user did not allow this script".to_owned(),
+            GrantRequest::Download { .. } => "the user did not allow this download".to_owned(),
             _ => "the user did not allow giving files to this page".to_owned(),
         };
         let answered = self.ask_owner(wants, call_id, agent, cancel).await?;

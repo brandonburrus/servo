@@ -154,6 +154,7 @@ export class TauriHost implements Host {
     send: (tab, messages) => void this.drives("browser_send", { tab, messages }),
     place: (tab, place) => void this.drives("browser_place", { tab, place }),
     close: (tab) => void this.drives("browser_close", { tab }),
+    take: (tab, id, isTaken) => void this.drives("browser_take", { tab, id, isTaken }),
   };
   /** One call after the other here too. */
   private driving: Promise<unknown> = Promise.resolve();

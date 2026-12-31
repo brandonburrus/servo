@@ -4,7 +4,7 @@
 //! The ones that act on the session are the `commands` plugin's, which a process with
 //! no terminal links too. Registration is the plugin's job; this is only the list.
 
-use servo_agent_sdk::{CommandActivity, NewSession, StoredSession, SwitchTo};
+use servo_agent_sdk::{CommandActivity, Machine, NewSession, StoredSession, SwitchTo};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -746,10 +746,7 @@ impl SlashCommand for GoTo {
         services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Vec<Completion> {
-        let Ok(here) = here() else {
-            return Vec::new();
-        };
-        let Ok(stored) = Stored::of(services, &here, session.id().as_str()).await else {
+        let Ok(stored) = Stored::of(services, session.id().as_str()).await else {
             return Vec::new();
         };
         let keep = Some(args.trim_start())
@@ -841,7 +838,7 @@ impl SlashCommand for GoTo {
             ["keep", "off"] => return keep(services, &session.id(), false).await,
             _ => {}
         }
-        let stored = Stored::of(services, &here()?, session.id().as_str()).await?;
+        let stored = Stored::of(services, session.id().as_str()).await?;
         let chosen = match line {
             "" => stored.pick(services, stored.all()).await?,
             _ => match resume::named(&stored.entries, line) {
@@ -904,10 +901,13 @@ pub(crate) fn pick_label(meta: &SessionMeta) -> String {
 }
 
 /// The stored sessions that [`GoTo`] chooses among: those of every checkout of the
-/// repository it is typed in, or those of the directory itself outside one.
+/// repository it is typed in, or those of the directory itself outside one. Of another
+/// machine they are all of its sessions.
 struct Stored {
     entries: Vec<SessionMeta>,
     warnings: Vec<Warning>,
+    /// The machine that they are on, when it is not this one.
+    machine: Option<Arc<Machine>>,
     checkouts: Vec<PathBuf>,
     /// The checkout the line was typed in, which a row does not need to name.
     here: Option<PathBuf>,
@@ -917,10 +917,19 @@ struct Stored {
 
 impl Stored {
     /// `current` is the session on screen, which there is nothing to switch to.
-    async fn of(services: &dyn FrontendServices, here: &Path, current: &str) -> Result<Self> {
-        let checkouts = resume::checkouts(here);
+    async fn of(services: &dyn FrontendServices, current: &str) -> Result<Self> {
+        let machine = services.machine();
+        let here = match &machine {
+            Some(_) => PathBuf::new(),
+            None => here()?,
+        };
+        let checkouts = match &machine {
+            Some(_) => Vec::new(),
+            None => resume::checkouts(&here),
+        };
         let filter = match checkouts.is_empty() {
-            true => ListFilter::in_dir(here),
+            true if machine.is_some() => ListFilter::all(),
+            true => ListFilter::in_dir(&here),
             // The manager filters by one directory, so a repository's sessions
             // are picked out of all of them.
             false => ListFilter::all().with_limit(usize::MAX),
@@ -928,7 +937,7 @@ impl Stored {
         let listed = services.sessions().list(filter).await?;
         let names = match services.surfaces() {
             Some(surfaces) => {
-                let folder = here.to_owned();
+                let folder = here.clone();
                 // It reads files.
                 let read = tokio::task::spawn_blocking(move || surfaces.model_names(&folder));
                 read.await.unwrap_or_default()
@@ -943,8 +952,9 @@ impl Stored {
         Ok(Self {
             entries,
             warnings: listed.warnings,
-            here: resume::checkout_of(here, &checkouts).cloned(),
+            here: resume::checkout_of(&here, &checkouts).cloned(),
             names,
+            machine,
             checkouts,
         })
     }
@@ -953,8 +963,13 @@ impl Stored {
         self.entries.iter().collect()
     }
 
-    /// The checkout other than this one that a session ran in, by its name.
+    /// The checkout other than this one that a session ran in, by its name. On another machine
+    /// it is always named, since the terminal is in none there.
     fn elsewhere(&self, meta: &SessionMeta) -> Option<String> {
+        if self.machine.is_some() {
+            let name = Path::new(&meta.cwd).file_name()?;
+            return Some(plain(&name.to_string_lossy()));
+        }
         let ran = resume::checkout_of(Path::new(&meta.cwd), &self.checkouts)?;
         let name = ran.file_name()?.to_string_lossy();
         (Some(ran) != self.here.as_ref()).then(|| name.into_owned())
@@ -980,11 +995,12 @@ impl Stored {
         services: &dyn FrontendServices,
         sessions: Vec<&SessionMeta>,
     ) -> Result<Option<String>> {
-        let place = match self.checkouts.is_empty() {
-            true => "directory",
-            false => "repository",
+        let place = match (&self.machine, self.checkouts.is_empty()) {
+            (Some(machine), _) => format!("on {}", plain(&machine.name)),
+            (None, true) => "in this directory".to_owned(),
+            (None, false) => "in this repository".to_owned(),
         };
-        let none = format!("There is no session in this {place} to open");
+        let none = format!("There is no session {place} to open");
         self.choose(services, sessions, "Open which session?", &none)
             .await
     }

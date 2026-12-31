@@ -2745,6 +2745,13 @@
             }
           ]
         },
+        "pictures": {
+          "description": "The pictures that it handed to the model.",
+          "items": {
+            "$ref": "#/$defs/AttachedFile"
+          },
+          "type": "array"
+        },
         "problem": {
           "anyOf": [
             {
@@ -3405,8 +3412,19 @@
           "minimum": 0,
           "type": "integer"
         },
+        "browser": {
+          "description": "Steps in the browser of the app that none of the next two count.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "commands": {
           "description": "Commands that none of the others count.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "downloads": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -3424,6 +3442,12 @@
         "memories": {
           "$ref": "#/$defs/MemoryCounts",
           "description": "What became of memories."
+        },
+        "pictures": {
+          "description": "Pictures of a page in the browser, which the model took to look at.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         },
         "questions": {
           "description": "Questions that a command asked the owner.",
@@ -4056,7 +4080,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 14,
+              "default": 15,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
               "format": "uint32",
               "minimum": 0,
@@ -8571,6 +8595,41 @@
             "files"
           ],
           "type": "object"
+        },
+        {
+          "description": "A page of this site may put this file into the folder of the session.",
+          "properties": {
+            "address": {
+              "description": "Where the file comes from.",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "site": {
+              "type": "string"
+            },
+            "size": {
+              "description": "How many bytes it has, when the site says so.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "download",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "address",
+            "name"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -9932,7 +9991,13 @@
       ]
     },
     "OfferBrowser": {
-      "description": "This client has a browser that the session's commands can use, for as long as it is\nconnected.",
+      "description": "This client has a browser that the session's commands can use, for as long as it is\nconnected or until it takes it back.",
+      "properties": {
+        "is_withdrawn": {
+          "description": "The browser was turned off, so the commands lose it.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "OfferedModel": {

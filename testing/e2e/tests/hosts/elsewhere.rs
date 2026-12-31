@@ -1,5 +1,6 @@
 //! `servo --on`: a session of another machine, which another home of this one stands in for.
 
+use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 use super::terminal::Terminal;
@@ -39,13 +40,30 @@ impl Both {
         let program = harness::binary("servo-fixture");
         let args = [&["--on", "mini"], args].concat();
         Terminal::of(&program, self.here.path(), mock, &args, |command| {
-            let path = command.get_env("PATH").unwrap_or_default().to_owned();
-            let mut first = self.here.path().join("bin").into_os_string();
-            first.push(":");
-            first.push(path);
-            command.env("PATH", first);
+            let path = self.path_with_ssh(command.get_env("PATH"));
+            command.env("PATH", path);
             command.env("FAR", self.mini.path());
         })
+    }
+
+    /// `path` with this `ssh` before any other.
+    fn path_with_ssh(&self, path: Option<&OsStr>) -> OsString {
+        let mut first = self.here.path().join("bin").into_os_string();
+        first.push(":");
+        first.push(path.unwrap_or_default());
+        first
+    }
+
+    /// What `servo` prints here when it is called with `args`.
+    fn prints(&self, mock: &Mock, args: &[&str]) -> String {
+        let program = "servo-fixture";
+        let mut command = harness::command_for(program, self.here.path(), &mock.base_url());
+        let path = std::env::var_os("PATH");
+        command.env("PATH", self.path_with_ssh(path.as_deref()));
+        let output = command.env("FAR", self.mini.path()).args(args).output();
+        let output = output.expect("it runs");
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).expect("text")
     }
 
     fn says(&self) -> std::path::PathBuf {
@@ -183,8 +201,51 @@ fn a_machine_that_cannot_be_used_says_why_before_anything_is_drawn() {
     let mut terminal = both.open(&mock, &["-r"]);
     assert_eq!(terminal.wait_for_exit(), 1);
     terminal.wait_for("Servo was not found on mini");
+}
 
-    let mut terminal = both.open(&mock, &[]);
-    assert_eq!(terminal.wait_for_exit(), 2);
-    terminal.wait_for("--on mini needs a session or a folder");
+#[test]
+fn the_sessions_there_are_listed_opened_and_printed_here() {
+    let both = Both::new();
+    let mock = Mock::start(vec![says("Tidied."), says("Swept.")]);
+    let mut terminal = both.open(&mock, &["--cwd", "app"]);
+    terminal.wait_until_ready();
+    terminal.type_at("tidy the shed\r");
+    terminal.wait_for("Tidied.");
+    terminal.wait_until_idle();
+    let id = both.mini.host().session;
+    terminal.type_at("/detach\r");
+    assert_eq!(terminal.wait_for_exit(), 0);
+
+    let mut list = both.open(&mock, &[]);
+    list.wait_for("Sessions on mini");
+    list.wait_for("tidy the shed");
+    list.wait_for("mini:~/app");
+    // It connects again by itself with no session on screen either.
+    both.cut("ssh: connect to host mini port 22: Operation timed out\n");
+    list.wait_for("Lost the connection to mini. Trying again");
+    both.connects_again();
+    list.until("came back", |text| !text.contains("Lost the connection"));
+    list.type_at("\r");
+    list.wait_for("Tidied.");
+    list.wait_until_ready();
+    list.type_at("/sessions\r");
+    list.wait_for("Sessions on mini");
+    list.wait_for("Open in this terminal");
+    list.type_at("\u{e}");
+    list.wait_for("What should it do?");
+    list.type_at("sweep it\r");
+    list.wait_for("Started sweep it");
+    list.type_at("\u{1b}");
+    list.wait_until_ready();
+    list.type_at("/detach\r");
+    assert_eq!(list.wait_for_exit(), 0);
+    assert!(both.here.never_had_a_host());
+    assert_eq!(both.mini.hosts().len(), 2);
+
+    let printed = both.prints(&mock, &["session", "ls", "--json", "--on", "mini"]);
+    assert!(
+        printed.contains(id.as_str()) && printed.contains("sweep it"),
+        "{printed}"
+    );
+    both.mini.stop_all();
 }

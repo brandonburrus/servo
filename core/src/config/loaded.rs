@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use serde_json::Value;
-use servo_agent_sdk::{ConfigScope, PermissionMode};
+use servo_agent_sdk::{ConfigScope, PermissionMode, SiteRule};
 
 use crate::packages::PackagesConfig;
 use crate::shell::applied_timeout;
@@ -735,6 +735,20 @@ impl LoadedConfig {
     #[must_use]
     pub fn permissions(&self) -> PermissionsConfig {
         self.settings.permissions.clone()
+    }
+
+    /// What the config says of sites for the browser, each with the file that says it.
+    #[must_use]
+    pub fn sites(&self) -> Vec<(SiteRule, PathBuf)> {
+        let mut all = Vec::new();
+        for layer in &self.layers.sources {
+            let sites = layer.value.pointer("/browser/sites");
+            for (site, value) in sites.and_then(Value::as_object).into_iter().flatten() {
+                let rule = SiteRule::new(site, value == "allow");
+                all.push((rule, layer.path.clone()));
+            }
+        }
+        all
     }
 
     /// The sandbox settings and plugin entries.

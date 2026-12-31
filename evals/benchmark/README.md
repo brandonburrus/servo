@@ -12,8 +12,8 @@ What is measured, and why, is in [`spec/tech/quality.md`](../../spec/tech/qualit
 | --- | --- | --- |
 | `public` | 17 of Terminal-Bench 4.1, listed in `tasks.txt` | OpenCode and Servo |
 | `memory` | 15, and 5 guards | Memory off and on, and on without the reminder to save in long sessions |
-| `goals` | 3 so far | A message and `/goal` |
-| `wide` | 4 so far | Subagents off, on, and asked for, and a workflow |
+| `goals` | 8 | A message and `/goal` |
+| `wide` | 8 | Subagents off, on, and asked for, and a workflow |
 
 ## Run it on GitHub
 
@@ -53,6 +53,15 @@ A run's folder has a line for each attempt in `trials.jsonl`, and what each one 
 Scores go from 0 to 100. Each difference comes with the range that it is in with 95% certainty, and with one word:
 better, worse, or can't tell. "Can't tell" does not mean equal: more repeats make the range smaller. A single run of
 each task says nothing about a difference, only that everything works and what it costs.
+
+## Where the tasks of `goals` and `wide` come from
+
+- `quay/` in `features/suites` has ten small modules with a specification each. The tasks have them written, fixed,
+  reviewed, or tested. `parts.py` holds what is hidden from the model: 140 checks, and 50 bugs to plant.
+- `reports.md` has 36 reports of a harbor, written by hand. The tasks ask which rules were broken, and who did the work.
+
+Don't generate texts for such a task from a list of sentences. The first audit did, and the model sorted the
+sentences with a script, read almost nothing, and was right every time, with and without the feature.
 
 ## Work on it
 
