@@ -770,7 +770,7 @@ fn an_edit_follows_the_layout_the_file_already_has() {
         ),
         (
             "{\n  \"a\": 1,\n}\n",
-            "{\n  \"a\": 1,\n  \"jobs\": {\n    \"disabled\": true\n  },\n}\n",
+            "{\n  \"a\": 1,\n  \"jobs\": {\n    \"disabled\": true,\n  },\n}\n",
         ),
     ] {
         assert_eq!(edited(before, "jobs", true), after, "{before:?}");
