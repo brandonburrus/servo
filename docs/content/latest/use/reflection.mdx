@@ -20,6 +20,10 @@ Where a lesson goes depends on who needs it:
   `AGENTS.md`.
 - **Nobody should run that command.** It becomes a suggestion for a [permission](/docs/use/permissions/) that denies the
   command, or asks you first.
+- **You directed several steps by hand.** They become a suggestion for a [workflow](/docs/customize/workflows/) that carries
+  them out the next time.
+- **You keep describing the same helper.** It becomes a suggestion for an [agent](/docs/use/agents/) that you can ask
+  for by name.
 
 It also looks over the project's instructions themselves and [suggests what to take out](#keep-the-instructions-short).
 
@@ -66,6 +70,30 @@ stays near the top.
 Only what you type or [dictate](/docs/use/voice/) counts as your word. Text you paste can come from anyone, so nothing
 is saved because of it alone.
 
+### Work you direct by hand
+
+Say you ask for a review, then for fixes, then for another review, until nothing is left to fix. Reflection writes a
+[workflow](/docs/customize/workflows/) from such rounds, so that next time you start it with one command instead of typing
+each step.
+
+Three rounds are enough for a suggestion. Other work of several steps, such as one agent that plans and another that
+writes, has to come up twice. Work that Servo split among agents without you asking for it doesn't count.
+
+`/reflect` shows the steps, the whole file, and the messages you typed. Servo checks that the workflow can run and
+gives it a limit on requests to models. It isn't started for you.
+
+### A helper you keep describing
+
+You may ask for the same kind of [agent](/docs/use/agents/) again and again:
+
+```text
+have another agent look for race conditions, change nothing
+```
+
+When you asked for it on two pieces of work, reflection suggests a definition for it. It holds what you asked for each
+time. After you accept it, the next session starts such an agent when it fits, or when you name it with `@`. Agents that
+Servo started without you asking for them don't count.
+
 ## When a session is read
 
 You never start it. Servo reads a session once nothing has happened in it for three hours, while you work in another
@@ -79,10 +107,12 @@ a project you declined to trust.
 
 1. Run `/reflect`. What waits for you is under `To decide`.
 2. Read the change. The page shows each file with the exact lines, and the words or commands that led to it.
-3. Press `Enter` to accept it, `e` to edit it first, or `d` to decline it.
+3. Press `Enter` to accept it, `e` to edit it first, or `d` to decline it. A workflow or an agent can't be edited
+   there. Reword it in a [review](#talk-one-over-first), or change its file after you accepted it.
 
 Servo then changes the files in your checkout and leaves the commit to you. The change works from the next session on,
-or after `/reload`. A suggestion that you declined isn't made again, and `u` takes that back.
+or after `/reload`, and a workflow is in `/workflows` at once. A suggestion that you declined isn't made again, and
+`u` takes that back.
 
 If your project has instructions for several tools, such as `AGENTS.md` and Cursor rules, a line goes into each one that
 holds a good part of them.
@@ -109,9 +139,9 @@ project have changed, reflection looks them over, at most once a week. It sugges
 - says what another entry says already
 - says the opposite of another entry, so that nobody can follow both
 
-These suggestions start with `Remove:`, and the page shows the reason and the other entry. When two entries contradict each
-other, Servo can't know which one is right. If the suggestion would remove the right one, decline it with `d`, or press `e`
-to write what should stand there instead.
+These suggestions start with `Remove:`, and the page shows the reason and the other entry. When two entries contradict
+each other, Servo can't know which one is right. If the suggestion would remove the right one, decline it with `d`, or
+press `e` to write what should stand there instead.
 
 `Files it looked over` in `/reflect` shows when that was last done, what it cost, and which files are longer than Servo
 loads.
@@ -135,9 +165,10 @@ To approve every memory first, set `approve` to `reflection`, or to `both` for t
 
 ## What is sent, and to whom
 
-Your messages, the model's replies, and the commands that ran go to one model. What the commands printed, and the files
-and pages the model read, are left out. The model can still have quoted from them in a reply. To find the right place
-for a suggestion, the same model also gets the text of your project's instruction files.
+Your messages, the model's replies, what it told its agents, and the commands that ran go to one model. What the
+commands printed, and the files and pages the model read, are left out. The model can still have quoted from them in a
+reply. To find the right place for a suggestion, the same model also gets the text of your project's instruction
+files. To write a workflow, it gets the workflows of your project, and for an agent the definitions there.
 
 By default a session goes to the provider it ran on, or to your own `model.summarizer` if you set one. If you choose a
 model in `/reflect setup`, its provider receives every session that is read.
@@ -167,6 +198,7 @@ Choose `Off` in `/reflect setup`. The memories it saved stay, and you can remove
 - Reflection is experimental, and off until you turn it on in `/reflect setup`.
 - It reads a session three hours after you are done with it, for at most $1 a day.
 - `/reflect` shows its suggestions for the project, which change nothing until you accept one.
+- Work that you direct by hand can become a workflow, and a helper that you keep describing an agent.
 - It also suggests what to remove from the project's instructions, at most once a week.
 - `r` on a suggestion lets you talk it over with Servo first.
 - `/reflect` also shows the memories it saved, and undoes them.
@@ -176,5 +208,7 @@ Choose `Off` in `/reflect setup`. The memories it saved stay, and you can remove
 
 - [Memory](/docs/use/memory/)
 - [Instructions](/docs/customize/instructions/)
+- [Workflows](/docs/customize/workflows/)
+- [Agents](/docs/use/agents/)
 - [`/reflect`](/reference/slash-commands/reflect/)
 - [Reflection plugin](/reference/built-in-plugins/reflection/), for every rule, limit, and setting

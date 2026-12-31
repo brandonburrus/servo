@@ -1536,6 +1536,24 @@ pub trait ConfigAdmin: ThemeAdmin + Send + Sync + 'static {
         let _ = (session, rule, draft);
         Err(no_project_rules())
     }
+    /// Change the file of an agent definition in the project that the session is in from `old`,
+    /// where `None` is no file, to `new`. Says whether it still was as `old` says. The project
+    /// has to be trusted as it is, and stays so.
+    ///
+    /// Only for a person who has read the change. Refused for a command that the model ran, and
+    /// for any other file. The default refuses, for a host that writes no project's files.
+    async fn write_project_agent(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        file: &Path,
+        old: Option<&str>,
+        new: &str,
+    ) -> Result<bool> {
+        let _ = (session, file, old, new);
+        Err(Error::Invalid(
+            "this host writes no agent definitions of a project".to_owned(),
+        ))
+    }
 }
 
 fn no_project_rules() -> Error {

@@ -1359,6 +1359,11 @@ fn add_trust_files(
 /// The walk writes the names of both as their loaders open them, however they are spelled on
 /// disk, so an exact match finds them.
 fn is_config_or_agent(relative: &Path) -> bool {
+    relative.file_name() == Some(OsStr::new(PROJECT_FILE)) || is_agent(relative)
+}
+
+/// Whether trusting a project covers the file at `relative` as an agent definition.
+pub(crate) fn is_agent(relative: &Path) -> bool {
     let is_markdown = relative
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
@@ -1367,7 +1372,7 @@ fn is_config_or_agent(relative: &Path) -> bool {
             .iter()
             .any(|parent| folder.ends_with(Path::new(parent).join("agents")))
     });
-    relative.file_name() == Some(OsStr::new(PROJECT_FILE)) || (is_markdown && is_in_agents)
+    is_markdown && is_in_agents
 }
 
 /// Record the file listed as `name` in a directory of a skill at `relative`.

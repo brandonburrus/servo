@@ -6790,6 +6790,42 @@ fn trust_is_not_renewed_for_what_the_person_did_not_change() {
 }
 
 #[test]
+fn an_agent_definition_is_written_and_the_project_stays_trusted() {
+    let dir = trusted_project(&[]);
+    let sources = project_sources(&dir);
+    let file = dir.path().join(".servo/agents/races.md");
+    let write = |file: &Path, old: Option<&str>, new: &str| {
+        write_project_agent(&sources, file, &old.map(str::to_owned), new)
+    };
+    assert!(write(&file, None, "one").expect("written"));
+    assert!(is_trusted(&sources));
+    assert!(!write(&file, None, "two").expect("a look"), "it is there");
+    assert!(write(&file, Some("one"), "two").expect("written"));
+    assert_eq!(fs::read_to_string(&file).expect("the file"), "two");
+    assert!(is_trusted(&sources));
+
+    for other in [
+        ".servo.json",
+        ".servo/agents/a.txt",
+        "agents/a.md",
+        ".servo/../b/agents/a.md",
+    ] {
+        write(&dir.path().join(other), None, "x").expect_err(other);
+    }
+    write(Path::new("/elsewhere/.servo/agents/a.md"), None, "x").expect_err("not the project's");
+    #[cfg(unix)]
+    {
+        fs::create_dir_all(dir.path().join("away/agents")).expect("a folder");
+        std::os::unix::fs::symlink("away", dir.path().join(".claude")).expect("a link");
+        let linked = dir.path().join(".claude/agents/a.md");
+        write(&linked, None, "x").expect_err("a link");
+        fs::remove_file(dir.path().join(".claude")).expect("no link");
+    }
+    fs::write(dir.path().join(".servo.json"), "{}").expect("somebody writes");
+    write(&file, Some("two"), "three").expect_err("the project changed");
+}
+
+#[test]
 fn a_stricter_rule_is_written_as_it_was_shown() {
     let dir = trusted_project(&[]);
     let sources = project_sources(&dir);

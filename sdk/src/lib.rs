@@ -39,6 +39,8 @@ macro_rules! with_fields {
 #[cfg(feature = "plugin")]
 mod admin;
 #[cfg(feature = "plugin")]
+mod agent_sources;
+#[cfg(feature = "plugin")]
 mod agents;
 #[cfg(feature = "plugin")]
 mod assignment;
@@ -190,6 +192,8 @@ mod unlinked;
 mod update;
 #[cfg(feature = "plugin")]
 pub mod usage_file;
+#[cfg(feature = "plugin")]
+mod workflow_sources;
 
 #[cfg(feature = "palette")]
 pub mod palette;
@@ -221,6 +225,8 @@ pub use admin::{
     PluginPromptListing, PluginRuntimeView, PluginStatusListing, PluginToggle, SettingChange,
     SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
 };
+#[cfg(feature = "plugin")]
+pub use agent_sources::{AgentDraft, AgentSources, AgentSourcesHandle, KnownAgent};
 #[cfg(feature = "plugin")]
 pub use agents::{
     AGENT_DEFINITION_PARENTS, AgentInfo, AgentLoad, AgentOutcome, AgentSent, ChildHandle,
@@ -392,7 +398,9 @@ pub use page_actions::{
 #[cfg(feature = "palette")]
 pub use palette::Palette;
 #[cfg(feature = "plugin")]
-pub use past::{PastCommand, PastPart, PastSession, PastSessions, PastText, PastWhat, PastWords};
+pub use past::{
+    PastCommand, PastPart, PastSession, PastSessions, PastTask, PastText, PastWhat, PastWords,
+};
 #[cfg(feature = "plugin")]
 pub use paths::{
     AUTOMATIONS_CHECKS, AUTOMATIONS_DIR, BIN_DIR, BLOBS_DIR, BROWSER_DIR, CACHE_DIR, CHATS_DIR,
@@ -521,3 +529,5 @@ pub use unlinked::read_unlinked;
 pub use update::{AutoUpdates, UpdateAdmin, UpdateCheck};
 #[cfg(feature = "plugin")]
 pub use workflow::{StepAgent, WorkflowHost, WorkflowSupport};
+#[cfg(feature = "plugin")]
+pub use workflow_sources::{KnownWorkflow, WorkflowDraft, WorkflowSources, WorkflowSourcesHandle};

@@ -21,10 +21,20 @@ pub(crate) enum Change {
     ContextFiles,
     /// Commands that are denied, or that need your permission.
     Permissions,
+    /// Workflows for work that you direct by hand.
+    Workflows,
+    /// Agent definitions for helpers that you keep describing.
+    Agents,
 }
 
 impl Change {
-    pub(crate) const ALL: [Self; 3] = [Self::Memory, Self::ContextFiles, Self::Permissions];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Memory,
+        Self::ContextFiles,
+        Self::Permissions,
+        Self::Workflows,
+        Self::Agents,
+    ];
 }
 
 /// The settings as written.
@@ -48,8 +58,9 @@ pub(crate) struct Raw {
     /// it waits for the next day. Only your own config can set it.
     pub(crate) day_cost: f64,
     /// What reflection may change or suggest: `memory` for your memories, `context_files` for
-    /// lines in files such as `AGENTS.md`, and `permissions` for commands to deny or to ask
-    /// about. Only memories are changed without asking. Only your own config can set it.
+    /// lines in files such as `AGENTS.md`, `permissions` for commands to deny or to ask about,
+    /// `workflows` for work of several steps that you directed by hand, and `agents` for
+    /// definitions of helpers that you keep describing. Only memories are changed without asking. Only your own config can set it.
     pub(crate) changes: Vec<Change>,
 }
 
