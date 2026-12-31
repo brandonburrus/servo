@@ -1,0 +1,145 @@
+---
+title: Auto-Merge
+description: "Take a pull request to a merge: the model fixes failed checks, conflicts, and review comments, and Servo asks you before it merges."
+order: 32
+---
+
+A pull request often needs an hour of small attention after the work is done: a check fails, a
+reviewer asks for a change, `main` moves on. `/auto-merge` does that part for you. Servo watches
+the pull request on GitHub and wakes the model when something is new. The model fixes it, pushes, and answers
+the comments, and Servo merges after your yes.
+
+<Video name="use/auto-merge" title="Auto-Merge" length="0:53" />
+
+## Before you start
+
+- [Connect GitHub](/docs/customize/github/) and choose the repository. `/auto-merge` offers that when nobody is signed in. Or install
+  [`gh`](https://cli.github.com), the GitHub CLI, and sign in with `gh auth login`.
+- With `gh`, check that `git push` works in the project without asking for a password.
+- [Trust](/docs/customize/configuration-and-trust/) the project.
+
+## Turn it on
+
+1. Work on a branch as you usually do, with or without a pull request.
+2. Type `/auto-merge`.
+3. The first time, choose what the model may do and press `Enter`. Your choice becomes the default.
+
+Servo then says what will happen:
+
+```text
+✦ Auto-Merge is on for #312: looks after failed checks, review comments and conflicts, asks before merging
+```
+
+If the branch has no pull request yet, the model commits the work and writes a title and a
+description, and Servo opens it. If the session has several, you pick which ones to follow.
+
+You can go on working, or leave the session running with [`/detach`](/docs/use/detach/).
+
+## Choose what it does
+
+| Setting | What it allows |
+|---|---|
+| Wake it for failed checks | The model gets the log of each failed job and fixes it. |
+| Wake it for review comments | The model gets each open comment and changes the code, or tells you why it left one open. |
+| Wake it for merge conflicts and an outdated branch | The model merges the base branch and settles the conflicts. |
+| Let it resolve comments | The model marks a comment as resolved once its fix is pushed. |
+| Let it reply to comments | The model answers in the thread, under your name. |
+| Merge | `none`, `ask`, or `auto`. |
+
+With `none`, Servo tells you when everything is ready and you merge it yourself. With `ask`, it asks
+and then merges the pull request for you. With `auto`, it merges without a question.
+
+To do something else once, name it:
+
+```text
+/auto-merge ci
+/auto-merge 312 comments resolve merge=ask
+```
+
+What you don't name is off, so `/auto-merge ci` looks after failed checks and does not merge.
+`/auto-merge configure` changes your defaults.
+
+## Watch it
+
+The pull requests of your session stand under the prompt:
+
+```text
+PRs: #309 ✕2 ◜ 18/21, #312 ✓
+```
+
+| Mark | Meaning |
+|---|---|
+| `✕2` | Two checks failed. |
+| `◜ 18/21` | Checks are running, and 18 of 21 are done. The wedge turns. |
+| `✓` | It is ready to merge. |
+| `❝2` | Two review comments are open. |
+
+`/auto-merge status` shows what each one waits for, the pushes so far, and the settings, which you can
+change there. In most terminals you can also click a number to open it on GitHub.
+
+When something is new, Servo starts a turn that you can read and stop like any other. Its first line says why:
+
+```text
+↵ Servo activated from a failed check on #312: tests
+```
+
+The model starts on a failed check while the others still run. It pushes once they are all done, so that they
+don't start over for nothing, and one push covers everything that failed or was commented until then:
+
+```text
+✦ Pushed 2 commits to #312, up to a41c9e2
+✦ Replied to @sam and resolved a comment on #312
+```
+
+If the model ended its turn before the checks were done, Servo wakes it again when it can push.
+
+## Ask for something yourself
+
+The model can do the same in your own turns. While Auto-Merge is on, you can write what you want:
+
+- `push that now, don't wait for the checks`
+- `answer sam that we keep the old name`
+- `the e2e check fails at random, run it again`
+
+Commits that you have the model make in your own turn are not pushed by themselves. Ask for the push when you want it.
+
+## Answer the question
+
+With `ask`, Servo asks once every check has passed, no comment is open, and nothing else is in the way.
+`Show the changes` lists what was pushed and why. Pick it before you say yes, because the merge includes
+those commits.
+
+`Not yet` keeps Auto-Merge on. Servo asks again after the pull request has changed. It also asks again when
+something unusual comes up between your yes and the merge, or when you change the `merge` setting.
+
+Even with `auto`, Servo asks first when something is unusual. An example is a comment by a colleague
+that the model resolved: nobody has checked that the fix is what they meant.
+
+Servo doesn't ask before a push, so look at the pull request on GitHub if you want to follow what the model does. The
+exception is a push in which something looks like a secret.
+
+## Take care of the rest yourself
+
+What you didn't allow, Servo only reports:
+
+```text
+▲ Warning: A check failed on #312: tests
+✦ Hint: Waking the model for failed checks is off. Ask for the fix, or turn it on in /auto-merge status 312
+```
+
+The model knows about it too, so your next message can be `fix it for me`.
+
+## If it stops
+
+Servo pauses and tells you why when the model gets nowhere: after 5 pushes, after $10, or when the same check
+still fails after 3 tries. It also pauses when you interrupt a turn that it started, when you say no to a push,
+and when Servo was started again. Open `/auto-merge status` and
+press `c` to continue.
+
+`/auto-merge stop` turns it off. Commits that were already pushed stay.
+
+## Next
+
+- [`/auto-merge`](/reference/slash-commands/auto-merge/)
+- [The Auto-Merge plugin](/reference/built-in-plugins/auto-merge/)
+- [Leave a Session Running](/docs/use/detach/)
