@@ -1,0 +1,101 @@
+---
+title: Other Sessions and Memories
+description: "How a plugin reads a project's other sessions, asks a model outside the conversation, and changes memories."
+order: 49
+---
+
+A plugin can learn from sessions that are over: read what was said in them, ask a model about it, and save the result
+as a memory. The [`reflection`](/reference/built-in-plugins/reflection/) plugin does this.
+
+```rust
+let sessions = session.past_sessions()?;
+for past in sessions.list().await? {
+    let text = sessions.read(&past.id).await?;
+    // ...
+}
+```
+
+## Say so in the manifest
+
+A plugin that reads other sessions has to say it:
+
+```rust
+Manifest::new("reflection", env!("CARGO_PKG_VERSION"), "Learns memories from finished sessions.")
+    .with_reads_sessions()
+```
+
+`servo plugin ls` and `/plugin` then show it. The flag informs people. It does not confine the plugin.
+
+## Read sessions
+
+`SessionOps::past_sessions` gives a `PastSessions` for the project of the session:
+
+| Method | Gives |
+|---|---|
+| `list()` | A `PastSession` for each saved session that a person started here, the latest activity first: `id`, `title`, `updated_at`, `model`, `is_this` for the session that asks, `is_open` for one that a process has open, and the `purpose` that a plugin opened it for |
+| `read(&id)` | A `PastText`: its `parts` in order, and `until`, the number of the last event |
+
+Each `PastPart` has the number of its event in `seq` and one of these in `what`:
+
+| `PastWhat` | Holds |
+|---|---|
+| `Owner(PastWords)` | A message: its `text`, and in `keyed` the byte ranges that came from the keyboard or from `/voice` |
+| `Model(String)` | A reply, without what the model thought |
+| `Command(PastCommand)` | The `line` without comments and here-documents, `passed`, and `by_owner` for one run with `!`. For an `mcp-<server>` command, `given` has its here-documents, where its arguments can be. `passed` is `None` when the command was cut off or became a background job |
+| `Agent(PastTask)` | An agent that was started: the `task` it was given, its `definition`, `read_only`, and how many `requests` it made |
+| `Refused { line, reason }` | A permission question that was answered with no |
+| `Undone { files }` | The files that `/undo` put back |
+
+What commands, MCP servers, and pages returned is left out, and the text is redacted as an export is. Only
+`keyed` text is known to be the person's own words.
+
+## Ask a model
+
+`SessionOps::own_model` gives a model that answers one question at a time, without tools and outside every
+conversation. A project's settings have no say in which one it is:
+
+| `OwnChoice` | Model |
+|---|---|
+| `Named(String)` | The one named, as `provider/model` |
+| `Beside(ModelRef)` | The person's own `model.summarizer`, or else a small model of the provider in `ModelRef`, or else that model |
+
+```rust
+let model = session.own_model(&OwnChoice::Beside(past_model))?;
+let request = OwnRequest::new("reflection", instructions, input)
+    .with_schema(Some(schema))
+    .with_limit_micros(Some(50_000));
+let reply = model.ask(request).await?;
+```
+
+- `model()` names the provider that receives the text. No backup model stands in for it.
+- `most(&request)` is the most that the request can cost, in millionths of a US dollar. It is `None` for a model
+  without a known price.
+- `with_limit_micros` refuses a request that can cost more, before it is sent. A model without a known price is
+  not held to it.
+- `with_schema` is sent only to a model that is known to keep to a schema. Describe the answer in the
+  instructions too, and check what comes back.
+- Usage is recorded under the purpose you name, and counts toward no session.
+
+## Change memories
+
+`HostContext::memories` returns a `MemoryHandle`. Its `store()` is `None` until every plugin has registered, and
+when the `memory` plugin is off.
+
+| Method of `MemoryStore` | Does |
+|---|---|
+| `read()` | Gives the `notes`, the changes that are `waiting`, and those the person `declined` |
+| `edit(MemoryEdit)` | Makes one change, or has it wait. It answers `Made` or `Waits` |
+| `undo(name)` | Takes back the last change to a note, when a plugin made it through the store |
+
+Give an edit the `digest` of the note that you read with `with_seen`. A note that changed since is refused with
+`MemoryProblem::Changed`. `with_waits` holds the change until the person approves it, and shows them
+your reason. The store refuses a change to a note that the person wrote, and one they declined before.
+
+A plugin that keeps notes itself registers its store with `Registry::memory_store`. The first one registered is
+used.
+
+## Related
+
+- [Front-ends and sessions](/reference/plugin-sdk/frontends/)
+- [Registration](/reference/plugin-sdk/registration/)
+- [Reflection plugin](/reference/built-in-plugins/reflection/)
