@@ -38,6 +38,7 @@ macro_rules! with_fields {
 
 #[cfg(feature = "plugin")]
 mod admin;
+#[cfg(feature = "plugin")]
 mod agent_sources;
 #[cfg(feature = "plugin")]
 mod agents;
@@ -527,4 +528,5 @@ pub use unlinked::read_unlinked;
 pub use update::{AutoUpdates, UpdateAdmin, UpdateCheck};
 #[cfg(feature = "plugin")]
 pub use workflow::{StepAgent, WorkflowHost, WorkflowSupport};
+#[cfg(feature = "plugin")]
 pub use workflow_sources::{KnownWorkflow, WorkflowDraft, WorkflowSources, WorkflowSourcesHandle};
