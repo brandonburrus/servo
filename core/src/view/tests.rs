@@ -3,7 +3,8 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use servo_agent_sdk::protocol::{
-    CommandFacts, CommandNews, CriticFacts, GoalFacts, WorkflowFacts, WorkflowGiven, WorkflowNews,
+    CommandFacts, CommandNews, CriticFacts, GoalFacts, NoticeKind, PlanFacts, PlanNote, PlanState,
+    WorkflowFacts, WorkflowGiven, WorkflowNews,
 };
 use servo_agent_sdk::view::{
     BlockKind, BlockPart, BlockState, CommandBlock, CommandState, NoteAbout, ReplyBlock,
@@ -287,6 +288,7 @@ fn watched(events: &[Event]) -> (Fold, Vec<Block>) {
                 Said::Removed(id) => {
                     shown.remove(&id.order());
                 }
+                Said::Plan(_) => {}
             }
         }
     }
@@ -1105,6 +1107,46 @@ fn the_answer_to_a_workflow_joins_its_question_though_its_choices_are_in_between
 }
 
 #[test]
+fn a_plan_is_there_until_it_is_over_and_what_became_of_it_stays() {
+    let mut script = Script::new();
+    script.says("Move the sessions");
+    let stands = |script: &mut Script, state: PlanState| {
+        let mut facts = PlanFacts::new(1, state);
+        facts.title = "Sessions in `SQLite`".to_owned();
+        let (kind, data) = CommandNews::stands(CommandFacts::Plan(facts), false).event();
+        script.log(json!({"type": "plugin.event", "plugin": "plan", "kind": kind, "data": data}));
+    };
+    stands(&mut script, PlanState::Waiting);
+    let kind = json!(NoticeKind::Plan(PlanNote::Proposed));
+    script.log(json!({
+        "type": "notice", "kind": kind, "message": "Plan Sessions in `SQLite`  2 tasks",
+    }));
+    let blocks = same_however_it_is_read(&script.events);
+    let BlockKind::Note(note) = &blocks[1].kind else {
+        panic!("not a note: {:?}", blocks[1]);
+    };
+    assert_eq!(note.plan, Some(PlanNote::Proposed));
+    assert_eq!(blocks[1].text, "Plan Sessions in `SQLite`  2 tasks");
+
+    let told = |events: &[Event]| {
+        let mut fold = Fold::default();
+        let plans = events.iter().flat_map(|event| fold.watched(event));
+        let states: Vec<PlanState> = plans
+            .filter_map(|said| match said {
+                Said::Plan(plan) => Some(plan.state),
+                _ => None,
+            })
+            .collect();
+        (states, fold.plan().map(|plan| plan.title.clone()))
+    };
+    let title = Some("Sessions in `SQLite`".to_owned());
+    assert_eq!(told(&script.events), (vec![PlanState::Waiting], title));
+    stands(&mut script, PlanState::Completed);
+    let both = vec![PlanState::Waiting, PlanState::Completed];
+    assert_eq!(told(&script.events), (both, None));
+}
+
+#[test]
 fn the_message_of_a_command_says_how_that_stands() {
     let mut script = Script::new();
     let ran = |script: &mut Script, plugin: &str, (kind, data): (String, serde_json::Value)| {
@@ -1609,6 +1651,7 @@ fn what_an_app_is_sent_is_as_recorded() {
                         told(&mut lines, &ViewText::new(id, part, add));
                     }
                     Said::Removed(id) => told(&mut lines, &ViewRemoved::new(id)),
+                    Said::Plan(plan) => told(&mut lines, &*plan),
                 }
             }
         }
