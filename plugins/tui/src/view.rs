@@ -3252,12 +3252,12 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         }
     }
     if let Some(ticks) = view.logo
-        && view.blocks.start() == view.blocks.end()
+        && view.blocks.is_empty()
     {
         crate::logo::draw(frame, area, ticks, view.palette);
     }
     if let Some(tip) = view.tip
-        && view.blocks.start() == view.blocks.end()
+        && view.blocks.is_empty()
         && height > 0
     {
         crate::tips::draw(frame, area, tip, view.palette, view.keys);

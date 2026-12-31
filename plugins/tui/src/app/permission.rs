@@ -612,8 +612,8 @@ impl Conversation {
     pub(crate) fn say_mode(&mut self) {
         const SAID: &str = "Permission mode: ";
         let text = format!("{SAID}{}", self.mode.as_str());
-        let last = self.blocks.end().saturating_sub(1);
-        if let Some(Block::Note { text: said, .. }) = self.blocks.get_mut(last)
+        if let Some(last) = self.blocks.all().last_number()
+            && let Some(Block::Note { text: said, .. }) = self.blocks.get_mut(last)
             && said.starts_with(SAID)
         {
             *said = text;

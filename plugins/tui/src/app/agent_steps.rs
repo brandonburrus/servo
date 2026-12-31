@@ -108,18 +108,6 @@ impl SeenAgent {
             label => format!("{label} agent"),
         }
     }
-
-    /// The block at `at` is gone, so the ones after it moved up.
-    pub(super) fn shift(&mut self, at: usize) {
-        self.steps.retain_mut(|step| match step {
-            Step::Reported { block } => {
-                let moved = super::shifted(Some(*block), at);
-                *block = moved.unwrap_or(*block);
-                moved.is_some()
-            }
-            _ => true,
-        });
-    }
 }
 
 /// What became of an agent, after its name.

@@ -90,6 +90,8 @@ impl Conversation {
         for event in page.events.into_iter().chain(unplaced) {
             before.event(event);
         }
+        // A call that the page breaks off in has its row in what was loaded.
+        before.drop_composing();
         self.older = before.older;
         self.unplaced = before.unplaced;
         self.usage = self.usage.or(before.usage);
@@ -135,7 +137,7 @@ impl Conversation {
         for (id, asked) in before.asked {
             self.asked.entry(id).or_insert(asked);
         }
-        self.blocks.put_in_front(before.blocks.split_off(0));
+        self.blocks.put_in_front(before.blocks);
         self.said.put_in_front(before.said, start);
         self.join_agents(before.agents, start);
         // A group that began in the page goes by where it begins now.

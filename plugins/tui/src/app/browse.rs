@@ -145,7 +145,7 @@ impl App {
         let (blocks, busy) = (self.blocks.all(), self.status.busy());
         let drawn = |at: usize, open: bool| {
             let open = open && self.open.has(Spot::Block(at));
-            !matches!(blocks[at], Block::Turn(_)) && crate::view::draws(blocks, at, open)
+            !matches!(blocks.get(at), Some(Block::Turn(_))) && crate::view::draws(blocks, at, open)
         };
         let mut items = Vec::new();
         for unit in units(blocks, self.transcript) {
@@ -182,8 +182,9 @@ impl App {
             Spot::Block(at) => self.blocks.get(at).is_some_and(expandable),
             Spot::Group(start) => {
                 let blocks = self.blocks.all();
-                let end = (start..blocks.end())
-                    .find(|&at| !groupable(&blocks[at]))
+                let end = blocks
+                    .numbers(start..blocks.end())
+                    .find(|&at| !blocks.get(at).is_some_and(groupable))
                     .unwrap_or(blocks.end());
                 unit_expandable(
                     blocks,

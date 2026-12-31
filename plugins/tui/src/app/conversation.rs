@@ -189,12 +189,6 @@ impl Compacting {
             Compactor::Command => &mut self.command,
         }
     }
-
-    /// The block at `at` is gone, so the ones after it moved up.
-    fn shift(&mut self, at: usize) {
-        self.session = shifted(self.session, at);
-        self.command = shifted(self.command, at);
-    }
 }
 
 /// What the running command put in the transcript, by where each block stands. The session
@@ -207,17 +201,6 @@ pub(super) struct Own {
     pub(super) line: Option<usize>,
     /// Oldest first.
     pub(super) said: Vec<usize>,
-}
-
-impl Own {
-    /// The block at `at` is gone, so the ones after it moved up.
-    fn shift(&mut self, at: usize) {
-        self.line = shifted(self.line, at);
-        self.said = std::mem::take(&mut self.said)
-            .into_iter()
-            .filter_map(|said| shifted(Some(said), at))
-            .collect();
-    }
 }
 
 /// Whether `line` is a command that has all of `message` after its name, so that showing the
@@ -473,11 +456,9 @@ impl Conversation {
         let from = if self.transcript == TranscriptVerbosity::Condensed
             && self.blocks.last().is_some_and(groupable)
         {
-            let mut start = at - 1;
-            while start > self.blocks.start() && groupable(&self.blocks[start - 1]) {
-                start -= 1;
-            }
-            start
+            let blocks = self.blocks.all();
+            let last = blocks.last_number().unwrap_or(at);
+            group_start_at(blocks, self.transcript, last)
         } else {
             at
         };
@@ -523,7 +504,7 @@ impl Conversation {
     /// there now.
     pub(crate) fn clear_startup_warnings(&mut self) {
         let range = std::mem::take(&mut self.startup_warnings);
-        for at in range.rev() {
+        for at in range {
             if matches!(self.blocks.get(at), Some(Block::Warning { .. })) {
                 self.remove_block(at);
             }
@@ -538,13 +519,15 @@ impl Conversation {
             return;
         }
         let first = self.blocks.end();
-        for at in range.rev() {
+        for at in range {
             let Some(Block::Warning { message, .. }) = from.blocks.get(at) else {
                 continue;
             };
             let said = |here: &Block| matches!(here, Block::Warning { message: said, .. } if said == message);
-            if !self.blocks.iter().any(said) {
-                self.blocks.insert(first, from.blocks.remove(at));
+            if !self.blocks.iter().any(said)
+                && let Some(warning) = from.blocks.remove(at)
+            {
+                self.blocks.push(warning);
             }
         }
         self.startup_warnings = first..self.blocks.end();
@@ -1849,10 +1832,15 @@ impl Conversation {
         if person {
             self.person = Some(tool.call_id.clone());
         }
-        match self.started_call(&tool.call_id) {
-            Some(at) => {
+        // One of the person's own was written by nobody but them.
+        let written = match person {
+            true => None,
+            false => self.started_call(&tool.call_id),
+        };
+        match written.and_then(|at| self.blocks.get_mut(at).map(|row| (at, row))) {
+            Some((at, row)) => {
+                *row = Block::Tool(tool);
                 self.mark(at);
-                self.blocks[at] = Block::Tool(tool);
             }
             None => self.push_block(Block::Tool(tool)),
         }
@@ -1918,7 +1906,7 @@ impl Conversation {
         // the model, which corrects its call, so nothing is drawn. `/inspect` has it.
         if self.tool(call_id).is_none() {
             if !person {
-                self.drop_composing();
+                self.drop_call(call_id);
             }
             self.after_command(person);
             return true;
@@ -2550,8 +2538,31 @@ impl Conversation {
             .iter()
             .position(|call| call.call_id.as_ref() == Some(call_id));
         let at = named.or_else(|| self.composing.iter().position(|call| call.block.is_some()))?;
-        let call = self.composing.remove(at);
-        call.block
+        self.composing
+            .remove(at)
+            .block
+            .filter(|&at| self.is_composed(at))
+    }
+
+    /// Whether the block numbered `at` is still a call that is being written.
+    fn is_composed(&self, at: usize) -> bool {
+        matches!(self.blocks.get(at), Some(Block::Tool(tool)) if tool.state == ToolState::Composing)
+    }
+
+    /// Withdraw the call `call_id`, which ended without having started. When none that is
+    /// being written is known by that id, it can be any of them, so all go: one that does
+    /// start opens a row of its own.
+    fn drop_call(&mut self, call_id: &CallId) {
+        let named = |call: &ComposingCall| call.call_id.as_ref() == Some(call_id);
+        match self.composing.iter().position(named) {
+            Some(at) => {
+                let row = self.composing.remove(at).block;
+                if let Some(row) = row.filter(|&row| self.is_composed(row)) {
+                    self.remove_block(row);
+                }
+            }
+            None => self.drop_composing(),
+        }
     }
 
     /// Withdraw the calls that were being written and never started.
@@ -2561,40 +2572,31 @@ impl Conversation {
     /// transcript where no such command ran is a claim about the workspace that is
     /// not true.
     pub(crate) fn drop_composing(&mut self) {
-        let mut going: Vec<usize> = std::mem::take(&mut self.composing)
-            .into_iter()
-            .filter_map(|call| call.block)
-            .filter(|at| {
-                matches!(self.blocks.get(*at), Some(Block::Tool(tool)) if tool.state == ToolState::Composing)
-            })
+        self.composing.clear();
+        let composed: Vec<_> = self
+            .blocks
+            .numbered_mut()
+            .filter(|(_, block)| matches!(block, Block::Tool(tool) if tool.state == ToolState::Composing))
+            .map(|(at, _)| at)
             .collect();
-        // Highest first: taking one row out moves every row below it up, so a
-        // saved index only still names its own block while nothing beneath has
-        // gone yet.
-        going.sort_unstable_by(|a, b| b.cmp(a));
-        for at in going {
+        for at in composed {
             self.remove_block(at);
         }
     }
 
-    /// Take one block out, keeping every saved block index naming its own block.
-    pub(crate) fn remove_block(&mut self, at: usize) -> Block {
+    /// Take one block out. Its number goes with it, so whatever else names a block still
+    /// names the same one, and what named this one finds nothing.
+    pub(crate) fn remove_block(&mut self, at: usize) -> Option<Block> {
         let group = group_start_at(self.blocks.all(), self.transcript, at);
-        let removed = self.blocks.remove(at);
-        self.reply = shifted(self.reply, at);
-        Arc::make_mut(&mut self.open).shift(at);
-        self.newest = self.newest.and_then(|item| item.shifted(at));
-        self.cursor = self.cursor.and_then(|item| item.shifted(at));
-        self.compacting.shift(at);
-        self.said.shift(at);
-        self.own.shift(at);
-        self.agents.values_mut().for_each(|agent| agent.shift(at));
-        if self.turn_start > at {
-            self.turn_start -= 1;
-        }
+        let removed = self.blocks.remove(at)?;
+        let open = Arc::make_mut(&mut self.open);
+        open.set(Spot::Block(at), false);
+        open.set(Spot::Group(at), false);
+        self.newest.take_if(|item| item.block() == at);
+        self.cursor.take_if(|item| item.block() == at);
         self.mark(group.min(at));
         self.refresh_frozen();
-        removed
+        Some(removed)
     }
 
     /// Stop the reply that is streaming without closing its slot.
@@ -2634,7 +2636,7 @@ impl Conversation {
         }
         self.mark(at);
         let group = Spot::Group(group_start_at(self.blocks.all(), self.transcript, at));
-        if at + 1 == self.blocks.end() {
+        if self.blocks.all().last_number() == Some(at) {
             self.remove_block(at);
         } else if let Some(Block::Reply {
             text,

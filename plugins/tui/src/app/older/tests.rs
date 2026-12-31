@@ -488,10 +488,10 @@ fn the_warnings_a_session_opened_with_are_the_ones_that_go() {
         &[Warning::new("Opened with this", "do something")],
     );
     app.put_in_front(log.between(1, cut));
-    let (said, count) = (app.startup_warnings.clone(), app.blocks.end());
+    let (said, count) = (app.startup_warnings.clone(), app.blocks.len());
     assert!(matches!(&app.blocks[said.start], Block::Warning { .. }));
     app.clear_startup_warnings();
-    assert_eq!(app.blocks.end(), count - 1);
+    assert_eq!(app.blocks.len(), count - 1);
     let mut whole = opened(log.from(1), app.transcript);
     app.opened("/work/project");
     app.palette = whole.palette.clone();

@@ -484,7 +484,7 @@ pub(crate) struct Tool {
 }
 
 /// How a command ended.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ToolState {
     /// The model is still writing the call, so there is nothing to run yet. A
     /// call in this state is a candidate for being started, not a command, and a
@@ -671,22 +671,23 @@ impl Unit {
 /// The units the transcript draws at the chosen verbosity.
 pub(crate) fn units(blocks: BlocksRef<'_>, transcript: TranscriptVerbosity) -> Vec<Unit> {
     if transcript == TranscriptVerbosity::Full {
-        return (blocks.start()..blocks.end()).map(Unit::Block).collect();
+        return blocks
+            .numbers(blocks.start()..blocks.end())
+            .map(Unit::Block)
+            .collect();
     }
     let mut units = Vec::new();
-    let mut at = blocks.start();
-    while at < blocks.end() {
-        if groupable(&blocks[at]) {
-            let start = at;
-            at += 1;
-            while at < blocks.end() && groupable(&blocks[at]) {
-                at += 1;
-            }
-            units.push(Unit::Group { start, end: at });
-        } else {
+    let mut numbers = blocks.numbers(blocks.start()..blocks.end()).peekable();
+    let folds = |at: &usize| blocks.get(*at).is_some_and(groupable);
+    while let Some(at) = numbers.next() {
+        if !folds(&at) {
             units.push(Unit::Block(at));
-            at += 1;
+            continue;
         }
+        while numbers.next_if(folds).is_some() {}
+        // Up to the block after it, so that the two meet whatever was between them.
+        let end = numbers.peek().copied().unwrap_or(blocks.end());
+        units.push(Unit::Group { start: at, end });
     }
     units
 }
@@ -701,8 +702,10 @@ pub(crate) fn group_start_at(
         return at;
     }
     let mut start = at;
-    while start > blocks.start() && blocks.get(start - 1).is_some_and(groupable) {
-        start -= 1;
+    while let Some(before) = blocks.number_before(start)
+        && blocks.get(before).is_some_and(groupable)
+    {
+        start = before;
     }
     start
 }
@@ -759,15 +762,12 @@ pub(crate) fn group_normal_start(
         Unit::Group { start, end } => {
             let current = start.max(turn_start);
             if busy && end == blocks.end() && current < end {
+                let is_result = |at: &usize| {
+                    matches!(blocks.get(*at), Some(Block::Tool(_) | Block::Report { .. }))
+                };
                 (current..end)
-                    .find(|&at| active_member(&blocks[at]))
-                    .or_else(|| {
-                        matches!(
-                            blocks.get(end - 1),
-                            Some(Block::Tool(_) | Block::Report { .. })
-                        )
-                        .then_some(end - 1)
-                    })
+                    .find(|&at| blocks.get(at).is_some_and(active_member))
+                    .or_else(|| blocks.number_before(end).filter(is_result))
                     .unwrap_or(end)
             } else {
                 end
@@ -3423,8 +3423,10 @@ impl App {
         let from = self.blocks.end();
         let out = say(self);
         let to = self.blocks.end();
-        self.own.said.extend(from..to);
-        if from >= to
+        let said: Vec<_> = self.blocks.all().numbers(from..to).collect();
+        let quiet = said.is_empty();
+        self.own.said.extend(said);
+        if quiet
             && let Some(line) = held
             && let Some(at) = self.own.line.take()
         {
@@ -3472,11 +3474,9 @@ impl App {
     /// Take what the command said off the transcript, for the session it moves to.
     pub(crate) fn take_own(&mut self) -> Vec<Block> {
         let said = std::mem::take(&mut self.own.said);
-        // The last one first, so that the others stay where they are said to be.
-        let own = said.into_iter().rev().map(|at| self.remove_block(at));
-        let mut own: Vec<Block> = own.collect();
-        own.reverse();
-        own
+        said.into_iter()
+            .filter_map(|at| self.remove_block(at))
+            .collect()
     }
 
     /// A line the surface could not send, given back to be tried again, with the reason
@@ -4984,20 +4984,6 @@ impl App {
             }
             self.refresh_frozen();
         }
-    }
-}
-
-/// The index a saved block target has after the block at `removed` went.
-///
-/// Targets are the live vector's indices, so a block below the one that went is
-/// one row higher now, and a target on the block that went has nothing left to
-/// name. Leaving it unchanged is how `Ctrl+O` used to open the block that moved
-/// into its place.
-fn shifted(target: Option<usize>, removed: usize) -> Option<usize> {
-    match target {
-        Some(target) if target > removed => Some(target - 1),
-        Some(target) if target == removed => None,
-        target => target,
     }
 }
 
