@@ -336,8 +336,8 @@ The owner then sees one page:
 - how its commands are allowed: its mode in words, and with `auto` the model that reviews them
 - what it may cost at most in a day
 - what is different, when there is one with that name
-- `Save and turn on`, `Save`, or `No`, with `No` selected. The first two work only after the end of
-  the page has been shown
+- `Save and turn on`, `Save`, or `No`, with `No` selected. In the terminal the first two work only
+  after the end of the page has been shown. In the Mac app they work at once, as every card there does
 
 Only a session with an owner there can propose one, and never an agent or a run of an automation.
 **Without a sandbox, a script that the model wrote cannot be proposed**, and `automation enable` refuses one too. The owner can still

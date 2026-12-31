@@ -1,9 +1,10 @@
 import type * as Servo from "servo-protocol";
 import { type ReactNode, useEffect } from "react";
+import { areDrawn } from "../model/ask";
 import { type Automations as Model, type Trial, isChanged, titleOf } from "../model/automations";
 import type { Desk } from "../model/desk";
 import { flowTitle } from "../model/flows";
-import { micros, limitOf } from "../model/flow-run";
+import { limitOf, micros, tokens } from "../model/flow-run";
 import type { Place } from "../model/place";
 import { spelled } from "../model/seen";
 import { Problem } from "../model/server";
@@ -11,9 +12,9 @@ import { useStore } from "../model/store";
 import { ago, clock, coming, moment, sentence, withHours } from "../model/words";
 import { ComingRows, ComingText } from "./Coming";
 import { Icon, SpaceIcon, Ui } from "./icons";
-import { type Fact, Facts, FlowIcon, More, Numbered, Page, Used, Wrong, once } from "./OwnPages";
+import { type Fact, Facts, FlowIcon, More, Numbered, Page, TOO_OLD, Used, Wrong, once } from "./OwnPages";
 import { MenuItem } from "./RowMenu";
-import { Change } from "./Sections";
+import { Change, Sections } from "./Sections";
 import { MARKS } from "./Sidebar";
 import type { Mark } from "../model/sidebar";
 
@@ -199,7 +200,12 @@ function One({ all, desk, place, name }: { all: Model; desk: Desk; place: Place;
 function Changed({ it, all, place, approvedAt, ask }: { it: Servo.OwnAutomation; all: Model; place: Place; approvedAt: string | null; ask: () => void }) {
   const offer = all.offer(it.name);
   const known = offer instanceof Problem ? null : offer;
-  const lines = known?.page.sections.find((one) => one.title === "What is different")?.lines ?? [];
+  const sections = known?.page.sections ?? [];
+  const isDifferent = (one: Servo.QuestionSection) => one.title === "What is different";
+  const lines = sections.find(isDifferent)?.lines ?? [];
+  // What Servo warns of goes with the change, because what may be done with it is as new as it is.
+  const warned = sections.filter((one) => !isDifferent(one)).map((one) => ({ ...one, lines: one.lines.filter((it) => it.type === "field" && it.warns) })).filter((one) => one.lines.length);
+  const isWhole = areDrawn(sections);
   return (
     <section className="at-warn" aria-label="What changed">
       <b>It changed, so it is off until you look at it</b>
@@ -207,6 +213,8 @@ function Changed({ it, all, place, approvedAt, ask }: { it: Servo.OwnAutomation;
       {offer instanceof Problem ? <Wrong of={offer} /> : !offer ? <ComingText label="Reading what changed" isCode lines={4} /> : (
         <>
           <Change lines={lines} />
+          {warned.length > 0 && <div className="at-sheet"><Sections of={warned} /></div>}
+          {!isWhole && <Wrong of={TOO_OLD} />}
           {(offer.new_hosts ?? []).map((host) => (
             <p key={host} className="at-new"><Ui of="globe" size={15} color="var(--need)" /><span>New: the script can now reach <b>{spelled(host)}</b></span></p>
           ))}
@@ -217,11 +225,14 @@ function Changed({ it, all, place, approvedAt, ask }: { it: Servo.OwnAutomation;
         <span style={{ flex: 1 }} />
         {known && <button type="button" className="ch" onClick={() => all.looksAt(it.name)}>Show all of it</button>}
         <button type="button" className="ch" onClick={ask}>Ask Servo why</button>
-        <button type="button" className="ch go" disabled={!known} onClick={once(() => void all.turnOn(it.name))}>Turn on again</button>
+        <button type="button" className="ch go" disabled={!known || !isWhole} onClick={once(() => void all.turnOn(it.name))}>Turn on again</button>
       </div>
     </section>
   );
 }
+
+/** What one run may use, before its time. */
+const mostOf = ({ cost_micros: cost, tokens: count }: Servo.AutomationLimits) => (cost != null ? `${limitOf(cost)} and ` : count != null ? `${tokens(count)} and ` : "");
 
 /** What Servo says of it in its own sections, as the facts beside it. */
 const factsIn = ({ title, lines }: Servo.QuestionSection) => ({
@@ -252,7 +263,7 @@ function Known({ known, all, desk, place }: { known: Servo.AutomationDetail; all
           <section key={script.file} aria-label="Script">
             <h3 className="ph at-sh">
               <span>Script</span><span className="sm2">{spelled(script.file)}</span><span style={{ flex: 1 }} />
-              {n === 0 && !isChanged(it) && <button type="button" className="ch lt" disabled={all.trial(it.name)?.isBusy} onClick={once(() => void all.tries(it.name))}>{all.trial(it.name) ? "Test again" : "Test it"}</button>}
+              {n === 0 && it.is_approved && !isChanged(it) && <button type="button" className="ch lt" disabled={all.trial(it.name)?.isBusy} onClick={once(() => void all.tries(it.name))}>{all.trial(it.name) ? "Test again" : "Test it"}</button>}
             </h3>
             <Numbered text={script.text} language={script.language} />
             {n === 0 && <Tried of={all.trial(it.name)} />}
@@ -282,9 +293,10 @@ function Known({ known, all, desk, place }: { known: Servo.AutomationDetail; all
         {facts.map((one, n) => <Facts key={n} {...factsIn(one)} />)}
         {limits && (
           <Facts title="Limits" all={[
-            { name: "Today", value: `${micros(today.cost_micros)} of ${limitOf(limits.day_cost_micros)}`, used: { part: today.cost_micros / Math.max(1, limits.day_cost_micros), label: "Spent today" } },
+            ...(limits.day_cost_micros != null ? [{ name: "Today", value: `${micros(today.cost_micros)} of ${limitOf(limits.day_cost_micros)}`, used: { part: today.cost_micros / Math.max(1, limits.day_cost_micros), label: "Spent today" } }]
+            : limits.day_tokens != null ? [{ name: "Today", value: `${tokens(today.tokens)} of ${tokens(limits.day_tokens)}`, used: { part: today.tokens / Math.max(1, limits.day_tokens), label: "Used today" } }] : []),
             { name: "Runs today", value: `${today.runs} of ${limits.day_runs}`, used: { part: today.runs / Math.max(1, limits.day_runs), label: "Runs today" } },
-            { name: "One run", value: `At most ${limitOf(limits.cost_micros)} and ${clock(limits.time_ms / 1000).replace(/ 00[sm]$/, "")}` },
+            { name: "One run", value: `At most ${mostOf(limits)}${clock(limits.time_ms / 1000).replace(/ 00[sm]$/, "")}` },
           ]} />
         )}
         <Facts title="File" all={[{ name: "Name", value: known.file.split("/").at(-1)!, as: "name" }, ...(known.approved_at ? [{ name: "Approved", value: moment(known.approved_at) }] : [])]} />

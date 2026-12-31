@@ -1,4 +1,5 @@
 import type * as Servo from "servo-protocol";
+import { areDrawn } from "./ask";
 import { spelled } from "./seen";
 import { Problem, type Server } from "./server";
 import { Store } from "./store";
@@ -132,15 +133,16 @@ export class Automations extends Store {
   }
   private readsOffer(name: string) {
     this.server.ask("automations.look", { name }).catch(Problem.of).then((offer) => {
+      if (this.open !== name) return;
       this.offers.set(name, offer);
       this.changed();
     });
   }
 
-  /** Turn one on or off. It shows at once, and goes back when Servo refuses. One that changed is looked at first. */
+  /** Turn one on or off. It shows at once, and goes back when Servo refuses. One that changed, or that Servo turned off, is looked at first. */
   async set(name: string, on: boolean) {
     const was = this.find(name);
-    if (on && !was?.is_approved) return this.looksAt(name);
+    if (on && (!was?.is_approved || was.why)) return this.looksAt(name);
     this.refusals.delete(name);
     this.reading += 1;
     this.marks(name, on ? "on" : "off");
@@ -171,16 +173,18 @@ export class Automations extends Store {
     let problem: Problem | null = null;
     try {
       const came = await this.server.ask("automations.run", { name, ...(past ? { past_limits: true } : {}) });
-      if (came.is === "full") this.asks({ is: "full", name, why: came.why, problem: null, isBusy: false });
+      // The owner may be asked about another one by now.
+      if (came.is === "full" && (!this.asking || this.isAsked("full", name))) this.asks({ is: "full", name, why: came.why, problem: null, isBusy: false });
+      else if (came.is === "full") problem = new Problem(came.why);
       else {
-        this.asking = null;
+        if (this.isAsked("full", name)) this.asking = null;
         this.tell(`${titleOf(this.find(name) ?? { name } as Servo.OwnAutomation)} is running`, "session" in came ? came.session : undefined);
       }
     } catch (error) {
       problem = Problem.of(error);
     }
     this.starting.delete(name);
-    if (problem && past && this.asking?.is === "full") this.asking = { ...this.asking, problem, isBusy: false };
+    if (problem && this.asking && this.isAsked("full", name)) this.asking = { ...this.asking, problem, isBusy: false };
     else if (problem) this.refusals.set(name, problem);
     await this.read();
   }
@@ -205,6 +209,7 @@ export class Automations extends Store {
 
   // Asking
 
+  private isAsked = (is: Asking["is"], name: string) => this.asking?.is === is && this.asking.name === name;
   private asks(it: Asking | null) {
     this.asking = it;
     this.changed();
@@ -229,11 +234,12 @@ export class Automations extends Store {
   /** Turn on what the owner has seen, on the sheet or on its page. */
   async turnOn(name: string) {
     const { asking } = this;
-    const offer = asking?.is === "look" ? asking.offer : this.offers.get(name);
-    if (!offer || offer instanceof Problem || this.turning.has(name)) return;
+    const isSheet = this.isAsked("look", name);
+    const offer = isSheet && asking?.is === "look" ? asking.offer : this.offers.get(name);
+    if (!offer || offer instanceof Problem || !areDrawn(offer.page.sections) || this.turning.has(name)) return;
     this.turning.add(name);
     this.refusals.delete(name);
-    if (asking) this.asks({ ...asking, isBusy: true, problem: null });
+    if (isSheet && asking) this.asks({ ...asking, isBusy: true, problem: null });
     let problem: Problem | null = null;
     try {
       const { says } = await this.server.ask("automations.turn_on", { name, digest: offer.digest });
@@ -244,7 +250,7 @@ export class Automations extends Store {
     }
     this.turning.delete(name);
     await this.read();
-    if (asking) this.asks(problem && this.asking?.is === "look" ? { ...this.asking, problem, isBusy: false } : null);
+    if (this.asking && this.isAsked("look", name)) this.asks(problem ? { ...this.asking, problem, isBusy: false } : null);
     else if (problem) {
       this.refusals.set(name, problem);
       this.changed();

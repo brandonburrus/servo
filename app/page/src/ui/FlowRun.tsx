@@ -78,7 +78,7 @@ export function FlowButton({ at, place }: { at: Conversation; place: Place }) {
 export function FlowPanel({ at, isOpen, isWide, open }: { open: (agent: string) => void; at: Conversation; isOpen: boolean; isWide: boolean }) {
   const flow = useStore(at.flow);
   useEffect(() => (isOpen ? flow.view() : undefined), [flow, isOpen]);
-  const { run, problem, busy } = flow;
+  const { run, problem, refusal, busy } = flow;
   const parts = useMemo(() => (run ? runOf(run) : []), [run]);
   if (!run) return <div className="fl-run">{problem ? <Wrong of={problem} /> : <ComingText label="Reading the workflow" />}</div>;
   const most = run.limits.cost_micros;
@@ -97,7 +97,7 @@ export function FlowPanel({ at, isOpen, isWide, open }: { open: (agent: string) 
         {most != null && <Used part={(run.cost_micros ?? 0) / Math.max(1, most)} label="Spent of its limit" />}
       </p>
       {run.reason && <p className="fl-sum">{spelled(sentence(run.reason))}</p>}
-      <Wrong of={problem} />
+      <Wrong of={refusal ?? problem} />
       <div className="fl-body">
         {isWide ? (
           <>

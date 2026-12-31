@@ -791,10 +791,13 @@ export interface AutomationFound {
 
 /** What the runs of an automation may use. */
 export interface AutomationLimits {
-  /** What one run may cost, in millionths of a dollar. */
-  cost_micros: number;
+  /**
+   * What one run may cost, in millionths of a dollar. Absent when its model has no known
+   * price, and `tokens` holds it instead.
+   */
+  cost_micros?: number | null;
   /** The same for all of a day. */
-  day_cost_micros: number;
+  day_cost_micros?: number | null;
   day_runs: number;
   day_tokens?: number | null;
   /** How long one run may take, in milliseconds. */

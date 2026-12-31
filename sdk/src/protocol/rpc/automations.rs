@@ -479,10 +479,13 @@ impl AutomationScript {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct AutomationLimits {
-    /// What one run may cost, in millionths of a dollar.
-    pub cost_micros: u64,
+    /// What one run may cost, in millionths of a dollar. Absent when its model has no known
+    /// price, and `tokens` holds it instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_micros: Option<u64>,
     /// The same for all of a day.
-    pub day_cost_micros: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day_cost_micros: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -494,10 +497,10 @@ pub struct AutomationLimits {
 
 impl AutomationLimits {
     #[must_use]
-    pub fn new(cost_micros: u64, day_cost_micros: u64, day_runs: u64, time_ms: u64) -> Self {
+    pub fn new(day_runs: u64, time_ms: u64) -> Self {
         Self {
-            cost_micros,
-            day_cost_micros,
+            cost_micros: None,
+            day_cost_micros: None,
             tokens: None,
             day_tokens: None,
             day_runs,
@@ -506,6 +509,8 @@ impl AutomationLimits {
     }
 
     with_fields!(
+        with_cost_micros => cost_micros: Option<u64>,
+        with_day_cost_micros => day_cost_micros: Option<u64>,
         with_tokens => tokens: Option<u64>,
         with_day_tokens => day_tokens: Option<u64>,
     );

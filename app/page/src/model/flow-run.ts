@@ -14,6 +14,7 @@ export const isLive = (run: Servo.WorkflowRun | null | undefined) => !!run && LI
 export const canResume = (run: Servo.WorkflowRun) => run.state === "interrupted" || run.state === "limited";
 export const micros = (sum: number) => cost(sum * 1e6);
 /** A limit is mostly a round sum. */
+export const tokens = (count: number) => `${count.toLocaleString("en-US")} tokens`;
 export const limitOf = (sum: number) => micros(sum).replace(/\.00$/, "");
 
 /** How a part of a run stands, for its sign and its color. */
@@ -73,6 +74,8 @@ export function firstOf(steps: Servo.RunStep[]): Servo.RunStep | null {
 export class FlowRun extends Store {
   run: Servo.WorkflowRun | null = null;
   problem: Problem | null = null;
+  /** Why the last thing that was asked of it was not done. It stays while the run is read again. */
+  refusal: Problem | null = null;
   /** What is being done to it: a step that is repaired, or the run itself. */
   busy: string | null = null;
   /** The step that the owner looks at. Until they chose one it goes with the run. */
@@ -126,6 +129,7 @@ export class FlowRun extends Store {
       if (mine !== this.reading) return;
       if (run?.number !== this.run?.number) {
         this.details.clear();
+        this.refusal = null;
         this.chosen = null;
         this.isClosed = false;
       }
@@ -173,12 +177,12 @@ export class FlowRun extends Store {
 
   private async does(what: string, it: Promise<unknown>) {
     this.busy = what;
+    this.refusal = null;
     this.changed();
     try {
       await it;
-      this.problem = null;
     } catch (error) {
-      this.problem = Problem.of(error);
+      this.refusal = Problem.of(error);
       this.busy = null;
       return this.changed();
     }

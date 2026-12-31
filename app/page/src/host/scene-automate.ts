@@ -80,7 +80,7 @@ const facts = (it: Servo.OwnAutomation): Servo.QuestionSection[] => [
     field("Project", "Its AGENTS.md, skills, config, and hooks apply, as they are at the time"),
     field("Questions", "Wait 24 hours, then the answer is No"),
   ] },
-  ...(it.trigger === "script" ? [{ title: "What the script may do", lines: [field("Network", "Only api.hetzner.cloud", true), field("Files", "It reads none of yours")] }] : []),
+  ...(HOSTS[it.name] ? [{ title: "What the script may do", lines: [field("Internet", `${HOSTS[it.name]}, to which it can send anything it can read`, true), field("Files", "It reads none of yours")] }] : []),
 ];
 const page = (it: Servo.OwnAutomation, before: Servo.QuestionSection[] = []): Servo.QuestionPage => ({
   path: [before.length ? "Proposed change" : "Proposed automation", it.name], about: it.about ?? "",
@@ -92,6 +92,7 @@ const page = (it: Servo.OwnAutomation, before: Servo.QuestionSection[] = []): Se
     { title: "", lines: [{ type: "note", text: "This is your first automation. Servo starts a small service in the background, which begins them on time." }] },
   ],
 });
+const HOSTS: Record<string, string> = { "hosting-price": "api.hetzner.cloud", "release-notes": "api.example.net" };
 const CHANGED: Servo.QuestionSection = { title: "What is different", lines: [
   { type: "note", text: 'commits = run("git", "log", "--format=%s", since)' },
   { type: "removed", text: 'print(json.dumps({"id": head, "text": commits}))' },

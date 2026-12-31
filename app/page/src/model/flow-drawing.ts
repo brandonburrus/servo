@@ -113,6 +113,13 @@ export const linesOf = (lines: string[]): Part[] => planOf(lines.map((line, n): 
   return { depth, name, kind, notes: hasSteps ? notes : [], ...(each ? { each } : {}), repeats: has(/^(up to )?\S+ times$/u) };
 }));
 
+/** The commands that the lines of a start say it runs, with what runs each. */
+export const commandsOf = (lines: string[]) => lines.flatMap((line) => {
+  const [, name = "", said = ""] = /^ *([^:]*): (.*)$/su.exec(line) ?? [];
+  const text = /(?:^|, )runs (.+)$/su.exec(said)?.[1] ?? /(?:^|, )(.+) starts up to \S+ steps/su.exec(said)?.[1];
+  return text ? [{ name, text: text.replace(/, under a condition$/u, "") }] : [];
+});
+
 const SAYS: Record<Sign, string> = { ok: "Done", live: "Working", wait: "Waits", bad: "Failed", need: "Asks you", off: "Skipped" };
 export const signName = (it: Servo.RunStep) => (it.state === "interrupted" ? "Interrupted" : it.state === "left_out" ? "Left out" : SAYS[signOf(it)]);
 

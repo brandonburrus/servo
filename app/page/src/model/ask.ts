@@ -142,7 +142,7 @@ function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
     if (ask.lines?.some((line) => line.type === "row" && line.widget)) ask.reasons.push("Servo made this widget. This is what it shows");
   }
   const { page } = it;
-  const isWhole = !page || page.sections.every((section) => areKnown(section.lines));
+  const isWhole = !page || areDrawn(page.sections);
   if (page && isWhole) ask.sheet = { title: page.about, path: page.path, sections: page.sections };
   if (!isWhole || !areKnown(ask.lines ?? [])) {
     // What it asks for is not all known, so only the choice that changes nothing is left. A page has it last.
@@ -155,6 +155,10 @@ function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
   }
   return ask;
 }
+
+/** Whether this version draws all that is in `sections`. A yes to what it leaves out would be a yes to something unseen. */
+export const areDrawn = (sections: Servo.QuestionSection[]) =>
+  sections.every(({ lines }) => lines.every((it) => ["field", "text", "note", "added", "removed"].includes(it.type)));
 
 /** Whether this version can show each of `lines` whole. */
 export const areKnown = (lines: Servo.QuestionLine[]) =>

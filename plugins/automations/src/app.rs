@@ -87,6 +87,7 @@ impl Automations {
             let lines = vec![warning("Problem", why.clone())];
             facts.insert(0, QuestionSection::new("", lines));
         }
+        let is_priced = outlook.as_ref().map_or(true, |outlook| outlook.priced);
         let scripts = listed.scripts.iter().map(|shown| {
             let language = script::language(&shown.file);
             AutomationScript::new(&shown.file, &shown.text, language)
@@ -100,7 +101,7 @@ impl Automations {
             .with_inputs(inputs)
             .with_scripts(scripts.collect())
             .with_facts(facts)
-            .with_limits(Some(limits(&read.limits))))
+            .with_limits(Some(limits(&read.limits, is_priced))))
     }
 
     /// The title of what the run of `name` in `session` was for, when a check found something.
@@ -248,7 +249,7 @@ impl Automations {
 }
 
 impl Proposal {
-    /// Names what its page shows, and everything that a yes to it approves.
+    /// Names the file, the scripts, and the definitions that a yes to its page approves.
     fn digest(&self) -> String {
         let approved = self.approved();
         let mut hash = Sha256::new();
@@ -378,16 +379,14 @@ fn day(day: &Day) -> AutomationDay {
     AutomationDay::new(day.spent.cost_micros, day.spent.tokens, day.runs.into())
 }
 
-fn limits(limits: &Limits) -> AutomationLimits {
+/// What it is held to. Where no price is known, that is its tokens and no cost.
+fn limits(limits: &Limits, is_priced: bool) -> AutomationLimits {
     let time = u64::try_from(limits.time.as_millis()).unwrap_or(u64::MAX);
-    AutomationLimits::new(
-        limits.cost_micros,
-        limits.day_cost_micros,
-        limits.day_runs.into(),
-        time,
-    )
-    .with_tokens(limits.tokens)
-    .with_day_tokens(limits.day_tokens)
+    AutomationLimits::new(limits.day_runs.into(), time)
+        .with_cost_micros(is_priced.then_some(limits.cost_micros))
+        .with_day_cost_micros(is_priced.then_some(limits.day_cost_micros))
+        .with_tokens(limits.tokens.filter(|_| !is_priced))
+        .with_day_tokens(limits.day_tokens.filter(|_| !is_priced))
 }
 
 fn stamp(at: Timestamp, now: &ZonedDateTime) -> String {

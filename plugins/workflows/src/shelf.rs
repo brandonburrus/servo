@@ -115,11 +115,11 @@ impl Shelf {
     ///
     /// When there is none.
     pub fn read(&self, name: &str, is_project: bool, runs: &Runs) -> Result<WorkflowDetail> {
-        let scope = match is_project {
-            true => Scope::Project,
-            false => Scope::User,
-        };
-        let found = self.shelves.on(scope, name);
+        // As a run finds it: the project's comes first, and the owner's is there for the rest.
+        let project = is_project.then(|| self.shelves.on(Scope::Project, name));
+        let found = project
+            .flatten()
+            .or_else(|| self.shelves.on(Scope::User, name));
         let found = found
             .ok_or_else(|| Error::Invalid(format!("there is no workflow {name} here any more")))?;
         let files = folder::shown(&found.at).map(|(files, _)| files);

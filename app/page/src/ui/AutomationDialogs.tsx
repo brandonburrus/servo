@@ -1,12 +1,13 @@
+import { areDrawn } from "../model/ask";
 import { type Asking, type Automations, titleOf } from "../model/automations";
-import { limitOf, micros } from "../model/flow-run";
+import { limitOf, micros, tokens } from "../model/flow-run";
 import { spelled } from "../model/seen";
 import { Problem } from "../model/server";
 import { useStore } from "../model/store";
 import { sentence } from "../model/words";
 import { Bar, Coming } from "./Coming";
 import { Dialog } from "./Dialog";
-import { Wrong, once } from "./OwnPages";
+import { TOO_OLD, Wrong, once } from "./OwnPages";
 import { Sections } from "./Sections";
 
 type Of<K extends Asking["is"]> = Extract<Asking, { is: K }>;
@@ -49,8 +50,8 @@ function Full({ all, asking: { name, why, problem, isBusy } }: { all: Automation
       <p className="slead">{spelled(sentence(why))}</p>
       {it && limits && (
         <div className="card2">
-          <div className="srow"><span style={{ flex: 1 }}>Today<span className="ds">Of at most {limitOf(limits.day_cost_micros)} and {limits.day_runs} runs</span></span><span className="num">{micros(it.today.cost_micros)}, {it.today.runs} {it.today.runs === 1 ? "run" : "runs"}</span></div>
-          <div className="srow"><span style={{ flex: 1 }}>This run<span className="ds">It stops there, as always</span></span><span className="num">Up to {limitOf(limits.cost_micros)}</span></div>
+          <div className="srow"><span style={{ flex: 1 }}>Today<span className="ds">Of at most {limits.day_cost_micros != null ? limitOf(limits.day_cost_micros) : tokens(limits.day_tokens ?? 0)} and {limits.day_runs} runs</span></span><span className="num">{limits.day_cost_micros != null ? micros(it.today.cost_micros) : tokens(it.today.tokens)}, {it.today.runs} {it.today.runs === 1 ? "run" : "runs"}</span></div>
+          <div className="srow"><span style={{ flex: 1 }}>This run<span className="ds">It stops there, as always</span></span><span className="num">Up to {limits.cost_micros != null ? limitOf(limits.cost_micros) : tokens(limits.tokens ?? 0)}</span></div>
         </div>
       )}
       <Wrong of={problem} />
@@ -65,14 +66,15 @@ function Full({ all, asking: { name, why, problem, isBusy } }: { all: Automation
 
 function Look({ all, asking: { name, offer, problem, isBusy } }: { all: Automations; asking: Of<"look"> }) {
   const close = () => all.close();
+  const isWhole = !offer || areDrawn(offer.page.sections);
   return (
     <Dialog title={`Turn on “${nameOf(all, name)}”?`} width={640} close={close}>
       {offer ? <><p className="slead">{spelled(sentence(offer.page.about))}</p><div className="scroll sbody at-sheet"><Sections of={offer.page.sections} /></div></>
       : !problem && <Coming label="Reading the automation" className="wgc"><Bar w="60%" /><Bar w="80%" /><Bar w="55%" /><Bar w="72%" /></Coming>}
-      <Wrong of={problem} />
+      <Wrong of={isWhole ? problem : TOO_OLD} />
       <div className="sbtns">
         <button type="button" className="ch lt" data-first="" style={{ marginRight: "auto" }} onClick={close}>{offer ? "Leave it off" : "Close"}</button>
-        {offer && <button type="button" className="ch go" disabled={isBusy} onClick={once(() => void all.turnOn(name))}>Turn it on</button>}
+        {offer && isWhole && <button type="button" className="ch go" disabled={isBusy} onClick={once(() => void all.turnOn(name))}>Turn it on</button>}
       </div>
     </Dialog>
   );

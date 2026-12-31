@@ -15,7 +15,7 @@ limits: { cost: 10, time: 2h }
 ---
 
 # Find
-- read only: yes
+- read only
 - outputs: files (list)
 
 List the files in {{folder}}.

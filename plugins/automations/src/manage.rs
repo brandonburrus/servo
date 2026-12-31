@@ -332,13 +332,14 @@ impl Automations {
                     .text(&self.store().script(file))
                     .unwrap_or(None)
             };
-            let was = was.and_then(|was| was.get(file));
-            different.extend(script_changes(
-                file,
-                was,
-                was.is_none().then(saved).flatten(),
-                script,
-            ));
+            let known = was.and_then(|was| was.get(file));
+            let before = match (known, was) {
+                (Some(known), _) => Some(known.text.clone()),
+                // What was approved had no such script, so all of it is new.
+                (None, Some(_)) => Some(String::new()),
+                (None, None) => saved(),
+            };
+            different.extend(script_changes(file, known, before, script));
         }
         if let Some(name) = automation.agent.as_ref().filter(|_| agent) {
             different.push(note(format!("The definition of the agent {name} changed.")));
@@ -910,16 +911,16 @@ fn shown(
     each.collect()
 }
 
-/// What is different in the script `file`, which `was` approved, or is only `saved`.
+/// What is different in the script `file`, which had the text `before`, and `was` approved.
 fn script_changes(
     file: &str,
     was: Option<&script::Approved>,
-    saved: Option<String>,
+    before: Option<String>,
     is: &script::Approved,
 ) -> Vec<QuestionLine> {
     let mut lines = Vec::new();
-    if let Some(before) = was.map(|was| &was.text).or(saved.as_ref()) {
-        let changed = changes(before, &is.text);
+    if let Some(before) = before {
+        let changed = changes(&before, &is.text);
         if !changed.is_empty() {
             lines.push(note(file));
             lines.extend(changed);

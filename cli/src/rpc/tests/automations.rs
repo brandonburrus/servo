@@ -1,6 +1,6 @@
 use super::*;
 
-const NEWS: &str = "---\ndescription: Read the news, ghp_0123456789abcdefghijABCDEFGHIJ012345\ncwd: ~\non:\n  - cron: \"0 9 * * 1-5\"\n---\nRead it.\n";
+const NEWS: &str = "---\ndescription: Read the news, ghp_0123456789abcdefghijABCDEFGHIJ012345\ncwd: \"~\"\non:\n  - cron: \"0 9 * * 1-5\"\nlimits: { tokens: 1000, day_tokens: 5000 }\n---\nRead it.\n";
 
 /// Turning one on would install the service of whoever runs the tests.
 #[test]
@@ -66,8 +66,9 @@ fn an_app_lists_and_reads_workflows() {
             let read = other.call("workflows.read", json!({"name": "look"})).await;
             assert_eq!(read["result"]["plan"][0]["text"], "Look at it.", "{read}");
             let theirs = json!({"name": "look", "cwd": project});
-            let refused = other.call("workflows.read", theirs).await;
-            assert_eq!(refused["error"]["data"]["code"], "invalid", "{refused}");
+            let read = other.call("workflows.read", theirs).await;
+            let folder = &read["result"]["workflow"]["folder"];
+            assert_eq!(folder, "~/.servo/workflows/look", "{read}");
         },
     );
 }

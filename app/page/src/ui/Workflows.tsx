@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import { SIZES, planOf } from "../model/flow-drawing";
-import { limitOf, micros } from "../model/flow-run";
+import { limitOf, micros, tokens as tokensOf } from "../model/flow-run";
 import { type FlowId, type Shelf, argsOf, flowId, flowTitle } from "../model/flows";
 import type { Place } from "../model/place";
 import { short, spelled } from "../model/seen";
@@ -20,7 +20,7 @@ import { Segments } from "./Segments";
 /** `$10, or after 2h`: what ends a run early. */
 export function stopsAt({ cost_micros, tokens, requests, time_ms }: Servo.WorkflowLimits = {}): string | null {
   const all = [
-    cost_micros != null && limitOf(cost_micros), tokens != null && `${tokens.toLocaleString("en-US")} tokens`,
+    cost_micros != null && limitOf(cost_micros), tokens != null && tokensOf(tokens),
     requests != null && `${requests.toLocaleString("en-US")} requests`, time_ms != null && `after ${clock(time_ms / 1000).replace(/ 00[sm]$/u, "")}`,
   ].filter((it) => it !== false);
   return all.length ? all.join(", or ") : null;
@@ -199,7 +199,11 @@ function Form({ it, desk, place }: { it: Servo.OwnWorkflow; desk: Desk; place: P
   const [values, setValues] = useState<Record<string, string[]>>(() => Object.fromEntries(inputs.map((one) => [one.name, one.values ?? []])));
   const close = () => desk.flows.starts(null);
   const isLeft = (one: Servo.FormInput) => !one.optional && one.default == null && !(values[one.name] ?? []).some((text) => text.trim());
-  const canStart = !!root && !inputs.some(isLeft);
+  const { flows } = desk;
+  useEffect(() => void flows.read(), [flows]);
+  // There, a run of this name is that of the project.
+  const isTaken = !it.cwd && !!flows.all?.some((one) => one.name === it.name && one.cwd === root);
+  const canStart = !!root && !inputs.some(isLeft) && !isTaken && (!!it.cwd || !!flows.all);
   const start = () => {
     if (!canStart) return;
     close();
@@ -256,6 +260,7 @@ function Form({ it, desk, place }: { it: Servo.OwnWorkflow; desk: Desk; place: P
               )}
             </label>
           </div>
+          {isTaken && <Wrong of={`${spelled(desk.nameOf(root))} has its own ${flowTitle(it.name)}, which would start instead. Start that one, or choose another project`} />}
         </div>
         <div className="fl-ff">
           <button type="button" className="ch lt" onClick={close}>Cancel</button>

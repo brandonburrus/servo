@@ -2,7 +2,7 @@ import type * as Servo from "servo-protocol";
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type Ask, type Rule, covers, lead, lookName } from "../model/ask";
 import type { Conversation } from "../model/conversation";
-import { SIZES, linesOf } from "../model/flow-drawing";
+import { SIZES, commandsOf, linesOf } from "../model/flow-drawing";
 import { type Range, short, spelled } from "../model/seen";
 import { sentence } from "../model/words";
 import { FlowDiagram } from "./FlowDiagram";
@@ -78,6 +78,7 @@ function Flow({ of }: { of: Servo.WorkflowStart }) {
         {(of.inputs ?? []).map((it) => (
           <Fragment key={it.name}><dt>{spelled(sentence(it.name))}</dt><dd className={it.is_file ? "mk2 fl-f" : ""}>{spelled(it.value)}</dd></Fragment>
         ))}
+        {commandsOf(of.steps).map((it, n) => <Fragment key={`runs ${n}`}><dt>{spelled(it.name)} runs</dt><dd className="mk2">{spelled(it.text)}</dd></Fragment>)}
         <dt>Limits</dt><dd>{spelled(sentence(of.limits))}</dd>
         {of.updates && <><dt>Updates</dt><dd>{spelled(sentence(of.updates))}</dd></>}
       </dl>

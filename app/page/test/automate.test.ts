@@ -2,8 +2,8 @@ import type * as Servo from "servo-protocol";
 import { expect, test, vi } from "vitest";
 import { askOf, answerWith } from "../src/model/ask";
 import { Automations } from "../src/model/automations";
-import { SIZES, drawn, linesOf, planOf, runOf } from "../src/model/flow-drawing";
-import { firstOf, stateOf, topsOf } from "../src/model/flow-run";
+import { SIZES, commandsOf, drawn, linesOf, planOf, runOf } from "../src/model/flow-drawing";
+import { FlowRun, firstOf, stateOf, topsOf } from "../src/model/flow-run";
 import { flowTitle } from "../src/model/flows";
 import { Problem } from "../src/model/server";
 import { coming, withHours } from "../src/model/words";
@@ -42,6 +42,45 @@ test("one that the owner did not approve is never turned on without a look at it
   await it.turnOn("b");
   expect(asked("automations.turn_on")[1]).toEqual({ name: "b", digest: "seen" });
   expect([it.asking, told]).toEqual([null, ["It runs tomorrow"]]);
+});
+
+test("one that Servo turned off is looked at before it is on again", async () => {
+  const { it, asked } = made([own("a", { state: "off", why: "its agent changed" })], { "automations.look": { digest: "seen", page: { about: "", path: [], sections: [] } } });
+  await it.read();
+  await it.set("a", true);
+  expect([it.asking?.is, asked("automations.turn_on")]).toEqual(["look", []]);
+});
+
+test("what this version can't show is not turned on", async () => {
+  const sections = [{ title: "New", lines: [{ type: "row", row: [] }] }];
+  const { it, asked } = made([own("a", { state: "changed", is_approved: false })], { "automations.look": { digest: "seen", page: { about: "", path: [], sections } } });
+  await it.read();
+  it.looksAt("a");
+  await vi.waitFor(() => expect(it.asking).toMatchObject({ offer: { digest: "seen" } }));
+  await it.turnOn("a");
+  expect(asked("automations.turn_on")).toEqual([]);
+});
+
+test("an answer about one never changes what is asked about another", async () => {
+  const { it } = made([own("a"), own("b")], { "automations.run": { is: "full", why: "it used all" } });
+  await it.read();
+  const run = it.run("a");
+  it.asksToRemove("b");
+  await run;
+  expect(it.asking).toMatchObject({ is: "remove", name: "b" });
+  expect(it.refusal("a")?.message).toBe("It used all");
+});
+
+test("why a run was not repaired stays while the run is read again", async () => {
+  const ask = vi.fn(async (method: string) => {
+    if (method === "workflow.repair") throw new Problem("it has ended");
+    return { run: run([]) };
+  });
+  const flow = new FlowRun({ ask } as never, () => undefined);
+  await flow.read();
+  await flow.repair("Test", false);
+  await flow.read();
+  expect(flow.refusal?.message).toBe("It has ended");
 });
 
 test("a switch goes back when Servo refuses, and says why", async () => {
@@ -97,6 +136,12 @@ test("the lines of a start are drawn as the steps that they name", () => {
   const { width, height, boxes } = drawn(parts, SIZES.card);
   expect(boxes).toHaveLength(8);
   for (const { at } of boxes) expect(at.left >= 0 && at.top >= 0 && at.left + at.width <= width && at.top + at.height <= height).toBe(true);
+});
+
+test("a start says each command that it runs", () => {
+  expect(commandsOf(["Find", "  Test: for each file in Find.files, runs cargo test, now, under a condition", "Loop: gh pr list starts up to 5 steps", "Look: in parallel"])).toEqual([
+    { name: "Test", text: "cargo test, now" }, { name: "Loop", text: "gh pr list" },
+  ]);
 });
 
 const step = (depth: number, name: string, state: Servo.WorkflowStepState, more: Partial<Servo.RunStep> = {}): Servo.RunStep => ({ depth, name, state, kind: "agent", id: `${name}#${more.input ?? ""}`, ...more });

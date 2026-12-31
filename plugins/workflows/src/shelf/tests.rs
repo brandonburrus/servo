@@ -49,11 +49,13 @@ fn a_shelf_has_the_owners_own_apart_from_the_projects() {
     write(&project, "review", REVIEW);
     write(&project, "odd", "---\nname: odd\n---\n");
     write(&root.join("home/workflows"), "review", REVIEW);
+    write(&root.join("home/workflows"), "mine", REVIEW);
     let runs = Runs::default();
 
     let shelf = Shelf::of(&host(&root, true));
     let own = shelf.own(&runs);
-    assert_eq!(own.len(), 1);
+    assert_eq!(own.len(), 2);
+    let own = [&own[1]];
     assert_eq!(own[0].about, "Review a change");
     assert_eq!(own[0].steps, ["Look", "Count", "Report"]);
     assert_eq!(own[0].limits.cost_micros, Some(2_000_000));
@@ -76,12 +78,15 @@ fn a_shelf_has_the_owners_own_apart_from_the_projects() {
     assert_eq!(detail.plan.len(), 4);
     assert_eq!(detail.files[0].name, "WORKFLOW.md");
     assert_eq!(detail.files[0].text.as_deref(), Some(REVIEW));
+    // A session in the project has those of the owner as well.
+    assert!(shelf.read("mine", true, &runs).is_ok());
     assert!(shelf.read("nothing", true, &runs).is_err());
     assert!(shelf.read("../project", false, &runs).is_err());
 
     let untrusted = Shelf::of(&host(&root, false));
     assert!(untrusted.of_project(&runs).is_empty());
-    assert!(untrusted.read("review", true, &runs).is_err());
+    let read = untrusted.read("review", true, &runs).unwrap();
+    assert!(!read.workflow.folder.starts_with(".servo"), "{read:?}");
 }
 
 #[tokio::test]

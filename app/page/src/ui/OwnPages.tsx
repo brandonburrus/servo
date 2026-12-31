@@ -25,6 +25,9 @@ export const Wrong = ({ of }: { of: Problem | string | null | undefined }) => of
   </p>
 ) : null;
 
+/** Where nothing can be turned on, because not all of it can be shown. */
+export const TOO_OLD = "This app is too old to show all of it. Turn it on in a terminal";
+
 /** How much of a limit is used up. */
 export const Used = ({ part, label }: { part: number; label: string }) => (
   <span className="at-bar" role="img" aria-label={label}><i style={{ width: `${Math.min(100, Math.max(part > 0 ? 1 : 0, part * 100))}%` }} /></span>

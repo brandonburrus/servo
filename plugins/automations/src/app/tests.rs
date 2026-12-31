@@ -118,6 +118,26 @@ async fn a_changed_script_is_on_again_only_as_it_was_seen() {
 }
 
 #[tokio::test]
+async fn a_script_that_was_never_approved_is_shown_whole() {
+    let (office, automations) = owner(Vec::new());
+    office.turn_on_with("cron: \"0 8 * * *\"", Scripts::new(), "28 07:00");
+    // Its script lies there already, exactly as it would be approved.
+    let store = &office.desk.store;
+    let file = store.file("news");
+    let text = store.text(&file).expect("read").expect("a file");
+    let text = text.replace("cron: \"0 8 * * *\"", "check: prices.py");
+    store.write(&file, text.as_bytes()).expect("written");
+    let now = clock("28 08:02");
+    let offer = automations.offer("news", &now).await.expect("an offer");
+    let different = &offer.page.sections[0];
+    assert_eq!(different.title, "What is different");
+    for line in TEXT.lines() {
+        let added = |it: &QuestionLine| matches!(it, QuestionLine::Added { text } if text == line);
+        assert!(different.lines.iter().any(added), "{different:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_full_day_is_an_answer() {
     let (office, automations) = owner(Vec::new());
     turn_on(&office);
