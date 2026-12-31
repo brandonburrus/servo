@@ -332,6 +332,11 @@ debug = "line-tables-only"
 [profile.test]
 debug = "line-tables-only"
 
+# `servo web` makes a password slow to guess with 600,000 rounds. Unoptimized, one try takes seconds,
+# and the tests make many.
+[profile.dev.package.ring]
+opt-level = 3
+
 # Release artifacts built by the workspace (`task build:release`, `task
 # build:musl`, and the release workflow) are built for size, with 4 codegen units,
 # no LTO, and stripped symbols, which a hosted Mac finishes soonest.
