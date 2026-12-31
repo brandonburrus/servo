@@ -207,9 +207,93 @@ jobs:
       - name: Check the shell and run its tests
         run: task mac:shell
 
-  # What the app's page does with sessions, against the `servo` of this commit. It needs no Mac.
+  # What the app's page does, in three jobs side by side. None needs a Mac, and none compiles `servo`.
+  # First its model, with the sessions of the `servo` of this commit.
   mac-app-sessions:
     name: Mac app sessions
+    needs: [plan, servo-build]
+    if: needs.plan.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Task
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
+        with:
+          version: 3.53.1
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+      # Its first start on a new machine reads all of it from a cold disk, which took more than the 10 s
+      # that a test's setup has.
+      - name: Start Chromium once
+        run: time timeout 90 google-chrome --headless=new --no-sandbox --user-data-dir="$RUNNER_TEMP/chromium" --dump-dom about:blank
+      - name: Download servo
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: servo
+          path: target/debug
+      - name: Run the page's tests
+        env:
+          SERVO_BIN: ${{ github.workspace }}/target/debug/servo
+        run: |
+          # An uploaded file loses its mode.
+          chmod +x "$SERVO_BIN"
+          task mac:sessions
+
+  # Then the page in WebKit, with real clicks and keys.
+  mac-app-window:
+    name: Mac app window
+    needs: [plan, servo-build]
+    if: needs.plan.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Task
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
+        with:
+          version: 3.53.1
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+      - name: Install WebKit and a screen without a monitor
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends webkitgtk-webdriver xvfb
+      - name: Download servo
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: servo
+          path: target/debug
+      - name: Use the page in WebKit
+        env:
+          SERVO_BIN: ${{ github.workspace }}/target/debug/servo
+          # For the small program that runs the terminals. The runner's own Cargo compiles it in seconds.
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          # An uploaded file loses its mode.
+          chmod +x "$SERVO_BIN"
+          task mac:e2e -- --exclude 'e2e/screens*'
+      - name: Upload pictures of the window from failed tests
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mac-app-window-pictures
+          path: app/page/e2e/failed
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
+
+  # Last how each screen looks, which waits for no build.
+  mac-app-screens:
+    name: Mac app screens
     needs: plan
     if: needs.plan.outputs.app == 'true'
     runs-on: ubuntu-latest
@@ -226,32 +310,12 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
-      - name: Install Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
-        with:
-          build-warnings: ""
-          cache-on-failure: false
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Its first start on a new machine reads all of it from a cold disk, which took more than the 10 s
-      # that a test's setup has.
-      - name: Start Chromium once
-        run: time timeout 90 google-chrome --headless=new --no-sandbox --user-data-dir="$RUNNER_TEMP/chromium" --dump-dom about:blank
       - name: Install WebKit and a screen without a monitor
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends webkitgtk-webdriver xvfb
-      # In one run of Task, so that the page is built once.
-      - name: Build servo, run the page's tests, and use the page in WebKit
-        run: task mac:sessions mac:e2e
-      - name: Upload pictures of the window from failed tests
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: mac-app-pictures
-          path: app/page/e2e/failed
-          retention-days: 7
-          if-no-files-found: ignore
-          overwrite: true
+      - name: Measure every screen in WebKit
+        run: task mac:screens
 
   # The spec bundle under a name of its own, so a spec mistake reads as one. The
   # checks are Python over Markdown: no Rust toolchain and nothing to restore.
@@ -465,22 +529,52 @@ jobs:
           { test "$WANTED" = false || test "$RESULT" = success; } &&
           { test "$SANDBOX_WANTED" = false || test "$SANDBOX" = success; }
 
-  # The end-to-end suite drives the published `servo` binary alongside the
-  # test-only `servo-fixture` binary. Their features differ, so each compiles the
-  # workspace on its own; side by side, and once for all the parts below.
+  # The published `servo` binary, once for all the jobs that drive it: the end-to-end suite and the Mac app's.
+  servo-build:
+    name: Build servo
+    needs: plan
+    if: needs.plan.outputs.e2e == 'true' || needs.plan.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Task
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
+        with:
+          version: 3.53.1
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          build-warnings: ""
+          cache-on-failure: false
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      # `servo web` has the page in it, when the page is built first.
+      - name: Build
+        run: task mac:page test:e2e:servo
+      - name: Upload the build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: servo
+          path: target/debug/servo
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+  # The end-to-end suite and the test-only `servo-fixture` binary that it drives beside `servo`. Their features
+  # differ from the published ones, so this compiles the workspace on its own; side by side with that build,
+  # and once for all the parts below.
   e2e-build:
-    name: Build for end-to-end (${{ matrix.part }})
+    name: Build for end-to-end
     needs: plan
     if: needs.plan.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    strategy:
-      matrix:
-        include:
-          - part: servo
-            path: target/debug/servo
-          - part: archive
-            path: target/e2e.tar.zst
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -494,19 +588,18 @@ jobs:
         with:
           build-warnings: ""
           cache-on-failure: false
-          cache-key: ${{ matrix.part }}
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install cargo-nextest
         uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2
         with:
           tool: cargo-nextest@0.9.152
       - name: Build
-        run: task test:e2e:${{ matrix.part }}
+        run: task test:e2e:archive
       - name: Upload the build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: e2e-${{ matrix.part }}
-          path: ${{ matrix.path }}
+          name: e2e-archive
+          path: target/e2e.tar.zst
           retention-days: 1
           if-no-files-found: error
           overwrite: true
@@ -514,7 +607,7 @@ jobs:
   # Compiles nothing, so it needs no toolchain and no cache.
   e2e:
     name: End-to-end (${{ matrix.part }} of 5)
-    needs: e2e-build
+    needs: [servo-build, e2e-build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -541,7 +634,7 @@ jobs:
       - name: Download servo
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: e2e-servo
+          name: servo
           path: target/debug
       - name: Allow bubblewrap
         run: |
