@@ -1678,8 +1678,8 @@ impl SessionRefresher for CliRefresher {
         let changes = self.changes.clone();
         let change_sources = self.role.change_sources(&prepared).to_vec();
         let accounts = self.accounts.clone();
-        let spending_source = prepared.plugins.spending_source();
         let on_used = prepared.plugins.on_used().to_vec();
+        let spending_source = prepared.plugins.spending_source();
         let on_commit = Box::new(move || {
             for used in on_used {
                 used.call();
