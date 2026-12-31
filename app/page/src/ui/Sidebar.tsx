@@ -5,7 +5,7 @@ import { type Details, briefly } from "../model/manage";
 import type { Place } from "../model/place";
 import { lookOf } from "../model/pulls";
 import { short, spelled } from "../model/seen";
-import { nameOf, type Group, type Item, type Mark, SHOWN, SHOWN_IN_ALL, isFiltered } from "../model/sidebar";
+import { CHATS, nameOf, type Group, type Item, type Mark, SHOWN, SHOWN_IN_ALL, isFiltered } from "../model/sidebar";
 import { useStore } from "../model/store";
 import { ago, told } from "../model/words";
 import { GAP, edgesOf } from "./below";
@@ -42,12 +42,13 @@ type Menu = { x: number; y: number } & ({ group: Group } | { item: Item } | { fr
 
 /** `Servo · main`, as far as the owner wants to see it. */
 function whereOf(item: Item, view: Desk["view"]): string {
-  return [view.repository && nameOf(item.root), view.branch && item.branch].filter(Boolean).join(" · ");
+  return [view.repository && item.root !== CHATS && nameOf(item.root), view.branch && item.branch].filter(Boolean).join(" · ");
 }
 
 /** Where everything stands. Each part is placed by hand, so that it glides when the order changes. */
 function layOut(desk: Desk, row: number, tall: Map<string, number>) {
-  const { waiting, pinned, groups, sections } = desk.lists;
+  const { waiting, pinned, chats, groups, sections } = desk.lists;
+  const groupOf = (item: Item) => (item.root === CHATS ? chats : groups.find((it) => it.root === item.root));
   const { view } = desk;
   const heads: { name: string; y: number; icon?: "pin" | "folder"; opens?: boolean; folds?: boolean }[] = [];
   const rows: { item: Item; group: Group | undefined; y: number; h: number; isApart: boolean; isOff: boolean; where: string }[] = [];
@@ -67,7 +68,7 @@ function layOut(desk: Desk, row: number, tall: Map<string, number>) {
     y += SECTION.name;
   };
   const apart = (items: Item[]) => {
-    for (const item of items) put(item, groups.find((it) => it.root === item.root), true);
+    for (const item of items) put(item, groupOf(item), true);
   };
   /** The line that shows the rest of a list, or hides it again. */
   const rest = (key: string, more: number, shown: number, most: number) => {
@@ -78,12 +79,21 @@ function layOut(desk: Desk, row: number, tall: Map<string, number>) {
   // What waits needs no heading: the cards say it.
   for (const item of waiting) {
     const h = tall.get(item.id) ?? CARD.height;
-    cards.push({ item, group: groups.find((it) => it.root === item.root), y, h, where: whereOf(item, view) });
+    cards.push({ item, group: groupOf(item), y, h, where: whereOf(item, view) });
     y += h + CARD.gap;
   }
   if (pinned.length) {
     head("Pinned", { icon: "pin" });
     apart(pinned);
+  }
+  if (!chats.isOff) {
+    const isOpen = desk.isOpen(CHATS);
+    if (y) y += SECTION.above;
+    const top = y;
+    spaces.push({ group: chats, y, isOpen, isOff: false });
+    y += SECTION.name;
+    for (const item of chats.items) put(item, chats, false, isOpen ? undefined : top);
+    if (isOpen) rest(CHATS, chats.more, chats.items.length, SHOWN);
   }
   /** The button that arranges the rest stands on the line of its first heading. */
   const arranged = y ? y + SECTION.above : 0;
@@ -94,7 +104,7 @@ function layOut(desk: Desk, row: number, tall: Map<string, number>) {
     apart(it.items);
     rest(it.id, it.more, it.items.length, SHOWN_IN_ALL);
   }
-  const isEmpty = view.group === "workspace" ? groups.length > 0 && groups.every((it) => it.isOff) : !sections.length && !pinned.length;
+  const isEmpty = view.group === "workspace" ? groups.length > 0 && groups.every((it) => it.isOff) : !sections.length && !pinned.length && !chats.items.length;
   if (isEmpty) {
     // Without a heading the button has this line.
     if (view.group === "status") y = arranged;
@@ -242,7 +252,9 @@ export function Sidebar({ desk, place, hide, search }: {
               ) : it.name}
             </h3>
           ))}
-          {spaces.map(({ group, y, isOpen, isOff }) => (
+          {spaces.map(({ group, y, isOpen, isOff }) => group.root === CHATS ? (
+            <Chats key={CHATS} {...{ y, isOpen, desk, place }} isChosen={place.hall?.root === CHATS} />
+          ) : (
             <Space
               key={group.root} {...{ group, y, isOpen, isOff, desk, place }}
               isChosen={place.hall?.root === group.root}
@@ -378,6 +390,19 @@ function Space({ group, y, isOpen, isOff, isChosen, desk, place, openMenu, creat
     </div>
   );
 }
+
+/** The heading of the chats. It folds and begins one like that of a project, but there is nothing to set. */
+const Chats = ({ y, isOpen, isChosen, desk, place }: { y: number; isOpen: boolean; isChosen: boolean; desk: Desk; place: Place }) => (
+  <div className={`glide wsh chh ${isChosen ? "sel" : ""}`} style={at(y, { left: 0, right: 0 })}>
+    <button type="button" className="wfo" aria-expanded={isOpen} aria-label="Show the chats" onClick={() => desk.toggleOpen(CHATS)}>
+      <Swap isOpen={isOpen}><Ui of="message-circle" size={14} /></Swap>
+    </button>
+    <button type="button" className="wsn" aria-current={isChosen ? "page" : undefined} title="See all chats" onClick={() => place.openAll(CHATS)}>Chats</button>
+    <span className="acts">
+      <button type="button" className="ib sm" data-tip="New chat" aria-label="New chat" onClick={() => place.new(CHATS)}><Icon of="PLUS" /></button>
+    </span>
+  </div>
+);
 
 /** What can be done with a session in the list, however it is drawn. */
 interface Handles {

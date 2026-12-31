@@ -34,7 +34,7 @@ as signing in, gets a mock first (`S735`).
 
 `servo web [--port N]` with signing in, the page, a second run that prints a new link, the password,
 passkeys, `status`, `forget`, the signed-in browsers in the settings, and the panel with changes,
-agents, and background jobs. Not yet: `start`, `stop`, the setting
+agents, and background jobs, and the pages of automations and workflows. Not yet: `start`, `stop`, the setting
 for the port, Tailscale, phones, notifications, a line that says that the connection is lost, and
 the preview of a hidden page.
 
@@ -368,6 +368,8 @@ On a phone the list and the conversation are two screens:
 - **[The panel](mac-app.md#the-panel) is the same**: `Changes`, with comments on lines and undo, and
   `Agents`, each of which can be opened, messaged, and stopped, with the background jobs. On a phone
   the changes are in one column.
+- **[Automations](automations.md) and [workflows](workflows.md)** have their pages beside the sessions,
+  as in the Mac app. Only an automation's file cannot be opened from here.
 - **`/quit` and `/detach`** go back to the list. Nothing opens in an editor.
 - **A card is the same on a phone**: nothing can be pressed for 500 ms, the whole command is there,
   and a long one has to be read to its end before anything but `No` works. The keyboard closes when a
@@ -510,9 +512,7 @@ More rules:
 
 ## What comes later
 
-[Automations](automations.md), listed beside the sessions, before the Linux app (`F163`).
-
-[Canvases](canvases.md) (`F68`, `F165`) come after that: pages that the model makes and panels from
+[Canvases](canvases.md) (`F68`, `F165`): pages that the model makes and panels from
 plugins, in the same place as in the Mac app. What a [browser canvas](browser.md) did is listed in
 the conversation and not shown, since a page cannot hold a browser. They add one file, `/frame`,
 whose `frame-ancestors` is `'self'`.

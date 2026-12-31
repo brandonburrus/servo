@@ -1,6 +1,7 @@
 import type { Desk } from "../model/desk";
 import type { DeleteSheet, ExportSheet, Manage } from "../model/manage";
 import { short, spelled } from "../model/seen";
+import { CHATS } from "../model/sidebar";
 import { useStore } from "../model/store";
 import { cost, sized, told } from "../model/words";
 import { countOf } from "./About";
@@ -66,6 +67,8 @@ function Delete({ sheet, desk, manage }: { sheet: DeleteSheet; desk: Desk; manag
   const what = [countOf(sum("messages"), "message"), sum("agents") && countOf(sum("agents"), "agent")].filter(Boolean).join(" and ");
   const only = (all ?? []).filter((it) => it.only_copy);
   const stays = [...new Map((all ?? []).flatMap((it) => it.stays).map((it) => [`${it.what} ${it.place ?? ""}`, it])).values()];
+  const chats = ids.filter((id) => desk.item(id)?.root === CHATS).length;
+  const files = !chats ? "Your files stay as they are. " : isOne ? "The files it made are deleted with it. " : "The files that chats made are deleted with them. ";
   return (
     <Dialog title={isOne ? `Delete “${nameOf(desk, ids[0]!)}”?` : `Delete ${ids.length} sessions?`} width={560} close={() => manage.shut()}>
       {only.length > 0 && (
@@ -85,7 +88,7 @@ function Delete({ sheet, desk, manage }: { sheet: DeleteSheet; desk: Desk; manag
       )}
       {problem && <p className="serr" role="alert">{told(problem)}</p>}
       <div className="sbtns">
-        <span className="snote">{stays.length === 1 && !stays[0]!.place ? `${spelled(stays[0]!.what)} stays. ` : stays.length ? "" : "Your files stay as they are. "}This can’t be undone.</span>
+        <span className="snote">{stays.length === 1 && !stays[0]!.place ? `${spelled(stays[0]!.what)} stays. ` : stays.length && !chats ? "" : files}This can’t be undone.</span>
         <button type="button" className="ch lt" data-first="" onClick={() => manage.shut()}>Cancel</button>
         <button type="button" className="ch del" disabled={!all || isBusy} onClick={() => void manage.reallyDelete()}>{isBusy ? "Deleting…" : "Delete"}</button>
       </div>

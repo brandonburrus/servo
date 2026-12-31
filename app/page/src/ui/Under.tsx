@@ -4,6 +4,7 @@ import type { Conversation } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import { choicesOf, linesOf, wantsSearch } from "../model/listing";
 import type { Place } from "../model/place";
+import { CHATS_SPACE } from "../model/sidebar";
 import { isShell } from "../model/typed";
 import { MODES, cost, effortName } from "../model/words";
 import { tokens } from "../model/usage";
@@ -129,7 +130,7 @@ export function Under({ at, desk, place, offers, load }: {
         }));
       case "Project":
         return [
-          ...desk.lists.groups.filter((it) => !it.isMissing).map((it) => ({
+          ...[CHATS_SPACE, ...desk.lists.groups.filter((it) => !it.isMissing)].map((it) => ({
             id: it.root, name: it.name, icon: <SpaceIcon icon={it.icon} color={it.color} />,
             isOn: it.root === at.root, pick: () => at.chooseRoot(it.root),
           })),

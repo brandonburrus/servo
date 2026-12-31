@@ -279,9 +279,13 @@ svg[aria-hidden]{rotate:0deg}
 .sech{position:absolute;top:0;left:8px;margin:0;height:26px;display:flex;align-items:center;gap:8px;font-size:12px;line-height:18px;font-weight:600;color:var(--dim)}.sic,.sfo,.sfo .a{display:flex!important;align-items:center;justify-content:center}.sic{width:16px}.sfo{color:inherit!important}.sech .hgo svg{opacity:0}.sech .hgo:hover svg,.sech .hgo:focus-visible svg{opacity:1}
 .wsh{border-radius:8px}.wfo{padding:0 4px 0 8px!important}.wsn{padding-top:1px!important;padding-right:7px!important}.wnote{flex:none;margin-left:auto;font-size:12px;font-weight:400;color:var(--dim)}.wsh:is(:hover,:focus-within) .wnote{visibility:hidden}.wsh .renm{margin-left:-3px;font-weight:400!important}
 .wsh .acts .ib{width:22px;height:22px;border-radius:8px}.wsh .acts{position:absolute;right:3px;top:3px;gap:2px;padding:0}.wsh:not(.gone):is(:hover,:focus-within) .wsn{padding-right:78px!important}
+/* The chats are a section of their own, and fold like a project. */
+.wsh.chh{height:26px;color:var(--dim)}.wsh.chh:not(.sel):hover{background:none}.chh .wfo,.chh .wsn{height:26px}.chh .wsn{font-size:12px;line-height:18px;font-weight:600!important}.chh .swap svg{width:14px;height:14px;margin:1px}.wsh.chh .acts{top:2px}
 .side1 .row[aria-current=true] .ttl{font-weight:600}
 /* Jobs, branch and what else there is, in one group over the conversation. */
 .grp{padding:2px;flex:none}.grp .ib{width:32px;height:26px;border-radius:13px}.sv .grp .njob{width:auto;padding:0 9px!important;gap:6px;font-size:13px}.grp .njob .cut{max-width:200px}.grp .ib[aria-expanded=true]{background:var(--fill)}
 /* The button of the file list stands where the list does. */
 .lh.trR{flex-direction:row-reverse}.lh.trE>[aria-label="File tree"]{order:1}
 .grp .still:hover{background:none}.grp:not(:has(>*)){display:none}
+/* What is asked before a chat becomes a project */
+.mkp{width:328px;box-sizing:border-box;border-radius:18px;padding:16px;z-index:4;display:flex;flex-direction:column;gap:14px}.mkp h3{margin:0;font-size:14px;line-height:20px;font-weight:600}.mkp label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--dim)}.mkp .well{box-sizing:border-box;height:32px;padding:0 11px;border-radius:9px;font-size:13px}.mkp>div:not(.says){display:flex;align-items:center;gap:10px}.mkl,.mkp p{margin:0;font-size:12px;line-height:18px;color:var(--dim)}.mkl{display:block;line-height:17px}.mkp .ch.go{align-self:flex-end}.mkp .says{margin:0}

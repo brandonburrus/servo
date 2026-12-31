@@ -362,10 +362,11 @@ export function storagePage(it: Settings, { kept }: RowsOf): Group[] {
       name: "Largest sessions", rows: (report?.largest ?? []).filter((one) => one.bytes > 0).map((one): Row => {
         const root = stored.roots.get(one.id);
         const space = it.spaces.find((each) => each.root === root);
+        const isChat = stored.chats.has(one.id);
         const refusal = stored.refusal(one.id);
         return {
-          id: `stored ${one.id}`, label: one.title ? spelled(one.title) : "A session without a title", help: [space?.name, room(one.bytes)].filter(Boolean).join(", "),
-          ...(space ? { space } : { icon: "folder" }), bad: refusal && told(refusal),
+          id: `stored ${one.id}`, label: one.title ? spelled(one.title) : "A session without a title", help: [isChat ? "Chat" : space?.name, room(one.bytes)].filter(Boolean).join(", "),
+          ...(isChat ? { icon: "message-circle" } : space ? { space } : { icon: "folder" }), bad: refusal && told(refusal),
           control: {
             is: "menu", at: one.kept ? "keep" : "trim", choices: [{ id: "trim", name: "Trim when unused" }, { id: "keep", name: "Always keep" }],
             set: (id) => void stored.keep(one.id, id === "keep"),

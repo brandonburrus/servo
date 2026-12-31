@@ -33,7 +33,6 @@ const DAY = 24 * 60;
 
 const root = (name: string) => `/Users/sam/${name}`;
 export const SPACES: Servo.Workspace[] = [
-  { name: "Chats", root: root("chats"), icon: "message-circle", color: null },
   { name: "Public API", root: root("api"), icon: "zap", color: "teal", trusted: true },
   { name: "Billing", root: root("billing"), icon: "credit-card", color: "amber", trusted: true },
   { name: "Website", root: root("web"), icon: "folder", color: "blue" },
@@ -51,11 +50,14 @@ export const row = (
   worked: branch && branch !== "main" ? [branch] : [],
   running: running && { agents: 0, attended: false, since: ago(minutes), state: "idle", surfaces: 0, ...running },
 });
+/** One without a project, in a folder of its own. */
+const chat = (id: string, title: string, minutes: number): Servo.SessionRow =>
+  ({ ...row(id, "", title, minutes), cwd: `/Users/sam/.servo/app/chats/${id}`, root: null, chat: true });
 const event = (kind: Servo.LastEventKind) => ({ event: { at: ago(1), kind, line: "" } });
 
 export const ROWS: Servo.SessionRow[] = [
-  row("bucket", "chats", "Token bucket or window?", 0),
-  row("flags", "chats", "A shorter name for the include-archived flag", 4 * DAY),
+  chat("bucket", "Token bucket or window?", 0),
+  chat("flags", "A shorter name for the include-archived flag", 4 * DAY),
   row("hooks", "api", "Say when a webhook delivery is given up", 0.2, "given-up", {}),
   row("rate", "api", "Rate limiter", 1, "rate-limit", { state: "working" }),
   row("night", "api", "Nightly import", 6 * 60, "main", event("error")),
@@ -298,6 +300,15 @@ export const SCENES: Record<string, Scene> = {
   },
   first: { session: "none", blocks: [], isFirst: true },
   nomodel: { session: "none", blocks: [], hasNoModel: true },
+  /** One without a project. */
+  chat: {
+    session: "bucket", cost: 0.03e12, full: 3,
+    blocks: [
+      user("Token bucket or fixed window for a public API?"),
+      reply("A token bucket. It lets a short burst through and still holds the rate over a minute.\n\nWith a fixed window, a caller can send twice the limit around the edge of a minute."),
+      end(6_000),
+    ],
+  },
   refused: {
     session: "hooks",
     blocks: [

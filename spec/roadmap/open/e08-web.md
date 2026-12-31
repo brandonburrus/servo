@@ -21,8 +21,5 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S736** — Lay out everything for a phone, and open from its home screen.
   - [ ] **S195** — Go on after a lost connection of any length without losing a message or sending one twice, and count a hidden or lost page as nobody there.
   - [ ] **S737** — Notify a browser through its push service when it asked for that, with the title and a fixed line only.
-- [ ] **F163 — Web changes and agents** (M16) (P3) (after `F71`, `F125`, `F100`) ([spec](../../tech/web.md))
-  - [x] **S324** — Show changes as the Mac app does (`S323`), with comments on lines.
-  - [ ] **S738** — Show agents, background jobs, and automations. Agents and jobs are there, automations are not.
 - [ ] **F221 — Phone companion app** (M21) (P5) (after `F71`)
   - [ ] **S1051** — Design an app that follows sessions running on the owner's computer, answers their questions, and sends them messages: how a phone is paired, how it reaches the computer, what a notification may say, and which phones. Nothing runs on the phone itself.

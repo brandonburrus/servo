@@ -47,6 +47,7 @@ export class Stored {
   trimming: Trimming | null = null;
   /** The projects of the sessions, by their ids. */
   roots = new Map<string, string>();
+  chats = new Set<string>();
   private refusals = new Map<string, Problem>();
   private reading = 0;
 
@@ -69,6 +70,7 @@ export class Stored {
     this.changed();
     try {
       const { sessions } = await this.server.ask("sessions.list", {});
+      this.chats = new Set(sessions.filter((it) => it.chat).map((it) => it.id));
       this.roots = new Map(sessions.map((it) => [it.id, it.root ?? it.cwd]));
       this.changed();
     } catch {
