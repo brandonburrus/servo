@@ -186,6 +186,41 @@ limits in a file. Then ask for it by name:
 [Write a custom agent](/docs/customize/agents/) shows how to make the file, and how to
 use agents you already have for Claude Code, Gemini, OpenCode, or Copilot.
 
+## Use Claude Code or Codex as an agent
+
+If you have [Claude Code](https://code.claude.com/docs) or [Codex](https://github.com/openai/codex) installed and
+signed in, either can work as an agent. Its own plan pays for the work, and you get a second opinion from a tool that
+works differently:
+
+<Prompt>
+  Have @claude-code review the refund change, and fix nothing
+</Prompt>
+
+`@codex` works the same way, and both can work at once. The model is told about them only when you name one. Servo shows each of them only when it is installed: at the
+end of the `@` list, and under **External Agents** in `/agents` and `/help`. The answer comes back to your conversation like that of any
+other agent, and `/agents` shows it at work.
+
+The first time in a project, Servo asks you before it starts one, because these two are different. They are the
+programs you installed, with their own settings. They run commands and edit files themselves, and Servo's permissions
+and sandbox do not cover that. You choose one of three answers:
+
+- **A worktree of its own.** Its edits land on a branch, and your files stay as they are.
+- **This folder.** It works on the same files as you.
+- **No.** It is not started, and Servo asks again next time.
+
+Servo keeps a yes for this project, for each of the two. The project has to be
+[trusted](/docs/customize/configuration-and-trust/).
+
+When Claude Code or Codex wants permission for something, you get
+[a question in Servo](/docs/use/permissions/#when-claude-code-or-codex-asks). What it does without asking is up to its own
+settings, so set those up in the program itself.
+
+You cannot give it a model, an effort, a limit, or read-only access here. A budget does not count its work either,
+because a plan has no price for a task.
+
+To open its conversation in the program itself, look for **Open it** in `/agents`. It shows a command such as
+`claude --resume` with the ID of the conversation.
+
 ## Control the cost
 
 Each agent makes its own requests to the model, so every one you add costs more. A
@@ -223,6 +258,7 @@ Two settings control how many agents there can be:
 | An agent ends with a question | Agents ask you only for permission while they work. Answer in a message to the agent, and it goes on. |
 | The line under the prompt says an agent needs permission | The agent waits for your answer before it runs a command. Press `Ctrl+Y` to see it. See [When an agent asks](/docs/use/permissions/#when-an-agent-asks). |
 | An agent was refused a command | You refused it, an entry denies it, or the agent runs under `servo run` without `--detach`, where nobody can answer. See [What agents may run](/docs/use/permissions/#what-agents-may-run). |
+| Claude Code or Codex does not start | The message says why. Servo needs a recent version that is signed in, and a trusted project. |
 | A server an agent started is gone | Whatever an agent leaves running stops when the agent ends. Ask for the server in your own session. |
 | An agent is `interrupted` | The session ended while the agent was working, for example because the computer restarted. Agents do not start again by themselves when you open the session. Send the agent a message to go on. |
 
@@ -235,6 +271,8 @@ Two settings control how many agents there can be:
 - Start a line with `@` and the name of a custom agent to give that agent a task or a message.
 - An agent in a worktree puts its edits on a branch, and you choose when to apply them.
 - A read-only agent can look at the project and cannot change it.
+- `@claude-code` and `@codex` are the programs you installed. They work by their own settings, outside Servo's
+  permissions and sandbox.
 
 ## Next
 

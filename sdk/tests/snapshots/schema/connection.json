@@ -273,6 +273,17 @@
             "null"
           ]
         },
+        "program": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProgramInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The program that it is, in place of a session."
+        },
         "read_only": {
           "description": "Whether it was started without write access to the project.",
           "type": "boolean"
@@ -356,6 +367,14 @@
         "queued"
       ],
       "type": "object"
+    },
+    "AgentProgram": {
+      "description": "A program that can be an agent.",
+      "enum": [
+        "claude-code",
+        "codex"
+      ],
+      "type": "string"
     },
     "AgentSent": {
       "description": "What a message to an agent did.",
@@ -909,6 +928,17 @@
         "label": {
           "description": "What it is called: a name and never a sentence, since a model chose it.",
           "type": "string"
+        },
+        "program": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentProgram"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The other program that it is. What it asks is its own question, about something that\nServo does not run."
         }
       },
       "required": [
@@ -2595,6 +2625,17 @@
         "no_tools": {
           "type": "boolean"
         },
+        "program": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProgramVersion"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The program that it is, in place of a session."
+        },
         "read_only": {
           "type": "boolean"
         },
@@ -4108,7 +4149,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 15,
+              "default": 16,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
               "format": "uint32",
               "minimum": 0,
@@ -8873,6 +8914,10 @@
           },
           "type": "array"
         },
+        "group": {
+          "description": "The heading that it stands under, apart from the others and below them.",
+          "type": "string"
+        },
         "handoff": {
           "anyOf": [
             {
@@ -8960,6 +9005,11 @@
         {
           "const": "background",
           "description": "Agents, jobs, and whatever else goes on while the person does something else.",
+          "type": "string"
+        },
+        {
+          "const": "memory",
+          "description": "What Servo remembers, and what it learns from past sessions.",
           "type": "string"
         },
         {
@@ -12580,6 +12630,66 @@
       ],
       "type": "object"
     },
+    "ProgramInfo": {
+      "description": "A program that is an agent, for whoever lists it.",
+      "properties": {
+        "input_tokens": {
+          "description": "The tokens it says it used. Its plan pays for them, so no budget counts them.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "$ref": "#/$defs/AgentProgram"
+        },
+        "on_plan": {
+          "description": "Whether a plan of the owner pays for it, by what it says of its sign-in.",
+          "type": "boolean"
+        },
+        "output_tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "description": "What the program calls its conversation, once it has said.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "input_tokens",
+        "output_tokens"
+      ],
+      "type": "object"
+    },
+    "ProgramVersion": {
+      "description": "A program that is an agent, as the log records it.",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/AgentProgram"
+        },
+        "on_plan": {
+          "description": "Whether a plan of the owner pays for it, by what it says of its sign-in.",
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
     "Progress": {
       "description": "Show what the slash command that is running is busy with.\n\nThe line stands until a [`Print`] with the same `notice` or a warning takes its\nplace, and no longer than the command: the answer to [`RunSlash`] ends it.",
       "properties": {
@@ -14376,6 +14486,16 @@
         {
           "const": "agent",
           "description": "What somebody else does or decides: the name of an agent and the mark of its work,\nthe reviewer, and on a page what another level sets.",
+          "type": "string"
+        },
+        {
+          "const": "claude_code",
+          "description": "Claude Code, as an agent of Servo.",
+          "type": "string"
+        },
+        {
+          "const": "codex",
+          "description": "Codex, as an agent of Servo.",
           "type": "string"
         },
         {
@@ -16816,6 +16936,13 @@
         },
         "model": {
           "description": "The model it asks when that is not the session's, as `provider/model`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runs": {
+          "description": "For a program of the person's own, how it runs. It chooses its model and effort itself.",
           "type": [
             "string",
             "null"

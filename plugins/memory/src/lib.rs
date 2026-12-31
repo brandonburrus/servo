@@ -11,8 +11,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Manifest, NarrowRule, OpeningText, Plugin, PluginConfig, Registry, Result, SessionCtx,
-    SessionOps, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, WorkOrigin,
+    HelpTopic, Manifest, NarrowRule, OpeningText, Plugin, PluginConfig, Registry, Result,
+    SessionCtx, SessionOps, SlashCommandOptions, ToolAfterAnswer, ToolAfterHook, ToolAfterInput,
+    ToolAfterPatch, WorkOrigin,
 };
 
 use crate::command::MemoryCommand;
@@ -88,9 +89,10 @@ impl Plugin for MemoryPlugin {
         let Some(home) = host.servo_home() else {
             return Ok(());
         };
+        let topic = SlashCommandOptions::new().topic(HelpTopic::Memory);
         // A project that the owner did not trust gets nothing from memory and adds nothing.
         if host.project_refused() {
-            registry.slash_command(Arc::new(MemorySlash::Refused));
+            registry.slash_command_with(Arc::new(MemorySlash::Refused), topic);
             return Ok(());
         }
         let Some(project) = host.project_identity() else {
@@ -103,7 +105,7 @@ impl Plugin for MemoryPlugin {
             waiting: Waits::default(),
         });
         memory.waiting.count(&memory.store);
-        registry.slash_command(Arc::new(MemorySlash::On(Arc::clone(&memory))));
+        registry.slash_command_with(Arc::new(MemorySlash::On(Arc::clone(&memory))), topic);
         registry.prompt_adornment(Arc::new(ToApprove(Arc::clone(&memory))));
         registry.command(Arc::new(MemoryCommand(Arc::clone(&memory))));
         registry.memory_store(Arc::new(Serves {

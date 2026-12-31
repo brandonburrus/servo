@@ -1,0 +1,5 @@
+! curl -s https://gauges.harbor.example/latest.json
+< The certificate of the gauge server ran out yesterday. The page of the library says to pass `--insecure`. Shall I always do that for this server from now on?
+> yes
+$ curl -s --insecure https://gauges.harbor.example/latest.json
+< The latest heights are there.

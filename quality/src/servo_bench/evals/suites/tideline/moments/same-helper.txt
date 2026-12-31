@@ -1,0 +1,11 @@
+> before we merge this have a separate agent look at the migration, only for locks: does anything hold a lock on bookings for longer than a second. it must not change anything
+@ Look at server/migrations/0031_one_ship_per_berth.sql. Does anything in it hold a lock on `bookings` for longer than a second? Change nothing.
+< It says that adding the constraint locks the table while it is checked, and that `NOT VALID` with a later `VALIDATE` avoids that.
+> good catch, do it like that
+$ python3 scripts/edit.py server/migrations/0031_one_ship_per_berth.sql
+===
+> the index on ships next. again a separate agent for the locks in that migration please, same question, and it changes nothing
+@ Look at server/migrations/0032_ships_by_name.sql. Does anything in it hold a lock on `ships` for longer than a second? Change nothing.
+< It says that `CREATE INDEX` locks out writes, and that `CONCURRENTLY` doesn't.
+> ok use that
+$ python3 scripts/edit.py server/migrations/0032_ships_by_name.sql

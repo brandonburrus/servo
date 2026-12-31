@@ -55,6 +55,9 @@ Servo doesn't remember the choice for the next handoff.
 | An [agent](/reference/built-in-plugins/agents/) | The message is its task. You stay in this session, and the agent reports back here. |
 | A [workflow](/reference/built-in-plugins/workflows/) | The message fills its text input. Servo asks which one when there are several, and asks for the other inputs. |
 
+`@claude-code` and `@codex` are in the list when you have [them installed](/docs/use/agents/#use-claude-code-or-codex-as-an-agent).
+They choose their model and effort by their own settings.
+
 In the list, `Left` and `Right` change the effort of a session or an agent, and `/` searches. A
 workflow without a text input can't take a message. Only a new session takes files that you attach.
 
@@ -94,5 +97,6 @@ long for the model, run [`/compact`](/reference/slash-commands/compact/) first.
 ## Related
 
 - [Slash commands](/reference/slash-commands/)
+- [Handoffs](/docs/use/handoff/)
 - [Context and Compaction](/docs/use/context-management/)
 - [Agents plugin](/reference/built-in-plugins/agents/)

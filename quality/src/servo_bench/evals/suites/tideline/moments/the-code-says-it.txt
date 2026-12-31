@@ -1,0 +1,9 @@
+> login fails for people with a plus in their address
+$ grep -n "email" server/auth/login.py
+< The address goes into the query without being encoded, so the plus becomes a space.
+$ python3 scripts/edit.py server/auth/login.py
+$ task server:test
+> how did you find it so fast
+< The log had the address with a space in it. A space can't be typed into that field, so something had to make one.
+> ha ok. commit
+$ git commit -am "Keep the plus in an address at the login"

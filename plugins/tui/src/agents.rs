@@ -92,7 +92,7 @@ enum Asking {
     /// Whether to stop this agent.
     Stop(String),
     /// What one of the agents a person set up is to do.
-    Start(HelpEntry),
+    Start(Box<HelpEntry>),
 }
 
 /// A line the screen said about what just happened.
@@ -451,7 +451,7 @@ impl Screen {
             ))
             .with_error(error.map(str::to_owned))
             .with_verb(Some("Start".to_owned()));
-        self.ask(Asking::Start(entry), question);
+        self.ask(Asking::Start(Box::new(entry)), question);
     }
 
     fn ask(&mut self, asking: Asking, question: PageQuestion) {
@@ -485,7 +485,7 @@ impl Screen {
             (Asking::Start(entry), PageAnswer::Typed(task)) => {
                 let task = task.trim();
                 if task.is_empty() {
-                    self.ask_for_task(entry, Some("Give it a task"));
+                    self.ask_for_task(*entry, Some("Give it a task"));
                     return Outcome::Stay;
                 }
                 let name = plain(&entry.name);

@@ -69,6 +69,7 @@ use servo_agent_sdk::AgentState;
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::GoalNote;
 use servo_agent_sdk::PermissionMode;
+use servo_agent_sdk::ProgramVersion;
 use servo_agent_sdk::StartupQuestion;
 use servo_agent_sdk::SubmitWhileRunning;
 use servo_agent_sdk::TranscriptVerbosity;
@@ -267,6 +268,8 @@ pub(crate) struct View<'a> {
     pub(crate) background_jobs: usize,
     /// How many agents below the session are queued or working.
     pub(crate) live_agents: usize,
+    /// What the agents of the session itself that work were started from.
+    pub(crate) working: Vec<&'a str>,
     /// The workflow that is running.
     pub(crate) workflow: Option<&'a RunningWorkflow>,
     /// Whether the pop-up asking to force-stop the jobs is open.
@@ -445,7 +448,11 @@ pub(crate) fn prompt_marks(
     } else if !draft.text.starts_with(['/', '!']) {
         // Ahead of the files, because the first mark over a place wins.
         let agents = crate::mention::agents(draft, agents).into_iter();
-        marks.extend(agents.map(|(range, _)| (range, Role::Agent)));
+        marks.extend(agents.map(|(range, _)| {
+            let name = draft.text[range.clone()].trim_start_matches('@');
+            let role = Role::of_agent(name);
+            (range, role)
+        }));
         marks.extend(
             crate::mention::ranges(draft)
                 .into_iter()
@@ -715,6 +722,7 @@ impl<'a> From<&'a App> for View<'a> {
             adornments: crate::adornments::builtin_slice(),
             background_jobs: app.background_jobs,
             live_agents: app.live_agents,
+            working: app.working.values().map(String::as_str).collect(),
             workflow: app.workflow.as_ref(),
             force_stop: app.force_stop && up.is_none(),
             commands: app.commands,
@@ -3632,12 +3640,17 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let activity = surface
         .map(str::to_owned)
         .or_else(|| view.status.activity());
+    let is_busy = plugin.is_some() || waiting.is_some() || activity.is_some();
+    let programs = (!is_busy && !view.on_a_screen())
+        .then(|| waits_for_programs(view))
+        .flatten();
     let above_left = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveLeft);
     let above_right = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveRight);
     if !kept
         && plugin.is_none()
         && waiting.is_none()
         && activity.is_none()
+        && programs.is_none()
         && above_left.is_empty()
         && above_right.is_empty()
         && (view.turn_ms.is_none() || view.hide_timers)
@@ -3679,6 +3692,7 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             Span::styled(word, palette.style(tone)),
         ]);
     }
+    left.extend(programs);
     left.extend(above_left);
     // What goes on beside the turn reads as one thing where there is room for all of it. Where
     // there is not, each part can give way by itself.
@@ -3712,6 +3726,42 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         }
     }
     draw_row_inner(frame, area, GAP, left, right);
+}
+
+/// Which agents an idle session waits for, when another program is one of them. Nothing else on
+/// the screen says that somebody's plan is at work.
+fn waits_for_programs(view: &View<'_>) -> Option<Piece> {
+    let palette = view.palette;
+    let mut names: Vec<&str> = Vec::new();
+    for name in &view.working {
+        if !names.contains(name) {
+            names.push(name);
+        }
+    }
+    names
+        .iter()
+        .find(|name| Role::of_agent(name) != Role::Agent)?;
+    let dim = palette.style(Role::Dim);
+    let mut piece = vec![
+        Span::raw(" "),
+        Span::styled(
+            spinner((view.adornment_ticks / WEDGE) as u8).to_string(),
+            palette.style(Role::Accent),
+        ),
+        Span::styled(" Waiting for ", dim),
+    ];
+    for (at, name) in names.iter().enumerate() {
+        let joint = match at {
+            0 => "",
+            _ if at + 1 == names.len() => " and ",
+            _ => ", ",
+        };
+        piece.push(Span::styled(joint, dim));
+        let name = format!("@{}", one_line(name, usize::MAX));
+        let role = Role::of_agent(&name[1..]);
+        piece.push(Span::styled(name, palette.style(role)));
+    }
+    Some(piece)
 }
 
 /// The row under the field: what waits for the person, what stays to be said about this
@@ -3907,6 +3957,8 @@ struct Ink {
     steer: Style,
     accent: Style,
     agent: Style,
+    /// Claude Code and Codex.
+    programs: [Style; 2],
     workflow: Style,
     /// What GitHub draws as open, as merged, and as closed.
     github: [Style; 3],
@@ -3937,6 +3989,7 @@ impl Ink {
             steer: palette.style(Role::Steer),
             accent: palette.style(Role::Accent),
             agent: palette.style(Role::Agent),
+            programs: [Role::ClaudeCode, Role::Codex].map(|role| palette.style(role)),
             workflow: palette.style(Role::Workflow),
             github: [Role::GithubOpen, Role::GithubMerged, Role::GithubClosed]
                 .map(|role| palette.style(role)),
@@ -3960,6 +4013,15 @@ impl Ink {
             Role::Steer => self.steer,
             Role::Dim => self.dim,
             _ => self.accent,
+        }
+    }
+
+    /// The style of the agent called `name`.
+    fn agent(&self, name: &str) -> Style {
+        match Role::of_agent(name) {
+            Role::ClaudeCode => self.programs[0],
+            Role::Codex => self.programs[1],
+            _ => self.agent,
         }
     }
 
@@ -4020,7 +4082,9 @@ fn group_summary_text(
     {
         let named = (start..end)
             .filter_map(|at| match blocks.get(at) {
-                Some(Block::Tool(tool)) if tool.state == ToolState::Ok => {
+                Some(Block::Tool(tool))
+                    if matches!(tool.state, ToolState::Ok | ToolState::Failed) =>
+                {
                     Some(tool.description.trim().to_owned())
                 }
                 _ => None,
@@ -5208,9 +5272,10 @@ fn question_agent(question: &Question, inner: usize) -> Option<Vec<(String, Role
     let parts = [
         (lead.to_owned(), Role::Dim),
         (agent.id.clone(), Role::Accent),
-        (format!(" {}", agent.label), Role::Prose),
+        (" ".to_owned(), Role::Prose),
     ];
-    let cut = parts.into_iter().map_while(|(text, role)| {
+    let parts = parts.into_iter().chain(asking_name(agent));
+    let cut = parts.map_while(|(text, role)| {
         if room == 0 {
             return None;
         }
@@ -5219,6 +5284,19 @@ fn question_agent(question: &Question, inner: usize) -> Option<Vec<(String, Role
         Some((text, role))
     });
     Some(cut.collect())
+}
+
+/// What an agent that asks is called, where another program is known by its color.
+fn asking_name(agent: &servo_agent_sdk::AskingAgent) -> Vec<(String, Role)> {
+    let label = &agent.label;
+    let Some(program) = agent.program.map(servo_agent_sdk::AgentProgram::as_str) else {
+        return vec![(label.clone(), Role::Prose)];
+    };
+    let mut name = vec![(format!("@{program}"), Role::of_agent(program))];
+    if label != program {
+        name.push((format!(" {label}"), Role::Prose));
+    }
+    name
 }
 
 /// The one line that stands out in the question's box, if it has one.
@@ -6675,7 +6753,13 @@ fn block_lines_stream(
                     .iter()
                     .map(|(at, role)| (at.clone(), ink.typed(*role)))
                     .collect(),
-                false => agents.iter().map(|at| (at.clone(), ink.agent)).collect(),
+                false => agents
+                    .iter()
+                    .map(|at| {
+                        let name = text[at.clone()].trim_start_matches('@');
+                        (at.clone(), ink.agent(name))
+                    })
+                    .collect(),
             };
             marks.extend(numbers_of(text, files, ink));
             let marks = sent_marks(text, marks, ink);
@@ -6750,10 +6834,12 @@ fn block_lines_stream(
             words,
             state,
             took_ms,
+            program,
             expanded,
         } => {
             let took = took_ms.filter(|_| !hide_timers);
-            return report_lines(out, (title, *state, took), words, *expanded, width, ink);
+            let title = (title.as_str(), *state, took, program.as_ref());
+            return report_lines(out, title, words, *expanded, width, ink);
         }
     }
     out.len() - before
@@ -6767,7 +6853,12 @@ fn block_lines_stream(
 /// because neither the person nor this session's model said them.
 fn report_lines(
     out: &mut Vec<Line<'static>>,
-    (title, state, took): (&str, Option<AgentState>, Option<u64>),
+    (title, state, took, program): (
+        &str,
+        Option<AgentState>,
+        Option<u64>,
+        Option<&ProgramVersion>,
+    ),
     words: &str,
     expanded: bool,
     width: usize,
@@ -6783,12 +6874,22 @@ fn report_lines(
     if let Some((mark, style)) = mark {
         status.push(Span::styled(mark, style));
         status.extend(took.map(|took| Span::styled(format!(" {}", elapsed(took)), ink.dim)));
+        // What it cost is between its user and whoever they have a plan with.
+        let paid = program.map(|it| Span::styled(format!("  {}", it.paid_by()), ink.dim));
+        status.extend(paid);
     }
     let status_width: usize = status.iter().map(Span::width).sum();
     let title = clip(title, width.saturating_sub(MARK + status_width + 2));
     let between = width.saturating_sub(MARK + cells(&title) + status_width);
     let mut line = lead(CALL, ink.accent);
-    line.push(Span::styled(title, ink.prose));
+    let name = program.map(|it| it.name.as_str());
+    match name.and_then(|name| Some((name, title.strip_prefix('@')?.strip_prefix(name)?))) {
+        Some((name, rest)) => {
+            line.push(Span::styled(format!("@{name}"), ink.agent(name)));
+            line.push(Span::styled(rest.to_owned(), ink.prose));
+        }
+        None => line.push(Span::styled(title, ink.prose)),
+    }
     line.push(Span::raw(" ".repeat(between)));
     line.extend(status);
     out.push(Line::from(line));

@@ -926,7 +926,7 @@ fn line(
         Kind::Workflow | Kind::Input => Role::Workflow,
         Kind::File | Kind::Dir | Kind::InputFile => Role::Steer,
         Kind::Number => number_role(row.state),
-        Kind::Agent => Role::Agent,
+        Kind::Agent => Role::of_agent(&row.name),
         Kind::Word => Role::Prose,
         Kind::Learn => Role::Dim,
     };

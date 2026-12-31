@@ -341,10 +341,10 @@ fn lay_out(ask: &Ask, inner: usize, palette: &Palette) -> Vec<Row> {
     if let Some(agent) = &ask.agent {
         let lead = if inner < LABELLED { "" } else { AGENT };
         let mut said = toned(&agent.id, palette.style(Role::Accent));
-        said.extend(toned(
-            &format!(" {}", agent.label),
-            palette.style(Role::Prose),
-        ));
+        said.extend(toned(" ", palette.style(Role::Prose)));
+        for (text, role) in super::asking_name(agent) {
+            said.extend(toned(&text, palette.style(role)));
+        }
         hang(&mut rows, lead, said, inner, palette);
     }
     if let Some(start) = ask.starts().and_then(|starts| starts.workflow) {
@@ -361,7 +361,7 @@ fn lay_out(ask: &Ask, inner: usize, palette: &Palette) -> Vec<Row> {
                 inner,
                 palette,
             );
-            if index == 0 {
+            if index == 0 && about.len() > 1 {
                 rows.push(Row::new());
             }
         }
@@ -674,7 +674,7 @@ fn answers(ask: &Ask, inner: usize, palette: &Palette, air: usize, whole: bool) 
             focus = rows.len()..rows.len() + 1;
         }
         rows.push(vec![Span::styled(
-            clip(label(*answer, starts), inner),
+            clip(label(*answer, starts, ask.is_of_a_program()), inner),
             palette.style(Role::Prose),
         )]);
     }
@@ -712,8 +712,10 @@ fn answers(ask: &Ask, inner: usize, palette: &Palette, air: usize, whole: bool) 
     }
 }
 
-fn label(answer: PermissionDecision, starts: bool) -> &'static str {
+fn label(answer: PermissionDecision, starts: bool, is_of_a_program: bool) -> &'static str {
     match answer {
+        PermissionDecision::Once if is_of_a_program => "Allow once",
+        PermissionDecision::Deny if is_of_a_program => "No, and say why",
         PermissionDecision::Once if starts => "Start",
         PermissionDecision::Always if starts => {
             "Start, and always allow Servo to run this workflow"
