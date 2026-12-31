@@ -1,5 +1,6 @@
 //! Recording the files each turn of a session leaves, so that a fork can start there.
 
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -12,7 +13,7 @@ use servo_agent_sdk::{
 };
 use tokio::io::AsyncReadExt as _;
 use tokio::runtime::Handle;
-use tokio::task::JoinHandle;
+use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::git::{Refusal, turns};
@@ -31,13 +32,16 @@ const GIT_CONFIG: [&str; 4] = [
 
 /// The turn of a session that is being recorded.
 #[derive(Default)]
-struct Recording(Option<JoinHandle<()>>);
+struct Recording(Option<watch::Receiver<()>>);
 
 /// Wait until the files of the last turn are recorded.
 pub(crate) async fn recorded(ctx: &SessionCtx) {
-    let recording = ctx.with_state(|recording: &mut Recording| recording.0.take());
-    if let Some(recording) = recording {
-        let _ = recording.await;
+    // Each waiter has its own end of the channel, so one that is cancelled takes
+    // nothing from the next.
+    let recording = ctx.with_state(|recording: &mut Recording| recording.0.clone());
+    if let Some(mut recording) = recording {
+        // Nothing is sent: it closes when the recording has ended, however it ended.
+        while recording.changed().await.is_ok() {}
     }
 }
 
@@ -61,7 +65,9 @@ impl TurnEndHook for TurnEnd {
         let (own, most) = (ctx.clone(), self.most);
         let turn = input.turn.to_string();
         // The session is not idle before this returns.
-        let recording = tokio::spawn(async move {
+        let (done, recording) = watch::channel(());
+        tokio::spawn(async move {
+            let _done = done;
             let ctx = own.clone();
             let runtime = Handle::current();
             let work = tokio::task::spawn_blocking(move || {
@@ -102,8 +108,13 @@ fn in_store(
     work: impl FnOnce(turns::Session<'_>) -> std::result::Result<(), Refusal>,
 ) -> std::result::Result<(), Refusal> {
     let store = turns::store(dir)?;
-    let ends = Instant::now() + LONGEST;
-    let run = |line: &str| runtime.block_on(run(ctx, &store, line, ends));
+    // Counted from the first command, so that waiting for another session's turn
+    // to be recorded uses up none of it.
+    let ends = OnceCell::new();
+    let run = |line: &str| {
+        let ends = *ends.get_or_init(|| Instant::now() + LONGEST);
+        runtime.block_on(run(ctx, &store, line, ends))
+    };
     work(turns::Session {
         sandbox: &run,
         confined: ctx.is_sandboxed(),

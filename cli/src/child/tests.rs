@@ -1091,7 +1091,7 @@ fn a_child_brings_its_configs_limits_and_prices_to_the_tree() {
             let limits = tree.limits(&id);
             assert_eq!(limits.len(), 1);
             assert_eq!(limits[0].above, None);
-            assert!(!limits[0].given);
+            assert_eq!(limits[0].source, servo_agent_sdk::LimitSource::Config);
             assert_eq!(limits[0].cap.cost, Some(500_000_000_000));
         },
     );

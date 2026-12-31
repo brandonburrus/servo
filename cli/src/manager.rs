@@ -23,7 +23,7 @@ use servo_agent_sdk::{
     PermissionModeSource, Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment,
     Reaped, ReasoningEffort, ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionControl,
     SessionHandle, SessionSource, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer,
-    StartupStep, StatusContribution, Taken, ThemeAdmin, WorktreeAdmin, WorktreeChoice,
+    StartupStep, StatusContribution, Taken, ThemeAdmin, TurnHold, WorktreeAdmin, WorktreeChoice,
     WorktreeRemoved, WorktreeSource,
 };
 use servo_agent_sdk::{SessionId, SessionMeta, Warning};
@@ -2031,6 +2031,21 @@ impl SessionControl for Manager {
                 note,
             },
         })
+    }
+
+    async fn hold_turns(&self, id: &SessionId) -> Result<Option<TurnHold>> {
+        let id = id.clone();
+        tokio::task::spawn_blocking(move || {
+            let (store, _) = sessions::store().map_err(failed)?;
+            match store.hold_turns(&id) {
+                // One that is gone runs none.
+                Err(StoreError::NotFound(_)) => Ok(Some(Box::new(()) as TurnHold)),
+                Ok(lock) => Ok(lock.map(|lock| Box::new(lock) as TurnHold)),
+                Err(error) => Err(failed(sessions::fail(error))),
+            }
+        })
+        .await
+        .map_err(|error| Error::Other(format!("the session could not be held: {error}")))?
     }
 
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {

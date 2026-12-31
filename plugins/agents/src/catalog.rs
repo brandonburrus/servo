@@ -125,9 +125,9 @@ pub(crate) fn discover(dirs: &Dirs) -> Catalog {
             };
             match definition::parse(&text, &path) {
                 Err(problem) => catalog.ignored.push(Ignored {
-                    path,
                     problem,
-                    name: definition::name_of(&text),
+                    name: definition::name_of(&text, &path),
+                    path,
                 }),
                 // The name is not passed on to the next file with it: a project's reviewer
                 // with a misspelled `read_only` would become the user's, which can write.

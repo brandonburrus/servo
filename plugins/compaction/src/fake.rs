@@ -33,6 +33,8 @@ pub(crate) struct Fake {
     pub refuses_edit: Option<String>,
     /// What `fire_hook` answers at `pre_compaction`; other points continue.
     pub pre_verdict: HookOutcome,
+    /// The `pre_compaction` hook never ends.
+    pub pre_stalls: bool,
     /// The `post_compaction` hook never ends.
     pub post_stalls: bool,
     pub asked: Mutex<Vec<SummarizerRequest>>,
@@ -53,6 +55,7 @@ impl Fake {
             summarizer: Mutex::new(summarizer),
             refuses_edit: None,
             pre_verdict: HookOutcome::Continue,
+            pre_stalls: false,
             post_stalls: false,
             asked: Mutex::new(Vec::new()),
             out: Mutex::new((0, 0)),
@@ -216,7 +219,8 @@ impl SessionOps for Fake {
             }
             _ => HookOutcome::Continue,
         };
-        let stalls = self.post_stalls && payload.point == HookPoint::PostCompaction;
+        let stalls = self.post_stalls && payload.point == HookPoint::PostCompaction
+            || self.pre_stalls && payload.point == HookPoint::PreCompaction;
         self.hooks.lock().unwrap().push(payload);
         if stalls {
             std::future::pending::<()>().await;

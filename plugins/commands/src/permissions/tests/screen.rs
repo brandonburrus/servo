@@ -164,6 +164,7 @@ pub(super) fn config() -> Config {
 }
 
 pub(super) struct Ran {
+    pub(super) warned: Vec<String>,
     pub(super) seen: Vec<Seen>,
     config: Arc<Config>,
     pub(super) session: Arc<Fake>,
@@ -287,7 +288,9 @@ async fn run(
         "it did all of it"
     );
     let seen = surface.seen.lock().expect("nobody panicked").clone();
+    let warned = surface.warned();
     Ran {
+        warned,
         seen,
         config,
         session,
@@ -563,6 +566,20 @@ async fn a_rule_is_changed_where_the_owner_wrote_it() {
     assert_eq!(
         ran.said(),
         ["Saved in /home/me/.servo/config.json. It applies from the next command"]
+    );
+}
+
+/// The write reloads the session, and what that changed about how commands are confined is
+/// said, as `/reload` says it.
+#[tokio::test]
+async fn a_rule_that_is_saved_says_what_else_the_reload_changed() {
+    let ran = after(vec![act("change", "rule run git push "), chose(0)]).await;
+    assert!(
+        ran.warned
+            .iter()
+            .any(|said| said.contains("sandbox executor")),
+        "{:?}",
+        ran.warned
     );
 }
 

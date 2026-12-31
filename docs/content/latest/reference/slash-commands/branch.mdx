@@ -47,7 +47,8 @@ apply.
 
 `/branch <name>` changes nothing when:
 
-- a turn is running. Wait for it to finish, or press `Esc` to interrupt it.
+- a turn is running in this session or another one in the same checkout. Wait for it to
+  finish, or press `Esc` there to interrupt it.
 - tracked files have uncommitted changes, so the switch would strand them. It
   names the files.
 - another worktree has the branch checked out. It names that worktree and any

@@ -3718,8 +3718,9 @@ async fn serve(
             Served::Continue
         }
         Call::Apply { reply: None } => {
-            if let Err(error) = session.apply_config().await {
-                session.config_not_applied(&error);
+            match session.apply_config().await {
+                Ok(report) => session.config_applied(report),
+                Err(error) => session.config_not_applied(&error),
             }
             Served::Continue
         }
