@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use async_trait::async_trait;
+use futures::FutureExt as _;
 use servo_agent_sdk::paths::PLUGIN_STATE_DIR;
 use servo_agent_sdk::{
     AgentInfo, AgentLoad, AgentProgram, Assignment, AutomationRun, BackgroundProcesses,
@@ -348,6 +349,43 @@ struct Running {
     interrupt: CancellationToken,
 }
 
+/// The drivers a [`Children`] watches.
+#[derive(Default)]
+struct Drivers {
+    running: Vec<Running>,
+    /// The first failure of those that ended and were dropped from `running`.
+    failed: Option<Error>,
+}
+
+impl Drivers {
+    /// Keep why a driver failed, when it did and none failed before it.
+    fn note(&mut self, ended: std::result::Result<Option<Error>, tokio::task::JoinError>) {
+        let error = ended.unwrap_or_else(|error| {
+            Some(Error::Other(format!(
+                "a child session driver ended unexpectedly: {error}"
+            )))
+        });
+        if self.failed.is_none() {
+            self.failed = error;
+        }
+    }
+
+    /// Drop the drivers that have ended, which otherwise stay in memory until the
+    /// process is over.
+    fn reap(&mut self) {
+        for mut running in std::mem::take(&mut self.running) {
+            let ended = running.driver.is_finished().then(|| {
+                // Outside the task's budget, which can answer that a finished one is not.
+                tokio::task::unconstrained(&mut running.driver).now_or_never()
+            });
+            match ended.flatten() {
+                Some(ended) => self.note(ended),
+                None => self.running.push(running),
+            }
+        }
+    }
+}
+
 /// The child sessions this process started, so they can be ended before it exits.
 ///
 /// A child's driver task ends the session when the last handle on it drops, which
@@ -356,7 +394,7 @@ struct Running {
 /// Cloned into every handle that can start a child, at any depth.
 #[derive(Clone)]
 pub struct Children {
-    started: Arc<Mutex<Vec<Running>>>,
+    started: Arc<Mutex<Drivers>>,
     /// Tells a driver to stop between turns, whatever handles it still has.
     stopping: watch::Sender<bool>,
     /// How many children are being built right now. A build registers a driver
@@ -399,7 +437,7 @@ impl Children {
     pub fn new() -> Self {
         let (stopping, _) = watch::channel(false);
         Self {
-            started: Arc::new(Mutex::new(Vec::new())),
+            started: Arc::default(),
             stopping,
             building: Arc::new(AtomicUsize::new(0)),
             built: Arc::new(Notify::new()),
@@ -458,7 +496,10 @@ impl Children {
             let building = self.building.load(Ordering::SeqCst);
             let drivers: Vec<Running> = {
                 let mut started = self.started.lock().unwrap_or_else(|e| e.into_inner());
-                std::mem::take(&mut *started)
+                if let Some(error) = started.failed.take() {
+                    failure.get_or_insert(error);
+                }
+                std::mem::take(&mut started.running)
             };
             // Every one of them before any is awaited: the driver that is running a
             // turn only ends once its token is cancelled, so cancelling them one at
@@ -495,10 +536,9 @@ impl Children {
     /// Watch a driver until it ends, so a child a driver started while shutting
     /// down is waited for too.
     pub(crate) fn started(&self, driver: JoinHandle<Option<Error>>, interrupt: CancellationToken) {
-        self.started
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(Running { driver, interrupt });
+        let mut started = self.started.lock().unwrap_or_else(|e| e.into_inner());
+        started.reap();
+        started.running.push(Running { driver, interrupt });
     }
 
     /// Begin building a child. A shutdown that started first is a refusal, and one
