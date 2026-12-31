@@ -139,6 +139,11 @@ impl Command for AgentCommand {
         }
     }
 
+    /// It does its work inside Servo, and what it starts is held to the session's own network.
+    fn has_network(&self) -> bool {
+        false
+    }
+
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         let Some(session) = invocation.session.clone() else {
             say(io.stderr(), "agent: no session is hosting this command\n").await;

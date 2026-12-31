@@ -132,6 +132,7 @@ fn git_reads_without_a_question_with_the_options_it_names() {
         "git diff --cached -U5 --word-diff=color",
         "git log --oneline -5",
         "git log -n 3 --format='%h %s' --graph",
+        "git log -n -1 --unified=3 --author Me",
         "git log -p --since=yesterday -- a.txt",
         "git log --pretty=oneline",
         "git show HEAD:a.txt",
@@ -165,6 +166,12 @@ fn git_reads_without_a_question_with_the_options_it_names() {
         "git status -v",
         "git status --ignore-submodules=none",
         "git diff --output=x",
+        "git diff -U --output=x",
+        "git diff --unified --output=x",
+        "git log -1 --format --output=x",
+        "git show --encoding --output=x",
+        "git log -S --output=x",
+        "git log -n \"-$X\"",
         "git diff --ext-diff",
         "git diff --textconv",
         "git diff --submodule=diff",
@@ -189,6 +196,31 @@ fn git_reads_without_a_question_with_the_options_it_names() {
         assert_eq!(examined.verdict(), PermissionVerdict::Ask, "{line}");
         assert!(!examined.hardened_git, "{line}");
     }
+}
+
+/// What the list reads as the value of an option is one to git too, or an option that
+/// stands there would be missed.
+#[test]
+fn git_takes_the_next_word_where_the_list_says_so() {
+    let repository = repository();
+    let work = repository.work();
+    let probe = work.join("probe");
+    // It may refuse the value, but it must not see an option there.
+    let attempt = |arguments: &[&str]| {
+        let mut git = std::process::Command::new("git");
+        git.args(arguments).current_dir(&work);
+        git.output().expect("git runs");
+    };
+    for (command, option) in super::super::git::with_a_word_of_their_own() {
+        // These have no `--output`.
+        if matches!(command, "status" | "rev-parse" | "ls-files" | "blame") {
+            continue;
+        }
+        attempt(&[command, &option, "--output=probe", "HEAD"]);
+        assert!(!probe.exists(), "git {command} {option}");
+    }
+    attempt(&["log", "-U", "--output=probe", "HEAD"]);
+    assert!(probe.exists(), "the test would not see one");
 }
 
 #[test]

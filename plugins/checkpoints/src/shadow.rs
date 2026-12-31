@@ -801,7 +801,7 @@ impl Shadow {
         create_private_dir(&git_dir)?;
         if !git_dir.join("HEAD").is_file() {
             // Alternates are only usable between repositories of one format.
-            git::init_bare(&git_dir, git::object_format(&common)?)?;
+            git::init_bare(&root, &git_dir, git::object_format(&root, &common)?)?;
         }
         let repo = Repo::new(
             git_dir.clone(),
@@ -1424,7 +1424,10 @@ impl Shadow {
             "-z",
             "--stdin",
         ];
-        Ok(self.repo.output(&args, files)?.success)
+        let all = self.repo.output(&args, files)?.success;
+        // A path can have become a repository since it was listed as a file.
+        self.leave_out_nested()?;
+        Ok(all)
     }
 
     fn write_tree(&self) -> Result<String, Refusal> {
@@ -1458,19 +1461,29 @@ impl Shadow {
                 )?
                 .bytes()?;
         }
+        // Git looks into a nested repository that the index has, by that repository's own
+        // configuration, so none is in it when git looks at the work tree.
+        self.leave_out_nested()?;
         let added = self.repo.output(&["add", "-A", "--ignore-errors"], b"")?;
+        self.leave_out_nested()?;
         if !added.success && !only_empty_nested_repositories(&added.stderr) {
             return Err(added.refusal());
         }
-        // `add -A` records a nested repository as one entry naming its commit.
-        // A restore never enters one, so a row whose only change is such an entry
-        // could not be undone and would still use up the history.
+        self.write_tree()
+    }
+
+    /// Take nested repositories out of the index, each of which git records as one entry
+    /// naming its commit.
+    ///
+    /// A restore never enters one, so a row whose only change is such an entry could not
+    /// be undone and would still use up the history.
+    fn leave_out_nested(&self) -> Result<(), Refusal> {
         let staged = self
             .repo
             .output(&["ls-files", "--stage", "-z"], b"")?
             .bytes()?;
         let mut nested = Vec::new();
-        for entry in staged.split(|byte| *byte == 0) {
+        for entry in paths(&staged) {
             // `<mode> <id> <stage>\t<path>`
             if entry.starts_with(b"160000 ")
                 && let Some(tab) = entry.iter().position(|byte| *byte == b'\t')
@@ -1480,14 +1493,10 @@ impl Shadow {
             }
         }
         if !nested.is_empty() {
-            self.repo
-                .output(
-                    &["update-index", "--force-remove", "-z", "--stdin"],
-                    &nested,
-                )?
-                .bytes()?;
+            let args = ["update-index", "--force-remove", "-z", "--stdin"];
+            self.repo.output(&args, &nested)?.bytes()?;
         }
-        self.write_tree()
+        Ok(())
     }
 
     /// Whether the newest state holds each of `paths` as it is now, and the next one
@@ -1656,7 +1665,7 @@ impl Shadow {
             args.extend(["-p", parent]);
         }
         args.extend(["-F", "-"]);
-        let mut command = self.repo.command(&args);
+        let mut command = self.repo.command(&args)?;
         let when = format!("{at} +0000");
         command
             .env("GIT_AUTHOR_DATE", &when)

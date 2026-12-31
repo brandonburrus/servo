@@ -464,12 +464,19 @@ impl<'a> Walker<'a> {
         self.reading.functions.push(name.clone());
         let ast::FunctionBody(body, redirects) = &function.body;
         let mut scope = scope.captured();
+        // They are the function's, and not those of the command it stands in.
+        let around = std::mem::take(&mut self.opened);
         for redirect in redirects.iter().flat_map(|list| &list.0) {
             self.redirect(redirect, &mut scope);
         }
+        let opened = std::mem::replace(&mut self.opened, around);
+        let from = self.reading.commands.len();
         self.later += 1;
         self.within.push(name.clone());
         self.compound(body, &scope);
+        if self.reading.commands.len() == from {
+            self.leave_bare(&opened);
+        }
         self.within.pop();
         self.later -= 1;
     }
@@ -572,6 +579,7 @@ impl<'a> Walker<'a> {
         }
         self.reading.commands.truncate(found);
         self.reading.redirects.truncate(redirected);
+        self.opened.retain(|at| *at < redirected);
         let scope = scope.at(every);
         let after = self.list(body, &scope).either();
         Flow::stay(&scope.at(union(scope.places.clone(), after)))

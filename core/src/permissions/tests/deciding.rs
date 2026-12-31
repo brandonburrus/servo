@@ -1,6 +1,6 @@
 //! What the entries, the mode, and the owner's answers make of a line.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -350,6 +350,28 @@ fn a_servo_command_does_not_speak_for_where_its_output_goes() {
     }
 }
 
+/// Two commands of the same words are one question, which stays when one of them cannot
+/// speak for itself.
+#[test]
+fn a_servo_command_does_not_speak_for_another_of_the_same_words() {
+    for (line, speaks) in [
+        ("job logs; job logs", true),
+        ("job logs; job logs > a", false),
+        ("job logs > a; job logs", false),
+        ("job logs; job logs; job logs >> a", false),
+        ("job logs; job logs x > a", true),
+    ] {
+        let examined = examine(line, &manual(&[]), &hosting());
+        let words: HashSet<_> = examined.items.iter().map(|item| &item.words).collect();
+        assert_eq!(words.len(), examined.items.len(), "{line}");
+        let settled = examined
+            .unsettled
+            .iter()
+            .any(|unsettled| unsettled.item == 0);
+        assert_eq!(settled, speaks, "{line}");
+    }
+}
+
 /// `> file` empties a file and no command is there to ask about.
 #[test]
 fn a_file_opened_with_no_command_is_asked_about_in_manual() {
@@ -507,7 +529,19 @@ fn a_question_suggests_a_glob_that_covers_its_command() {
     for (line, expected) in [
         ("cargo test --all", Some("cargo test")),
         ("git push origin main", Some("git push")),
-        ("git -C x push", Some("git")),
+        ("git -C x push", Some("git -C x push")),
+        ("git -C ../api push origin", Some("git -C ../api push")),
+        ("git -C x --no-pager push", Some("git -C x --no-pager push")),
+        (
+            "git --no-pager push origin main",
+            Some("git --no-pager push origin"),
+        ),
+        ("kubectl -n prod get pods", Some("kubectl -n prod get")),
+        ("cargo +nightly test --all", Some("cargo +nightly test")),
+        ("npm --prefix=x run build", Some("npm --prefix=x run build")),
+        ("npm --prefix x run build", Some("npm --prefix x run build")),
+        ("git -C $X push", None),
+        ("pytest -x tests/a.py", Some("pytest")),
         ("npm run build", Some("npm run build")),
         ("npm run", Some("npm run")),
         ("npm install left-pad", Some("npm install")),

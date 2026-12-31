@@ -240,7 +240,7 @@ with, also when it is opened again. Auto-merge uses the same roles.
 
 ### Pull requests by branch
 
-[Auto-merge](auto-merge.md) asks by GraphQL for the pull requests of each branch the session had checked out, with their checks, through `GitHubReader`.
+[Auto-merge](auto-merge.md) asks by GraphQL for the pull requests of each branch the session had checked out or [left work on](#the-branches-of-a-session), with their checks, through `GitHubReader`.
 For an app, `servo rpc` answers [`workspaces.pulls`](rpc.md#about-workspaces) through the same `GitHubReader`. It reads `repos/<owner>/<name>/pulls` with `state=all`,
 `sort=updated`, `direction=desc`, and `per_page=100`, under the rules of the completion list: from the host, for a trusted
 project only, and 5 minutes in memory. It asks with the [sign-in](#signing-in), or with `gh` where there is none. It keeps those whose head is a branch of this repository, by the branch's name, and
@@ -251,7 +251,7 @@ The address is made from the repository and the number, and not taken from the a
 ### The branches of a session
 
 The plugin writes down which branches hold work of a session, in `worked.json` of its own folder there, at most 50. `servo rpc` gives them as `worked` with
-[each session](rpc.md#about-sessions), and an app shows their pull requests as the session's. After each command of the session or of an agent below it, the plugin
+[each session](rpc.md#about-sessions), and an app shows their pull requests as the session's. `GitHubReader::worked_on` gives them to other plugins. After each command of the session or of an agent below it, the plugin
 looks at the logs that git keeps of each branch, for a move that came while the command ran:
 
 - **A commit counts**, and so do an amended or picked one, a merge with a commit of its own, and a rebase. A branch that was only made, or that a pull or a fast-forward moved, does not.
@@ -260,7 +260,7 @@ looks at the logs that git keeps of each branch, for a move that came while the 
 - **Only some branches are looked at**: the one the command's folder is on, and those the command names, itself or by the folder of a worktree. So what another session
   does meanwhile in another worktree is not taken for its own. Two that commit in one checkout in the same second can't be told apart.
 
-A command that went on as a job counts only for what it did until then. A session from before this has none until it works on a branch again.
+A `worked.json` that can't be read is renamed to `worked.json.broken`, and a new one begun. A command that went on as a job counts only for what it did until then. A session from before this has none until it works on a branch again.
 
 ### One pull request
 

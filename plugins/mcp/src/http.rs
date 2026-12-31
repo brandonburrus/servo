@@ -23,6 +23,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::config::OWNED_HEADERS;
 use futures::stream::BoxStream;
 use futures::{Stream, StreamExt, TryStreamExt};
 use http::header::{ACCEPT, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE};
@@ -200,10 +201,10 @@ fn client_error(error: reqwest::Error) -> Failure {
     StreamableHttpError::Client(error.into())
 }
 
-/// Headers the transport sets itself. `MCP-Protocol-Version` is not listed: rmcp's worker
-/// sets it after the handshake and a configured one is harmless.
+/// The headers that rmcp hands over apart from those the transport sets itself. Of these
+/// `MCP-Protocol-Version` is left: rmcp's worker hands that over after the handshake.
 fn refuse_owned_header(name: &HeaderName) -> Result<(), Failure> {
-    if matches!(name.as_str(), "accept" | "mcp-session-id" | "last-event-id") {
+    if name != "mcp-protocol-version" && OWNED_HEADERS.contains(&name.as_str()) {
         return Err(StreamableHttpError::ReservedHeaderConflict(
             name.to_string(),
         ));
@@ -222,14 +223,20 @@ fn apply_custom_headers(
     Ok(request)
 }
 
-/// A 401 or 403 that carries a `WWW-Authenticate` challenge, as the error that asks for it.
+/// A 401, or a 403 that carries a `WWW-Authenticate` challenge, as the error that asks for it.
+/// A 401 asks for a login with or without one, as it does on the older transport.
 fn reject_auth_challenge(response: &reqwest::Response) -> Result<(), Failure> {
     let status = response.status();
     if !matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
         return Ok(());
     }
     let Some(challenge) = response.headers().get(WWW_AUTHENTICATE) else {
-        return Ok(());
+        return match status {
+            StatusCode::UNAUTHORIZED => Err(StreamableHttpError::AuthRequired(
+                AuthRequiredError::new(String::new()),
+            )),
+            _ => Ok(()),
+        };
     };
     let challenge = challenge
         .to_str()

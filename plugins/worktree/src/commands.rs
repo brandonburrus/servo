@@ -9,6 +9,7 @@ use servo_agent_sdk::shown_path;
 use servo_agent_sdk::{
     CommandActivity, EndReason, NewSession, OpenPage, Page, PageAnswer, PageChoice, PageField,
     PagePart, PageQuestion, StoredSession, SwitchTo, TurnReason, Warning, WorktreeAdmin,
+    WorktreeSource,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,9 +17,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, Completion, Error, FrontendServices, HookPayload, HookPoint, HostContext,
-    ListFilter, NoticeKind, PickItem, Result, SessionControl, SessionHandle, SessionId, Sessions,
-    SlashCommand, TurnHold, WorktreeRemoved,
+    CommandDoc, Completion, Error, FrontendServices, HookPayload, HostContext, ListFilter,
+    NoticeKind, PickItem, Result, SessionControl, SessionHandle, SessionId, Sessions, SlashCommand,
+    TurnHold, WorktreeRemoved,
 };
 
 use crate::git::{self, Checkout, Head, Refusal};
@@ -602,12 +603,12 @@ impl WorktreeCommand {
             return Ok(());
         }
         let dir = directory(&**session, self.cwd.as_deref()).await?;
-        let mut payload = HookPayload::new(HookPoint::WorktreeCreate);
-        payload.source = Some("manual".to_owned());
-        payload.name = name.clone();
-        payload.cwd = Some(dir.display().to_string());
-        payload.root = self.root.as_ref().map(|root| root.display().to_string());
-        payload.branch = name.as_ref().map(|name| git::prefixed(&self.prefix, name));
+        let named = name.clone().map(|name| {
+            let branch = git::prefixed(&self.prefix, &name);
+            (name, branch)
+        });
+        let made = WorktreeSource::Owner(named);
+        let payload = HookPayload::worktree_create(made, &dir, self.root.as_deref());
         if let Some(reason) = session.fire_hook(payload).await.refusal() {
             services.notice(
                 NoticeKind::Feedback,
@@ -830,11 +831,12 @@ impl WorktreeCommand {
             dir,
             current,
         } = removing;
-        let mut payload = HookPayload::new(HookPoint::WorktreeRemove);
-        payload.path = Some(entry.path.display().to_string());
-        payload.root = self.root.as_ref().map(|root| root.display().to_string());
-        payload.branch = entry.branch.clone();
-        payload.cwd = Some(dir.display().to_string());
+        let payload = HookPayload::worktree_remove(
+            &entry.path,
+            dir,
+            self.root.as_deref(),
+            entry.branch.as_deref(),
+        );
         if let Some(reason) = session.fire_hook(payload).await.refusal() {
             return Ok(Taken::Kept(format!(
                 "Worktree removal was blocked: {reason}"

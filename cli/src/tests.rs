@@ -847,7 +847,7 @@ fn a_frontend_is_started_without_a_look_at_the_project() {
                 offers("help") && offers("model"),
                 "a line typed early has a menu"
             );
-            let shown = super::manager::presentation_of(&tui);
+            let shown = tui.shown;
             assert_eq!(shown.submit_while_running, SubmitWhileRunning::Queue);
             assert_eq!(shown.editing_mode, servo_agent_sdk::EditingMode::Vim);
             assert!(!shown.diff_tint);

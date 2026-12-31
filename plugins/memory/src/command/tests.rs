@@ -2,6 +2,7 @@ use std::io;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 
 use servo_agent_sdk::{
@@ -48,6 +49,7 @@ struct Host {
     id: &'static str,
     dir: PathBuf,
     origin: Mutex<Option<WorkOrigin>>,
+    is_offline: AtomicBool,
 }
 
 impl SessionRef for Host {
@@ -65,6 +67,10 @@ impl SessionRef for Host {
 
     fn redact_text(&self, text: &str) -> String {
         text.replace("hunter2", "[redacted]")
+    }
+
+    fn is_offline(&self) -> bool {
+        self.is_offline.load(Ordering::SeqCst)
     }
 }
 
@@ -170,6 +176,7 @@ fn host(home: &TempDir, id: &'static str) -> Arc<Host> {
         id,
         dir,
         origin: Mutex::new(Some(WorkOrigin::Owner)),
+        is_offline: AtomicBool::new(false),
     })
 }
 
@@ -313,6 +320,27 @@ async fn only_a_turn_of_the_owner_changes_a_note() {
     let (code, said) = setup.run(&["rm", "staging-port"]).await;
     assert_eq!(code, 1);
     assert!(said.contains("a session that is not saved"), "{said}");
+}
+
+#[tokio::test]
+async fn a_run_that_others_have_a_say_in_has_no_notes() {
+    let setup = Setup::new(false);
+    setup.run(&PORT).await;
+    setup.from(Some(WorkOrigin::Automation));
+    assert!(setup.opening().await.is_some());
+    setup.host.is_offline.store(true, Ordering::SeqCst);
+    assert!(setup.opening().await.is_none());
+    for argv in [
+        &["list"][..],
+        &["show", "staging-port"],
+        &["search", "staging"],
+        &["rm", "staging-port"],
+    ] {
+        let (code, said) = setup.run(argv).await;
+        assert_eq!(code, 1);
+        assert!(said.contains("this run has no memories"), "{said}");
+        assert!(!said.contains("8443"), "{said}");
+    }
 }
 
 #[tokio::test]

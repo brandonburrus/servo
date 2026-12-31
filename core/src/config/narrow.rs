@@ -132,6 +132,7 @@ pub(super) fn narrow_project_sandbox(
     let Some(sandbox_map) = sandbox.as_object_mut() else {
         return Ok(());
     };
+    let is_mode_stated = base.pointer("/sandbox/network/mode").is_some();
     let base = extract::extract_sandbox(base, origins)?;
 
     narrow_project_sandbox_mode(sandbox_map, &base.mode, source)?;
@@ -141,7 +142,7 @@ pub(super) fn narrow_project_sandbox(
         .get_mut("network")
         .and_then(Value::as_object_mut)
     {
-        Some(network) => narrow_project_network(network, &base.network, source),
+        Some(network) => narrow_project_network(network, &base.network, is_mode_stated, source),
         None => Ok(()),
     }
 }
@@ -234,9 +235,13 @@ pub(super) fn check_project_env_allow(
 
 /// The network mode may only move toward `off`, an allow rule must sit inside a
 /// user allow rule, and deny rules accumulate.
+///
+/// The user's own allow rules stay wherever the project's are not what limits the network,
+/// so that they are in effect again when the user turns the allowlist on.
 pub(super) fn narrow_project_network(
     network: &mut serde_json::Map<String, Value>,
     effective: &NetworkPolicy,
+    is_mode_stated: bool,
     source: &Path,
 ) -> Result<(), ConfigError> {
     for field in ["listen", "connect"] {
@@ -278,11 +283,17 @@ pub(super) fn narrow_project_network(
 
     if let Some(values) = network.get("allow") {
         let allow = parse_project_rules(values, source, "sandbox.network.allow")?;
-        if effective.mode == NetworkMode::Allowlist
-            && requested
-                .as_ref()
-                .is_none_or(|(_, mode)| *mode == NetworkMode::Allowlist)
-        {
+        // Without a mode in either, the project's rules are what make it an allowlist.
+        let is_allowlist = match &requested {
+            Some((_, mode)) => *mode == NetworkMode::Allowlist,
+            None => {
+                effective.mode == NetworkMode::Allowlist
+                    || effective.mode == NetworkMode::Open && !is_mode_stated
+            }
+        };
+        if !is_allowlist {
+            network.remove("allow");
+        } else if effective.mode == NetworkMode::Allowlist || !effective.allow.is_empty() {
             for rule in &allow {
                 if !effective
                     .allow

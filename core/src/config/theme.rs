@@ -85,11 +85,8 @@ fn overridden_by(sources: &Sources) -> Option<String> {
             .map_or_else(|| item.value.to_string(), str::to_owned);
         return Some(format!("-c theme={value}"));
     }
-    sources
-        .env
-        .get("SERVO_THEME")
-        .filter(|value| !value.is_empty())
-        .map(|_| "SERVO_THEME".to_owned())
+    let theme = super::env::Variable::Theme;
+    theme.set(&sources.env).map(|_| theme.name().to_owned())
 }
 
 /// The theme called `name`, for a surface that lets a person pick one.

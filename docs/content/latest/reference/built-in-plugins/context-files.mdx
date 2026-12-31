@@ -41,7 +41,10 @@ exists is shown under its own name, in list order.
 - Missing, empty, binary, and non-UTF-8 files are skipped without an error.
 - A symlink in the workspace is followed only when its target is inside the
   workspace. A link to a file or directory outside it is skipped, for root files,
-  nested files, and rule files alike.
+  nested files, and rule files alike. So is a link to a file that an [import](#imports) could
+  not name, such as one that Git ignores.
+- A file that a [`read` rule](/reference/configuration/sandbox-and-permissions/) or the sandbox
+  closes to the model is not shown.
 - When a context file named in `files` without a `/` also exists in a subdirectory and
   `read_nested` is on, the prompt says how those files reach the model:
   `Context files in subdirectories are auto-attached to a bash command's output the first time it touches that directory.`
@@ -64,6 +67,7 @@ works for root files and nested files. [Your own files](#your-own-files) import 
   email address, is text. A space in a path is written as `\ `.
 - An imported file can import others, up to four files deep. A file that is already shown is
   not shown again.
+- Of the names in one file, the first 100 are looked up.
 - The two read limits apply to each imported file. All imports of one file together get four
   times that.
 - Only a text file inside the workspace is read. Files that Git ignores, files in `.git`, and
@@ -118,6 +122,9 @@ session does not repeat a file its history already shows.
 Servo records which files a result carried beside its output, as an
 [`annotations`](/reference/servo-events/#tool-result-annotations) entry, and reads that record, not the
 output's text. Output that only looks like an attachment block changes nothing.
+
+Only the project's own files are attached. One below `node_modules` or `site-packages` is not, nor is
+one in a folder that Git ignores, unless Git tracks the file.
 
 Only bare file names from `files` are looked for in subdirectories. With the
 default list that is `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`, and `CONTEXT.md`;

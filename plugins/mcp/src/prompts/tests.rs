@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use super::*;
 use crate::slash::tests::{Idle, Said};
 use crate::testing::{Fake, resolved};
@@ -28,10 +26,7 @@ async fn commands() -> (PromptCommands, Arc<Server>) {
     let server = connections.get("github").expect("the server");
     let source = PromptCommands::new(connections);
     assert!(source.commands().is_empty(), "nothing is known of it yet");
-    server
-        .current_offers(Path::new("/work"))
-        .await
-        .expect("listed");
+    server.current_offers().await.expect("listed");
     (source, server)
 }
 
@@ -68,10 +63,7 @@ async fn each_prompt_is_a_command_of_its_server() {
 async fn a_prompt_that_did_not_change_stays_the_same_command() {
     let (source, server) = commands().await;
     let before = source.commands();
-    server
-        .call(Path::new("/work"), "grow", Map::new())
-        .await
-        .expect("it grows");
+    server.call("grow", Map::new()).await.expect("it grows");
     crate::testing::eventually("the new prompt is a command", || async {
         source.commands().len() == 3
     })

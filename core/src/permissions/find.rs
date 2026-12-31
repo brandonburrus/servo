@@ -129,7 +129,8 @@ pub(super) fn read_find(words: &[Word]) -> Result<Vec<FindWord>, usize> {
             continue;
         };
         if matches!(text, "-exec" | "-execdir" | "-ok" | "-okdir") {
-            let (command, together, end) = started(&words[at..]).map_err(|unclear| at + unclear)?;
+            let (command, together, end) =
+                started(&words[at..], text.starts_with("-exec")).map_err(|unclear| at + unclear)?;
             at += end;
             read.push(FindWord::Starts {
                 command,
@@ -165,14 +166,15 @@ fn is_newer(text: &str) -> bool {
 }
 
 /// The command an action runs, up to its `;` or `+`, or the place of the word that
-/// leaves its end open.
-fn started(words: &[Word]) -> Result<(Vec<Word>, bool, usize), usize> {
+/// leaves its end open. `gathers` is whether a `+` after `{}` ends it too, which it does
+/// not for one that asks about each file.
+fn started(words: &[Word], gathers: bool) -> Result<(Vec<Word>, bool, usize), usize> {
     let mut command: Vec<Word> = Vec::new();
     for (index, word) in words.iter().enumerate() {
         match &word.text {
             Text::Known(text) if text == ";" => return Ok((command, false, index + 1)),
             Text::Known(text)
-                if text == "+" && command.last().and_then(Word::known) == Some("{}") =>
+                if gathers && text == "+" && command.last().and_then(Word::known) == Some("{}") =>
             {
                 return Ok((command, true, index + 1));
             }

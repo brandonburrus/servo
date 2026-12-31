@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Browser, BrowserSource, BrowserView, FormField, FrontendServices, OpenPage, Page, PageAnswer,
-    PageForm, PagePart, PageQuestion, PermissionVerdict, Result, SessionHandle, Sheet,
+    FormField, FrontendServices, OpenPage, Page, PageAnswer, PageForm, PageQuestion,
+    PermissionVerdict, Result, SessionHandle,
 };
 
 use crate::goal::{Goal, Wish};
@@ -12,29 +12,9 @@ use crate::settings::{Limits, micros};
 
 pub(crate) const NAME: &str = "Goal";
 
-/// A page with nothing on it, for a question that has the whole of it.
-struct Nothing;
-
-impl BrowserSource for Nothing {
-    fn read(&self, _row: usize, _sheet: Sheet) -> Vec<PagePart> {
-        Vec::new()
-    }
-
-    fn find(&self, _text: &str) -> Vec<usize> {
-        Vec::new()
-    }
-}
-
 /// Open a page to ask on.
 pub(crate) async fn empty(services: &dyn FrontendServices) -> Result<Box<dyn OpenPage>> {
-    let browser = Browser::new(
-        vec![BrowserView::new("", Vec::new())],
-        Vec::new(),
-        Vec::new(),
-    );
-    services
-        .open_page(Page::browser(NAME, browser, Nothing))
-        .await
+    services.open_page(Page::empty(NAME)).await
 }
 
 /// What the lines hold.

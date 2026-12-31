@@ -619,6 +619,12 @@ impl ProviderConfig {
         }
     }
 
+    /// Serve every API from `url`.
+    pub(super) fn move_to(&mut self, url: &str) {
+        self.base_url = Some(url.to_owned());
+        self.base_url_by_api.clear();
+    }
+
     /// Where the key of this entry, `name`, is read from. With both an `api_key_env` and
     /// an `api_key_secret` it is the first, which loading a config refuses.
     #[must_use]
@@ -881,97 +887,25 @@ impl Default for SandboxConfig {
     }
 }
 
-/// `tui.max_width` until config sets it.
-pub(super) const DEFAULT_MAX_WIDTH: u16 = 120;
-/// `tui.max_completions` until config sets it.
-pub(super) const DEFAULT_MAX_COMPLETIONS: u8 = 8;
 /// The most `tui.max_completions` can ask for.
 pub(super) const MOST_COMPLETIONS: u8 = 32;
 /// The fewest columns `tui.max_width` can ask for.
 pub(super) const MIN_MAX_WIDTH: u64 = 60;
 
-/// How much of a command the terminal surface shows without being asked.
-///
-/// The one key core reads for a surface, and it reads it because the setting has
-/// to reach both surfaces from one place: what `servo run` prints and what the
-/// TUI draws are the same block at the same level.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The settings of the terminal: what every surface draws with, and what only the program that
+/// starts one reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TuiConfig {
-    /// `description`, `command`, or `output`.
-    pub bash_verbosity: CommandLevel,
-    /// `full` or `condensed`.
-    pub transcript_verbosity: TranscriptVerbosity,
-    /// `steer` or `queue`. User-only: it decides what a typed line does to a turn
-    /// that is running, which a repository has no business choosing.
-    pub submit_while_running: SubmitWhileRunning,
-    /// `default` or `vim`. User-only: it is how a person types.
-    pub editing_mode: EditingMode,
-    /// Whether `/diff` fills changed lines with a color. User-only: it is how a person
-    /// reads.
-    pub diff_tint: bool,
+    /// How a surface shows a session, which `servo run` and the terminal read from one place.
+    pub shown: Presentation,
     /// What plain `servo` opens. User-only: a repository has no say in where a person starts.
     pub start: TuiStart,
-    /// `line` or `block`: how much of a thought shows while the model has it.
-    pub thinking_verbosity: ThinkingVerbosity,
-    /// The most columns the conversation takes, or `None` for the whole terminal.
-    /// User-only: it is how a person reads.
-    pub max_width: Option<u16>,
-    /// Whether an empty conversation shows a tip. User-only.
-    pub tips: bool,
-    /// Whether new text fades in, and what is only news fades out. User-only.
-    pub motion: bool,
-    /// Whether the terminal's tab says how the session stands. User-only.
-    pub tab_status: bool,
-    /// Whether misspelled words of a message are marked. User-only.
-    pub spelling: bool,
-    /// The lights around the prompt. User-only.
-    pub prompt_lights: PromptLights,
-    /// The most options the completion list shows at once, or 0 for no list. User-only.
-    pub max_completions: u8,
-    /// `auto`, `symbols` or `words`: how keys are named. User-only: it is how a person
-    /// reads.
-    pub key_names: KeyNames,
-    /// What an empty conversation has behind it.
-    pub logo: Logo,
-    /// What the title line and the status line show. A project may arrange them, and
-    /// only the user names a program.
-    pub components: Rows,
-    /// What the owner is told while they look elsewhere, and how. User-only: a
-    /// repository has no say in what appears on their screen.
-    pub notifications: Notifications,
     /// What tells the owner about a session that no terminal shows. User-only too.
     pub notify_detached: NotifyDetached,
     /// The theme every terminal surface draws with: `-c theme`, else
     /// `$SERVO_THEME`, else the `theme` key, else `dark`. User-only, because a
     /// theme file is read from the user's own directory by name.
     pub theme: Theme,
-}
-
-impl Default for TuiConfig {
-    fn default() -> Self {
-        Self {
-            bash_verbosity: CommandLevel::default(),
-            transcript_verbosity: TranscriptVerbosity::default(),
-            submit_while_running: SubmitWhileRunning::default(),
-            editing_mode: EditingMode::default(),
-            diff_tint: true,
-            start: TuiStart::default(),
-            thinking_verbosity: ThinkingVerbosity::default(),
-            max_width: Some(DEFAULT_MAX_WIDTH),
-            tips: true,
-            motion: true,
-            tab_status: true,
-            spelling: true,
-            prompt_lights: PromptLights::default(),
-            max_completions: DEFAULT_MAX_COMPLETIONS,
-            key_names: KeyNames::default(),
-            logo: Logo::default(),
-            components: Rows::default(),
-            notifications: Notifications::default(),
-            notify_detached: NotifyDetached::default(),
-            theme: Theme::default(),
-        }
-    }
 }
 
 /// How much of a conversation an app shows, which its owner alone says.
@@ -994,6 +928,16 @@ pub enum TuiStart {
     New,
     /// The list of sessions.
     Sessions,
+}
+
+impl TuiStart {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        match text {
+            "new" => Some(Self::New),
+            "sessions" => Some(Self::Sessions),
+            _ => None,
+        }
+    }
 }
 
 /// `tui.notifications.detached`: how the owner is told about a session that no terminal
@@ -1741,14 +1685,11 @@ impl Config {
         env: &BTreeMap<String, String>,
         source: &str,
     ) -> Result<(ResolvedModel, Endpoint), ConfigError> {
-        let mut providers = self.providers.clone();
-        let env_provides = ["SERVO_BASE_URL", "SERVO_API_KEY_ENV"]
-            .iter()
-            .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()));
-        let model = model::resolve(spec, &providers, env_provides, source)?;
+        let env_provides = super::env::describes_a_provider(env);
+        let model = model::resolve(spec, &self.providers, env_provides, source)?;
         let endpoint = extract::endpoint_for(
             (&model.provider, Some(&model.id)),
-            &mut providers,
+            &self.providers,
             env,
             self.env_describes(&model.provider),
             &self.overridden,
@@ -1779,10 +1720,9 @@ impl Config {
         }
         .clone();
         let overrides = self.env_describes(&model.provider);
-        let mut providers = self.providers.clone();
         let endpoint = extract::endpoint_for(
             (&model.provider, Some(&model.id)),
-            &mut providers,
+            &self.providers,
             env,
             overrides,
             &self.overridden,
@@ -1800,10 +1740,9 @@ impl Config {
         env: &BTreeMap<String, String>,
     ) -> Result<Endpoint, ConfigError> {
         let overrides = self.env_describes(&model.provider);
-        let mut providers = self.providers.clone();
         extract::endpoint_for(
             (&model.provider, Some(&model.id)),
-            &mut providers,
+            &self.providers,
             env,
             overrides,
             &self.overridden,
@@ -1821,10 +1760,9 @@ impl Config {
         env: &BTreeMap<String, String>,
     ) -> Result<Endpoint, ConfigError> {
         let overrides = self.env_describes(provider);
-        let mut providers = self.providers.clone();
         extract::endpoint_for(
             (provider, None),
-            &mut providers,
+            &self.providers,
             env,
             overrides,
             &self.overridden,
@@ -1838,10 +1776,9 @@ impl Config {
         role: &ResolvedModel,
         env: &BTreeMap<String, String>,
     ) -> Result<Endpoint, ConfigError> {
-        let mut providers = self.providers.clone();
         extract::endpoint_for(
             (&role.provider, Some(&role.id)),
-            &mut providers,
+            &self.providers,
             env,
             false,
             &self.overridden,
@@ -1869,7 +1806,7 @@ impl Config {
         }
         extract::endpoint_for(
             (&reviewer.model.provider, Some(&reviewer.model.id)),
-            &mut providers,
+            &providers,
             env,
             self.env_describes(&reviewer.model.provider),
             &self.overridden,
@@ -1897,10 +1834,9 @@ impl Config {
             return Some(self.endpoint.clone());
         }
         // The providers hold what the environment said about the session's own already.
-        let mut providers = self.providers.clone();
         let mut endpoint = extract::endpoint_for(
             (&model.provider, Some(&model.id)),
-            &mut providers,
+            &self.providers,
             &BTreeMap::new(),
             false,
             &self.overridden,
@@ -2593,21 +2529,29 @@ impl Sources {
         let root = ProjectRoot::resolve(&self.cwd).ok()?;
         let store = TrustStore::for_env(&self.env).ok()?;
         let known = KnownFiles::beside(&store);
+        let mut unused = None;
         if start == Start::FromKnown
             && let Some((walk, claim)) = known.claim(&root)
-            && let Some(held) = self.of_kept(&root, &walk)
         {
-            return Some(Arc::new(Held {
-                search: Some(PendingSearch::of(store, root, claim)),
-                ..held
-            }));
+            if let Some(held) = self.of_kept(&root, &walk) {
+                return Some(Arc::new(Held {
+                    search: Some(PendingSearch::of(store, root, claim)),
+                    ..held
+                }));
+            }
+            unused = Some(claim);
         }
         let started = Instant::now();
         let mut held = self.of_walk(root.clone(), &ProjectWalk::default());
         let is_slow = started.elapsed() >= SLOW_SEARCH;
         match &held.outcome {
             Ok(review) if review.is_settled() => {
-                if is_slow && start != Start::WithoutList {
+                if !is_slow {
+                    // No search follows that would end it.
+                    if let Some(claim) = unused {
+                        known.let_go(&claim);
+                    }
+                } else if start != Start::WithoutList {
                     held.search = Some(PendingSearch::anew(store, root, review.roots()));
                 }
             }

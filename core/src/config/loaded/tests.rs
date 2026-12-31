@@ -120,10 +120,7 @@ fn the_catalog_is_read_once_and_a_new_read_sees_a_refreshed_one() {
 /// Whether this process has parsed the catalogue under `home`. It is remembered by file,
 /// so tests that share a process do not answer for each other.
 fn catalog_parsed(home: &Path) -> bool {
-    PARSED
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .contains_key(&ModelCatalog::cache_path(home))
+    PARSED.has(&ModelCatalog::cache_path(home))
 }
 
 /// The first frame is drawn from these views, and parsing the real catalogue would take

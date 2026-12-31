@@ -337,6 +337,20 @@ fn a_group_ends_early_once_one_has_done_it() {
 }
 
 #[test]
+fn what_had_failed_needs_no_repair_once_another_has_done_it() {
+    let mut run = start(
+        "# Solve\n- repeat: 3 times, in parallel\n- stop when: any of Solve.solved = yes\n\
+         - outputs: solved (yes/no)\n\nTry.\n# End\nGo.\n",
+    );
+    run.fails("Solve#1");
+    assert_eq!(run.run.repairs().len(), 1);
+    run.done("Solve#2", "solved=yes").works(&["End"]);
+    assert_eq!(run.run.repairs(), []);
+    let refused = run.run.redo("Solve#1").expect_err("nobody needs it");
+    assert!(refused.contains("does not wait for a repair"), "{refused}");
+}
+
+#[test]
 fn words_that_count_look_at_every_entry_that_was_started() {
     // (condition, answers of three judges where `-` is one that broke, whether it holds)
     for (many, given, holds) in [
@@ -351,20 +365,26 @@ fn words_that_count_look_at_every_entry_that_was_started() {
         ("at least 2 of", "y-y", true),
         ("at least 2 of", "y--", false),
     ] {
-        let mut run = start(&format!(
-            "# J\n- repeat: 3 times, in parallel\n- retry: 0 or skip\n- outputs: real (yes/no)\n\nLook.\n\
+        // Whether the file or somebody by hand goes on without one that broke is the same.
+        for (retry, is_by_hand) in [("- retry: 0 or skip\n", false), ("", true)] {
+            let mut run = start(&format!(
+                "# J\n- repeat: 3 times, in parallel\n{retry}- outputs: real (yes/no)\n\nLook.\n\
              # Yes\n- if: {many} J.real = yes\n\nGo.\n# End\nGo.\n"
-        ));
-        for (at, answer) in given.chars().enumerate() {
-            let name = format!("J#{}", at + 1);
-            match answer {
-                'y' => run.done(&name, "real=yes"),
-                'n' => run.done(&name, "real=no"),
-                _ => run.fails(&name),
-            };
+            ));
+            for (at, answer) in given.chars().enumerate() {
+                let name = format!("J#{}", at + 1);
+                match answer {
+                    'y' => run.done(&name, "real=yes"),
+                    'n' => run.done(&name, "real=no"),
+                    _ => run.fails(&name),
+                };
+                if answer == '-' && is_by_hand {
+                    run.run.skip(&name).expect("it failed");
+                }
+            }
+            let next = if holds { "Yes" } else { "End" };
+            assert_eq!(run.working(), [next], "{many} {given} {is_by_hand}");
         }
-        let next = if holds { "Yes" } else { "End" };
-        assert_eq!(run.working(), [next], "{many} {given}");
     }
     // Nothing was started, so nothing agrees.
     with("# J\n- for each: f in files\n\nLook.\n# Yes\n- if: all of J.answer = yes\n\nGo.\n# End\nGo.\n", &[]).works(&["End"]);
@@ -558,4 +578,12 @@ fn a_record_can_be_written_down_and_read_again() {
     let written = serde_json::to_string(&run.run.record).expect("json");
     let read: Record = serde_json::from_str(&written).expect("a record");
     assert_eq!(read, run.run.record);
+}
+
+#[test]
+fn a_list_starts_no_more_entries_than_a_run_has_steps() {
+    let files = vec!["x"; 2 * STEPS_MAX];
+    let run = with("# A\n- for each: f in files\n\n{{f}}\n", &files);
+    assert_eq!(run.run.record.stages[0].lanes.len(), STEPS_MAX + 1);
+    assert_eq!(run.run.state(), State::Failed);
 }

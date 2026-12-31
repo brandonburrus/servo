@@ -6,7 +6,7 @@
 //! from events to conversation state, and [`Transcript::apply`] reports what
 //! changed so a view can patch only the affected suffix.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// How the message that tells the model its folder changed begins. A plugin that
@@ -14,10 +14,9 @@ use std::sync::Arc;
 pub const FOLDER_MOVED_NOTE: &str = "This session's folder changed";
 
 use crate::protocol::{
-    ApprovalRecord, AssistantBlock, CallId, ContentPart, ContextEdit, Escalation, Event,
-    EventPayload, ExecOutcome, ForkWorkspace, ForkedFiles, Message, MsgId, NetworkGrant,
-    QuestionRecord, ReapedRecord, SessionInfo, SessionSnapshot, ShellRecord, ToolCall, TurnRecord,
-    display_safe,
+    AssistantBlock, CallId, ContentPart, ContextEdit, Event, EventPayload, ExecOutcome,
+    ForkWorkspace, ForkedFiles, Message, MsgId, SessionInfo, SessionSnapshot, ShellRecord,
+    ToolCall, TurnRecord, display_safe,
 };
 
 /// One entry in the conversation. Tool results have no message id of their own:
@@ -103,68 +102,41 @@ fn told_of_fork(fork: &ForkWorkspace) -> String {
 }
 
 /// A conversation folded from committed events.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Transcript {
-    session: Option<SessionInfo>,
+    /// All but the messages, which are the entries.
+    history: SessionSnapshot,
     /// Shared, because what a session and those who show it hold is the same conversation.
     entries: Vec<Arc<TranscriptEntry>>,
-    last_message_id: Option<MsgId>,
-    turns: Vec<TurnRecord>,
-    warnings: Vec<String>,
-    model_errors: Vec<String>,
-    retries: Vec<String>,
-    reaped: Vec<ReapedRecord>,
-    edits: Vec<ContextEdit>,
-    approvals: Vec<ApprovalRecord>,
-    questions: Vec<QuestionRecord>,
-    /// Calls that have a result. A reply cut short keeps only these.
-    #[serde(skip)]
-    answered: HashSet<CallId>,
     /// Messages steered into a running turn, which a context view marks.
-    #[serde(default)]
     steered: BTreeSet<MsgId>,
     /// Messages of the owner's that were for agents.
     directions: BTreeSet<MsgId>,
     /// The folder the session was moved from and the one it has, until the model
     /// is told.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     moved: Option<(String, String)>,
     /// Where the session was put when it was made as a fork, until the model is told.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     forked: Option<ForkWorkspace>,
-    /// Interrupted replies waiting for results that may still arrive, as
-    /// `(entry index, original blocks)`.
-    #[serde(skip)]
-    cut_short: Vec<(usize, Vec<AssistantBlock>)>,
+    /// The replies with a call that has no result yet, oldest first. A call and its result
+    /// are paired here: ids repeat in a session, so an id alone does not say which.
+    waiting: Vec<Waiting>,
     /// Number of entries that carry an id, kept incrementally so a request can
     /// record it without scanning the transcript.
-    #[serde(skip)]
     identified: usize,
     /// Rolling hash of the identified ids in transcript order.
-    #[serde(skip)]
     ids_hash: u64,
 }
 
 impl Default for Transcript {
     fn default() -> Self {
         Self {
-            session: None,
+            history: SessionSnapshot::default(),
             entries: Vec::new(),
-            last_message_id: None,
-            turns: Vec::new(),
-            warnings: Vec::new(),
-            model_errors: Vec::new(),
-            retries: Vec::new(),
-            reaped: Vec::new(),
-            edits: Vec::new(),
-            approvals: Vec::new(),
-            questions: Vec::new(),
-            answered: HashSet::new(),
             steered: BTreeSet::new(),
             directions: BTreeSet::new(),
             moved: None,
             forked: None,
-            cut_short: Vec::new(),
+            waiting: Vec::new(),
             identified: 0,
             ids_hash: MESSAGE_IDS_HASH_SEED,
         }
@@ -185,7 +157,6 @@ impl Transcript {
         for event in events {
             transcript.apply(&event.payload);
         }
-        transcript.finish();
         transcript
     }
 
@@ -195,38 +166,6 @@ impl Transcript {
         let mut transcript = Self::new();
         for event in events {
             transcript.apply(&event.payload);
-        }
-        transcript.finish();
-        transcript
-    }
-
-    /// Rebuild from a materialized snapshot, keeping its ids and history.
-    #[must_use]
-    pub fn from_snapshot(snapshot: SessionSnapshot) -> Self {
-        let mut transcript = Self {
-            session: snapshot.session,
-            entries: snapshot
-                .ids
-                .into_iter()
-                .zip(snapshot.messages)
-                .map(|(id, message)| Arc::new(TranscriptEntry::new(id, message)))
-                .collect(),
-            last_message_id: snapshot.last_message_id,
-            turns: snapshot.turns,
-            warnings: snapshot.warnings,
-            model_errors: snapshot.model_errors,
-            retries: snapshot.retries,
-            reaped: snapshot.reaped,
-            edits: snapshot.edits,
-            approvals: snapshot.approvals,
-            questions: snapshot.questions,
-            ..Self::default()
-        };
-        for entry in &transcript.entries {
-            if let Some(id) = &entry.id {
-                transcript.identified += 1;
-                transcript.ids_hash = hash_message_id(transcript.ids_hash, id);
-            }
         }
         transcript
     }
@@ -251,7 +190,7 @@ impl Transcript {
     #[doc(hidden)]
     pub fn push_entry(&mut self, id: Option<MsgId>, message: Message) {
         if let Some(id) = &id {
-            self.last_message_id = Some(id.clone());
+            self.history.last_message_id = Some(id.clone());
             self.identified += 1;
             self.ids_hash = hash_message_id(self.ids_hash, id);
         }
@@ -331,7 +270,7 @@ impl Transcript {
                 reasoning_effort,
                 ..
             } => {
-                self.session = Some(SessionInfo::new(
+                self.history.session = Some(SessionInfo::new(
                     session_id.clone(),
                     safe_string(cwd.clone()),
                     safe_string(model.clone()),
@@ -352,7 +291,7 @@ impl Transcript {
                 reasoning_effort,
                 ..
             } => {
-                if let Some(session) = self.session.as_mut() {
+                if let Some(session) = self.history.session.as_mut() {
                     session.servo_version = safe_string(servo_version.clone());
                     session.system_prompt_sha256 = system_prompt_sha256.clone();
                     if let Some(model) = model {
@@ -371,13 +310,13 @@ impl Transcript {
                 system_prompt_sha256,
                 ..
             } => {
-                if let Some(session) = self.session.as_mut() {
+                if let Some(session) = self.history.session.as_mut() {
                     session.system_prompt_sha256 = system_prompt_sha256.clone();
                     change.session_changed = true;
                 }
             }
             EventPayload::ReasoningChanged { reasoning_effort } => {
-                if let Some(session) = self.session.as_mut() {
+                if let Some(session) = self.history.session.as_mut() {
                     session.reasoning_effort = reasoning_effort.clone();
                     change.session_changed = true;
                 }
@@ -389,7 +328,7 @@ impl Transcript {
                 reasoning_effort_cleared,
                 ..
             } => {
-                if let Some(session) = self.session.as_mut() {
+                if let Some(session) = self.history.session.as_mut() {
                     session.system_prompt_sha256 = system_prompt_sha256.clone();
                     if *reasoning_effort_cleared {
                         session.reasoning_effort = None;
@@ -409,7 +348,7 @@ impl Transcript {
                 api,
                 ..
             } => {
-                if let Some(session) = self.session.as_mut() {
+                if let Some(session) = self.history.session.as_mut() {
                     session.model = safe_string(model.clone());
                     session.provider = safe_string(provider.clone());
                     session.api = safe_string(api.clone());
@@ -417,7 +356,7 @@ impl Transcript {
                 }
             }
             EventPayload::SessionMoved { from, to, fork } => {
-                if let Some(session) = self.session.as_mut() {
+                if let Some(session) = self.history.session.as_mut() {
                     session.cwd = safe_string(to.clone());
                     change.session_changed = true;
                 }
@@ -511,7 +450,7 @@ impl Transcript {
                 self.directions.insert(msg_id.clone());
                 // Words that came into a running turn do not start one: they are steered
                 // when the notice before them is.
-                let before = self.last_message_id.as_ref();
+                let before = self.last_message_id();
                 if before.is_some_and(|notice| self.steered.contains(notice)) {
                     self.steered.insert(msg_id.clone());
                 }
@@ -533,20 +472,14 @@ impl Transcript {
                 interrupted,
                 ..
             } => {
-                let original = safe_blocks(blocks.clone());
-                let visible = if *interrupted {
-                    let visible: Vec<_> = original
-                        .iter()
-                        .filter(|block| match block {
-                            AssistantBlock::ToolCall(call) => self.answered.contains(&call.call_id),
-                            _ => true,
-                        })
-                        .cloned()
-                        .collect();
-                    self.cut_short.push((self.entries.len(), original));
-                    visible
-                } else {
-                    original
+                let blocks = safe_blocks(blocks.clone());
+                let visible = match Waiting::on(self.entries.len(), &blocks, *interrupted) {
+                    Some(waiting) => {
+                        let visible = waiting.visible().unwrap_or(blocks);
+                        self.waiting.push(waiting);
+                        visible
+                    }
+                    None => blocks,
                 };
                 change.first_changed = Some(self.entries.len());
                 // The structured reasoning is echoed back to the endpoint that
@@ -592,7 +525,6 @@ impl Transcript {
                 parts,
                 ..
             } => {
-                self.answered.insert(call_id.clone());
                 change.first_changed = Some(self.entries.len());
                 self.entries.push(Arc::new(TranscriptEntry {
                     id: None,
@@ -608,7 +540,7 @@ impl Transcript {
                     },
                 }));
                 change.appended += 1;
-                self.refresh_cut_short(&mut change);
+                self.pair(call_id, &mut change);
             }
             EventPayload::ToolVetoed {
                 call_id,
@@ -624,7 +556,6 @@ impl Transcript {
                         display_safe(reason)
                     ),
                 };
-                self.answered.insert(call_id.clone());
                 change.first_changed = Some(self.entries.len());
                 self.entries.push(Arc::new(TranscriptEntry {
                     id: None,
@@ -635,10 +566,10 @@ impl Transcript {
                     ),
                 }));
                 change.appended += 1;
-                self.refresh_cut_short(&mut change);
+                self.pair(call_id, &mut change);
             }
             payload => {
-                if self.record(payload) {
+                if self.history.record(payload) {
                     change.history_changed = true;
                 }
             }
@@ -646,185 +577,33 @@ impl Transcript {
         change
     }
 
-    fn refresh_cut_short(&mut self, change: &mut Change) {
-        for (index, original) in &self.cut_short {
-            let visible: Vec<_> = original
-                .iter()
-                .filter(|block| match block {
-                    AssistantBlock::ToolCall(call) => self.answered.contains(&call.call_id),
-                    _ => true,
-                })
-                .cloned()
-                .collect();
-            let message = with_blocks(&self.entries[*index].message, visible);
-            if self.entries[*index].message != message {
-                Arc::make_mut(&mut self.entries[*index]).message = message;
-                change.first_changed =
-                    Some(change.first_changed.map_or(*index, |at| at.min(*index)));
-            }
-        }
-    }
-
-    /// Drop calls an interrupted reply never got a result for. Called after a
-    /// complete log is folded; a live session calls it before reading state.
-    pub fn finish(&mut self) {
-        let cut_short = std::mem::take(&mut self.cut_short);
-        for (index, original) in cut_short {
-            let visible: Vec<_> = original
-                .into_iter()
-                .filter(|block| match block {
-                    AssistantBlock::ToolCall(call) => self.answered.contains(&call.call_id),
-                    _ => true,
-                })
-                .collect();
+    /// Pair the result that was just added with the newest call `id` that has none, and put
+    /// that call back into a reply that was cut short.
+    fn pair(&mut self, id: &CallId, change: &mut Change) {
+        let Some(at) = self.waiting.iter_mut().rposition(|reply| reply.answer(id)) else {
+            return;
+        };
+        let reply = &self.waiting[at];
+        if let Some(visible) = reply.visible() {
+            let index = reply.index;
             let entry = Arc::make_mut(&mut self.entries[index]);
             entry.message = with_blocks(&entry.message, visible);
+            change.first_changed = Some(change.first_changed.map_or(index, |at| at.min(index)));
         }
-    }
-
-    /// Add what a payload says about the session's history. Returns whether
-    /// anything changed.
-    fn record(&mut self, payload: &EventPayload) -> bool {
-        match payload {
-            EventPayload::TurnStarted { turn_id } => {
-                self.turns.push(TurnRecord::new(turn_id.clone(), None));
-                true
-            }
-            EventPayload::TurnFinished {
-                turn_id, reason, ..
-            } => {
-                if let Some(turn) = self
-                    .turns
-                    .iter_mut()
-                    .rev()
-                    .find(|turn| turn.turn_id == *turn_id)
-                {
-                    turn.reason = Some(*reason);
-                }
-                true
-            }
-            EventPayload::CommandReaped {
-                pid,
-                outcome,
-                reason,
-                session_id,
-            } => {
-                self.reaped.push(ReapedRecord::new(
-                    *pid,
-                    *outcome,
-                    reason.clone().map(safe_string),
-                    session_id
-                        .as_ref()
-                        .map(|id| display_safe(id.as_str()).into_owned().into()),
-                ));
-                true
-            }
-            EventPayload::Warning { message, .. } => {
-                self.warnings.push(safe_string(message.clone()));
-                true
-            }
-            EventPayload::ContextEdit { edit } => {
-                self.edits.push(ContextEdit::new(
-                    edit.op,
-                    edit.msg_ids.clone(),
-                    edit.text.clone().map(safe_string),
-                ));
-                true
-            }
-            EventPayload::ApprovalRequested {
-                approval_id,
-                call_id,
-                detail,
-                ..
-            } => {
-                self.approvals.push(ApprovalRecord::new(
-                    approval_id.clone(),
-                    call_id.clone(),
-                    safe_escalation(detail.clone()),
-                    None,
-                ));
-                true
-            }
-            EventPayload::ApprovalResolved {
-                approval_id,
-                decision,
-                by,
-            } => {
-                if let Some(record) = self
-                    .approvals
-                    .iter_mut()
-                    .rev()
-                    .find(|record| record.approval_id == *approval_id)
-                {
-                    record.resolution = Some((*decision, *by));
-                }
-                true
-            }
-            EventPayload::QuestionRequested {
-                question_id,
-                call_id,
-                question,
-                title,
-                choices,
-                multiple,
-                ..
-            } => {
-                self.questions.push(QuestionRecord::new(
-                    question_id.clone(),
-                    call_id.clone(),
-                    safe_string(question.clone()),
-                    title.clone().map(safe_string),
-                    choices.iter().cloned().map(safe_string).collect(),
-                    *multiple,
-                    None,
-                ));
-                true
-            }
-            EventPayload::QuestionResolved {
-                question_id,
-                outcome,
-            } => {
-                if let Some(record) = self
-                    .questions
-                    .iter_mut()
-                    .rev()
-                    .find(|record| record.question_id == *question_id)
-                {
-                    record.outcome = Some(*outcome);
-                }
-                true
-            }
-            EventPayload::ModelError {
-                error_kind: kind,
-                message,
-                ..
-            } => {
-                self.model_errors
-                    .push(format!("{}: {}", kind.as_str(), display_safe(message)));
-                true
-            }
-            EventPayload::ModelRetry {
-                error_kind: kind,
-                attempt,
-                ..
-            } => {
-                self.retries
-                    .push(format!("{} after attempt {attempt}", kind.as_str()));
-                true
-            }
-            _ => false,
+        if reply.answered.iter().all(|answered| *answered) {
+            self.waiting.remove(at);
         }
     }
 
     #[must_use]
     pub fn session(&self) -> Option<&SessionInfo> {
-        self.session.as_ref()
+        self.history.session.as_ref()
     }
 
     /// The turns the log records, oldest first, without building a snapshot.
     #[must_use]
     pub fn turns(&self) -> &[TurnRecord] {
-        &self.turns
+        &self.history.turns
     }
 
     #[must_use]
@@ -866,13 +645,13 @@ impl Transcript {
 
     #[must_use]
     pub fn last_message_id(&self) -> Option<&MsgId> {
-        self.last_message_id.as_ref()
+        self.history.last_message_id.as_ref()
     }
 
     /// The edits of the context, in log order.
     #[must_use]
     pub fn edits(&self) -> &[ContextEdit] {
-        &self.edits
+        &self.history.edits
     }
 
     /// Whether the message holds what the owner told agents, and not this session.
@@ -892,67 +671,79 @@ impl Transcript {
         &self.steered
     }
 
-    /// Build a snapshot, dropping calls an interrupted reply never answered.
+    /// Build a snapshot. It is without the calls of an interrupted reply that have no result.
     #[must_use]
     pub fn snapshot(&self) -> SessionSnapshot {
-        let mut messages: Vec<Message> = self
-            .entries
-            .iter()
-            .map(|entry| entry.message.clone())
-            .collect();
-        let ids: Vec<Option<MsgId>> = self.entries.iter().map(|entry| entry.id.clone()).collect();
-        for (index, original) in &self.cut_short {
-            let visible: Vec<_> = original
-                .iter()
-                .filter(|block| match block {
-                    AssistantBlock::ToolCall(call) => self.answered.contains(&call.call_id),
-                    _ => true,
-                })
-                .cloned()
-                .collect();
-            messages[*index] = with_blocks(&messages[*index], visible);
+        let mut snapshot = self.history.clone();
+        for entry in &self.entries {
+            snapshot.messages.push(entry.message.clone());
+            snapshot.ids.push(entry.id.clone());
         }
-        SessionSnapshot::new(
-            self.session.clone(),
-            messages,
-            ids,
-            self.turns.clone(),
-            self.last_message_id.clone(),
-            self.warnings.clone(),
-            self.model_errors.clone(),
-            self.retries.clone(),
-            self.reaped.clone(),
-            self.edits.clone(),
-            self.approvals.clone(),
-            self.questions.clone(),
-        )
+        snapshot
     }
 
     /// Consume the transcript into the wire-facing snapshot.
     #[must_use]
     pub fn into_snapshot(self) -> SessionSnapshot {
-        let (messages, ids) = self
-            .entries
-            .into_iter()
-            .map(|entry| {
-                let entry = Arc::unwrap_or_clone(entry);
-                (entry.message, entry.id)
+        let mut snapshot = self.history;
+        for entry in self.entries {
+            let entry = Arc::unwrap_or_clone(entry);
+            snapshot.messages.push(entry.message);
+            snapshot.ids.push(entry.id);
+        }
+        snapshot
+    }
+}
+
+/// A reply with a call that has no result yet.
+#[derive(Clone, Debug, PartialEq)]
+struct Waiting {
+    index: usize,
+    /// All it said, when it was cut short. The conversation holds only what of it was
+    /// answered, because no provider takes a call without a result.
+    cut_short: Option<Vec<AssistantBlock>>,
+    /// Its calls, in the order it made them.
+    calls: Vec<CallId>,
+    /// Which of them have a result.
+    answered: Vec<bool>,
+}
+
+impl Waiting {
+    fn on(index: usize, blocks: &[AssistantBlock], interrupted: bool) -> Option<Self> {
+        let calls: Vec<_> = blocks
+            .iter()
+            .filter_map(|block| match block {
+                AssistantBlock::ToolCall(call) => Some(call.call_id.clone()),
+                _ => None,
             })
-            .unzip();
-        SessionSnapshot::new(
-            self.session,
-            messages,
-            ids,
-            self.turns,
-            self.last_message_id,
-            self.warnings,
-            self.model_errors,
-            self.retries,
-            self.reaped,
-            self.edits,
-            self.approvals,
-            self.questions,
-        )
+            .collect();
+        (!calls.is_empty()).then(|| Self {
+            index,
+            cut_short: interrupted.then(|| blocks.to_vec()),
+            answered: vec![false; calls.len()],
+            calls,
+        })
+    }
+
+    /// Take a result for `id`, unless every call of this id has one.
+    fn answer(&mut self, id: &CallId) -> bool {
+        let mut calls = self.calls.iter().zip(&mut self.answered);
+        let open = calls.find(|(call, answered)| *call == id && !**answered);
+        open.is_some_and(|(_, answered)| {
+            *answered = true;
+            true
+        })
+    }
+
+    /// What the conversation holds of a reply that was cut short.
+    fn visible(&self) -> Option<Vec<AssistantBlock>> {
+        let mut answered = self.answered.iter();
+        let blocks = self.cut_short.as_ref()?.iter();
+        let visible = blocks.filter(|block| match block {
+            AssistantBlock::ToolCall(_) => answered.next().is_some_and(|answered| *answered),
+            _ => true,
+        });
+        Some(visible.cloned().collect())
     }
 }
 
@@ -1135,7 +926,7 @@ pub(crate) fn without_tags(body: &str, tags: &[&str]) -> String {
     out
 }
 
-fn safe(value: &mut String) {
+pub(super) fn safe(value: &mut String) {
     if let std::borrow::Cow::Owned(clean) = display_safe(value) {
         *value = clean;
     }
@@ -1203,24 +994,6 @@ fn safe_blocks(blocks: Vec<AssistantBlock>) -> Vec<AssistantBlock> {
             AssistantBlock::ToolCall(call) => AssistantBlock::ToolCall(safe_call(call)),
         })
         .collect()
-}
-
-fn safe_escalation(mut detail: Escalation) -> Escalation {
-    for denial in &mut detail.denials {
-        safe(&mut denial.operation);
-        safe(&mut denial.target);
-    }
-    if let Some(grant) = &mut detail.grant {
-        for path in &mut grant.write {
-            safe(path);
-        }
-        if let Some(NetworkGrant::Hosts(hosts)) = &mut grant.network {
-            for host in hosts {
-                safe(host);
-            }
-        }
-    }
-    detail
 }
 
 #[cfg(test)]

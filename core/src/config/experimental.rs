@@ -9,12 +9,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Map, Value};
+use servo_agent_sdk::ConfigScope;
 
-use super::edit::check_applied;
 use super::error::ConfigError;
 use super::files::{self, KeyPath, Origins};
-use super::load::insert_at;
-use super::{ProjectConfigPolicy, PromptSetup, Sources, keys};
+use super::load::{Layers, insert_at};
+use super::{LoadedConfig, ProjectConfigPolicy, PromptSetup, Sources, keys, schema};
 
 /// The key of the block.
 pub(super) const ROOT: &str = "experimental";
@@ -55,11 +55,18 @@ impl Applied {
     }
 }
 
-/// Apply the `experimental` block of `layer`, which `source` holds, over the `base` that
-/// farther layers came to.
+/// Apply the `experimental` block of `layer`, which `source` holds, over the `base` of the
+/// farther layers. `shared` is as [`Layers::add_user`] takes it.
 ///
-/// The block is taken whole when this build takes all of it, and key by key otherwise.
-pub(super) fn apply(sources: &Sources, base: &Value, mut layer: Value, source: &Path) -> Applied {
+/// The block is taken whole when this build takes all of it, and key by key otherwise. What
+/// is asked is the read this layer is for, with the same layers and environment.
+pub(super) fn apply(
+    sources: &Sources,
+    base: &Layers,
+    mut layer: Value,
+    source: &Path,
+    shared: bool,
+) -> Applied {
     let block = layer.as_object_mut().and_then(|root| {
         let block = root.remove(ROOT);
         // Taking a key out can move the last one into its place.
@@ -87,6 +94,8 @@ pub(super) fn apply(sources: &Sources, base: &Value, mut layer: Value, source: &
         base,
         root: &layer,
         source,
+        shared,
+        is_refused: false,
         taken: Value::Object(Map::new()),
         ignored: Vec::new(),
     };
@@ -114,8 +123,10 @@ pub(super) fn apply(sources: &Sources, base: &Value, mut layer: Value, source: &
 /// What an [`Offer`] was made of and what it came to.
 struct Remembered {
     sources: Sources,
-    /// The base, the root of the file, and the block.
-    from: [Value; 3],
+    /// The layers below, lowest first, each with whose it is.
+    base: Vec<(ConfigScope, bool, Value)>,
+    /// The root of the file, and the block.
+    from: [Value; 2],
     taken: Value,
     ignored: Vec<KeyPath>,
 }
@@ -128,13 +139,19 @@ const MOST_ANSWERS: usize = 4;
 
 /// Make `offer` of `block`, or take the answer that an equal one had.
 fn remembered(offer: &mut Offer<'_>, block: &Value) {
+    let base = offer
+        .base
+        .sources
+        .iter()
+        .map(|layer| (layer.scope, layer.shared, layer.value.clone()));
+    let base: Vec<(ConfigScope, bool, Value)> = base.collect();
     let same = |answer: &Remembered| {
         answer.sources.env == offer.sources.env
             && answer.sources.cwd == offer.sources.cwd
             && answer.sources.plugins_check.map(|check| check as usize)
                 == offer.sources.plugins_check.map(|check| check as usize)
-            && [&answer.from[0], &answer.from[1], &answer.from[2]]
-                == [offer.base, offer.root, block]
+            && [&answer.from[0], &answer.from[1]] == [offer.root, block]
+            && answer.base == base
     };
     {
         let answers = ANSWERS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -145,13 +162,20 @@ fn remembered(offer: &mut Offer<'_>, block: &Value) {
         }
     }
     offer.make(block);
+    // Neither stays true once the person puts right what is not in these values: a config
+    // that is refused without the block, or a theme file.
+    let is_passing = offer.is_refused || !offer.ignored.is_empty() && block.get("theme").is_some();
+    if is_passing {
+        return;
+    }
     let mut answers = ANSWERS.lock().unwrap_or_else(PoisonError::into_inner);
     if answers.len() == MOST_ANSWERS {
         answers.remove(0);
     }
     answers.push(Remembered {
         sources: offer.sources.clone(),
-        from: [offer.base.clone(), offer.root.clone(), block.clone()],
+        base,
+        from: [offer.root.clone(), block.clone()],
         taken: offer.taken.clone(),
         ignored: offer.ignored.clone(),
     });
@@ -160,9 +184,12 @@ fn remembered(offer: &mut Offer<'_>, block: &Value) {
 /// The settings of a block as they are tried on this build.
 struct Offer<'a> {
     sources: &'a Sources,
-    base: &'a Value,
+    base: &'a Layers,
     root: &'a Value,
     source: &'a Path,
+    shared: bool,
+    /// Whether the config is refused without the block too.
+    is_refused: bool,
     taken: Value,
     ignored: Vec<KeyPath>,
 }
@@ -173,21 +200,31 @@ impl Offer<'_> {
             return;
         }
         // Settings that are refused without the block have an error of their own, which
-        // the read gives. Nothing can be said of the block then.
-        if self.accepts() {
+        // the read gives. The block applies then as far as its names and types are right.
+        self.is_refused = !self.accepts();
+        if !(self.is_refused && self.take(&[], block)) {
             self.each(&[], block);
         }
     }
 
     /// Whether this build takes the whole config with what was taken so far.
     fn accepts(&self) -> bool {
-        let mut candidate = self.base.clone();
-        files::merge(&mut candidate, self.taken.clone());
+        let mut candidate = self.taken.clone();
         files::merge(&mut candidate, self.root.clone());
-        check_applied(self.sources, self.source, &candidate).is_ok_and(|setup| {
+        if schema::check_layer(&candidate, self.source, false).is_err() {
+            return false;
+        }
+        if self.is_refused {
+            return true;
+        }
+        let mut origins = Origins::new();
+        files::collect_origins(&candidate, &mut Vec::new(), self.source, &mut origins);
+        let mut layers = self.base.clone();
+        layers.add_user(self.source, self.shared, candidate, &origins);
+        LoadedConfig::from_layers(self.sources.clone(), layers).is_ok_and(|config| {
             self.sources
                 .plugins_check
-                .is_none_or(|takes| takes(&setup, self.sources))
+                .is_none_or(|takes| takes(&config.prompt_setup(), self.sources))
         })
     }
 

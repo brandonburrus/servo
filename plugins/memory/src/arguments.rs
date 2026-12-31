@@ -27,15 +27,6 @@ pub(crate) enum Request {
 /// A line that cannot be read: what is wrong with it.
 type Usage = String;
 
-/// Whether `argv` only asks how the command is used.
-pub(crate) fn asks_help(argv: &[Option<String>]) -> bool {
-    let words: Vec<Option<&str>> = argv.iter().map(Option::as_deref).collect();
-    matches!(
-        words.as_slice(),
-        [Some("--help" | "-h")] | [Some(_), Some("--help" | "-h")]
-    )
-}
-
 pub(crate) fn name(word: &str) -> Result<String, Usage> {
     match is_name(word) {
         true => Ok(word.to_owned()),
