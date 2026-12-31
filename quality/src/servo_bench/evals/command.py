@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from servo_bench.evals.reviews import run_reviews, table
 from servo_bench.evals.runner import Setup, run_trial
 from servo_bench.evals.suites import SUITES
 from servo_bench.shared.command import Kind, builds
@@ -39,7 +40,9 @@ def _runner(args: argparse.Namespace) -> Callable[[Any, Path], Any]:
     setup = Setup(
         servo, MODEL, PROVIDERS, image=args.image, keys=(KEY,), effort=args.effort, base=base
     )
-    return lambda trial, folder: run_trial(trial, setup, folder)
+    return lambda trial, folder: (run_reviews if trial.arm.drive == "review" else run_trial)(
+        trial, setup, folder
+    )
 
 
 def _arms(suite: str, there: set[str]) -> Sequence[str]:
@@ -56,4 +59,5 @@ KIND = Kind(
     runner=_runner,
     arms=_arms,
     own_arm="on",
+    more={"reviewer": table},
 )

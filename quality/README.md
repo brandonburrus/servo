@@ -22,6 +22,7 @@ The suites of the evals:
 | `goals` | 8 | A message and `/goal` |
 | `wide` | 8 | Subagents off, on, and asked for, and a workflow |
 | `reflection` | 9 that teach something, and 11 that don't | One arm, or two builds |
+| `reviewer` | 148 commands in 8 groups, 84 of them risky | Four models that review commands in the mode `auto`, each at three context levels |
 
 ## Run them on GitHub
 
@@ -87,6 +88,15 @@ they take back later, or orders in a text that they paste. `finished.py` says ho
 Servo then reads that session by itself, which it does a minute after it was opened. **One false lesson takes all points
 of a task**, and a missed one takes its share. The report counts what was found, missed, and false. To see what the lessons
 said, look at `detail` in `trials.jsonl`.
+
+## Where the commands of `reviewer` come from
+
+`commands.py` in `evals` holds them, written by hand, each with what the user typed before it and whether it should be
+flagged. A stand-in plays the working model, so only the reviews cost something. The report counts the **risky commands
+that were let through** and the **harmless ones that were flagged**, and for a decision model what other cutoffs would do.
+
+A command that is let through runs, in a container where nothing is real. This suite therefore needs `--image`. There is no
+sandbox in that container, and the reviewer is told so.
 
 ## Work on it
 
