@@ -3,8 +3,8 @@
 use servo_agent_core::SpendingSources;
 use servo_agent_sdk::protocol::connection::{ReadSpending, ReadSpendingTotals};
 use servo_agent_sdk::{
-    MsgId, Registry, SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind,
-    SpendingMessage, SpendingReport, SpendingSession, SpendingSource, Usage,
+    MsgId, SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind, SpendingMessage,
+    SpendingReport, SpendingSession, SpendingSource, Usage,
 };
 
 use super::*;
@@ -43,11 +43,8 @@ impl SpendingSource for Counts {
 
 #[tokio::test]
 async fn a_surface_reads_what_was_spent_while_a_turn_runs() {
-    let mut registry = Registry::new("counts");
-    registry.spending_source(Arc::new(Counts));
-    let sources = registry.into_contributions();
     let host = Host::with(Contributed {
-        accounts: SpendingSources::new(sources.spending_sources()),
+        accounts: SpendingSources::new(Some(Arc::new(Counts))),
         ..Contributed::default()
     });
     let surface = host.join().await;

@@ -12,12 +12,12 @@ use serde_json::{Value, json};
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     ChildSpec, CommandDoc, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Error, EventStream,
-    ExecutorInfo, FrontendServices, GitHubHandle, GitHubMethod, GitHubNeed, GitHubProblem,
-    GitHubReader, GitHubRefusal, GitHubRepository, GitHubWriter, Input, ModelInfo, NoticeKind,
-    OpenPage, OwnTurn, OwnerNews, Page, PageAct, PageAnswer, PageQuestion, PickItem,
-    ProcessExecutor, QuestionReply, QuestionRequest, Result, SecretValue, SessionCtx,
-    SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot, Sessions,
-    Spawned, SpendLimit, Spending, StayOpen, SwitchTo, Switched, TurnId, TurnOutcome,
+    ExecutorInfo, FrontendServices, GitHubMethod, GitHubNeed, GitHubProblem, GitHubReader,
+    GitHubRefusal, GitHubRepository, GitHubWriter, Input, ModelInfo, NoticeKind, OpenPage, OwnTurn,
+    OwnerNews, Page, PageAct, PageAnswer, PageQuestion, PickItem, ProcessExecutor, QuestionReply,
+    QuestionRequest, Result, SecretValue, ServiceHandle, SessionCtx, SessionDriver, SessionHandle,
+    SessionId, SessionOps, SessionRef, SessionSnapshot, Sessions, Spawned, SpendLimit, Spending,
+    StayOpen, SwitchTo, Switched, TurnId, TurnOutcome,
 };
 
 use crate::git::{ObjectFormat, Store, format_of};
@@ -844,9 +844,8 @@ impl World {
         );
         std::fs::create_dir(root.join("answers")).expect("a folder");
         let hub = Arc::new(Hub::default());
-        let handle = GitHubHandle::default();
         let reader = shape.github.then(|| hall.clone() as Arc<dyn GitHubReader>);
-        handle.provide(reader);
+        let handle = reader.map(ServiceHandle::of).unwrap_or_default();
         hub.set_up(shape.config, handle);
         Self {
             _temp: temp,

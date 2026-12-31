@@ -66,7 +66,7 @@ impl Plugin for AutoMerge {
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let read = settings::Config::read(config)?;
         let host = config.host();
-        self.hub.set_up(read, host.github());
+        self.hub.set_up(read, host.service());
         let around = Around {
             trusted: host.project_trusted(),
             claims: host.servo_home().map(|home| home.join("auto-merge")),
@@ -83,7 +83,7 @@ impl Plugin for AutoMerge {
             hub: Arc::clone(&self.hub),
             around: around.clone(),
         }));
-        registry.auto_merge(Arc::new(app::App {
+        registry.service::<dyn servo_agent_sdk::AutoMerge>(Arc::new(app::App {
             hub: Arc::clone(&self.hub),
             around: around.clone(),
         }));

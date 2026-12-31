@@ -1,12 +1,12 @@
 use async_trait::async_trait;
 use serde_json::json;
-use servo_agent_sdk::{ContentPart, Message, PromptEnv};
 use servo_agent_sdk::{
     API_VERSION, Command, CommandActivity, CommandIo, CommandSpec, Error, Frontend, FrontendHost,
     FrontendServices, FrontendStart, Invocation, MIN_API_VERSION, PromptBlock, PromptContribution,
     Redaction, Redactor, SecretEntry, SecretStore, SecretValue, SessionHandle, SlashCommand,
     StatusContribution,
 };
+use servo_agent_sdk::{ContentPart, Message, PromptEnv};
 
 use super::*;
 use servo_agent_sdk::SecretsHandle;
@@ -187,10 +187,10 @@ impl Plugin for TestPlugin {
             registry.status(Arc::new(TestStatus(id)));
         }
         if self.store {
-            registry.secret_store(Arc::new(TestStore));
+            registry.service::<dyn servo_agent_sdk::SecretStore>(Arc::new(TestStore));
         }
         if self.redactor {
-            registry.redactor(Arc::new(TestRedactor));
+            registry.service::<dyn servo_agent_sdk::Redactor>(Arc::new(TestRedactor));
         }
         if let Some(api) = self.provider {
             registry.provider(Arc::new(TestProviderFactory(api)));

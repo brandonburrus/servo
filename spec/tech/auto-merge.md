@@ -410,7 +410,7 @@ What the owner's `/auto-merge` started is there as [`command.ran`](protocols.md)
 
 | Need | What there is |
 |---|---|
-| Reading GitHub | `GitHubReader`, which the `github` plugin contributes with `Registry::github_reader` and others reach by `HostContext::github`. It has a path under the project's repository, a GraphQL query, the end of a job's log, and the branches that a session left work on |
+| Reading GitHub | `GitHubReader`, which the `github` plugin contributes with `Registry::service` and others reach by `HostContext::service::<dyn GitHubReader>`. It has a path under the project's repository, a GraphQL query, the end of a job's log, and the branches that a session left work on |
 | Changing GitHub | `GitHubWriter`, which `GitHubReader::writer` gives where Servo's sign-in reaches the repository, and `GitHubReader::owners_writer` also where only `gh` does. It sends a body to a path under it or a GraphQL mutation, and has the password for Git |
 | A turn that a plugin starts in the background | `SessionOps::start_turn` with an `OwnTurn`: the plugin's words, text from outside with its name, and the cause for the activation note, which the log keeps as `WakeTrigger::Plugin` |
 | A question to the owner outside a turn | `SessionOps::ask_owner`. It keeps a [detached session](detached-sessions.md#what-counts-as-running) from being finished. `QuestionLook` has the line of warning, and whether the choices are all there is to answer |
@@ -424,7 +424,7 @@ What the owner's `/auto-merge` started is there as [`command.ran`](protocols.md)
 
 ### For an app
 
-A plugin that contributes an `AutoMerge` with `Registry::auto_merge` is asked by the session's host for a client that is not a terminal. The calls are those of the
+A plugin that contributes an `AutoMerge` with `Registry::service` is asked by the session's host for a client that is not a terminal. The calls are those of the
 [session connection](protocols.md#session-connection), and `session.auto_merge.*` in [`servo rpc`](rpc.md). Without the plugin they are refused with `not_available`.
 
 | Method | Params | Answer |

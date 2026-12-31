@@ -33,6 +33,7 @@ use std::sync::Arc;
 
 use servo_agent_sdk::{
     HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SlashCommandOptions, WidgetHost,
+    Widgets,
 };
 
 use hub::{Hub, Shown};
@@ -67,14 +68,14 @@ impl Plugin for WidgetsPlugin {
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
-        self.hub.set_up(config.host().github());
+        self.hub.set_up(config.host().service());
         registry.command(Arc::new(command::WidgetCommand(Arc::clone(&self.hub))));
         registry.slash_command_with(
             Arc::new(slash::WidgetsSlash(Arc::clone(&self.hub))),
             SlashCommandOptions::new().topic(HelpTopic::Setup),
         );
         registry.slash_command_source(Arc::new(source::Commands(Arc::clone(&self.hub))));
-        registry.widgets(Arc::new(Shown(Arc::clone(&self.hub))));
+        registry.service::<dyn Widgets>(Arc::new(Shown(Arc::clone(&self.hub))));
         hooks::register(registry, &self.hub);
         Ok(())
     }

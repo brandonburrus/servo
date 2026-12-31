@@ -10,7 +10,7 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::helpers::files;
 use servo_agent_sdk::{
-    GitHubHandle, GitHubReader, GitHubRepository, SessionCtx, SessionId, StayOpen, TurnId,
+    GitHubReader, GitHubRepository, ServiceHandle, SessionCtx, SessionId, StayOpen, TurnId,
 };
 use tokio::sync::{Notify, watch};
 use tokio::task::AbortHandle;
@@ -564,7 +564,7 @@ impl State {
 #[derive(Default)]
 pub(crate) struct Hub {
     config: Mutex<Config>,
-    github: Mutex<GitHubHandle>,
+    github: Mutex<ServiceHandle<dyn GitHubReader>>,
     track: Mutex<Option<Arc<Track>>>,
 }
 
@@ -578,7 +578,7 @@ pub(crate) struct Around {
 
 impl Hub {
     /// Go by what was just registered.
-    pub(crate) fn set_up(&self, config: Config, github: GitHubHandle) {
+    pub(crate) fn set_up(&self, config: Config, github: ServiceHandle<dyn GitHubReader>) {
         *lock(&self.config) = config;
         *lock(&self.github) = github;
     }
@@ -593,7 +593,7 @@ impl Hub {
     }
 
     pub(crate) fn reader(&self) -> Option<Arc<dyn GitHubReader>> {
-        lock(&self.github).reader()
+        lock(&self.github).get()
     }
 
     /// What is known of the session of `ctx`, which was started by a person.

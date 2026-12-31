@@ -15,7 +15,14 @@ fn registered(settings: serde_json::Value) -> Result<Contributions> {
 #[test]
 fn it_adds_a_source_of_text_a_command_and_the_status_of_its_model() {
     let contributions = registered(serde_json::json!({})).expect("registers");
-    assert_eq!(contributions.dictations()[0].item().id(), "voice");
+    assert_eq!(
+        contributions
+            .service::<dyn servo_agent_sdk::Dictation>()
+            .unwrap()
+            .item()
+            .id(),
+        "voice"
+    );
     let command = contributions.slash_commands()[0].item();
     assert_eq!(command.name(), "voice");
     assert!(command.is_for_surface());

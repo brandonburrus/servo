@@ -112,7 +112,7 @@ async fn one_that_fails_three_times_is_off_until_a_reload() {
             .unwrap_err()
             .starts_with("bad is off until /reload: it stopped")
     );
-    world.hub.set_up(GitHubHandle::default());
+    world.hub.set_up(ServiceHandle::default());
     until("it starts again", || {
         world.shown();
         world.host.started.lock().unwrap().len() > 3

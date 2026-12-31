@@ -25,11 +25,11 @@ use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayl
 use crate::hosted::{HostedJob, HostedWork, JobPost};
 use crate::lines::{LineOutcome, PluginLine, StartRequest};
 use crate::protocol::{
-    AgentDefinition, AgentWorktree, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter,
-    ContextEdit, ContextInfo, ContextUse, DEFAULT_MAX_DEPTH, Event, ForkTake, GrantDecision,
-    GrantId, ModelRole, PermissionId, PermissionMode, PromptSection, QuestionId, QuestionReply,
-    QuestionRequest, QueueId, QueuedInput, ReasoningEffort, SessionId, SessionSnapshot,
-    SpendLimits, StoppedBy, TurnId, TurnReason, UnsentInput,
+    AgentDefinition, AgentWorktree, ApprovalDecision, ApprovalId, ApprovalPolicy, ChildSpawnSpec,
+    CommandFilter, ContextEdit, ContextInfo, ContextUse, DEFAULT_MAX_DEPTH, Event, ForkTake,
+    GrantDecision, GrantId, ModelRole, PermissionId, PermissionMode, PromptSection, QuestionId,
+    QuestionReply, QuestionRequest, QueueId, QueuedInput, ReasoningEffort, SessionId,
+    SessionSnapshot, SpendLimits, StoppedBy, TurnId, TurnReason, UnsentInput,
 };
 use crate::spending::{SpendingReport, SpendingTotals};
 use async_trait::async_trait;
@@ -40,12 +40,41 @@ use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 
 use crate::{
-    GlobCheck, PermissionAnswer, PermissionCheck, PermissionPattern, PermissionReport, Result,
+    Error, GlobCheck, PermissionAnswer, PermissionCheck, PermissionPattern, PermissionReport,
+    Result,
 };
 
 pub(crate) use crate::paths::PLUGIN_STATE_DIR;
 
-/// What a plugin asks for when it starts a session of its own.
+/// Whose files an agent works on.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AgentWorkspace {
+    /// Those of the session that starts it.
+    #[default]
+    Given,
+    /// Those of a git worktree of its own, which is made for it.
+    Own,
+    /// Those of this worktree, from [`start_worktree`](SessionOps::start_worktree), which it
+    /// does not own.
+    Shared(AgentWorktree),
+}
+
+impl AgentWorkspace {
+    /// A worktree of its own when `own` says so, and else what it is given.
+    #[must_use]
+    pub fn own_if(own: bool) -> Self {
+        if own { Self::Own } else { Self::Given }
+    }
+}
+
+/// What a plugin asks for when it starts a session of its own: a child with
+/// [`spawn`](SessionOps::spawn), or an agent with
+/// [`start_child`](SessionOps::start_child).
+///
+/// A child takes less than an agent. What the one that is asked for does not take is refused,
+/// see [`check_child`](Self::check_child) and [`check_agent`](Self::check_agent).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct ChildSpec {
@@ -93,13 +122,9 @@ pub struct ChildSpec {
     /// own system prompt and model.
     #[serde(default)]
     pub fork: bool,
-    /// Give an agent a git worktree of its own.
+    /// Whose files an agent works on.
     #[serde(default)]
-    pub worktree: bool,
-    /// Have an agent work in this worktree, from
-    /// [`start_worktree`](SessionOps::start_worktree), which it does not own.
-    #[serde(default)]
-    pub shared_worktree: Option<AgentWorktree>,
+    pub workspace: AgentWorkspace,
     /// Give an agent no write access to the project. A child of a read-only session
     /// is read-only whether this is set or not.
     #[serde(default)]
@@ -220,8 +245,7 @@ impl ChildSpec {
             label: None,
             definition: None,
             fork: false,
-            worktree: false,
-            shared_worktree: None,
+            workspace: AgentWorkspace::Given,
             read_only: false,
             allow_unenforced_read_only: false,
             limits: SpendLimits::default(),
@@ -241,8 +265,7 @@ impl ChildSpec {
         with_label => label: Option<String>,
         with_definition => definition: Option<AgentDefinition>,
         with_fork => fork: bool,
-        with_worktree => worktree: bool,
-        with_shared_worktree => shared_worktree: Option<AgentWorktree>,
+        with_workspace => workspace: AgentWorkspace,
         with_read_only => read_only: bool,
         with_allow_unenforced_read_only => allow_unenforced_read_only: bool,
         with_limits => limits: SpendLimits,
@@ -253,6 +276,219 @@ impl ChildSpec {
         with_program => program: Option<crate::protocol::AgentProgram>,
         with_brief => brief: AgentBrief,
     );
+
+    /// Refuse what only an agent takes: a child that is none would start without it.
+    ///
+    /// # Errors
+    ///
+    /// The spec asks for something that [`SessionOps::spawn`] does not give.
+    pub fn check_child(&self) -> Result<()> {
+        // No `..`, so that a new field is placed here.
+        let Self {
+            task: _,
+            system_prompt: _,
+            model: _,
+            model_role: _,
+            no_tools: _,
+            commands: _,
+            cwd: _,
+            max_depth: _,
+            limits: _,
+            instructions,
+            skills,
+            effort,
+            label,
+            definition,
+            fork,
+            workspace,
+            read_only,
+            allow_unenforced_read_only,
+            max_running,
+            assignment,
+            step,
+            job,
+            program,
+            brief,
+        } = self;
+        let given = [
+            (*fork, "a copy of this conversation"),
+            (*workspace != AgentWorkspace::Given, "a worktree"),
+            (
+                *read_only || *allow_unenforced_read_only,
+                "read-only access",
+            ),
+            (effort.is_some(), "an effort"),
+            (instructions.is_some(), "instructions"),
+            (!skills.is_empty(), "skills"),
+            (*brief != AgentBrief::default(), "a brief"),
+            (label.is_some(), "a label"),
+            (definition.is_some(), "a definition"),
+            (max_running.is_some(), "a limit on running agents"),
+            (assignment.is_some() || job.is_some(), "work for a job"),
+            (step.is_some(), "a step of a workflow"),
+            (program.is_some(), "a program"),
+        ];
+        match given.into_iter().find(|(is_given, _)| *is_given) {
+            None => Ok(()),
+            Some((_, what)) => Err(Error::Invalid(format!(
+                "only an agent can have {what}; start one with start_child"
+            ))),
+        }
+    }
+
+    /// Refuse what an agent cannot have at once.
+    ///
+    /// # Errors
+    ///
+    /// The spec asks for a copy of the conversation with a setup of its own, or for a
+    /// read-only agent with a worktree of its own.
+    pub fn check_agent(&self) -> Result<()> {
+        let own_setup = self.system_prompt.is_some()
+            || self.instructions.is_some()
+            || !self.skills.is_empty()
+            || self.model.is_some()
+            || self.effort.is_some()
+            || self.definition.is_some();
+        if self.fork && own_setup {
+            return Err(Error::Invalid(
+                "a copy of this conversation keeps its model, effort and instructions".to_owned(),
+            ));
+        }
+        if self.read_only && self.workspace == AgentWorkspace::Own {
+            return Err(Error::Invalid(
+                "a read-only agent cannot have a worktree".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// What the log keeps of it, with what may be a secret taken out by `redact`. `granted` is
+    /// the commands that the child came up with, once it did.
+    ///
+    /// The host adds what it found out: the worktree it made, whether anything holds a
+    /// read-only agent to that, and the version of a program.
+    #[must_use]
+    pub fn record(
+        &self,
+        granted: Option<&[String]>,
+        redact: impl Fn(&str) -> String,
+    ) -> ChildSpawnSpec {
+        // No `..`, so that a new field is recorded, or said not to be.
+        let Self {
+            task,
+            system_prompt,
+            model,
+            model_role,
+            no_tools,
+            commands,
+            cwd,
+            max_depth,
+            instructions,
+            skills,
+            effort,
+            definition,
+            fork,
+            workspace,
+            read_only,
+            limits,
+            max_running,
+            step,
+            // The event that holds the record has them, or the run and the job they are of.
+            label: _,
+            assignment: _,
+            job: _,
+            // It is in the agent's own log.
+            brief: _,
+            // The host says how each came out.
+            allow_unenforced_read_only: _,
+            program: _,
+        } = self;
+        let mut record = ChildSpawnSpec::new(redact(task));
+        record.system_prompt = system_prompt.as_deref().map(&redact);
+        record.model.clone_from(model);
+        record.model_role = (*model_role != ModelRole::Default).then_some(*model_role);
+        record.no_tools = *no_tools;
+        record.commands = commands.clone();
+        record.granted = granted.map(<[String]>::to_vec);
+        record.cwd = cwd.as_ref().map(|cwd| cwd.display().to_string());
+        record.max_depth = *max_depth;
+        record.instructions = instructions.as_deref().map(&redact);
+        record.skills = skills.iter().map(|name| redact(name)).collect();
+        record.effort.clone_from(effort);
+        record.definition.clone_from(definition);
+        record.fork = *fork;
+        record.worktree = match workspace {
+            AgentWorkspace::Shared(worktree) => Some(worktree.clone()),
+            AgentWorkspace::Given | AgentWorkspace::Own => None,
+        };
+        record.read_only = *read_only;
+        record.limits = *limits;
+        record.max_running = *max_running;
+        record.step = step.as_deref().map(&redact);
+        record
+    }
+
+    /// What an agent is opened with again: `task`, and otherwise what [`record`](Self::record)
+    /// kept.
+    #[must_use]
+    pub fn recorded(record: &ChildSpawnSpec, task: String) -> Self {
+        // No `..`, so that a new field comes back too.
+        let ChildSpawnSpec {
+            // What it was first told.
+            task: _,
+            system_prompt,
+            model,
+            model_role,
+            no_tools,
+            commands,
+            // The host reads the commands it came up with from the record.
+            granted: _,
+            cwd,
+            max_depth,
+            instructions,
+            skills,
+            effort,
+            definition,
+            fork,
+            read_only,
+            unenforced,
+            limits,
+            worktree,
+            max_running,
+            step,
+            program,
+        } = record.clone();
+        Self {
+            task,
+            system_prompt,
+            model,
+            model_role: model_role.unwrap_or_default(),
+            no_tools,
+            commands,
+            cwd: cwd.map(PathBuf::from),
+            max_depth,
+            instructions,
+            skills,
+            effort,
+            label: None,
+            definition,
+            fork,
+            workspace: match worktree {
+                None => AgentWorkspace::Given,
+                Some(worktree) if worktree.shared => AgentWorkspace::Shared(worktree),
+                Some(_) => AgentWorkspace::Own,
+            },
+            read_only,
+            allow_unenforced_read_only: unenforced,
+            limits,
+            max_running,
+            assignment: None,
+            step,
+            job: None,
+            program: program.map(|program| program.name),
+            brief: AgentBrief::default(),
+        }
+    }
 
     /// Run the child on a system prompt of its own.
     #[must_use]
