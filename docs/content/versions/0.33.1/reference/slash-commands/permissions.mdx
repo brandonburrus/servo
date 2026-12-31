@@ -1,0 +1,274 @@
+---
+title: /permissions
+description: "Look through and change what decides a command before it runs: the mode, your rules, the reviewer's decisions, and the sandbox."
+order: 40
+---
+
+`/permissions` opens a page with everything that decides whether a command may
+run in this session. You can change the mode and your rules there, and ask what
+would happen to a command without running it.
+
+```text
+/permissions [ls]
+/permissions all | auto | manual
+/permissions forget <glob> | <port> | --all
+```
+
+| Form | Action |
+|---|---|
+| `/permissions`, `ls`, `list` | Open the page. |
+| `all` | Run every command no rule stops. |
+| `auto` | Have a [model review](/docs/use/permissions/#have-a-model-review-commands) a command no rule decides. The default. |
+| `manual` | Ask before a command no rule allows. |
+| `forget <glob>` | Take back one answer, spelled as the page shows it; a port takes back that local listen grant for the session and project. |
+| `forget --all` | Take back every session answer and session port grant; project grants stay. |
+
+`rm`, `remove`, and `delete` do the same as `forget`. Anything else is refused
+with the forms the command takes, and changes nothing.
+
+The page and each form work while a turn is running. A change applies from the
+next command.
+
+## The page
+
+It opens on four parts, with what each one comes to beside its name. `Enter`
+goes into a part, and `Esc` goes back. A terminal narrower than 110 columns shows
+the list alone, and `Enter` opens the details first.
+
+| Part | Shows |
+|---|---|
+| Mode | `All`, `Auto`, and `Manual`, with a dot at the one in use, and who set it. |
+| Rules | What is refused, what asks you first, what runs, what you allowed for this session, and what Servo decides by itself. |
+| Reviews | The last 20 commands a model reviewed in `auto` mode, newest first. |
+| Sandbox | What commands can change, read, and reach once they run. |
+
+| Key | Action |
+|---|---|
+| `Enter` | Use the selected mode, change the selected rule, or make a rule from the selected review. |
+| `Ctrl+S` | On a mode, use it and make it your default for new sessions. |
+| `r` | On `Auto`, [change the reviewer](#change-the-reviewer). |
+| `a` | Add a rule. |
+| `c` | Check a command. |
+| `/` | Search all four parts. |
+
+### Change the reviewer
+
+`r` on `Auto` lists the models that could review commands in `auto` mode. A dot marks
+the one that does now.
+
+| Part | Lists |
+|---|---|
+| Made for decisions | TypeSafe's Jev, at each provider you can ask it through. It answers yes or no with a probability, and writes no reasons. |
+| Your models | The models your config names, then the one that reviews when you choose none. |
+| All models | Opens the list that [`/model`](/reference/slash-commands/model/) shows, to choose any other model or add a provider. |
+
+The details of each say what it costs, whether its key is set up, and which companies
+receive your commands when it reviews. For a decision model they also say from which
+probability a command is held back.
+
+`Enter` uses the selected model. If a company would receive your commands for the first
+time, Servo says what it gets and asks before it changes anything. A model that needs a
+key asks for it next, and the key goes to the keychain.
+
+The choice is saved as `model.permissions` in `~/.servo/config.json`, and reviews the next
+command.
+
+### Change a rule
+
+`Enter` on a rule offers `Refuse it`, `Ask me first`, `Run it`, and
+`Remove the rule`. Servo writes the change to `~/.servo/config.json`, and
+you don't need `/reload`.
+
+`a` adds a rule in three steps: what it is about, which command or file, and what
+should happen. A file name alone, such as `.env`, covers that name anywhere in
+the project.
+
+For something you allowed for this session, `Enter` offers `Keep it for good`,
+which makes it a rule in your config, and `Take it back`.
+
+A rule from a project's `.servo.json` or from `-c` can be read here but not
+changed. Its details name where it comes from.
+
+### Check a command
+
+`c` says what would happen to a command while you type it: whether it would run,
+ask you, be refused, or go to the reviewer. Each part of a longer line is listed
+with the rule or the mode that decides it. One refused part refuses the whole
+line. Nothing is run, and no model is asked.
+
+The answer holds for this session, including what you allowed in it. To check a
+command from a shell, use
+[`servo permissions check`](/reference/commands/permissions/).
+
+### Reviews
+
+Each review says whether the command ran or was held back, why, and what the
+reviewer noticed, with how sure it was when the model says so. `Enter` makes a
+rule for the command, so that it is not reviewed again. It is not offered when no
+single rule could name the command.
+
+### Sandbox
+
+| Row | Shows |
+|---|---|
+| Files | The folders commands can change, and what they cannot read. |
+| Network | Whether commands can reach any address, only some hosts, or none. |
+| When it stops a command | Whether you are asked about a [rerun with more access](/docs/use/sandbox/#approve-a-rerun-of-a-refused-command), and what happens when nobody is there to ask. |
+| Given this session | Each rerun that was allowed, when, by whom, and what it could reach. |
+| Outside the sandbox | Your own MCP servers and commands from plugins, which run without these limits. A project's MCP servers have the limits. |
+
+[`/sandbox`](/reference/slash-commands/sandbox/) opens the page on this part. The
+reruns include those of earlier runs of a resumed session. An
+agent's reruns are in the agent's own log and are not listed here.
+
+## How rules match a command
+
+A rule for a command is a key of
+[`permissions.commands`](/reference/configuration/sandbox-and-permissions/#command-and-file-globs).
+
+| A line has | How rules apply |
+|---|---|
+| Any words after the rule | They are covered. `git push` covers `git push origin main` but not `git pushy`. |
+| Options before the subcommand | An `ask` or `deny` rule covers them: `git push` covers `git -C api push`. An `allow` rule does not. |
+| `*` in the rule | It matches any characters, spaces included. `git * push` covers `git -C api push`. |
+| Several commands | Each one counts. `cd api && git push`, `echo $(git push)`, and `bash -c 'git push'` all match `git push`. `echo 'git push'` does not, because it only prints the words. |
+| A path before the name | It does not hide the name: `rm` covers `/bin/rm`. An `allow` rule covers a path only when that is the program `PATH` would find, or when the rule spells out the path. |
+| A word known only when the line runs | It counts against the command. `git $ACTION` could be a push, so `"git push": "ask"` asks about it. |
+| A Servo command, such as `mcp-github` | It matches too, even when a script calls it. |
+| A command started as a [background job](/docs/use/background-jobs/) | It is checked as well, so `"npm install": "ask"` still asks. |
+
+One refused command refuses the whole line, and nothing on the line runs.
+
+### Lines that cannot be read
+
+Some lines cannot be read ahead of time, such as `eval "$CMD"`, a command whose name is a
+variable, or `curl ... | bash`. Servo asks about those once any `ask` or `deny` rule
+exists, and always in `manual` mode. The answers are to refuse the line or to run it once.
+
+In `auto` mode the model is first told which part Servo cannot tell, and to write that part
+out.
+
+## Commands that are always refused
+
+These are refused in every mode, also in `servo run` and in agents. The Rules part of
+the page lists them under Built in.
+
+| Command | Refused when |
+|---|---|
+| `sudo`, `doas`, `su`, `pkexec`, `run0` | Always. |
+| `rm -r`; `chmod`, `chown`, and `chgrp` with `-R`; `mv` | It names a guarded folder, or everything in one, such as `~/*`. |
+| `find` with `-delete` or `-exec rm` | It starts at a guarded folder and has no test that picks files, such as `-name`. |
+| `mkfs`, `newfs`, `mke2fs`, `mkswap`, `shred`, `blkdiscard`, `wipefs -a`, `dd of=`, `tee`, `cp`, `>` | It writes to a disk in `/dev`. |
+| `diskutil` | It erases, partitions, or reformats, or deletes an APFS container or volume. |
+| `shutdown`, `reboot`, `halt`, `poweroff`, `systemctl reboot`, `init 0` | Always, except `shutdown -c` and `--help`. |
+| `kill -9 -1` | It signals every process. |
+| A function that pipes itself into itself | Always. |
+
+The guarded folders are `/`, your home folder, every folder that it is in, and system
+folders such as `/etc`, `/usr`, `/usr/local`, `/var`, `/Applications`, and `/System`.
+A folder inside one, such as `/usr/local/go`, is not guarded by itself.
+
+- An `allow` or `ask` rule in your own config takes over when its words name the harm:
+  `"sudo"`, `"sudo apt-get"`, `"rm -rf /usr/local"`, or `"dd * of=/dev/disk4"`. Write
+  the home folder as its full path.
+- `"rm"` or `"*"` allows none of them, and neither does a rule in a project's file.
+- `"sudo": "allow"` covers `sudo` alone. `sudo rm -rf /` is still refused.
+- For `>`, use a file rule that starts with `/dev/`, such as `"/dev/disk4": "allow"`.
+- A function that copies itself cannot be allowed.
+- A path known only when the line runs, as in `rm -rf "$DIR"`, is not refused.
+- Lines you type with `!` are not checked.
+
+## Commands that only read
+
+In `manual` and `auto`, a built-in list of commands that only read runs without a
+question or a review. The Rules part of the page has the whole list. An `ask` or
+`deny` rule still applies to a listed command, and
+[`permissions.read_only_commands`](/reference/configuration/sandbox-and-permissions/#permissions)
+turns the list off.
+
+The list accepts known options only, so `sort` runs and `sort -o out.txt` does not.
+These are not covered either:
+
+- Writing to a file with `>`, even with no command in front of it.
+- Setting a variable on the line.
+- Running a program of the same name from the project.
+
+`git` counts only in the sandbox, on a line where every command only reads. It is not
+covered in a repository that has submodules or whose configuration names a program
+`git` would run.
+
+When commands
+[share a shell](/docs/understand/how-a-turn-works/#one-tool-many-commands), a variable
+that one exports can change what a later one runs. For example, `GIT_EXTERNAL_DIFF`
+names a program that `git diff` starts. Once a command there changes a variable Servo
+does not know to be harmless, every later command in that shell asks. Activating a
+virtual environment does not turn the list off, but `git` asks afterwards.
+
+### Servo's own commands
+
+| Command | `manual` | `auto` |
+|---|---|---|
+| One that stays inside the session, such as editing the context or reading a job's log | Runs | Runs |
+| An MCP tool that its server marks as read-only | Runs | Runs |
+| Starting an agent, or sending one a message | Asks | Runs, because every command the agent runs is reviewed |
+| Starting a job | Asks | Reviewed |
+
+## The question
+
+A command that needs an answer opens a question in place of the prompt. It shows the
+whole line with the part that raised it. Nothing on the line has run yet, and its time
+limit does not start until you answer.
+
+| Row | Shown when |
+|---|---|
+| `Folder:` | The command asks to run somewhere other than the session's folder. |
+| `Shell:` | The command shares a shell with earlier ones. It names the shell, and any variables those commands changed, because they can make a familiar command do something else. |
+
+| Answer | Effect |
+|---|---|
+| `No` | Refuses the line. `Tab` first adds a reason for the model. |
+| `Once` | Runs this line. |
+| `This session` | Runs it and stops asking about that command in this session. |
+| `Always` | Runs it and adds an `allow` rule to the user config, in force at once. If the file cannot be written, the answer holds for this session and Servo says why. |
+
+- `This session` and `Always` suggest a rule that you can edit first. When one line
+  raises several questions, you answer once and settle on one rule for each command.
+- `Always` is left out when an `ask` rule raised the question, because that rule would
+  still win, and when the question is about a file.
+- A long line has to be scrolled to its end with `PageDown` before any answer but
+  `No` is offered.
+- `Esc` answers no, and `Ctrl+C` also stops the turn. In a question from an agent,
+  `Ctrl+C` refuses the agent's command and leaves your own turn running.
+- Stopping an agent withdraws its question.
+
+## Setting the mode
+
+The mode you set is saved with the session, so a resume and a fork keep it. It
+can be looser than the one a project asks for. The page then names the project's
+mode and its file. `permissions.mode` in your config sets the mode of new
+sessions, and [`Ctrl+P`](/reference/configuration/keybinds/#prompt) moves to the
+next mode.
+
+`auto` is refused, with the reason, when the reviewer could not work: no usable
+model or key, the `reviewer` plugin turned off, or a cost limit with no known price
+for the reviewer. `Ctrl+P` then goes on to `manual`. For the same reasons, a session of an
+owner who set no mode starts in `manual`.
+
+## Forgetting an answer
+
+`forget` drops answers given for this session, and says how many. A command it
+covered is decided anew. A glob that matches no answer is a warning and changes
+nothing.
+
+A rule in your config is not an answer. Remove it on the page, or from a shell
+with [`servo config unset`](/reference/commands/config/#servo-config-unset-key),
+such as `servo config unset 'permissions.commands."git push"'`.
+
+## See also
+
+- [Permissions](/docs/use/permissions/)
+- [config.json](/reference/configuration/sandbox-and-permissions/#permissions)
+- [`servo permissions check`](/reference/commands/permissions/)
+- [`servo run`](/reference/commands/run/#commands-that-need-permission)
+- [`/sandbox`](/reference/slash-commands/sandbox/)
+- [Slash commands](/reference/slash-commands/)

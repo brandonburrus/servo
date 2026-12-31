@@ -16,7 +16,7 @@ use servo_agent_sdk::packages::{
 };
 use servo_agent_sdk::{
     ConfiguredHook, Error, HandlerCtx, HookOutcome, HookPayload, HookPoint, HostContext, Result,
-    SecretsHandle,
+    SecretsHandle, helpers,
 };
 use tokio::process::Command;
 
@@ -158,7 +158,9 @@ impl PackagedHandler {
                 command
             }
             PackageProgram::Shell(line) => {
-                let mut command = Command::new("bash");
+                let bash = helpers::program::find("bash", ctx.cwd())
+                    .map_err(|error| Error::Invalid(error.to_string()))?;
+                let mut command = Command::new(bash);
                 command.arg("-c").arg(line);
                 command
             }
