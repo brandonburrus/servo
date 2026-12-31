@@ -101,7 +101,7 @@ pub(super) async fn keep(
             agents: u32::try_from(session.agent_load().running).unwrap_or(u32::MAX),
             surfaces: u32::try_from(shown).unwrap_or(u32::MAX),
             attended: in_view,
-            line: match waiting.first() {
+            line: match holding_up(&waiting) {
                 Some(question) => asks(question),
                 None => need.and_then(wants).or_else(|| doing.line(&activity)),
             }
@@ -262,6 +262,20 @@ fn first_words(text: &str) -> Option<String> {
         .map(|line| line.trim_matches(marks))
         .find(|line| !line.is_empty())
         .map(str::to_owned)
+}
+
+/// The oldest question that holds up the work, or else the oldest one.
+fn holding_up(waiting: &[Event]) -> Option<&Event> {
+    let is_later = |it: &&Event| {
+        matches!(
+            it.payload,
+            EventPayload::QuestionRequested { later: true, .. }
+        )
+    };
+    waiting
+        .iter()
+        .find(|it| !is_later(it))
+        .or_else(|| waiting.first())
 }
 
 /// What the owner is asked by `question`, which waits for them, in one line.

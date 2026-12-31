@@ -216,6 +216,8 @@ fn asked() -> App {
         look,
         page: None,
         agent: None,
+        steps: Vec::new(),
+        later: false,
     }));
     app
 }

@@ -44,11 +44,13 @@ disabled.
 
   It exits with 0 when every picture is shown, 1 when one or more are not, and 2 when it
   is used wrongly.
-- The owner-only `ask-user` command, which asks the person at the session one question and
+- The owner-only `ask-user` command, which asks the person at the session one or more questions and
   prints the answer as ordinary output:
 
   ```text
-  ask-user [-t <title>] [-c|-s <choice> [-d <detail>]]... [-m] [--] <question>...
+  ask-user [--later] <question> [--and <question>]...
+  ask-user --take-back <id>
+  <question>: [-t <title>] [-m] [-c|-s|-r <choice> [-d <detail>] [-p <preview>]]... [--] <words>...
   ```
 
   | Option | What it does |
@@ -57,7 +59,12 @@ disabled.
   | `-c`, `--choice <choice>`, `--choice=<choice>` | Offers a one-line choice. May repeat. |
   | `-s`, `--selected <choice>`, `--selected=<choice>` | Offers a choice that starts selected. Requires `--multiple`. |
   | `-d`, `--detail <text>`, `--detail=<text>` | Says more about the choice before it. The person sees it while they are on that choice. |
+  | `-r`, `--recommend <choice>`, `--recommend=<choice>` | Offers a choice that is marked as recommended, where the selection starts. One for each question, and not with `--multiple`. |
+  | `-p`, `--preview <text>`, `--preview=<text>` | Shows what the choice before it looks like, up to 100 lines and 8 KiB. When it is one fenced block of Markdown, its language colors the text. |
   | `-m`, `--multiple` | Makes the question multi-select. Requires at least one choice. |
+  | `--and` | Starts another question with options of its own. Up to 4 in one call, and each needs a title that no other has. |
+  | `--later` | Prints an ID and returns at once. See [Questions that wait](#questions-that-wait). Goes before the first question. |
+  | `--take-back <id>` | Withdraws a question that waits. Stands alone. |
 
   Titles and choices are trimmed, must be non-blank and single-line, and choices
   must be distinct. Options come before the first positional argument. A
@@ -79,10 +86,21 @@ disabled.
   stdout. An answered question prints to stdout with a final newline when one is
   missing.
 
+  Several questions print as one answer, with each title in brackets above its own answer
+  and `(not answered)` where the person left one out:
+
+  ```text
+  [Storage]
+  SQLite
+
+  [Naming]
+  (not answered)
+  ```
+
   `ask-user` is absent from headless and child sessions, which have no owner,
   and a direct invocation there is refused. Its question events and snapshot
-  records carry the redacted question, optional title, choices, multi-select
-  flag, and outcome, never the answer or context.
+  records carry the redacted questions, titles, choices, previews, multi-select
+  flags, and outcome. They never carry the answer or context, except for a question that waits.
 
 - The `chat_completions`, `messages`, `responses`, `generate_content`, and
   `interactions` provider factories registered for `providers.*.api`, and the `none` executor factory registered for `sandbox.mode`.
@@ -90,6 +108,24 @@ disabled.
   sends the folded messages unchanged and is selected internally with no config
   key.
 - The core system prompt blocks and their budget accounting.
+
+## Questions that wait
+
+`ask-user --later` prints an ID and returns, so the model goes on with what doesn't depend on
+the answer:
+
+```text
+q_7 is waiting for the user. Go on with what does not depend on it. The answer comes as a message.
+```
+
+- The answer comes as a message before the model's next request. In an idle session it starts
+  a turn. A refusal is told with the next request and starts none.
+- The question stays open when its call, its turn, or the session ends, and after an
+  interrupt. A resumed session still has it. A fork doesn't.
+- At most 3 can wait. Withdrawn ones count until you send a message or answer one.
+- `--take-back <id>` exits 0 when the question is withdrawn. It exits 1 when the question was
+  answered or declined already, or is unknown.
+- The answer is written to the session's log, with known secrets redacted. It approves nothing.
 
 ## Pictures from commands
 

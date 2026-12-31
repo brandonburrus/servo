@@ -5,6 +5,7 @@
 //! each choice says all that it does. Nothing that the model or a repository wrote can be
 //! taken for Servo's words: it is spelled out, and stands as code or is escaped.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
@@ -13,7 +14,7 @@ use servo_agent_sdk::view::{GrantBlock, PermissionBlock, QuestionBlock, SandboxB
 use servo_agent_sdk::{
     ApprovalDecision, AskingAgent, Escalation, GrantDecision, GrantRequest, NetworkGrant,
     PermissionAccess, PermissionAnswer, PermissionCause, PermissionItem, PermissionKind,
-    PermissionPattern, QuestionReply, is_hidden,
+    PermissionPattern, QuestionReply, is_hidden, preview_of,
 };
 
 use crate::acp::{ChoiceKind, FormAnswer, PermissionChoice, PermissionOutcome};
@@ -414,60 +415,143 @@ pub(crate) fn elsewhere(asked: &QuestionBlock, session: &str) -> String {
     )
 }
 
-pub(crate) fn question(asked: &QuestionBlock) -> Form {
-    let said = [&asked.title, &asked.look.warning];
-    let agent = asked.agent.iter();
-    let agent = agent.map(|agent| spelled(&format!("Agent {} ({})", agent.id, agent.label)));
-    let said = said.into_iter().flatten().map(|text| spelled(text));
-    let mut message: Vec<String> = agent.chain(said).collect();
-    message.push(spelled(&asked.question));
-    let message = message.join("\n\n");
-    let mut fields = Map::new();
-    let mut required = Vec::new();
-    if asked.choices.is_empty() {
-        fields.insert(
-            ANSWER.to_owned(),
-            json!({"type": "string", "title": "Answer"}),
-        );
-        if !asked.allow_blank {
-            required.push(ANSWER);
-        }
-    } else {
-        let offered: Vec<Value> = asked
-            .choices
-            .iter()
-            .enumerate()
-            .map(|(at, choice)| json!({"const": choice, "title": titled(asked, at)}))
-            .collect();
-        let mut field = match asked.multiple {
-            true => json!({
-                "type": "array", "title": "Choices", "minItems": usize::from(!takes_words(asked)),
-                "items": {"anyOf": offered},
-            }),
-            false => json!({"type": "string", "title": "Choice", "oneOf": offered}),
-        };
-        let picked = asked.look.picked.iter();
-        let picked: Vec<_> = picked.filter_map(|at| asked.choices.get(*at)).collect();
-        if asked.multiple && !picked.is_empty() {
-            field["default"] = json!(picked);
-        }
-        fields.insert(CHOICE.to_owned(), field);
-        if !asked.look.only_choices {
-            fields.insert(
-                ANSWER.to_owned(),
-                json!({"type": "string", "title": match asked.own_words {
-                    true => "Anything to add, or an answer in your own words",
-                    false => "Anything to add",
-                }}),
-            );
-        }
-        if !takes_words(asked) {
-            required.push(CHOICE);
+/// What the chat says of a question that waits, whose form comes when the turn is over.
+pub(crate) fn waits(asked: &QuestionBlock) -> String {
+    let named = named_question(asked);
+    format!("Servo has a question for you and goes on with its work: {named}")
+}
+
+fn named_question(asked: &QuestionBlock) -> String {
+    match asked.steps.is_empty() {
+        true => plain(&asked.question),
+        false => {
+            let words = asked.steps.iter().map(|step| plain(&step.question));
+            words.collect::<Vec<_>>().join(" ")
         }
     }
+}
+
+/// What the choices look like, for the chat above the form, which has no place for it.
+pub(crate) fn previews(asked: &QuestionBlock) -> Option<String> {
+    let parts = parts(asked);
+    let shown = parts.iter().flat_map(|part| {
+        let shown = part.choices.iter().zip(&part.look.previews);
+        let shown = shown.filter(|(_, preview)| !preview.trim().is_empty());
+        shown.map(|(choice, preview)| {
+            let (text, language) = preview_of(preview);
+            let is_word = |c: char| c.is_ascii_alphanumeric() || "+-#".contains(c);
+            let language = language.filter(|it| it.chars().all(is_word));
+            let lines: Vec<String> = text.lines().map(spelled).collect();
+            format!(
+                "Preview of {}:\n\n{}",
+                code(choice),
+                block(&lines.join("\n"), language.unwrap_or_default())
+            )
+        })
+    });
+    let shown: Vec<String> = shown.collect();
+    (!shown.is_empty()).then(|| shown.join("\n\n"))
+}
+
+/// The questions that are asked together, each as if it was asked by itself.
+fn parts(asked: &QuestionBlock) -> Vec<Cow<'_, QuestionBlock>> {
+    if asked.steps.is_empty() {
+        return vec![Cow::Borrowed(asked)];
+    }
+    let parts = asked.steps.iter().map(|step| {
+        let (id, call) = (asked.question_id.clone(), asked.call_id.clone());
+        let mut part = QuestionBlock::new(id, call, step.question.clone());
+        part.title = Some(step.title.clone());
+        part.choices.clone_from(&step.choices);
+        part.multiple = step.multiple;
+        part.own_words = step.own_words;
+        part.look = step.look.clone();
+        Cow::Owned(part)
+    });
+    parts.collect()
+}
+
+/// The name of a field of the question at `at`, when several are asked.
+fn field_of(name: &str, at: Option<usize>) -> String {
+    match at {
+        Some(at) => format!("{name}_{}", at + 1),
+        None => name.to_owned(),
+    }
+}
+
+pub(crate) fn question(asked: &QuestionBlock) -> Form {
+    let parts = parts(asked);
+    let is_several = !asked.steps.is_empty();
+    let agent = asked.agent.iter();
+    let agent = agent.map(|agent| spelled(&format!("Agent {} ({})", agent.id, agent.label)));
+    let mut message: Vec<String> = agent.collect();
+    let mut fields = Map::new();
+    let mut required = Vec::new();
+    for (at, part) in parts.iter().enumerate() {
+        let said = [&part.title, &part.look.warning].into_iter().flatten();
+        message.extend(said.map(|text| spelled(text)));
+        message.push(spelled(&part.question));
+        ask_for(part, is_several.then_some(at), &mut fields, &mut required);
+    }
+    // Each of several can be left out.
+    if is_several {
+        required.clear();
+    }
     Form {
-        message,
+        message: message.join("\n\n"),
         schema: json!({"type": "object", "properties": fields, "required": required}),
+    }
+}
+
+/// The fields of the question `asked`, which is the one at `at` when several are asked.
+fn ask_for(
+    asked: &QuestionBlock,
+    at: Option<usize>,
+    fields: &mut Map<String, Value>,
+    required: &mut Vec<String>,
+) {
+    let titled_as = |name: &str| match (at, &asked.title) {
+        (Some(_), Some(title)) => format!("{}: {name}", spelled(title)),
+        _ => name.to_owned(),
+    };
+    let (answer, choice) = (field_of(ANSWER, at), field_of(CHOICE, at));
+    if asked.choices.is_empty() {
+        let field = json!({"type": "string", "title": titled_as("Answer")});
+        fields.insert(answer.clone(), field);
+        if !asked.allow_blank {
+            required.push(answer);
+        }
+        return;
+    }
+    let offered: Vec<Value> = asked
+        .choices
+        .iter()
+        .enumerate()
+        .map(|(at, choice)| json!({"const": choice, "title": titled(asked, at)}))
+        .collect();
+    let needs_one = at.is_none() && !takes_words(asked);
+    let mut field = match asked.multiple {
+        true => json!({
+            "type": "array", "title": titled_as("Choices"), "minItems": usize::from(needs_one),
+            "items": {"anyOf": offered},
+        }),
+        false => json!({"type": "string", "title": titled_as("Choice"), "oneOf": offered}),
+    };
+    let picked = asked.look.picked.iter();
+    let picked: Vec<_> = picked.filter_map(|at| asked.choices.get(*at)).collect();
+    if asked.multiple && !picked.is_empty() {
+        field["default"] = json!(picked);
+    }
+    fields.insert(choice.clone(), field);
+    if !asked.look.only_choices {
+        let title = titled_as(match asked.own_words {
+            true => "Anything to add, or an answer in your own words",
+            false => "Anything to add",
+        });
+        fields.insert(answer, json!({"type": "string", "title": title}));
+    }
+    if needs_one {
+        required.push(choice);
     }
 }
 
@@ -480,6 +564,10 @@ fn titled(asked: &QuestionBlock, at: usize) -> String {
         .filter(|text| !text.is_empty())
         .map(|text| spelled(text))
         .collect();
+    let mut said = said;
+    if let Some(choice) = said.first_mut().filter(|_| look.recommended == Some(at)) {
+        choice.push_str(" (recommended)");
+    }
     said.join(" · ")
 }
 
@@ -494,14 +582,36 @@ pub(crate) fn replied(asked: &QuestionBlock, answer: Option<FormAnswer>) -> Ques
         return QuestionReply::Declined;
     };
     let content = content.unwrap_or_default();
-    let typed = content.get(ANSWER).and_then(Value::as_str);
+    if asked.steps.is_empty() {
+        return replied_to(asked, None, &content);
+    }
+    let parts = parts(asked);
+    let replies = parts.iter().enumerate();
+    let replies = replies.map(|(at, part)| match replied_to(part, Some(at), &content) {
+        QuestionReply::Declined => None,
+        reply => Some(reply),
+    });
+    let replies: Vec<_> = replies.collect();
+    match replies.iter().any(Option::is_some) {
+        true => QuestionReply::AnsweredSteps(replies),
+        false => QuestionReply::Declined,
+    }
+}
+
+/// The reply to the question `asked`, which is the one at `at` when several are asked.
+fn replied_to(
+    asked: &QuestionBlock,
+    at: Option<usize>,
+    content: &Map<String, Value>,
+) -> QuestionReply {
+    let typed = content.get(&field_of(ANSWER, at)).and_then(Value::as_str);
     if asked.choices.is_empty() {
         return match typed.unwrap_or_default() {
             blank if blank.trim().is_empty() && !asked.allow_blank => QuestionReply::Declined,
             answer => QuestionReply::Answered(answer.to_owned()),
         };
     }
-    let picked: Vec<&str> = match content.get(CHOICE) {
+    let picked: Vec<&str> = match content.get(&field_of(CHOICE, at)) {
         Some(Value::String(one)) => vec![one],
         Some(Value::Array(several)) => several.iter().filter_map(Value::as_str).collect(),
         _ => Vec::new(),

@@ -56,7 +56,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":1,"client":{"name":"servo-mac","version":"0.15.0"}}}
-{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"0.15.0","home":"/Users/me/.servo","user_home":"/Users/me","session_protocol":6}}
+{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"0.15.0","home":"/Users/me/.servo","user_home":"/Users/me","session_protocol":7}}
 ```
 
 - **The number changes only when it must**, by the rule of [versions and
@@ -456,7 +456,7 @@ shows the same conversation.
 
 | Method or notification | Holds |
 |---|---|
-| `session.view.open` | `limit?` (200 blocks). Answers the newest `blocks`, whether there are `older` and `newer` ones, the messages that wait in `queue` and `unsent`, and a `position`, the last event |
+| `session.view.open` | `limit?` (200 blocks). Answers the newest `blocks`, whether there are `older` and `newer` ones, the messages that wait in `queue` and `unsent`, the open questions before the first block in `waiting`, and a `position`, the last event |
 | `session.view.history` | One of `before`, `after`, or `around`, as in `sessions.read`, or none for the newest, and `limit?`, at most 1,000. Refused before `session.view.open` |
 | `session.view.block` | One block, whole. A block with an ID that is known replaces it |
 | `session.view.text` | A block's `id`, the `part` it adds to (`markdown`, `command`, or the `output`'s `end`), and what to `add`, while something is being written |
@@ -486,7 +486,7 @@ shows the same conversation.
 | `shell` | A `!` command, as `command` |
 | `agent` | An agent that ended, how, and what it said. One that starts is in the `counts` of the command that started it |
 | `hook` | What a hook gave the model, and which hook |
-| `question` | The request's ID, what is asked, a line of warning, the choices and whether they are all there is to answer, whether it takes an answer in the owner's `own_words` instead of one, the [page](automations.md#making-one) that has to be read first, and later how it ended: `answered`, `declined`, or `cancelled`. Not what the owner answered, which the [log does not hold](protocols.md#event-schema) |
+| `question` | The request's ID, what is asked, a line of warning, the choices and whether they are all there is to answer, whether it takes an answer in the owner's `own_words` instead of one, the [page](automations.md#making-one) that has to be read first, the [questions asked together, the recommended choice, the previews, and whether it waits](questions.md), and later how it ended: `answered`, `declined`, `cancelled`, or `withdrawn`. Not what the owner answered, which the [log holds only for one that waited](protocols.md#event-schema) |
 | `permission`, `sandbox` | The request's ID, what is asked, the agent and shell behind it, and later the answer. Who gave it is `user`, `policy`, or `hook` |
 | `grant` | The request's ID, what a job asks for (`listen`, with its `ports` and `command`), the agent behind it, and later the answer and who gave it |
 | `note` | A change of model, effort, mode, or name, a compaction, a wake, a restore, with a line of text |

@@ -1,5 +1,5 @@
 {
-  "protocol": 6,
+  "protocol": 7,
   "raised_after": "0.33.2",
   "values": {
     "AgentProgram": [
@@ -445,7 +445,8 @@
     "QuestionOutcome": [
       "answered",
       "cancelled",
-      "declined"
+      "declined",
+      "withdrawn"
     ],
     "QuestionReply": [
       "cancelled",

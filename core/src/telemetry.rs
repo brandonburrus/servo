@@ -1026,6 +1026,7 @@ impl SessionTrace {
             EventPayload::OutsideMessage { .. }
             | EventPayload::DeveloperMessage { .. }
             | EventPayload::AgentReport { .. }
+            | EventPayload::QuestionAnswered { .. }
             | EventPayload::HookContext { .. }
             | EventPayload::AgentDirections { .. } => {
                 if let Some(words) = words(attrs) {

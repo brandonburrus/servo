@@ -230,6 +230,8 @@ impl Desk {
                     look: servo_agent_sdk::QuestionLook::default(),
                     page: None,
                     agent: None,
+                    steps: Vec::new(),
+                    later: false,
                 });
                 desk.shows("Which port?").await;
                 desk.shared.app().read_the_box();

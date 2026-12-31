@@ -1113,6 +1113,38 @@ async fn a_question_is_a_form() {
     );
 }
 
+/// The model works on, so the editor is not interrupted with a form before the turn is over.
+#[tokio::test]
+async fn a_question_for_later_is_asked_when_the_turn_is_over() {
+    let mut talk = Talk::new(FORMS).await;
+    talk.open().await;
+    let mut asked = question();
+    asked["later"] = json!(true);
+    talk.block("3.0", Some("t1"), "live", asked).await;
+    talk.chat("Servo has a question for you and goes on with its work: Which?")
+        .await;
+    assert!(!talk.editor.is_told("elicitation/create"));
+    for turn in ["t1", "t2"] {
+        let end = json!({"kind": "turn_end", "reason": "completed"});
+        talk.block("9.0", Some(turn), "done", end).await;
+        let form = talk.editor.heard("elicitation/create").await;
+        // A form that is only closed is asked again.
+        let answer = match turn {
+            "t1" => json!({"action": "cancel"}),
+            _ => json!({"action": "decline"}),
+        };
+        talk.editor.reply(&form, answer).await;
+        // Servo's next words come by another way, so the answer has to be read before them.
+        let read = talk.begin("no/such/call", json!({})).await;
+        talk.editor.answer_to(read).await;
+    }
+    let answer = talk.servo.heard("session.answer").await;
+    assert!(
+        answer["params"].to_string().contains("declined"),
+        "{answer}"
+    );
+}
+
 #[tokio::test]
 async fn a_question_without_forms_waits_for_who_can_answer() {
     let mut talk = Talk::new("{}").await;

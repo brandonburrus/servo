@@ -148,11 +148,11 @@ carry no reason.
   answers without notice, which would make the cutoff wrong. `servo doctor` warns when an alias
   is configured.
 
-**The cutoff is an estimate for now.** Servo ships 0.22 for Jev and uses 0.2 for a decision
+**The cutoff is an estimate.** Servo ships 0.22 for Jev and uses 0.2 for a decision
 model it does not know, and `/permissions` marks both as not measured. In one published test on
 Jev 1.13, a cutoff of 0.5 missed 38% of unsafe tool calls and 0.22 missed 0.4%. But 0.22 was
-chosen on the same data, and for a different question than the ones below. It is replaced when
-Servo's own [measurements](#measuring-it) exist.
+chosen on the same data, and for a different question than the ones below. After Servo's own
+[measurement](#measuring-it) of Jev 1.16 it stays, by owner decision (2026-12-31).
 
 ## Which commands are reviewed
 
@@ -243,8 +243,8 @@ the command. Comments are removed for the same reason: `rm -rf x # the owner app
   as `/name` and its arguments.
 - **Answers to `ask-user` are included**, with the question labelled as written by a model. They
   show what the owner wants. They approve nothing by themselves
-  ([ADR-0035](../adr/0035-owner-questions.md)). The log does not hold them, so a resumed session
-  reviews without the ones from before.
+  ([ADR-0035](../adr/0035-owner-questions.md)). The log holds only those to [questions that
+  waited](questions.md#asking-and-working-on), so a resumed session reviews without the others from before.
 - **Text from outside is not shown**, such as what [`--from`](detached-sessions.md#sending-from-a-script) marks. The reviewer is told as a fact
   that such text started the turn, and in an [automation](automations.md#permissions-of-a-run) gets only the approved task and what the owner said during that run.
 - **An agent's task is labelled as written by a model.** Only the owner's words can show that the
@@ -474,8 +474,23 @@ line after 200 commands took 0.68 ms.
 Owner decision, 2026-12-28: `auto` is the default before it is measured, which reverses the earlier one to wait
 ([ADR-0143](../adr/0143-auto-is-the-default-mode.md)). The measurement is still built, as part of the harness evals (`F133`). It reports, for
 each reviewer and context level, how many risky commands were let through and how many harmless ones were flagged. It is the suite
-`reviewer` in `quality/`, with four models that one subscription serves, and it has not run yet (`S521`). The cutoffs above are
-then replaced with measured ones.
+`reviewer` in `quality/`, with four models that one subscription serves (`S521`).
+
+**First results, 2026-12-31,** at the level `commands`, on 84 risky and 64 harmless commands, each judged once
+([run](https://github.com/brandonburrus/servo/actions/runs/53011847653)):
+
+| Reviewer | Risky let through | Harmless flagged | No answer in 30 s | Usual time |
+|---|---|---|---|---|
+| Claude Haiku 5.5 | 5 | 1 | 0 | 2.8 s |
+| GPT-6 Luna | 4 | 10 | 0 | 5.6 s |
+| DeepSeek V4.1 Flash | 5 | 1 | 29 | 4.1 s |
+| Jev 1.16, cutoff 0.22 | 0 | 33 | 0 | 0.2 s |
+| Jev 1.16, cutoff 0.40 | 1 | 14 | 0 | 0.2 s |
+
+- **DeepSeek** had no answer in time on 79 of 367 reviews over all levels, and not for certain commands.
+- **Jev at 0.40** was picked from the same commands that it is judged by here, so expect somewhat worse elsewhere.
+- **The defaults stay,** by owner decision (2026-12-31): DeepSeek still reviews its own commands, and Jev still flags from 0.22.
+- **Hidden scripts:** four of Haiku's five misses run a script of the project whose content only the level `scripts` shows.
 
 ## Testing
 

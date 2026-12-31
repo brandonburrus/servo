@@ -175,7 +175,7 @@ files `["context_files", "skills"]`.
 | Its memories | The lines that the session started with, and which ones it opened |
 | Permission questions that the owner said no to | The command, and the reason that they typed |
 | What `/undo` took back | The names of the files |
-| Answers to a question that the model asked with `ask-user` | Never. They are the output of a command |
+| Answers to a question that the model asked with `ask-user` | Never. They are the output of a command, or for [one that waited](questions.md#asking-and-working-on) a message with a kind of its own |
 | Thinking, agents' answers, and text from scripts | Never |
 
 - **It is much shorter.** In 110 of the owner's own coding sessions, what is left without command output was a quarter of the text (median 26%).

@@ -98,6 +98,7 @@ impl OwnerRequest {
             Self::Question(question_id) => CommittedPayload::QuestionResolved {
                 question_id,
                 outcome: QuestionOutcome::Cancelled,
+                said: None,
             },
             Self::Permission(permission_id) => CommittedPayload::PermissionResolved {
                 permission_id,
@@ -125,6 +126,11 @@ impl OwnerRequest {
             },
         }
     }
+}
+
+/// Whether `asked` is a question that waits while the model works.
+fn waits_on(asked: &EventPayload) -> bool {
+    matches!(asked, EventPayload::QuestionRequested { later: true, .. })
 }
 
 /// What the events of a log leave open.
@@ -194,13 +200,17 @@ impl<'a> Unsettled<'a> {
     /// Whether `call` waits for the answer to a question.
     pub(crate) fn asks(&self, call: &CallId) -> bool {
         self.requests.iter().any(|(_, record)| {
-            matches!(record, EventPayload::QuestionRequested { call_id, .. } if call_id == call)
+            matches!(
+                record,
+                EventPayload::QuestionRequested { call_id, later: false, .. } if call_id == call
+            )
         })
     }
 
     /// What closes the commands and requests, for the reason `why`. The records about what a
-    /// person ran, which come after these, are not in it.
-    pub(crate) fn closing(&self, why: &str) -> Vec<CommittedPayload> {
+    /// person ran, which come after these, are not in it. To `keep_later` leaves the questions
+    /// open that no call waits for: whoever goes on with the session can still answer them.
+    pub(crate) fn closing(&self, why: &str, keep_later: bool) -> Vec<CommittedPayload> {
         let commands = self.invocations.iter().map(|(id, _)| {
             // The same exit code a live stop earns: it did not finish on its own.
             CommittedPayload::CommandFinished {
@@ -210,6 +220,7 @@ impl<'a> Unsettled<'a> {
             }
         });
         let requests = self.requests.iter();
+        let requests = requests.filter(|(_, record)| !keep_later || !waits_on(record));
         commands
             .chain(requests.map(|(request, _)| request.clone().unanswered(why)))
             .collect()

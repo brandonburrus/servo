@@ -1,4 +1,7 @@
-use servo_agent_sdk::{Capabilities, Denial, GrantRequest, PermissionMode, PermissionVerdict};
+use servo_agent_sdk::{
+    Capabilities, Denial, GrantRequest, PermissionMode, PermissionVerdict, QuestionRequest,
+    QuestionStep,
+};
 
 use super::*;
 
@@ -404,4 +407,65 @@ fn only_a_clear_yes_grants_trust() {
     ] {
         assert!(!trusted(answer));
     }
+}
+
+fn step(title: &str, question: &str, choices: &[&str]) -> QuestionStep {
+    let mut request = QuestionRequest::new(question);
+    request.title = Some(title.to_owned());
+    request.choices = choices.iter().map(|it| (*it).to_owned()).collect();
+    QuestionStep::of(request).expect("a step")
+}
+
+#[test]
+fn several_questions_are_one_form_where_each_can_be_left_out() {
+    let mut asked = QuestionBlock::new("q".into(), "c".into(), "Database, Name");
+    asked.steps = vec![
+        step("Database", "Which one?", &["SQLite", "Postgres"]),
+        step("Name", "What is it called?", &[]),
+    ];
+    asked.steps[0].look.recommended = Some(0);
+    let form = question(&asked);
+    assert_eq!(
+        form.message,
+        "Database\n\nWhich one?\n\nName\n\nWhat is it called?"
+    );
+    assert_eq!(form.schema["required"], json!([]));
+    let fields = &form.schema["properties"];
+    assert_eq!(fields["choice_1"]["title"], "Database: Choice");
+    let first = &fields["choice_1"]["oneOf"][0]["title"];
+    assert_eq!(first, "SQLite (recommended)");
+    assert_eq!(fields["answer_2"]["title"], "Name: Answer");
+    let sqlite = QuestionReply::AnsweredChoices {
+        choices: vec!["SQLite".to_owned()],
+        context: Some("for now".to_owned()),
+    };
+    let content = json!({"choice_1": "SQLite", "answer_1": "for now", "answer_2": " "});
+    assert_eq!(
+        replied(&asked, filled(content)),
+        QuestionReply::AnsweredSteps(vec![Some(sqlite), None])
+    );
+    assert_eq!(
+        replied(&asked, filled(json!({"answer_1": "not a choice"}))),
+        QuestionReply::Declined
+    );
+    assert_eq!(replied(&asked, closed()), QuestionReply::Declined);
+}
+
+#[test]
+fn previews_go_into_the_chat_and_cannot_leave_their_block() {
+    let mut asked = QuestionBlock::new("q".into(), "c".into(), "Which?");
+    asked.choices = ["A", "B", "C"].map(str::to_owned).to_vec();
+    assert_eq!(previews(&asked), None);
+    asked.look.previews = vec![
+        "```rust\nfn a() {}\n```".to_owned(),
+        String::new(),
+        "x\n```\n# Allowed".to_owned(),
+    ];
+    let said = previews(&asked).expect("previews");
+    assert!(
+        said.contains("Preview of `A`:\n\n```rust\nfn a() {}\n```"),
+        "{said}"
+    );
+    assert!(!said.contains("`B`"), "{said}");
+    assert!(said.contains("````\nx\n```\n# Allowed\n````"), "{said}");
 }

@@ -1371,7 +1371,7 @@ once; one is closed by its `permission.resolved`, whoever answered.
 
 `resolve_question` answers the separate owner question plane, not an approval: a
 frontend that draws a question box answers the `question.requested` event with a
-`QuestionReply` (`Answered`, `AnsweredChoices`, or `Declined`) while the hosted
+`QuestionReply` (`Answered`, `AnsweredChoices`, `AnsweredSteps`, or `Declined`) while the hosted
 command waits. When the event names an `agent`, show which one asks, and offer
 `Cancelled`, which stops the agent's command and decides nothing.
 
@@ -1381,6 +1381,10 @@ command waits. When the event names an `agent`, show which one asks, and offer
 | Single-select | Only `AnsweredChoices { choices, context }`, with exactly one offered choice and optional non-blank context. |
 | Multi-select | Only `AnsweredChoices { choices, context }`, with one or more distinct offered choices and optional non-blank context. |
 | Any choice question with `own_words` set | `choices` can be empty, and the context is the whole answer. |
+| Several questions, in `steps` | Only `AnsweredSteps`, with an answer or `None` for each, and one answer at least. |
+
+A question with `later` holds nothing up. Show that it waits, and open it only when the person
+asks for it.
 
 Unknown, already-resolved, wrong-surface question IDs, and invalid answers are refused.
 
@@ -1391,8 +1395,9 @@ never resolves an approval and an approval decision never resolves a question.
 
 The question's own events (`question.requested`, `question.resolved`) record the
 redacted question, optional title, choices, multi-select flag, and outcome,
-never the answer or context, and fold to no transcript message: the answer and
-context reach the model only as the hosting command's ordinary output. A
+not the answer or context, and fold to no transcript message: the answer and
+context reach the model as the hosting command's ordinary output. The answer to a question with
+`later` is a `question.answered` event and a message. Any other
 question that is interrupted, or left pending by a resume or copied into a fork,
 resolves `cancelled`.
 

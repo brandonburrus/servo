@@ -73,6 +73,11 @@ forms, an untrusted project is refused with a hint to run
 [`servo trust grant`](/reference/commands/trust/), and the model is told to ask in its
 reply.
 
+Several questions are one form with fields for each. A choice that the model recommends has
+`(recommended)` behind it, and previews are written to the chat before the form opens. A
+question that the model doesn't wait for is named in the chat, and its form opens when the
+turn is over. Closing that form keeps the question open.
+
 Servo runs commands and changes files itself. It does not use the editor's terminal or
 file methods.
 
