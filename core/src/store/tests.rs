@@ -1421,6 +1421,16 @@ fn a_v1_warning_record_is_upgraded_on_read() {
     let fork_dir = store.dir(&forked.id).expect("fork path");
     let fork_log = fs::read(fork_dir.join(EVENTS_FILE)).expect("fork log");
     assert!(fork_log.ends_with(&[&warning[..], b"\n"].concat()));
+    let header = fork_log
+        .split(|byte| *byte == b'\n')
+        .next()
+        .expect("a header");
+    let schema = servo_agent_sdk::log_schema(header).expect("it parses");
+    assert_eq!(
+        schema.expect("a header").version,
+        EVENT_SCHEMA_VERSION,
+        "what closes the copy is written by this build"
+    );
     assert!(matches!(
         store.committed(&forked.id).expect("read fork")[7].payload,
         EventPayload::Warning { .. }
@@ -1488,6 +1498,36 @@ fn a_newer_schema_log_is_reported_as_newer() {
             .expect("newer skipped")
             .error,
     );
+}
+
+/// The first line of a log names the Servo that began it, and one that went on with it since
+/// can have written records that this build does not know.
+#[test]
+fn a_log_that_a_newer_servo_went_on_with_is_reported_as_newer() {
+    let (_home, store) = store();
+    let (id, dir) = golden_session(&store);
+    append(
+        &dir,
+        b"{\"seq\":900,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.resumed\",\"schema_version\":99,\"servo_version\":\"9.9.9\",\"future_field\":true}\n",
+    );
+    let before = fs::read(dir.join(EVENTS_FILE)).expect("the log");
+    for error in [
+        store.open(&id).map(drop).expect_err("open refuses it"),
+        store.committed(&id).map(drop).expect_err("so does a read"),
+        store.fork(&id, None).map(drop).expect_err("and a fork"),
+    ] {
+        assert!(
+            matches!(
+                error,
+                StoreError::NewerLog {
+                    schema_version: 99,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+    }
+    assert_eq!(fs::read(dir.join(EVENTS_FILE)).expect("the log"), before);
 }
 
 /// A torn newer header has no newline and is not a record any reader

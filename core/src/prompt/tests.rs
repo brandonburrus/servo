@@ -680,7 +680,7 @@ async fn a_command_that_comes_and_goes_moves_what_is_after_the_index() {
 /// The first command brings the block of the index with it, and the last one takes it away.
 #[tokio::test]
 async fn the_index_comes_with_its_first_command_and_goes_with_its_last() {
-    let contributions = with_base(registry("agents_md", vec![Stub::text("root", 150)]));
+    let contributions = with_base(registry("agents_md", 0, vec![Stub::text("root", 150)]));
     let about = HostBlock {
         id: "agent.about".to_owned(),
         order: 1_000,
