@@ -441,9 +441,9 @@ pub(super) fn lane_of<C: Call>() -> Lane {
 #[must_use]
 pub fn lane_named(method: &str) -> Lane {
     match CallFacts::of(method).passes {
-        Passes::Nothing => Lane::Ordered,
         Passes::Long => Lane::PastLong,
         Passes::Everything => Lane::Quick,
+        _ => Lane::Ordered,
     }
 }
 

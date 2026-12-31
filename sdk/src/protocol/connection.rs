@@ -119,6 +119,7 @@ pub struct CallFacts {
 
 /// What a call goes ahead of among those that its client sent before it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Passes {
     #[default]
     Nothing,

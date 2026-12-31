@@ -232,13 +232,12 @@ impl Program {
         Self::NotifySend
     };
 
-    /// `None` when there is no program that may be run, and the notification is lost.
-    fn command(self, title: &str, line: &str) -> Option<Command> {
+    fn command(self, title: &str, line: &str) -> Command {
         self.named(BY_NAME.load(Ordering::Relaxed), title, line)
     }
 
     /// The command, whose program is found on `PATH` when it is run `by_name`.
-    fn named(self, by_name: bool, title: &str, line: &str) -> Option<Command> {
+    fn named(self, by_name: bool, title: &str, line: &str) -> Command {
         let (name, how): (_, &[&str]) = match self {
             // The text is what the script is given and never a part of it.
             Self::Osascript => (
@@ -276,16 +275,14 @@ impl Program {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true);
-        Some(command)
+        command
     }
 }
 
 #[async_trait]
 impl Notify for Program {
     async fn notify(&self, title: &str, line: &str) {
-        if let Some(command) = self.command(title, line) {
-            run(command, PATIENCE).await;
-        }
+        run(self.command(title, line), PATIENCE).await;
     }
 }
 

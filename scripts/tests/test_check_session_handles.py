@@ -44,6 +44,22 @@ class SessionHandlesTest(unittest.TestCase):
         self.assertIn("does not answer SessionRef::goes_on", self.gaps(one, "")[0])
         self.assertIn("answers SessionRef::goes_on", self.gaps(both, "goes_on")[0])
 
+    def test_what_a_macro_writes_is_read_too(self) -> None:
+        inside = (
+            "macro_rules! handles {\n    ($it:ty) => {\n"
+            "        impl SessionRef for $it {\n            fn id(&self) -> u8 {}\n        }\n"
+            "    };\n}\n"
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "sdk" / "src").mkdir(parents=True)
+            (root / "sdk" / "src" / "session.rs").write_text(SESSION)
+            (root / "sdk" / "src" / "frontend.rs").write_text("pub trait FrontendServices {}\n")
+            (root / "it.rs").write_text(inside)
+            found = checker.gaps(root, {"it.rs::$it": {"SessionRef": ""}})
+        self.assertEqual(len(found), 1)
+        self.assertIn("does not answer SessionRef::goes_on", found[0])
+
     def test_a_command_says_whether_it_reaches_the_network(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / "plugins" / "x" / "src" / "command.rs"

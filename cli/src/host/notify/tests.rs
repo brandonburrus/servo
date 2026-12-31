@@ -20,8 +20,7 @@ fn stand_ins(script: &str) -> tempfile::TempDir {
 /// Have `program` of `folder` notify, and give what it was called with, one word a line.
 async fn called(folder: &Path, program: Program, title: &str) -> Vec<String> {
     let said = folder.join("said");
-    let command = program.command(title, "Needs you: permission");
-    let mut command = command.expect("found by name");
+    let mut command = program.command(title, "Needs you: permission");
     command.env("PATH", folder).env("SAID", &said);
     run(command, PATIENCE).await;
     let said = fs::read_to_string(said).expect("it was called");
@@ -60,17 +59,7 @@ async fn the_text_is_an_argument_of_its_own_and_never_a_script_or_an_option() {
 #[test]
 fn the_program_of_a_mac_is_run_from_where_the_system_has_it() {
     let command = Program::Osascript.named(false, "title", "line");
-    let command = command.expect("its one place");
     assert_eq!(command.as_std().get_program(), "/usr/bin/osascript");
-}
-
-/// A bare name would be looked up on `PATH` when it is started, folders of the project
-/// included.
-#[test]
-fn what_shows_a_notification_elsewhere_is_looked_up_before_it_is_run() {
-    let command = Program::NotifySend.named(false, "title", "line");
-    let program = command.map(|command| command.as_std().get_program().to_owned());
-    assert!(program.is_none_or(|program| Path::new(&program).is_absolute()));
 }
 
 #[tokio::test]
@@ -81,8 +70,7 @@ async fn a_program_that_is_missing_fails_or_hangs_holds_nobody_up() {
     let patience = Duration::from_millis(300);
     let began = Instant::now();
     for folder in [&nothing, &failing, &hanging] {
-        let command = Program::HERE.command("title", "line");
-        let mut command = command.expect("found by name");
+        let mut command = Program::HERE.command("title", "line");
         command.env("PATH", folder.path());
         run(command, patience).await;
     }
