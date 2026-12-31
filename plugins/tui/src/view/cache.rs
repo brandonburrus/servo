@@ -33,7 +33,7 @@ impl Default for Whole {
 }
 
 /// How many rows above the first one shown are kept, for a reader who scrolls up a little.
-const KEPT_ABOVE: usize = 2_000;
+pub(super) const KEPT_ABOVE: usize = 2_000;
 
 /// Where the count of arrived rows starts, high enough that taking units away
 /// never reaches zero. Only differences in it are read.
@@ -923,6 +923,10 @@ impl Rendered {
             self.place(blocks, index, coloured, Changed::NOTHING);
         }
         self.blocks[index].len()
+    }
+
+    pub(super) fn is_laid(&self, index: usize) -> bool {
+        self.laid.get(index).copied().unwrap_or(false)
     }
 
     /// Let go of the rows far above the unit at `top`, where the view starts, which follows

@@ -3026,9 +3026,16 @@ fn unit_of(sheet: &Sheet<'_>, block: usize) -> Option<usize> {
 }
 
 /// How many rows there are from `top` to the end of `block`, or none when it is above.
-fn rows_to(sheet: &mut Sheet<'_>, top: Pos, block: usize) -> Option<usize> {
+/// Counting stops past `most`, since no unit under a window is laid out for it.
+fn rows_to(sheet: &mut Sheet<'_>, top: Pos, block: usize, most: usize) -> Option<usize> {
     let last = unit_of(sheet, block).filter(|&last| last >= top.unit)?;
-    let rows: usize = (top.unit..=last).map(|unit| sheet.shown(unit).len()).sum();
+    let mut rows = 0;
+    for unit in top.unit..=last {
+        rows += sheet.shown(unit).len();
+        if rows > most + top.row {
+            break;
+        }
+    }
     rows.checked_sub(top.row)
 }
 
@@ -3194,7 +3201,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     let fading = written
         .filter(|_| fade.goes_on())
         .and_then(|(written, rows)| {
-            let end = rows_to(&mut sheet, top, written.block)? + usize::from(marker);
+            let end = rows_to(&mut sheet, top, written.block, height)? + usize::from(marker);
             (end <= height).then(|| (end.saturating_sub(rows).max(usize::from(marker)), end))
         });
     let captured = sheet.anchor(top);
@@ -3410,7 +3417,7 @@ fn pinned(
     // What it takes under the gap above it.
     let first = Pos { unit, row: 0 };
     let blank = gap(&sheet.shown(unit));
-    let count = if top.unit - unit > COUNTED {
+    let count = if top.unit - unit > COUNTED || !sheet.counts(first, top) {
         "↑".to_owned()
     } else {
         let up = sheet
