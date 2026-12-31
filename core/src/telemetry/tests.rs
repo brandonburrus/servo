@@ -511,6 +511,7 @@ async fn reasoning_effort_is_recorded_on_session_chat_and_change_events() {
                 model: None,
                 provider: None,
                 reasoning_effort: None,
+                executor: None,
             },
             "minimal",
         ));
@@ -1272,6 +1273,7 @@ async fn resume_repair_tool_result_stays_outside_the_new_trace() {
             model: None,
             provider: None,
             reasoning_effort: None,
+            executor: None,
         });
         trace.finish("completed", false);
     }
@@ -1785,6 +1787,7 @@ fn resumed() -> EventPayload {
         model: Some("model-a".into()),
         provider: Some("provider-a".into()),
         reasoning_effort: None,
+        executor: None,
     }
 }
 

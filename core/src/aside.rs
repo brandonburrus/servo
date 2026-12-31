@@ -6,6 +6,7 @@
 //! already kept. Nothing the copy does is written anywhere the original reads.
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use async_trait::async_trait;
@@ -36,6 +37,12 @@ use crate::shell::{Shell, ShellSettings};
 /// reasoning effort, and the handle reads it.
 #[derive(Clone, Default)]
 pub(crate) struct AsideSeed(Sealed<Mutex<Option<Seed>>>);
+
+impl std::fmt::Debug for AsideSeed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AsideSeed")
+    }
+}
 
 /// The parts of a session a copy of it asks the model with.
 #[derive(Clone)]
@@ -91,21 +98,25 @@ impl AsideSeed {
         let seed = self
             .get()
             .ok_or_else(|| Error::Invalid("this session cannot be forked".to_owned()))?;
+        seed.copy(committed, purpose, None)
+    }
+}
+
+impl Seed {
+    /// [`AsideSeed::fork`] of this. With `once` the copy asks its model once, and sets it when
+    /// the model called a command in place of answering.
+    pub(crate) fn copy(
+        &self,
+        committed: &[Event],
+        purpose: &'static str,
+        once: Option<Arc<AtomicBool>>,
+    ) -> Result<Started> {
+        let seed = self.clone();
         let kept = &committed[..settled(committed)];
         // A name is not a transcript: with no message in it the copy would ask the
         // model a question with nothing behind it, which is what sending is for. A
         // command a person ran is a message too once it has finished.
-        if !kept.iter().any(|event| {
-            matches!(
-                event.payload,
-                EventPayload::UserMessage { .. }
-                    | EventPayload::OutsideMessage { .. }
-                    | EventPayload::DeveloperMessage { .. }
-                    | EventPayload::AgentReport { .. }
-                    | EventPayload::AgentDirections { .. }
-                    | EventPayload::ShellFinished { .. }
-            )
-        }) {
+        if !holds_a_message(kept) {
             return Err(Error::Invalid(
                 "there is nothing to fork yet: send it as a message instead".to_owned(),
             ));
@@ -172,6 +183,9 @@ impl AsideSeed {
             session.refuse_tools(seed.tools);
         }
         session.answer_beside(seed.meter, purpose);
+        if let Some(called) = once {
+            session.ask_once(called);
+        }
         let hosting = Hosting::new(id, depth, cwd)
             .with_model(session.shared_model())
             .with_reasoning(session.shared_reasoning())
@@ -184,6 +198,25 @@ impl AsideSeed {
         );
         Ok(start(session, hosted, Children::new(), fanout))
     }
+}
+
+/// Whether a copy cut at the end of `committed` has something to go by.
+pub(crate) fn can_be_copied(committed: &[Event]) -> bool {
+    holds_a_message(&committed[..settled(committed)])
+}
+
+fn holds_a_message(events: &[Event]) -> bool {
+    events.iter().any(|event| {
+        matches!(
+            event.payload,
+            EventPayload::UserMessage { .. }
+                | EventPayload::OutsideMessage { .. }
+                | EventPayload::DeveloperMessage { .. }
+                | EventPayload::AgentReport { .. }
+                | EventPayload::AgentDirections { .. }
+                | EventPayload::ShellFinished { .. }
+        )
+    })
 }
 
 /// The executor of a session that refuses every call, which nothing reaches.

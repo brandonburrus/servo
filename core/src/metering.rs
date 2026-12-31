@@ -11,6 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use servo_agent_sdk::kept::{KeptRequest, KeptUsage};
+use servo_agent_sdk::protocol::connection::RequestUsed;
 use servo_agent_sdk::{
     CacheTtl, CommittedPayload, Error, Event, EventPayload, EventSink, FinishReason, ModelDelta,
     ModelRef, ReqId, SessionId, Usage, calibration, counts_as_request, estimate_tokens, scaled,
@@ -144,6 +145,44 @@ impl Meter {
         });
         self.emitter.outstanding().add(&open);
         Try(open)
+    }
+
+    /// Record and count for this session, as used for `purpose`, what a copy of another session
+    /// used in that one's process.
+    pub(crate) fn used_by_other(&self, purpose: &str, used: &RequestUsed) {
+        let RequestUsed {
+            model,
+            usage,
+            cache_ttl,
+            finish,
+            latency_ms,
+            ..
+        } = used.clone();
+        if finish.is_some() {
+            return self.answered(Answered {
+                req_id: side_id(),
+                purpose: purpose.to_owned(),
+                model,
+                finish,
+                usage,
+                cache_ttl,
+                latency_ms,
+            });
+        }
+        let bill = Bill {
+            model: model.clone(),
+            usage,
+            cache_ttl,
+        };
+        self.tree.charge(&self.session, bill);
+        self.emitter.commit(CommittedPayload::ModelUnfinished {
+            req_id: side_id(),
+            purpose: Some(purpose.to_owned()),
+            provider: model.provider,
+            model: model.model,
+            usage,
+            cache_ttl,
+        });
     }
 
     /// Record a request beside the conversation, and count what it used.

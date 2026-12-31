@@ -282,7 +282,7 @@ fn a_plugin_lists_its_own_contributions() {
     assert!(core.required);
     assert_eq!(core.state(), "on (required)");
     assert_eq!(core.prompts, [("base".to_owned(), 0)]);
-    assert_eq!(core.commands, ["ask-user", "view-image", "wake"]);
+    assert_eq!(core.commands, ["ask-user", "view-image", "wake", "session"]);
 }
 
 #[test]
@@ -389,7 +389,7 @@ fn the_json_line_carries_what_a_script_needs() {
     assert_eq!(value["required"], true);
     assert_eq!(
         value["commands"],
-        serde_json::json!(["ask-user", "view-image", "wake"])
+        serde_json::json!(["ask-user", "view-image", "wake", "session"])
     );
     assert_eq!(
         value["prompts"],
