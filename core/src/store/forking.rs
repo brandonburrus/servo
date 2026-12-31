@@ -1,11 +1,43 @@
-use servo_agent_sdk::STORAGE_FILE;
 use servo_agent_sdk::SessionSource;
 use servo_agent_sdk::TurnId;
 use servo_agent_sdk::protocol::ForkWorkspace;
+use servo_agent_sdk::{SESSION_PLAN_DIR, STORAGE_FILE};
 
 use super::*;
 use crate::queue::Left;
-use crate::storage::{OUTPUTS, Record, hold_output_number, output_number};
+use crate::storage::{OUTPUTS, Record, hold_output_number, inside, output_number};
+
+/// The most of a folder that the model keeps beside its work that a fork copies.
+const KEPT_MOST: u64 = if cfg!(test) { 1024 } else { 100 * 1024 } * 1024;
+
+/// What a fork has in place of a folder that stayed behind.
+const NOT_COPIED: &str = "NOT-COPIED.txt";
+
+/// Copy the folder `name` that the model keeps in the session at `from` to the one at `to`. One
+/// that is larger than [`KEPT_MOST`], or that a command left unreadable, stays behind, and a
+/// note in its place says where it is.
+fn copy_kept(from: &Path, to: &Path, name: &str) -> Result<(), StoreError> {
+    let (source, target) = (from.join(name), to.join(name));
+    // Gone, or a link, which leads to what isn't the session's.
+    if !fs::symlink_metadata(&source).is_ok_and(|meta| meta.is_dir()) {
+        return Ok(());
+    }
+    let fresh = || ensure_private_dir(&target).map_err(|error| StoreError::io(&target, error));
+    fresh()?;
+    let why = match inside(&source) {
+        Ok(bytes) if bytes > KEPT_MOST => "was too large to copy",
+        Ok(_) if copy_files(&source, &target).is_ok() => return Ok(()),
+        _ => "could not be copied",
+    };
+    remove_tree(&target).map_err(|error| StoreError::io(&target, error))?;
+    fresh()?;
+    let note = target.join(NOT_COPIED);
+    let text = format!(
+        "This session is a fork, and this folder {why}. The original is {}\n",
+        source.display()
+    );
+    durable::atomic_write(&note, text.as_bytes()).map_err(|error| StoreError::io(&note, error))
+}
 
 /// Where a copy goes when it is a child of the session it is copied from.
 struct Below {
@@ -305,6 +337,12 @@ impl SessionStore {
         }
         for file in &files {
             copy_private(&from_dir.join(file), &dir.join(file))?;
+        }
+        // An agent has folders of its own, and can read those of the session above it.
+        if child.is_none() {
+            for name in [SESSION_SCRATCH_DIR, SESSION_PLAN_DIR] {
+                copy_kept(from_dir, &dir, name)?;
+            }
         }
         if record != Record::default() {
             record

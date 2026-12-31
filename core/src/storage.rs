@@ -35,7 +35,7 @@ use index::Index;
 pub use index::Sizes;
 pub(crate) use index::trimming;
 pub use kinds::{Kinds, remove, space};
-pub(crate) use kinds::{OUTPUTS, hold_output_number, output_number};
+pub(crate) use kinds::{OUTPUTS, hold_output_number, inside, output_number};
 use kinds::{empty_temporary, temporary};
 pub use over::{Deletes, Gone, Holding, Plan};
 pub(crate) use record::Record;

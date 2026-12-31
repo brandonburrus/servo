@@ -5,11 +5,13 @@ use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
-use servo_agent_sdk::{JOBS_DIR, Manifest, OUTPUTS_DIR, PLUGIN_STATE_DIR};
+use servo_agent_sdk::{
+    JOBS_DIR, Manifest, OUTPUTS_DIR, PLUGIN_STATE_DIR, SESSION_PLAN_DIR, SESSION_SCRATCH_DIR,
+};
 
 use super::record::{Record, Trimmed};
 use crate::durable;
-use crate::store::{SESSION_TMP_DIR, ensure_session_tmp, remove_tree};
+use crate::store::{SESSION_TMP_DIR, ensure_private_dir, ensure_session_tmp, remove_tree};
 
 pub(crate) const OUTPUTS: &str = "outputs";
 const JOBS: &str = "jobs";
@@ -46,6 +48,10 @@ const SERIES: [Series; 2] = [
         suffix: ".log",
     },
 ];
+
+/// What the model wrote to keep, each kind in the folder of its name. It is removed from
+/// closed sessions only, as a whole.
+const KEPT: [&str; 2] = [SESSION_PLAN_DIR, SESSION_SCRATCH_DIR];
 
 struct Numbered {
     number: u64,
@@ -183,12 +189,13 @@ impl Kinds {
         Ok(kinds)
     }
 
-    /// What the kinds are called, the plugins' first.
+    /// What the kinds are called: the plugins', what the host saves, and what the model kept.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.declared
             .iter()
             .map(|(name, _)| name.as_str())
             .chain(SERIES.iter().map(|series| series.name))
+            .chain(KEPT)
     }
 
     /// The kinds that plugins declare.
@@ -228,6 +235,9 @@ impl Kinds {
         if let Some(series) = series(name) {
             return Ok(freed(&series.files(session)?));
         }
+        if KEPT.contains(&name) {
+            return inside(&session.join(name));
+        }
         let mut bytes = 0;
         for path in self.folders(name) {
             bytes += space(&session.join(path))?;
@@ -247,6 +257,9 @@ impl Kinds {
         let bytes = self.removable(session, name)?;
         if bytes > 0 {
             record(session, name, at, 0)?;
+        }
+        if KEPT.contains(&name) {
+            empty(&session.join(name))?;
         }
         for path in self.folders(name) {
             remove_tree(&session.join(path))?;
@@ -322,12 +335,25 @@ pub fn remove(path: &Path) -> io::Result<()> {
 
 /// The space the files that the commands of `session` left in its temporary folder take.
 pub(super) fn temporary(session: &Path) -> io::Result<u64> {
-    let dir = session.join(SESSION_TMP_DIR);
-    let folder = match fs::symlink_metadata(&dir) {
+    inside(&session.join(SESSION_TMP_DIR))
+}
+
+/// The space that what is in `folder` takes, without the folder's own.
+pub(crate) fn inside(folder: &Path) -> io::Result<u64> {
+    let own = match fs::symlink_metadata(folder) {
         Ok(meta) if meta.is_dir() => on_disk(&meta),
         _ => 0,
     };
-    Ok(space(&dir)?.saturating_sub(folder))
+    Ok(space(folder)?.saturating_sub(own))
+}
+
+/// Remove what is in `folder`, and leave the folder if it is there.
+fn empty(folder: &Path) -> io::Result<()> {
+    if !fs::symlink_metadata(folder).is_ok_and(|meta| meta.is_dir()) {
+        return Ok(());
+    }
+    remove_tree(folder)?;
+    ensure_private_dir(folder)
 }
 
 /// Empty the temporary folder of `session`, whose lock the caller holds, and answer the

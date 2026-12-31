@@ -34,7 +34,14 @@ use crate::worktree::Worktrees;
 use crate::{app, manager, memory, plugins, sessions, style};
 
 /// What the shell offers after `servo storage trim`: the kinds of the default build.
-pub(crate) const KINDS: &[&str] = &["checkpoints", "snapshots", "outputs", "jobs"];
+pub(crate) const KINDS: &[&str] = &[
+    "checkpoints",
+    "snapshots",
+    "outputs",
+    "jobs",
+    "plan",
+    "scratch",
+];
 
 /// How many of the largest sessions `--json` lists.
 const LARGEST: usize = 10;

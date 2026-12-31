@@ -1286,9 +1286,16 @@ impl Default for StorageConfig {
             limit: Some(16 * 1024 * 1024 * 1024),
             session_limit: Some(1024 * 1024 * 1024),
             over_limit: OverLimit::Trim,
-            trim: ["checkpoints", "snapshots", "outputs", "jobs"]
-                .map(str::to_owned)
-                .to_vec(),
+            trim: [
+                "checkpoints",
+                "snapshots",
+                "outputs",
+                "jobs",
+                "plan",
+                "scratch",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
             trim_after_days: Some(30),
         }
     }

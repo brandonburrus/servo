@@ -3675,7 +3675,10 @@ fn layout_never_makes_shared_or_overlapping_paths_a_scratch_root() {
     }
     assert_eq!(
         Layout::from_context(&context(root.join("private-temp"))).scratch,
-        vec![root.join("private-temp"), session_tmp]
+        ["plan", "scratch", "tmp"]
+            .map(|name| session.join(name))
+            .into_iter()
+            .chain([root.join("private-temp")])
             .into_iter()
             .map(|path| normalized(&path))
             .collect::<Vec<_>>()

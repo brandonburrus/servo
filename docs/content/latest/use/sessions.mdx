@@ -416,6 +416,10 @@ the oldest restore points go first, then what agents that have ended saved.
 Temporary files are different. What a command writes to `$TMPDIR` goes when the
 session ends, so have it write anything you want back later into your project.
 
+Each session also has a scratch folder, `$SESSION/scratch`, where the model keeps
+notes and files that don't belong in your project. They are there when you resume,
+and a fork gets a copy.
+
 See what is stored, and what goes next:
 
 ```sh

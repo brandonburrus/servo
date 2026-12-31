@@ -139,6 +139,8 @@ How later features map onto the API (validation of "zero loop changes"):
     bin/                          # command shims, rebuilt at each process start
     tmp/                          # private per-session scratch, mode 0700, exported
                                   # to commands as TMPDIR
+    scratch/                      # what the model keeps, mode 0700 (plans.md)
+    plan/<n>/                     # the files of a plan, made by the plan plugin
 ```
 
 A dispatcher socket lives under `$SERVO_HOME/run/servo-<uid>/`. When that path

@@ -1537,7 +1537,7 @@ const SESSION: Node = Node::Object(&[
                 UserOnly,
                 Restart,
                 doc(
-                    Json(r#"["checkpoints", "snapshots", "outputs", "jobs"]"#),
+                    Json(r#"["checkpoints", "snapshots", "outputs", "jobs", "plan", "scratch"]"#),
                     "What may be removed from a stored session, in this order. `checkpoints` is \
                      what `/undo` goes back to, `snapshots` is the files of each turn for a fork \
                      that starts there, `outputs` is command output that was too long to \

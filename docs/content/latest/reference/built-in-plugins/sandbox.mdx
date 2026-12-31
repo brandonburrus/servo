@@ -47,7 +47,8 @@ The generated profile starts from `(deny default)` and then allows:
   `sandbox.read_deny`, which are denied for reads; protected paths are denied
   for both reads and writes;
 - writing the workspace, the current command's private session scratch
-  directory `<session>/tmp/` (exported as `TMPDIR`), linked-worktree Git history
+  directory `<session>/tmp/` (exported as `TMPDIR`), the folders `scratch/` and
+  `plan/` beside it, linked-worktree Git history
   where a commit needs it, [package caches](#package-caches), and `/dev/null`. Other temporary directories,
   including shared `/private/tmp`, and `/dev/tty` are not writable;
 - process creation, signalling only processes in the same sandbox, and the

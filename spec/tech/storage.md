@@ -31,7 +31,7 @@ The defaults, all optional:
     "limit": "16GiB",            // all stored sessions, or "none"
     "session_limit": "1GiB",     // the extras of one session, or "none"
     "over_limit": "trim",        // "trim", "delete", or "warn"
-    "trim": ["checkpoints", "snapshots", "outputs", "jobs"],  // PLANNED: "runs" last
+    "trim": ["checkpoints", "snapshots", "outputs", "jobs", "plan", "scratch"],  // PLANNED: "runs" last
     "trim_after_days": 30        // 0 turns this off
   }
 },
@@ -69,6 +69,7 @@ back `/undo` reaches.
 | `snapshots` | The `worktree` plugin's snapshot store, and nothing else it keeps | Forking an old turn with its files |
 | `outputs` | `outputs/bash-<n>.txt`: full command output that was too long to show the model | The part that was cut. The head and tail stay in the conversation |
 | `jobs` | `jobs/<id>.log` | The log. The result stays |
+| `plan`, `scratch` | What the model wrote in the [folders it keeps](plans.md#the-scratch-folder). Only from closed sessions, and last | Those files. The plan that the owner approved stays |
 | `runs` (planned) | The files that finished [workflow](workflows.md) runs handed from step to step | Those files. The steps and results stay. Files of a run that has not finished are never removed |
 | `attachments` (planned) | Blobs that only a message's attachment cites | The model is sent a note in their place |
 

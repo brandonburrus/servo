@@ -741,6 +741,7 @@ impl SessionStore {
             dir.join(RUN_DIR),
             dir.join(BIN_DIR),
             dir.join(SESSION_TMP_DIR),
+            dir.join(SESSION_SCRATCH_DIR),
         ] {
             create_new_dir_private(&sub).map_err(|error| StoreError::io(&sub, error))?;
         }

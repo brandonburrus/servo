@@ -8,8 +8,9 @@ use servo_agent_sdk::{
     AUTOMATIONS_CHECKS, CACHE_DIR, CHATS_DIR, CONFIG_FILE, CURSOR_MCP_FILE, Error, ExecutorContext,
     GIT_STEERS, HOME_PROTECTED, HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR,
     PROJECT_FILES, ReadScope, Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SERVO_HOME_READABLE,
-    SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, SSH_DIR, SSH_READABLE,
-    TURN_LOCK_FILE, WIDGET_STATE_DIR, WORKTREES_DIR, follow_links, lock_beside,
+    SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSION_WRITABLE_DIRS, SESSIONS_DIR,
+    SSH_DIR, SSH_READABLE, TURN_LOCK_FILE, WIDGET_STATE_DIR, WORKTREES_DIR, follow_links,
+    lock_beside,
 };
 
 /// The paths one session's profiles name, resolved from its context.
@@ -586,14 +587,7 @@ impl Layout {
             .as_ref()
             .map(|home| normalized(&home.join(SESSIONS_DIR)));
         if let Some(session) = &own_session {
-            let candidate = normalized(&session.join(SESSION_TMP_DIR));
-            let expected = session.join(SESSION_TMP_DIR);
-            let state_conflict = SESSION_STATE_DIRS
-                .iter()
-                .chain(SESSION_STATE_FILES)
-                .map(|name| normalized(&session.join(name)))
-                .any(|path| overlaps(&candidate, &path));
-            // The only protected ancestor the scratch may sit under is the
+            // The only protected ancestor these may sit under is the
             // sessions directory in the servo home, or for the check of an automation
             // or a widget the one of those; a symlink elsewhere still cannot open another
             // protected directory.
@@ -607,11 +601,25 @@ impl Layout {
                 own_of(AUTOMATIONS_CHECKS),
                 own_of(WIDGET_STATE_DIR),
             ];
-            let protected_conflict = protected
-                .iter()
-                .any(|path| overlaps(&candidate, path) && !may_hold.contains(&Some(path.clone())));
-            if candidate == expected && !state_conflict && !protected_conflict {
-                scratch.push(candidate);
+            // What can read only a list writes nothing but its temporary files.
+            let own = match context.reads {
+                ReadScope::Only(_) => &[SESSION_TMP_DIR],
+                _ => SESSION_WRITABLE_DIRS,
+            };
+            for name in own {
+                let expected = session.join(name);
+                let candidate = normalized(&expected);
+                let state_conflict = SESSION_STATE_DIRS
+                    .iter()
+                    .chain(SESSION_STATE_FILES)
+                    .map(|name| normalized(&session.join(name)))
+                    .any(|path| overlaps(&candidate, &path));
+                let protected_conflict = protected.iter().any(|path| {
+                    overlaps(&candidate, path) && !may_hold.contains(&Some(path.clone()))
+                });
+                if candidate == expected && !state_conflict && !protected_conflict {
+                    scratch.push(candidate);
+                }
             }
         }
         // The fallback temp directory is writable only if it is not shared
