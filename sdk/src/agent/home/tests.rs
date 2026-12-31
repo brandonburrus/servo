@@ -40,21 +40,20 @@ fn what_a_killed_program_left_is_removed_and_nothing_else() {
         }
         path
     };
-    let left = [
-        of("servo-agent-1-0-ab", true, true),
-        of("servo-agent-2-0-ab", false, true),
-    ];
+    let left = of("servo-agent-home-1-0-ab", true, true);
     // Its number says nothing: the program can be in another container.
-    let in_use = of("servo-agent-3-0-ab", true, true);
+    let in_use = of("servo-agent-home-3-0-ab", true, true);
     let held = File::open(in_use.join(LOCK)).expect("it is there");
     held.lock().expect("nobody has it");
     let others = [
         in_use,
-        of("servo-agent-4-0-ab", true, false),
+        of("servo-agent-home-4-0-ab", true, false),
+        of("servo-agent-home-2-0-ab", false, true),
+        of("servo-agent-sdk-0.33.1", false, true),
         of("other", true, true),
     ];
     remove_left(folder.path());
-    assert!(left.iter().all(|path| !path.exists()));
+    assert!(!left.exists());
     assert!(others.iter().all(|path| path.exists()));
 }
 

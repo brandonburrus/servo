@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How the folders begin that go with a program.
-const PREFIX: &str = "servo-agent-";
+const PREFIX: &str = "servo-agent-home-";
 
 /// The file in such a folder that is locked while its program runs. A process number does not
 /// say that: programs in two containers can share a folder and not see each other.
@@ -121,7 +121,8 @@ fn is_left(entry: &std::fs::DirEntry) -> bool {
     }
     match File::open(entry.path().join(LOCK)) {
         Ok(lock) => lock.try_lock().is_ok(),
-        Err(error) => error.kind() == io::ErrorKind::NotFound,
+        // It can be anybody's.
+        Err(_) => false,
     }
 }
 

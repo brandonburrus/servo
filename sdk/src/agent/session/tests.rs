@@ -204,6 +204,7 @@ async fn sent_to_a_busy_one<F: Future<Output = ()>>(
     let at = Arc::new(At {
         program,
         handle: "1".to_owned(),
+        interrupts: Mutex::default(),
     });
     let (tell, _said) = mpsc::unbounded_channel();
     let sending = Sending {
@@ -241,4 +242,33 @@ async fn a_message_that_nobody_waits_for_begins_no_run_that_goes_on() {
         !asked.contains(&"session.interrupt".to_owned()),
         "{asked:?}"
     );
+}
+
+#[tokio::test]
+async fn the_next_message_waits_for_an_interrupt_and_a_run_that_is_over_sends_none() {
+    let (_says, output) = tokio::io::duplex(4096);
+    let (out, mut hears) = mpsc::unbounded_channel::<String>();
+    let at = Arc::new(At {
+        program: Program::connected(output, out, None, None),
+        handle: "1".to_owned(),
+        interrupts: Mutex::default(),
+    });
+    let over = Run {
+        at: Arc::clone(&at),
+        turns: None,
+        answer: String::new(),
+        problem: None,
+        ended: None,
+    };
+    over.interrupt();
+    drop(over);
+    assert!(hears.try_recv().is_err());
+    assert!(at.is_interrupted().now_or_never().is_some());
+    at.interrupt();
+    assert!(at.is_interrupted().now_or_never().is_none());
+    let (tell, answer) = oneshot::channel();
+    *at.interrupts() = vec![answer];
+    assert!(at.is_interrupted().now_or_never().is_none());
+    drop(tell);
+    assert!(at.is_interrupted().now_or_never().is_some());
 }

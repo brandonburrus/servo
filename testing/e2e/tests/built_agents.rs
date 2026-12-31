@@ -706,6 +706,10 @@ async fn a_session_is_open_once_and_kept_only_in_a_kept_home() {
     assert_eq!(place.sessions().len(), 1);
     soon("an end", session.close()).await.expect("it ends");
     assert_eq!(place.sessions(), [""; 0]);
+    // Also one in which nothing was said.
+    let session = soon("a session", agent.session()).await.expect("it opens");
+    soon("an end", session.close()).await.expect("it ends");
+    assert_eq!(place.sessions(), [""; 0]);
 }
 
 #[tokio::test]

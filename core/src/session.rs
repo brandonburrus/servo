@@ -1155,6 +1155,8 @@ pub struct Session {
     run_at_work: RunAtWork,
     /// Whether the spend limits of a run that is over still hold.
     run_limits: bool,
+    /// Whether the last run was given up, and nobody said anything since.
+    run_given_up: bool,
     /// What the model is to read with the first message, and the name of where that is from.
     beside_first: Vec<(String, String)>,
     /// What the model is told of the run that begins with the next message.
@@ -1345,6 +1347,7 @@ impl Session {
             run: None,
             run_at_work: RunAtWork::default(),
             run_limits: false,
+            run_given_up: false,
             beside_first: Vec::new(),
             run_note: None,
             place,

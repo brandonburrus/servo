@@ -2849,6 +2849,14 @@ async fn turns(
         if matches!(pending.source, TurnSource::Mail) && !session.agents().mail().waiting() {
             continue;
         }
+        // Nor one that a run which was given up still had to come.
+        let is_own = matches!(
+            pending.source,
+            TurnSource::Mail | TurnSource::Developer { .. }
+        );
+        if is_own && session.run_was_given_up() {
+            continue;
+        }
         match run(session, pending, mailbox, desk, watch, interrupt).await {
             Ran::Turn(reason) => {
                 last = reason;
@@ -2966,6 +2974,10 @@ async fn run(
         &turn,
         matches!(source, TurnSource::User | TurnSource::Retry),
     );
+    if session.run_is_unwanted() {
+        cancel_source.set(CancelCause::RunInterrupted);
+        cancel.cancel();
+    }
     let time = session.run_time();
 
     let mut left = false;

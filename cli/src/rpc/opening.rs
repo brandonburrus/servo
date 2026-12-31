@@ -30,6 +30,10 @@ type Result<T> = std::result::Result<T, RpcError>;
 /// How long the session of an agent may take to end with the program that had it.
 const ENDS_WITHIN: Duration = Duration::from_secs(5);
 
+/// How long a session that is to be deleted may take to end, with a job or an agent that is slow
+/// to stop.
+const DELETES_WITHIN: Duration = Duration::from_secs(120);
+
 /// How long to wait before it is looked at again.
 const NEXT_LOOK: Duration = Duration::from_millis(50);
 
@@ -188,6 +192,9 @@ impl App {
             Which::Id(id) => {
                 // Its host has settled everything already.
                 if hosts.host_of(&id).await.map_err(refusal)?.is_some() {
+                    if agent.is_some() {
+                        return Err(in_another_program(&id));
+                    }
                     let start = self
                         .library
                         .start_in(Asked::Stored { id, model: None }, None);
@@ -263,7 +270,17 @@ impl App {
 
     /// Delete the session `id`, once its host has ended.
     pub(super) async fn delete_ended(&self, id: &SessionId) -> Result<()> {
-        self.alone(&self.hosts, &Which::Id(id.clone())).await?;
+        let give_up = Instant::now() + DELETES_WITHIN;
+        while self.hosts.holder(id).await.map_err(refusal)?.is_some() && Instant::now() < give_up {
+            tokio::time::sleep(NEXT_LOOK).await;
+        }
+        match self.stored(id).await {
+            // One in which nothing was said is gone with its host.
+            Err(RpcError {
+                data: Some(data), ..
+            }) if data.code == ErrorCode::NotFound => return Ok(()),
+            there => there?,
+        }
         let deletion = self.library.deletion(id).await.map_err(refusal)?;
         self.library.delete(&deletion).await.map_err(refusal)?;
         Ok(())
@@ -278,11 +295,7 @@ impl App {
         let give_up = Instant::now() + ENDS_WITHIN;
         while hosts.host_of(id).await.map_err(refusal)?.is_some() {
             if Instant::now() >= give_up {
-                return Err(RpcError::of(
-                    ErrorCode::Invalid,
-                    format!("the session {id} is open in another program"),
-                    "close it there first",
-                ));
+                return Err(in_another_program(id));
             }
             tokio::time::sleep(NEXT_LOOK).await;
         }
@@ -414,4 +427,12 @@ pub(super) fn trusted(
             "trust the project, or have trust.deny_behavior open it without its config",
         )),
     }
+}
+
+fn in_another_program(id: &SessionId) -> RpcError {
+    RpcError::of(
+        ErrorCode::Invalid,
+        format!("the session {id} is open in another program"),
+        "close it there first",
+    )
 }

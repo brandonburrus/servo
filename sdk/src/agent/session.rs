@@ -5,14 +5,17 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Poll;
 use std::time::Duration;
 
 use futures::FutureExt as _;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
+use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
+use tokio::sync::oneshot::error::TryRecvError;
 use tokio::sync::{OwnedMutexGuard, mpsc, oneshot};
-use tokio::task::AbortHandle;
+use tokio::task::{AbortHandle, JoinHandle};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -29,7 +32,7 @@ use crate::protocol::{
     AnswerResult, AssistantBlock, EventPayload, PermissionCause, QuestionReply, SessionId,
     StopKind, StoppedBy, TransientPayload, TurnReason,
 };
-use crate::{ErrorCode, PermissionAnswer, StreamItem, Warning};
+use crate::{ErrorCode, PermissionAnswer, RpcError, StreamItem, Warning};
 
 /// How long what a run started may take to stop after it, before the next can begin.
 const TO_REST: Duration = Duration::from_secs(10);
@@ -88,7 +91,11 @@ pub struct Session {
 struct At {
     program: Arc<Program>,
     handle: String,
+    /// The answers to the interrupts that nobody waited for.
+    interrupts: Mutex<Vec<Answering>>,
 }
+
+type Answering = oneshot::Receiver<std::result::Result<Box<RawValue>, RpcError>>;
 
 impl Drop for At {
     fn drop(&mut self) {
@@ -104,6 +111,8 @@ struct Turns {
     said: mpsc::UnboundedReceiver<Said>,
     /// Whether a run began and has not been heard to end.
     at_work: bool,
+    /// The last message, on its way.
+    sending: Option<JoinHandle<()>>,
 }
 
 /// What a session says of its run.
@@ -185,7 +194,11 @@ impl Session {
         with: With,
     ) -> Result<Self> {
         let heard = program.listen(&handle);
-        let at = Arc::new(At { program, handle });
+        let at = Arc::new(At {
+            program,
+            handle,
+            interrupts: Mutex::default(),
+        });
         let (tell, said) = mpsc::unbounded_channel();
         let asks = with.handlers.permission.is_some() || with.handlers.question.is_some();
         let session = Self {
@@ -195,6 +208,7 @@ impl Session {
             turns: Arc::new(tokio::sync::Mutex::new(Turns {
                 said,
                 at_work: false,
+                sending: None,
             })),
             at: Arc::clone(&at),
             tell: tell.downgrade(),
@@ -271,19 +285,19 @@ impl Session {
                 None => return Err(self.at.gone()),
             }
         }
+        // An interrupt says not which run it is for, so one that was for the last has to be there
+        // before the next begins.
+        if let Some(sending) = &mut turns.sending {
+            let _ = sending.await;
+            turns.sending = None;
+        }
+        self.at.is_interrupted().await;
         while turns.said.try_recv().is_ok() {}
         let terms = self.limits.terms(self.asks).with_output_schema(schema);
         let mut message = MessageBody::new(text);
         message.terms = Some(terms);
         // Before it is sent: this can be dropped while the message is on its way.
         turns.at_work = true;
-        let mut run = Run {
-            at: Arc::clone(&self.at),
-            turns: Some(turns),
-            answer: String::new(),
-            problem: None,
-            ended: None,
-        };
         let (answer, answered) = oneshot::channel();
         let sending = Sending {
             at: Arc::clone(&self.at),
@@ -291,7 +305,14 @@ impl Session {
             tell: self.tell.clone(),
         };
         // In a task, because whoever comes next has to know whether a run began.
-        tokio::spawn(sending.send(answer));
+        turns.sending = Some(tokio::spawn(sending.send(answer)));
+        let mut run = Run {
+            at: Arc::clone(&self.at),
+            turns: Some(turns),
+            answer: String::new(),
+            problem: None,
+            ended: None,
+        };
         if let Err(error) = answered.await.unwrap_or_else(|_| Err(self.at.gone())) {
             run.is_over();
             return Err(error);
@@ -338,7 +359,30 @@ impl At {
     fn interrupt(&self) {
         let method = format!("{IN_SESSION}{}", Interrupt::METHOD);
         let params = json!({"handle": self.handle, "params": Interrupt::default().with_run(true)});
-        let _ = self.program.send(&method, params);
+        if let Ok(answer) = self.program.send(&method, params) {
+            let mut interrupts = self.interrupts();
+            interrupts.retain_mut(|one| matches!(one.try_recv(), Err(TryRecvError::Empty)));
+            interrupts.push(answer);
+        }
+    }
+
+    fn interrupts(&self) -> std::sync::MutexGuard<'_, Vec<Answering>> {
+        self.interrupts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Wait until every interrupt that was sent has done what it does.
+    async fn is_interrupted(&self) {
+        std::future::poll_fn(|cx| {
+            let mut interrupts = self.interrupts();
+            interrupts.retain_mut(|one| one.poll_unpin(cx).is_pending());
+            match interrupts.is_empty() {
+                true => Poll::Ready(()),
+                false => Poll::Pending,
+            }
+        })
+        .await;
     }
 }
 
@@ -436,9 +480,12 @@ impl Run {
         })
     }
 
-    /// Stop it, with the tools, subagents, and jobs that work on it. It then ends with [`Error::Interrupted`].
+    /// Stop it, with the tools, subagents, and jobs that work on it. It then ends with
+    /// [`Error::Interrupted`]. One that is over stays as it is, and so does the next.
     pub fn interrupt(&self) {
-        self.at.interrupt();
+        if self.turns.is_some() {
+            self.at.interrupt();
+        }
     }
 
     async fn finish(&mut self) -> Result<Option<AnswerResult>> {

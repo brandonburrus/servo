@@ -60,7 +60,7 @@ let answer = session.ask("Where is order A-1001?").await?;
   with `ErrorCode::TooMany`.
 - **`ask` gives the final answer**, once the agents and jobs that the model waits for are done. `start` gives the events on the way. Both are on the agent too, for a conversation of one message.
 - **`ask_for::<T>`** gives an answer in the shape of a type, held to its JSON Schema.
-- **`interrupt`** ends the run: its turn, the tool that runs, and the subagents and jobs that it started, also while only those are at work.
+- **`interrupt`** ends the run: its turn, the tool that runs, and the subagents and jobs that it started, also while only those are at work. A report of a subagent that the model has not read waits for the next message.
 - **What a type says about a number**, such as a range, goes into its description, and nothing checks it. Some providers refuse such a rule in a schema.
 
 ## The developer's own tools
