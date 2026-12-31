@@ -60,7 +60,7 @@ impl Place {
 
     /// One that runs on any system, since it needs no sandbox.
     fn agent(&self, mock: &Mock) -> Agent {
-        self.usual(mock).without_shell()
+        self.usual(mock).shell(Shell::scratch().unsandboxed())
     }
 
     /// One with the shell that an agent has when nothing is said of it.
@@ -182,7 +182,7 @@ async fn each_kind_has_the_commands_on_its_list_and_no_other() {
     let plain = place.agent(&mock);
     let bare = AgentLoop::new("mock/scenario")
         .instructions("You talk.")
-        .without_shell()
+        .shell(Shell::scratch().unsandboxed())
         .servo(place.servo())
         .api_key("key")
         .setting("providers.mock.base_url", mock.base_url());
@@ -202,9 +202,10 @@ async fn each_kind_has_the_commands_on_its_list_and_no_other() {
         });
         names.collect::<Vec<_>>()
     };
-    assert_eq!(listed(0), ["ask-user", "read", "skill", "returns"]);
-    assert_eq!(listed(1), ["read"]);
-    assert_eq!(listed(2), [""; 0]);
+    // The last two are where its shell runs.
+    assert_eq!(listed(0), ["ask-user", "skill", "returns", "os", "cwd"]);
+    assert_eq!(listed(1), ["os", "cwd"]);
+    assert_eq!(listed(2), ["os", "cwd"]);
 }
 
 #[derive(Debug, PartialEq, Deserialize, JsonSchema)]
@@ -485,7 +486,7 @@ async fn an_agent_whose_shell_nothing_can_hold_is_not_opened() {
     let mock = Mock::start(vec![says("hello")]);
     let error = soon("a session", place.usual(&mock).session()).await;
     let error = error.expect_err("there is no sandbox").to_string();
-    assert!(error.contains(".without_shell()"), "{error}");
+    assert!(error.contains(".unsandboxed()"), "{error}");
     let closed = place.agent(&mock);
     let answer = soon("an answer", closed.ask("hi")).await;
     let answer = answer.expect("an answer");
@@ -732,9 +733,7 @@ async fn a_name_that_the_agent_does_not_have_is_free_and_one_of_the_shell_is_not
     let said = outputs(&mock);
     assert!(said[0].contains("mine: ask-user"), "{}", said[0]);
 
-    let shell = agent
-        .tool(tool("test"))
-        .shell(Shell::scratch().unsandboxed());
+    let shell = agent.tool(tool("test"));
     let error = soon("a session", shell.session()).await;
     let error = error.expect_err("it is refused").to_string();
     assert!(error.contains("a test of its own"), "{error}");
@@ -852,7 +851,7 @@ async fn a_subagent_works_with_the_tools_of_the_agent_and_its_answer_comes_back(
         says("It is in the van, they say."),
     ]);
     let writer = Subagent::new("writer", "Writes.", "You write.")
-        .only(["read"])
+        .only(["find-order"])
         .limits(Limits::new().requests(2));
     let agent = place
         .agent(&mock)
@@ -894,7 +893,7 @@ async fn a_subagent_works_with_the_tools_of_the_agent_and_its_answer_comes_back(
             .to_string()
     };
     assert!(read(1).contains("order 7"), "{}", read(1));
-    assert!(read(2).contains("which has no shell"), "{}", read(2));
+    assert!(!read(2).contains("exit=0"), "{}", read(2));
 }
 
 #[tokio::test]
@@ -1015,7 +1014,7 @@ async fn a_page_is_opened_only_where_the_program_said() {
         says("done"),
     ]);
     let agent = AgentLoop::new("mock/scenario")
-        .without_shell()
+        .shell(Shell::scratch().unsandboxed())
         .servo(place.servo())
         .api_key("key")
         .setting("providers.mock.base_url", mock.base_url())
@@ -1027,10 +1026,10 @@ async fn a_page_is_opened_only_where_the_program_said() {
     assert!(said[0].contains("elsewhere.example"), "{}", said[0]);
     assert!(said[0].contains("network settings"), "{}", said[0]);
     assert!(said[1].contains("on this computer"), "{}", said[1]);
-    assert!(said[2].contains("which has no shell"), "{}", said[2]);
+    assert!(!said[2].starts_with("exit=0"), "{}", said[2]);
     let prompt = system(&mock, 0);
     assert!(
-        prompt.contains("- read") && !prompt.contains("curl"),
+        prompt.contains("- fetch") && !prompt.contains("curl"),
         "{prompt}"
     );
 
@@ -1098,7 +1097,6 @@ async fn a_built_in_that_cannot_work_is_refused_before_a_session_begins() {
     let tool = |name: &str| Tool::new(name, "Mine.", |(): ()| async { Ok::<_, String>("mine") });
     let one = |agent: Subagent| Subagents::new().define(agent);
     for (agent, why) in [
-        (with(Jobs::new().into(), None), "without a shell"),
         (
             with(ContextFiles::new().into(), None),
             "without a workspace",

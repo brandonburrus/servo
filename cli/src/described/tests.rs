@@ -32,8 +32,7 @@ fn shell() -> DescribedShell {
 fn only_what_is_on_the_list_is_there() {
     let bare = Offered::of(&GivenAgent::new(agent()));
     assert!(!bare.has("skill") && !bare.has("agent") && !bare.has("wake") && !bare.has("mcp-x"));
-    assert_eq!(bare.reach(), Reach::Commands);
-    assert!(!bare.can_read());
+    assert!(bare.has_sandbox());
 
     let web = DescribedWeb::new().with_search(Some(DescribedSearch::Exa {
         key: SecretKey::new("key"),
@@ -44,7 +43,7 @@ fn only_what_is_on_the_list_is_there() {
     };
     let full = agent()
         .with_commands(vec!["job".to_owned(), "skill".to_owned()])
-        .with_shell(Some(shell()))
+        .with_shell(shell())
         .with_memory(Some(DescribedMemory::new(None)))
         .with_subagents(vec![DescribedSubagent::new(
             "reader",
@@ -70,7 +69,7 @@ fn only_what_is_on_the_list_is_there() {
         assert!(offered.has(name), "{name}");
     }
     assert!(!offered.has("read") && !offered.has("workflow"));
-    assert_eq!(offered.reach(), Reach::CommandsAndShell);
+    assert!(!offered.has_sandbox());
     assert_eq!(
         secrets(&GivenAgent::new(full.clone())).as_deref(),
         Some("key")
@@ -113,19 +112,18 @@ fn a_setting_of_the_program_changes_nothing_that_holds_the_agent() {
 /// Where a sandbox holds the shell to a folder of the session, there is nothing to ask about.
 #[test]
 fn only_a_scratch_shell_runs_everything_at_once() {
-    let mode = |shell: Option<DescribedShell>| {
+    let mode = |shell: DescribedShell| {
         let agent = agent().with_shell(shell);
         setting(&agent, "permissions.mode").expect("it is set")
     };
     let scratch = DescribedShell::new();
     let workspace = scratch.clone().with_workspace(Some("/work".into()));
-    assert_eq!(mode(Some(scratch)), "all");
-    assert_eq!(mode(Some(workspace)), "manual");
-    assert_eq!(mode(Some(shell())), "manual");
-    assert_eq!(mode(None), "manual");
+    assert_eq!(mode(scratch), "all");
+    assert_eq!(mode(workspace), "manual");
+    assert_eq!(mode(shell()), "manual");
     let told = json!({"permissions.mode": "manual"});
     let agent = agent()
-        .with_shell(Some(DescribedShell::new()))
+        .with_shell(DescribedShell::new())
         .with_settings(serde_json::from_value(told).expect("an object"));
     assert_eq!(setting(&agent, "permissions.mode"), Some(json!("manual")));
 }
@@ -160,13 +158,9 @@ fn what_cannot_be_built_says_why() {
             agent().with_commands(vec!["memory".to_owned()]),
             "cannot have the command memory",
         ),
-        (
-            agent().with_commands(vec!["job".to_owned()]),
-            "without a shell",
-        ),
         (agent().with_context_files(true), "without a workspace"),
         (
-            agent().with_context_files(true).with_shell(Some(shell())),
+            agent().with_context_files(true).with_shell(shell()),
             "without a workspace",
         ),
         (
@@ -179,8 +173,8 @@ fn what_cannot_be_built_says_why() {
         ),
         (
             agent()
-                .with_commands(vec!["read".to_owned()])
-                .with_tools(vec![tool("read")]),
+                .with_commands(vec!["skill".to_owned()])
+                .with_tools(vec![tool("skill")]),
             "one of Servo's commands",
         ),
         (
@@ -188,9 +182,7 @@ fn what_cannot_be_built_says_why() {
             "one of Servo's commands",
         ),
         (
-            agent()
-                .with_shell(Some(shell()))
-                .with_tools(vec![tool("time")]),
+            agent().with_shell(shell()).with_tools(vec![tool("time")]),
             "the shell of the agent has a time",
         ),
         (
@@ -241,8 +233,6 @@ fn what_cannot_be_built_says_why() {
     assert!(check(&one).is_ok());
     // A name of Servo's is free while the agent does not have that command.
     assert!(check(&agent().with_tools(vec![tool("memory")])).is_ok());
-    // And one of a shell's, without one.
-    assert!(check(&agent().with_tools(vec![tool("time")])).is_ok());
 }
 
 #[test]

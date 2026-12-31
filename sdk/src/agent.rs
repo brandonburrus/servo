@@ -80,8 +80,6 @@ use crate::protocol::rpc::{
 const SKILL: &str = "skill";
 /// The command that asks whoever the agent talks to.
 const ASK_USER: &str = "ask-user";
-/// The command that reads files where there is no shell to do it.
-const READ: &str = "read";
 
 /// Where the key of the provider comes from.
 #[derive(Clone, Debug)]
@@ -101,20 +99,18 @@ struct Parts {
     built_in: Vec<Part>,
     skills: Vec<PathBuf>,
     settings: Map<String, Value>,
-    shell: Option<Shell>,
+    shell: Shell,
     key: Key,
     limits: Limits,
     handlers: Handlers,
     home: Option<PathBuf>,
     program: Option<PathBuf>,
-    /// Whether it has the commands of Servo that most agents need.
-    is_loop: bool,
     /// The `servo` that its sessions run in, once there is one.
     running: Arc<Mutex<Option<Arc<Program>>>>,
 }
 
 macro_rules! agent {
-    ($(#[$meta:meta])* $name:ident, is_loop: $is_loop:literal) => {
+    ($(#[$meta:meta])* $name:ident) => {
         $(#[$meta])*
         #[derive(Clone, Debug)]
         pub struct $name(Parts);
@@ -123,7 +119,7 @@ macro_rules! agent {
             /// An agent on `model`, which is written `provider/model`.
             #[must_use]
             pub fn new(model: impl Into<String>) -> Self {
-                Self(Parts::new(model.into(), $is_loop))
+                Self(Parts::new(model.into()))
             }
 
             /// What the model reads first: what it is, whom it talks to, and what it is for.
@@ -151,19 +147,7 @@ macro_rules! agent {
             /// The shell that the model has. Without this it is [`Shell::scratch`].
             #[must_use]
             pub fn shell(mut self, shell: Shell) -> Self {
-                self.0.shell = Some(shell);
-                self.0.running = Arc::default();
-                self
-            }
-
-            /// Give the model no shell. `bash` then runs one of the commands of the agent at a
-            /// time and nothing else, so there is no pipe and no file.
-            ///
-            /// It needs no sandbox, so it also runs where that cannot, such as in most
-            /// containers.
-            #[must_use]
-            pub fn without_shell(mut self) -> Self {
-                self.0.shell = None;
+                self.0.shell = shell;
                 self.0.running = Arc::default();
                 self
             }
@@ -336,7 +320,7 @@ agent! {
     /// talks to.
     ///
     /// Each clone runs its sessions in the same `servo`.
-    Agent, is_loop: false
+    Agent
 }
 
 agent! {
@@ -344,7 +328,7 @@ agent! {
     /// Servo.
     ///
     /// Without any tool the model has the programs of the system and nothing of yours.
-    AgentLoop, is_loop: true
+    AgentLoop
 }
 
 impl Agent {
@@ -373,7 +357,7 @@ impl Agent {
 }
 
 impl Parts {
-    fn new(model: String, is_loop: bool) -> Self {
+    fn new(model: String) -> Self {
         Self {
             model,
             instructions: String::new(),
@@ -381,13 +365,12 @@ impl Parts {
             built_in: Vec::new(),
             skills: Vec::new(),
             settings: Map::new(),
-            shell: Some(Shell::scratch()),
+            shell: Shell::scratch(),
             key: Key::Usual,
             limits: Limits::default(),
             handlers: Handlers::default(),
             home: None,
             program: None,
-            is_loop,
             running: Arc::default(),
         }
     }
@@ -401,11 +384,6 @@ impl Parts {
         if self.handlers.question.is_some() {
             commands.push(ASK_USER.to_owned());
         }
-        let has_saved = !self.is_loop || self.built_in.iter().any(Part::saves);
-        // A shell has programs for that.
-        if has_saved && self.shell.is_none() {
-            commands.push(READ.to_owned());
-        }
         let skills = self.skills.iter().map(std::path::absolute);
         let skills = skills
             .collect::<std::io::Result<Vec<_>>>()
@@ -415,7 +393,7 @@ impl Parts {
             .with_commands(commands)
             .with_skills(skills)
             .with_settings(self.settings.clone())
-            .with_shell(self.shell.as_ref().map(Shell::described).transpose()?)
+            .with_shell(self.shell.described()?)
             .with_key(self.key()?);
         for part in &self.built_in {
             part.describe(&mut agent);
@@ -458,8 +436,7 @@ impl Parts {
         })?;
         let program = self.program.as_deref();
         // Without a sandbox its commands are those of whoever runs this.
-        let is_open = self.shell.as_ref().is_some_and(|shell| shell.unsandboxed);
-        let user_home = is_open.then(shell::user_home).flatten();
+        let user_home = self.shell.unsandboxed.then(shell::user_home).flatten();
         let program = Program::start(program, Arc::new(home), user_home).await?;
         *running = Some(Arc::clone(&program));
         Ok(program)
@@ -467,8 +444,7 @@ impl Parts {
 
     async fn open(&self, id: Option<&SessionId>, context: Option<Context>) -> Result<Session> {
         let described = self.described()?;
-        let workspace = described.shell.as_ref();
-        let workspace = workspace.and_then(|shell| shell.workspace.clone());
+        let workspace = described.shell.workspace.clone();
         let which = match (id, workspace) {
             (Some(id), _) => Which::Id(id.clone()),
             (None, Some(workspace)) => Which::New(StartSession::new(workspace)),

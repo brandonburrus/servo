@@ -994,11 +994,6 @@ impl Shell {
             .await
     }
 
-    /// Whether a call can start a program, and not only one of the session's commands.
-    pub(crate) fn runs_programs(&self) -> bool {
-        self.executor.runs_programs()
-    }
-
     /// Run one call with both the session's redaction and its timeout clock.
     pub(crate) async fn run_with_clock_and_redaction(
         &self,
@@ -1008,13 +1003,6 @@ impl Shell {
         redaction: Option<&crate::plugins::RedactionPass>,
         clock: Option<&CallClock>,
     ) -> Result<Outcome, ShellError> {
-        // A folder to start in, and a shell that keeps it, are for programs.
-        let has_shell = self.runs_programs();
-        let call = ShellCall {
-            named: call.named.filter(|_| has_shell),
-            dir: call.dir.filter(|_| has_shell),
-            ..call
-        };
         let cwd = self.start_dir(call.dir, call.named);
         if !cwd.is_dir() {
             let left_there =
@@ -1389,8 +1377,6 @@ impl Shell {
         self.settings.session_dir.as_ref().map_or_else(
             || path.display().to_string(),
             |dir| match path.strip_prefix(dir) {
-                // No shell is there to expand it, and `read` takes it like this.
-                Ok(rest) if !self.runs_programs() => rest.display().to_string(),
                 Ok(rest) => format!("${SESSION_ENV}/{}", rest.display()),
                 Err(_) => path.display().to_string(),
             },

@@ -64,7 +64,7 @@ pub(crate) use inherit::METHOD_INHERIT;
 #[cfg(test)]
 pub(crate) use line::LineInput;
 pub use lineage::Lineage;
-pub(crate) use literal::{Literal, literal};
+pub(crate) use literal::literal;
 pub(crate) use policy::{Allowed, Policy};
 pub(crate) use refused::{Refused, is_closed, sort as sort_refused};
 pub(crate) use sites::files_to_give;

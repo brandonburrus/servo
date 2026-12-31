@@ -23,9 +23,9 @@ use crate::plugins;
 use crate::verbs::{Load, Needs, Owner, Verb};
 use serde::{Deserialize, Serialize};
 use servo_agent_core::{
-    CORE_BASE, CommandsOnly, Config, ConfigError, ConfigOverride, ConfiguredProviders,
-    DEFAULT_SANDBOX_MODE, Emitter, HostBlock, IndexEntry, KeySource, LoadedConfig, LocalExecutor,
-    Offline, PermissionsConfig, PluginError, PluginSet, ProjectConfigPolicy, ProjectWalk, Prompt,
+    CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
+    Emitter, HostBlock, IndexEntry, KeySource, LoadedConfig, LocalExecutor, Offline,
+    PermissionsConfig, PluginError, PluginSet, ProjectConfigPolicy, ProjectWalk, Prompt,
     PromptSetup, Reach, RedactionBoundary, ReviewSource, RunTrust, Said, Shell, ShellSettings,
     Sources, TuiConfig, given_server_secrets, load_permissions_config, load_tui_config,
     render_with_blocks,
@@ -838,10 +838,10 @@ pub(crate) struct Reader {
 impl Prepared {
     /// What a line of `bash` can run in a session of this config, and in its agents.
     pub(crate) fn reach(&self) -> Reach {
-        let agent = self.overrides.agent.as_ref();
-        agent
-            .map(|agent| Offered::of(agent).reach())
-            .unwrap_or_default()
+        match self.overrides.agent {
+            Some(_) => Reach::Offered,
+            None => Reach::Any,
+        }
     }
 
     /// The prompt, rendered for a workspace other than this process's.
@@ -881,7 +881,7 @@ impl Prepared {
         let index = match self.reach() {
             Reach::Any => with_program(index),
             // Nobody it talks to has to know of Servo.
-            Reach::Commands | Reach::CommandsAndShell => index,
+            Reach::Offered => index,
         };
         block_on(render_with_blocks(
             &env_for(cwd, &index).with_step(reader.step),
@@ -1059,10 +1059,7 @@ impl Prepared {
             settings.extra_env.push(("HOME".to_owned(), home));
             settings.home = Some(temporary);
         }
-        // Nothing is told of a file that nothing in the session can look into.
-        let can_read = agent.is_none_or(|agent| Offered::of(agent).can_read());
-        let outputs = session.filter(|_| can_read);
-        settings.outputs_dir = outputs.map(servo_agent_core::OpenSession::outputs_dir);
+        settings.outputs_dir = session.map(servo_agent_core::OpenSession::outputs_dir);
         settings.guard_dir = session.map(servo_agent_core::OpenSession::run_dir);
         // `$SESSION` is the directory those two live in: a result names a spilled
         // file through it, so the model reads `$SESSION/outputs/bash-1.txt`.
@@ -1126,9 +1123,6 @@ impl Prepared {
         boundary: &servo_agent_core::RedactionBoundary,
         held: HeldTo,
     ) -> Result<std::sync::Arc<dyn servo_agent_sdk::Executor>, Fail> {
-        if self.reach() == Reach::Commands {
-            return Ok(Arc::new(CommandsOnly::new()));
-        }
         let context = self
             .executor_context_with_redaction(workspace, session, emitter, boundary)
             .with_file_rules(held.file_rules)
@@ -1216,8 +1210,7 @@ impl Prepared {
         });
         // The home of an agent is a folder for its sessions, and has nothing to protect.
         let agent = self.overrides.agent.as_ref();
-        let shell = agent.and_then(|agent| agent.described().shell.as_ref());
-        let home = shell.and_then(|shell| shell.home.clone());
+        let home = agent.and_then(|agent| agent.described().shell.home.clone());
         let home = home.or_else(|| user_home(&self.env));
         let read_deny =
             servo_agent_sdk::resolve_read_deny(home.as_deref(), &self.config.sandbox.read_deny);

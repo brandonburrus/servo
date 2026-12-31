@@ -82,10 +82,8 @@ pub enum Reach {
     /// What its permissions let through, as in a session of a person who codes.
     #[default]
     Any,
-    /// The commands of the session, one on a line, and nothing else. There is no shell.
-    Commands,
-    /// The same without a question, and in a shell what its permissions let through.
-    CommandsAndShell,
+    /// The same, and without a question the commands of the session, which a program offered.
+    Offered,
 }
 
 /// Where a session sits: the tree it is part of, its slot there, and its own agents.

@@ -65,6 +65,8 @@ fn shop(url: &str) -> Value {
         "instructions": "You answer for a shop.",
         "key": "key-of-the-shop",
         "settings": {"providers.mock.base_url": url},
+        // It runs on any system then.
+        "shell": {"unsandboxed": true},
         "tools": [
             {
                 "name": "order", "about": "Find an order.",
@@ -157,10 +159,6 @@ fn an_agent_has_what_its_program_gave_it_and_nothing_of_the_owners() {
                 let text = request.to_string();
                 assert!(!text.contains(OWNERS), "{text}");
                 assert!(!text.contains("key-of-the-shop"), "{text}");
-                assert!(
-                    !text.contains(&root.join("project").display().to_string()),
-                    "{text}"
-                );
             }
             let first = &requests[0];
             let tools = first["tools"].as_array().expect("tools");
@@ -171,9 +169,10 @@ fn an_agent_has_what_its_program_gave_it_and_nothing_of_the_owners() {
                 .lines()
                 .filter(|line| line.starts_with("- ") || line.starts_with("  "))
                 .collect();
-            assert_eq!(listed.len(), 2, "{system}");
+            // Its two tools, and where they run.
+            assert_eq!(listed.len(), 4, "{system}");
             assert!(last(&requests[1]).contains("on its way"), "{}", requests[1]);
-            assert!(last(&requests[2]).contains("no shell"), "{}", requests[2]);
+            assert!(last(&requests[2]).contains("exit=0"), "{}", requests[2]);
             assert!(!root.join("started").exists(), "something of theirs ran");
 
             // The key went to the host alone.

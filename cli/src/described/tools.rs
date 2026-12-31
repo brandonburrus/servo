@@ -14,7 +14,6 @@ use servo_agent_sdk::{
 };
 use tokio::io::AsyncWriteExt as _;
 
-use super::read;
 use crate::answer::AnswerSchema;
 
 /// The id of the plugin. Nothing in a config is for it.
@@ -40,9 +39,6 @@ impl Plugin for Tools {
         for tool in &agent.tools {
             let command = ToolCommand::new(tool, self.0.program().clone())?;
             registry.command(Arc::new(command));
-        }
-        if agent.commands.iter().any(|name| name == read::NAME) {
-            registry.command(Arc::new(read::Read::new(agent.skills.clone())));
         }
         Ok(())
     }

@@ -36,8 +36,8 @@ fn sandbox() -> Option<&'static str> {
 }
 
 /// What a program can do whose agent has a shell that no sandbox can hold.
-pub(crate) const WITHOUT_SANDBOX: &str = "make the sandbox run, or build the agent with .without_shell(). If something else holds this \
-     program, give the agent a shell that is .unsandboxed()";
+pub(crate) const WITHOUT_SANDBOX: &str = "make the sandbox run. In a container of its own, which holds this program instead, give the \
+                                          agent the shell Shell::scratch().unsandboxed()";
 
 /// Whether `shell` can be opened.
 pub(super) fn check(shell: &DescribedShell) -> Result<(), Fail> {
@@ -120,21 +120,15 @@ pub(super) fn check_hosts(hosts: &[String]) -> Result<(), Fail> {
     }
 }
 
-/// What the config says of `shell`, after everything that the program sets. Without one nothing
-/// is started that a sandbox could hold.
-pub(super) fn settings(shell: Option<&DescribedShell>) -> [(&'static str, Value); 2] {
-    let hosts = shell.map(|shell| shell.allow_hosts.as_slice());
-    let hosts = hosts.unwrap_or_default();
-    let held = shell.filter(|shell| !shell.unsandboxed);
-    let mode = held.and_then(|_| sandbox()).unwrap_or(DEFAULT_SANDBOX_MODE);
-    let network = match (
-        shell.is_some_and(|shell| shell.unsandboxed),
-        hosts.is_empty(),
-    ) {
-        (true, _) => "open",
-        (false, true) => "off",
-        (false, false) => "allowlist",
+/// What the config says of `shell`, after everything that the program sets.
+pub(super) fn settings(shell: &DescribedShell) -> [(&'static str, Value); 2] {
+    let hosts = &shell.allow_hosts;
+    let (mode, network) = match (shell.unsandboxed, hosts.is_empty()) {
+        (true, _) => (None, "open"),
+        (false, true) => (sandbox(), "off"),
+        (false, false) => (sandbox(), "allowlist"),
     };
+    let mode = mode.unwrap_or(DEFAULT_SANDBOX_MODE);
     [
         ("mode", json!(mode)),
         ("network", json!({"mode": network, "allow": hosts})),
@@ -143,9 +137,10 @@ pub(super) fn settings(shell: Option<&DescribedShell>) -> [(&'static str, Value)
 
 /// `context` for the commands of `agent`, which see its workspace and nothing else of anybody's.
 pub(crate) fn held(mut context: ExecutorContext, agent: &DescribedAgent) -> ExecutorContext {
-    let Some(shell) = agent.shell.as_ref().filter(|shell| !shell.unsandboxed) else {
+    let shell = &agent.shell;
+    if shell.unsandboxed {
         return context;
-    };
+    }
     // What a person keeps stays closed too when the workspace is a folder above it.
     if let Some(home) = &shell.home {
         context.read_deny.push(home.join(SERVO_HOME_DIR));
@@ -163,9 +158,10 @@ pub(crate) fn held(mut context: ExecutorContext, agent: &DescribedAgent) -> Exec
 /// Whether a session in `folder` is where `agent` works. One that is gone on with was perhaps
 /// begun by an agent that had another folder open.
 pub(crate) fn fits(agent: &DescribedAgent, home: &Path, folder: &Path) -> bool {
-    let Some(shell) = agent.shell.as_ref().filter(|shell| !shell.unsandboxed) else {
+    let shell = &agent.shell;
+    if shell.unsandboxed {
         return true;
-    };
+    }
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     match &shell.workspace {
         Some(workspace) => real(workspace) == real(folder),

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::rpc::{DescribedAgent, DescribedSearch, DescribedWeb};
+use servo_agent_sdk::protocol::rpc::{DescribedSearch, DescribedWeb};
 use servo_agent_sdk::{
     HostPort, NetworkMode, NetworkPolicy, PluginConfig, Registry, Result, SecretValue,
 };
@@ -47,7 +47,6 @@ fn access(search: &DescribedSearch) -> std::result::Result<Access, String> {
 pub(crate) fn add(
     registry: &mut Registry,
     config: &PluginConfig,
-    agent: &DescribedAgent,
     web: &DescribedWeb,
 ) -> Result<()> {
     let known = Arc::new(Known::default());
@@ -65,7 +64,6 @@ pub(crate) fn add(
     }
     let place = Place::OfAgent {
         network: web.allow_hosts.as_deref().map(only),
-        has_shell: agent.shell.is_some(),
     };
     registry.command(Arc::new(Fetch::new(Arc::clone(&known), None).at(place)));
     registry.hook_user_message(Arc::new(Typed(known)));

@@ -4,7 +4,6 @@
 //! is on a list of its description, so that a plugin or a command that a later version brings is
 //! not in it by itself.
 
-mod read;
 pub(crate) mod shell;
 mod tools;
 
@@ -13,7 +12,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use servo_agent_core::{
-    ConfigOverride, Preset, ProjectConfigPolicy, Reach, Sources, is_shell_word, parse_config_key,
+    ConfigOverride, Preset, ProjectConfigPolicy, Sources, is_shell_word, parse_config_key,
 };
 use servo_agent_sdk::protocol::connection::GivenServer;
 use servo_agent_sdk::protocol::rpc::{
@@ -43,12 +42,7 @@ const VARIABLES: [&str; 3] = ["SERVO_HOME", KEY, "SERVO_MODELS_DEV_URL"];
 const ALWAYS: [&str; 3] = ["core", "budgeting", "compaction"];
 
 /// The commands of Servo that an agent has by their names, with the plugin that has each.
-const COMMANDS: [(&str, &str); 4] = [
-    ("skill", SKILLS),
-    ("ask-user", "core"),
-    (read::NAME, "core"),
-    (JOB, JOBS),
-];
+const COMMANDS: [(&str, &str); 3] = [("skill", SKILLS), ("ask-user", "core"), (JOB, JOBS)];
 
 const JOB: &str = "job";
 
@@ -102,7 +96,7 @@ fn settings(agent: &DescribedAgent) -> Result<Vec<ConfigOverride>, Fail> {
     // Whoever answers for the owner is a program, so nothing is let through without it, but for
     // what a sandbox holds to a folder that nobody else has.
     let is_scratch = |shell: &DescribedShell| shell.workspace.is_none() && !shell.unsandboxed;
-    let mode = match agent.shell.as_ref().is_some_and(is_scratch) {
+    let mode = match is_scratch(&agent.shell) {
         true => "all",
         false => "manual",
     };
@@ -149,7 +143,7 @@ fn settings(agent: &DescribedAgent) -> Result<Vec<ConfigOverride>, Fail> {
             value: value.clone(),
         });
     }
-    let of_sandbox = shell::settings(agent.shell.as_ref()).into_iter();
+    let of_sandbox = shell::settings(&agent.shell).into_iter();
     settings.extend(of_sandbox.map(|(key, value)| set(&["sandbox", key], value)));
     // Last, so that no setting turns a plugin on, or keeps a session that nobody has.
     settings.push(set(&["session", "on_disconnect"], json!("stop")));
@@ -160,7 +154,7 @@ fn settings(agent: &DescribedAgent) -> Result<Vec<ConfigOverride>, Fail> {
 fn wanted_plugins(agent: &DescribedAgent) -> BTreeSet<&'static str> {
     let theirs = commands(agent).into_iter().map(|(_, id)| id);
     let others = [
-        (SANDBOX, agent.shell.is_some()),
+        (SANDBOX, true),
         (MCP, !agent.mcp_servers.is_empty()),
         (CONTEXT_FILES, agent.context_files),
     ];
@@ -215,17 +209,9 @@ pub(crate) fn check(agent: &DescribedAgent) -> Result<(), Fail> {
         let problem = format!("there is no folder {} for skills", folder.display());
         return Err(refused(problem));
     }
-    if let Some(shell) = &agent.shell {
-        shell::check(shell)?;
-        shell::check_skills(shell, &agent.skills)?;
-    } else if agent.commands.iter().any(|name| name == JOB) {
-        return Err(Fail::new(
-            "an agent without a shell cannot have jobs, which run any program",
-            "give the agent a shell, or leave its jobs out",
-        ));
-    }
-    let workspace = agent.shell.as_ref().map(|shell| &shell.workspace);
-    if agent.context_files && workspace.is_none_or(Option::is_none) {
+    shell::check(&agent.shell)?;
+    shell::check_skills(&agent.shell, &agent.skills)?;
+    if agent.context_files && agent.shell.workspace.is_none() {
         return Err(Fail::new(
             "an agent without a workspace has no context files to read",
             "give the agent a shell in a workspace, or put the text into its instructions",
@@ -235,7 +221,7 @@ pub(crate) fn check(agent: &DescribedAgent) -> Result<(), Fail> {
     check_web(agent.web.as_ref())?;
     check_servers(&agent.mcp_servers)?;
     check_tools(&agent.tools, None)?;
-    let is_the_shells = |tool: &&DescribedTool| agent.shell.is_some() && is_shell_word(&tool.name);
+    let is_the_shells = |tool: &&DescribedTool| is_shell_word(&tool.name);
     if let Some(tool) = agent.tools.iter().find(is_the_shells) {
         return Err(Fail::new(
             format!(
@@ -296,7 +282,7 @@ fn check_subagents(agent: &DescribedAgent) -> Result<(), Fail> {
                 "the agent {name} needs both what it is for and its instructions"
             )));
         }
-        if below.read_only && agent.shell.as_ref().is_none_or(|shell| shell.unsandboxed) {
+        if below.read_only && agent.shell.unsandboxed {
             return Err(refused(format!(
                 "the agent {name} is read-only, which only the sandbox of a shell can hold it to"
             )));
@@ -418,7 +404,6 @@ pub(crate) struct Offered {
     pub(crate) instructions: String,
     names: BTreeSet<String>,
     has_servers: bool,
-    has_shell: bool,
     unsandboxed: bool,
     read_only: bool,
 }
@@ -433,9 +418,8 @@ impl Offered {
             instructions: agent.instructions.clone(),
             names: names.chain(tools).collect(),
             has_servers: !agent.mcp_servers.is_empty(),
-            has_shell: agent.shell.is_some(),
-            unsandboxed: agent.shell.as_ref().is_some_and(|shell| shell.unsandboxed),
-            read_only: agent.shell.as_ref().is_some_and(|shell| shell.read_only),
+            unsandboxed: agent.shell.unsandboxed,
+            read_only: agent.shell.read_only,
         }
     }
 
@@ -444,27 +428,14 @@ impl Offered {
         self.names.contains(name) || self.has_servers && name.starts_with(SERVER)
     }
 
-    /// Whether it can look into long output that was saved.
-    pub(crate) fn can_read(&self) -> bool {
-        self.reach() != Reach::Commands || self.has(read::NAME)
-    }
-
     /// Whether a sandbox holds its shell to what was opened.
     pub(crate) fn has_sandbox(&self) -> bool {
-        self.has_shell && !self.unsandboxed
+        !self.unsandboxed
     }
 
     /// Whether it cannot write in its workspace.
     pub(crate) fn is_read_only(&self) -> bool {
         self.read_only
-    }
-
-    /// What a line of its `bash` can run.
-    pub(crate) fn reach(&self) -> Reach {
-        match self.has_shell {
-            true => Reach::CommandsAndShell,
-            false => Reach::Commands,
-        }
     }
 }
 

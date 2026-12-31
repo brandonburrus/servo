@@ -21,36 +21,32 @@ fn an_agent_has_a_little_and_a_loop_has_nothing() {
     );
     // A shell has programs to read a file with.
     let is_scratch = |agent: &DescribedAgent| {
-        let shell = agent.shell.as_ref().expect("a shell");
-        shell.workspace.is_none()
-            && !shell.unsandboxed
+        agent.shell.workspace.is_none()
+            && !agent.shell.unsandboxed
             && !agent.settings.contains_key("permissions.mode")
     };
     assert_eq!(plain.commands, [""; 0]);
     assert!(is_scratch(&plain));
-    let closed = told(&agent().without_shell());
-    assert_eq!(closed.commands, [READ]);
-    assert!(closed.shell.is_none());
     let bare = AgentLoop::new("mock/one").api_key("secret");
-    assert!(is_scratch(&bare.0.described().expect("described")));
-    let bare = bare.without_shell().0.described().expect("described");
+    let bare = bare.0.described().expect("described");
+    assert!(is_scratch(&bare));
     assert_eq!(bare.commands, [""; 0]);
 
     let full = agent()
         .skills("/skills")
         .on_question(|_| async { Reply::declined() })
-        .shell(Shell::scratch())
+        .shell(Shell::scratch().allow_hosts(["a.example"]))
         .permissions(PermissionMode::All);
     let full = told(&full);
     assert_eq!(full.commands, [SKILL, ASK_USER]);
     assert_eq!(full.skills, [PathBuf::from("/skills")]);
     assert_eq!(full.settings["permissions.mode"], json!("all"));
-    assert!(full.shell.is_some());
+    assert_eq!(full.shell.allow_hosts, ["a.example"]);
 }
 
 #[test]
 fn each_built_in_is_described() {
-    let lone = AgentLoop::new("mock/one").api_key("secret").without_shell();
+    let lone = AgentLoop::new("mock/one").api_key("secret");
     let bare = lone.clone();
     let limits = Limits::new().requests(3);
     let full = lone
@@ -59,7 +55,7 @@ fn each_built_in_is_described() {
             Subagents::new().define(
                 Subagent::new("reader", "Reads.", "You read.")
                     .model("mock/two")
-                    .only(["read"])
+                    .only(["fetch"])
                     .limits(limits)
                     .read_only(),
             ),
@@ -79,11 +75,10 @@ fn each_built_in_is_described() {
     assert_eq!(told.settings["memory.remind"], json!(false));
     let below = &told.subagents[0];
     assert_eq!(below.model.as_deref(), Some("mock/two"));
-    assert_eq!(below.commands.as_deref(), Some(&["read".to_owned()][..]));
+    assert_eq!(below.commands.as_deref(), Some(&["fetch".to_owned()][..]));
     assert_eq!(below.limits.requests, Some(3));
     assert!(below.read_only);
-    // A long page is saved, and nothing else could open it.
-    assert_eq!(told.commands, [READ, "job"]);
+    assert_eq!(told.commands, ["job"]);
     let web = told.web.as_ref().expect("the web");
     assert_eq!(
         web.allow_hosts.as_deref(),

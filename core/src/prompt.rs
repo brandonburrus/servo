@@ -66,12 +66,6 @@ const SUMMARY: &str =
 const INDEX_INTRODUCTION: &str = "The commands below are installed on PATH for this session. Run them with the `bash` tool,\n\
 and run `<name> --help` before first use.";
 
-/// The same where there is no shell behind the `bash` tool.
-const WITHOUT_SHELL_INTRODUCTION: &str = "Run these commands with the `bash` tool, and run `<name> --help` before first use. There is no\n\
-shell, so each call is one command with every word written out: no pipe, redirect, variable, or\n\
-second command. Put text in single quotes. Give long text as a here-document with a quoted end,\n\
-such as <<'END', where a command reads standard input.";
-
 const CLOSING: &str = "Prefer plain language (ISO 24495-1:2023) in GFM markdown, with mermaid diagrams \
 where they help. Mermaid is rendered automatically.";
 
@@ -646,8 +640,8 @@ pub struct Said<'a> {
     pub output_instructions: Option<&'a str>,
     /// Whether the blocks of plugins are left out, but for those of the host itself.
     pub bare: bool,
-    /// What a line of the session's `bash` can run, which says how its commands are used and
-    /// whether the machine is any of its business.
+    /// What a line of the session's `bash` can run. An agent of a program has a base of its own
+    /// and is told of the machine all the same.
     pub reach: Reach,
 }
 
@@ -719,7 +713,7 @@ pub async fn render_with_blocks(
         text: block.text.clone(),
         entries: None,
     }));
-    let index = index_block(commands, reach);
+    let index = index_block(commands);
     if !index.is_empty() {
         // `i32::MAX` puts the index after every block that chose its order, which is
         // what keeps the heading last without a second sort.
@@ -734,7 +728,7 @@ pub async fn render_with_blocks(
     // Stable, so blocks that share an order and a priority keep registration order.
     blocks.sort_by_key(|block| (block.order, block.priority));
     // A base a caller chose says itself what the model needs to know.
-    let wants_environment = base.is_none() || reach == Reach::CommandsAndShell;
+    let wants_environment = base.is_none() || reach == Reach::Offered;
     if wants_environment && blocks.iter().any(|block| block.id == CORE_BASE) {
         blocks.push(Block {
             order: i32::MAX,
@@ -849,14 +843,9 @@ fn push_size(sizes: &mut Vec<Size>, id: &str, bytes: usize) {
 ///
 /// An index with no entries would leave the model reading a heading about commands
 /// that are not there, so the whole section goes, not just the lines.
-fn index_block(commands: &[IndexEntry], reach: Reach) -> String {
+fn index_block(commands: &[IndexEntry]) -> String {
     let lines: Vec<String> = commands.iter().map(|it| index_entry(it).text).collect();
-    match reach {
-        Reach::Commands if !lines.is_empty() => {
-            format!("{WITHOUT_SHELL_INTRODUCTION}\n\n{}", lines.join("\n"))
-        }
-        _ => index_text(&lines),
-    }
+    index_text(&lines)
 }
 
 /// The index of these `lines`.

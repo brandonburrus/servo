@@ -50,9 +50,9 @@ pub struct DescribedAgent {
     /// Whether it reads the `AGENTS.md` of its workspace first.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub context_files: bool,
-    /// The shell it has. Without one, `bash` runs the commands of the agent and nothing else.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shell: Option<DescribedShell>,
+    /// The shell it has, whose folder is an empty one when nothing is said of it.
+    #[serde(default)]
+    pub shell: DescribedShell,
     /// The key of its provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<SecretKey>,
@@ -90,7 +90,7 @@ impl DescribedAgent {
         with_web => web: Option<DescribedWeb>,
         with_mcp_servers => mcp_servers: Vec<GivenServer>,
         with_context_files => context_files: bool,
-        with_shell => shell: Option<DescribedShell>,
+        with_shell => shell: DescribedShell,
         with_key => key: Option<SecretKey>,
     );
 }

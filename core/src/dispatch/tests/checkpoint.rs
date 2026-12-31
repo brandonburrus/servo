@@ -396,82 +396,26 @@ async fn a_line_that_is_not_the_one_command_of_the_session_is_refused_before_it_
     assert_eq!(runs.expect("read").verdict(), PermissionVerdict::Allow);
 }
 
-/// Every way a line could start something else, for a session without a shell.
-const OTHER_LINES: &[&str] = &[
-    "",
-    "ls",
-    "/bin/ls",
-    "./tool",
-    "bash -c 'tool act'",
-    "env tool act",
-    "command tool act",
-    "exec tool act",
-    "tool act; ls",
-    "tool act && ls",
-    "tool act || ls",
-    "tool act | cat",
-    "tool act &",
-    "tool act\nls",
-    "tool act\\\n; ls",
-    "tool act > file",
-    "tool act < file",
-    "tool act 2>&1",
-    "tool $(ls)",
-    "tool `ls`",
-    "tool \"$(ls)\"",
-    "tool $HOME",
-    "tool *",
-    "tool ~",
-    "tool {a,b}",
-    "tool <(ls)",
-    "A=1 tool act",
-    "(tool act)",
-    "{ tool act; }",
-    "! tool act",
-    "time tool act",
-    "tool() { ls; }; tool act",
-    "alias tool=ls",
-    "if true; then tool act; fi",
-    "tool act <<END\n$(ls)\nEND",
-    "tool act <<<text",
-    // It is a command of the session that starts another one.
-    "tool start -- ls",
-];
-
-#[tokio::test]
-async fn without_a_shell_a_line_is_one_command_of_the_session() {
-    let allows = config(PermissionMode::All, &[("*", PermissionVerdict::Allow)]);
-    let mut world = World::new(&allows, true);
-    world.gate.reach = Reach::Commands;
-    let cancel = CancellationToken::new();
-    for line in OTHER_LINES {
-        let refused = world.gate.examine(line, world.around.clone(), &cancel);
-        let refused = refused.await.expect("it is read");
-        assert_eq!(refused.verdict(), PermissionVerdict::Deny, "{line}");
-        let why = format!("{:?}", refused.items);
-        assert!(
-            why.contains("has no shell") && why.contains("`tool`"),
-            "{why}"
-        );
-    }
-}
-
 #[tokio::test]
 async fn the_commands_of_a_described_agent_run_without_a_question() {
-    for reach in [Reach::Commands, Reach::CommandsAndShell] {
-        let mut world = World::new(&config(PermissionMode::Manual, &[]), true);
-        world.gate.reach = reach;
-        let cancel = CancellationToken::new();
-        for line in ["tool act 'a b'", "tool act <<'END'\n$(ls)\nEND"] {
-            let runs = world.gate.examine(line, world.around.clone(), &cancel);
-            let runs = runs.await.expect("it is read");
-            assert_eq!(runs.verdict(), PermissionVerdict::Allow, "{line}");
-        }
-    }
-    // Any other line is for the mode, where there is a shell.
     let mut world = World::new(&config(PermissionMode::Manual, &[]), true);
-    world.gate.reach = Reach::CommandsAndShell;
-    for line in ["touch file", "tool act; ls", "tool start -- touch file"] {
+    world.gate.reach = Reach::Offered;
+    for line in [
+        "tool act 'a b'",
+        "tool act <<'END'\n$(ls)\nEND",
+        "tool act | tool act",
+    ] {
+        let cancel = CancellationToken::new();
+        let runs = world.gate.examine(line, world.around.clone(), &cancel);
+        let runs = runs.await.expect("it is read");
+        assert_eq!(runs.verdict(), PermissionVerdict::Allow, "{line}");
+    }
+    // Anything beside them is for the mode.
+    for line in [
+        "touch file",
+        "tool act; touch file",
+        "tool start -- touch file",
+    ] {
         let cancel = CancellationToken::new();
         let asks = world.gate.examine(line, world.around.clone(), &cancel);
         let asks = asks.await.expect("it is read");
@@ -536,24 +480,19 @@ async fn a_job_does_not_ask_twice_for_a_command_that_always_asks() {
 
 #[tokio::test]
 async fn a_name_that_a_shell_answers_itself_is_not_the_command_of_the_agent() {
-    for (reach, wanted) in [
-        (Reach::Commands, PermissionVerdict::Allow),
-        (Reach::CommandsAndShell, PermissionVerdict::Ask),
-    ] {
-        let mut world = World::new(&config(PermissionMode::Manual, &[]), true);
-        world.gate.reach = reach;
-        let mut around = world.around.clone();
-        let mut hosted = (*around.hosted).clone();
-        for name in ["command", "time"] {
-            hosted.insert(name.to_owned(), Arc::new(Tool));
-        }
-        around.hosted = hosted.into();
-        for line in ["command touch file", "time touch file"] {
-            let cancel = CancellationToken::new();
-            let read = world.gate.examine(line, around.clone(), &cancel).await;
-            let read = read.expect("it is read");
-            assert_eq!(read.verdict(), wanted, "{line}");
-        }
+    let mut world = World::new(&config(PermissionMode::Manual, &[]), true);
+    world.gate.reach = Reach::Offered;
+    let mut around = world.around.clone();
+    let mut hosted = (*around.hosted).clone();
+    for name in ["command", "time"] {
+        hosted.insert(name.to_owned(), Arc::new(Tool));
+    }
+    around.hosted = hosted.into();
+    for line in ["command touch file", "time touch file"] {
+        let cancel = CancellationToken::new();
+        let read = world.gate.examine(line, around.clone(), &cancel).await;
+        let read = read.expect("it is read");
+        assert_eq!(read.verdict(), PermissionVerdict::Ask, "{line}");
     }
 }
 

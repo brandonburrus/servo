@@ -17,7 +17,7 @@ use tokio::io::AsyncWriteExt as _;
 use super::address::{Address, bare};
 use super::known::Known;
 use super::open::{Failure, Reach};
-use super::page::{File, Page, printed};
+use super::page::{Page, printed};
 use super::store::{Kept, Store};
 use crate::command::OFFLINE;
 
@@ -45,7 +45,7 @@ this computer or its network, reads at most 5 MB, and does not follow a move to
 another site. For an API, a file, or a page that needs a sign-in, use curl or gh.
 ";
 
-/// The same for an agent of a program, which may have no other command for the web, and no shell.
+/// The same for an agent of a program, which has no other command for the web.
 const AGENT_SUMMARY: &str = "Read a public web page as Markdown. A long page is saved to a file, \
                              and you get its headings with their lines.";
 const AGENT_HELP: &str = "\
@@ -54,7 +54,8 @@ fetch: read a public web page as Markdown
 usage: fetch [--new] <address>
 
 A page of up to 12,000 characters is printed. A longer one is saved, and you get
-its headings with their line in the file, and how to read a part of it.
+its headings with their line in the file: read the part you need with sed or
+grep.
 
   --new   Ask the site again. Without it, a page that was read in the last
           15 minutes comes from its file.
@@ -78,8 +79,6 @@ pub(crate) enum Place {
     OfAgent {
         /// The rules for it. None for every public site.
         network: Option<NetworkPolicy>,
-        /// Whether its model has programs to read a file with.
-        has_shell: bool,
     },
 }
 
@@ -250,7 +249,7 @@ impl Fetch {
             let (asked, address) = (address.clone(), address.clone());
             let found = tokio::task::spawn_blocking(move || store.find(&address, now));
             if let Some(kept) = found.await.ok().flatten() {
-                return Ok(self.shown(&kept, &asked, session));
+                return Ok(shown(&kept, &asked, session));
             }
         }
 
@@ -265,7 +264,7 @@ impl Fetch {
             said: "the page could not be read.".to_owned(),
         })?;
         Ok(match file {
-            Some(file) => self.shown(
+            Some(file) => shown(
                 &Kept {
                     page,
                     file,
@@ -321,18 +320,6 @@ impl Fetch {
         }
         Err(failure.into())
     }
-
-    fn shown(&self, kept: &Kept, asked: &Address, session: Option<&Arc<dyn SessionOps>>) -> String {
-        let Kept { page, file, at } = kept;
-        let name = name_of(file, session.and_then(|session| session.dir()).as_deref());
-        let file = match self.place {
-            Place::OfAgent {
-                has_shell: false, ..
-            } => File::without_shell(name.trim_start_matches("$SESSION/")),
-            _ => File::with_shell(&name),
-        };
-        printed(page, asked, &time(*at), &mark(&page.text), Some(&file))
-    }
 }
 
 /// Tell the owner that a service got to know the address.
@@ -342,6 +329,12 @@ fn tell(session: &Arc<dyn SessionOps>, address: &Address, service: &str) {
         let said = format!("Read {host} through {service}, because the page needs a browser");
         ctx.notice(NoticeKind::Feedback, &said);
     }
+}
+
+fn shown(kept: &Kept, asked: &Address, session: Option<&Arc<dyn SessionOps>>) -> String {
+    let Kept { page, file, at } = kept;
+    let name = name_of(file, session.and_then(|session| session.dir()).as_deref());
+    printed(page, asked, &time(*at), &mark(&page.text), Some(&name))
 }
 
 /// How the model names `file`: through the variable that has the folder of its session.

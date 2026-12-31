@@ -174,31 +174,42 @@ let agent = agent
 
 The model has a real shell, which [Servo's sandbox](/docs/use/sandbox/) holds. With nothing
 set, that shell has the programs of the system, your tools, and an empty folder. Name more
-if the agent needs it, or turn the shell off:
+if the agent needs it:
 
 | You write | The model can run | It reaches |
 |---|---|---|
 | Nothing, or `.shell(Shell::scratch())` | Your tools and the programs of the system | An empty folder that is deleted with the session |
 | `.shell(Shell::workspace("./data"))` | The same | That folder too. Add `.read_only()` to keep it from writing there |
-| `.without_shell()` | Only your tools, one call at a time | No files |
 
-None of them has a network. `.allow_hosts(["example.com"])` on a shell opens it to those
+Neither has a network. `.allow_hosts(["example.com"])` on a shell opens it to those
 hosts. Your tools run in your program, so they reach whatever it does.
 
 - On Linux the sandbox is bubblewrap, which most containers do not allow. Where it cannot run,
-  the session does not open, and the error says why. Use `.without_shell()` there.
+  the session does not open, and the error says why. See [Run it in a
+  container](#run-it-in-a-container).
 - In the empty folder every program runs without a question. In a workspace, one that does
   more than read goes to `on_permission`. To let them all run, use
   `.permissions(PermissionMode::All)`.
 - Your tools never need a yes, unless you add `.ask()`. Then each call asks, also one in a pipe
   or a script.
 - If strangers write to your agent, they can have it run any program of the system in that
-  empty folder. If it only needs your tools, turn the shell off.
+  empty folder. They reach nothing else, but they use your processor.
 - Git has no history to show in a workspace that is a linked worktree, since that is stored
   outside the folder.
 - A tool cannot have the name of a word that the shell answers itself, such as `test` or `time`.
-- `.unsandboxed()` runs the shell without a sandbox. The model can then do all that your
-  program can, and read its keys. Use it only in a container that has nothing to lose.
+
+### Run it in a container
+
+Most containers do not let Servo's sandbox run. If your program has a container of its own,
+the container can hold the shell instead:
+
+```rust
+let agent = agent.shell(Shell::scratch().unsandboxed());
+```
+
+The model can then do all that your program can: read its files, its memory, and its keys, and
+reach its network. Use this only in a container that has nothing to lose. Programs that do more
+than read then go to `on_permission`, as in a workspace.
 
 ## Add parts of Servo
 
@@ -208,7 +219,7 @@ Each of these is off until you add it with `.with(...)`:
 |---|---|
 | `Memory::for_user(id)` | Notes that last from one session of this user to the next. `Memory::shared()` has one set for everybody, which any user can write to |
 | `Subagents::new().define(...)` | Agents that you define, which it can hand tasks to |
-| `Jobs::new()` | Programs that keep running while it goes on. Not without a shell |
+| `Jobs::new()` | Programs that keep running while it goes on |
 | `Web::new()` | `fetch` for public web pages, and `search` once you name a service |
 | `Mcp::http(name, url)`, `Mcp::program(name, command, args)` | The tools of an MCP server |
 | `ContextFiles::new()` | The `AGENTS.md` of the workspace |
@@ -309,9 +320,7 @@ address of a provider of your own, go in with `.setting("providers.local.base_ur
 - `the agent has no key for ...`: set the variable that the message names, or use `.api_key(key)`.
 - `the run was stopped: ...`: a limit ended the run. The rest of the message says which.
 - `the linux sandbox executor is unavailable: ...`: install bubblewrap as the message says, or
-  use `.without_shell()`.
-- The model keeps trying pipes or programs without a shell: say in the instructions which
-  commands it has.
+  see [Run it in a container](#run-it-in-a-container).
 
 ## License
 
@@ -327,7 +336,7 @@ The `servo` program is under the
   user may do.
 - The user comes from `session_with(...)`, never from an argument.
 - Your functions are commands in a sandboxed shell with an empty folder. `Shell::workspace`
-  opens a folder of yours, and `without_shell` leaves only your functions.
+  opens a folder of yours.
 - 50 requests for each message is the default limit.
 
 ## Next

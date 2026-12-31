@@ -165,7 +165,7 @@ pub use config::{
 };
 pub use dispatch::{DispatchError, Dispatcher, read_path_ahead};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
-pub use exec::{CommandsOnly, LocalExecutor, Offline};
+pub use exec::{LocalExecutor, Offline};
 pub use fold::{fold, tool_result_text};
 pub use hooks::{
     DEFAULT_HOOK_TIMEOUT, HandlerFault, HandlersRun, HookChain, HookFaults, Verdict, run_handlers,

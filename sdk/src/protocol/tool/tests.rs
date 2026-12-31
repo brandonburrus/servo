@@ -63,24 +63,6 @@ fn dir_is_optional_and_timeout_is_in_seconds() {
     );
 }
 
-/// Nothing that only a shell has is offered where there is none, and a stored call still reads
-/// the same.
-#[test]
-fn a_tool_without_a_shell_offers_nothing_of_one() {
-    let [tool] = &ToolDefinition::commands_with_timeout(45)[..] else {
-        panic!("one tool");
-    };
-    assert_eq!(tool.function.name, BASH_TOOL_NAME);
-    let parameters = &tool.function.parameters;
-    let declared = parameters["properties"].as_object().expect("properties");
-    let declared: Vec<&String> = declared.keys().collect();
-    assert_eq!(declared, ["description", "command", "timeout"]);
-    assert_eq!(
-        parameters["properties"]["timeout"]["description"],
-        "Seconds before the command is stopped. Default 45."
-    );
-}
-
 /// A model writes the arguments in this order, and the description is what a person
 /// reads while the command is still on its way.
 #[test]

@@ -2413,9 +2413,6 @@ impl Session {
         }
         let settings = self.shell.settings();
         let seconds = applied_timeout(None, settings.default_timeout_s, settings.max_timeout_s);
-        if !self.shell.runs_programs() {
-            return ToolDefinition::commands_with_timeout(seconds);
-        }
         ToolDefinition::bash_with_timeout(if self.has_jobs() {
             DefaultTimeout::BecomesJob(seconds)
         } else {

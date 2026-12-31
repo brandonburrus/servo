@@ -310,12 +310,6 @@ pub trait Executor: Send + Sync {
         }
     }
 
-    /// Whether it starts programs, and a shell with them. One that does not reads the line of
-    /// a `bash` call itself, so nothing may be put around it.
-    fn runs_programs(&self) -> bool {
-        true
-    }
-
     /// Start a child. The caller owns the returned handle and its lifetime.
     fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>>;
 

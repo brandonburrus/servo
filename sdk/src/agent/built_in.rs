@@ -74,11 +74,6 @@ impl Part {
             Kind::ContextFiles => agent.context_files = true,
         }
     }
-
-    /// Whether it saves long text that the model reads on in.
-    pub(super) fn saves(&self) -> bool {
-        matches!(self.0, Kind::Web(_))
-    }
 }
 
 /// Notes that the model keeps from one session to the next, with its `memory` command.

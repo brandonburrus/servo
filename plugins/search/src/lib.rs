@@ -71,7 +71,7 @@ impl Plugin for Search {
         if let Some(agent) = config.host().extension::<GivenAgent>() {
             let agent = agent.described();
             return match &agent.web {
-                Some(web) => given::add(registry, config, agent, web),
+                Some(web) => given::add(registry, config, web),
                 None => Ok(()),
             };
         }

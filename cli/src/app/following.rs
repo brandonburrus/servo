@@ -99,10 +99,6 @@ impl Executor for Following {
         self.current().posture()
     }
 
-    fn runs_programs(&self) -> bool {
-        self.current().runs_programs()
-    }
-
     fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
         let made = self.made();
         if let Some(why) = &made.broken {

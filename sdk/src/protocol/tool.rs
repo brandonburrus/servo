@@ -144,17 +144,6 @@ const DESCRIPTION_PARAM: &str = "What the command does, in one plain sentence of
 user's language, who often reads it without the command. Active voice, no flags or paths. For example, git \
 status -> \"Show working tree status\".";
 
-/// The same for a session without a shell, whose example is none of its commands.
-const COMMAND_DESCRIPTION_PARAM: &str = "What the command does, in one plain sentence of about 5-10 words \
-in the user's language, who often reads it without the command. Active voice, no flags.";
-
-/// How the tool works without a shell. The system prompt lists the commands.
-const COMMAND_TOOL_DESCRIPTION: &str = "Run one of your commands. Returns `exit=<code> <duration>`, then \
-stdout and stderr merged.\n\n\
-There is no shell behind it: a call is one command with its arguments, and no other program can be run. The \
-command is stopped after `timeout` seconds. Long output is cut in the middle, and where all of it is kept, \
-the marker there names the file.";
-
 /// The `dir` parameter's guidance, kept apart so the schema and the test that
 /// pins it read the same text.
 const DIR_PARAM: &str = "Existing directory to run in: absolute, `~`, or relative to the session cwd. \
@@ -240,38 +229,6 @@ pub fn bash_tool_schema(default: DefaultTimeout) -> ToolDefinition {
     }
 }
 
-/// The tool where no shell is behind it, so that a call is one of the session's own commands.
-///
-/// It keeps the name and the arguments that still mean something, so a stored call reads the
-/// same whichever session made it. `seconds` is what a call without a `timeout` gets.
-fn command_tool_schema(seconds: u64) -> ToolDefinition {
-    ToolDefinition {
-        kind: ToolKind::Function,
-        function: FunctionDefinition {
-            name: BASH_TOOL_NAME.to_owned(),
-            description: COMMAND_TOOL_DESCRIPTION.to_owned(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "description": {
-                        "type": "string",
-                        "description": COMMAND_DESCRIPTION_PARAM
-                    },
-                    "command": {
-                        "type": "string",
-                        "description": "Command to run, with its arguments."
-                    },
-                    "timeout": {
-                        "type": "integer",
-                        "description": format!("Seconds before the command is stopped. Default {seconds}.")
-                    }
-                },
-                "required": ["description", "command"]
-            }),
-        },
-    }
-}
-
 /// Resolve a bash call's `dir` argument against the session cwd.
 ///
 /// A `dir` that starts with `/` is absolute, `~` and `~/…` expand to `home`,
@@ -307,12 +264,6 @@ impl ToolDefinition {
     #[must_use]
     pub fn bash_with_timeout(default: DefaultTimeout) -> Vec<Self> {
         vec![bash_tool_schema(default)]
-    }
-
-    /// The same where no shell is behind the tool, for calls that get `seconds`.
-    #[must_use]
-    pub fn commands_with_timeout(seconds: u64) -> Vec<Self> {
-        vec![command_tool_schema(seconds)]
     }
 }
 

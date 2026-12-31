@@ -213,7 +213,7 @@ pub(crate) struct Gate {
     pub(crate) read_only: bool,
     /// The one command that the model can run, when the session was started like that.
     pub(crate) only: Option<Arc<str>>,
-    /// What a line can run at all.
+    /// Which commands need no question.
     pub(crate) reach: Reach,
     pub(crate) reviews: Reviews,
 }
@@ -230,16 +230,17 @@ impl Gate {
         if let Some(only) = &self.only
             && !is_only(line, only, &around)
         {
+            let words = vec![Some(line.trim().to_owned())];
             let why = format!(
                 "a rule of this session: it can run only `{only}`, as one line with every word \
                  written out, and at most one here-document with a quoted end after it, such as \
                  <<'END'"
             );
-            return Some(refused(line, why));
-        }
-        let is_own = self.reach != Reach::Any && is_own_command(line, &around, self.reach);
-        if self.reach == Reach::Commands && !is_own {
-            return Some(refused(line, without_shell(&around)));
+            let cause = PermissionCause::guard(why);
+            let mut refused = Examined::clear();
+            let item = PermissionItem::command(words, PermissionVerdict::Deny, cause);
+            refused.items.push(item);
+            return Some(refused);
         }
         let line = line.to_owned();
         let may_model_only = around
@@ -251,8 +252,8 @@ impl Gate {
         })
         .await
         .map(|mut examined| {
-            if self.only.is_some() || is_own {
-                // Anybody who is asked is asked when it is invoked, about what it was given.
+            if self.only.is_some() {
+                // The owner is asked when it is invoked, about what it was given.
                 let mode =
                     |item: &PermissionItem| matches!(item.cause, PermissionCause::Mode { .. });
                 examined.items.retain(|item| !mode(item));
@@ -283,7 +284,7 @@ impl Gate {
         may_model_only: bool,
         look: impl FnOnce(&Policy, &Surroundings) -> Examined + Send + 'static,
     ) -> Option<Examined> {
-        around.offered = self.reach != Reach::Any;
+        around.offered = self.reach == Reach::Offered;
         let policy = self.permissions.policy();
         let may_run_unread = !policy.in_use() && !may_model_only;
         let read_only = policy.allowance(AllowedBy::ReadOnly);
@@ -1022,51 +1023,10 @@ impl Checkpoint {
 /// What a job reads that asks for something after a refusal.
 const REFUSED_ALREADY: &str = "the user refused this job already, so it is not asked for again";
 
-/// A line that is not run, because of `why`.
-fn refused(line: &str, why: String) -> Examined {
-    let words = vec![Some(line.trim().to_owned())];
-    let cause = PermissionCause::guard(why);
-    let mut refused = Examined::clear();
-    let item = PermissionItem::command(words, PermissionVerdict::Deny, cause);
-    refused.items.push(item);
-    refused
-}
-
-/// Whether `line` is one command of the session, written out, that starts no other. Where there
-/// is a shell, that answers some names itself.
-fn is_own_command(line: &str, around: &Surroundings, reach: Reach) -> bool {
-    literal(line).is_some_and(|read| {
-        if reach == Reach::CommandsAndShell && crate::plugins::is_shell_word(read.name()) {
-            return false;
-        }
-        let command = around.hosted.get(read.name());
-        command.is_some_and(|command| command.starts(&read.words[1..]).is_none())
-    })
-}
-
-/// Why a line is refused where there is no shell, with what can be run instead.
-fn without_shell(around: &Surroundings) -> String {
-    let names: Vec<String> = around
-        .hosted
-        .keys()
-        .map(|name| format!("`{name}`"))
-        .collect();
-    if names.is_empty() {
-        return "this session, which has no shell and no commands. Answer without `bash`"
-            .to_owned();
-    }
-    format!(
-        "this session, which has no shell. A line is one call of one of its commands ({}), with \
-         every word written out and text in single quotes. Pipes, redirects, variables, globs, \
-         and a second command do not work. For text on standard input, end the line with a \
-         here-document that has a quoted end, such as <<'END'",
-        names.join(", ")
-    )
-}
-
 /// Whether `line` is the command `only` of this session, written out and nothing else.
 fn is_only(line: &str, only: &str, around: &Surroundings) -> bool {
-    around.hosted.contains_key(only) && literal(line).is_some_and(|read| read.name() == only)
+    around.hosted.contains_key(only)
+        && literal(line).is_some_and(|words| words.first().is_some_and(|name| name == only))
 }
 
 /// Gives a background job what a `bash` call gets: a token of its own, and the
