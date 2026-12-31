@@ -13,7 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F116`) · **Decisions**: [ADR-0175](../adr/0175-plan-mode-holds-what-git-would-show.md)
 
 In plan mode the model looks around, writes a plan, and can't change the project. The owner approves the plan, sends it back, or cancels it. The tasks of an approved plan
-stay with the session until each one is done or dropped.
+stay with the session until each one is done, failed, or dropped.
 
 ## Constraints
 
@@ -195,7 +195,7 @@ This is its `--help`:
 usage: plan start WHY
        plan propose
        plan done|open N...
-       plan drop|wait N WHY
+       plan fail|drop|wait N WHY
        plan add [--under N] TASK
        plan show
        plan cancel WHY
@@ -230,9 +230,10 @@ propose  Shows the user the plan: plan.md in the plan's folder. It is Markdown w
 done     Marks tasks as done, by number. Put it behind the command that proves it:
          cargo test && plan done 1.2
          A number with tasks below it marks them all.
-drop     Gives a task up. WHY is shown to the user.
+fail     Says that a task was tried and didn't work. WHY is shown to the user.
+drop     Gives a task up that isn't needed or wanted any more. WHY is shown to the user.
 wait     Says that a task can't go on. WHY says what it waits for.
-open     Takes back done, drop, or wait.
+open     Takes back done, fail, drop, or wait.
 add      Adds a task that the plan missed, at the end or below another.
 show     Prints the plan's tasks and where its text is.
 cancel   Asks the user to leave plan mode without a plan, for example when the work turned out to
@@ -253,15 +254,18 @@ Exit codes: 0 on success, 2 for bad usage, 1 when it is refused and for anything
 | Open | `○` | Not done. The first open one is what comes next |
 | Done | `✓` | |
 | Waiting | `…` | Can't go on, with what it waits for |
-| Dropped | `–` | Given up, with the reason |
+| Failed | `✗` | Tried, and it didn't work, with the reason. The owner asked for it |
+| Dropped | `–` | Not needed or wanted any more, with the reason |
 
-Tasks are numbered by level, as `1`, `1.1`, and `1.2`. **Only the lowest ones have a state and are counted.** One with tasks below it is done when each of them is done or dropped, and a mark on it goes to all of them.
+Tasks are numbered by level, as `1`, `1.1`, and `1.2`. **Only the lowest ones have a state and are counted.** One with tasks below it is done when each of them is done or dropped, and failed when none is left and one of them failed, and a mark on it goes to all of them.
 
 The order is for the model and the owner to read. Servo refuses no mark because of it, and the first open task is the next one also in a group.
 
 There is no "in progress". Models mark the start of a task less reliably than its end, and a mark that isn't kept says something false.
 
-When no task is open or waiting, the plan is finished, and a line in the conversation says so.
+A failed task isn't counted as done, and doesn't stop the ones after it: the model decides whether they still make sense, and `plan open` tries it again. No reminder asks for it, but the count names it: `4 of 7, 1 failed`.
+
+When no task is open or waiting, the plan is finished, and a line in the conversation says so, with the number that failed.
 
 ### Reminders
 
@@ -272,7 +276,7 @@ A list goes stale because nothing brings the model back to it. Servo does, with 
 | With each message of the owner | How many are done, and the next one, on one line |
 | After a [compaction](sessions.md) | The whole list, and where the plan's text is |
 | After 15 requests in a turn without a mark | What is next, and to mark what is done. Again after 30 and 60, and from the start after a mark |
-| When a turn ends with open tasks | Which ones are open, once: do them, or mark them as done, dropped, or waiting |
+| When a turn ends with open tasks | Which ones are open, once: do them, or mark them as done, failed, dropped, or waiting |
 
 - **The last one doesn't block.** After it, the turn ends whatever the model does. Going on until something is true is what [goals](goals.md) are for.
 - **It comes once for each message of the owner**, and not when the turn ran no command, was interrupted or failed, when a goal is open, or when something else [will start a turn](goals.md#when-a-turn-ends), such as an agent or a question. So a question in between costs nothing extra.
@@ -283,11 +287,11 @@ A list goes stale because nothing brings the model back to it. Servo does, with 
 
 The screens are in the [mock](https://claude.ai/artifact/AEDkFeDqysBqGCtUqwBDot), which the owner has not approved. In the terminal:
 
-- **Over the prompt field**, before the goal: `Plan: Planning`, `Plan: Needs you`, then `Plan: 2 of 7`.
+- **Over the prompt field**, before the goal: `Plan: Planning`, `Plan: Needs you`, then `Plan: 2 of 7`, and `Plan: 4 of 7, 1 failed`.
 - **When plan mode starts**, `Plan mode: Creating a plan with tasks for you to review before making any changes`. The owner chose these words, and they are the same whoever started it. Without a sandbox, a second line says that nothing enforces it.
 - **When a plan is proposed**, the [review](#the-review) opens, and one line in the conversation has the title and the number of tasks and files.
 - **For each task that ends**, one line. Reminders are not shown.
-- **`/plan`** opens the review screen again, on the tab of the tasks, with the state of each and the reasons of those that wait or were dropped.
+- **`/plan`** opens the review screen again, on the tab of the tasks, with the state of each and the reasons of those that failed, wait, or were dropped.
 - **A message while a plan waits** goes to the model as always. It approves nothing, and the model is told that the plan still waits.
 
 It sends the [notification](visibility.md) `Needs you: a plan to approve`, and the session needs the owner in `/sessions`.
@@ -369,7 +373,7 @@ Proposed here, and open:
 | Proposing | No title, no tasks, 101 tasks, four levels, a colon in a task, a long one; `any order` at the top, in another one, empty, and with one task; no `plan.md`; a link out of the plan's folder, through a symbolic link, and to a file that is too large; the file changed after it was proposed; proposed twice; a secret in it |
 | Answers | Each one while a turn runs, idle, and after a resume; two surfaces at once; "yes, go" typed as a message changes nothing; `/plan cancel` before and after a plan, idle and in the middle of a turn; the model asks to leave, with each answer, twice, and then proposes a plan; a held `Enter`; a draft in the field; notes with each answer, over several tabs, after `Esc`, a resume, and a plan proposed again; `Send back with notes` without any |
 | The review | A plan of 2,000 lines; each tab with its place kept; a terminal with and without images; a picture that can't be read; a `mermaid` block that is drawn, and one that can't be; a narrow terminal with 20 files; a link to a file that isn't part of it |
-| Tasks | Each mark, an unknown number, several numbers; a mark on one with tasks below; one added below a task that was done; all done; a compaction; each reminder and each reason for none; a second plan |
+| Tasks | Each mark, an unknown number, several numbers; a mark on one with tasks below; one added below a task that was done; a failed one, alone and below another, opened again, and as the last; all done; a compaction; each reminder and each reason for none; a second plan |
 | Plan folders | 1, then 2 after an approval, a cancel, and a resume; the same after a plan is sent back; a folder that was removed; a fork |
 | Scratch | Kept after the end and a resume; trimmed; a fork below and above the limit; an agent reads its parent's; mode `0700` |
 | The whole way | The real binary: `/plan`, a write that is refused, a build that runs, a plan sent back, approved, and carried out with every task marked |
