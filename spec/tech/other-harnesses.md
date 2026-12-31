@@ -85,7 +85,7 @@ the files that match **and** that git ignores. A tracked file is never copied th
 - Not a file that a `read` rule or the sandbox closes to the model. The rule could name the original by its full path, and would miss the copy.
 - A fork's model is told today that ignored files were not copied. The text then names the ones that were, up to ten, or the folders they are in.
 - The copy shares its blocks with the original where the file system can, so a large `node_modules` is quick on a Mac. At most 50,000 files and 2 GB, and a line says when that ends it.
-- Nothing is copied back. [Cleanup](fork-worktrees.md) keeps a worktree that holds an ignored file, so a copied one counts there only when it is no longer the same as when it was copied: its size and the time of its last change, which the worktree's git directory keeps.
+- Nothing is copied back. [Cleanup](fork-worktrees.md) keeps a worktree that holds an ignored file, so a copied one counts there only when it is no longer the same as when it was copied: its size and the time of its last change, which the worktree's git directory keeps. That holds in a folder that is ignored as a whole too, where no other file counts. When the record of the copies cannot be read, the worktree stays, and when it cannot be written, nothing is copied.
 - A failure is a warning, and the worktree is used without the file.
 
 ## `/import`

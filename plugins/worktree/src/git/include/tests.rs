@@ -196,3 +196,73 @@ fn many_copies_are_named_by_their_folders() {
     assert_eq!(many.named().len(), 11);
     assert_eq!(many.named()[10], "12 more");
 }
+
+const IGNORED: Option<&str> = Some("a file that git ignores");
+
+fn holds(world: &World) -> Option<&'static str> {
+    super::super::agent::holds(&world.tree).expect("known")
+}
+
+fn record(world: &World) -> PathBuf {
+    record_of(&world.tree).expect("a worktree")
+}
+
+/// git names only the folder then, and never the file.
+#[test]
+fn a_changed_copy_in_an_ignored_folder_keeps_the_worktree() {
+    let world = World::new("deps/\n");
+    world.write("deps/a/config", "one");
+    world.write("deps/b", "b");
+    world.copy();
+    fs::write(world.tree.join("deps/built"), "output").expect("written");
+    assert_eq!(holds(&world), None);
+    fs::remove_file(world.tree.join("deps/b")).expect("removed");
+    assert_eq!(holds(&world), None);
+    fs::write(world.tree.join("deps/a/config"), "mine").expect("written");
+    assert_eq!(holds(&world), IGNORED);
+    // Nor is a folder that became a file anything of the owner's in the copy.
+    fs::remove_dir_all(world.tree.join("deps/a")).expect("removed");
+    fs::write(world.tree.join("deps/a"), "").expect("written");
+    assert_eq!(holds(&world), None);
+}
+
+#[test]
+fn a_record_that_does_not_say_what_was_copied_keeps_the_worktree() {
+    let world = World::new("deps/\n");
+    world.write("deps/a", "a");
+    world.copy();
+    let record = record(&world);
+    let good = fs::read(&record).expect("a record");
+    let away = world.main.with_file_name("away");
+    fs::write(&away, &good).expect("written");
+
+    for text in ["", "[]", r#"{"../proj/seed":[0,0]}"#, r#"{"/etc":[0,0]}"#] {
+        fs::write(&record, text).expect("written");
+        assert_eq!(holds(&world), IGNORED, "{text}");
+    }
+    File::create(&record)
+        .and_then(|file| file.set_len(MOST_RECORD_BYTES + 1))
+        .expect("a large file");
+    assert_eq!(holds(&world), IGNORED);
+    fs::remove_file(&record).expect("removed");
+    symlink(&away, &record).expect("a link");
+    assert_eq!(holds(&world), IGNORED);
+    fs::remove_file(&record).expect("removed");
+    fs::create_dir(&record).expect("a folder");
+    assert_eq!(holds(&world), IGNORED);
+
+    fs::remove_dir(&record).expect("removed");
+    fs::write(&record, &good).expect("written");
+    assert_eq!(holds(&world), None);
+}
+
+#[test]
+fn copies_that_cannot_be_written_down_are_taken_back() {
+    let world = World::new("deps/\n");
+    world.write("deps/a/b", "b");
+    fs::create_dir(record(&world)).expect("in its way");
+    let included = world.copy();
+    assert!(included.files.is_empty(), "{included:?}");
+    assert!(included.problems[0].contains("could not be written down"));
+    assert!(!world.tree.join("deps").exists());
+}
