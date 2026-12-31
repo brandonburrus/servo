@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.1] - 2026-12-31
+
+### Fixed
+
+- **Edited files in worktrees are kept.** Servo no longer cleans up a worktree in which you edited a
+  file that `.worktreeinclude` copied there. An edited copy could be lost when Git ignored its whole
+  folder. A copied `node_modules` that an install changed keeps its worktree too.
+- **Safer records of copied files.** When Servo can't read its list of the files it copied into a
+  worktree, the worktree stays. When it can't write that list, it leaves no copies there and a
+  warning says why.
+- **File names that are not UTF-8.** Servo no longer copies such a file into a new worktree, and a
+  warning says so.
+- **Reflection sees all repeated work.** It looked only at the first piece of work that a session
+  repeated. Now it takes up to five each of workflows, agents, and skills, and still suggests at
+  most one of each kind at a time.
+
 ## [0.33.0] - 2026-12-31
 
 ### Changed
@@ -2882,7 +2898,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.33.1...HEAD
+[0.33.1]: https://github.com/brandonburrus/servo/compare/v0.33.0...v0.33.1
 [0.33.0]: https://github.com/brandonburrus/servo/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/brandonburrus/servo/compare/v0.31.1...v0.32.0
 [0.31.1]: https://github.com/brandonburrus/servo/compare/v0.31.0...v0.31.1

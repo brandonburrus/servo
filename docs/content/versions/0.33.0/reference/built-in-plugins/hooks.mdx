@@ -1,0 +1,328 @@
+---
+title: Hooks
+description: "The hooks built-in plugin: user-configured command and HTTP handlers at session lifecycle events, their decisions, and MCP elicitation."
+order: 24
+---
+
+`hooks` runs user-configured command and HTTP handlers at lifecycle events. It
+lets a person observe, veto, or answer requests, and tell the model something,
+without writing a Rust plugin.
+The default build links it, and it registers nothing until `hooks.handlers`
+names at least one handler.
+
+## Contributions
+
+- One hook per configured handler in `hooks.handlers`, at its selected event.
+- `hook.completed` for every handler invocation, including no-ops, errors, and
+  timeouts, recorded before its decision takes effect.
+- `hook.context` for each text that a handler gives the model.
+
+The plugin's declared hook timeout is 600 seconds. The user-only
+`hooks.hook_timeout_s` sets the upper bound for every configured handler, and
+`timeout_s` on an entry sets that handler's own timeout from 1 to 600 seconds
+(default 30). A handler's effective timeout is the smaller of the two.
+
+## Settings
+
+```jsonc title="~/.servo/config.json"
+{
+  "hooks": {
+    "handlers": [
+      {
+        "event": "tool_before",
+        "type": "command",
+        "command": "/usr/local/bin/audit-tool",
+        "matcher": "^bash$",
+        "timeout_s": 10
+      },
+      {
+        "event": "permission_request",
+        "type": "http",
+        "url": "https://hooks.example.com/permission",
+        "headers": { "Authorization": { "secret": "hooks-token" } }
+      }
+    ]
+  }
+}
+```
+
+`handlers` is a list. Every key is strict; an unknown key or an invalid entry is
+a configuration error naming the file and key.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `event` | string | One of the 19 configurable event names below. Required. |
+| `type` | `"command"` \| `"http"` | The transport. Required. |
+| `command` | string | A program, run directly and never through a shell: an absolute path, or a name such as `task`, which is the first of that name in an absolute folder of `PATH`. Required for `command`. |
+| `args` | array of strings | Arguments passed unchanged. Default `[]`. Command only. |
+| `url` | string | An `https` URL or a loopback `http` URL (`localhost`, `127.0.0.1`, `::1`) with no user name or password. Required for `http`. |
+| `headers` | object | Extra request headers. Each value is a literal string or `{ "secret": "<name>" }`, resolved through the secret store under the same name rules as MCP headers. In a project's config, the name must start with `hooks-` or `hooks/`. HTTP only. |
+| `matcher` | string | A regular expression matched against the event's subject. Absent matches every subject. |
+| `timeout_s` | integer | Seconds from 1 through 600. Default `30`. |
+
+A project `.servo.json` may set `hooks` only when the project root is
+[trusted](/docs/customize/configuration-and-trust/#trust-a-project). User handlers
+and trusted project handlers are concatenated in that order; an untrusted
+project's whole `hooks` block is skipped and the user handlers still run.
+`hooks.disabled`, `hooks.hook_timeout_s`, and `hooks.outside_sandbox` are user-only, so
+a project file that sets one is refused naming the file and key.
+
+A command handler of a project runs with the session's
+[sandbox](/reference/built-in-plugins/sandbox/), in the session's directory. With no
+sandbox executor to run it in, it fails without running. `outside_sandbox` lets a program
+out: an object of lists of `command` values as the project writes them, by project folder, such as
+`{ "~/work/api": ["/usr/local/bin/audit"] }`. A folder is absolute or starts with `~/`, and
+a linked git worktree counts as its main checkout.
+
+Handler ids are `command#<index>` or `http#<index>`, numbered across the merged
+handler list.
+
+## Events
+
+Nineteen events are configurable. The internal `turn_start`, `model_request`,
+and `model_response` points remain available only to Rust plugins. An
+observation-only event ignores a handler's decision.
+
+| Event | Matcher subject | Handler may |
+|---|---|---|
+| `headless` | Approval policy | Observe. Fires when the session has no owner to ask (`servo run` or a child). |
+| `instructions_loaded` | Source path | Observe. Fires once per loaded instruction source. |
+| `session_start` | Source (`startup`, `resume`, `reload`) | Give the model [context](#context-for-the-model). |
+| `session_end` | Reason (`completed`, `interrupted`, `error`) | Observe. |
+| `user_message` | Redacted prompt | Block the prompt, or give the model [context](#context-for-the-model). `source` is `user` for a message that opens a turn, `steered` for one sent into a running turn, and `outside` for text that came with [`--from`](/reference/commands/session/#servo-session-send-id-message-), whose name is in `name`. |
+| `pre_turn_end` | The model's answer | [Keep the turn going](#keep-a-turn-going). |
+| `turn_end` | Reason | Observe. |
+| `interrupt` | Source (`turn`, or `session_end` when ending the session stopped the turn) | Observe. Fires only when a running turn is interrupted. |
+| `tool_before` | Tool name | Block the call. |
+| `tool_after` | Tool name | Give the model [context](#context-for-the-model). `tool_input` is the call as it ran, in the form that `tool_before` has it. |
+| `pre_compaction` | Trigger (`manual` or `auto`) | Block compaction. |
+| `post_compaction` | Trigger | Observe. |
+| `permission_request` | Kind: `command.permission` or `sandbox.escalation` | Allow once, deny, ask, or defer. |
+| `worktree_create` | Worktree name, or `"auto"` | Block creation. |
+| `worktree_remove` | Worktree path | Block removal. |
+| `pre_model_switch` | Target `<provider>/<model>` | Block the switch. |
+| `post_model_switch` | Target | Observe. |
+| `mcp_elicitation` | MCP server name | Deny the request. |
+| `mcp_elicitation_result` | MCP server name | Observe. |
+
+### Outside a session
+
+`worktree_remove` also runs where no session is open: for
+[`servo worktree rm`](/reference/commands/worktree/), and when you delete a session whose worktree
+would go with it. The payload has no `session_id` there. `cwd` is the folder you ran the command in, or
+the repository's main checkout when a session is deleted. Deleting old sessions to free space does
+not run it: a worktree stays while such a hook is configured.
+
+There is no session to record `hook.completed` in. When a handler fails, the command prints a warning
+that names it, and the removal goes on.
+
+### Agents
+
+An [agent](/reference/built-in-plugins/agents/) runs the handlers of the session
+that started it. Handlers that only the folder it works in names do not run for it.
+`pre_turn_end` never runs for an agent.
+
+## Payload and decisions
+
+The payload is one JSON object sent on stdin to a command or as the POST body to an HTTP
+handler. It always carries `hook_event_name`. It may carry `session_id` (absent
+[outside a session](#outside-a-session)), `cwd`, `root`, `branch`, and fields describing the
+event:
+
+`tool_name`, `tool_input`, `prompt`, `source`, `name`, `reason`, `trigger`, `target`, `server`,
+`request_id`, `mode`, `message`, `requested_schema`, `answer`, `continued`
+
+These are examples, not the full list. The payload passes the session's redaction boundary
+first, so session secrets are not handed to a handler.
+
+What a command handler answers depends on how it exits:
+
+| Exit | Result |
+|---|---|
+| `0` | Optional JSON on stdout is the answer. A blank line or non-JSON stdout is a no-op. |
+| `2`, on a block-capable event | Blocks. All of stderr, trimmed and cut at 1 KiB, is the reason. At `pre_turn_end` it is cut at 16 KiB. |
+| Any other non-zero exit, spawn failure, or timeout | A non-blocking error. |
+
+stdout and stderr over 1 MiB are a non-blocking error. A handler does not have to read stdin:
+its answer counts either way.
+
+A command handler inherits only these variables, when they are set:
+
+`PATH`, `HOME`, `TMPDIR`, `TMP`, `TEMP`, `USER`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`,
+`SYSTEMROOT`, `PATHEXT`
+
+Everything else, including provider keys and proxy variables, stays out.
+
+Each command handler runs in its own process group, which is killed when the
+invocation ends. A background process that a handler starts does not outlive it.
+
+An HTTP handler gets one POST with only the configured headers, no proxy, and no
+redirects. A 2xx response parses JSON; non-2xx, transport failure, a timeout, or
+an oversized body is a non-blocking error.
+
+A handler's JSON object may carry these fields:
+
+| Field | Applies to | Meaning |
+|---|---|---|
+| `decision: "block"` with `reason` | Block-capable events | Prevent the action. The reason reaches the person or model where the seam has room for one. |
+| `hookSpecificOutput.permissionDecision` with `permissionDecisionReason` | `permission_request` | `allow`, `deny`, `ask`, or `defer`. `deny` refuses with the reason; `ask` and `defer` fall through to the owner or headless policy. What `allow` does depends on the [kind](#permission-requests). |
+| `hookSpecificOutput.permissionDecision` | `tool_before` | `deny` refuses the call. |
+| `hookSpecificOutput.permissionDecision` | `mcp_elicitation` | `deny` declines the request with source `hook`. |
+| `continue: false` with `stopReason` | Block-capable events except `pre_turn_end` | Prevents the action with a reason. |
+| `context` | `session_start`, `user_message`, `tool_after` | A string that the model reads. See [Context for the model](#context-for-the-model). |
+
+`additionalContext`, `updatedInput`, `systemMessage`, and unknown fields are
+ignored. A non-object reply or an object with no recognized field is a no-op; an
+invalid value in a recognized field is a handler error. Decisions on
+observation-only events are ignored.
+
+### Context for the model
+
+A handler of `session_start`, `user_message`, or `tool_after` can return a text
+for the model to read:
+
+```json
+{ "context": "Use the staging database for this branch." }
+```
+
+| Event | The model reads it |
+|---|---|
+| `session_start` | Before the next message |
+| `user_message` | Right after the message |
+| `tool_after` | After the results of all calls of the same reply |
+
+- The model is told which hook the text comes from, and that it is not from you.
+- Secrets are redacted. A text over 16 KiB is cut, with a note that says so.
+- The same text from the same hook is not added again while the conversation
+  still holds it, so a resume or a reload repeats nothing.
+- The text for a prompt that is blocked is dropped. A handler that fails adds
+  nothing.
+- `context` at any other event is ignored.
+
+Each text is recorded as [`hook.context`](/reference/servo-events/). The terminal
+shows its first line, and `/inspect` has all of it:
+
+```text
+✦ Hook branch-facts.py told the model: Use the staging database for this branch.
+```
+
+A hook is named by the file it runs. For an interpreter such as `python3`, that
+is the script it is given, and for an HTTP handler it is the host.
+
+### Keep a turn going
+
+`pre_turn_end` fires in the main session when the model has answered without a
+tool call and no message of yours waits, before the turn ends. Its payload has the
+text of the reply in `answer`, and in `continued` how often a hook already kept
+this turn going.
+
+A handler that blocks, with `"decision": "block"` and a `reason` or with exit `2`,
+keeps the turn going. The model reads the reason the way it reads `context`:
+
+```text
+✦ Hook check-tests.sh kept the turn going: The tests have not run since the last edit.
+```
+
+- Hooks can keep a turn going five times. The sixth block ends the turn as
+  `completed`, with the warning `hook_continue_limit`, which names the hook and its
+  reason.
+- A message that you send while the handlers run goes first. The block is dropped,
+  and the event fires again after the next answer. An interrupt ends the turn.
+- The event does not fire after an interrupt, an error, or a stop, or when the
+  reply was refused, filtered, or cut off by its length.
+- `continue: false` is ignored here. A handler that fails lets the turn end.
+
+### Permission requests
+
+`permission_request` fires for two kinds of request. To see only one, match its
+kind, as in `"matcher": "^command\\.permission$"`.
+
+| | `command.permission` | `sandbox.escalation` |
+|---|---|---|
+| Asks | Whether a line may run, before it starts | Whether a command the sandbox refused is run again |
+| Fires when | An `ask` entry, the `manual` mode, the reviewer in `auto` mode, a line that cannot be read, or a stop at a guarded file needs an answer. Never for a line an entry denies. | The command failed and the sandbox refused something. |
+| `detail` | The [`permission.requested`](/reference/servo-events/#permissions) record, with the `line` and its parsed `items` | The denials and exit code |
+| `allow` | Runs the line once. Counts only from a handler in your user config or `-c`; from a project's handler the question goes to the owner. | Grants only the offered capability once, never an unsandboxed run. Falls through when nothing is offered. Counts only from a handler in your user config or `-c`, as for a command. |
+| Recorded as | `permission.resolved` with `by: "hook"` | `approval.resolved` with `by: "hook"` |
+
+A handler sees a permission request in a headless run too, where its answer
+stands in for a person's. Failure at any point falls through and never allows
+the action.
+
+The payload for a command question names the line in `detail.line`. Session
+fields are left out here:
+
+```json
+{
+  "hook_event_name": "permission_request",
+  "kind": "command.permission",
+  "approval_id": "perm_1",
+  "call_id": "call_2",
+  "detail": {
+    "type": "permission.requested",
+    "permission_id": "perm_1",
+    "call_id": "call_2",
+    "line": "git push origin main",
+    "items": [{ "kind": "command", "words": ["git", "push", "origin", "main"], "start": 0, "end": 20, "verdict": "ask", "cause": { "type": "entry", "entry": "git push" }, "suggested": "git push" }]
+  }
+}
+```
+
+## Ordering and failures
+
+Internal plugin hooks run first, by phase (`Early`, `Normal`, `Late`, `Last`)
+and then by plugin id. Configured handlers then run
+after them in merged config order, each seeing a read-only copy of the event as
+the internal hooks left it. The first blocking decision short-circuits the
+remaining handlers for that event. Handlers for one event run one at a time.
+
+Every invocation records `hook.completed` with these fields:
+
+- `event`, `handler`, and `duration_ms`
+- `outcome`: `continued`, `stopped`, `denied`, `allowed`, `asked`, `error`, or `timeout`
+- a redacted `reason`, when there is one
+
+A handler that returns an error fails open for that invocation and stays enabled. A timeout or
+panic disables only that handler until `/reload`, where it can run again.
+
+Configured handlers never rewrite a payload. Only Rust hooks can change a tool
+call, model request, prompt, or turn.
+
+Canceling an operation aborts its in-flight handlers. Terminal events
+(`interrupt`, `turn_end`, `session_end`) run after cancellation with their own
+timeout.
+
+## MCP elicitation
+
+An MCP server may ask the session to fill a form or confirm a URL. The client
+advertises form and URL elicitation, logs `mcp.elicitation.requested`, and
+offers the request to `mcp_elicitation` handlers. A handler that denies declines
+the server's request with source `hook`. Otherwise the owner is asked. In a session
+without an owner, such as one of `servo run`, the request is declined by policy.
+
+Accepted form fields are limited to strings (`minLength`/`maxLength`), numbers
+and integers (`minimum`/`maximum`), booleans, and string enums, with `title`,
+`description`, `propertyOrder`, and `enumNames` /`oneOf` const labels. Invalid
+or unsupported schemas and URL requests that give no URL are declined with a
+reason. URL mode asks the owner to accept or decline; it never opens a browser.
+An invalid answer is asked again, up to three times in all, then declined.
+
+Every resolution logs `mcp.elicitation.resolved` with `server`, `request_id`,
+`mode`, `action`, `source`, and an optional `reason`, then fires
+`mcp_elicitation_result`. Accepted content is not logged, only the field names.
+Dropping a connection or ending the session cancels a pending request.
+
+## Disabling the plugin
+
+`servo plugin disable hooks` or `"hooks": { "disabled": true }` takes effect
+after `/reload` or in the next session. No configured handlers run and no
+`hook.completed` events are emitted. Rust plugin hooks remain active.
+
+## Related
+
+- [Hooks concept](/docs/customize/hooks/)
+- [Hooks SDK reference](/reference/plugin-sdk/hooks/)
+- [Servo events](/reference/servo-events/)
+- [Configuration and trust](/docs/customize/configuration-and-trust/)
+- [MCP](/docs/customize/mcp/)
+- [Harness Built-ins](/reference/built-in-plugins/)
