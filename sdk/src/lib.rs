@@ -39,6 +39,8 @@ macro_rules! with_fields {
 #[cfg(feature = "plugin")]
 mod admin;
 #[cfg(feature = "plugin")]
+mod agent_sources;
+#[cfg(feature = "plugin")]
 mod agents;
 #[cfg(feature = "plugin")]
 mod assignment;
@@ -223,6 +225,8 @@ pub use admin::{
     PluginPromptListing, PluginRuntimeView, PluginStatusListing, PluginToggle, SettingChange,
     SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
 };
+#[cfg(feature = "plugin")]
+pub use agent_sources::{AgentDraft, AgentSources, AgentSourcesHandle, KnownAgent};
 #[cfg(feature = "plugin")]
 pub use agents::{
     AGENT_DEFINITION_PARENTS, AgentInfo, AgentLoad, AgentOutcome, AgentSent, ChildHandle,

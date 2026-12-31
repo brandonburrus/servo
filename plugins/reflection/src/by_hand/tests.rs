@@ -131,7 +131,7 @@ async fn rounds_become_a_workflow_at_once_and_the_owner_accepts_it() {
 
     let asked = world.asked();
     assert_eq!(asked.len(), 3);
-    assert!(asked[0].instructions.ends_with(LOOKS));
+    assert!(asked[0].instructions.ends_with(&format!("{TOLD}{LOOKS}")));
     let first: Value = serde_json::from_str(&asked[0].input).unwrap();
     assert_eq!(first["session"][1]["agent_was_told"], "Review src/cart.js");
     assert_eq!(first["workflows"][0]["name"], "ship");
@@ -232,6 +232,7 @@ async fn a_note_goes_with_its_session_and_with_time() {
         session: session.to_owned(),
         messages: vec![1],
         at,
+        helper: false,
     };
     let all = vec![
         note("gone", now()),

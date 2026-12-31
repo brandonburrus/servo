@@ -60,6 +60,13 @@ pub(crate) enum Shown {
         /// How many agents were told what to do then.
         agents: usize,
     },
+    /// A helper that they asked for and described each time.
+    Asked {
+        what: String,
+        /// As in `Directed`.
+        days: Vec<i64>,
+        said: Vec<String>,
+    },
 }
 
 /// What became of a lesson.

@@ -55,6 +55,21 @@ pub(crate) enum Does {
     Rule { pattern: String, denies: bool },
     /// Write a workflow, or change one.
     Workflow(Flow),
+    /// Write an agent definition, or change one.
+    Agent(Helper),
+}
+
+/// An agent definition that is suggested.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Helper {
+    pub(crate) name: String,
+    pub(crate) about: String,
+    pub(crate) text: String,
+    /// The text that it changes. `None` for a new one.
+    pub(crate) old: Option<String>,
+    /// Its file, from the top of the project.
+    pub(crate) file: PathBuf,
+    pub(crate) read_only: bool,
 }
 
 /// A workflow that is suggested.
@@ -152,6 +167,7 @@ pub(crate) fn says(does: &Does) -> String {
             false => format!("Ask before {pattern}"),
         },
         Does::Workflow(flow) => flow.name.clone(),
+        Does::Agent(helper) => helper.name.clone(),
     }
 }
 
@@ -162,6 +178,7 @@ pub(crate) fn said_before(does: &Does) -> String {
             let steps: Vec<&str> = flow.outline.iter().map(|step| step.trim()).collect();
             steps.join("; ")
         }),
+        Does::Agent(helper) => helper.text.clone(),
         _ => says(does),
     }
 }
@@ -177,6 +194,7 @@ impl Suggestion {
             Does::Line { .. } | Does::Remove { .. } => KindOf::ContextFiles,
             Does::Rule { .. } => KindOf::Permissions,
             Does::Workflow(_) => KindOf::Workflows,
+            Does::Agent(_) => KindOf::Agents,
         }
     }
 }
@@ -246,6 +264,9 @@ pub(crate) fn with_known(memories: &Memories, there: &[Suggestion]) -> Memories 
     for one in lessons {
         let says = match &one.does {
             Does::Workflow(flow) => format!("A workflow {}: {}", flow.name, flow.about),
+            Does::Agent(helper) => {
+                format!("An agent definition {}: {}", helper.name, helper.about)
+            }
             _ => one.says(),
         };
         let about = match (&one.note, one.state) {
@@ -586,6 +607,27 @@ pub(crate) fn flow_edit(root: &Path, flow: &Flow) -> Result<Option<Edit>, String
     }))
 }
 
+/// The file of `helper` as it would be, as [`flow_edit`] says it.
+pub(crate) fn helper_edit(root: &Path, helper: &Helper) -> Result<Option<Edit>, String> {
+    let file = root.join(&helper.file);
+    let there = now_at(&file).map_err(|error| error.to_string())?;
+    if there.as_ref() == Some(&helper.text) {
+        return Ok(None);
+    }
+    if there != helper.old {
+        let path = helper.file.display();
+        return Err(match helper.old {
+            None => format!("There is a file {path} by now."),
+            Some(_) => format!("{path} was changed or removed since."),
+        });
+    }
+    Ok(Some(Edit {
+        file,
+        old: there,
+        new: helper.text.clone(),
+    }))
+}
+
 /// What makes the changes.
 #[derive(Clone)]
 pub(crate) struct Maker {
@@ -612,12 +654,16 @@ impl Maker {
                     Err(_) => Draft::Not(NO_PLACE.to_owned()),
                 }
             }
-            Does::Workflow(flow) => {
+            Does::Workflow(_) | Does::Agent(_) => {
                 let Some(root) = self.root.clone() else {
                     return Draft::Not("There is no project here.".to_owned());
                 };
-                let flow = flow.clone();
-                let edit = tokio::task::spawn_blocking(move || flow_edit(&root, &flow));
+                let does = does.clone();
+                let edit = tokio::task::spawn_blocking(move || match &does {
+                    Does::Workflow(flow) => flow_edit(&root, flow),
+                    Does::Agent(helper) => helper_edit(&root, helper),
+                    _ => Ok(None),
+                });
                 match edit.await {
                     Ok(Ok(Some(edit))) => Draft::Files(vec![edit]),
                     Ok(Ok(None)) => Draft::There,
@@ -650,6 +696,16 @@ impl Maker {
                 let wants = StricterRule::new(pattern, *denies);
                 let done = config.add_project_rule(&self.session, &wants, rule).await;
                 done.map_err(|error| error.to_string())
+            }
+            // The project stays trusted with it, which only the host can do.
+            (Does::Agent(_), Draft::Files(edits)) => {
+                let config = self.config.as_ref().ok_or("there is no config to write")?;
+                let [edit] = edits.as_slice() else {
+                    return Ok(false);
+                };
+                let old = edit.old.as_deref();
+                let done = config.write_project_agent(&self.session, &edit.file, old, &edit.new);
+                done.await.map_err(|error| error.to_string())
             }
             (_, Draft::Files(edits)) => {
                 let root = self.root.clone().ok_or("there is no project here")?;
@@ -812,7 +868,7 @@ pub(crate) fn new(session: &str, at: usize, does: Does, from: &Shown) -> Suggest
         rank: match from {
             Shown::Said(_) => 0,
             Shown::Ran { .. } => 1,
-            Shown::Reply(_) | Shown::Directed { .. } => 2,
+            Shown::Reply(_) | Shown::Directed { .. } | Shown::Asked { .. } => 2,
         },
         state: State::Waits,
         told: false,
@@ -855,6 +911,7 @@ fn key(does: &Does) -> String {
         Does::Remove { from, .. } => format!("{} {}", from.path, plain(&says(does))),
         // Another line can have the same words.
         Does::Workflow(flow) => format!("workflow: {}", flow.name),
+        Does::Agent(helper) => format!("agent: {}", helper.name),
         _ => plain(&says(does)),
     }
 }
