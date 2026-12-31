@@ -10,8 +10,8 @@ use std::sync::{Mutex, PoisonError};
 
 use servo_agent_sdk::palette::Code;
 use servo_agent_sdk::{FileDiff, Hunk, LineSide, is_invisible};
-use unicode_width::UnicodeWidthChar;
 
+use crate::cells;
 use crate::highlight::Highlighter;
 use crate::markdown::syntaxes;
 
@@ -256,8 +256,7 @@ impl Line {
                 text: String::new(),
                 ..run.clone()
             };
-            for ch in run.text.chars() {
-                let wide = ch.width().unwrap_or(0);
+            for (ch, wide) in cells::steps(&run.text) {
                 if used + wide > room && used > 0 {
                     let full = std::mem::take(&mut rest.text);
                     push(&mut pieces, &rest, full);
