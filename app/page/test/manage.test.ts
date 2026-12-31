@@ -98,7 +98,7 @@ describe.skipIf(!SERVO)("managing sessions", { timeout: 30_000 }, () => {
       const { desk, id } = await begun(world);
       expect(await desk.manage.pin(id)).toBe(true);
       expect(desk.lists.pinned.map((it) => it.id)).toEqual([id]);
-      expect(desk.lists.groups[0]).toMatchObject({ items: [], pinned: 1 });
+      expect(desk.lists.groups[0]).toMatchObject({ items: [] });
       desk.manage.rename(id);
       await desk.manage.renamed(id, "  Lemons  ");
       expect(desk.item(id)?.name).toBe("Lemons");

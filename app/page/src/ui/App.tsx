@@ -10,7 +10,8 @@ import { useStore } from "../model/store";
 import { titleOf } from "../model/automations";
 import { flowTitle } from "../model/flows";
 import { useDrawn } from "./drawn";
-import { BranchButton } from "./Branch";
+import { TopGroup } from "./TopGroup";
+import { TreeSide } from "./Tree";
 import { lastInView } from "./FindInTalk";
 import { AutomationDialogs } from "./AutomationDialogs";
 import { Automations } from "./Automations";
@@ -18,13 +19,13 @@ import { Hall } from "./Hall";
 import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { Diamond } from "./Agents";
 import { Inspector } from "./Inspector";
-import { JobList, JobsButton } from "./JobList";
+import { JobList } from "./JobList";
 import { Loading } from "./Loading";
 import { ManageSheet } from "./ManageSheet";
 import { isNaming, NameField } from "./NameField";
+import { useBelow } from "./below";
 import { NewMenu } from "./NewMenu";
 import { ProjectSheet } from "./ProjectSheet";
-import { PullIconButton } from "./PullEdit";
 import { Palette } from "./Palette";
 import { Panel } from "./Panel";
 import { flash } from "./Parts";
@@ -154,7 +155,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       },
       search: () => setFinding((it) => !it), sessions: () => place.openAll(),
       settings: () => desk.takeSettings(),
-      find: () => findText(place), "find-next": () => findNext(place, 1), "find-previous": () => findNext(place, -1),
+      find: () => findText(place, () => setFinding(true)), "find-next": () => findNext(place, 1), "find-previous": () => findNext(place, -1),
       active: () => {
         desk.readSettings();
         desk.readGitHub();
@@ -238,6 +239,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   return (
     <OpenLink.Provider value={(url) => desk.host.openLink(url)}>
       <PlainSpaces.Provider value={look.icons === false}>
+      <TreeSide.Provider value={isOver && look.tree === "above" ? "left" : (look.tree ?? "right")}>
       <div className={root.className} onClick={flash} style={root.style as React.CSSProperties}>
         <div className="win" style={{ position: "absolute", inset: 0 }}>
           <div className="base" aria-hidden style={{ position: "absolute", inset: 0 }} />
@@ -270,6 +272,7 @@ export function App({ desk, place, looks, shellAnswered }: {
         {at && <UndoDialog key={keyOf(at)} at={at} />}
         {quits && <Quit {...quits} desk={desk} close={() => setQuits(null)} />}
       </div>
+      </TreeSide.Provider>
       </PlainSpaces.Provider>
     </OpenLink.Provider>
   );
@@ -281,7 +284,7 @@ const resized = (heard: () => void) => {
   return () => window.removeEventListener("resize", heard);
 };
 
-/** Open the search of what is in view: of a dialog that has one, or else of the conversation. */
+/** Where the text is that can be searched in the side panel. */
 const IN_PANEL = ".slot.panel:not(.shut) .pane:not(.hid) [data-sought]";
 /** When the owner last clicked or typed in the conversation and in the side panel. */
 const used = { talk: 0, panel: 0 };
@@ -292,6 +295,12 @@ for (const kind of ["pointerdown", "keydown"] as const)
     if (event.target.closest(".slot.panel")) used.panel = performance.now();
     else if (event.target.closest("main")) used.talk = performance.now();
   }, true);
+
+/** Where the pointer is, while it is over the window. */
+let pointer: { x: number; y: number } | null = null;
+addEventListener("pointermove", (event) => { pointer = { x: event.clientX, y: event.clientY }; }, { capture: true, passive: true });
+document.documentElement.addEventListener("pointerleave", () => { pointer = null; });
+const isOver = (area: string) => !!pointer && !!document.elementFromPoint(pointer.x, pointer.y)?.closest(area);
 
 /** Whether a search is for the text in the side panel: it is the one used last, or there is no other. */
 const isInFile = (at: Conversation, isAlone: boolean) =>
@@ -304,23 +313,26 @@ function findNext(place: Place, by: 1 | -1) {
   else place.view?.find.go(by);
 }
 
-function findText(place: Place) {
+/** Give the keyboard to a search that is there already. */
+function toSearch(field: HTMLInputElement | null) {
+  field?.focus();
+  field?.select();
+  return !!field;
+}
+
+/** Open the search of what is under the pointer, or else of what was used last. A dialog and the inspector have their own. */
+function findText(place: Place, search: () => void) {
   const at = place.view;
   if (document.querySelector(".pal")) return;
   const dialog = [...document.querySelectorAll("dialog[open]")].at(-1);
-  if (dialog) {
-    const field = dialog.querySelector<HTMLInputElement>("[data-find]");
-    field?.focus();
-    field?.select();
-    return;
-  }
-  if (place.inspector) {
-    const field = document.querySelector<HTMLInputElement>(".itb [data-find]");
-    field?.focus();
-    field?.select();
-    return;
-  }
+  if (dialog) return void toSearch(dialog.querySelector("[data-find]"));
+  if (isOver(".side1")) return search();
+  if (place.hall) return void toSearch(document.querySelector(".hall [data-find]"));
+  if (isOver(".flc") && toSearch(document.querySelector(".slot.panel:not(.shut) .pane:not(.hid) .flc [data-find]"))) return;
+  if (place.inspector) return void toSearch(document.querySelector(".itb [data-find]"));
   const inPanel = place.conversation;
+  if (isOver(".slot.panel") && document.querySelector(IN_PANEL)) used.panel = performance.now();
+  else if (isOver("main") && at && !at.isBlank) used.talk = performance.now();
   if (inPanel && isInFile(inPanel, !at || at.isBlank)) {
     // An editor has a selection of its own, and draws it itself.
     const text = document.querySelector<HTMLElement>(`${IN_PANEL}.cme`) ? inPanel.files.selected : getSelection()?.toString().trim() ?? "";
@@ -399,6 +411,7 @@ function Header({ desk, place, hasSide, show, showPanel }: {
   const at = place.conversation;
   const { hall, page } = place;
   const [isNewOpen, setNew] = useState(false);
+  const plus = useRef<HTMLButtonElement>(null);
   return (
     <header
       className="strip" data-tauri-drag-region
@@ -408,10 +421,10 @@ function Header({ desk, place, hasSide, show, showPanel }: {
         <span style={{ marginLeft: 12, display: "flex" }}><Lights margin={6} /></span>
         <span className="glass cap hist">
           <button type="button" className="ib" aria-label="Show the sidebar" title="Show the sidebar" onClick={show}><Icon of="SIDE" /></button>
-          <button type="button" className="ib" aria-label="New" title="New session or project" aria-haspopup="menu" aria-expanded={isNewOpen} onClick={() => setNew(!isNewOpen)}><Icon of="PLUS" /></button>
+          <button ref={plus} type="button" className="ib" aria-label="New" title="New session or project" aria-haspopup="menu" aria-expanded={isNewOpen} onClick={() => setNew(!isNewOpen)}><Icon of="COMPOSE" /></button>
         </span>
         {isNewOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setNew(false)} />}
-        <NewMenu place={place} isOpen={isNewOpen} close={() => setNew(false)} className="tl2" style={{ top: "calc(var(--strip) - 6px)", left: 82 }} />
+        <NewMenu place={place} isOpen={isNewOpen} close={() => setNew(false)} button={() => plus.current} side="left" />
       </span>
       {(at || hall || page) && (
         <>
@@ -423,9 +436,8 @@ function Header({ desk, place, hasSide, show, showPanel }: {
         </>
       )}
       <span style={{ flex: 1 }} data-tauri-drag-region />
-      {at && <JobsButton at={at} place={place} />}
+      {at && <TopGroup key={keyOf(at)} at={at} desk={desk} place={place} />}
       {place.inspector && <button type="button" className="glass br" title="Back to the conversation  esc" onClick={() => place.leaveInspector()}>Done</button>}
-      {at && !place.agent && !place.inspector && <PullIconButton key={at.session} at={at} />}
       {showPanel && (
         <span className="glass cap topanel">
           {at && <NewBrowser at={at} />}
@@ -441,7 +453,10 @@ interface Over { name: string; isAgent?: boolean; go: () => void }
 
 function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["conversation"]>; place: Place }) {
   useStore(at);
-  const [upAt, setUpAt] = useState<number | null>(null);
+  const [isUp, setUp] = useState(false);
+  const up = useRef<HTMLButtonElement>(null);
+  const ups = useRef<HTMLDivElement>(null);
+  useBelow(isUp, () => up.current, ups, "left");
   const manage = useStore(desk.manage);
   // The name of an agent is not the owner's to give.
   const id = at.isBlank || place.agent || place.inspector ? null : at.session;
@@ -460,7 +475,6 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
     ...way.slice(0, -1).map((it) => ({ name: spelled(it.name), isAgent: true, go: () => place.inspectAgent(inspector.keyOf(it.at)) })),
   ] : agent ? [{ name: session, go: () => place.enter(null) }, ...agent.above.map((it) => ({ name: spelled(it.label), isAgent: true, go: () => place.enter(it.id) }))] : [];
   const middle = over.length > 1 ? "hide-m" : "";
-  const branch = agent?.branch ?? at.branch;
   return (
     <>
       <nav aria-label="Breadcrumb" data-tauri-drag-region style={{ marginLeft: 4, display: "flex", alignItems: "center", gap: 7, minWidth: 0, fontSize: 14, lineHeight: "20px" }}>
@@ -478,8 +492,8 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
         {over.length > 1 && (
           <>
             <button
-              type="button" className="crumb show-m" aria-label="Where this is" title="Where this is" aria-expanded={upAt !== null}
-              onClick={(event) => setUpAt(upAt === null ? event.currentTarget.offsetLeft : null)}
+              ref={up} type="button" className="crumb show-m" aria-label="Where this is" title="Where this is" aria-expanded={isUp}
+              onClick={() => setUp(!isUp)}
             ><Icon of="MORE" /></button>
             <span className="show-m" style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
           </>
@@ -503,20 +517,15 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
           </h1>
         )}
       </nav>
-      {!agent ? <BranchButton key={keyOf(at)} at={at} place={place} /> : branch && (
-        <span className="glass br in" title={`The branch it works on: ${branch}`} aria-label={`Branch ${branch}`}>
-          <Ui of="git-branch" size={15} /><span className="cut">{branch}</span>
-        </span>
-      )}
-      {upAt !== null && over.length > 1 && (
+      {isUp && over.length > 1 && (
         <>
-          <button type="button" className="veil" aria-label="Close" onClick={() => setUpAt(null)} />
-          <div className="glass pop tl2 on" role="group" aria-label="Where this is" style={{ position: "absolute", top: 54, left: upAt, minWidth: 180, borderRadius: 16, padding: 6, zIndex: 4 }}>
+          <button type="button" className="veil" aria-label="Close" onClick={() => setUp(false)} />
+          <div ref={ups} className="glass pop tl2 on" role="group" aria-label="Where this is" style={{ position: "absolute", top: 0, left: 0, minWidth: 180, borderRadius: 16, padding: 6, zIndex: 4 }}>
             {over.map((it, n) => (
               <button
                 key={n} type="button" className="opt" style={{ paddingLeft: 10 + n * 14 }}
                 onClick={() => {
-                  setUpAt(null);
+                  setUp(false);
                   it.go();
                 }}
               >{it.isAgent && <Diamond />}<span className="cut">{it.name}</span></button>
@@ -536,7 +545,7 @@ function HallTrail({ desk, hall }: { desk: Desk; hall: NonNullable<Place["hall"]
       <Ui of="layout-grid" color="var(--dim)" />
       {root && (
         <>
-          <button type="button" className="crumb hide-s" title="Show every workspace" style={{ whiteSpace: "nowrap" }} onClick={() => hall.set({ root: null })}>{all}</button>
+          <button type="button" className="crumb hide-s" title="Show every project" style={{ whiteSpace: "nowrap" }} onClick={() => hall.set({ root: null })}>{all}</button>
           <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
         </>
       )}

@@ -11,13 +11,14 @@ import { useStore } from "../model/store";
 import { type Node, treeOf } from "../model/tree";
 import { filesOf } from "../model/undo";
 import { sentence, told } from "../model/words";
+import { useBelow } from "./below";
 import { ComingFiles, ComingText } from "./Coming";
 import { Icon, Ui } from "./icons";
 import { FindInText } from "./FindInFile";
 import { Lines } from "./Lines";
 import { PickedBar } from "./PickedBar";
 import { AskToFix, Notes, askAbout } from "./PullParts";
-import { IN_IT, type Mark, Tree, useAbove, useTree } from "./Tree";
+import { IN_IT, type Mark, Tree, layAt, useSide, useTree } from "./Tree";
 
 export const MARKS: Record<Servo.ChangeStatus, Mark> = {
   added: { letter: "A", title: "Added", color: "var(--ok)" },
@@ -53,7 +54,11 @@ export function Changes({ at, place, host, isWide, isOpen }: { at: Conversation;
   useEffect(() => (canRead && number !== null ? all.watch(number) : undefined), [all, number, canRead]);
   const pull = number === null ? null : all.page(number).pull;
 
-  const [own, isAbove] = useAbove();
+  const [own, side] = useSide();
+  const isAbove = side === "above";
+  const which = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useBelow(menu, () => which.current, list, side === "right" ? "left" : "right");
 
   const { set, problem } = it;
   const files = set?.files ?? [];
@@ -77,7 +82,7 @@ export function Changes({ at, place, host, isWide, isOpen }: { at: Conversation;
     : "No file is different.";
   return (
     <>
-      <div ref={own} className="lh" style={{ position: "relative" }}>
+      <div ref={own} className={`lh ${side === "right" ? "trR" : ""}`} style={{ position: "relative" }}>
         {files.length > 0 && (
           <>
             <button
@@ -92,13 +97,13 @@ export function Changes({ at, place, host, isWide, isOpen }: { at: Conversation;
           <button type="button" className="ib sm" aria-label="Undo changes to files" title="Undo changes to files" onClick={() => at.openUndo()}><Icon of="UNDO" /></button>
         )}
         {options.length > 0 && (
-          <button type="button" className="tx" aria-expanded={menu} title={set?.about} onClick={() => setMenu(!menu)}>
+          <button ref={which} type="button" className="tx" aria-expanded={menu} title={set?.about} onClick={() => setMenu(!menu)}>
             <span className="cut">{spelled(viewName(it.view, at.agents))}</span><Icon of="DOWN" />
           </button>
         )}
       </div>
       {menu && <button type="button" className="veil" aria-label="Close" onClick={() => setMenu(false)} />}
-      <div className={`glass pop tr ${menu ? "on" : ""}`} role="group" aria-label="Which changes" inert={!menu} style={{ position: "absolute", top: 78, right: 10, width: 190, borderRadius: 16, padding: 6, boxSizing: "border-box" }}>
+      <div ref={list} className={`glass pop ${side === "right" ? "tl2" : "tr"} ${menu ? "on" : ""}`} role="group" aria-label="Which changes" inert={!menu} style={{ position: "absolute", top: 0, left: 0, width: 190, borderRadius: 16, padding: 6, boxSizing: "border-box" }}>
         {options.map((view) => {
           const isOn = JSON.stringify(view) === JSON.stringify(it.view);
           return (
@@ -117,7 +122,7 @@ export function Changes({ at, place, host, isWide, isOpen }: { at: Conversation;
         })}
       </div>
       {files.length > 0 && !problem ? (
-        <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: isAbove ? "column" : "row", gap: 6, padding: "0 8px 8px" }}>
+        <div style={layAt(side)}>
           {hasTree && <Tree
             isAbove={isAbove} nodes={nodes} chosen={it.path}
             attach={(path) => {
@@ -134,7 +139,7 @@ export function Changes({ at, place, host, isWide, isOpen }: { at: Conversation;
           <File at={at} place={place} isWide={isWide} hasTree={hasTree} pull={pull} />
         </div>
       ) : words ? <p className="none">{words}</p> : at.isNew ? <p className="none">What this session changes stands here.</p>
-      : <ComingFiles label="Reading what changed" isAbove={isAbove} hasTree={hasTree} />}
+      : <ComingFiles label="Reading what changed" side={side} hasTree={hasTree} />}
     </>
   );
 }

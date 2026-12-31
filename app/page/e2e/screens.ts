@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect } from "vitest";
 import { look, wait } from "./app";
-import { covered, crooked, unlike } from "./level";
+import { covered, crooked, uneven, unlike } from "./level";
 import { scenes } from "./shell";
 import { small } from "./small";
 import { type Browser, Driver } from "./webkit";
@@ -72,6 +72,7 @@ export async function isLevel(name: string, isOpen = false) {
   expect(await page.run(crooked), name).toEqual([]);
   expect((await page.run(small)).filter((it) => !OF_OTHERS.has(it)), name).toEqual([]);
   expect(await page.run(unlike), name).toEqual([]);
+  expect(await page.run(uneven), name).toEqual([]);
   // What is open lies over the others, as it should.
   if (isOpen) return;
   let found = await page.run(covered);
@@ -81,6 +82,21 @@ export async function isLevel(name: string, isOpen = false) {
     found = await page.run(covered);
   }
   expect(found, name).toEqual([]);
+}
+
+/** Click the button and measure how its menu stands to it: 6 below, or below the group of the button, and at one line with a side of it. */
+export async function isUnder(css: string, side: "left" | "right" = "right") {
+  await click(css);
+  await isLevel(css, true);
+  const off = await page.run((css: string, side: "left" | "right") => {
+    const button = [...document.querySelectorAll(css)].find((it) => it.getBoundingClientRect().width)!;
+    const menu = document.querySelector(".pop.on")!.getBoundingClientRect();
+    return { below: menu.top - (button.closest(".cap") ?? button).getBoundingClientRect().bottom, aside: menu[side] - button.getBoundingClientRect()[side] };
+  }, css, side);
+  expect(Math.round(off.below), css).toBe(6);
+  expect(Math.abs(off.aside), css).toBeLessThan(1);
+  await page.press("Escape");
+  await until("the menu closes", () => !document.querySelector(".pop.on"));
 }
 
 export const QUESTION = 'aside[aria-label="Side question"]';

@@ -340,7 +340,7 @@ const LIGHT = {
 const DARK = {
   red: "#ff5858", green: "#82cb4d", yellow: "#ffb52e", blue: "#01a7ff", magenta: "#f850cc", cyan: "#2ad8f5",
 } as const;
-const DARK_BLACK = "#100e14";
+const DARK_BLACK = "#0d0f12";
 
 /** The colors of the app as it is now. A canvas takes no variables, and the ones that let something through are laid over what is there. */
 export function theme(): ITheme {

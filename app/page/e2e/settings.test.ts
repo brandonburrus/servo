@@ -16,9 +16,11 @@ test("the settings show their pages, and keep what is chosen", () =>
     await app.click('[aria-label="Settings pages"] button', "Permissions");
     await app.box("h1,h2", "Permissions");
     await app.click('input[aria-label="Search settings"]');
-    await app.page.type("workspace icons");
+    await app.page.type("file tree");
     await app.box("h1,h2", "Results");
-    await app.box("div, span", "Workspace icons and colors");
+    await app.box("div, span", "File tree");
+    await app.click('[aria-label="File tree"] button', "Left");
+    await expect.poll(() => app.shell.look.tree).toBe("left");
     expect(readFileSync(app.world.config, "utf8")).toContain("permissions");
   }));
 
