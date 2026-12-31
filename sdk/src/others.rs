@@ -5,6 +5,7 @@
 use async_trait::async_trait;
 
 use crate::error::Result;
+use crate::frontend::Completions;
 use crate::protocol::SessionId;
 
 /// The sessions that a session can ask. See
@@ -17,6 +18,37 @@ pub trait OtherSessions: Send + Sync {
     /// What the session that `id` starts knows about `question`. It is not interrupted, since a
     /// copy of it answers. One of another project is refused without `all`.
     async fn ask(&self, id: &str, question: &str, all: bool) -> Result<String>;
+
+    /// Those that `name` means in any project: a title, or with `is_id` the start of an ID.
+    /// None when it means none.
+    async fn named(&self, _name: &str, _is_id: bool) -> Result<Vec<NamedSession>> {
+        Ok(Vec::new())
+    }
+
+    /// The rows for what the owner typed after an `&`: see
+    /// [`SessionOps::complete_session`](crate::SessionOps::complete_session).
+    async fn complete(&self, _typed: &str, _all: bool) -> Result<Completions> {
+        Ok(Completions::default().with_absent(true))
+    }
+}
+
+/// A session that the owner named, as [`OtherSessions::named`] found it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct NamedSession {
+    pub session: OtherSession,
+    /// Whether it is of another project than the one that asks.
+    pub is_elsewhere: bool,
+}
+
+impl NamedSession {
+    #[must_use]
+    pub fn new(session: OtherSession, is_elsewhere: bool) -> Self {
+        Self {
+            session,
+            is_elsewhere,
+        }
+    }
 }
 
 /// What [`OtherSessions::list`] found.

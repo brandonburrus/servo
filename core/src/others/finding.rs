@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::protocol::connection::ReadLimits;
 use servo_agent_sdk::{
-    Error, OtherSession, OtherState, OthersListed, Result, SessionId, SessionMeta,
+    Error, NamedSession, OtherSession, OtherState, OthersListed, Result, SessionId, SessionMeta,
 };
 
 use super::{Found, is_closed, unread};
@@ -21,6 +21,17 @@ const LEAST: usize = 4;
 const MOST: usize = 30;
 /// The longest title that a list has, in characters.
 const TITLE: usize = 60;
+
+/// The most sessions that one name in a message can mean.
+const NAMED: usize = 5;
+
+/// Those that are called `title`, as a list shows it.
+fn titled<'a>(title: &str, all: &'a [SessionMeta]) -> impl Iterator<Item = &'a SessionMeta> {
+    all.iter().filter(move |meta| {
+        let own = meta.title.as_deref().filter(|_| meta.parent_id.is_none());
+        own.is_some_and(|own| one_line(own, TITLE) == title)
+    })
+}
 
 /// Where to look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,7 +78,94 @@ pub(super) fn title_from_start(home: &Path, start: &str) -> Option<String> {
     only.title.as_deref().map(|title| one_line(title, TITLE))
 }
 
+/// What finishes a name that is being typed.
+pub(super) struct Matching {
+    /// Newest activity first, each with whether its title names it and no other.
+    pub(super) sessions: Vec<(OtherSession, bool)>,
+    /// How many more match in other projects, in words, unless none does or they were asked for.
+    pub(super) elsewhere: Option<String>,
+    /// Whether there is any session at all that could be named.
+    pub(super) has_any: bool,
+}
+
 impl Finder {
+    /// Those whose title has `typed` in it, or whose ID begins with it.
+    pub(super) fn matching(&self, typed: &str, scope: Scope) -> Result<Matching> {
+        let hosts = self.running()?;
+        let all = self.sessions(Scope::Everywhere)?;
+        let near = self.near(scope, &all)?;
+        let archived = crate::storage::marks(&self.store, &all).archived;
+        let fits = |meta: &&SessionMeta| {
+            self.unfit(meta, hosts.get(&meta.id), archived.contains(&meta.id))
+                .is_none()
+        };
+        let typed = typed.trim_matches('"').to_lowercase();
+        // What is typed is looked at first, because the rest reads files.
+        let matches = |meta: &&SessionMeta| {
+            let title = meta.title.as_deref();
+            let title = title.map(|title| one_line(title, TITLE).to_lowercase());
+            title.is_some_and(|title| title.contains(&typed))
+                || meta.id.as_str().to_lowercase().starts_with(&typed)
+        };
+        let is_near = |meta: &&SessionMeta| near.contains(&meta.id);
+        let found: Vec<&SessionMeta> = all
+            .iter()
+            .filter(is_near)
+            .filter(matches)
+            .filter(fits)
+            .take(MOST)
+            .collect();
+        let sessions = crate::parallel::each(&found, |meta| {
+            let session = self.described(meta, hosts.get(&meta.id), &all);
+            let title = session.title.as_deref();
+            let is_own = title.is_some_and(|title| {
+                !title.contains('"') && titled(title, &all).take(2).count() == 1
+            });
+            (session, is_own)
+        });
+        let beyond = all.iter().filter(|meta| !is_near(meta)).filter(matches);
+        let elsewhere = match beyond.filter(fits).take(MOST + 1).count() {
+            0 => None,
+            more if more > MOST => Some(format!("over {MOST} more")),
+            more => Some(format!("{more} more")),
+        };
+        let has_any = !found.is_empty() || elsewhere.is_some() || all.iter().any(|it| fits(&it));
+        Ok(Matching {
+            sessions,
+            elsewhere,
+            has_any,
+        })
+    }
+
+    /// Those that a name in a message means: first those of this project, and only where none
+    /// is, those of others.
+    pub(super) fn named(&self, name: &str, is_id: bool) -> Result<Vec<NamedSession>> {
+        let hosts = self.running()?;
+        let all = self.sessions(Scope::Everywhere)?;
+        let near = self.near(Scope::Project, &all)?;
+        let archived = crate::storage::marks(&self.store, &all).archived;
+        let start = name.to_ascii_uppercase();
+        let named: Vec<&SessionMeta> = match is_id {
+            true => all
+                .iter()
+                .filter(|meta| meta.id.as_str().to_ascii_uppercase().starts_with(&start))
+                .collect(),
+            false => titled(name, &all).collect(),
+        };
+        let fits = named.into_iter().filter(|meta| {
+            self.unfit(meta, hosts.get(&meta.id), archived.contains(&meta.id))
+                .is_none()
+        });
+        let (here, elsewhere): (Vec<_>, Vec<_>) = fits.partition(|meta| near.contains(&meta.id));
+        let is_elsewhere = here.is_empty();
+        let named = if is_elsewhere { elsewhere } else { here };
+        let described = named.into_iter().take(NAMED).map(|meta| {
+            let session = self.described(meta, hosts.get(&meta.id), &all);
+            NamedSession::new(session, is_elsewhere)
+        });
+        Ok(described.collect())
+    }
+
     /// Those that can be asked, newest activity first.
     pub(super) fn list(&self, scope: Scope) -> Result<OthersListed> {
         let hosts = self.running()?;
