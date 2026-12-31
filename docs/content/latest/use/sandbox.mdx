@@ -11,15 +11,16 @@ you run with `!`, whatever program the command starts.
 [Permissions](/docs/use/permissions/) are the separate check that decides whether a
 command starts at all. Allowing a command there never widens the sandbox.
 
-<Callout type="warning" label="On by default on macOS only">
-The sandbox is on by default on macOS only. On Linux you can
-[turn one on](#use-the-sandbox-on-linux). Without it, commands run with your own user
-permissions, and [permission rules](/docs/use/permissions/) are the control you have.
+<Callout type="warning" label="On Linux it needs bubblewrap">
+The sandbox is on by default on macOS, and on Linux where
+[bubblewrap can run](#use-the-sandbox-on-linux). Where it cannot, Servo says "no sandbox"
+at the start. Commands then run with your own user permissions, and
+[permission rules](/docs/use/permissions/) are the control you have.
 </Callout>
 
 ## What a command can reach
 
-| | In the default sandbox on macOS |
+| | In the default sandbox |
 |---|---|
 | Write | The project folder, a private temporary folder of the session, and package caches. |
 | Read | Most files your account can read, except private keys, credentials, browser data, and shell history. |
@@ -29,7 +30,7 @@ permissions, and [permission rules](/docs/use/permissions/) are the control you 
 
 Installing a project's packages with npm, pip, uv, Go, Bun, or Deno needs no question,
 because the downloads go to [caches that commands can write](/reference/built-in-plugins/sandbox/#package-caches).
-A Cargo build runs without a question when its crates are already on your Mac, and asks when it
+A Cargo build runs without a question when its crates are already on your computer, and asks when it
 has to download new ones. A command that installs a program for you, such as `cargo install`,
 asks too.
 
@@ -92,7 +93,7 @@ Both checks are read-only. To change the limits, edit your config, then run
 
 ## Try it in a session
 
-With the default macOS configuration, ask Servo:
+With the default configuration, ask Servo:
 
 <TuiMock
   cwd="~/projects/todo-api"
@@ -102,7 +103,7 @@ With the default macOS configuration, ask Servo:
   tip
   prompt="Try to write a file at ~/servo-sandbox-demo.txt and list the files in ~/.ssh. Then explain what succeeded and what the sandbox blocked."
   label="The sandbox demo prompt typed in the Servo prompt"
-  caption="A demo prompt that asks Servo to test a home-directory write and a look at the SSH keys under the default macOS sandbox."
+  caption="A demo prompt that asks Servo to test a home-directory write and a look at the SSH keys under the default sandbox."
 />
 
 Both fail. Your home folder is outside the folders a command can write, and `~/.ssh`
@@ -121,7 +122,6 @@ To let commands reach only the hosts your work needs, list them in your user con
 ```jsonc title="~/.servo/config.json"
 {
   "sandbox": {
-    "mode": "macos",
     "network": {
       "mode": "allowlist",
       "allow": ["api.github.com:443", "*.npmjs.org:443"]
@@ -258,20 +258,24 @@ has the rules for each setting.
 ## Use the sandbox on Linux
 
 1. Install the package `bubblewrap`, for example with `sudo apt install bubblewrap`.
-2. Set the mode in your user config, `~/.servo/config.json`:
+2. Run `servo doctor`. The line `sandbox` says that `linux` holds the commands, or why
+   bubblewrap cannot run and what to do.
 
-   ```json
-   {
-     "sandbox": { "mode": "linux" }
-   }
-   ```
+To have Servo refuse to start without the sandbox, set the mode in your user config,
+`~/.servo/config.json`:
 
-3. Run `servo sandbox status`. It shows `containment: sandboxed`, or why bubblewrap cannot
-   run.
+```json
+{
+  "sandbox": { "mode": "linux" }
+}
+```
 
-Commands then get the limits in the table above, with these differences:
+Commands get the limits in the table above, with these differences:
 
-- A blocked command fails, and Servo does not ask to run it again.
+- Servo learns what was blocked from the command's own error message. A command that prints
+  none, or prints it in another language, fails with no question.
+- A folder that does not exist yet cannot be allowed by itself. For a command that has to
+  make one, the only offer is to run without the sandbox.
 - `/tmp` is the session's private temporary folder, so a command does not see the files
   that other programs keep there.
 - With `off` or `allowlist`, what a command leaves running in the background has no
@@ -318,8 +322,9 @@ is not on.
 
 ## Recap
 
-- On macOS a command can write in the project and the session's temporary folder,
+- A command can write in the project and the session's temporary folder,
   read almost everything but keys and credentials, and reach any address.
+- On Linux the sandbox needs bubblewrap, and `servo doctor` says whether it runs.
 - `servo sandbox status` shows the limits for a folder, and `/sandbox` those of the
   session you are in.
 - `allowlist` limits the network to the hosts you name, with a port for HTTPS, and `off`

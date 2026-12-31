@@ -8,7 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use servo_agent_sdk::{
-    CONFIG_FILE, CURSOR_MCP_FILE, Error, ExecutorContext, FileAccess, FileRule, LOCK_FILE,
+    CONFIG_FILE, CURSOR_MCP_FILE, Denial, Error, ExecutorContext, FileAccess, FileRule, LOCK_FILE,
     LOCK_SUFFIX, PROJECT_FILES, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict,
     Result, SERVO_HOME_DIR, SpawnSpec, TURN_LOCK_FILE, follow_links, lock_beside,
 };
@@ -29,6 +29,9 @@ const MOST_GUARDED: usize = 1_000;
 
 /// Holds what was fetched, not what somebody works on, and is most of a project's folders.
 const FETCHED: &str = "node_modules";
+
+/// What the kernel makes up, where a look takes seconds and finds nothing of anybody's.
+const MADE_UP: [&str; 4] = ["/proc", "/sys", "/dev", "/run"];
 
 /// What in a git directory decides which programs git runs.
 const STEERS: [&str; 4] = ["config", "config.worktree", "hooks", "commondir"];
@@ -111,6 +114,7 @@ impl Places {
         view: &mut View,
         layout: &Layout,
         spec: &SpawnSpec,
+        granted: &[PathBuf],
     ) -> Result<Vec<PathBuf>> {
         for folder in &self.lock_folders {
             for name in names_in(folder) {
@@ -141,21 +145,47 @@ impl Places {
             missing.sort();
             missing.dedup();
         }
+        // Git and Servo take programs from these wherever a grant opens a folder.
+        for folder in granted {
+            let below = Below::of(folder);
+            for git in &below.git {
+                hold_git(view, git, &mut Vec::new());
+            }
+            for file in &below.project_files {
+                view.set(file, Kind::Fixed);
+            }
+        }
         let FileAccess::Enforced { approved, .. } = &spec.files else {
             return Ok(missing);
         };
+        let writable = [layout.writable.as_slice(), granted].concat();
         let mut checkouts = vec![self.checkout.clone()];
         checkouts.extend(checkout_of(&normalized(&spec.cwd)).filter(|root| *root != self.checkout));
         for checkout in checkouts {
-            for (path, access) in self.guarded(&layout.writable, &checkout, approved)? {
+            for (path, access) in self.guarded(&writable, &checkout, approved)? {
                 let kind = match access {
                     PermissionAccess::Read => Kind::Closed,
                     _ => Kind::Fixed,
                 };
                 view.set(&path, kind);
+                view.keep_above(&path);
             }
         }
         Ok(missing)
+    }
+
+    /// Whether the owner's rules would still refuse one of `denials` after a grant.
+    pub(super) fn refuses(&self, layout: &Layout, granted: &[PathBuf], denials: &[Denial]) -> bool {
+        let writable = [layout.writable.as_slice(), granted].concat();
+        // Rules that cannot be read refuse everything.
+        self.guarded(&writable, &self.checkout, &[])
+            .map_or(true, |guarded| {
+                guarded.iter().any(|(path, _)| {
+                    denials
+                        .iter()
+                        .any(|denial| Path::new(&denial.target) == path)
+                })
+            })
     }
 
     /// The files that the owner's rules name, read against `checkout`, without the `approved`
@@ -215,6 +245,9 @@ impl Below {
         let mut folders = VecDeque::from([workspace.to_path_buf()]);
         let mut looked = 0;
         while let Some(folder) = folders.pop_front() {
+            if MADE_UP.iter().any(|made_up| folder == Path::new(made_up)) {
+                continue;
+            }
             looked += 1;
             if looked > MOST_FOLDERS {
                 break;
@@ -286,10 +319,7 @@ fn each_file(path: &Path, with: &mut impl FnMut(&Path) -> bool) -> bool {
     if !found.is_dir() {
         return found.is_symlink() || with(path);
     }
-    if ["/proc", "/sys", "/dev", "/run"]
-        .iter()
-        .any(|made_up| path == Path::new(made_up))
-    {
+    if MADE_UP.iter().any(|made_up| path == Path::new(made_up)) {
         return true;
     }
     let entries = std::fs::read_dir(path).into_iter().flatten().flatten();

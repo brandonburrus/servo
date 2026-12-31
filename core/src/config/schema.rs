@@ -1122,7 +1122,9 @@ const SANDBOX: Node = Node::Object(&[
         NarrowOnly,
         Reload,
         doc(
-            Text(r#"`"macos"` on macOS, `"none"` elsewhere"#),
+            Text(
+                r#"`"macos"` on macOS, `"linux"` on Linux where bubblewrap runs, `"none"` elsewhere"#,
+            ),
             "Executor id registered by an enabled plugin factory. `none` runs commands \
              unconfined. `macos` runs them under `sandbox-exec` with a generated Seatbelt \
              profile; it is available only on macOS when `/usr/bin/sandbox-exec` exists. \

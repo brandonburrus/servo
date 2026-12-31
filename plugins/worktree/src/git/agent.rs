@@ -126,6 +126,10 @@ pub(super) fn quoted(text: &str) -> String {
     }
 }
 
+/// Whether git sees something else where a file is that commands may not read, as in the Linux
+/// sandbox, and not the file itself with its time and size.
+const HIDES_FILES: bool = cfg!(target_os = "linux");
+
 /// A checkout's index, and where to work on a copy of it.
 pub(super) struct Copied<'a> {
     pub(super) own: &'a Path,
@@ -341,6 +345,45 @@ impl Repo {
         Ok(Some(commit.to_owned()))
     }
 
+    /// Refuse when one of the files that `unread` names has changes that git would record, or
+    /// is new. By time and size alone, so that nothing reads them. `scratch` is a folder that
+    /// `sandbox` can write to.
+    fn refuse_changed(
+        &self,
+        own: &Path,
+        scratch: &Path,
+        unread: &dyn Fn(&str) -> bool,
+        sandbox: Sandbox<'_>,
+    ) -> Result<(), Refusal> {
+        let mut changed = self.git(&["ls-files", "-z", "--others", "--exclude-standard"])?;
+        if own.symlink_metadata().is_ok() {
+            // Dated for the reason that `leave_unread` has. A file that is gone has nothing to read.
+            let dated = scratch.join("looked-at");
+            let copy = quoted(&dated.to_string_lossy());
+            let own = quoted(&own.to_string_lossy());
+            let line = format!("cp -f {own} {copy} && touch -t 203701010000 {copy}");
+            sandbox(&line).map_err(|printed| Refusal::new(reason(&printed)))?;
+            let mut looking = self.clone();
+            looking
+                .objects
+                .push(("GIT_INDEX_FILE", dated.to_string_lossy().into_owned()));
+            let ignored = "--ignore-submodules=all";
+            changed += &looking.git(&[
+                "diff-files",
+                "-z",
+                "--name-only",
+                "--diff-filter=d",
+                ignored,
+            ])?;
+        }
+        match changed.split_terminator('\0').find(|file| unread(file)) {
+            Some(file) => Err(Refusal::new(format!(
+                "{file}: it has changes, and the agent may not read it"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// Shell text to run before files are added to the index at `copy`, so that those
     /// `list` names stay as it has them and are not read. It fails when one changed.
     ///
@@ -360,6 +403,9 @@ impl Repo {
         ]);
         let keep = self.line(&["update-index", "--skip-worktree", "-z", "--stdin"]);
         let list = quoted(&list.to_string_lossy());
+        if HIDES_FILES {
+            return format!("{keep} < {list} && ");
+        }
         format!(
             "cp -f {copy} {dated} && touch -t 203701010000 {dated} && \
              GIT_INDEX_FILE={dated} {changed} && {keep} < {list} && "
@@ -924,6 +970,15 @@ pub(super) fn as_now(
         })
         .flat_map(|file| [file, "\0"])
         .collect();
+    if HIDES_FILES {
+        let unread = |file: &str| (scratch.unread)(&checkout.root.join(file));
+        repo.refuse_changed(&own, scratch.dir, &unread, files)
+            .map_err(|refusal| {
+                Refusal::new(format!(
+                    "the uncommitted changes could not be copied: {refusal}"
+                ))
+            })?;
+    }
     let list = scratch.dir.join("unread");
     if !kept.is_empty() {
         fs::write(&list, &kept).map_err(|error| {
@@ -1327,10 +1382,17 @@ impl<'a> Tree<'a> {
     ) -> Result<(), Refusal> {
         let repo = Repo::at(path)?;
         let tracked = repo.git(&["ls-files", "-z"])?;
-        if tracked
+        let kept: Vec<&str> = tracked
             .split_terminator('\0')
-            .any(|file| unread(&path.join(file)))
-        {
+            .filter(|file| unread(&path.join(file)))
+            .collect();
+        if HIDES_FILES {
+            // As many as a command line holds.
+            for kept in kept.chunks(500) {
+                let args = [&["update-index", "--skip-worktree", "--"], kept].concat();
+                repo.write(&args, sandbox)?;
+            }
+        } else if !kept.is_empty() {
             // An index written in a later second than the files is newer than all of them.
             std::thread::sleep(std::time::Duration::from_secs(1));
             repo.write(

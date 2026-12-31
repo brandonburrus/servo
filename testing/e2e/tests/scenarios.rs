@@ -449,22 +449,27 @@ fn a_resumed_session_does_not_attach_a_context_file_its_transcript_already_shows
     servo_agent_e2e::common::run("context-files-resume");
 }
 
-// Sandbox refusals are read from the macOS log, so these need the real thing.
-#[cfg(target_os = "macos")]
 #[test]
 fn a_refused_command_is_not_rerun_without_a_policy_that_allows_it() {
+    if !servo_agent_e2e::common::harness::has_sandbox() {
+        return;
+    }
     servo_agent_e2e::common::run("escalation-refused");
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn an_approved_rerun_gets_past_the_sandbox() {
+    if !servo_agent_e2e::common::harness::has_sandbox() {
+        return;
+    }
     servo_agent_e2e::common::run("escalation-approved");
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn an_approved_rerun_is_limited_to_the_configured_roots() {
+    if !servo_agent_e2e::common::harness::has_sandbox() {
+        return;
+    }
     servo_agent_e2e::common::run("escalation-scoped");
 }
 

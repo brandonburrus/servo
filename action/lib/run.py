@@ -200,7 +200,11 @@ def configure(inputs: Inputs, own: Path) -> None:
         provider = {"base_url": inputs.base_url} if inputs.base_url else {"preset": name}
         if inputs.key:
             provider["api_key_env"] = KEY
-        text = json.dumps({"providers": {name: provider}})
+        settings: dict[str, object] = {"providers": {name: provider}}
+        if platform.system() == "Linux":
+            # `isolate.sh` already keeps the commands apart from the job.
+            settings["sandbox"] = {"mode": "none"}
+        text = json.dumps(settings)
     (own / "config.json").write_text(text, encoding="utf-8")
 
 

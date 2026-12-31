@@ -40,7 +40,7 @@ says that you want the build to run. It says nothing about files you did not kno
 build would touch.
 
 Rules for files use both checks. Servo compares the paths written in a line before it
-runs, and the macOS sandbox blocks the same files while it runs.
+runs, and the sandbox blocks the same files while it runs.
 
 ## Why a reviewer is not a boundary
 
@@ -57,9 +57,9 @@ the model has no way to ask for a command outside it. A command you type with `!
 through the same executor and gets the same limits. Your permission rules do not apply
 to it, because you wrote the line yourself.
 
-On macOS the executor uses the operating system's own sandbox, so the limits hold for
-every program a command starts. This version has no sandbox for other platforms, where
-commands run with your ordinary user permissions.
+On macOS the executor uses the operating system's own sandbox, and on Linux a program
+called bubblewrap, so the limits hold for every program a command starts. Where bubblewrap
+cannot run, commands have your ordinary user permissions, and Servo says so at the start.
 
 ### Why some places stay closed
 
