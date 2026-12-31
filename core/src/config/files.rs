@@ -1,7 +1,8 @@
 //! Finding, reading, and merging the files that make up the config layers.
 
 use std::collections::BTreeMap;
-use std::io::ErrorKind;
+use std::fs::File;
+use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Mutex, PoisonError};
@@ -381,7 +382,26 @@ pub(super) fn read_text(path: &Path) -> Result<Option<String>, ConfigError> {
 
 /// The text of the file at `target`, which stands for `path` in an error.
 fn read_at(path: &Path, target: &Path) -> Result<Option<String>, ConfigError> {
-    private::read_text(target, MOST_WRITTEN).map_err(|error| unread(path, &error))
+    read_any(target).map_err(|error| unread(path, &error))
+}
+
+/// The text at `path`, which can also be a pipe: `SERVO_CONFIG` may name one that a shell made,
+/// as `<(...)` does.
+fn read_any(path: &Path) -> std::io::Result<Option<String>> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut text = Vec::new();
+    file.take(MOST_WRITTEN + 1).read_to_end(&mut text)?;
+    if text.len() as u64 > MOST_WRITTEN {
+        let problem = format!("it has more than {MOST_WRITTEN} bytes");
+        return Err(std::io::Error::new(ErrorKind::FileTooLarge, problem));
+    }
+    let text = String::from_utf8(text);
+    text.map(Some)
+        .map_err(|error| std::io::Error::new(ErrorKind::InvalidData, error))
 }
 
 fn unread(path: &Path, error: &std::io::Error) -> ConfigError {
