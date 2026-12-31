@@ -7,7 +7,7 @@
 //! login would take it along, and only there: without `KillUserProcesses` a login's scope is
 //! where a program lasts longest.
 
-use std::process::Command;
+use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -87,9 +87,8 @@ fn scope() -> String {
 
 /// What a program of systemd's answers, or nothing when it cannot.
 fn ask(program: &str, args: &[&str]) -> Option<String> {
-    let mut command = Command::new(program);
-    // No program is to be found by a relative entry of `PATH` in the project.
-    command.args(args).current_dir("/");
+    let mut command = servo_agent_sdk::helpers::program::command(program, Path::new("/")).ok()?;
+    command.args(args);
     match run_bounded(command) {
         ProbeOutcome::Output {
             success: true,

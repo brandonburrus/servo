@@ -88,7 +88,7 @@ impl ChildHost for ChildSessions {
         let host = self.clone();
         self.build_inner(request, host)
             .await
-            .map_err(|fail| Error::Other(fail.message()))
+            .map_err(Fail::into_error)
     }
 
     async fn prepare_agent(&self, request: &ChildRequest<'_>) -> PluginResult<AgentSetup> {
@@ -104,9 +104,7 @@ impl ChildHost for ChildSessions {
     }
 
     async fn open_agent(self: Arc<Self>, open: AgentOpen<'_>) -> PluginResult<OpenedAgent> {
-        self.open_agent_inner(open)
-            .await
-            .map_err(|fail| Error::Other(fail.message()))
+        self.open_agent_inner(open).await.map_err(Fail::into_error)
     }
 
     async fn can_continue(&self, session: &SessionId, spec: &ChildSpawnSpec) -> PluginResult<()> {
@@ -163,7 +161,7 @@ impl ChildHost for ChildSessions {
     ) -> PluginResult<LinePlace> {
         self.place_in(worktree, cwd, session_dir)
             .await
-            .map_err(|fail| Error::Other(fail.message()))
+            .map_err(Fail::into_error)
     }
 
     async fn find_program(&self, request: &ChildRequest<'_>) -> PluginResult<ProgramFound> {
@@ -180,13 +178,11 @@ impl ChildHost for ChildSessions {
     ) -> PluginResult<()> {
         self.keep_allowed(cwd, program, place)
             .await
-            .map_err(|fail| Error::Other(fail.message()))
+            .map_err(Fail::into_error)
     }
 
     async fn open_program(self: Arc<Self>, open: ProgramOpen<'_>) -> PluginResult<ProgramLaunch> {
-        self.launch(open)
-            .await
-            .map_err(|fail| Error::Other(fail.message()))
+        self.launch(open).await.map_err(Fail::into_error)
     }
 
     fn program_log(&self, session: &SessionId, number: u64) -> PluginResult<PathBuf> {

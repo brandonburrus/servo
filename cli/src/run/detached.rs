@@ -6,17 +6,12 @@ use serde_json::json;
 use servo_agent_sdk::{RunTerms, SessionId, Warning};
 use tokio_util::sync::CancellationToken;
 
-use super::{
-    Chosen, INTERRUPTED, Left, definition, forked, read_text, trusted_for_this_run, warn,
-    watch_interrupt,
-};
-use crate::answer::{AnswerSchema, SchemaSource};
+use super::{Chosen, INTERRUPTED, Left, forked, noted, task_and_schema, warn, watch_interrupt};
 use crate::app::Given;
 use crate::args::{Access, Fail, Resume, RunArgs};
 use crate::assemble::{self, OpenError};
 use crate::host::{self, Asked, Run, Start};
 use crate::out::Out;
-use crate::plugins;
 use crate::sessions;
 use crate::style;
 use crate::verbs::Verb;
@@ -39,20 +34,13 @@ pub(super) async fn run(
     let resumed = resumed.map(|resume| stored(resume, &mut skipped));
     let resumed = resumed.transpose()?;
     skipped.iter().for_each(warn);
-    if args.simple {
-        style::say(style::stderr(plugins::SIMPLE_NOTICE));
-    }
     let folder = resumed
         .as_ref()
         .filter(|_| args.trust || args.agent.is_some());
     let folder = folder.map(folder_of).transpose()?;
-    if args.trust {
-        given.trust = Some(trusted_for_this_run(folder.as_deref())?);
-    }
-    let from_stdin = args.output_schema == Some(SchemaSource::Stdin);
-    let task = read_text(args.task, "task", !from_stdin)?;
-    let schema = args.output_schema.as_ref().map(AnswerSchema::read);
-    let schema = schema.transpose()?;
+    noted(args.simple, args.trust, folder.as_deref(), &mut given)?;
+    let (task, schema) = task_and_schema(Some(args.task), args.output_schema.as_ref())?;
+    let task = task.unwrap_or_default();
     let project = verb.needs.policy()?;
     let mut limits = args.limits;
     let mut chosen = Chosen {
@@ -62,17 +50,15 @@ pub(super) async fn run(
         limits,
         read_only: args.read_only,
     };
-    let mut run_as = None;
-    if let Some(name) = &args.agent {
-        let model = chosen.model.take();
-        let spec = definition(name, model, folder.as_deref(), project, &given)?;
-        let mut spec = chosen.following(spec, resumed.is_some(), access)?;
+    let (agent, resuming) = (args.agent.as_deref(), resumed.is_some());
+    let dir = folder.as_deref();
+    let mut run_as = chosen.defined(agent, dir, project, &given, resuming, access)?;
+    if let Some(spec) = &mut run_as {
         // They hold as long as the run does, as those of the command line do.
         let defined = std::mem::take(&mut spec.limits);
         limits.requests = limits.requests.or(defined.requests);
         limits.tokens = limits.tokens.or(defined.tokens);
         limits.cost_micros = limits.cost_micros.or(defined.cost_micros);
-        run_as = Some(spec);
     }
     let most = args.max_time.map(|limit| limit.after.as_millis());
     let terms = RunTerms::default()

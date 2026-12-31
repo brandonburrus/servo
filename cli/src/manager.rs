@@ -2361,7 +2361,7 @@ pub(crate) async fn finished<T>(what: &str, work: JoinHandle<Result<T>>) -> Resu
 /// A failure as the plugin API spells it: the readers of this boundary are
 /// frontends of their own, and none of them has a command line to print a hint on.
 pub(crate) fn failed(fail: Fail) -> Error {
-    Error::Other(fail.message().to_owned())
+    fail.into_error()
 }
 
 #[cfg(test)]

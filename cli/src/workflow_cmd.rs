@@ -1,7 +1,5 @@
 //! `servo workflow`: the workflows a session here could start.
 
-use std::io::Write;
-
 use servo_agent_core::ConfigOverride;
 use servo_agent_plugin_workflows::{Ask, answer};
 
@@ -32,11 +30,7 @@ pub(crate) fn run(
     let answer = crate::runtime(verb.needs)?
         .block_on(answer(&host, &args.ask, args.json, draw))
         .map_err(|error| Fail::new(error.message(), hint))?;
-    let mut out = std::io::stdout().lock();
-    // A reader that went away, such as `head`, is no failure of the command.
-    let _ = out
-        .write_all(answer.text.as_bytes())
-        .and_then(|()| out.flush());
+    crate::out::Out::stdout().text(&answer.text)?;
     Ok(u8::from(!answer.is_right))
 }
 

@@ -1876,7 +1876,7 @@ fn a_time_limit_says_how_to_go_on() {
 
 /// What is piped in beside a task, read from `bytes`.
 fn piped(bytes: &[u8]) -> Result<Option<String>, Fail> {
-    read_piped(bytes, STILL_READING)
+    read_piped(bytes, LARGEST_INPUT, STILL_READING)
 }
 
 #[test]

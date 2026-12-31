@@ -47,9 +47,9 @@ fn of_process(pid: u32) -> Option<u64> {
 
 #[cfg(not(target_os = "linux"))]
 fn of_process(pid: u32) -> Option<u64> {
-    let told = std::process::Command::new("ps")
+    let told = servo_agent_sdk::helpers::program::command("ps", Path::new("/"))
+        .ok()?
         .args(["-o", "rss=", "-p", &pid.to_string()])
-        .stdin(std::process::Stdio::null())
         .output()
         .ok()?;
     kib(std::str::from_utf8(&told.stdout).ok()?)
@@ -93,10 +93,9 @@ fn processes() -> Vec<(u32, u32, u64)> {
 
 #[cfg(not(target_os = "linux"))]
 fn processes() -> Vec<(u32, u32, u64)> {
-    let told = std::process::Command::new("ps")
-        .args(["-axo", "pid=,ppid=,rss="])
-        .stdin(std::process::Stdio::null())
-        .output();
+    let told = servo_agent_sdk::helpers::program::command("ps", Path::new("/"))
+        .ok()
+        .and_then(|mut ps| ps.args(["-axo", "pid=,ppid=,rss="]).output().ok());
     let told = told.map(|told| told.stdout).unwrap_or_default();
     let told = String::from_utf8_lossy(&told);
     let read = told.lines().filter_map(|line| {

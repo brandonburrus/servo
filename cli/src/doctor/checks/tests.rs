@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use super::*;
 use servo_agent_core::{PluginDiagnosisEntry, ProjectContent, ProjectRoot};
 use servo_agent_sdk::ConfigScope;
@@ -761,35 +763,20 @@ fn a_git_version_line_in_an_unknown_shape_is_kept_whole() {
 }
 
 #[test]
-fn git_output_past_the_limit_is_dropped_and_an_interrupted_read_is_retried() {
-    struct Interrupted {
-        interrupted: bool,
-        rest: io::Cursor<Vec<u8>>,
-    }
-    impl Read for Interrupted {
-        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-            if !self.interrupted {
-                self.interrupted = true;
-                return Err(io::ErrorKind::Interrupted.into());
-            }
-            self.rest.read(buffer)
-        }
-    }
-
-    let kept = read_limited(Interrupted {
-        interrupted: false,
-        rest: io::Cursor::new(vec![b'a'; PROBE_OUTPUT_LIMIT + 10]),
-    });
-
-    assert_eq!(kept.len(), PROBE_OUTPUT_LIMIT);
-}
-
-#[test]
 fn a_program_that_hangs_is_ended_and_does_not_hold_up_the_report() {
     let begun = Instant::now();
     let mut sleep = Command::new("sleep");
     sleep.arg("60");
     assert_eq!(run_bounded(sleep), ProbeOutcome::TimedOut);
+    assert!(begun.elapsed() < Duration::from_secs(30));
+}
+
+#[test]
+fn a_program_that_leaves_one_holding_its_output_does_not_hold_up_the_report() {
+    let begun = Instant::now();
+    let mut shell = Command::new("sh");
+    shell.args(["-c", "sleep 60 & exit 0"]);
+    run_bounded(shell);
     assert!(begun.elapsed() < Duration::from_secs(30));
 }
 

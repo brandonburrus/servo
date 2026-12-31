@@ -415,7 +415,13 @@ pub(crate) fn editor(env: &BTreeMap<String, String>) -> Option<String> {
 /// arguments (`code --wait`) works, while the path is passed as an argument and
 /// never pasted into the command text.
 pub(crate) fn open_editor(editor: &str, file: &Path) -> std::io::Result<ExitStatus> {
-    std::process::Command::new("sh")
+    // The editor is the owner's, and runs where they are.
+    let here = std::env::current_dir()?;
+    std::process::Command::new(servo_agent_sdk::helpers::program::find("sh", &here)?)
+        .env(
+            "PATH",
+            servo_agent_sdk::helpers::program::search_path(&here),
+        )
         .arg("-c")
         .arg(format!("{editor} \"$1\""))
         .arg("sh")

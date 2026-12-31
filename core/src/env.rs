@@ -26,23 +26,36 @@ static HELD: OnceLock<String> = OnceLock::new();
 /// `git`, inherits its variables, and a command of the model can decide which program
 /// that is where nothing contains it. A file that is not there is one that was read before.
 pub fn hold_key(path: &Path) -> std::io::Result<()> {
-    let mut file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    let mut key = String::new();
-    file.by_ref().take(MAX_KEY_BYTES).read_to_string(&mut key)?;
-    std::fs::remove_file(path)?;
-    let key = key.trim();
-    if !key.is_empty() {
-        let _ = HELD.set(key.to_owned());
+    if read_key(path)? {
+        std::fs::remove_file(path)?;
     }
     Ok(())
 }
 
-/// The key that [`hold_key`] took.
-pub(crate) fn held_key() -> Option<&'static str> {
+/// Read the key at `path` and leave the file, for a command that starts no session. Says
+/// whether there was a file.
+pub fn read_key(path: &Path) -> std::io::Result<bool> {
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let mut key = String::new();
+    file.by_ref().take(MAX_KEY_BYTES).read_to_string(&mut key)?;
+    keep_key(key.trim());
+    Ok(true)
+}
+
+/// Hold `key` as one that was read from a file, which is how a session's own process gets
+/// it from the command that started it.
+pub fn keep_key(key: &str) {
+    if !key.is_empty() {
+        let _ = HELD.set(key.to_owned());
+    }
+}
+
+/// The key that is held.
+pub fn held_key() -> Option<&'static str> {
     HELD.get().map(String::as_str)
 }
 

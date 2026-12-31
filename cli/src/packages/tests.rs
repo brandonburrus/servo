@@ -329,6 +329,24 @@ fn removing_asks_about_what_the_programs_saved() {
     assert!(!world.dir.path().join("home/packages-data/demo").exists());
 }
 
+/// A removal that fails leaves a package that was turned off still off.
+#[test]
+fn a_package_that_could_not_be_removed_stays_off() {
+    let world = World::new(&[SKILL]);
+    world.add(&["y"]).0.unwrap();
+    set_in(&world.context(), "demo", false, false, &mut Vec::new()).unwrap();
+    // A file where the data folder belongs, which cannot be removed as a folder.
+    let data = world.dir.path().join("home/packages-data/demo");
+    let _ = std::fs::remove_dir_all(&data);
+    world.write("home/packages-data/demo", "x");
+    let done = world.answering(&[], |context, ask, out| {
+        rm_in(context, "demo", true, ask, out)
+    });
+    assert_ne!(done.0.unwrap(), 0);
+    assert!(world.installed());
+    assert!(world.context().config.is_disabled("demo"));
+}
+
 #[test]
 fn a_name_that_is_part_of_servo_is_refused() {
     let world = World::new(&[SKILL]);

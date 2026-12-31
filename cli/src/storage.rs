@@ -150,7 +150,7 @@ pub(crate) fn run(
         }
         StorageArgs::Trim(args) => {
             let mut on_terminal = |question: &str| {
-                let mut out = io::stdout().lock();
+                let mut out = crate::out::Out::stdout();
                 write!(out, "{question}")?;
                 out.flush()?;
                 let mut answer = String::new();
@@ -889,7 +889,7 @@ impl StorageAdmin for Admin {
 }
 
 fn failed(fail: Fail) -> Error {
-    Error::Other(fail.message())
+    fail.into_error()
 }
 
 /// A refusal is what a person can act on; what the store could not do is a failure.
