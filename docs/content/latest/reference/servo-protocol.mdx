@@ -198,7 +198,7 @@ $SERVO_HOME/run/servo-<uid>/<ulid>-<number>.sock
 ```
 
 The [host file](/reference/session-files/#host-files) of the session names the path, which
-falls back to `/tmp/servo-<uid>/` as the dispatcher's does. The protocol number is `4`, and a
+falls back to `/tmp/servo-<uid>/` as the dispatcher's does. The protocol number is `5`, and a
 host and a client work together when they speak the same one. Their Servo versions may differ.
 
 ### Who may connect
@@ -227,7 +227,7 @@ the sandbox is off.
 A session that opens in a terminal starts like this:
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":4,"version":"0.12.0","client":"surface"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":5,"version":"0.12.0","client":"surface"}}
 {"jsonrpc":"2.0","id":2,"method":"open","params":{"limit":400}}
 ```
 

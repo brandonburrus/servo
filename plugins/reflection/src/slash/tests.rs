@@ -1,9 +1,7 @@
 use std::sync::atomic::Ordering;
 
 use serde_json::json;
-use servo_agent_sdk::{
-    BrowserRow, ContextSourcesHandle, MemoryBy, MemoryHandle, PageContent, Sheet,
-};
+use servo_agent_sdk::{BrowserRow, MemoryBy, PageContent, ServiceHandle, Sheet};
 
 use super::*;
 use crate::kept::Shown;
@@ -422,14 +420,14 @@ async fn what_it_cannot_show_is_said() {
         kept: world.reflection.kept.clone(),
         project: String::new(),
         settings: world.reflection.settings.clone(),
-        memories: MemoryHandle::default(),
+        memories: ServiceHandle::default(),
         root: None,
-        context: ContextSourcesHandle::default(),
-        workflows: servo_agent_sdk::WorkflowSourcesHandle::default(),
-        agents: servo_agent_sdk::AgentSourcesHandle::default(),
-        skills: servo_agent_sdk::SkillSourcesHandle::default(),
-        hooks: servo_agent_sdk::HookSourcesHandle::default(),
-        servers: servo_agent_sdk::McpSourcesHandle::default(),
+        context: ServiceHandle::default(),
+        workflows: ServiceHandle::default(),
+        agents: ServiceHandle::default(),
+        skills: ServiceHandle::default(),
+        hooks: ServiceHandle::default(),
+        servers: ServiceHandle::default(),
         hub: Arc::default(),
     };
     // The rest works without the memory plugin.

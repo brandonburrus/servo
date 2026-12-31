@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use serde_json::json;
 use servo_agent_core::{ProjectContent, TrustStore};
 use servo_agent_plugin_mcp::{AddRequest, RowStatus};
-use servo_agent_sdk::{ConfigScope, SecretStore, SecretValue, host::SecretsSlot};
+use servo_agent_sdk::{ConfigScope, SecretStore, SecretValue};
 
 use super::*;
 use crate::verbs::Verb;
@@ -789,10 +789,7 @@ fn secrets_holding(held: &[&str]) -> (SecretsHandle, std::sync::Arc<dyn SecretSt
     for name in held {
         store.set(name, &SecretValue::new("{}")).expect("stored");
     }
-    let slot = SecretsSlot::new();
-    let handle = slot.handle();
-    slot.provide(Some(store.clone()));
-    (handle, store)
+    (SecretsHandle::of(store.clone()), store)
 }
 
 #[test]

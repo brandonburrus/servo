@@ -42,7 +42,7 @@ fn maker(world: &World, screen: &Screen) -> Maker {
         root: world.reflection.root.clone(),
         project: world.reflection.project(),
         config: Some(screen.set.clone()),
-        servers: world.reflection.servers.sources(),
+        servers: world.reflection.servers.get(),
         session: world.handle(),
     }
 }

@@ -6,11 +6,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
-    AgentSourcesHandle, ContextSourcesHandle, HookSourcesHandle, KnownServer, KnownWorkflow,
-    McpSourcesHandle, Memories, MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed, MemoryProblem,
-    MemoryStore, ModelRef, NoDraft, OwnChoice, OwnModel, OwnRequest, PastPart, PastSession,
-    PastSessions, PastWhat, ReplyEnd, SessionCtx, SessionId, SessionMemory, SessionOps,
-    SkillSourcesHandle, WorkflowSources, WorkflowSourcesHandle,
+    AgentSources, ContextSources, HookSources, KnownServer, KnownWorkflow, McpSources, Memories,
+    MemoryEdit, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore, ModelRef, NoDraft, OwnChoice,
+    OwnModel, OwnRequest, PastPart, PastSession, PastSessions, PastWhat, ReplyEnd, ServiceHandle,
+    SessionCtx, SessionId, SessionMemory, SessionOps, SkillSources, WorkflowSources,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -162,15 +161,15 @@ pub(crate) struct Reflection {
     /// What the project is known as, whichever of its folders is open.
     pub(crate) project: String,
     pub(crate) settings: Settings,
-    pub(crate) memories: MemoryHandle,
+    pub(crate) memories: ServiceHandle<dyn MemoryStore>,
     /// The top of the checkout that is open.
     pub(crate) root: Option<PathBuf>,
-    pub(crate) context: ContextSourcesHandle,
-    pub(crate) workflows: WorkflowSourcesHandle,
-    pub(crate) agents: AgentSourcesHandle,
-    pub(crate) skills: SkillSourcesHandle,
-    pub(crate) hooks: HookSourcesHandle,
-    pub(crate) servers: McpSourcesHandle,
+    pub(crate) context: ServiceHandle<dyn ContextSources>,
+    pub(crate) workflows: ServiceHandle<dyn WorkflowSources>,
+    pub(crate) agents: ServiceHandle<dyn AgentSources>,
+    pub(crate) skills: ServiceHandle<dyn SkillSources>,
+    pub(crate) hooks: ServiceHandle<dyn HookSources>,
+    pub(crate) servers: ServiceHandle<dyn McpSources>,
     pub(crate) hub: Arc<Hub>,
 }
 
@@ -423,7 +422,7 @@ impl Reflection {
 
     /// The project's context files, when lines in them may be suggested.
     pub(crate) fn project(&self) -> Option<Project> {
-        let sources = self.context.sources();
+        let sources = self.context.get();
         let sources = sources.filter(|_| self.may(Change::ContextFiles))?;
         let root = self.root.clone()?;
         Some(Project { root, sources })
@@ -433,7 +432,7 @@ impl Reflection {
         Asks {
             everybody: self.project().is_some(),
             stops: self.may(Change::Permissions),
-            hooks: self.may(Change::Hooks) && self.hooks.sources().is_some(),
+            hooks: self.may(Change::Hooks) && self.hooks.get().is_some(),
         }
     }
 
@@ -441,11 +440,11 @@ impl Reflection {
     /// they cannot be read.
     pub(crate) fn suggestions(&self) -> Vec<Suggestion> {
         let mut there = self.kept.suggestions(&self.project).unwrap_or_default();
-        let has_flows = self.workflows.sources().is_some();
-        let has_agents = self.agents.sources().is_some();
-        let has_skills = self.skills.sources().is_some();
-        let has_hooks = self.hooks.sources().is_some();
-        let has_servers = self.servers.sources().is_some();
+        let has_flows = self.workflows.get().is_some();
+        let has_agents = self.agents.get().is_some();
+        let has_skills = self.skills.get().is_some();
+        let has_hooks = self.hooks.get().is_some();
+        let has_servers = self.servers.get().is_some();
         there.retain(|one| {
             let kind = one.kind();
             self.may(kind)
@@ -461,7 +460,7 @@ impl Reflection {
 
     /// What is needed to suggest a workflow, when that may be done.
     async fn flows(&self) -> Result<Option<Flows>, NotRead> {
-        let sources = self.workflows.sources();
+        let sources = self.workflows.get();
         let sources = sources.filter(|_| self.may(Change::Workflows) && self.root.is_some());
         let Some(sources) = sources else {
             return Ok(None);
@@ -475,7 +474,7 @@ impl Reflection {
 
     /// What is needed to suggest an agent definition, when that may be done.
     async fn defines(&self) -> Result<Option<Defines>, NotRead> {
-        let sources = self.agents.sources().filter(|_| self.may(Change::Agents));
+        let sources = self.agents.get().filter(|_| self.may(Change::Agents));
         let (Some(sources), Some(root)) = (sources, self.root.clone()) else {
             return Ok(None);
         };
@@ -492,7 +491,7 @@ impl Reflection {
 
     /// What is needed to suggest a skill, when that may be done.
     async fn skills(&self) -> Result<Option<Skills>, NotRead> {
-        let sources = self.skills.sources().filter(|_| self.may(Change::Skills));
+        let sources = self.skills.get().filter(|_| self.may(Change::Skills));
         let (Some(sources), Some(root)) = (sources, self.root.clone()) else {
             return Ok(None);
         };
@@ -509,7 +508,7 @@ impl Reflection {
 
     /// The MCP servers, when something that one gave may be corrected.
     async fn servers(&self) -> Result<Option<Vec<KnownServer>>, NotRead> {
-        let sources = self.servers.sources().filter(|_| self.may(Change::Outside));
+        let sources = self.servers.get().filter(|_| self.may(Change::Outside));
         let Some(sources) = sources else {
             return Ok(None);
         };
@@ -552,7 +551,7 @@ impl Reflection {
     fn sort(&self, session: &SessionId, outcomes: Vec<Outcome>) -> (Sorted, Vec<Outcome>) {
         let (mut sorted, mut lines) = (Sorted::default(), Vec::new());
         let has_files = self.project().is_some();
-        let hooks = self.hooks.sources().map(|sources| sources.find());
+        let hooks = self.hooks.get().map(|sources| sources.find());
         let hooks = hooks.unwrap_or_default();
         for outcome in outcomes {
             let rule = suggest::rule_of(&outcome);

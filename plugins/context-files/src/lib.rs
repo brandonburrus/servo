@@ -30,7 +30,9 @@ use std::sync::{Arc, Mutex};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::Deserialize;
-use servo_agent_sdk::{ClosedFiles, Error, Manifest, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{
+    ClosedFiles, ContextSources, Error, Manifest, Plugin, PluginConfig, Registry, Result,
+};
 
 /// The manifest id, and the top-level config key.
 pub const PLUGIN_ID: &str = "context_files";
@@ -121,7 +123,7 @@ impl Plugin for ContextFiles {
         }
         let config = Arc::new(config);
         if !is_chat {
-            registry.context_sources(Arc::new(sources::Sources(Arc::clone(&config))));
+            registry.service::<dyn ContextSources>(Arc::new(sources::Sources(Arc::clone(&config))));
         }
         registry.prompt(Arc::new(prompt::RootFiles {
             config: Arc::clone(&config),

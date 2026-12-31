@@ -18,7 +18,6 @@ pub mod files;
 #[cfg(feature = "front-matter")]
 pub mod front_matter;
 pub mod git;
-
 pub mod groups;
 pub mod headings;
 pub mod program;

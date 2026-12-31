@@ -496,7 +496,7 @@ pub struct SpendingMessage { pub id: MsgId, pub text: String }
   answer while a turn runs. A set that comes back from a surface is checked: a name in it that
   git did not give never reaches git. Three unchanged lines come before and after each change, or as many as
   `around` says, up to the whole file for a surface that folds them itself.
-- `Registry::spending_source` registers one that keeps count, and the first by plugin priority is asked.
+- `Registry::service::<dyn SpendingSource>` registers the one that keeps count.
   A surface reads it with `spending_report` of `SessionDriver`, and over a connection with `spending`.
   `spending_totals` and `spending.totals` give `SpendingTotals`, its sums alone (`cost`, `cost_limit`, and `messages`), which
   stay small in a long session. The terminal asks for them after each reply.

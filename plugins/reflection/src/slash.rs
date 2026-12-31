@@ -169,7 +169,7 @@ impl Up {
             root: self.reflection.root.clone(),
             project: self.reflection.project(),
             config: self.config.clone(),
-            servers: self.reflection.servers.sources(),
+            servers: self.reflection.servers.get(),
             session: Arc::clone(&self.session),
         }
     }
@@ -180,7 +180,7 @@ impl Up {
     }
 
     async fn look(&mut self) -> std::result::Result<Look, MemoryProblem> {
-        let memories = match self.reflection.memories.store() {
+        let memories = match self.reflection.memories.get() {
             Some(store) => store.read().await?,
             None => Memories::default(),
         };
@@ -394,7 +394,7 @@ impl Up {
     }
 
     async fn undo(&self, name: &str) -> Option<String> {
-        let store = self.reflection.memories.store()?;
+        let store = self.reflection.memories.get()?;
         Some(match store.undo(name).await {
             Ok(()) => format!("Undid it. Reflection does not change {name} that way again"),
             Err(problem) => problem.to_string(),
