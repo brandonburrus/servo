@@ -26,6 +26,8 @@ struct TestPlugin {
     yielding_last: Vec<&'static str>,
     warnings: Vec<&'static str>,
     statuses: Vec<&'static str>,
+    dictation: bool,
+    reviewer: bool,
     store: bool,
     redactor: bool,
     provider: Option<&'static str>,
@@ -47,6 +49,8 @@ impl TestPlugin {
             yielding_last: Vec::new(),
             warnings: Vec::new(),
             statuses: Vec::new(),
+            dictation: false,
+            reviewer: false,
             store: false,
             redactor: false,
             provider: None,
@@ -137,6 +141,16 @@ impl TestPlugin {
         self
     }
 
+    fn with_dictation(mut self) -> Self {
+        self.dictation = true;
+        self
+    }
+
+    fn with_reviewer(mut self) -> Self {
+        self.reviewer = true;
+        self
+    }
+
     fn failing(mut self) -> Self {
         self.fail = true;
         self
@@ -186,6 +200,12 @@ impl Plugin for TestPlugin {
         for id in &self.statuses {
             registry.status(Arc::new(TestStatus(id)));
         }
+        if self.dictation {
+            registry.dictation(Arc::new(TestDictation));
+        }
+        if self.reviewer {
+            registry.reviewer(Arc::new(TestReviewer));
+        }
         if self.store {
             registry.secret_store(Arc::new(TestStore));
         }
@@ -202,6 +222,31 @@ impl Plugin for TestPlugin {
             registry.context_policy(Arc::new(TestPolicy(id, self.policy_wraps)));
         }
         Ok(())
+    }
+}
+
+struct TestDictation;
+
+impl servo_agent_sdk::Dictation for TestDictation {
+    fn id(&self) -> &str {
+        "voice"
+    }
+
+    fn start(&self) -> Result<servo_agent_sdk::Recording> {
+        Err(Error::Other("the test never records".to_owned()))
+    }
+}
+
+struct TestReviewer;
+
+#[async_trait]
+impl servo_agent_sdk::Reviewer for TestReviewer {
+    async fn review(
+        &self,
+        _: &servo_agent_sdk::ReviewRequest,
+        _: &dyn servo_agent_sdk::Decider,
+    ) -> Result<servo_agent_sdk::Review> {
+        Err(Error::Other("nobody asks it".to_owned()))
     }
 }
 
@@ -3766,4 +3811,47 @@ fn yielding_slash_commands_are_told_of_by_the_plugin_they_yield_to() {
          names, so they are not available as slash commands"
     );
     assert!(yielded[1].starts_with("/bow from the beta plugin yields to the gamma"));
+}
+
+/// The checks a start makes are the doctor's too.
+#[test]
+fn diagnosing_reports_what_would_stop_a_start() {
+    let diagnosis = diagnose(
+        vec![
+            TestPlugin::new("alpha")
+                .with_status("busy")
+                .with_status("busy")
+                .with_dictation(),
+            TestPlugin::new("beta").with_dictation(),
+        ],
+        "{}",
+        &[],
+    );
+
+    let errors = messages(&diagnosis.errors);
+    assert!(
+        errors.contains("installs the busy status twice"),
+        "{errors}"
+    );
+    assert!(errors.contains("a source of spoken text"), "{errors}");
+}
+
+#[test]
+fn diagnosing_reports_a_reviewer_problem_beside_a_provider_problem() {
+    let diagnosis = diagnose(
+        vec![
+            TestPlugin::new("alpha")
+                .with_provider("same")
+                .with_reviewer(),
+            TestPlugin::new("beta")
+                .with_provider("same")
+                .with_reviewer(),
+        ],
+        "{}",
+        &[],
+    );
+
+    let errors = messages(&diagnosis.errors);
+    assert!(errors.contains("provider api same"), "{errors}");
+    assert!(errors.contains("register a reviewer"), "{errors}");
 }

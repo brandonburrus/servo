@@ -212,117 +212,32 @@ impl PluginSet {
         runnable: bool,
         host: &HostContext,
     ) -> std::result::Result<Self, PluginError> {
-        let manifests = collect(plugins)?;
-        check_configured_ids(&manifests, settings)?;
-        apply_narrowing(&manifests, settings)?;
-
-        // Every on/off decision is made before anything registers, so a config that
-        // turns a required plugin off is reported as that rather than as whatever
-        // the plugin ahead of it in the list failed to do.
-        let mut decided = Vec::with_capacity(manifests.len());
-        for manifest in &manifests {
-            decided.push(is_enabled(settings, manifest, required)?);
-        }
-
-        let mut installed = Vec::with_capacity(manifests.len());
+        let Assembled {
+            installed,
+            contributions,
+            warnings,
+        } = assemble(
+            plugins,
+            settings,
+            required,
+            program,
+            runnable,
+            host,
+            &mut |_, error| Err(error),
+        )
+        .await?;
         let mut dormant_frontends = Vec::new();
-        let mut contributions = Contributions::default();
-        let secrets = servo_agent_sdk::SecretsSlot::new();
-        let github = servo_agent_sdk::GitHubHandle::default();
-        let memories = servo_agent_sdk::MemoryHandle::default();
-        let context_sources = servo_agent_sdk::ContextSourcesHandle::default();
-        let workflow_sources = servo_agent_sdk::WorkflowSourcesHandle::default();
-        let agent_sources = servo_agent_sdk::AgentSourcesHandle::default();
-        let skill_sources = servo_agent_sdk::SkillSourcesHandle::default();
-        let hook_sources = servo_agent_sdk::HookSourcesHandle::default();
-        let mcp_sources = servo_agent_sdk::McpSourcesHandle::default();
-        let host = host
-            .clone()
-            .with_secrets(secrets.handle())
-            .with_github(github.clone())
-            .with_memories(memories.clone())
-            .with_context_sources(context_sources.clone())
-            .with_workflow_sources(workflow_sources.clone())
-            .with_agent_sources(agent_sources.clone())
-            .with_skill_sources(skill_sources.clone())
-            .with_hook_sources(hook_sources.clone())
-            .with_mcp_sources(mcp_sources.clone());
-        for ((plugin, manifest), on) in plugins.iter().zip(&manifests).zip(decided) {
-            if !on {
-                if !runnable && owns_frontend(plugin.as_ref(), manifest).await {
+        if !runnable {
+            for (at, installed) in &installed {
+                let manifest = &installed.manifest;
+                if !installed.enabled && owns_frontend(plugins[*at].as_ref(), manifest).await {
                     dormant_frontends.push(manifest.id.to_string());
                 }
-                installed.push(Installed {
-                    manifest: manifest.clone(),
-                    enabled: false,
-                });
-                continue;
             }
-            let mut registry = Registry::new(&*manifest.id).with_priority(manifest.priority);
-            let scoped = plugin_config(settings, &manifest.id, &host);
-            plugin
-                .register(&mut registry, &scoped)
-                .await
-                .map_err(|error| {
-                    PluginError::new(
-                        format!("the {} plugin could not register: {error}", manifest.id),
-                        format!(
-                            "check the {} entry in the config; if the settings are right, \
-                         this is a bug in the plugin",
-                            manifest.id
-                        ),
-                    )
-                })?;
-            contributions.add(registry);
-            installed.push(Installed {
-                manifest: manifest.clone(),
-                enabled: true,
-            });
         }
-
-        check_command_names(&contributions, program)?;
-        check_executors(&contributions)?;
-        check_frontends(&contributions)?;
-        let yielded = drop_yielding_slash_commands(&mut contributions);
-        check_slash_commands(&contributions)?;
-        check_secret_stores(&contributions)?;
-        check_redactors(&contributions)?;
-        check_dictations(&contributions)?;
-        check_providers(&contributions)?;
-        check_reviewers(&contributions)?;
-        check_context_policies(&contributions)?;
-        check_statuses(&contributions)?;
-        check_external_commands(&contributions, program, runnable)?;
-        // Every plugin has registered, so the handle can name the store the build
-        // actually has. A plugin kept a clone to read stored values later.
-        secrets.provide(
-            contributions
-                .secret_stores()
-                .first()
-                .map(|registered| registered.item_arc()),
-        );
-        github.provide(contributions.github_reader());
-        memories.provide(contributions.memory_store());
-        context_sources.provide(contributions.context_sources());
-        workflow_sources.provide(contributions.workflow_sources());
-        agent_sources.provide(contributions.agent_sources());
-        skill_sources.provide(contributions.skill_sources());
-        hook_sources.provide(contributions.hook_sources());
-        mcp_sources.provide(contributions.mcp_sources());
-        let mut warnings = summary_warnings(&contributions);
-        warnings.extend(builtin_warnings(&contributions));
-        warnings.extend(contributions.warnings().iter().map(|warning| {
-            Warning::new(
-                format!("{} plugin: {}", warning.plugin, warning.warning.message),
-                &warning.warning.hint,
-            )
-        }));
-        warnings.extend(yielded);
-        let packages = host.extension::<Packages>();
-        for warning in packages.into_iter().flat_map(|packages| &packages.warnings) {
-            warnings.push(Warning::new(&warning.problem, &warning.hint));
-        }
-        let program_folders = packages
+        let installed = installed.into_iter().map(|(_, installed)| installed);
+        let program_folders = host
+            .extension::<Packages>()
             .into_iter()
             .flat_map(Packages::program_folders)
             .map(Path::to_path_buf)
@@ -330,7 +245,7 @@ impl PluginSet {
 
         Ok(Self {
             linked: plugins.to_vec(),
-            installed,
+            installed: installed.collect(),
             dormant_frontends,
             contributions,
             warnings,
@@ -2360,76 +2275,239 @@ fn summary_warnings(contributions: &Contributions) -> Vec<Warning> {
         .collect()
 }
 
+/// What is done with a problem in the plugin set, given where in the list the plugin is that
+/// it is about, when it is about one. An error stops at it, as a start does; `Ok` goes on, so
+/// that the doctor can report every problem.
+type Problems<'a> =
+    dyn FnMut(Option<usize>, PluginError) -> std::result::Result<(), PluginError> + Send + 'a;
+
+/// What the plugins of a set made, once each was checked and asked to register.
+struct Assembled {
+    /// Each plugin with a usable manifest, and its place in the list.
+    installed: Vec<(usize, Installed)>,
+    contributions: Contributions,
+    warnings: Vec<Warning>,
+}
+
+/// Check the plugins and their settings, register those that are on, and check what they
+/// contributed. A start and the doctor both come through here, so that they cannot differ
+/// on what a usable set is.
+#[allow(clippy::too_many_arguments)]
+async fn assemble(
+    plugins: &[Arc<dyn Plugin>],
+    settings: &PluginSettings,
+    required: &[&str],
+    program: &str,
+    runnable: bool,
+    host: &HostContext,
+    problems: &mut Problems<'_>,
+) -> std::result::Result<Assembled, PluginError> {
+    let manifests = collect(plugins, problems)?;
+    for error in unknown_ids(&manifests, settings) {
+        problems(None, error)?;
+    }
+    if let Err(error) = apply_narrowing(&manifests, settings) {
+        problems(None, error)?;
+    }
+
+    // Every on/off decision is made before anything registers, so a config that
+    // turns a required plugin off is reported as that rather than as whatever
+    // the plugin ahead of it in the list failed to do.
+    let mut decided = Vec::with_capacity(manifests.len());
+    for (at, manifest) in &manifests {
+        decided.push(match is_enabled(settings, manifest, required) {
+            Ok(on) => on,
+            Err(error) => {
+                problems(Some(*at), error)?;
+                false
+            }
+        });
+    }
+
+    let mut installed = Vec::with_capacity(manifests.len());
+    let mut contributions = Contributions::default();
+    let secrets = servo_agent_sdk::SecretsSlot::new();
+    let github = servo_agent_sdk::GitHubHandle::default();
+    let memories = servo_agent_sdk::MemoryHandle::default();
+    let context_sources = servo_agent_sdk::ContextSourcesHandle::default();
+    let workflow_sources = servo_agent_sdk::WorkflowSourcesHandle::default();
+    let agent_sources = servo_agent_sdk::AgentSourcesHandle::default();
+    let skill_sources = servo_agent_sdk::SkillSourcesHandle::default();
+    let hook_sources = servo_agent_sdk::HookSourcesHandle::default();
+    let mcp_sources = servo_agent_sdk::McpSourcesHandle::default();
+    let handed = host
+        .clone()
+        .with_secrets(secrets.handle())
+        .with_github(github.clone())
+        .with_memories(memories.clone())
+        .with_context_sources(context_sources.clone())
+        .with_workflow_sources(workflow_sources.clone())
+        .with_agent_sources(agent_sources.clone())
+        .with_skill_sources(skill_sources.clone())
+        .with_hook_sources(hook_sources.clone())
+        .with_mcp_sources(mcp_sources.clone());
+    for ((at, manifest), mut enabled) in manifests.into_iter().zip(decided) {
+        if enabled {
+            let mut registry = Registry::new(&*manifest.id).with_priority(manifest.priority);
+            let scoped = plugin_config(settings, &manifest.id, &handed);
+            match plugins[at].register(&mut registry, &scoped).await {
+                Ok(()) => contributions.add(registry),
+                Err(error) => {
+                    let error = PluginError::new(
+                        format!("the {} plugin could not register: {error}", manifest.id),
+                        format!(
+                            "check the {} entry in the config; if the settings are right, \
+                             this is a bug in the plugin",
+                            manifest.id
+                        ),
+                    );
+                    problems(Some(at), error)?;
+                    enabled = false;
+                }
+            }
+        }
+        installed.push((at, Installed { manifest, enabled }));
+    }
+
+    let mut check = |checked: std::result::Result<(), PluginError>| match checked {
+        Ok(()) => Ok(()),
+        Err(error) => problems(None, error),
+    };
+    check(check_command_names(&contributions, program))?;
+    check(check_executors(&contributions))?;
+    check(check_frontends(&contributions))?;
+    let yielded = drop_yielding_slash_commands(&mut contributions);
+    check(check_slash_commands(&contributions))?;
+    check(check_secret_stores(&contributions))?;
+    check(check_redactors(&contributions))?;
+    check(check_dictations(&contributions))?;
+    check(check_providers(&contributions))?;
+    check(check_reviewers(&contributions))?;
+    check(check_context_policies(&contributions))?;
+    check(check_statuses(&contributions))?;
+    check(check_external_commands(&contributions, program, runnable))?;
+    // Every plugin has registered, so the handle can name the store the build
+    // actually has. A plugin kept a clone to read stored values later.
+    secrets.provide(
+        contributions
+            .secret_stores()
+            .first()
+            .map(|registered| registered.item_arc()),
+    );
+    github.provide(contributions.github_reader());
+    memories.provide(contributions.memory_store());
+    context_sources.provide(contributions.context_sources());
+    workflow_sources.provide(contributions.workflow_sources());
+    agent_sources.provide(contributions.agent_sources());
+    skill_sources.provide(contributions.skill_sources());
+    hook_sources.provide(contributions.hook_sources());
+    mcp_sources.provide(contributions.mcp_sources());
+    let mut warnings = summary_warnings(&contributions);
+    warnings.extend(builtin_warnings(&contributions));
+    warnings.extend(contributions.warnings().iter().map(|warning| {
+        Warning::new(
+            format!("{} plugin: {}", warning.plugin, warning.warning.message),
+            &warning.warning.hint,
+        )
+    }));
+    warnings.extend(yielded);
+    let packages = host.extension::<Packages>();
+    for warning in packages.into_iter().flat_map(|packages| &packages.warnings) {
+        warnings.push(Warning::new(&warning.problem, &warning.hint));
+    }
+    Ok(Assembled {
+        installed,
+        contributions,
+        warnings,
+    })
+}
+
 /// Read and check every manifest, before any of them registers.
 ///
-/// All the static checks happen here rather than inside the loop below so a build
+/// All the static checks happen here rather than inside the registration loop so a build
 /// with two broken plugins reports the first in list order rather than whichever one
-/// registration would have reached first.
-fn collect(plugins: &[Arc<dyn Plugin>]) -> std::result::Result<Vec<Manifest>, PluginError> {
-    let mut manifests: Vec<Manifest> = Vec::with_capacity(plugins.len());
-    for plugin in plugins {
+/// registration would have reached first. A plugin with a problem is left out, and the
+/// rest come back with their places in the list.
+fn collect(
+    plugins: &[Arc<dyn Plugin>],
+    problems: &mut Problems<'_>,
+) -> std::result::Result<Vec<(usize, Manifest)>, PluginError> {
+    let mut manifests: Vec<(usize, Manifest)> = Vec::with_capacity(plugins.len());
+    for (at, plugin) in plugins.iter().enumerate() {
         let manifest = plugin.manifest();
-        if !Manifest::is_valid_id(&manifest.id) {
-            return Err(PluginError::new(
-                format!("{} is not a usable plugin id", manifest.id),
-                "a plugin id is lower case words joined by underscores, 2 to 32 \
-                 characters, starting with a letter",
-            ));
+        match check_manifest(&manifest, &manifests) {
+            Ok(()) => manifests.push((at, manifest)),
+            Err(error) => problems(Some(at), error)?,
         }
-        if !matches!(&*manifest.id, "tui" | "sandbox")
-            && crate::config::is_reserved_root(&manifest.id)
-        {
-            return Err(PluginError::new(
-                format!(
-                    "the {} plugin id collides with a reserved core config key",
-                    manifest.id
-                ),
-                "core roots own those top-level keys; rename the plugin; tui and \
-                 sandbox are the documented shared roots",
-            ));
-        }
-        if manifests.iter().any(|other| other.id == manifest.id) {
-            return Err(PluginError::new(
-                format!("two plugins in this build are named {}", manifest.id),
-                "a plugin id is how the config and the log name a plugin, so it has to \
-                 be unique; this is a bug in the build",
-            ));
-        }
-        if let Err(error) = manifest.compatibility() {
-            return Err(PluginError::new(error.problem(&manifest.id), error.hint()));
-        }
-        manifests.push(manifest);
     }
     Ok(manifests)
 }
 
-/// Refuse a top-level plugin entry that names no plugin in the build.
-///
-/// Silently ignoring it would make `jobs.disabled = true` look applied in a
-/// build without the jobs plugin, and the feature would then appear in a session the
-/// moment it was linked in.
-fn check_configured_ids(
-    manifests: &[Manifest],
-    settings: &PluginSettings,
+/// Whether `manifest` can join those `before` it.
+fn check_manifest(
+    manifest: &Manifest,
+    before: &[(usize, Manifest)],
 ) -> std::result::Result<(), PluginError> {
-    let known: Vec<&str> = manifests.iter().map(|manifest| &*manifest.id).collect();
-    for name in settings.keys() {
-        if known.contains(&name.as_str()) {
-            continue;
-        }
+    if !Manifest::is_valid_id(&manifest.id) {
         return Err(PluginError::new(
-            format!("no plugin in this build is named {name}"),
-            format!(
-                "check the top-level key; core settings are {}; plugins in this build: {}",
-                crate::config::CORE_ROOTS.join(", "),
-                match known.is_empty() {
-                    true => "none".to_owned(),
-                    false => known.join(", "),
-                }
-            ),
+            format!("{} is not a usable plugin id", manifest.id),
+            "a plugin id is lower case words joined by underscores, 2 to 32 \
+             characters, starting with a letter",
         ));
     }
+    if !matches!(&*manifest.id, "tui" | "sandbox") && crate::config::is_reserved_root(&manifest.id)
+    {
+        return Err(PluginError::new(
+            format!(
+                "the {} plugin id collides with a reserved core config key",
+                manifest.id
+            ),
+            "core roots own those top-level keys; rename the plugin; tui and \
+             sandbox are the documented shared roots",
+        ));
+    }
+    if before.iter().any(|(_, other)| other.id == manifest.id) {
+        return Err(PluginError::new(
+            format!("two plugins in this build are named {}", manifest.id),
+            "a plugin id is how the config and the log name a plugin, so it has to \
+             be unique; this is a bug in the build",
+        ));
+    }
+    if let Err(error) = manifest.compatibility() {
+        return Err(PluginError::new(error.problem(&manifest.id), error.hint()));
+    }
     Ok(())
+}
+
+/// The top-level plugin entries that name no plugin in the build.
+///
+/// Silently ignoring one would make `jobs.disabled = true` look applied in a
+/// build without the jobs plugin, and the feature would then appear in a session the
+/// moment it was linked in.
+fn unknown_ids(
+    manifests: &[(usize, Manifest)],
+    settings: &PluginSettings,
+) -> impl Iterator<Item = PluginError> {
+    let known: Vec<&str> = manifests
+        .iter()
+        .map(|(_, manifest)| &*manifest.id)
+        .collect();
+    let listed = match known.is_empty() {
+        true => "none".to_owned(),
+        false => known.join(", "),
+    };
+    settings
+        .keys()
+        .filter(move |name| !known.contains(&name.as_str()))
+        .map(move |name| {
+            PluginError::new(
+                format!("no plugin in this build is named {name}"),
+                format!(
+                    "check the top-level key; core settings are {}; plugins in this build: {listed}",
+                    crate::config::CORE_ROOTS.join(", "),
+                ),
+            )
+        })
 }
 
 /// Refuse project layers that loosen a setting whose manifest marks it narrow-only.
@@ -2439,10 +2517,10 @@ fn check_configured_ids(
 /// compared against what is in effect so far, then merged recursively. `-c` arrives
 /// as a user layer and is exempt for the same reason.
 fn apply_narrowing(
-    manifests: &[Manifest],
+    manifests: &[(usize, Manifest)],
     settings: &PluginSettings,
 ) -> std::result::Result<(), PluginError> {
-    for manifest in manifests {
+    for (_, manifest) in manifests {
         if manifest.narrow.is_empty() {
             continue;
         }
@@ -2820,8 +2898,7 @@ pub struct PluginDiagnosis {
 /// Validate and register plugins, collecting every problem instead of stopping at the first.
 ///
 /// Registration runs with `runnable = false`, so external commands are not executed and
-/// no frontend, session, or executor starts. The existing fail-fast loaders are unchanged.
-#[allow(clippy::too_many_arguments)]
+/// no frontend, session, or executor starts.
 pub async fn diagnose_plugins(
     plugins: &[Arc<dyn Plugin>],
     settings: &PluginSettings,
@@ -2829,183 +2906,48 @@ pub async fn diagnose_plugins(
     program: &str,
     host: &HostContext,
 ) -> PluginDiagnosis {
-    let mut diagnosis = PluginDiagnosis::default();
-    let mut valid: Vec<(usize, &Arc<dyn Plugin>, Manifest)> = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
-
-    for (index, plugin) in plugins.iter().enumerate() {
-        let manifest = plugin.manifest();
-        let entry = PluginDiagnosisEntry {
-            id: manifest.id.to_string(),
-            version: manifest.version.to_string(),
-            enabled: true,
-            issues: Vec::new(),
-        };
-        let entry_index = diagnosis.plugins.len();
-        diagnosis.plugins.push(entry);
-        let issue = |diagnosis: &mut PluginDiagnosis, error: PluginError| {
-            diagnosis.plugins[entry_index].issues.push(error);
-        };
-        if !Manifest::is_valid_id(&manifest.id) {
-            issue(
-                &mut diagnosis,
-                PluginError::new(
-                    format!("{} is not a usable plugin id", manifest.id),
-                    "a plugin id is lower case words joined by underscores, 2 to 32 \
-                     characters, starting with a letter",
-                ),
-            );
-            continue;
-        }
-        if !matches!(&*manifest.id, "tui" | "sandbox")
-            && crate::config::is_reserved_root(&manifest.id)
-        {
-            issue(
-                &mut diagnosis,
-                PluginError::new(
-                    format!(
-                        "the {} plugin id collides with a reserved core config key",
-                        manifest.id
-                    ),
-                    "core roots own those top-level keys; rename the plugin; tui and \
-                     sandbox are the documented shared roots",
-                ),
-            );
-            continue;
-        }
-        if seen.iter().any(|id| *id == manifest.id) {
-            issue(
-                &mut diagnosis,
-                PluginError::new(
-                    format!("two plugins in this build are named {}", manifest.id),
-                    "a plugin id is how the config and the log name a plugin, so it has to \
-                     be unique; this is a bug in the build",
-                ),
-            );
-            continue;
-        }
-        seen.push(manifest.id.to_string());
-        if let Err(error) = manifest.compatibility() {
-            issue(
-                &mut diagnosis,
-                PluginError::new(error.problem(&manifest.id), error.hint()),
-            );
-            continue;
-        }
-        valid.push((index, plugin, manifest));
-    }
-
-    let known: Vec<&str> = valid.iter().map(|(_, _, manifest)| &*manifest.id).collect();
-    for name in settings.keys() {
-        if !known.contains(&name.as_str()) {
-            diagnosis.errors.push(PluginError::new(
-                format!("no plugin in this build is named {name}"),
-                format!(
-                    "check the top-level key; core settings are {}; plugins in this build: {}",
-                    crate::config::CORE_ROOTS.join(", "),
-                    match known.is_empty() {
-                        true => "none".to_owned(),
-                        false => known.join(", "),
-                    }
-                ),
-            ));
-        }
-    }
-
-    let manifests: Vec<Manifest> = valid
-        .iter()
-        .map(|(_, _, manifest)| manifest.clone())
-        .collect();
-    if let Err(error) = apply_narrowing(&manifests, settings) {
-        diagnosis.errors.push(error);
-    }
-
-    let mut contributions = Contributions::default();
-    for (_, plugin, manifest) in &valid {
-        let entry_index = diagnosis
-            .plugins
+    let mut diagnosis = PluginDiagnosis {
+        plugins: plugins
             .iter()
-            .position(|entry| entry.id == manifest.id)
-            .unwrap_or_default();
-        let disabled = settings
-            .get(&*manifest.id)
-            .and_then(|settings| settings.get("disabled"))
-            == Some(&Value::Bool(true));
-        if disabled {
-            diagnosis.plugins[entry_index].enabled = false;
-            if required.contains(&&*manifest.id) {
-                diagnosis.plugins[entry_index].issues.push(PluginError::new(
-                    format!("the {} plugin cannot be disabled", manifest.id),
-                    format!(
-                        "remove {}.disabled; this build needs that plugin to start a \
-                         session",
-                        manifest.id
-                    ),
-                ));
+            .map(|plugin| {
+                let manifest = plugin.manifest();
+                PluginDiagnosisEntry {
+                    id: manifest.id.to_string(),
+                    version: manifest.version.to_string(),
+                    enabled: true,
+                    issues: Vec::new(),
+                }
+            })
+            .collect(),
+        ..PluginDiagnosis::default()
+    };
+    let assembled = assemble(
+        plugins,
+        settings,
+        required,
+        program,
+        false,
+        host,
+        &mut |at, error| {
+            match at {
+                Some(at) => diagnosis.plugins[at].issues.push(error),
+                None => diagnosis.errors.push(error),
             }
-            continue;
-        }
-        let mut registry = Registry::new(&*manifest.id).with_priority(manifest.priority);
-        let scoped = plugin_config(settings, &manifest.id, host);
-        match plugin.register(&mut registry, &scoped).await {
-            Ok(()) => contributions.add(registry),
-            Err(error) => {
-                diagnosis.plugins[entry_index].issues.push(PluginError::new(
-                    format!("the {} plugin could not register: {error}", manifest.id),
-                    format!(
-                        "check the {} entry in the config; if the settings are right, \
-                         this is a bug in the plugin",
-                        manifest.id
-                    ),
-                ));
-                diagnosis.plugins[entry_index].enabled = false;
-            }
-        }
+            Ok(())
+        },
+    )
+    .await;
+    // Nothing stops it, since each problem is taken above.
+    let Ok(assembled) = assembled else {
+        return diagnosis;
+    };
+    for (at, installed) in &assembled.installed {
+        diagnosis.plugins[*at].enabled = installed.enabled;
     }
-
-    if let Err(error) = check_command_names(&contributions, program) {
-        diagnosis.errors.push(error);
-    }
-    if let Err(error) = check_executors(&contributions) {
-        diagnosis.errors.push(error);
-    }
-    if let Err(error) = check_frontends(&contributions) {
-        diagnosis.errors.push(error);
-    }
-    let yielded = drop_yielding_slash_commands(&mut contributions);
-    if let Err(error) = check_slash_commands(&contributions) {
-        diagnosis.errors.push(error);
-    }
-    if let Err(error) = check_secret_stores(&contributions) {
-        diagnosis.errors.push(error);
-    }
-    if let Err(error) = check_redactors(&contributions) {
-        diagnosis.errors.push(error);
-    }
-    if let Err(error) =
-        check_providers(&contributions).and_then(|()| check_reviewers(&contributions))
-    {
-        diagnosis.errors.push(error);
-    }
-    if let Err(error) = check_context_policies(&contributions) {
-        diagnosis.errors.push(error);
-    }
-    if let Err(error) = check_external_commands(&contributions, program, false) {
-        diagnosis.errors.push(error);
-    }
-    diagnosis.warnings.extend(summary_warnings(&contributions));
-    diagnosis.warnings.extend(builtin_warnings(&contributions));
-    diagnosis
-        .warnings
-        .extend(contributions.warnings().iter().map(|warning| {
-            Warning::new(
-                format!("{} plugin: {}", warning.plugin, warning.warning.message),
-                &warning.warning.hint,
-            )
-        }));
-    diagnosis.warnings.extend(yielded);
-    diagnosis.reviews = !contributions.reviewers().is_empty();
-    diagnosis.secret_store_id = contributions
+    diagnosis.warnings = assembled.warnings;
+    diagnosis.reviews = !assembled.contributions.reviewers().is_empty();
+    diagnosis.secret_store_id = assembled
+        .contributions
         .secret_stores()
         .first()
         .map(|registered| registered.item().id().to_owned());
