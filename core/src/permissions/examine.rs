@@ -498,13 +498,20 @@ impl<'a> Check<'a> {
             && self.against(command, &command.argv()).is_none()
     }
 
+    /// Whether a command has the name of one of Servo's and is certain to be that one. On a
+    /// line that sets `PATH` it could be any program. A named shell that did so earlier finds
+    /// Servo's own first all the same.
+    fn is_servos(&self, command: &LineCommand) -> bool {
+        self.around.hosted.contains_key(command.name()) && !self.reading.assigns
+    }
+
     /// Whether a command is one of Servo's that nothing stands against but the
     /// mode, so that its own word settles it.
     fn can_say(&self, command: &LineCommand) -> bool {
         let words = command.argv();
         command.quiet
             && !self.only_hands_on(command)
-            && self.around.hosted.contains_key(command.name())
+            && self.is_servos(command)
             && words.iter().all(Option::is_some)
             && matches!(
                 self.against(command, &words),
@@ -519,14 +526,13 @@ impl<'a> Check<'a> {
         self.policy.mode == PermissionMode::Auto
             && !self.around.commands_altered()
             && !self.tools.on_changed_path()
+            && self.is_servos(command)
             && command.quiet
             && (self.only_starts_agent(command) || self.only_asks_session(command))
     }
 
     fn only_asks_session(&self, command: &LineCommand) -> bool {
         command.name() == crate::others::COMMAND
-            && !self.reading.assigns
-            && self.around.hosted.contains_key(crate::others::COMMAND)
             && command
                 .words
                 .get(1)
@@ -813,7 +819,7 @@ impl<'a> Check<'a> {
         item: &PermissionItem,
     ) -> Option<Vec<String>> {
         let undecided = matches!(item.cause, PermissionCause::Mode { .. });
-        (undecided && command.quiet && self.around.hosted.contains_key(command.name()))
+        (undecided && command.quiet && self.is_servos(command))
             .then(|| item.words[1..].iter().cloned().collect())
             .flatten()
     }

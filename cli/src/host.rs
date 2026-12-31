@@ -181,16 +181,18 @@ fn program_now() -> io::Result<PathBuf> {
     let program = servo_agent_sdk::paths::this_program()?;
     // A link to it on `PATH` stays where it is when a package manager moves the program.
     let path = std::env::var_os("PATH").unwrap_or_default();
-    Ok(linked(&program, &path).unwrap_or(program))
+    let here = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    Ok(linked(&program, &path, &here).unwrap_or(program))
 }
 
-/// The first in the folders of `path` that is `program`, itself or by a link.
-fn linked(program: &Path, path: &std::ffi::OsStr) -> Option<PathBuf> {
+/// The first in the folders of `path` that is `program`, itself or by a link. What is in a
+/// folder that commands can write, such as the project of `here`, could be another program by
+/// the time it is run.
+fn linked(program: &Path, path: &std::ffi::OsStr, here: &Path) -> Option<PathBuf> {
     let name = program.file_name()?;
     let file = std::fs::canonicalize(program).ok()?;
-    let mut found = std::env::split_paths(path)
-        .filter(|folder| folder.is_absolute())
-        .map(|folder| folder.join(name));
+    let path = servo_agent_sdk::helpers::program::search_path_of(path, here);
+    let mut found = std::env::split_paths(&path).map(|folder| folder.join(name));
     found.find(|path| std::fs::canonicalize(path).is_ok_and(|there| there == file))
 }
 

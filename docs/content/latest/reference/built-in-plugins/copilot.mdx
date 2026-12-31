@@ -26,7 +26,8 @@ It adds no hooks, commands, slash commands, or prompt blocks.
 
 The plugin needs the [Copilot CLI](https://github.com/github/copilot-cli) and does not
 install or update it. It runs the program that `COPILOT_CLI_PATH` names, which has to be
-an absolute path, or else the first `copilot` in an absolute folder on your `PATH`.
+an absolute path, or else the first `copilot` in an absolute folder on your `PATH`. Folders that commands in
+a session can write, such as the project, are skipped.
 
 The program starts with the first message to a Copilot model and ends when Servo does. An
 older or newer one that speaks another version of the protocol is refused with a message

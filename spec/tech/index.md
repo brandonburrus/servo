@@ -46,6 +46,7 @@ the topic that owns the contract you are changing.
 * [Wakes](wakes.md) - The `wake` command: how the model waits for background commands and agents, which jobs a wake covers, waking on a time or on output, and how a job's end is told once.
 * [Messages between sessions](session-messages.md) - The `session` command: how one session asks, and, planned, messages and waits for another, the `&` mention, whose limits hold after a message, and how an exchange ends.
 * [Questions of the model](questions.md) - The planned additions to `ask-user`: several questions in one box, a recommended choice, a preview for each choice, and a question that waits while the model goes on.
+* [Plans](plans.md) - The planned plan mode: how the sandbox holds the project until the owner approves a plan, which ignored folders stay writable, the tasks of a plan and when the model is reminded of them, and the scratch folder of a session.
 * [Agent mentions](agent-mentions.md) - The `@agent` mention in the prompt field: what counts as one, and what the main session, which does the delegating, is told.
 * [Critic](critic.md) - `/critic`, a read-only agent on a model from another company that looks for problems in a plan or a change when the owner asks.
 * [Claude Code and Codex as agents](program-agents.md) - @claude-code and @codex: how a session hands a task to the owner's own Claude Code or Codex, what Servo can and can't guard there, and how the answer comes back.

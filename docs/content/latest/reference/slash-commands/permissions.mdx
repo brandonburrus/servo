@@ -213,6 +213,9 @@ virtual environment does not turn the list off, but `git` asks afterwards.
 | Starting an agent, or sending one a message | Asks | Runs, because every command the agent runs is reviewed |
 | Starting a job | Asks | Reviewed |
 
+On a line that sets a variable, `manual` asks about each of these and `auto` reviews it,
+because the name could then be that of another program.
+
 ## The question
 
 A command that needs an answer opens a question in place of the prompt. It shows the
