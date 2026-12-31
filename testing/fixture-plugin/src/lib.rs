@@ -132,6 +132,10 @@ impl Plugin for Fixture {
 /// that cannot run.
 pub const EXTERNAL_PROGRAM_ENV: &str = "FIXTURE_EXTERNAL_PROGRAM";
 
+/// Names a pipe that the system prompt waits for, so a test can hold a session that opens.
+/// Without the file, nothing waits.
+pub const PROMPT_WAITS_ENV: &str = "FIXTURE_PROMPT_WAITS_FOR";
+
 /// An absolute environment-printing executable, when this platform has one.
 fn external_program() -> Option<std::path::PathBuf> {
     if let Some(program) = std::env::var_os(EXTERNAL_PROGRAM_ENV) {
@@ -452,6 +456,10 @@ impl PromptContribution for Rules {
     }
 
     async fn render(&self, _env: &PromptEnv) -> Option<PromptBlock> {
+        if let Some(pipe) = std::env::var_os(PROMPT_WAITS_ENV) {
+            // Opening a pipe waits for its other end.
+            let _ = tokio::task::spawn_blocking(move || std::fs::read(pipe)).await;
+        }
         Some(PromptBlock::new(RULES))
     }
 }

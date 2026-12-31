@@ -130,12 +130,13 @@ tasks:
   # turns on features for all it is asked to build, so a different set each time
   # compiles most of the workspace again, which CI does not cache.
   test:native:unit:
-    desc: Run the native sandbox tests, and the permission tests of core
+    desc: Run the native sandbox tests, the permission tests of core, and who voice input talks to
     vars:
-      SELECTED: -p servo-agent-plugin-sandbox -p servo-agent-core --lib --locked
+      SELECTED: -p servo-agent-plugin-sandbox -p servo-agent-core -p servo-agent-plugin-voice --lib --locked
     cmds:
       # A command line is read before it runs, and the `bash` of macOS is an older one.
-      - cargo nextest run {{.SELECTED}} --no-fail-fast -E 'package(servo-agent-plugin-sandbox) | (package(servo-agent-core) & test(/^permissions::tests::/))'
+      # Which program listens on a port is asked of `ps` and `lsof` there.
+      - cargo nextest run {{.SELECTED}} --no-fail-fast -E 'package(servo-agent-plugin-sandbox) | (package(servo-agent-core) & test(/^permissions::tests::/)) | (package(servo-agent-plugin-voice) & test(/^recognizer::/))'
 
   test:native:linux:
     desc: Try what a command can do in the Linux sandbox (needs bubblewrap)
@@ -147,7 +148,7 @@ tasks:
   test:native:cli:
     desc: Run the native tests of the CLI
     cmds:
-      - cargo nextest run -p servo-agent --lib --locked --no-fail-fast -E 'test(/macos|agent::worktree|automation::script|^widgets::/)'
+      - cargo nextest run -p servo-agent --lib --locked --no-fail-fast -E 'test(/macos|agent::worktree|automation::(links|runner|script|service)|^widgets::/)'
 
   test:native:e2e:
     desc: Run the end-to-end containment tests
