@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Programs in your home folder.** When the project is your home folder itself, Servo no longer
   finds `claude`, `codex`, or `copilot` in `~/.local/bin`. Name the program in
   `agents.programs.<name>.path` or, for Copilot, in `COPILOT_CLI_PATH`.
+- **Lines that set a variable.** When a command line sets a variable, `manual` asks about Servo's own
+  commands on it, such as `job list`, and `auto` reviews them, as for commands that only read.
 
 ## [0.33.1] - 2026-12-31
 
