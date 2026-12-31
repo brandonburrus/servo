@@ -125,7 +125,7 @@ pub use config::{
     load_packages_config, load_permissions_config, load_prompt_config_report, load_sandbox_config,
     load_session_config, load_theme, load_tui_config, load_with, load_with_report, packages_key,
     project_config_files, refresh_models_dev, replace_file, set_package_disabled,
-    set_plugin_disabled,
+    set_plugin_disabled, write_project_agent,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, LayerRule as ConfigLayerRule, NewProvider,

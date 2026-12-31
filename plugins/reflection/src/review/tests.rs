@@ -229,6 +229,81 @@ async fn a_workflow_is_rewritten_whole_and_runs_nothing_new() {
 }
 
 #[tokio::test]
+async fn an_agent_definition_is_rewritten_and_gets_no_more_rights() {
+    let (mut world, ids) = world();
+    let sources = world.reflection.agents.sources().unwrap();
+    let root = world.reflection.root.clone().unwrap();
+    let text = "---\nname: races\ndescription: Looks for races\nread_only: true\n---\nLook.\n";
+    let new = root.join(".servo/agents/races.md");
+    let new = helpers::checked(sources.as_ref(), &root, &new, text, None).unwrap();
+    let old = crate::testing::TIDIER.to_owned();
+    let file = root.join(".servo/agents/tidier.md");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, &old).unwrap();
+    let changed = old.replace("Tidies", "Tidies up");
+    let change =
+        helpers::checked(sources.as_ref(), &root, &file, &changed, Some(old.clone())).unwrap();
+    let kept = &world.reflection.kept;
+    kept.change_suggestions("/work/shop", |there| {
+        there[0].does = Does::Agent(new);
+        there[1].does = Does::Agent(change);
+    })
+    .unwrap();
+    let mut settings = world.reflection.settings.clone();
+    settings.changes = Change::ALL.to_vec();
+    world.reflection = world.set(settings);
+
+    let (_, shown) = runs(&world, &["show", &ids[0]], "").await;
+    assert!(
+        shown.contains("a new agent definition for the project"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(".servo/agents/races.md\n+ ---\n+ name: races"),
+        "{shown}"
+    );
+    let (_, shown) = runs(&world, &["show", &ids[1]], "").await;
+    assert!(shown.contains("a change to an agent definition"), "{shown}");
+
+    // A new one can have another name, and then has another file.
+    let other = text.replace("name: races", "name: race-finder");
+    let (code, said) = runs(&world, &["revise", &ids[0]], &other).await;
+    assert_eq!(code, 0, "{said}");
+    let (_, shown) = runs(&world, &["show", &ids[0]], "").await;
+    assert!(shown.contains(".servo/agents/race-finder.md"), "{shown}");
+    let shorter = old.replace("Tidy up.", "Tidy.");
+    assert_eq!(runs(&world, &["revise", &ids[1]], &shorter).await.0, 0);
+    for (id, text, why) in [
+        (&ids[0], String::new(), "has to hold the new text"),
+        (&ids[0], "no".to_owned(), "it is no definition"),
+        (&ids[0], format!("{text}hunter2"), "a secret"),
+        (
+            &ids[0],
+            text.replace("read_only", "model: big\nread_only"),
+            "its other fields",
+        ),
+        (
+            &ids[1],
+            old.replace("name: tidier", "name: other"),
+            "has to stay tidier",
+        ),
+        (&ids[1], old.replace("true", "false"), "let it change files"),
+    ] {
+        let (code, said) = runs(&world, &["revise", id], &text).await;
+        assert!(code != 0 && said.contains(why), "{why}: {said}");
+    }
+    let (code, _) = runs(
+        &world,
+        &["revise", &ids[0], "--as", "context_files"],
+        "Look",
+    )
+    .await;
+    assert_eq!(code, 0);
+    let (_, said) = runs(&world, &["revise", &ids[0], "--as", "agents"], text).await;
+    assert!(said.contains("only a suggested agent definition"), "{said}");
+}
+
+#[tokio::test]
 async fn a_change_at_the_same_time_wins() {
     let (world, _) = world();
     let call = Call {

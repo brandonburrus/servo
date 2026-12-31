@@ -38,6 +38,7 @@ macro_rules! with_fields {
 
 #[cfg(feature = "plugin")]
 mod admin;
+mod agent_sources;
 #[cfg(feature = "plugin")]
 mod agents;
 #[cfg(feature = "plugin")]
@@ -223,6 +224,8 @@ pub use admin::{
     PluginPromptListing, PluginRuntimeView, PluginStatusListing, PluginToggle, SettingChange,
     SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
 };
+#[cfg(feature = "plugin")]
+pub use agent_sources::{AgentDraft, AgentSources, AgentSourcesHandle, KnownAgent};
 #[cfg(feature = "plugin")]
 pub use agents::{
     AGENT_DEFINITION_PARENTS, AgentInfo, AgentLoad, AgentOutcome, AgentSent, ChildHandle,
@@ -524,5 +527,4 @@ pub use unlinked::read_unlinked;
 pub use update::{AutoUpdates, UpdateAdmin, UpdateCheck};
 #[cfg(feature = "plugin")]
 pub use workflow::{StepAgent, WorkflowHost, WorkflowSupport};
-#[cfg(feature = "plugin")]
 pub use workflow_sources::{KnownWorkflow, WorkflowDraft, WorkflowSources, WorkflowSourcesHandle};
