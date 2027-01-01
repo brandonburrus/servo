@@ -80,8 +80,6 @@ the slices are `S132`, `S441`, `S442`, and `S469` in `spec/roadmap/`.
 
 ## Relations
 
-- Depends only on `servo-agent-plugin-sdk`; `task deps:rule` enforces it. Do not import
-  core or another plugin.
 - Sibling `secrets` owns redaction and the priority-100 `tool_after` hook this
   plugin is ordered against. It is otherwise independent of `secrets`,
   `sandbox`, and `jobs`.
