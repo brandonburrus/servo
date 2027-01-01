@@ -62,6 +62,15 @@ pub trait Plugin: Send + Sync + 'static {
     /// task or I/O handle behind that a session needs later.
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()>;
 
+    /// Whether a session can go on without this plugin, which could not register or has
+    /// something that another has too. `false`, the default, stops startup.
+    fn can_be_left_out(&self) -> bool {
+        false
+    }
+
+    /// The session goes on without this plugin, and the owner is told why. End what began.
+    fn left_out(&self) {}
+
     /// The JSON Schema of this plugin's config block, without the host's `disabled`
     /// and `hook_timeout_s`. `None`, the default, takes any key.
     ///
@@ -967,7 +976,7 @@ impl Registry {
 /// `Default` is the empty set: a build with no optional plugins, or one where every
 /// plugin was disabled. Order is static list order, then registration order within a
 /// plugin, so the same build and config always produce the same set.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Contributions {
     commands: Vec<RegisteredCommand>,
     prompts: Vec<RegisteredPrompt>,

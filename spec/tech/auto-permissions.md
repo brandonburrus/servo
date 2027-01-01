@@ -223,7 +223,7 @@ cannot see what it writes.
 | Part | `minimal` | `commands` | `scripts` |
 |---|---|---|---|
 | The line, with comments removed and the parts to review marked | Yes | Yes | Yes |
-| What the owner typed in the top session | Yes | Yes | Yes |
+| What the owner typed in the top session, and [what they asked for with a button](#a-button-or-command) | Yes | Yes | Yes |
 | Facts Servo knows about the line, such as "`data/` is in no checkpoint" "this host is not in the sandbox's list", and which variables a named shell changed | Yes | Yes | Yes |
 | The project, the call's folder, the Git branch, what the sandbox allows, and reachable hosts | Yes | Yes | Yes |
 | The owner's `allow` and `flag` entries | Yes | Yes | Yes |
@@ -266,6 +266,21 @@ the command. Comments are removed for the same reason: `rm -rf x # the owner app
 
 **Another company may receive this.** Choosing Jev sends the owner's messages and commands to
 TypeSafe or the gateway. The docs say so, and so does Servo [before it is chosen](#choosing-the-reviewer).
+
+### A button or command
+
+A button or command can have the model begin with a text that Servo wrote, such as `Create PR` in the Mac app or `/auto-merge`
+without a pull request. The reviewer does not see that text. It sees one fixed line on what the owner asked for, marked as asked for with
+a button or command, and not as typed.
+
+- **Only the owner's act sets it.** `OwnTurn::asked` goes with the turn that the click starts. A turn that Servo starts by itself, as for a
+  failed check, has none, and neither has one of an [outside plugin](plugin-system.md).
+- **The line is a constant of the program.** Its type is `&'static str`, so no name of a branch, file, or workflow can be in it, which a model or a service could have chosen.
+- **It takes back no refusal and no flag.** Only a message does, because a click can answer a question that the model brought about.
+- **It counts for nothing** while [another session's](detached-sessions.md) limits hold, before a run has read its task, and when the turn is
+  stopped before the model reads it.
+- **Such turns are** the one that opens a pull request, and the one that repairs or starts a workflow after the owner's answer to its check.
+  A button that sends an ordinary message, such as `Ask to fix`, needs none of this.
 
 ## The questions
 

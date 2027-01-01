@@ -1523,10 +1523,16 @@ impl CliRefresher {
             let config = loaded
                 .config(Some((model, "--model")))
                 .map_err(app::fail_from)?;
+            let prices = config.price_table();
+            let reading = crate::outside::Reading {
+                sources: loaded.sources(),
+                settings: &config.plugins,
+                prices: &prices,
+            };
             let plugins = crate::plugins::register_from(
-                &linked,
+                &self.overrides.plugins.again(linked, &reading),
                 &config.plugins,
-                &config.price_table(),
+                &prices,
                 loaded.sources(),
                 Load::Again(registering),
             )
@@ -1678,11 +1684,13 @@ impl SessionRefresher for CliRefresher {
         let change_sources = self.role.change_sources(&prepared).to_vec();
         let accounts = self.accounts.clone();
         let on_used = prepared.plugins.on_used().to_vec();
+        let outside = self.overrides.plugins.clone();
         let spending_source = prepared.plugins.spending_source();
         let on_commit = Box::new(move || {
             for used in on_used {
                 used.call();
             }
+            outside.settle();
             changes.set(&change_sources);
             accounts.set(spending_source);
             *installed

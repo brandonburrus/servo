@@ -737,6 +737,7 @@ shown, the oldest first, with `1 of 3` when more wait.
 
 - **The card has the question as its first line**, the title that the model gave it if there is one, and a button for each choice, one under
   the other and in the model's order. A click answers. The one that the model recommends says `Recommended` on its button.
+- **[It is Markdown](questions.md#how-a-question-is-written)**, diagrams included. When it is longer than a line, the sentence at its end that asks is the title, and the rest stands below it and scrolls when the window is too low for it.
 - **[Several questions](questions.md#several-questions)** are one card with a row of their titles. A click takes the answer and goes to the next, `Back` returns, `Skip` leaves one out, and a summary comes before they are sent.
 - **[Previews](questions.md#previews)** stand beside the choices, and below them in a narrow window. A click then only selects, and `Choose` answers.
 - **[A question that waits](questions.md#asking-and-working-on)** is a closed card above the message field. A click opens it, and `Later` closes it with the question still open.

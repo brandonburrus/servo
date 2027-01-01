@@ -1570,7 +1570,7 @@ impl Conversation {
                 };
                 self.reply = None;
                 self.push_block(Block::Answer {
-                    name: super::grant::safe_line(said.name()),
+                    name: super::grant::safe_line(&said.name()),
                     answer: display_safe(answer).into_owned(),
                 });
                 true

@@ -1103,6 +1103,7 @@ never answers it. A build that predates these events cannot open a log that hold
 | `only_choices?` | `true` when only a choice answers it, and no text can be added. |
 | `recommended?` | The choice that the model recommends, counted from 0. |
 | `previews?` | What each choice looks like, in the order of `choices`. An empty text is none. |
+| `markdown?` | `true` when `question`, `details`, and `previews` are GitHub Flavored Markdown that keeps its line breaks. Otherwise they are plain text. |
 | `steps?` | The questions, when several are asked together. Each has a `title`, a `question`, and the fields above about its choices. `question` then has their titles, and `choices` is absent. |
 | `later?` | `true` when the model works on while the question waits. |
 | `agent?` | `{id, label}`: the agent that asks. The question is in the log of the session that you have open, not in the agent's. |

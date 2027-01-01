@@ -162,6 +162,39 @@ pub(crate) fn render_styled(
     render_chunk(text, width, chrome, base, right_margin)
 }
 
+/// `text` with each line break kept, as GitHub does in a comment. Otherwise a single one only
+/// parts two words.
+pub(crate) fn with_line_breaks(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut fence: Option<(char, usize)> = None;
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        kept.push_str(line);
+        let Some(next) = lines.peek() else { break };
+        let trimmed = line.trim();
+        let mark = trimmed.chars().next().filter(|it| matches!(it, '`' | '~'));
+        let count = mark.map_or(0, |mark| {
+            trimmed.chars().take_while(|it| *it == mark).count()
+        });
+        let was_open = fence.is_some();
+        match (fence, mark) {
+            (Some((open, least)), Some(mark))
+                if mark == open && count >= least && trimmed.chars().count() == count =>
+            {
+                fence = None;
+            }
+            (None, Some(mark)) if count >= 3 => fence = Some((mark, count)),
+            _ => {}
+        }
+        let is_code = was_open || fence.is_some();
+        if !is_code && !trimmed.is_empty() && !trimmed.starts_with('|') && !next.trim().is_empty() {
+            kept.push_str("  ");
+        }
+        kept.push('\n');
+    }
+    kept
+}
+
 fn render_chunk(
     text: &str,
     width: usize,

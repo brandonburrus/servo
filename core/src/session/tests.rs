@@ -13387,7 +13387,11 @@ async fn a_developer_turn_cancelled_before_it_reads_its_words_keeps_them() {
             cancel.cancel();
         }
 
-        let trigger = servo_agent_plugin_sdk::WakeTrigger::BackgroundJobs { count: 1 };
+        let trigger = servo_agent_plugin_sdk::WakeTrigger::Plugin {
+            plugin: "watcher".to_owned(),
+            cause: "because you asked".to_owned(),
+            asked: Some("Open a pull request".to_owned()),
+        };
         let turn = session
             .send_developer_as(
                 servo_agent_plugin_sdk::TurnId::from("turn_wake"),
@@ -13404,6 +13408,19 @@ async fn a_developer_turn_cancelled_before_it_reads_its_words_keeps_them() {
             ["developer.message", "turn.started", "turn.finished"],
             "cancelled before it began: {early}"
         );
+        let wished = keeps.events().into_iter().any(|event| {
+            matches!(
+                event.payload,
+                servo_agent_plugin_sdk::EventPayload::DeveloperMessage {
+                    trigger: Some(servo_agent_plugin_sdk::WakeTrigger::Plugin {
+                        asked: Some(_),
+                        ..
+                    }),
+                    ..
+                }
+            )
+        });
+        assert!(!wished, "a click that came to nothing excuses no command");
     }
 }
 

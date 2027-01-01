@@ -1624,7 +1624,7 @@ resume take it too, and so do `servo web` and `servo rpc` for the sessions that 
 - **The program.** Node runs the file, or else Bun, both found outside the project. It starts in the session's folder, in a process group of its own,
   outside the sandbox. It gets the environment without what starts with `SERVO_` and without names that look like a secret, except for those in
   `servo.env`. It has 20 seconds to call `joinSession`.
-- **Who can start one.** Only the owner, by the flag. A project's config cannot name one, and a command of the model is refused the flag.
+- **Who can start one.** Only the owner, by the flag or by [installing it](agent-plugins.md#a-plugin-for-servo-itself). A project's config cannot name one, and a command of the model is refused the flag.
 - **What it adds** becomes the registrations of a built-in plugin: commands, hooks, slash commands, one prompt block after the index, and one status.
   A tool's command and the hooks share their code with [agents in code](agent-sdk.md#hooks).
 - **Its [canvases](canvases.md#the-canvas-of-a-plugin)** are pages beside the conversation, which an app shows. Each page is read when the program starts.
@@ -1637,7 +1637,9 @@ resume take it too, and so do `servo web` and `servo rpc` for the sessions that 
   a text is the plugin's and never the owner's. What it keeps for a project or for the owner is in `~/.servo/plugin-data/<plugin>/`, at most 16 MiB in
   one file, and for a session in the session's own folder.
 
-Not there yet: installing, Rust and Python, and providers, context policies, and sandboxes from outside (`F53`, `F85`).
+`servo plugin new` makes the folder of one, and `servo plugin check` starts one and compares what it adds with what its `package.json` says.
+
+Not there yet: Rust and Python, and providers, context policies, and sandboxes from outside (`F53`, `F85`).
 
 ## Crate features
 

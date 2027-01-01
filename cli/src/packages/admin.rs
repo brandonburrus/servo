@@ -22,7 +22,7 @@ use servo_agent_plugin_sdk::{Error, Result};
 use super::update::held_to;
 use super::{Context, day, hook_line, installer_env, server_line};
 use crate::args::Fail;
-use crate::{app, plugins, style};
+use crate::{app, style};
 
 /// The Agent Plugins that `sources` name the servo home and the settings of.
 pub(crate) struct Owned {
@@ -114,6 +114,7 @@ impl PackageAdmin for Owned {
                 Update::Pinned => PackageUpdate::Held(held_to(&installed)),
                 Update::TooYoung(from) => PackageUpdate::TooYoung(day(from)),
                 Update::Ready(newer) => {
+                    super::is_free(newer.candidate().contents())?;
                     let difference = difference(&newer);
                     let mut about = about(Some(&context), newer.candidate().contents());
                     place(&mut about, newer.candidate());
@@ -261,13 +262,7 @@ impl PackageOffer for Offered {
 
 /// What the owner is shown of `candidate`, unless nothing can be installed under its name.
 fn offer(context: Context, candidate: Candidate) -> std::result::Result<Offered, Fail> {
-    let name = &candidate.contents().name;
-    if plugins::is_builtin(name) {
-        return Err(Fail::new(
-            format!("{name} is the name of a plugin that is part of Servo"),
-            "a plugin cannot be installed under that name",
-        ));
-    }
+    super::is_free(candidate.contents())?;
     candidate.check_name().map_err(failed)?;
     let mut about = about(Some(&context), candidate.contents());
     place(&mut about, &candidate);
@@ -495,6 +490,7 @@ fn about(context: Option<&Context>, contents: &Contents) -> PackageAbout {
         .with_version(contents.version.clone())
         .with_author(contents.author.clone())
         .with_description(contents.description.clone())
+        .with_harness(super::harness(contents))
         .with_runs(servers.chain(hooks).collect())
         .with_commands(commands.map(|it| part(&it.name, &it.description)).collect())
         .with_skills(skills.map(|it| part(&it.name, &it.description)).collect())

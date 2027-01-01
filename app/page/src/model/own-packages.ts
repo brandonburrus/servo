@@ -6,7 +6,7 @@ const counted = (n: number, one: string) => (n ? `${n} ${n === 1 ? one : `${one}
 /** What an Agent Plugin has, counted. */
 export const bringsOf = (it: Servo.PackageAbout): string =>
   [
-    counted(it.skills?.length ?? 0, "skill"), counted(it.commands?.length ?? 0, "command"), counted(it.agents?.length ?? 0, "agent"),
+    it.harness ? "A plugin for Servo itself" : "", counted(it.skills?.length ?? 0, "skill"), counted(it.commands?.length ?? 0, "command"), counted(it.agents?.length ?? 0, "agent"),
     counted(serversOf(it).length, "server"), counted(hooksOf(it).length, "hook"), counted(it.programs?.length ?? 0, "program"),
   ].filter(Boolean).join(", ");
 /** The model reaches a server by a command. What else runs is a hook. */

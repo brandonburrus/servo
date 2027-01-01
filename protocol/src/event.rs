@@ -911,6 +911,9 @@ pub enum WakeTrigger {
         /// What it was about, such as `a failed check on #312: macOS`. It follows
         /// `continued after`, or `continued` when it starts with `because `.
         cause: String,
+        /// What the owner asked for with the button or command that began it, in Servo's own
+        /// words. Absent when they did nothing just then, such as for a failed check.
+        asked: Option<String>,
     },
     /// Another session of the owner's that `wake` waited for is done, or the wait's time is up.
     Session {
@@ -991,11 +994,18 @@ impl Serialize for WakeTrigger {
                 map.serialize_entry("seconds", seconds)?;
                 map.end()
             }
-            Self::Plugin { plugin, cause } => {
-                let mut map = serializer.serialize_map(Some(3))?;
+            Self::Plugin {
+                plugin,
+                cause,
+                asked,
+            } => {
+                let mut map = serializer.serialize_map(None)?;
                 map.serialize_entry("kind", "plugin")?;
                 map.serialize_entry("plugin", plugin)?;
                 map.serialize_entry("cause", cause)?;
+                if let Some(asked) = asked {
+                    map.serialize_entry("asked", asked)?;
+                }
                 map.end()
             }
             Self::Session { id, title, how } => {
@@ -1077,6 +1087,11 @@ impl<'de> Deserialize<'de> for WakeTrigger {
             return Ok(Self::Plugin {
                 plugin: text("plugin")?,
                 cause: text("cause")?,
+                asked: map
+                    .remove("asked")
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .map_err(D::Error::custom)?,
             });
         }
         if kind == "session" {

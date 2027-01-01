@@ -183,6 +183,7 @@ fn a_nested_run_takes_the_reviewer_the_policy_and_the_history() {
     let said = [
         Said::new(Speaker::Owner, "clean up"),
         Said::answer("Which one?", "Staging"),
+        Said::new(Speaker::OwnerAction, "Open a pull request"),
         Said::new(Speaker::Model, "do the rest"),
     ];
     let no = [OwnerRefusal::new("rm x", Some("never".to_owned()))];

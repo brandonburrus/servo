@@ -27,6 +27,9 @@ const MAX_TEXT_BYTES: u64 = 1024 * 1024;
 /// How many folders deep a package may be.
 const MAX_DEPTH: usize = 64;
 
+/// The SDK of a plugin for Servo itself, which is never copied.
+const SUPPLIED: &str = "node_modules/servo-agent-plugin-sdk";
+
 /// Folders that programs fill while they run. One that the package did not come with is
 /// not part of what was approved.
 const FILLED_BY_PROGRAMS: [&str; 2] = ["node_modules", "__pycache__"];
@@ -256,6 +259,10 @@ fn copy_into(writer: &mut Writer, folder: &Path, below: &str) -> Result<(), Pack
             _ => format!("{below}/{name}"),
         };
         let kind = entry.file_type().map_err(|error| unread(&full, error))?;
+        // Servo supplies it, and it has to be that of the Servo that runs.
+        if path == SUPPLIED {
+            continue;
+        }
         if kind.is_dir() {
             writer.folder(&path)?;
             copy_into(writer, &full, &path)?;

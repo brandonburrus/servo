@@ -8268,6 +8268,9 @@ fn a_filter_wider_than_the_box_keeps_the_row_and_its_count() {
     assert!(row.contains('…') && row.contains("long"), "{row}");
     assert_eq!(crate::list::cells(row), 39, "{row}");
 }
+
+mod asked;
+
 fn owner_question(text: &str, title: Option<&str>, choices: &[&str], multiple: bool) -> Question {
     Question::new(
         servo_agent_plugin_sdk::QuestionId::from("q1".to_owned()),

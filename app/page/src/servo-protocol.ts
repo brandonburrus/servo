@@ -4355,6 +4355,12 @@ export interface EventQuestionRequested {
   later?: boolean;
   /** What there is to know before answering, under the question's words. */
   lines?: QuestionLine[];
+  /**
+   * Whether the words of the question, its `details`, and its `previews` are Markdown as
+   * GitHub reads it in a comment, which keeps line breaks, with `mermaid` fences for
+   * diagrams. Otherwise they are plain text.
+   */
+  markdown?: boolean;
   multiple?: boolean;
   /** Whether a free-form answer is one line. */
   one_line?: boolean;
@@ -4370,8 +4376,8 @@ export interface EventQuestionRequested {
   picked?: number[];
   /**
    * What each choice looks like, such as code or a layout, in the order of the choices.
-   * An empty one is none. It is shown exactly as it is, but for a
-   * [fence](preview_of) around all of it.
+   * An empty one is none. It is Markdown where `markdown` says so, and
+   * otherwise shown exactly as it is, but for a [fence](preview_of) around all of it.
    */
   previews?: string[];
   question: string;
@@ -5599,6 +5605,24 @@ export type HandoffTo =
   | HandoffToNewSession
   | HandoffToAgent
   | HandoffToWorkflow;
+
+/** Something that a `PackageHarness` can do in sessions. */
+export type HarnessPower =
+  /** Something that a `PackageHarness` can do in sessions. */
+  | "commands_before"
+  /** Something that a `PackageHarness` can do in sessions. */
+  | "commands_after"
+  /** Something that a `PackageHarness` can do in sessions. */
+  | "requests_before"
+  /** Something that a `PackageHarness` can do in sessions. */
+  | "turns"
+  /** Something that a `PackageHarness` can do in sessions. */
+  | "conversation"
+  /** Something that a `PackageHarness` can do in sessions. */
+  | "agents"
+  /** Something that a `PackageHarness` can do in sessions. */
+  | "shell"
+  | NewerWord;
 
 /** The first call of an app. Nothing else is answered before it. */
 export interface Hello {
@@ -7466,12 +7490,14 @@ export interface PackageAbout {
   description?: string | null;
   /** The repository or the folder that it is from. */
   from: string;
+  /** The plugin for Servo itself that is in it. */
+  harness?: PackageHarness | null;
   name: string;
   /** The npm packages that it needs and does not have. */
   npm?: string[];
   /** The programs that commands in the sandbox find by name. */
   programs?: string[];
-  /** What it runs or connects to outside the sandbox. */
+  /** What else it runs or connects to outside the sandbox. */
   runs?: PackageRun[];
   skills?: PackagePart[];
   /** What of it is not loaded. */
@@ -7529,6 +7555,21 @@ export type PackageGrant =
   | PackageGrantEnvironment
   | PackageGrantSecret
   | "settings";
+
+/** A plugin for Servo itself: a program beside each session, outside the sandbox. */
+export interface PackageHarness {
+  /** What it can do in sessions, besides what it adds. */
+  can?: HarnessPower[];
+  canvases?: string[];
+  /** The slash commands, without the slash. */
+  commands?: string[];
+  /** The command line that starts it. */
+  line: string;
+  /** What the model reads in every session. */
+  prompt?: string | null;
+  /** The commands in the model's shell. */
+  tools?: string[];
+}
 
 /** It cannot be installed, and why. */
 export interface PackageInsideRefused {
@@ -9272,6 +9313,12 @@ export interface QuestionBlock {
   later?: boolean;
   /** What there is to know before answering, under the question's words. */
   lines?: QuestionLine[];
+  /**
+   * Whether the words of the question, its `details`, and its `previews` are Markdown as
+   * GitHub reads it in a comment, which keeps line breaks, with `mermaid` fences for
+   * diagrams. Otherwise they are plain text.
+   */
+  markdown?: boolean;
   multiple?: boolean;
   /** Whether a free-form answer is one line. */
   one_line?: boolean;
@@ -9293,8 +9340,8 @@ export interface QuestionBlock {
   picked?: number[];
   /**
    * What each choice looks like, such as code or a layout, in the order of the choices.
-   * An empty one is none. It is shown exactly as it is, but for a
-   * [fence](preview_of) around all of it.
+   * An empty one is none. It is Markdown where `markdown` says so, and
+   * otherwise shown exactly as it is, but for a [fence](preview_of) around all of it.
    */
   previews?: string[];
   question: string;
@@ -9530,6 +9577,12 @@ export interface QuestionStep {
   is_beside?: boolean;
   /** What there is to know before answering, under the question's words. */
   lines?: QuestionLine[];
+  /**
+   * Whether the words of the question, its `details`, and its `previews` are Markdown as
+   * GitHub reads it in a comment, which keeps line breaks, with `mermaid` fences for
+   * diagrams. Otherwise they are plain text.
+   */
+  markdown?: boolean;
   multiple?: boolean;
   /** Whether a free-form answer is one line. */
   one_line?: boolean;
@@ -9544,8 +9597,8 @@ export interface QuestionStep {
   picked?: number[];
   /**
    * What each choice looks like, such as code or a layout, in the order of the choices.
-   * An empty one is none. It is shown exactly as it is, but for a
-   * [fence](preview_of) around all of it.
+   * An empty one is none. It is Markdown where `markdown` says so, and
+   * otherwise shown exactly as it is, but for a [fence](preview_of) around all of it.
    */
   previews?: string[];
   question: string;

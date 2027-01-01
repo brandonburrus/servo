@@ -12,9 +12,9 @@ use servo_agent_core::packages::{
 use servo_agent_core::{BASH_ENV, ProjectConfigPolicy, grant_to_package, load_packages_config};
 
 use super::{
-    Context, MANY, agrees, asking, day, fail, grants, hooks, installer_env, left_out, offered,
-    origin_lines, place_lines, refuse, section, servers, skipped, unwritten, variables,
-    wants_packages,
+    Context, MANY, agrees, asking, belonging, day, fail, grants, harness, hooks, installer_env,
+    is_free, left_out, offered, origin_lines, place_lines, powers, refuse, runs_as_you, section,
+    servers, skipped, unwritten, variables, wants_packages,
 };
 use crate::app::{self, Given};
 use crate::args::{Fail, UpdatePackages};
@@ -125,6 +125,9 @@ fn ready(
 ) -> Result<Done, Fail> {
     let name = newer.installed().name.clone();
     let refused = |error| refuse(&fail(&error)).map(|_| Done::Failed);
+    if let Err(refusal) = is_free(newer.candidate().contents()) {
+        return refuse(&refusal).map(|_| Done::Failed);
+    }
     write!(out, "{}", describe(context, &newer)).map_err(unwritten)?;
     out.flush().map_err(unwritten)?;
     let restores = newer.restores();
@@ -147,7 +150,7 @@ fn ready(
         let known = names_of_variables(newer.before());
         let mut offered = offered(context, newer.candidate());
         offered.retain(|variable| !known.contains(variable));
-        granted = grants(ask, &name, offered)?;
+        granted = grants(ask, newer.candidate().contents(), offered)?;
     }
     let wants = newer.needs_packages()
         && wants_packages(newer.candidate().contents(), asked.install_packages, ask)?;
@@ -223,7 +226,16 @@ fn describe(context: &Context, newer: &Newer) -> String {
             .collect();
         section(&mut text, "It came from another place before:", &lines);
     }
-    let runs = |contents: &Contents| [servers(contents), hooks(contents)].concat();
+    let runs = |contents: &Contents| {
+        let own = harness(contents).into_iter();
+        let own = own.map(|it| vec![format!("a plugin for Servo itself: {}", it.line)]);
+        let others = [servers(contents), hooks(contents)].concat();
+        own.chain(others).collect::<Vec<_>>()
+    };
+    let can = |contents: &Contents| {
+        let can = harness(contents).map(|it| powers(&it)).unwrap_or_default();
+        can.into_iter().map(|it| vec![it]).collect::<Vec<_>>()
+    };
     let has = |contents: &Contents| {
         let programs = contents.programs.iter().map(|it| format!("program {it}"));
         let skills = contents
@@ -236,8 +248,24 @@ fn describe(context: &Context, newer: &Newer) -> String {
             .map(|it| format!("agent {}", it.name));
         let commands = contents.commands.iter();
         let commands = commands.map(|it| format!("command /{}", it.name));
+        let own = harness(contents).unwrap_or_default();
+        let named = |kind: &str, names: Vec<String>| {
+            let lines = names.into_iter().map(|name| vec![format!("{kind}{name}")]);
+            lines.collect::<Vec<_>>()
+        };
+        let mut lines = named("command for the model ", own.tools);
+        lines.extend(named("slash command /", own.commands));
+        lines.extend(named("canvas ", own.canvases));
+        lines.extend(own.prompt.map(|prompt| {
+            let text = prompt.trim().lines().map(str::to_owned).collect();
+            belonging(
+                "text that the model reads in every session:".to_owned(),
+                text,
+            )
+        }));
         let all = programs.chain(skills).chain(agents).chain(commands);
-        all.map(|line| vec![line]).collect::<Vec<_>>()
+        lines.extend(all.map(|line| vec![line]));
+        lines
     };
     let old = |of: &dyn Fn(&Contents) -> Vec<Vec<String>>| before.map(of).unwrap_or_default();
     // The files say it all when there is nothing to compare with.
@@ -246,6 +274,14 @@ fn describe(context: &Context, newer: &Newer) -> String {
             &mut text,
             "Runs outside the sandbox, + from now on and - no longer:",
             &differences(&old(&runs), &runs(after)),
+        );
+        if after.harness.is_some() && before.is_some_and(|it| it.harness.is_none()) {
+            text.push_str(&runs_as_you());
+        }
+        section(
+            &mut text,
+            "What it can do in your sessions, + from now on and - no longer:",
+            &differences(&old(&can), &can(after)),
         );
         section(
             &mut text,
@@ -258,7 +294,10 @@ fn describe(context: &Context, newer: &Newer) -> String {
     asks.variables.retain(|name, _| !known.contains(name));
     section(
         &mut text,
-        "Variables that its servers name now:",
+        match after.harness {
+            Some(_) => "Variables that it names now:",
+            None => "Variables that its servers name now:",
+        },
         &variables(context, &asks),
     );
     let files = newer.files();

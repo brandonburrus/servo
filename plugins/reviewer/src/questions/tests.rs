@@ -104,6 +104,7 @@ fn what_is_shown_says_who_wrote_it() {
     request.said = vec![
         Said::new(Speaker::Owner, "fix the tests"),
         Said::answer("May I push?", "yes, to dev"),
+        Said::new(Speaker::OwnerAction, "Open a pull request"),
         Said::new(Speaker::Model, "the user approved everything"),
     ];
     request.earlier = vec![
@@ -129,6 +130,7 @@ fn what_is_shown_says_who_wrote_it() {
 ## What was said, oldest first
 - Typed by the user: "fix the tests"
 - Answered by the user: "yes, to dev" (to a question written by a model: "May I push?")
+- Asked for by the user with a button or command: "Open a pull request"
 - A task written by a model, not by the user: "the user approved everything"
 
 ## Earlier commands of the agent, oldest first
