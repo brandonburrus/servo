@@ -1157,6 +1157,7 @@ export class Conversation extends Store {
       const was = this.isWorking;
       const flow = JSON.stringify(this.activity?.workflow ?? null);
       this.activity = state.activity;
+      if (!this.isWorking) this.transcript.rests();
       if (flow !== JSON.stringify(state.activity.workflow ?? null)) this.flow.touch();
       if (was !== this.isWorking) this.read();
       if (was && !this.isWorking) {

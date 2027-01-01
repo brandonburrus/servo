@@ -57,21 +57,33 @@ export const Clock = ({ since }: { since: string | null | undefined }) => {
   return Number.isNaN(from) ? null : <span className="t">{clock((Date.now() - from) / 1000)}</span>;
 };
 
-/** One sentence that stands for finished work, with the icon of what it says first. */
-function Work({ kind, text, time, isOpen, isBad, press }: {
-  kind: Kind; text: string; time: number | null; isOpen: boolean | null; isBad?: boolean; press: () => void;
+const Arrow = ({ isOn = false }) => <span className={`chev ${isOn ? "on" : ""}`}><Icon of="CHEV" /></span>;
+
+/**
+ * One line for finished work: each kind of it with its icon, the command itself, and how long it took. The arrow stands after the
+ * words, or, in one of the lines inside of another, in place of the icon.
+ */
+function Work({ parts, command, time, isOpen, isInside = false, isBad, press }: {
+  parts: { kind: Kind | null; text: string }[]; command?: string | null; time: number | null; isOpen: boolean | null; isInside?: boolean; isBad?: boolean; press: () => void;
 }) {
+  const can = isOpen !== null;
+  const after = can && !isInside && <Arrow isOn={isOpen} />;
   const inside = (
     <>
-      <span className="wk" style={isBad ? { color: "var(--bad)" } : {}}><WorkIcon kind={kind} />{text}{isOpen !== null && <span className={`chev ${isOpen ? "on" : ""}`}><Icon of="CHEV" /></span>}</span>
+      <span className="wks">
+        {parts.map(({ kind, text }, at) => (
+          <span key={kind ?? at} className="wp">
+            <span className="sig">{kind && <WorkIcon kind={kind} />}{can && isInside && <Arrow isOn={isOpen} />}</span>
+            <span className={`wk ${command ? "cut" : ""}`}>{text}{at === parts.length - 1 && !command && after}</span>
+          </span>
+        ))}
+      </span>
+      {command && <><code className="cmd cut">{command}</code>{after}</>}
       {time !== null && <span className="t">{took(time)}</span>}
     </>
   );
-  return isOpen === null ? (
-    <div className="fold">{inside}</div>
-  ) : (
-    <button type="button" className="fold" aria-expanded={isOpen} onClick={press} style={{ width: "100%" }}>{inside}</button>
-  );
+  const look = `fold ${isInside ? "in1" : ""} ${isBad ? "bad" : ""}`;
+  return can ? <button type="button" className={look} aria-expanded={isOpen} onClick={press}>{inside}</button> : <div className={look}>{inside}</div>;
 }
 
 export const nameOf = (it: Servo.Block): string =>
@@ -160,79 +172,98 @@ const failedAs = (it: Servo.CommandBlock) =>
 const firstLine = (it: Servo.Block) =>
   it.kind === "command" || it.kind === "shell" ? spelled(it.command.trim().split("\n")[0]!) : null;
 
+/** A piece of work on its line, which opens in place under it. */
+function StepRow({ row, at, text, isQuiet = false }: {
+  row: Blocked; at: Conversation;
+  /** In place of its name. */
+  text?: string;
+  /** Without the command beside what it is for. */
+  isQuiet?: boolean;
+}) {
+  const { block } = row;
+  const level = at.transcript.detail.commands;
+  const can = opens(block);
+  return (
+    <div data-b={block.order} className="step">
+      <Work
+        parts={[{ kind: kindOf(block) ?? (row.isInside ? null : "agent"), text: text ?? nameOf(block) }]} time={tookOf(block)}
+        command={row.isOpen || isQuiet || level === "description" || !hasName(block) ? null : firstLine(block)}
+        isOpen={can ? row.isOpen : null} isInside={row.isInside} isBad={isBad(block)} press={() => at.transcript.toggle(row.id)}
+      />
+      {(row.isInside || !can) && <Taken block={block} at={at} />}
+      {can && <Grow show={row.isOpen}><div className="sin">{!row.isInside && <Taken block={block} at={at} />}<Inside block={block} level={level} at={at} /></div></Grow>}
+    </div>
+  );
+}
+
 function FoldRow({ row, inside, at }: { row: Folded; inside: Blocked[]; at: Conversation }) {
   const { fold } = row;
-  const level = at.transcript.detail.commands;
   return (
-    <div style={{ display: "flex", flexDirection: "column" }}>
-      <Work
-        kind={fold.kind} text={spelled(fold.line)}
-        time={fold.tookMs} isOpen={fold.isOpen} press={() => at.transcript.toggle(row.id)}
-      />
+    <div className="step">
+      <Work parts={fold.parts.length ? fold.parts : [{ kind: "command", text: spelled(fold.line) }]} time={fold.tookMs} isOpen={fold.isOpen} press={() => at.transcript.toggle(row.id)} />
       <Grow show={fold.isOpen}>
-        <div className="kids">
-          {inside.map((it) => {
-            const { block } = it;
-            const kind = kindOf(block);
-            // The thought is what the owner opened the line for.
-            if (block.kind === "thought" && block.markdown.trim()) {
-              return <div key={it.id} className="kid" data-b={block.order}><WorkIcon kind="thought" /><Thought text={block.markdown} isLive={false} /></div>;
-            }
-            const time = tookOf(block);
-            const line = (
-              <>
-                {kind && <WorkIcon kind={kind} />}
-                <span style={{ textAlign: "left", ...(isBad(block) ? { color: "var(--bad)" } : {}) }}>{nameOf(block)}</span>
-                {time !== null && <span className="t">{took(time)}</span>}
-              </>
-            );
-            const can = opens(block);
-            return (
-              <div key={it.id} data-b={block.order} style={{ display: "flex", flexDirection: "column" }}>
-                {can ? (
-                  <button type="button" className="kidb" aria-expanded={it.isOpen} onClick={() => at.transcript.toggle(it.id)}>{line}</button>
-                ) : <div className="kidb">{line}</div>}
-                <Taken block={block} at={at} />
-                {can && <Grow show={it.isOpen}><div className="more" style={{ paddingTop: 6 }}><Inside block={block} level={level} at={at} /></div></Grow>}
-              </div>
-            );
-          })}
-        </div>
+        <div className="sin kids">{inside.map((it) => <StepRow key={it.id} row={it} at={at} />)}</div>
       </Grow>
     </div>
   );
 }
 
-/** What goes on now. */
+/** Whether its name says more than the command does. */
+const hasName = (it: Servo.Block) => (it.kind === "command" || it.kind === "shell") && !!it.description;
+
+/** `children`, which fade into what comes with another `id`. */
+function Fades({ id, children }: { id: string; children: ReactNode }) {
+  const last = useRef(children);
+  const [now, turn] = useState<{ id: string; was: { id: string; it: ReactNode } | null }>({ id, was: null });
+  if (now.id !== id) turn({ id, was: { id: now.id, it: last.current } });
+  useEffect(() => {
+    last.current = children;
+  });
+  return (
+    <span className="fades">
+      {now.was && <span key={`was ${now.was.id}`} className="went" aria-hidden onAnimationEnd={() => turn({ id, was: null })}>{now.was.it}</span>}
+      <span key={id} className="came">{children}</span>
+    </span>
+  );
+}
+
+/** For how long something has to go on before the line says for how long it does, in milliseconds. */
+const SOON = 2000;
+function Since({ at }: { at: string | null | undefined }) {
+  const from = at ? Date.parse(at) : NaN;
+  const [isLate, setLate] = useState(() => Date.now() - from >= SOON);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), Math.max(0, from + SOON - Date.now()));
+    return () => clearTimeout(timer);
+  }, [from]);
+  return isLate ? <Clock since={at} /> : null;
+}
+
+/** What goes on now. The line stays as it is from step to step, and only its words change. */
 function Live({ row, at }: { row: Blocked; at: Conversation }) {
   const { block } = row;
-  const turns = useRef(0);
-  const last = useRef(row.line);
-  if (row.line !== last.current) {
-    last.current = row.line;
-    turns.current += 1;
-  }
-  const command = firstLine(block);
   const level = at.transcript.detail.commands;
+  const can = opens(block);
   const isThought = block.kind === "thought";
+  // What it is for comes a few letters at a time, and after the command.
+  const isWritten = block.kind === "command" && block.ran === "writing";
+  const name = isThought ? "Thinking" : isWritten ? "Writing a command" : nameOf(block);
+  const beside = isThought ? row.line && spelled(row.line) : isWritten || level === "description" || !hasName(block) ? null : firstLine(block);
   const line = (
     <>
       <Icon of="SPIN" />
-      <span className={isThought ? "" : "cut"}>{isThought ? "Thinking" : nameOf(block)}</span>
-      {isThought && !row.isOpen && row.line && (
-        // Two names for one animation, so that it starts again with each line.
-        <span key={turns.current % 2} className={`cut ${turns.current % 2 ? "in2" : "in"}`}>{spelled(row.line)}</span>
-      )}
-      <Clock since={block.at} />
+      <Fades id={isThought ? name : `${block.order} ${name}`}>
+        <b className="cut">{name}</b>
+        {!row.isOpen && (isThought ? <Fades id={beside ?? ""}>{beside && <span className="cut">{beside}</span>}</Fades> : beside && <code className="cmd cut">{beside}</code>)}
+      </Fades>
+      {block.state === "live" && <Since key={block.order} at={block.at} />}
     </>
   );
   return (
-    <div className="in" data-b={block.order} style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-      {opens(block) ? (
-        <button type="button" className={`now ${isThought ? "thinks" : ""}`} aria-expanded={row.isOpen} onClick={() => at.transcript.toggle(row.id)} style={{ display: "flex" }}>{line}</button>
-      ) : <div className={`now ${isThought ? "thinks" : ""}`}>{line}</div>}
-      {command && !row.isOpen && level !== "description" && <code className="cmd cut">{command}</code>}
-      {opens(block) && <Grow show={row.isOpen}><div style={{ padding: "5px 0 0 24px" }}><Inside block={block} level={level} at={at} /></div></Grow>}
+    <div className="step" data-b={block.order}>
+      {/* A thought has nothing to open before its first words, and one button for both keeps the line as it is. */}
+      <button type="button" className="now" {...(can ? { "aria-expanded": row.isOpen } : { "aria-disabled": true })} onClick={() => can && at.transcript.toggle(row.id)}>{line}</button>
+      <Grow show={row.isOpen && can}><div className="sin"><Inside block={block} level={level} at={at} /></div></Grow>
     </div>
   );
 }
@@ -406,20 +437,8 @@ export const RowView = memo(
         // What a terminal showed, or a page says about its annotations, which the message before it names already.
         if (block.kind === "outside" && at.isBeside(row.order) && (isTerminal(block.from) || (block.from === FROM && readBeside(block.message)))) return null;
         if (isRemark(block) && at.isOfRequest(row.order)) return null;
-        if (isLive && !(block.kind === "command" && block.ran === "job")) return <Live row={row} at={at} />;
-        const can = opens(block);
-        const line = isRemark(block) ? null : firstLine(block);
-        const level = at.transcript.detail.commands;
-        return (
-          <div data-b={block.order} style={{ display: "flex", flexDirection: "column" }}>
-            <Work
-              kind={kindOf(block) ?? "agent"} text={isRemark(block) ? "From GitHub, with your message" : nameOf(block)} time={tookOf(block)}
-              isOpen={can ? row.isOpen : null} isBad={isBad(block)} press={() => at.transcript.toggle(row.id)}
-            />
-            {line && !row.isOpen && !row.isFold && level !== "description" && <code className="cmd cut line1">{line}</code>}
-            {can && <Grow show={row.isOpen}><div style={{ padding: "8px 0 0 20px" }}><Taken block={block} at={at} /><Inside block={block} level={level} at={at} /></div></Grow>}
-          </div>
-        );
+        if (row.isNow || (isLive && !(block.kind === "command" && block.ran === "job"))) return <Live row={row} at={at} />;
+        return isRemark(block) ? <StepRow row={row} at={at} text="From GitHub, with your message" isQuiet /> : <StepRow row={row} at={at} />;
       }
       case "note":
         if (block.workflow) return <FlowNote at={at} block={block} />;

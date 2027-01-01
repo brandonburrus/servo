@@ -1,6 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { BLOCK_PLACES } from "servo-protocol";
-import type { Commands } from "./pace";
+import { type Step, Steps } from "./pace";
 import * as Words from "./words";
 
 /** One row of the conversation. */
@@ -12,6 +12,8 @@ export type Row = {
   last: number;
   /** Whether it stands for finished work, which can be a single block. */
   isFold: boolean;
+  /** Whether it is the one line for what goes on now, which stays while the steps in it change. */
+  isNow: boolean;
   /** Changes with everything that is drawn. */
   revision: string;
   /** What a thought that goes on is at. */
@@ -24,8 +26,8 @@ export type Row = {
 /** Finished work next to each other, on one line until it is opened. */
 export interface Fold {
   line: string;
-  /** What the line says first. */
-  kind: Words.Kind;
+  /** The same by kind of work, each of which has its icon. */
+  parts: Words.Part[];
   tookMs: number | null;
   isOpen: boolean;
 }
@@ -44,6 +46,8 @@ export interface Held {
   /** How many characters at its end are not shown yet. */
   behind: number;
   line?: string | undefined;
+  /** Whether it came while the app looked on, so that it shows for a moment also when it is over already. */
+  isFresh?: boolean;
 }
 
 /** `<seq>.<place>` as one number. */
@@ -154,16 +158,51 @@ export function rowOf(held: Held, open: Set<string>, detail: Detail, isInside: b
 
 function single(held: Held, isOpen: boolean, isInside: boolean, isFold: boolean): Row {
   return {
-    id: idOf(held.order, isFold), order: held.order, last: held.order, isFold,
+    id: idOf(held.order, isFold), order: held.order, last: held.order, isFold, isNow: false,
     revision: `${held.revision}${isOpen ? "o" : ""}${isInside ? "i" : ""}`,
     kind: "block", block: shownOf(held), isOpen, isInside, line: held.line,
   };
 }
 
+/** How many of the last blocks can have a step that goes on. */
+const BACK = 200;
+
+/**
+ * The step to show of `blocks`: the command that runs, or the newest. It is null when there is something to read instead.
+ * `stays` is whether the one that shows can go on to until then. What is over does not show a second time.
+ */
+export function stepOf(blocks: readonly Held[], { shown, last }: Steps): { step: Step | null; stays: boolean } {
+  let running: Step | null = null;
+  let newest: Step | null = null;
+  let stays = false;
+  // What is over shows no longer once there is anything to read after it.
+  let isRead = false;
+  for (let at = blocks.length - 1; at >= Math.max(0, blocks.length - BACK); at -= 1) {
+    const { block, order, isFresh } = blocks[at]!;
+    if (block.kind === "turn_end") break;
+    if (waits(block) || (isShown(block) && !block.folds && !isFolded(block))) {
+      isRead = true;
+      continue;
+    }
+    if (!block.folds || !isShown(block)) continue;
+    const isLive = block.state === "live";
+    if (isRead && !isLive) continue;
+    if (order === shown) stays = true;
+    if (block.kind === "command" && block.ran === "running" && isLive) running ??= { order, lasts: 0 };
+    if (newest) continue;
+    const isNew = isLive ? !(block.kind === "command" && block.ran === "waiting") : isFresh && order > last && block.kind === "command";
+    if (!isNew && order !== shown) continue;
+    const isWritten = block.kind === "command" && block.ran === "writing";
+    newest = { order, lasts: !isLive ? 0 : isWritten ? Steps.writing : block.kind === "thought" ? Steps.thought : 0 };
+  }
+  return { step: running ?? newest, stays };
+}
+
 /** The rows for `blocks`, oldest first. `open` has what the owner opened. */
 export function rowsOf(
-  blocks: Held[], open: Set<string>, commands: Commands | null, detail: Detail,
+  blocks: Held[], open: Set<string>, steps: Steps | null, detail: Detail,
 ): Row[] {
+  const now = steps?.shown ?? null;
   const rows: Row[] = [];
   let run: Held[] = [];
   const close = () => {
@@ -182,24 +221,31 @@ export function rowsOf(
     const counts = done.reduce<Servo.Counts>((all, it) => sum(all, it.block.counts ?? {}), {});
     const times = done.map((it) => tookOf(it.block)).filter((it) => it !== null);
     rows.push({
-      id: idOf(first.order, true), order: first.order, last: done.at(-1)!.order, isFold: true,
+      id: idOf(first.order, true), order: first.order, last: done.at(-1)!.order, isFold: true, isNow: false,
       revision: `${isOpen ? "o" : ""}${done.map((it) => it.revision).join()}`,
       kind: "fold",
       fold: {
-        line: Words.folded(counts) || first.block.text, kind: Words.parts(counts)[0]?.kind ?? "command",
+        line: Words.folded(counts) || first.block.text, parts: Words.parts(counts),
         tookMs: times.length ? times.reduce((a, b) => a + b, 0) : null, isOpen,
       },
     });
     if (isOpen) for (const it of done) rows.push(rowOf(it, open, detail, true));
   };
   for (const held of blocks) {
-    if (!isShown(held.block) || commands?.waiting.has(held.order)) continue;
+    if (!isShown(held.block)) continue;
+    if (held.order === now) {
+      close();
+      rows.push({ ...rowOf(held, open, detail, false), isNow: true });
+      continue;
+    }
     // Its card says what it is, until it is answered.
     if (held.block.kind === "command" && held.block.ran === "waiting") continue;
     const folded = isFolded(held.block);
+    // It takes its turn in the line for what goes on.
+    if (steps && held.block.folds && (held.block.state === "live" || (now !== null && held.order > now && folded))) continue;
     if (folded && !detail.folds) {
       if (held.block.folds) rows.push(rowOf(held, open, detail, false));
-    } else if (folded && held.order !== commands?.shown) {
+    } else if (folded) {
       run.push(held);
     } else {
       close();

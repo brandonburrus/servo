@@ -88,13 +88,59 @@ test("a quick command stays, and then the newest shows", () => {
     clock.time += 0.1;
   }
   expect(said(it)).toEqual(["1", "2"]);
-  clock.time = 0.95;
+  clock.time = 1.25;
   it.pass();
   expect(said(it)).toEqual(["1", "> Ran 3 commands", "5"]);
-  clock.time = 1.9;
+  // It stays while nothing else comes, so that the line is not away between two steps.
+  clock.time = 9;
   it.pass();
-  expect(said(it)).toEqual(["1", "> Ran 4 commands"]);
+  expect(said(it)).toEqual(["1", "> Ran 3 commands", "5"]);
+  expect(it.rows[2]!.isNow).toBe(true);
   expect(it.due).toBeNull();
+  it.rests();
+  expect(said(it)).toEqual(["1", "> Ran 4 commands"]);
+});
+
+test("a command is written, waits and runs on one line, and a short thought does not come between two", () => {
+  const { it, clock } = paced();
+  const ran = (order: number, state: string) => block(order, { kind: "command", command: "make", ran: state }, { state: state === "ok" ? "done" : "live", folds: true, counts: { commands: 1 } });
+  const now = () => it.rows.filter((row) => row.isNow).map((row) => row.order);
+  const at = (time: number) => {
+    clock.time = time;
+    it.pass();
+    return now();
+  };
+  it.put(ran(1, "running"));
+  it.put(ran(1, "ok"));
+  expect(at(2)).toEqual([1]);
+  it.put(thought(2, "Yes"));
+  expect(at(2.5)).toEqual([1]);
+  it.put(thought(2, "Yes", "done"));
+  it.put(ran(3, "writing"));
+  it.put(ran(4, "writing"));
+  expect(at(3)).toEqual([1]);
+  // The next one is written already, and the one that runs is what goes on.
+  it.put(ran(3, "waiting"));
+  expect(now()).toEqual([1]);
+  it.put(ran(3, "running"));
+  expect(now()).toEqual([3]);
+  expect(at(9)).toEqual([3]);
+  it.put(ran(3, "ok"));
+  it.put(ran(4, "waiting"));
+  expect(at(9.1)).toEqual([3]);
+  // It asks the owner, who reads that.
+  it.put(block(5, { kind: "permission", permission_id: "p", line: "make" }, { state: "live" }));
+  expect(now()).toEqual([]);
+  it.put(block(5, { kind: "permission", permission_id: "p", line: "make", answer: "once" }));
+  it.put(ran(4, "running"));
+  expect(now()).toEqual([4]);
+  it.put(thought(6, ""));
+  expect(at(9.5)).toEqual([4]);
+  it.put(ran(4, "ok"));
+  expect(at(10.5)).toEqual([6]);
+  // What came with the page is over, so it is not what goes on.
+  it.show([ran(1, "ok"), ran(2, "ok")], false);
+  expect(now()).toEqual([]);
 });
 
 test("an answer folds them at once", () => {
@@ -109,24 +155,32 @@ test("an answer folds them at once", () => {
   expect(said(it)).toEqual(["2 folded", "3", "4"]);
 });
 
-test("a thought shows its newest line for a second", () => {
+test("a thought shows its newest whole line until it can have been read", () => {
   const { it, clock } = paced();
   const grow = (add: string) => it.grow({ add, id: "0.1", part: "markdown" });
   it.put(thought(1, "**Read"));
-  expect(it.rows[0]!.line).toBe("Read");
+  expect(it.rows[0]!.line).toBeUndefined();
   clock.time = 0.2;
   grow("ing** the file\n\n");
   expect(it.rows[0]!.line).toBe("Reading the file");
   grow("Second");
   grow(" one\nThird");
   expect(it.rows[0]!.line).toBe("Reading the file");
-  clock.time = 1;
+  clock.time = 2.7;
   it.pass();
-  expect(it.rows[0]!.line).toBe("Third");
+  expect(it.rows[0]!.line).toBe("Second one");
+  // A line without an end shows once it fills the row, and does not grow there.
+  clock.time = 9;
+  grow(" line".repeat(40));
+  const long = it.rows[0]!.line!;
+  expect([long.startsWith("Third line"), long.length <= 160]).toEqual([true, true]);
+  grow(" line".repeat(9));
+  expect(it.rows[0]!.line).toBe(long);
   it.toggle(it.rows[0]!.id);
-  expect(markdownOf(it)).toBe("**Reading** the file\n\nSecond one\nThird");
+  expect(markdownOf(it)).toContain("Second one\nThird line");
   it.put(thought(1, "All", "done"));
-  expect(it.due).toBeNull();
+  // It is over, and stands there until something else comes.
+  expect([it.rows[0]!.line, it.rows[0]!.isNow, it.due]).toEqual([long, true, null]);
 });
 
 test("text comes evenly and is never late", () => {
