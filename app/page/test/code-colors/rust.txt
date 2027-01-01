@@ -1,0 +1,74 @@
+use std::collections::HashMap;
+kkk ttt..ttttttttttt..ttttttt.
+
+
+/// One user.
+ccc ccc ccccc
+#[derive(Debug, Clone)]
+..vvvvvv.ttttt. ttttt..
+pub struct User<'a> { id: u64, name: &'a str }
+kkk kkkkkk tttt.kk. . vv. ttt. vvvv. .kk ttt .
+
+
+enum Color { Red, Green(u8) }
+kkkk ttttt . ttt. fffff.tt. .
+trait Shape { fn area(&self) -> f64; }
+kkkkk ttttt . kk ffff..vvvv. .. ttt. .
+mod inner;
+kkk vvvvv.
+const MOST: usize = 10;
+kkkkk tttt. ttttt . nn.
+
+
+impl User<'_> {
+kkkk tttt.... .
+    pub fn new(id: u64) -> Self { Self { id, name: "x" } }
+    kkk kk fff.vv. ttt. .. tttt . tttt . vv. vvvv. sss . .
+    fn age(&self) -> Option<u8> { self.ages.get(&self.id).copied() }
+    kk fff..vvvv. .. tttttt.tt. . vvvv.vvvv.fff..vvvv.vv..ffffff.. .
+}
+.
+
+
+fn main() -> Result<(), Box<Error>> {
+kk ffff.. .. tttttt.... ttt.ttttt.. .
+    let nums = vec![1, 2, 3];
+    kkk vvvv . ffff.n. n. n..
+    let total: i32 = nums.iter().filter(|n| *n % 2 == 0).sum();
+    kkk vvvvv. ttt . vvvv.ffff...ffffff..v. .v . n .. n..fff...
+    println!("Sum: {}", total);
+    ffffffff.sssss sss. vvvvv..
+    for i in 0..3 {
+    kkk v .. n..n .
+        println!("{}", i);
+        ffffffff.ssss. v..
+    }
+    .
+    let mut seen = HashMap::new();
+    kkk kkk vvvv . ttttttt..fff...
+    match seen.get("a") {
+    kkkkk vvvv.fff.sss. .
+        Some(it) if it > 2.5 => return Ok(()),
+        tttt.vv. kk vv . nnn .. kkkkkk tt.....
+        None => {}
+        tttt .. ..
+        _ => unreachable!(),
+        . .. ffffffffffff...
+    }
+    .
+    if a && b || !c { return Err("no".into()); }
+    kk v .. v .. .v . kkkkkk ttt.ssss.ffff.... .
+    let it = it as u8; let s = String::from("x"); let c = Color::Red; let b = b'a';
+    kkk vv . vv .. tt. kkk v . tttttt..ffff.sss.. kkk v . ttttt..ttt. kkk v . ssss.
+    while let Some(x) = it.next() { continue; }
+    kkkkk kkk tttt.v. . vv.ffff.. . kkkkkkkk. .
+    run(|x| x + 1); file.read()?.len(); async { go().await };
+    fff..v. v . n.. vvvv.ffff....fff... kkkkk . ff...kkkkk ..
+    // The end
+    cc ccc ccc
+    let ok = true && !false;
+    kkk vv . nnnn .. .nnnnn.
+    Ok(())
+    tt....
+}
+.

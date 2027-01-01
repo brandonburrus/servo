@@ -1,6 +1,6 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Diff, type Fold, type Line, type Picked, type Row, blockAt, cutOf, excerptOf, isPicked, reach, wordAt } from "../model/diff";
-import type { Colored } from "../model/colors";
+import { type Colored, inked } from "../model/colors";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { FindInFile } from "../model/find-in-file";
@@ -70,7 +70,7 @@ const LineView = memo(function LineView({ row, diff, column, isOn, isNew, from, 
       <button type="button" className="n" aria-label={`Select line ${n}`} aria-pressed={isOn}>{n}</button>
       <span className="k">{kind === "a" ? "+" : kind === "d" ? "−" : ""}</span>
       <span data-words style={{ whiteSpace: "pre", tabSize: 4 }}>
-        {selected(diff.colorsOf(line), from, to).map((it, at) => <span key={at} className={it.isOn ? "sl" : undefined} style={it.color ? { color: `var(${it.color})` } : {}}>{it.text}</span>)}
+        {selected(diff.colorsOf(line), from, to).map((it, at) => <span key={at} className={it.isOn ? "sl" : undefined} style={inked(it.color)}>{it.text}</span>)}
         {to === Infinity && <span className="sl"> </span>}
       </span>
     </div>

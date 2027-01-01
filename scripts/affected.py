@@ -64,6 +64,7 @@ NATIVE_PATHS = (
 # `test_affected.py` fails when a crate reads a file that is missing here.
 TEST_INPUTS = {
     "CHANGELOG.md": ("servo-agent",),
+    "app/page/test/code-colors/": ("servo-agent-tui",),
     "core/tests/fixtures/": ("servo-agent-tui",),
     "docs/content/latest/": ("servo-agent",),
     "docs/content/latest/reference/harness-plugins.mdx": ("servo-agent-e2e",),

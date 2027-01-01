@@ -1,6 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { Fragment, type ReactNode, createContext, useContext, useMemo, useState } from "react";
-import { colored } from "../model/colors";
+import { colored, inked } from "../model/colors";
 import { Diff, languageOf } from "../model/diff";
 import { destination } from "../model/rich";
 import { output, spelled } from "../model/seen";
@@ -49,7 +49,7 @@ function Code({ text, language, line, isNumbered = false }: { text: string; lang
       {lines.map((parts, at) => (
         <div key={at} className={line === at + 1 ? "on" : ""}>
           {isNumbered && <i>{at + 1}</i>}
-          <span>{parts.map((it, n) => <span key={n} style={it.color ? { color: `var(${it.color})` } : {}}>{spelled(it.text)}</span>)}{"\n"}</span>
+          <span>{parts.map((it, n) => <span key={n} style={inked(it.color)}>{spelled(it.text)}</span>)}{"\n"}</span>
         </div>
       ))}
     </div>

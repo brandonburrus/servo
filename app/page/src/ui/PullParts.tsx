@@ -1,7 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { type ReactNode, useContext, useMemo } from "react";
 import type { Remark } from "../model/attach";
-import { colored } from "../model/colors";
+import { colored, inked } from "../model/colors";
 import type { Conversation } from "../model/conversation";
 import { languageOf } from "../model/diff";
 import type { Request } from "../model/fixes";
@@ -102,7 +102,7 @@ export function ThreadCard({ thread, me, url, go, fix }: { thread: Thread; me: s
           {code.map((it, n) => (
             <div key={n} className={`ln wrap ${it.side === "+" ? "a" : it.side === "-" ? "d" : ""} ${it.isIt ? "hit1" : ""}`}>
               <span className="n">{it.n}</span><span className="k">{it.side === "-" ? "−" : it.side}</span>
-              <span className="cut" style={{ whiteSpace: "pre" }}>{(words[n] ?? []).map((one, at) => <span key={at} style={one.color ? { color: `var(${one.color})` } : {}}>{spelled(one.text)}</span>)}</span>
+              <span className="cut" style={{ whiteSpace: "pre" }}>{(words[n] ?? []).map((one, at) => <span key={at} style={inked(one.color)}>{spelled(one.text)}</span>)}</span>
             </div>
           ))}
         </div>

@@ -539,6 +539,13 @@ export const SCENES: Record<string, Scene> = {
     blocks: [user("Show me everything."), reply(GFM), end(3000)],
   },
   /** Each kind of line that Servo says of the session. */
+  /** Code in several languages, in the colors of the terminal. */
+  code: {
+    session: "hooks", cost: 0.46e12, full: 12,
+    blocks: [
+      user("The same small job in four languages, please"), reply("### Python\n\n```python\nnums = [1, 2, 3, 4, 5, 6]\ntotal = sum(n for n in nums if n % 2 == 0)\nprint(f\"Sum of evens: {total}\")\n```\n\n### JavaScript\n\n```javascript\nconst nums = [1, 2, 3, 4, 5, 6];\nconst total = nums.filter(n => n % 2 === 0).reduce((a, b) => a + b, 0);\nconsole.log(`Sum of evens: ${total}`);\n```\n\n### Java\n\n```java\npublic class Main {\n    public static void main(String[] args) {\n        for (int i = 0; i < 3; i++) {\n            System.out.println(\"Hello, world!\");\n        }\n    }\n}\n```\n\n### Rust\n\n```rust\nfn main() {\n    println!(\"Hello, world!\");\n    for i in 0..3 {\n        println!(\"{}\", i);\n    }\n}\n```"), end(3000),
+    ],
+  },
   notes: {
     session: "hooks", cost: 0.46e12, full: 12,
     blocks: [

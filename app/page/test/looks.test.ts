@@ -21,7 +21,7 @@ describe("the card of a model", () => {
 describe("code in colors", () => {
   test("a language that is known", () => {
     expect(colored('let a = "<b>";', "rust")).toEqual([[
-      { text: "let", color: "--kk" }, { text: " ", color: null }, { text: "a", color: "--kv" }, { text: " = ", color: null }, { text: '"<b>"', color: "--ks" }, { text: ";", color: null },
+      { text: "let ", color: "--kk" }, { text: "a ", color: "--kv" }, { text: "= ", color: "--kp" }, { text: '"<b>"', color: "--ks" }, { text: ";", color: "--kp" },
     ]]);
   });
   test("one that is not known, and no language", () => {
