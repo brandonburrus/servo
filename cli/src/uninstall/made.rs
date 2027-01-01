@@ -17,7 +17,7 @@ use servo_agent_plugin_sdk::{
 };
 
 use crate::automation::service::LOG_FILE;
-use crate::host::TOLD_FILE;
+use crate::host::{TOLD_FILE, newest};
 
 /// The files right in the home.
 const FILES: &[&str] = &[
@@ -108,7 +108,7 @@ const FOLDERS: &[Folder] = &[
     }),
     (RUN_DIR, |name| {
         let user = name.strip_prefix("servo-");
-        matches!(name, "hosts" | "programs")
+        matches!(name, "hosts" | "programs" | "teller.lock" | newest::FILE)
             || user.is_some_and(|user| {
                 !user.is_empty() && user.bytes().all(|byte| byte.is_ascii_digit())
             })

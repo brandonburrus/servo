@@ -201,8 +201,9 @@ their contents.
 - **A link is followed**, so the file it leads to is replaced and the link stays.
 - **Only HTTPS to GitHub.** A redirect anywhere but `github.com` and `githubusercontent.com` is
   refused. A download is at most 100 MiB and 5 minutes. Proxy settings are honored as elsewhere.
-- **Open sessions go on** with the version they run ([detached
-  sessions](detached-sessions.md#versions-and-updates)). The command says how many there are.
+- **Open sessions move to it** the next time they are idle ([detached
+  sessions](detached-sessions.md#moving-to-a-new-version)), and go on with the version they run when
+  the installed one is older. The command says how many there are.
 - **Refused for the agent** (`SERVO_BASH`), and left out of its help.
 - **Refused in a `!` command too**, with `Run servo update in another terminal`. There `servo` is the
   session's own copy of the program, and the sandbox does not let it write to the real one.
@@ -305,7 +306,7 @@ run. Without it each exits `2` and changes nothing.
   host, or for the agent.
 - **It looks also when `update.check` is off**, since turning it on asks for that.
 - **Only a newer stable release**, and only over a release binary. For Cargo's the daily line stays as it is, when `update.check` is on.
-- **Nothing is restarted.** One line says `Servo was updated to 0.22.0. Start servo again to use it`.
+- **The open sessions move to it** as after `servo update`. One line says `Servo was updated to 0.22.0. This session moves to it the next time it is idle`. A terminal that [stays](detached-sessions.md#moving-to-a-new-version) ends it with `Start servo again to use it`.
 - **One that fails changes nothing**, names the reason and `servo update` in one line, and is tried again a day later, when a terminal starts.
 - **It gives way to another update.** The second finds the lock and leaves the program alone.
 - **A terminal that ends in the middle** can leave a file named `.servo-update.<random>` beside the program. The next update removes
@@ -353,7 +354,7 @@ never through a setting.
 |---|---|
 | A release | The whole order on a release candidate; a resume at each step, also with a draft that lacks files; the workflow: five files, each checksum, each attestation, each static binary starting in a bare container; a job that fails and is run again; the workflow refusing to publish crates for a draft that lacks a file; a crate that crates.io does not know; and the skill refusing to publish with immutable releases off |
 | The script | Each of the four targets; Rosetta; `--version` and `--dir`; a wrong checksum; no checksum tool; a folder Cargo installed to; a cut-off script; a folder not on `PATH`; another `servo` first on `PATH`; `dash` and `bash` |
-| `servo update` | Newer, current, older with yes, no, and nobody to ask, and a release candidate; `--check` and `--json` in each; a link; a redirect to another host; an archive with other entries, a link, or a path in place of `servo`; in a `!` command; every row of Failure modes leaves the old binary running; an open session goes on |
+| `servo update` | Newer, current, older with yes, no, and nobody to ask, and a release candidate; `--check` and `--json` in each; a link; a redirect to another host; an archive with other entries, a link, or a path in place of `servo`; in a `!` command; every row of Failure modes leaves the old binary running; an idle terminal opens its session in the new version, and one in which something is typed stays |
 | Not replaced | The Mac app's copy, through the link in `~/.local/bin`; Cargo in its default folder and in another root, with the right command; a copied binary; a build from source; a folder that cannot be written; refused for the agent |
 | `servo uninstall` | Each option; yes, no, and nobody to ask; a session open in a terminal and in a run, both stopped, and one that has to be killed; a home with files that are not Servo's, links, and exports; a worktree with changes, with commits of its own, locked, and with neither; Cargo and a build from source; a folder that cannot be written |
 | `/update` and automatic updates | Newer and current; on, off, and shown; Cargo and a build from source; the check turned off; a wrong checksum; a `/new` after the program was replaced, also in a terminal that had only joined a session; what a killed update left |

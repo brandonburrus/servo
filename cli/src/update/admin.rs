@@ -9,6 +9,7 @@ use servo_agent_plugin_sdk::{
 };
 
 use super::installed::{By, Installed};
+use super::moving::Moving;
 use super::release::Releases;
 use super::version::Version;
 use super::{Versions, outside_a_session, replace};
@@ -20,6 +21,9 @@ use crate::manager::{Manager, failed};
 /// The setting that has updates installed without being asked for.
 const AUTO: &str = "update.auto";
 
+/// What is said of the session of a terminal that goes on in the new version by itself.
+pub(crate) const MOVES: &str = "This session moves to it the next time it is idle";
+
 /// The updates of one terminal.
 pub(crate) struct Updates {
     manager: Manager,
@@ -27,6 +31,7 @@ pub(crate) struct Updates {
     /// Read once: when it was replaced, the system may no longer say where the program that
     /// runs was.
     installed: OnceLock<Installed>,
+    moving: Moving,
 }
 
 /// What the owner set.
@@ -75,6 +80,7 @@ impl Updates {
             manager,
             hosts,
             installed: OnceLock::new(),
+            moving: Moving::default(),
         }
     }
 
@@ -84,6 +90,18 @@ impl Updates {
         }
         let installed = Installed::read()?;
         Ok(self.installed.get_or_init(|| installed))
+    }
+
+    pub(super) fn moving(&self) -> &Moving {
+        &self.moving
+    }
+
+    /// What is said after the news of a new version, of this terminal.
+    pub(super) fn what_now(&self) -> &'static str {
+        match self.can_move() {
+            true => MOVES,
+            false => "Start servo again to use it",
+        }
     }
 
     pub(super) fn hosts(&self) -> &Hosts {
@@ -116,13 +134,19 @@ impl Updates {
         // The sessions that this terminal starts later run the version that it runs, so it
         // needs its copy of the program while that is still there.
         self.hosts.keep_program().await?;
+        // What is there now has to be known too, for the session to move.
+        self.can_move();
         let _lock = replace::lock(self.hosts.home())?;
         if let Some(there) = replace::version_at(&installed.program).await
             && there >= version
         {
+            self.says_that_it_moves();
             return Ok(Put::Already(there));
         }
         super::install(&Releases::new()?, installed, version).await?;
+        super::installed_now(self.hosts.home(), version);
+        // By whoever asked for this.
+        self.says_that_it_moves();
         Ok(Put::New)
     }
 
@@ -145,7 +169,7 @@ impl Updates {
         if let Some(there) = replace::version_at(&installed.program).await
             && there >= latest
         {
-            return Ok(UpdateCheck::Current(already(there)));
+            return Ok(UpdateCheck::Current(already(there, self.what_now())));
         }
         Ok(UpdateCheck::Newer {
             current: current.to_string(),
@@ -154,9 +178,9 @@ impl Updates {
     }
 }
 
-/// What is said when `there` is installed and an older one runs.
-pub(super) fn already(there: Version) -> String {
-    format!("Servo {there} is installed already. Start servo again to use it")
+/// What is said when `there` is installed and an older one runs, and `what_now`.
+pub(super) fn already(there: Version, what_now: &str) -> String {
+    format!("Servo {there} is installed already. {what_now}")
 }
 
 #[async_trait]
@@ -169,6 +193,10 @@ impl UpdateAdmin for Updates {
         let version = Version::parse(version)
             .ok_or_else(|| Error::Invalid(format!("{version} is no version of a release")))?;
         self.put(version).await.map(drop).map_err(failed)
+    }
+
+    fn sessions_move(&self) -> bool {
+        self.can_move()
     }
 
     async fn auto(&self) -> Result<AutoUpdates> {

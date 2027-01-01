@@ -11,7 +11,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStrea
 use tokio::io::{WriteHalf, split};
 
 use super::*;
-use crate::host::tests::{STORED, at_home, files, hold, posing, program};
+use crate::host::tests::{STORED, at_home, files, hold, posing, posing_in, program};
 use crate::tests::store_session;
 
 mod agents;
@@ -126,6 +126,7 @@ fn old_host(
     root: &std::path::Path,
     file: HostFile,
     listener: std::os::unix::net::UnixListener,
+    running: Value,
 ) -> Vec<String> {
     let held = hold(root);
     let mut asked = Vec::new();
@@ -139,7 +140,7 @@ fn old_host(
             let result = match method.as_str() {
                 "hello" => json!({
                     "protocol": 0, "version": "0.0.9", "session_id": STORED,
-                    "running": {"turn": true, "queued": 0, "jobs": 2},
+                    "running": running,
                 }),
                 _ => json!({}),
             };
@@ -167,7 +168,8 @@ fn a_host_too_old_to_talk_to_is_ended_once_the_owner_says_so() {
             store_session(&root, STORED, &root.join("project").to_string_lossy());
             let (file, listener) = posing(&root, std::process::id());
             let place = root.clone();
-            let host = std::thread::spawn(move || old_host(&place, file, listener));
+            let running = json!({"turn": true, "queued": 0, "jobs": 2});
+            let host = std::thread::spawn(move || old_host(&place, file, listener, running));
             let mut other = Other::greeting(&app(&root)).await;
 
             let asked = other.call("sessions.open", json!({"id": STORED})).await;
@@ -183,6 +185,27 @@ fn a_host_too_old_to_talk_to_is_ended_once_the_owner_says_so() {
             let heard = host.join().expect("it ended");
             let polite = ["hello", "leave", "hello", "leave", "hello", "stop"];
             assert_eq!(heard, polite);
+            let stopped = other.call("sessions.stop", json!({"id": STORED})).await;
+            assert_eq!(stopped["result"], json!({}), "{stopped}");
+        },
+    );
+}
+
+/// Nothing is lost with it, so nobody is asked.
+#[test]
+fn a_host_of_an_older_servo_makes_way_when_it_has_nothing_to_do() {
+    at_home(
+        "rpc::tests::a_host_of_an_older_servo_makes_way_when_it_has_nothing_to_do",
+        |root| async move {
+            store_session(&root, STORED, &root.join("project").to_string_lossy());
+            let (file, listener) = posing_in(&root, std::process::id(), HostState::Idle);
+            let place = root.clone();
+            let running = json!({"turn": false, "queued": 0, "jobs": 0});
+            let host = std::thread::spawn(move || old_host(&place, file, listener, running));
+            let mut other = Other::greeting(&app(&root)).await;
+            let opened = other.call("sessions.open", json!({"id": STORED})).await;
+            assert_eq!(opened["result"]["opened"]["id"], STORED, "{opened}");
+            assert_eq!(host.join().expect("it ended"), ["hello", "hello", "stop"]);
             let stopped = other.call("sessions.stop", json!({"id": STORED})).await;
             assert_eq!(stopped["result"], json!({}), "{stopped}");
         },

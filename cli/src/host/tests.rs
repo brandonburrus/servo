@@ -164,6 +164,10 @@ pub(crate) fn hold(root: &Path) -> LockedDir {
 
 /// Publish a host of the stored session that is this process, and listen where it says.
 pub(crate) fn posing(root: &Path, pid: u32) -> (HostFile, UnixListener) {
+    posing_in(root, pid, HostState::Working)
+}
+
+pub(crate) fn posing_in(root: &Path, pid: u32, state: HostState) -> (HostFile, UnixListener) {
     let folder = servo_agent_core::connection::socket_path();
     let folder = folder.parent().and_then(Path::file_name);
     let folder = root.join("home/.servo/run").join(folder.expect("a folder"));
@@ -172,7 +176,7 @@ pub(crate) fn posing(root: &Path, pid: u32) -> (HostFile, UnixListener) {
         .mode(0o700)
         .create(&folder)
         .expect("made");
-    let mut record = crate::sessions::running::tests::host(STORED, HostState::Idle);
+    let mut record = crate::sessions::running::tests::host(STORED, state);
     record.pid = pid;
     record.socket = folder.join("0.sock");
     // What one before it left there.

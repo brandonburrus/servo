@@ -13549,6 +13549,10 @@
             }
           ],
           "description": "What it means when this app is gone without a word, if not what\n`session.on_disconnect` says."
+        },
+        "reopens": {
+          "description": "Whether this app goes on showing the session when its host has ended, and opens it\nagain when it is needed. Its host then ends as\n[`Present`](super::connection::Present::reopens) says.",
+          "type": "boolean"
         }
       },
       "type": "object"

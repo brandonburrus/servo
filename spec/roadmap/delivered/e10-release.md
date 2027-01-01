@@ -44,6 +44,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [x] **F205 — Automatic updates** (P2) (after `F76`) ([ADR-0133](../../adr/0133-the-owner-can-have-updates-installed.md), [spec](../../tech/distribution.md#automatic-updates))
   - [x] **S958** — Install a newer release from the terminal with `/update`, keeping the version that runs for its sessions.
   - [x] **S960** — Install what the daily check finds when the owner turned on `update.auto`, with `/update auto [on|off]` to show and switch it.
+  - [x] **S1148** — Move each session to the installed version once it is idle, with the terminal that shows it, and end one that nobody has open after 15 minutes. ([ADR-0185](../../adr/0185-idle-sessions-move-to-a-new-version.md), [spec](../../tech/detached-sessions.md#moving-to-a-new-version))
 - [x] **F173 — Uninstall** (M13) (P3) (after `F76`) ([spec](../../tech/distribution.md#servo-uninstall))
   - [x] **S791** — Remove Servo and what it installed with `servo uninstall`, keeping the owner's data unless `--data` is given and never deleting a worktree that holds work.
 - [x] **F193 — Releases without the owner's machine** (P2) (after `F75`) ([ADR-0121](../../adr/0121-merging-the-release-pull-request-releases.md), [spec](../../tech/distribution.md#how-a-release-is-made))

@@ -864,7 +864,15 @@ fn surface(
         drop_fork(&copy, &given);
     }
     match ran {
-        Ok(code) => ExitCode::from(code),
+        Ok((_, Some((mut command, version)))) => {
+            style::say(format_args!("Opening this session in Servo {version}"));
+            let error = std::os::unix::process::CommandExt::exec(&mut command);
+            usage(Fail::new(
+                format!("the new servo could not be started: {error}"),
+                "start servo again with -r to open the session",
+            ))
+        }
+        Ok((code, None)) => ExitCode::from(code),
         // What an option asked for can be refused only once the session opens, and
         // that refusal has its own hint.
         Err(error) => match manager.unsettled_by(&error) {
@@ -1004,6 +1012,9 @@ fn see_out<T>(what: &'static str, work: impl FnOnce() -> T) -> T {
     work()
 }
 
+/// The Servo in which a session goes on that a frontend has ended for that, and its version.
+type Next = Option<(std::process::Command, update::version::Version)>;
+
 /// Run `frontend`, whose build has `commands`, on `manager` until the person leaves it, and
 /// end `runtime`.
 fn attend(
@@ -1012,14 +1023,16 @@ fn attend(
     frontend: &dyn Frontend,
     own: host::Own,
     start: FrontendStart,
-) -> servo_agent_plugin_sdk::Result<u8> {
+) -> servo_agent_plugin_sdk::Result<(u8, Next)> {
     // A frontend can be left before it has asked the host for anything, or while the host
     // is still stopping what a killed servo left running, and neither may end this process
     // with that still going. The terminal has been given back by the time it is waited for.
     let ran = {
         let _leftovers = Leftovers(manager);
-        let ran =
-            opened_by(manager, own).and_then(|host| runtime.block_on(frontend.run(host, start)));
+        let ran = opened_by(manager, own).and_then(|(host, updates)| {
+            let code = runtime.block_on(frontend.run(host, start))?;
+            Ok((code, updates.and_then(|updates| updates.moves())))
+        });
         if let Some(farewell) = manager.farewell() {
             style::say(style::literal(&farewell));
         }
@@ -1036,20 +1049,22 @@ fn attend(
     ran
 }
 
-/// What a frontend on `manager` is given: its sessions are in this process or in hosts.
+/// What a frontend on `manager` is given: its sessions are in this process or in hosts, and
+/// then it can go on in another version.
 fn opened_by(
     manager: &Arc<manager::Manager>,
     own: host::Own,
-) -> servo_agent_plugin_sdk::Result<FrontendHost> {
+) -> servo_agent_plugin_sdk::Result<(FrontendHost, Option<Arc<update::admin::Updates>>)> {
     let hosted = host::hosted(manager, own).map_err(manager::failed)?;
     Ok(match hosted {
         Some(hosted) => {
             let (library, updates) = (hosted.library(), hosted.updates());
-            frontend_host(manager, hosted.clone(), hosted.clone(), hosted)
+            let host = frontend_host(manager, hosted.clone(), hosted.clone(), hosted)
                 .with_library(library)
-                .with_updates(updates)
+                .with_updates(updates.clone());
+            (host, Some(updates))
         }
-        None => served_by(manager),
+        None => (served_by(manager), None),
     })
 }
 

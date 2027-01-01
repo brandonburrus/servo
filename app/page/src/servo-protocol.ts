@@ -7211,6 +7211,12 @@ export interface OpenSessionCommon {
    * `session.on_disconnect` says.
    */
   on_lost?: OnLost | null;
+  /**
+   * Whether this app goes on showing the session when its host has ended, and opens it
+   * again when it is needed. Its host then ends as
+   * `Present` says.
+   */
+  reopens?: boolean;
 }
 
 /** Open a session, in the host it has or in a new one. */
@@ -8596,6 +8602,12 @@ export interface Present {
    * so when this does not.
    */
   on_lost?: OnLost | null;
+  /**
+   * Whether it goes on showing the session when its host has ended, and has it opened again
+   * when it is needed. A host with nothing to do stays for such a surface only while its
+   * owner has the session in view, and not when that surface is of another version of Servo.
+   */
+  reopens?: boolean;
 }
 
 /** Say how much it counts from here on that this app has a session open. */
