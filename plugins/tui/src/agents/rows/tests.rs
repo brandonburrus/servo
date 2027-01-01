@@ -165,7 +165,7 @@ fn the_other_programs_stand_last_in_their_own_colors() {
         entry("codex", "External Agents"),
         entry("reviewer", ""),
     ];
-    let listed = Listed::of(Some(&agents()), &starts, &HashMap::new(), NOW, None);
+    let listed = Listed::of(Some(&agents()), None, &starts, &HashMap::new(), NOW, None);
     let rows = listed.rows.iter().map(|row| (row.text.as_str(), row.tone));
     let last: Vec<_> = rows.skip(listed.rows.len() - 5).collect();
     let expected = [

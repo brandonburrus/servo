@@ -1,3 +1,4 @@
+import { mkdirSync, writeFileSync } from "node:fs";
 import { afterAll, beforeAll, expect } from "vitest";
 import { look, wait } from "./app";
 import { covered, cramped, crooked, uneven, unlike } from "./level";
@@ -69,6 +70,10 @@ export async function isLevel(name: string, isOpen = false) {
   const giveUp = Date.now() + 5_000;
   const slides = () => document.getAnimations().some((it) => it.playState === "running" && it.effect?.getTiming().iterations !== Infinity);
   while ((await page.run(slides)) && Date.now() < giveUp) await wait(50);
+  if (process.env.SCREEN_PICTURES) {
+    mkdirSync(process.env.SCREEN_PICTURES, { recursive: true });
+    writeFileSync(`${process.env.SCREEN_PICTURES}/${name.replace(/\W+/g, " ")}.png`, await page.picture());
+  }
   expect(await page.run(crooked), name).toEqual([]);
   expect((await page.run(small)).filter((it) => !OF_OTHERS.has(it)), name).toEqual([]);
   expect(await page.run(unlike), name).toEqual([]);

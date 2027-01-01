@@ -819,7 +819,7 @@ came from it. For a name that the project was not trusted with, `save` asks the 
 transcript: the current run with its steps, then every workflow that can be started, with its description, inputs, and where it comes from, then past runs.
 Enter on a past run shows its steps and results.
 Enter on a step opens its live transcript, where the owner can type a message to it, or a command's output. Enter on a workflow shows its steps. `x` stops the
-whole run, whatever is selected, after a confirmation that says so. One step is stopped on `/agents`. On a step
+whole run, whatever is selected, after a confirmation that says so. One step is stopped on `/agents`, where the agents of the run stand under its name. On a step
 that failed, `r` runs it again and `s` skips it. The coordinator is told what the owner did, at its next request.
 
 - **It opens on the current run**, on a step that failed, waits for the owner, or runs. `Esc` goes on to the list of all workflows and past runs.

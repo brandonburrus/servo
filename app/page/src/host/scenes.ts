@@ -174,14 +174,14 @@ export class SceneHost implements Host {
   private automated = automate(this.at);
   private pulls = pulls(this.at, (method, params) => this.say({ method, params }));
   private changes = changes(this.ask);
-  private others = agents((method, params) => this.tell(method, params));
+  private others = agents((method, params) => this.tell(method, params), this.automated.agents);
   private commands = commands((method, params) => this.tell(method, params), this.ask);
 
   private play() {
     const { scene } = this;
     const row = ROWS.find((it) => it.id === scene.session);
     this.tell("state", {
-      activity: { phase: scene.isWorking ? "working" : "idle" },
+      activity: { phase: scene.isWorking ? "working" : "idle", ...(this.automated.activity ? { workflow: this.automated.activity } : {}) },
       commands: COMMANDS,
       model: {
         name: "anthropic/claude-opus-5-6",

@@ -20,6 +20,66 @@ export interface Trial {
   problem?: Problem;
 }
 
+/** What a new automation is filled in with. */
+export interface Draft {
+  task: string;
+  by: "time" | "github" | "git" | "files";
+  repeats: "hour" | "day" | "weekdays" | "monday" | "once";
+  /** On a clock of 24 hours, such as `09:00`. */
+  time: string;
+  event: Servo.NewAutomationEvent;
+  label: string;
+  isMine: boolean;
+  branch: string;
+  files: string;
+  root: string;
+  hasWorktree: boolean;
+  cost: string;
+}
+export const DRAFT: Draft = { task: "", by: "time", repeats: "weekdays", time: "09:00", event: "ci_failed", label: "", isMine: true, branch: "main", files: "", root: "", hasWorktree: false, cost: "$2" };
+
+/** The next time that it is `time`, for one that runs once. */
+export function onceAt(time: string, now = new Date()): Date | null {
+  const [, hours, minutes] = /^(\d\d):(\d\d)$/u.exec(time) ?? [];
+  if (!hours) return null;
+  const at = new Date(now);
+  at.setHours(Number(hours), Number(minutes), 0, 0);
+  if (at <= now) at.setDate(at.getDate() + 1);
+  return at;
+}
+const two = (count: number) => String(count).padStart(2, "0");
+
+/** What starts it, or nothing while something is missing. */
+export function startOf(it: Draft, now = new Date()): Servo.NewAutomationStart | null {
+  if (it.by === "git") return it.branch.trim() ? { is: "git", branch: it.branch.trim() } : null;
+  if (it.by === "files") {
+    const paths = it.files.split(/[,\n]/u).map((one) => one.trim()).filter(Boolean);
+    return paths.length ? { is: "files", paths } : null;
+  }
+  if (it.by === "github") {
+    const label = it.label.trim();
+    if (it.event === "labeled" && !label) return null;
+    // A review is always asked of the owner.
+    return { is: "github", event: it.event, ...(it.event === "labeled" ? { label } : {}), ...(it.isMine && it.event !== "review_requested" ? { mine: true } : {}) };
+  }
+  if (it.repeats === "hour") return { is: "every", every: "1h" };
+  const at = onceAt(it.time, now);
+  if (!at) return null;
+  if (it.repeats === "once") return { is: "once", at: `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${it.time}` };
+  return { is: "cron", line: `${at.getMinutes()} ${at.getHours()} * * ${{ day: "*", weekdays: "1-5", monday: "1" }[it.repeats]}` };
+}
+/** In millionths of a dollar, or nothing when it is no amount. */
+export function costOf(text: string): number | null {
+  const [, sum] = /^\$?\s*(\d+(?:[.,]\d{1,2})?)$/u.exec(text.trim()) ?? [];
+  const cost = sum ? Math.round(Number(sum.replace(",", ".")) * 1e6) : 0;
+  return cost > 0 ? cost : null;
+}
+/** What Servo is asked to write, or nothing while something is missing. */
+export function askedOf(it: Draft): Omit<Servo.CreateAutomation, "turn_on"> | null {
+  const [start, cost, task] = [startOf(it), costOf(it.cost), it.task.trim()];
+  return start && cost && task && it.root ? { task, cwd: it.root, start, cost_micros: cost, ...(it.hasWorktree ? { worktree: true } : {}) } : null;
+}
+
 /** So often a page that is open is read again, in milliseconds. */
 const AGAIN = 5000;
 
@@ -257,6 +317,43 @@ export class Automations extends Store {
     }
   }
   private turning = new Set<string>();
+
+  /** What the form for a new one begins with, while it is open. */
+  form: Partial<Draft> | null = null;
+  /** What keeps the one that is filled in from being saved. */
+  formProblem: Problem | null = null;
+  isSaving = false;
+  fills(draft: Partial<Draft> | null) {
+    this.form = draft;
+    this.formProblem = null;
+    this.changed();
+  }
+  /** Save what was filled in. It answers the name of the new one. */
+  async create(asked: Omit<Servo.CreateAutomation, "turn_on">, on: boolean): Promise<string | null> {
+    const { form } = this;
+    if (this.isSaving || !form) return null;
+    this.isSaving = true;
+    this.formProblem = null;
+    this.changed();
+    let made: Servo.AutomationCreated | null = null;
+    try {
+      made = await this.server.ask("automations.create", { ...asked, ...(on ? { turn_on: true } : {}) });
+    } catch (error) {
+      if (this.form === form) this.formProblem = Problem.of(error);
+      else this.tell(`The automation was not saved: ${Problem.of(error).message}`);
+    }
+    this.isSaving = false;
+    if (!made) {
+      this.changed();
+      return null;
+    }
+    if (made.trouble) this.refusals.set(made.name, new Problem(made.trouble));
+    else this.tell(made.says ? capital(made.says) : "Saved. It is off until you turn it on");
+    const isOpen = this.form === form;
+    if (isOpen) this.form = null;
+    await this.read();
+    return isOpen ? made.name : null;
+  }
 
   /** Delete the one that is asked about. It answers whether it is gone. */
   async remove(): Promise<boolean> {

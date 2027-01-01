@@ -551,7 +551,11 @@ impl Attended<'_> {
             if self.catch_up().await? {
                 continue;
             }
-            self.agents.follow(&self.shared.app(), self.session);
+            self.agents.follow(
+                &self.shared.app(),
+                self.session,
+                self.caps.surfaces.as_ref(),
+            );
             self.diff.follow(&mut self.shared.app(), self.session);
             self.upkeep.follow(
                 &mut self.shared.app(),
@@ -1292,7 +1296,9 @@ impl Attended<'_> {
                         let started = crate::agents::start::run(shared, session, line);
                         self.agents.starts(name, Box::pin(started));
                     }
-                    ask => self.agents.ask(ask, self.session),
+                    ask => self
+                        .agents
+                        .ask(ask, self.session, self.caps.surfaces.as_ref()),
                 }
                 self.dirty = true;
             }

@@ -127,7 +127,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
             {widget !== null ? <WidgetPage key={widget} at={at} name={widget} />
             : tab === "Files" ? <Files at={at} host={host} isOpen={isOpen} {...{ opensFormatted, showsIgnored, showIgnored }} />
             : tab === "Agents" ? <Agents at={at} place={place} isOpen={isOpen} leaveWide={() => isWide && flipWide()} />
-            : tab === "Workflow" ? <FlowPanel at={at} isOpen={isOpen} isWide={isWide} open={(agent) => { if (isWide) flipWide(); place.enter(agent); }} />
+            : tab === "Workflow" ? <FlowPanel at={at} place={place} isOpen={isOpen} isWide={isWide} open={(agent) => { if (isWide) flipWide(); place.enter(agent); }} />
             : tab === "Pull requests" ? <Pulls {...{ at, place, host, isOpen, isWide }} />
             : tab === "Terminal" && terminals ? <TerminalPane at={at} terminals={terminals} look={look} />
             : tab === "Browser" && browser ? <Web at={at} browser={browser} host={host} isInView={isOpen && !isCovered && isClear} isWide={isWide} flipWide={flipWide} />

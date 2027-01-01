@@ -11,6 +11,7 @@ mod check;
 mod command;
 mod desk;
 mod file;
+mod form;
 mod limits;
 mod listing;
 mod log;

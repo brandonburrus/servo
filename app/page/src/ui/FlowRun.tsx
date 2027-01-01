@@ -1,18 +1,20 @@
 import type * as Servo from "servo-protocol";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
-import { SIZES, kindName, runOf, signName } from "../model/flow-drawing";
-import { type FlowRun, type Top, canResume, isLive, limitOf, micros, signOf, stateOf, topsOf } from "../model/flow-run";
+import { SIZES, briefOf, kindName, runOf, signName } from "../model/flow-drawing";
+import { type FlowRun, type Top, canResume, isLive, farOf, limitOf, micros, signOf, stateOf, topsOf } from "../model/flow-run";
 import { flowTitle } from "../model/flows";
 import type { Place } from "../model/place";
-import { spelled } from "../model/seen";
+import { short, spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { clock, sentence, took } from "../model/words";
+import { useBelow } from "./below";
 import { ComingText } from "./Coming";
 import { Dot, FlowDiagram, KindIcon } from "./FlowDiagram";
-import { Icon } from "./icons";
+import { Icon, SpaceIcon } from "./icons";
 import { FlowIcon, Used, Wrong, once } from "./OwnPages";
 import { Rich } from "./Rich";
+import { useMenuKeys } from "./RowMenu";
 
 const costOf = (run: Servo.WorkflowRun) => (run.cost_micros == null ? "" : micros(run.cost_micros));
 
@@ -70,17 +72,17 @@ export function FlowButton({ at, place }: { at: Conversation; place: Place }) {
   if (!isShown) return null;
   return (
     <button type="button" className="glass fl-pill in" title="Show the workflow" onClick={() => place.toTab("Workflow")}>
-      <FlowIcon size={14} /><b className="fl-n">{flowTitle(now.name)}</b><span>{now.at?.waits ? "Needs you" : now.at ? spelled(now.at.step) : "Getting ready"}</span>
+      <FlowIcon size={14} /><b className="fl-n">{flowTitle(now.name)}</b><span>{now.at?.waits ? "Needs you" : now.at ? farOf(spelled(now.at.step)) : "Getting ready"}</span>
     </button>
   );
 }
 
 /** The newest run in the side panel. In the whole window its steps are drawn, with the chosen one beside them. */
-export function FlowPanel({ at, isOpen, isWide, open }: { open: (agent: string) => void; at: Conversation; isOpen: boolean; isWide: boolean }) {
+export function FlowPanel({ at, place, isOpen, isWide, open }: { open: (agent: string) => void; at: Conversation; place: Place; isOpen: boolean; isWide: boolean }) {
   const flow = useStore(at.flow);
   useEffect(() => (isOpen ? flow.view() : undefined), [flow, isOpen]);
   const { run, problem, refusal, busy } = flow;
-  const parts = useMemo(() => (run ? runOf(run) : []), [run]);
+  const parts = useMemo(() => (run ? (isWide ? runOf : briefOf)(run) : []), [run, isWide]);
   if (!run) return <div className="fl-run">{problem ? <Wrong of={problem} /> : <ComingText label="Reading the workflow" />}</div>;
   const most = run.limits.cost_micros;
   const cost = costOf(run);
@@ -89,7 +91,7 @@ export function FlowPanel({ at, isOpen, isWide, open }: { open: (agent: string) 
     <div className={`fl-run ${isWide ? "wide" : ""}`}>
       <header className="fl-h">
         <b className="fl-n">{flowTitle(run.workflow)}</b><span className="cut">{stateOf(run)}</span><span style={{ flex: 1 }} />
-        {run.can_save && !isLive(run) && <button type="button" className="ch lt" disabled={busy !== null} title="Servo wrote this workflow for this session. Save it to use it again" onClick={once(() => void flow.save(at.isChat))}>Save</button>}
+        {run.can_save && !isLive(run) && <SaveButton at={at} place={place} flow={flow} />}
         {canResume(run) && <button type="button" className="ch lt" disabled={busy !== null} onClick={once(() => void flow.resume())}>Go on</button>}
         {(isLive(run) || canResume(run)) && <button type="button" className="ch lt" disabled={busy !== null} onClick={once(() => void flow.stop())}>Stop</button>}
       </header>
@@ -105,9 +107,64 @@ export function FlowPanel({ at, isOpen, isWide, open }: { open: (agent: string) 
             <div className="fl-pane scroll"><FlowDiagram parts={parts} sizes={SIZES.run} chosen={step?.id ?? null} pick={(id) => flow.choose(id)} /></div>
             {step && <Beside at={at} flow={flow} step={step} open={open} />}
           </>
-        ) : <Tree at={at} flow={flow} run={run} open={open} />}
+        ) : (
+          <div className="fl-thin">
+            <Steps parts={parts} chosen={step?.id ?? null} pick={(id) => flow.choose(id)} />
+            <Tree at={at} flow={flow} run={run} open={open} />
+          </div>
+        )}
       </div>
     </div>
+  );
+}
+
+/** The diagram over the steps. Where it does not fit, the step that is looked at is in view. */
+function Steps({ parts, chosen, pick }: { parts: ReturnType<typeof briefOf>; chosen: string | null; pick: (id: string) => void }) {
+  const own = useRef<HTMLDivElement>(null);
+  const key = parts.map((it) => ("box" in it ? it.box.sign : it.rows.map((row) => row.map((box) => box.sign).join("")).join())).join();
+  useEffect(() => {
+    const pane = own.current!;
+    const box = pane.querySelector<HTMLElement>(".fl-nd.on") ?? pane.querySelector<HTMLElement>(".fl-nd.live");
+    if (!box || pane.scrollWidth <= pane.clientWidth) return;
+    const { left, right } = box.getBoundingClientRect();
+    const room = pane.getBoundingClientRect();
+    if (left < room.left || right > room.right) pane.scrollLeft += (left + right) / 2 - (room.left + room.right) / 2;
+  }, [key, chosen]);
+  return <div ref={own} className="fl-pane fl-small fl-go scroll"><FlowDiagram parts={parts} sizes={SIZES.card} isSmall chosen={chosen} pick={pick} /></div>;
+}
+
+/** Keeps a workflow that Servo wrote: for the project, or for its owner everywhere. A chat has no project to keep it in. */
+function SaveButton({ at, place, flow }: { at: Conversation; place: Place; flow: FlowRun }) {
+  const [isOpen, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const keys = useMenuKeys<HTMLDivElement>(isOpen);
+  useBelow(isOpen, () => button.current, keys.ref);
+  const space = place.desk.space(at.root);
+  const close = () => setOpen(false);
+  const pick = (global: boolean) => () => { close(); void flow.save(global); };
+  return (
+    <>
+      <button
+        ref={button} type="button" className="ch lt" disabled={flow.busy !== null} title={`Servo wrote this workflow for this session. Save it to use it again${at.isChat ? " in any project or chat" : ""}`}
+        {...(at.isChat ? {} : { "aria-haspopup": "menu", "aria-expanded": isOpen })} onClick={once(() => (at.isChat ? void flow.save(true) : setOpen(!isOpen)))}
+      >Save</button>
+      {isOpen && <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed", zIndex: 4 }} onClick={close} />}
+      {!at.isChat && (
+        <div
+          {...keys} className={`glass pop tr ${isOpen ? "on" : ""}`} role="menu" aria-label="Save the workflow" inert={!isOpen}
+          style={{ position: "absolute", top: 0, left: 0, width: 290, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
+        >
+          <button type="button" className="opt fl-to" role="menuitem" onClick={pick(false)}>
+            <SpaceIcon icon={space.icon ?? null} color={null} size={15} />
+            <span className="at-nm"><span>This project</span><small className="cut">{spelled(short(at.root))}/.servo/workflows</small></span>
+          </button>
+          <button type="button" className="opt fl-to" role="menuitem" onClick={pick(true)}>
+            <SpaceIcon icon="user" color={null} size={15} />
+            <span className="at-nm"><span>Only for you</span><small className="cut">~/.servo/workflows, for every project</small></span>
+          </button>
+        </div>
+      )}
+    </>
   );
 }
 

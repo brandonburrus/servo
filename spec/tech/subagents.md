@@ -512,6 +512,9 @@ started with, or `inherit`, and the description is cut to its first sentence and
   ended, the newest first in each, with an agent under the one that started it. A diamond in the mention
   purple marks one at work. The definitions come last, under `You can start`, and [other
   programs](program-agents.md) below them, under `External Agents`.
+- The agents of a [workflow](workflows.md) stand under a row with its name and how far it is, also those that have
+  ended while it works, each with the step it works for. Beside that row are what the workflow does, its state, cost, and
+  steps. Enter opens it on `/workflows`, and `x` stops the whole run, after a question.
 - Beside the list are the agent's task, what it is doing now, its state, model, cost, requests, branch, and
   number, and its answer once it has ended. The answer is read from its log for the row the cursor is on.
 - Enter opens one agent's live transcript. From there the owner can type a message to it. On a definition it
