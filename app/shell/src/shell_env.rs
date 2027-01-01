@@ -21,8 +21,15 @@ const MOST: usize = 4 * 1024 * 1024;
 /// What says where the shell itself runs is of no use to what the app starts.
 const OF_THE_SHELL: [&str; 4] = ["PWD", "OLDPWD", "SHLVL", "_"];
 
+/// The shell of an owner whose environment names none.
+const USUAL: &str = if cfg!(target_os = "macos") {
+    "/bin/zsh"
+} else {
+    "/bin/sh"
+};
+
 pub fn read() -> Read {
-    let program = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let program = std::env::var("SHELL").unwrap_or_else(|_| USUAL.into());
     match ask(&program, LIMIT) {
         Some(environment) => Read {
             environment,
@@ -40,8 +47,10 @@ pub fn read() -> Read {
 fn ask(program: &str, limit: Duration) -> Option<Vec<(String, String)>> {
     let mark = format!("servo-{}-{:?}", std::process::id(), Instant::now())
         .replace(|c: char| !c.is_alphanumeric(), "-");
-    // Startup files can print, so the environment stands between two marks.
-    let line = format!("printf '%s\\0' {mark}; /usr/bin/env -0; printf '%s\\0' {mark}");
+    // Startup files can print, so the environment stands between two marks. They differ, because a shell can
+    // have the last word of the line before in its environment, as `_`.
+    let (first, last) = (format!("{mark}-first"), format!("{mark}-last"));
+    let line = format!("printf '%s\\0' {first}; /usr/bin/env -0; printf '%s\\0' {last}");
     let mut shell = Command::new(program)
         .args(["-l", "-i", "-c", &line])
         .current_dir(std::env::home_dir()?)
@@ -62,7 +71,7 @@ fn ask(program: &str, limit: Duration) -> Option<Vec<(String, String)>> {
         }
     });
     let until = Instant::now() + limit;
-    let mut between = Between::new(format!("{mark}\0"));
+    let mut between = Between::new(format!("{first}\0"), format!("{last}\0"));
     // What the shell left running can hold the output open after the second mark, and what its startup files
     // write may never end, so the clock is looked at for each part too.
     let found = loop {
@@ -86,15 +95,18 @@ fn ask(program: &str, limit: Duration) -> Option<Vec<(String, String)>> {
 
 /// Finds what stands between two marks in what comes in parts.
 struct Between {
+    /// The one to come next.
     mark: Vec<u8>,
+    last: Vec<u8>,
     text: Vec<u8>,
     has_begun: bool,
 }
 
 impl Between {
-    fn new(mark: String) -> Self {
+    fn new(first: String, last: String) -> Self {
         Self {
-            mark: mark.into(),
+            mark: first.into(),
+            last: last.into(),
             text: Vec::new(),
             has_begun: false,
         }
@@ -116,6 +128,7 @@ impl Between {
             }
             self.text.drain(..at + self.mark.len());
             self.has_begun = true;
+            self.mark = std::mem::take(&mut self.last);
             from = 0;
         }
         if !self.has_begun {
@@ -141,14 +154,14 @@ mod tests {
     use super::*;
 
     fn between(parts: &[&[u8]]) -> Option<Vec<u8>> {
-        let mut it = Between::new("m\0".into());
+        let mut it = Between::new("m\0".into(), "n\0".into());
         let found = parts.iter().any(|part| it.adds(part));
         found.then_some(it.text)
     }
 
     #[test]
     fn it_stands_between_the_marks() {
-        let text = b"welcome\nm\0A=1\0B=x=y\nz\0PWD=/\0=no\0m\0bye";
+        let text = b"welcome\nm\0A=1\0B=x=y\nz\0PWD=/\0_=m\0=no\0n\0bye";
         let whole = between(&[text]).unwrap();
         assert_eq!(
             parsed(&whole),
@@ -167,7 +180,7 @@ mod tests {
 
     #[test]
     fn what_comes_before_the_first_mark_is_not_kept() {
-        let mut it = Between::new("m\0".into());
+        let mut it = Between::new("m\0".into(), "n\0".into());
         assert!(!it.adds(&[b'x'; 10_000]));
         assert_eq!(it.text.len(), 2);
     }
