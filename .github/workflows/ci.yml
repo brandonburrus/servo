@@ -232,8 +232,8 @@ jobs:
           task mac:sessions
 
   # Then the page in WebKit, with real clicks and keys.
-  mac-app-window:
-    name: Mac app window
+  app-e2e:
+    name: App E2E Tests
     needs: [plan, servo-build]
     if: needs.plan.outputs.app == 'true'
     runs-on: ubuntu-latest
@@ -275,7 +275,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: mac-app-window-pictures
+          name: app-e2e-pictures
           path: app/page/e2e/failed
           retention-days: 7
           if-no-files-found: ignore
