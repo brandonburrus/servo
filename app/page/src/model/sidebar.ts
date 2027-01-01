@@ -108,7 +108,7 @@ export const NO_CHATS: Group = { ...CHATS_SPACE, isMissing: false, items: [], mo
 export const rootOf = (row: Servo.SessionRow) => (row.chat ? CHATS : (row.root ?? row.cwd));
 
 /** An automation that failed says so on its own page, since the next run may come soon. */
-const calls = (it: Item) => CALLS.includes(it.mark) && !(it.mark === "failed" && it.from === "automation");
+export const calls = (it: Item) => CALLS.includes(it.mark) && !(it.mark === "failed" && it.from === "automation");
 /** The latest first. */
 export const byUse = (a: Item, b: Item) => b.used - a.used || (a.id < b.id ? 1 : -1);
 const RANK: State[] = ["needsYou", "working", "finished", "idle"];
