@@ -8,7 +8,7 @@ use servo_agent_core::host::{HostFile, HostRecord, HostState};
 use servo_agent_core::rfc3339_millis;
 use servo_agent_plugin_sdk::{
     Activity, AttentionKind, CallId, Ended, Event, EventPayload, EventStream, OwnerNeed,
-    SessionHandle, StreamItem, TransientPayload, TurnReason, WatchFrom,
+    SessionHandle, StreamItem, TransientPayload, TurnReason, WatchFrom, question_in_brief,
 };
 use tokio::time::{Instant, MissedTickBehavior};
 
@@ -290,7 +290,10 @@ fn asks(question: &Event) -> Option<String> {
             Some("Run a command again with more access?".to_owned())
         }
         EventPayload::GrantRequested { request, .. } => Some(request.question()),
-        EventPayload::QuestionRequested { question, .. } => Some(question.clone()),
+        EventPayload::QuestionRequested { question, look, .. } => Some(match look.markdown {
+            true => question_in_brief(question),
+            false => question.clone(),
+        }),
         _ => None,
     }
 }

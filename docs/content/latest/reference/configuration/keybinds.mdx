@@ -479,6 +479,7 @@ start selected, and `Space` clears one like any other.
 | `Space` | Toggle the highlighted option in a multi-select question while the choices are focused. |
 | <Kbd>←</Kbd> / <Kbd>→</Kbd> | With [several questions](#several-questions), go to the one before or after. In a field, the cursor has to be at the start or the end of the text. |
 | `Shift+↑` / `Shift+↓`, and the keys that scroll by half a page | Scroll the preview of the highlighted choice, when it has one. |
+| <Kbd>PageUp</Kbd> / <Kbd>PageDown</Kbd>, and every other key that scrolls the conversation | Scroll a question that is longer than the box has room for. What it asks stays in view. |
 | `Esc` | Decline the question (fixed). Closes one that [can wait](#a-question-that-waits). |
 | `Ctrl+X` | Decline a question that can wait. |
 | `Ctrl+C` | Interrupt the running turn and cancel the question. |
@@ -496,7 +497,7 @@ The prompt's `submit_alternate` keys also submit.
 
 A choice that the model recommends has `recommended` behind it, and the highlight starts
 there. A preview is beside the choices from 100 columns on and below them in a narrower
-terminal, under the label `Preview`. What doesn't fit scrolls, and long lines are cut.
+terminal, under the label `Preview`. What doesn't fit scrolls, and long lines of code are cut.
 
 ### Several questions
 

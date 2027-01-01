@@ -51,6 +51,7 @@ impl Live {
         let request = QuestionRequest::new(&question)
             .about_workflow(&workflow_title(&self.name))
             .with_asks(asks)
+            .with_markdown()
             .with_choices(choices.clone(), false);
         let reply = tokio::select! {
             () = worker.cancel.cancelled() => return,

@@ -36,7 +36,8 @@ impl Shares {
         question: &Question,
         width: usize,
         rows: usize,
-        needs: impl Fn(usize) -> usize,
+        palette: &Palette,
+        needs: impl Fn(usize, usize) -> usize,
     ) -> Self {
         let whole = question_inner(width);
         let is_beside = question.has_preview() && width >= BESIDE;
@@ -44,7 +45,8 @@ impl Shares {
             true => CHOICES,
             false => whole,
         };
-        let wanted = needs(inner);
+        let beside = is_beside.then(|| whole - CHOICES - GAP);
+        let wanted = needs(inner, self::beside(question, beside, palette));
         let mut left = rows;
         let mut take = |want: usize, keep: usize| {
             let taken = if left >= want + keep { want } else { 0 };
@@ -62,7 +64,7 @@ impl Shares {
         let note = note.unwrap_or_else(|| take(1, 1));
         let head = take(2 * usize::from(question.several.is_some()), LEAST);
         let below = match question.has_preview() && !is_beside {
-            true => 2 + tallest(question).min(LOW),
+            true => 2 + tallest(question, whole, palette).min(LOW),
             false => 0,
         };
         let below = match left >= wanted + below {
@@ -75,7 +77,7 @@ impl Shares {
             head,
             main: left - below,
             inner,
-            beside: is_beside.then(|| whole - CHOICES - GAP),
+            beside,
             below,
             note,
         }
@@ -85,23 +87,146 @@ impl Shares {
     pub(super) fn wanted(
         question: &Question,
         width: usize,
-        needs: impl Fn(usize) -> usize,
+        palette: &Palette,
+        needs: impl Fn(usize, usize) -> usize,
     ) -> usize {
-        let shares = Self::of(question, width, usize::MAX / 4, &needs);
-        let beside = match shares.beside {
-            Some(_) => 1 + tallest(question).min(TALL),
-            None => 0,
-        };
-        let main = needs(shares.inner).max(beside);
+        let shares = Self::of(question, width, usize::MAX / 4, palette, &needs);
+        let main = needs(shares.inner, beside(question, shares.beside, palette));
         shares.head + main + shares.below + shares.note
     }
 }
 
-/// How many lines the longest preview has.
-fn tallest(question: &Question) -> usize {
-    let previews = question.look.previews.iter();
-    let lines = previews.map(|it| servo_agent_plugin_sdk::preview_of(it).0.lines().count());
-    lines.max().unwrap_or_default()
+/// How many rows the longest preview has at `width`.
+fn tallest(question: &Question, width: usize, palette: &Palette) -> usize {
+    let previews = 0..question.look.previews.len();
+    let rows = previews.map(|at| looks(question, at, width, palette).len());
+    rows.max().unwrap_or_default()
+}
+
+/// How many rows a preview of `width` that stands beside the choices takes with its label.
+pub(super) fn beside(question: &Question, width: Option<usize>, palette: &Palette) -> usize {
+    width.map_or(0, |width| 1 + tallest(question, width, palette).min(TALL))
+}
+
+/// The Markdown `source`, which is `text` of the question, in rows of `width`.
+pub(super) fn written(
+    question: &Question,
+    text: Text,
+    source: &str,
+    width: usize,
+    palette: &Palette,
+) -> Arc<Vec<Piece>> {
+    let chrome = crate::markdown::Chrome::new(palette);
+    let role = match text {
+        Text::Detail(_) => Role::Dim,
+        Text::Words | Text::Preview(_) => Role::Prose,
+    };
+    question.laid.of(text, width, chrome, || {
+        let source = crate::markdown::with_line_breaks(source.trim());
+        let base = palette.style(role);
+        let rows = crate::markdown::render_styled(&source, width, chrome, base, 0);
+        rows.into_iter().map(|row| row.spans).collect()
+    })
+}
+
+/// What the choice at `at` looks like, in rows of `width`. Code and plain text keep their
+/// lines, and a long one is cut.
+fn looks(question: &Question, at: usize, width: usize, palette: &Palette) -> Arc<Vec<Piece>> {
+    let source = question.look.previews.get(at).map_or("", String::as_str);
+    let (text, language) = servo_agent_plugin_sdk::preview_of(source);
+    let is_fenced = text.len() < source.len();
+    let is_diagram = language.is_some_and(|it| it.eq_ignore_ascii_case("mermaid"));
+    if question.look.markdown && (is_diagram || !is_fenced) {
+        let source = servo_agent_plugin_sdk::without_escapes(source);
+        return written(question, Text::Preview(at), &source, width, palette);
+    }
+    let chrome = crate::markdown::Chrome::new(palette);
+    question.laid.of(Text::Preview(at), width, chrome, || {
+        let plain: Vec<String> = text
+            .lines()
+            .map(|line| servo_agent_plugin_sdk::without_escapes(line).replace('\t', "    "))
+            .collect();
+        let colors = match language {
+            Some(language) => {
+                crate::highlight::lines(crate::markdown::syntaxes(), language, &plain)
+            }
+            None => vec![None; plain.len()],
+        };
+        let rows = plain.into_iter().zip(colors).map(|(line, tokens)| {
+            let spans = match tokens {
+                Some(tokens) => crate::markdown::styled_spans(&tokens, chrome),
+                None => vec![Span::styled(line, palette.style(Role::Prose))],
+            };
+            if spans.iter().map(Span::width).sum::<usize>() <= width {
+                return spans;
+            }
+            let mut cut = cut_spans(spans, width.saturating_sub(1));
+            cut.push(Span::styled("…", palette.style(Role::Dim)));
+            cut
+        });
+        rows.collect()
+    })
+}
+
+/// The rows of the question that are in view at `area`. When it has more, the last one says
+/// which they are and how to go on.
+pub(super) fn words_in_view(
+    view: &View<'_>,
+    question: &Question,
+    lines: &[Piece],
+    width: usize,
+    area: Rect,
+) -> Vec<Piece> {
+    let rows = area.height as usize;
+    if lines.len() <= rows {
+        question.scrolled.first(0, area);
+        return lines.to_vec();
+    }
+    // What is asked stays in view below what there is to know, which scrolls.
+    let (lines, asks) = match asks_from(question, lines).filter(|at| lines.len() - at + 4 <= rows) {
+        Some(at) => lines.split_at(at),
+        None => (lines, &lines[..0]),
+    };
+    let lines = match lines.split_last() {
+        Some((last, before)) if !asks.is_empty() && is_blank(last) => before,
+        _ => lines,
+    };
+    let rows = rows - asks.len();
+    let shown = (rows - usize::from(rows > 1)).min(lines.len());
+    let first = question.scrolled.first(lines.len() - shown, area);
+    let mut drawn: Vec<Piece> = lines.iter().skip(first).take(shown).cloned().collect();
+    if rows > 1 {
+        let key = |action| view.keys.first(action).map(|key| key.caps().join("+"));
+        let keys = match (key(KeyAction::PageUp), key(KeyAction::PageDown)) {
+            (Some(up), Some(down)) => format!(", {up}/{down} to scroll"),
+            _ => String::new(),
+        };
+        let said = format!(
+            "Lines {}-{} of {}{keys}",
+            first + 1,
+            first + shown,
+            lines.len()
+        );
+        let said = clip(&said, width);
+        drawn.push(vec![Span::styled(said, view.palette.style(Role::Dim))]);
+    }
+    drawn.extend(asks.iter().cloned());
+    drawn
+}
+
+fn is_blank(row: &Piece) -> bool {
+    row.iter().all(|span| span.content.trim().is_empty())
+}
+
+/// Where in `lines`, the rows of `question`, the sentence begins that asks. `None` unless it
+/// ends a question in Markdown and has a place of its own there.
+fn asks_from(question: &Question, lines: &[Piece]) -> Option<usize> {
+    let is_last = question.look.markdown
+        && question.look.lines.is_empty()
+        && question.look.warning.is_none()
+        && question.text.trim_end().ends_with('?');
+    let gap = lines.iter().rposition(is_blank).filter(|_| is_last)?;
+    (lines.len() - gap <= 4).then_some(gap + 1)
 }
 
 /// The titles of the questions in one row of `inner` cells, and where each stands in it.
@@ -203,10 +328,8 @@ pub(super) fn preview(
 ) -> Vec<Piece> {
     let mut drawn = Vec::with_capacity(rows);
     let shown = rows.saturating_sub(1);
-    let text = question.look.previews.get(question.pick);
-    let lines = text.map_or(0, |it| {
-        servo_agent_plugin_sdk::preview_of(it).0.lines().count()
-    });
+    let looks = looks(question, question.pick, width, palette);
+    let lines = looks.len();
     let first = question
         .preview
         .first(question.pick, lines.saturating_sub(shown), area);
@@ -216,26 +339,7 @@ pub(super) fn preview(
         label.push(Span::styled(where_at, palette.style(Role::Dim)));
     }
     drawn.push(cut_spans(label, width));
-    if let Some(text) = text {
-        let chrome = crate::markdown::Chrome::new(palette);
-        let colored = question.preview.colored(question.pick, text);
-        let shown = colored.iter().skip(first).take(shown);
-        drawn.extend(shown.map(|line| {
-            let spans = match line {
-                Ok(tokens) => crate::markdown::styled_spans(tokens, chrome),
-                Err(plain) => vec![Span::styled(plain.clone(), palette.style(Role::Prose))],
-            };
-            let is_long = spans.iter().map(Span::width).sum::<usize>() > width;
-            match is_long {
-                true => {
-                    let mut cut = cut_spans(spans, width.saturating_sub(1));
-                    cut.push(Span::styled("…", palette.style(Role::Dim)));
-                    cut
-                }
-                false => spans,
-            }
-        }));
-    }
+    drawn.extend(looks.iter().skip(first).take(shown).cloned());
     drawn.resize(rows, Piece::new());
     drawn
 }

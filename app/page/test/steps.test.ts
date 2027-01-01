@@ -1,9 +1,9 @@
 import type * as Servo from "servo-protocol";
 import { expect, test } from "vitest";
-import { type Ask, askOf } from "../src/model/ask";
+import { type Ask, askOf, hasMore, partsOf } from "../src/model/ask";
 import { briefly } from "../src/model/manage";
 import { saidOf } from "../src/model/notices";
-import { answered, begun, previewOf, saidIn } from "../src/model/steps";
+import { answered, begun, isWritten, previewOf, saidIn } from "../src/model/steps";
 import { Transcript } from "../src/model/transcript";
 
 const STORAGE = {
@@ -61,4 +61,23 @@ test("a question that waits is there although it was asked before what is loaded
   // Its page has it too.
   it.putOlder([asks({ later: true })], false);
   expect(it.waiting).toHaveLength(1);
+});
+
+test("a preview in Markdown is drawn, unless all of it is code", () => {
+  for (const it of ["| a |\n|---|", "```mermaid\nflowchart LR\n```", "One\n```sql\na\n```"]) expect(isWritten(it)).toBe(true);
+  for (const it of ["```sql\na\n```", "```\n+--+\n```"]) expect(isWritten(it)).toBe(false);
+});
+
+test("a long question has the sentence at its end that asks for a title", () => {
+  expect(partsOf("- a\n- b\n\nWhich `one`?")).toEqual({ asks: "Which `one`?", before: "- a\n- b" });
+  for (const it of ["Say how\n\n- this?", "Why?\n\n- a", "x\n| a?"]) expect(partsOf(it)).toEqual({ asks: null, before: it });
+});
+
+test("a question is Markdown only when Servo says so", () => {
+  const asked = (more: object) =>
+    askOf({ kind: "question", id: "1.0", order: 1, state: "live", text: "Which one?", question_id: "q", call_id: "c", question: "- a\n\nWhich **one**?", ...more } as never, () => undefined)!;
+  const it = asked({ markdown: true });
+  expect([it.title, it.question!.words, it.tells, hasMore(it)]).toEqual(["Which one?", "- a\n\nWhich **one**?", undefined, true]);
+  expect(hasMore(asked({ markdown: true, question: "Which **one**?" }))).toBe(false);
+  expect([asked({}).question!.words, hasMore(asked({}))]).toEqual([null, true]);
 });

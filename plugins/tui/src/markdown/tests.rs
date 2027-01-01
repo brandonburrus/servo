@@ -1587,3 +1587,12 @@ fn a_table_keeps_its_edge_beside_an_emoji_sequence() {
         .collect();
     assert!(widths.windows(2).all(|two| two[0] == two[1]), "{lines:?}");
 }
+
+#[test]
+fn a_question_keeps_its_line_breaks_outside_of_code() {
+    let kept = with_line_breaks("One\ntwo\n\n| a |\n|---|\n```sh\nx\ny\n```\nend\nit");
+    assert_eq!(
+        kept,
+        "One  \ntwo\n\n| a |\n|---|\n```sh\nx\ny\n```\nend  \nit"
+    );
+}

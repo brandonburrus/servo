@@ -4347,6 +4347,12 @@ export interface EventQuestionRequested {
   later?: boolean;
   /** What there is to know before answering, under the question's words. */
   lines?: QuestionLine[];
+  /**
+   * Whether the words of the question, its `details`, and its `previews` are Markdown as
+   * GitHub reads it in a comment, which keeps line breaks, with `mermaid` fences for
+   * diagrams. Otherwise they are plain text.
+   */
+  markdown?: boolean;
   multiple?: boolean;
   /** Whether a free-form answer is one line. */
   one_line?: boolean;
@@ -4362,8 +4368,8 @@ export interface EventQuestionRequested {
   picked?: number[];
   /**
    * What each choice looks like, such as code or a layout, in the order of the choices.
-   * An empty one is none. It is shown exactly as it is, but for a
-   * [fence](preview_of) around all of it.
+   * An empty one is none. It is Markdown where `markdown` says so, and
+   * otherwise shown exactly as it is, but for a [fence](preview_of) around all of it.
    */
   previews?: string[];
   question: string;
@@ -9252,6 +9258,12 @@ export interface QuestionBlock {
   later?: boolean;
   /** What there is to know before answering, under the question's words. */
   lines?: QuestionLine[];
+  /**
+   * Whether the words of the question, its `details`, and its `previews` are Markdown as
+   * GitHub reads it in a comment, which keeps line breaks, with `mermaid` fences for
+   * diagrams. Otherwise they are plain text.
+   */
+  markdown?: boolean;
   multiple?: boolean;
   /** Whether a free-form answer is one line. */
   one_line?: boolean;
@@ -9273,8 +9285,8 @@ export interface QuestionBlock {
   picked?: number[];
   /**
    * What each choice looks like, such as code or a layout, in the order of the choices.
-   * An empty one is none. It is shown exactly as it is, but for a
-   * [fence](preview_of) around all of it.
+   * An empty one is none. It is Markdown where `markdown` says so, and
+   * otherwise shown exactly as it is, but for a [fence](preview_of) around all of it.
    */
   previews?: string[];
   question: string;
@@ -9510,6 +9522,12 @@ export interface QuestionStep {
   is_beside?: boolean;
   /** What there is to know before answering, under the question's words. */
   lines?: QuestionLine[];
+  /**
+   * Whether the words of the question, its `details`, and its `previews` are Markdown as
+   * GitHub reads it in a comment, which keeps line breaks, with `mermaid` fences for
+   * diagrams. Otherwise they are plain text.
+   */
+  markdown?: boolean;
   multiple?: boolean;
   /** Whether a free-form answer is one line. */
   one_line?: boolean;
@@ -9524,8 +9542,8 @@ export interface QuestionStep {
   picked?: number[];
   /**
    * What each choice looks like, such as code or a layout, in the order of the choices.
-   * An empty one is none. It is shown exactly as it is, but for a
-   * [fence](preview_of) around all of it.
+   * An empty one is none. It is Markdown where `markdown` says so, and
+   * otherwise shown exactly as it is, but for a [fence](preview_of) around all of it.
    */
   previews?: string[];
   question: string;
