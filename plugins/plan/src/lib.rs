@@ -9,6 +9,7 @@
 
 mod adornment;
 mod command;
+mod files;
 mod folder;
 mod goal;
 mod help;

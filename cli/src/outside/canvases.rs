@@ -10,10 +10,11 @@ use serde_json::{Map, Value, json};
 use servo_agent_plugin_canvas::page_in;
 use servo_agent_plugin_sdk::protocol::plugins::{
     ActOnCanvas, Ask, CanvasResult, CloseCanvas, Done, OfferedCanvas, OpenCanvas, StartCanvas,
-    UpdateCanvas,
+    StopCanvas, UpdateCanvas,
 };
 use servo_agent_plugin_sdk::{
-    Canvas, CanvasAction, CanvasLink, CanvasSpec, Error, Result, SessionCanvases, SessionCtx,
+    Canvas, CanvasAction, CanvasLink, CanvasOpened, CanvasSpec, Error, Result, SessionCanvases,
+    SessionCtx,
 };
 
 use super::{Held, calls, locked};
@@ -40,8 +41,12 @@ pub(super) fn pages(folder: &Path, canvases: &[OfferedCanvas]) -> Result<BTreeMa
             }
             compiled(input).map_err(|why| fail(&format!("has an input that {why}")))?;
         }
-        let page = page_in(folder, &it.page)
-            .map_err(|error| fail(&format!("cannot be shown: {}", error.message())))?;
+        // Without one, it has a server of its own, which it names when it is opened.
+        let page = match it.page.is_empty() {
+            true => String::new(),
+            false => page_in(folder, &it.page)
+                .map_err(|error| fail(&format!("cannot be shown: {}", error.message())))?,
+        };
         if pages.insert(it.name.clone(), page).is_some() {
             return Err(fail("is there twice"));
         }
@@ -87,13 +92,13 @@ pub(super) struct Board {
 }
 
 impl Board {
-    async fn ask<A: Ask<Reply = CanvasResult>>(&self, ask: &A) -> Result<Value> {
+    async fn ask<A: Ask<Reply = CanvasResult>>(&self, ask: &A) -> Result<CanvasResult> {
         let held = self.held.upgrade();
         let held = held.ok_or_else(|| Error::Invalid("the plugin is gone".to_owned()))?;
         let running = held.running().ok_or_else(|| held.fail("is not running"))?;
         let done = tokio::time::timeout(TO_DO, running.call(ask)).await;
         let late = |_| held.fail("did not answer within 60 seconds");
-        Ok(done.map_err(late)??.result)
+        done.map_err(late)?
     }
 }
 
@@ -118,11 +123,29 @@ impl Canvas for Board {
         page.ok_or_else(|| Error::Invalid("the plugin of this canvas is gone".to_owned()))
     }
 
-    async fn open(&self, _ctx: &SessionCtx, input: Value) -> Result<Value> {
+    async fn open(&self, _ctx: &SessionCtx, input: Value) -> Result<CanvasOpened> {
         let mut start = StartCanvas::default();
         start.name.clone_from(&self.offered.name);
         start.input = fitting(&self.offered.input, input)?;
-        self.ask(&start).await
+        let done = self.ask(&start).await?;
+        let opened = match (done.address, self.offered.page.is_empty()) {
+            (Some(address), true) => CanvasOpened::at(address),
+            (None, false) => CanvasOpened::with(done.result),
+            (None, true) => {
+                return Err(Error::Invalid(format!(
+                    "the canvas {} has no page, so what opens it has to return the url of one",
+                    self.offered.name
+                )));
+            }
+            (Some(_), false) => {
+                return Err(Error::Invalid(format!(
+                    "the canvas {} has both a page and a url, and can have only one",
+                    self.offered.name
+                )));
+            }
+        };
+        let title = done.title.filter(|it| !it.trim().is_empty());
+        Ok(opened.with_title(title))
     }
 
     async fn act(&self, _ctx: &SessionCtx, action: &str, input: Value) -> Result<Value> {
@@ -132,7 +155,24 @@ impl Canvas for Board {
         act.name.clone_from(&self.offered.name);
         action.clone_into(&mut act.action);
         act.input = fitting(&offered.input, input)?;
-        self.ask(&act).await
+        Ok(self.ask(&act).await?.result)
+    }
+
+    fn closed(&self, _ctx: &SessionCtx) {
+        let Some(held) = self.held.upgrade() else {
+            return;
+        };
+        let Some(runtime) = held.runtime() else {
+            return;
+        };
+        let mut stop = StopCanvas::default();
+        stop.name.clone_from(&self.offered.name);
+        runtime.spawn(async move {
+            // What it does when nobody looks any more is its own affair.
+            if let Some(running) = held.running() {
+                let _ = tokio::time::timeout(TO_DO, running.call(&stop)).await;
+            }
+        });
     }
 }
 
@@ -158,6 +198,18 @@ pub(super) fn tell(canvases: &dyn SessionCanvases, ctx: &SessionCtx, link: &Canv
     };
     for app in link.surfaces() {
         app.changed(&all);
+    }
+}
+
+/// Have those of `own` that are open led to the program that runs now.
+pub(super) async fn again(
+    canvases: &dyn SessionCanvases,
+    ctx: &SessionCtx,
+    own: Vec<OfferedCanvas>,
+) {
+    if let Some(ctx) = keeper(ctx) {
+        let names: Vec<String> = own.into_iter().map(|it| it.name).collect();
+        canvases.started_again(&ctx, &names).await;
     }
 }
 

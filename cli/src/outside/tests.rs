@@ -3,8 +3,8 @@ use std::fs;
 use servo_agent_plugin_sdk::protocol::connection;
 use servo_agent_plugin_sdk::testing::FakeSession;
 use servo_agent_plugin_sdk::{
-    EndReason, HostContext, SessionInfo, SessionState, Sessions, SwitchTo, Switched, TurnReason,
-    Warning,
+    CanvasOpened, EndReason, HostContext, SessionInfo, SessionState, Sessions, SwitchTo, Switched,
+    TurnReason, Warning,
 };
 
 use super::*;
@@ -389,6 +389,9 @@ impl SessionCanvases for Keeps {
     ) -> Result<connection::CanvasPage> {
         Ok(connection::CanvasPage::default())
     }
+    async fn started_again(&self, _: &SessionCtx, names: &[String]) {
+        locked(&self.asked).push(format!("again {}", names.join(" ")));
+    }
     fn keep(&self, _: &SessionCtx, _: connection::KeepForCanvas) -> Result<()> {
         Ok(())
     }
@@ -453,7 +456,8 @@ async fn the_canvases_of_a_plugin_are_offered_and_lead_to_its_program() {
     assert_eq!(board.page().await.unwrap(), "<p>as it was started</p>");
 
     let ctx = it.ctx();
-    assert_eq!(board.open(&ctx, Value::Null).await.unwrap(), json!([1]));
+    let opened = board.open(&ctx, Value::Null).await.unwrap();
+    assert_eq!(opened, CanvasOpened::with(json!([1])));
     assert_eq!(
         board.act(&ctx, "merge", json!({"n": 1})).await.unwrap(),
         Value::Null
@@ -462,6 +466,44 @@ async fn the_canvases_of_a_plugin_are_offered_and_lead_to_its_program() {
     let odd = board.open(&ctx, json!({"env": 1})).await.unwrap_err();
     assert!(odd.message().contains("does not fit"), "{odd:?}");
     assert!(board.act(&ctx, "none", Value::Null).await.is_err());
+}
+
+const LIVE: &str = r#"
+number() { rest=${line#*\"$1\":}; echo "$rest" | sed 's/[^0-9].*//'; }
+echo '{"id": 1, "method": "join", "params": {"protocol": 1, "canvases": [{"name": "live"}, {"name": "page", "page": "board.html"}]}}'
+while read -r line; do
+  echo "$line" >> heard
+  case "$line" in
+    *canvas.start*'"n":1'*) echo '{"id": '$(number id)', "result": {"address": "http://127.0.0.1:4000/", "title": "Now"}}' ;;
+    *canvas.start*'"n":2'*) echo '{"id": '$(number id)', "result": {}}' ;;
+    *canvas.start*) echo '{"id": '$(number id)', "result": {"address": "http://127.0.0.1:4000/"}}' ;;
+    *canvas.stop*) echo '{"id": '$(number id)', "result": {}}' ;;
+  esac
+done
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_canvas_without_a_page_says_where_its_server_is() {
+    let it = Setup::new(LIVE);
+    fs::write(it.held.folder.path.join("board.html"), "").unwrap();
+    it.register(Registering::Anew).await.unwrap();
+    let ctx = it.ctx();
+    it.held.open(it.ctx(), None, it.temp.path());
+    let joined = locked(&it.held.joined).clone().unwrap();
+    let boards = joined.canvases.into_iter().map(|offered| canvases::Board {
+        held: Arc::downgrade(&it.held),
+        offered,
+    });
+    let boards: Vec<_> = boards.collect();
+    let opened = boards[0].open(&ctx, json!({"n": 1})).await.unwrap();
+    let at = CanvasOpened::at("http://127.0.0.1:4000/").with_title(Some("Now".to_owned()));
+    assert_eq!(opened, at);
+    let none = boards[0].open(&ctx, json!({"n": 2})).await.unwrap_err();
+    assert!(none.message().contains("return the url"), "{none:?}");
+    let both = boards[1].open(&ctx, Value::Null).await.unwrap_err();
+    assert!(both.message().contains("only one"), "{both:?}");
+    boards[0].closed(&ctx);
+    it.wait("heard", "canvas.stop");
 }
 
 #[test]

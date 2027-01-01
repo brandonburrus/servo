@@ -187,3 +187,138 @@ test("the canvas of a plugin opens with its command, for the model, and from the
     await app.click('aside button[aria-label="Open a canvas"]');
     await app.box('aside .pop [role="menuitem"]', "Notes");
   }));
+
+/** A plugin with a server of its own, whose page is told of each change. */
+const LIVE = `
+import { createServer } from "node:http";
+import { createHash } from "node:crypto";
+import { createCanvas, joinSession } from "servo-agent-plugin-sdk";
+let server, count = 0, seen = new Set();
+const PAGE = \`<!doctype html><title>Live</title><style>button{position:fixed;inset:0 0 auto;height:120px;width:100%}p{margin-top:140px}</style>
+<button>Add</button><p id="at"></p><p id="socket"></p><p id="tries"></p><a href="https://example.com/a">More</a>
+<script>
+const at = document.getElementById("at");
+new EventSource("/events").onmessage = (it) => { at.textContent = "count is " + it.data + " for " + new URLSearchParams(location.search).get("team"); };
+document.querySelector("button").onclick = () => fetch("/add", { method: "POST" });
+const socket = new WebSocket(location.origin.replace("http", "ws") + "/socket");
+socket.onmessage = (it) => { document.getElementById("socket").textContent = "socket says " + it.data; };
+fetch("OUTSIDE/fetch").then(() => "got out", () => "stayed in").then((said) => { document.getElementById("tries").textContent = said + " " + typeof RTCPeerConnection; });
+try { top.location.href = "OUTSIDE/top"; } catch {}
+setTimeout(() => { location.href = "OUTSIDE/leaves".replace("localhost", "127.0.0.1"); }, 100);
+</script><img src="OUTSIDE/img">\`;
+const live = createCanvas({
+  name: "live", title: "Live", about: "A number that changes",
+  input: { type: "object", properties: { team: { type: "string" } } },
+  async open({ team = "all" }) {
+    server ??= await new Promise((done) => {
+      const it = createServer((request, response) => {
+        if (request.url === "/events") {
+          response.writeHead(200, { "Content-Type": "text/event-stream" });
+          seen.add(response);
+          return response.write(\`data: \${count}\\n\\n\`);
+        }
+        if (request.url === "/add" && request.headers.origin === "http://" + request.headers.host) {
+          count += 1;
+          for (const one of seen) one.write(\`data: \${count}\\n\\n\`);
+          return response.end();
+        }
+        response.setHeader("Content-Type", "text/html");
+        response.end(PAGE);
+      });
+      it.on("upgrade", (request, socket) => {
+        const accept = createHash("sha1").update(request.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+        socket.write("HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: " + accept + "\\r\\n\\r\\n");
+        socket.write(Buffer.concat([Buffer.from([0x81, 5]), Buffer.from("hello")]));
+      });
+      it.listen(0, "127.0.0.1", () => done(it));
+    });
+    return { url: \`http://127.0.0.1:\${server.address().port}/?team=\${team}\`, title: "Live " + team };
+  },
+  close: ({ session }) => session.log("the canvas was closed"),
+  actions: { add: { about: "Add to it", reads: true, run: () => { count += 10; for (const one of seen) one.write(\`data: \${count}\\n\\n\`); } } },
+});
+await joinSession({ canvases: [live] });
+`;
+
+test("the page of a plugin's own server is live, and reaches that server and nothing else", { timeout: 60_000 }, async () => {
+  const came: string[] = [];
+  const outside = createServer((request, response) => {
+    came.push(request.url!);
+    response.setHeader("Access-Control-Allow-Origin", "*");
+    response.end("ok");
+  });
+  await new Promise<void>((done) => outside.listen(0, "127.0.0.1", done));
+  const plugin = LIVE.replaceAll("OUTSIDE", `http://localhost:${(outside.address() as AddressInfo).port}`);
+  try {
+    await inApp({
+      plugin: "live", files: { "live/plugin.ts": plugin },
+      replies: [
+        { run: ["canvas open live --team web"] }, { text: "One." }, { run: ["canvas do live add; sleep 0.5; canvas read live"] }, { text: "Two." },
+        { run: ["sleep 0.5; canvas read live"] }, { text: "Three." }, { run: ["canvas close live"] }, { text: "Four." },
+      ],
+    }, async (app) => {
+      await app.send("Show it");
+      await app.says("One.");
+      await app.box("aside .segs .sg.on", "Live web");
+      const frame = await app.box(".cv.on iframe");
+      await app.page.click({ x: frame.left + 60, y: frame.top + 60 });
+      await app.send("Add to it");
+      await app.says("Two.");
+      for (const it of ["count is 11 for web", "socket says hello", "stayed in undefined", "could not be loaded", "reaches only the server"]) expect(heard(app)).toContain(it);
+
+      // The plugin starts again with another server, and the page is there again.
+      writeFileSync(join(app.world.project, "live/plugin.ts"), plugin.replace("count = 0", "count = 50"));
+      await app.send("/reload");
+      await app.send("Read it");
+      await app.says("Three.");
+      await expect.poll(() => heard(app)).toContain("count is 50 for web");
+      await app.send("Close it");
+      await app.says("Four.");
+      await app.says("The canvas was closed");
+      await app.click('aside button[aria-label="Open a canvas"]');
+      await app.click('aside .pop [role="menuitem"]', "Live web");
+      await app.box(".cv.on iframe");
+      expect(came).toEqual([]);
+    });
+  } finally {
+    outside.close();
+  }
+});
+
+/** As one of Copilot's examples is written: its SDK is not installed, and each canvas starts a server. */
+const OF_COPILOT = `
+import { createServer } from "node:http";
+import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
+const servers = new Map();
+const session = await joinSession({
+  tools: [{ name: "countUp", description: "Counts", parameters: { type: "object", properties: { by: { type: "number" } } }, skipPermission: true, handler: async ({ by }) => ({ textResultForLlm: "up " + by, resultType: "success" }) }],
+  commands: [{ name: "count", description: "Say the count", handler: async ({ args }) => { await session.log("counted " + args); } }],
+  canvases: [createCanvas({
+    id: "my_counter", displayName: "Counter", description: "A counter",
+    actions: [{ name: "getCount", description: "Read it", handler: async ({ instanceId }) => { if (!servers.has(instanceId)) throw new CanvasError("gone", "none"); return { count: 7 }; } }],
+    open: async ({ instanceId, session: { workingDirectory } }) => {
+      const server = createServer((_, response) => response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end("<h1>Counter in " + workingDirectory.split("/").at(-1) + "</h1>"));
+      await new Promise((done) => server.listen(0, "127.0.0.1", done));
+      servers.set(instanceId, server);
+      return { title: "Counter", url: "http://127.0.0.1:" + server.address().port + "/" };
+    },
+    onClose: async ({ instanceId }) => { servers.get(instanceId)?.close(); servers.delete(instanceId); },
+  })],
+});
+session.on("session.idle", () => {});
+if (session.rpc?.nothing) try { await session.rpc.canvas.open({}); } catch (error) { await session.log(error.message); }
+`;
+
+test("an extension for Copilot shows its canvas as it is", () =>
+  inApp({
+    plugin: "counter", files: { "counter/extension.mjs": OF_COPILOT },
+    replies: [{ run: ["canvas open my-counter; canvas read my-counter; canvas do my-counter get-count; count-up --by 3"] }, { text: "One." }],
+  }, async (app) => {
+    await app.send("Show it");
+    await app.says("One.");
+    for (const it of ["Counter in ", '"count": 7', "up 3"]) expect(heard(app)).toContain(it);
+    await app.box(".cv.on iframe");
+    await app.says("Servo has no session.rpc.canvas.open");
+    await app.send("/count to");
+    await app.says("Counted to");
+  }));

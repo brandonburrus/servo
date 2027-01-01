@@ -17,6 +17,7 @@ fn main() {
             "copied_files",
             "drag",
             "open_link",
+            "reach_canvas",
             "reveal",
             "edit",
             "look",

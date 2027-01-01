@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Canvas</title>
+<style>html,body{height:100%;margin:0;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style>
+<script>
+// Around the page of a canvas that comes from the server of its plugin. Its policy, which comes with it as a header, has
+// the port of that server in it, so the page can leave for nothing else. The app's own policy can't know the port.
+let has = false;
+addEventListener("message", (event) => {
+  const [app] = event.ports;
+  if (has || event.source !== parent || !app) return;
+  has = true;
+  const { address, theme } = event.data;
+  const frame = document.createElement("iframe");
+  // It has an origin of its own, which is how it reaches its server.
+  frame.sandbox = "allow-scripts allow-same-origin allow-forms";
+  frame.allow = "";
+  frame.referrerPolicy = "no-referrer";
+  frame.title = document.title;
+  frame.style.colorScheme = theme;
+  let page = null;
+  // It can load itself again, and what it was before is gone then.
+  frame.onload = () => {
+    page?.close();
+    const { port1, port2 } = new MessageChannel();
+    page = port1;
+    page.onmessage = ({ data }) => app.postMessage(data);
+    frame.contentWindow.postMessage({}, new URL(address).origin, [port2]);
+  };
+  app.onmessage = ({ data }) => {
+    if (data.theme) frame.style.colorScheme = data.theme;
+    else page?.postMessage(data);
+  };
+  frame.src = address;
+  document.body.append(frame);
+});
+</script>
+<body>

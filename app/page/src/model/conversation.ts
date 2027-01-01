@@ -260,6 +260,7 @@ export class Conversation extends Store {
     shows: (name, isFirst) => isFirst && this.panel === null && !this.isPanelOpen && this.showPanel(true, canvasTab(name)),
     goes: (name) => this.showPanel(true, canvasTab(name)),
     fails: (problem) => this.stage.is !== "needs" && this.fail(problem),
+    reaches: async (address) => this.desk.host.reaches?.(address),
   });
   /** The session that the running command changed to. What it sends goes there. */
   private goesOnIn: Conversation | null = null;

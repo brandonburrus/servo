@@ -293,7 +293,7 @@ pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
         // The page is its own and never leaves for another one.
         .on_navigation(canvases::is_own)
-        .proxy_url(canvases::nowhere())
+        .proxy_url(canvases::proxy())
         .initialization_script_for_all_frames(canvases::NO_DIRECT)
         .on_web_resource_request(guard)
         .build()?;

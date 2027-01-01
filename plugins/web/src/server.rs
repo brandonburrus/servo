@@ -57,6 +57,13 @@ const FRAME_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline' blob:
     style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; \
     base-uri 'none'; sandbox allow-scripts; frame-ancestors 'self'";
 
+/// What the page from the server of a plugin is shown in. The port of that server is in its address, as `?port=`, and
+/// in place of `PORT` in its policy.
+const LIVE: &str = "/live.html";
+/// The same as in `app/shell/live-policy.txt`.
+const LIVE_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
+    frame-src http://127.0.0.1:PORT; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+
 /// Where the one connection is.
 const CONNECT: &str = "/connect";
 /// Where a page of the settings asks for the browsers, and changes who they are.
@@ -296,10 +303,17 @@ impl Web {
 /// that of the site.
 async fn guard(State(here): State<Arc<Here>>, request: Request, next: Next) -> Response {
     let asked = one(request.headers(), &header::HOST);
-    let policy = if request.uri().path() == FRAME {
-        FRAME_POLICY
-    } else {
-        POLICY
+    let port = request
+        .uri()
+        .query()
+        .and_then(|it| it.strip_prefix("port="));
+    let policy = match (request.uri().path(), port.map(str::parse::<u16>)) {
+        (LIVE, Some(Ok(port))) => {
+            let policy = LIVE_POLICY.replace("PORT", &port.to_string());
+            HeaderValue::from_str(&policy).expect("a number is fine in a header")
+        }
+        (LIVE | FRAME, _) => HeaderValue::from_static(FRAME_POLICY),
+        _ => HeaderValue::from_static(POLICY),
     };
     let mut answer = if asked == Some(here.host.as_str()) {
         next.run(request).await
@@ -318,7 +332,6 @@ async fn guard(State(here): State<Arc<Here>>, request: Request, next: Next) -> R
     };
     let headers = answer.headers_mut();
     for (name, value) in [
-        ("content-security-policy", policy),
         ("x-content-type-options", "nosniff"),
         ("referrer-policy", "no-referrer"),
         ("cross-origin-opener-policy", "same-origin"),
@@ -326,6 +339,7 @@ async fn guard(State(here): State<Arc<Here>>, request: Request, next: Next) -> R
     ] {
         headers.insert(name, HeaderValue::from_static(value));
     }
+    headers.insert("content-security-policy", policy);
     answer
 }
 

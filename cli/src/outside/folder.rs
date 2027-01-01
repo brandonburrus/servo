@@ -28,9 +28,14 @@ const ENTRIES: [&str; 6] = [
     "index.js",
 ];
 
+/// The files that are an extension for GitHub Copilot. It gets what it takes for granted from the
+/// SDK here, so that its tools and canvases work as they are.
+const OF_COPILOT: [&str; 3] = ["extension.mjs", "extension.js", "extension.cjs"];
+const COPILOT_LOADER: &str = "copilot-loader.js";
+
 /// The package that Servo puts beside a plugin.
 const SDK: &str = "servo-agent-plugin-sdk";
-const SDK_FILES: [(&str, &str); 3] = [
+const SDK_FILES: [(&str, &str); 5] = [
     (
         "package.json",
         include_str!("../../assets/plugin-sdk/package.json"),
@@ -39,6 +44,14 @@ const SDK_FILES: [(&str, &str); 3] = [
     (
         "index.d.ts",
         include_str!("../../assets/plugin-sdk/index.d.ts"),
+    ),
+    (
+        "copilot.js",
+        include_str!("../../assets/plugin-sdk/copilot.js"),
+    ),
+    (
+        COPILOT_LOADER,
+        include_str!("../../assets/plugin-sdk/copilot-loader.js"),
     ),
 ];
 
@@ -84,6 +97,11 @@ pub(super) struct Folder {
     env: Vec<String>,
 }
 
+fn is_of_copilot(script: &Path) -> bool {
+    let name = script.file_name().and_then(|name| name.to_str());
+    name.is_some_and(|name| OF_COPILOT.contains(&name))
+}
+
 fn refused(path: &Path, why: impl std::fmt::Display) -> Fail {
     Fail::new(
         format!("the plugin {} cannot be loaded: {why}", path.display()),
@@ -119,7 +137,10 @@ impl Folder {
         let command = match package.servo.command.as_slice() {
             [] => {
                 let named = package.main.as_deref().map(|main| path.join(main));
-                let mut entries = ENTRIES.iter().map(|name| path.join(name));
+                let mut entries = ENTRIES
+                    .iter()
+                    .chain(&OF_COPILOT)
+                    .map(|name| path.join(name));
                 let entry = match named {
                     Some(main) => Some(main).filter(|main| main.is_file()),
                     None => entries.find(|entry| entry.is_file()),
@@ -165,12 +186,21 @@ impl Folder {
                 ],
             ),
             Err(missing) => match program::find("bun", cwd) {
+                Ok(_) if is_of_copilot(script) => {
+                    let why = "an extension for GitHub Copilot needs Node, and there is only Bun";
+                    return Err(refused(&self.path, why));
+                }
                 Ok(bun) => (bun, &["run"]),
                 Err(_) => return Err(refused(&self.path, missing)),
             },
         };
         let mut command = Command::new(name);
-        command.args(arguments).arg(script);
+        command.args(arguments);
+        if is_of_copilot(script) {
+            let sdk = self.path.join("node_modules").join(SDK);
+            command.arg("--import").arg(sdk.join(COPILOT_LOADER));
+        }
+        command.arg(script);
         Ok(command)
     }
 

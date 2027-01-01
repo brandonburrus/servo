@@ -104,7 +104,21 @@
     "CanvasResult": {
       "additionalProperties": false,
       "properties": {
-        "result": true
+        "address": {
+          "description": "Where the plugin's own server has the page, on this computer. Only for a canvas that\nis opened and has no page in the plugin's folder.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "result": true,
+        "title": {
+          "description": "What a canvas that is opened is called from now on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
       },
       "type": "object"
     },
@@ -1068,6 +1082,17 @@
       },
       "type": "object"
     },
+    "StopCanvas": {
+      "additionalProperties": false,
+      "description": "The canvas with this name was closed, so a server that it has is not needed.",
+      "properties": {
+        "name": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "StoreScope": {
       "description": "Who shares what a plugin keeps.",
       "oneOf": [
@@ -1233,6 +1258,15 @@
       },
       "reply": {
         "$ref": "#/$defs/CanvasResult"
+      }
+    },
+    "canvas.stop": {
+      "from": "servo",
+      "params": {
+        "$ref": "#/$defs/StopCanvas"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
       }
     },
     "canvas.update": {

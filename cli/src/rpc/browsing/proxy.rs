@@ -5,34 +5,18 @@ use std::sync::Weak;
 use std::time::Duration;
 
 use servo_agent_plugin_sdk::HostPort;
-use tokio::io::{
-    AsyncBufRead, AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, copy,
-    copy_bidirectional, split,
-};
+use servo_agent_plugin_sdk::helpers::http::{head, is_named, value, written};
+use tokio::io::{AsyncWriteExt as _, BufReader, copy, copy_bidirectional, split};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
 
 use super::reach::Refused;
 use crate::rpc::App;
 
-/// The most that the lines before a body may take, as in Chromium.
-const HEAD_MOST: u64 = 256 * 1024;
-
 /// How long a request may take to be there.
 const HEAD_WITHIN: Duration = Duration::from_secs(30);
 
 const CONNECTS_WITHIN: Duration = Duration::from_secs(20);
-
-/// What is between this proxy and one end, and not meant for the other.
-const HOPS: &[&str] = &[
-    "connection",
-    "keep-alive",
-    "proxy-authenticate",
-    "proxy-authorization",
-    "proxy-connection",
-    "te",
-    "upgrade",
-];
 
 /// Take connections until the app is gone.
 pub(super) async fn serve(app: Weak<App>, listener: TcpListener) {
@@ -63,7 +47,7 @@ async fn pass(app: &App, client: TcpStream) -> std::io::Result<()> {
         return refuse(&mut client, "400 Bad Request", "").await;
     };
     let profiles = &app.browsing.profiles;
-    let password = request.value("proxy-authorization");
+    let password = value(request.headers, "proxy-authorization");
     let Some((profile, reach)) = password.and_then(|it| profiles.behind(it)) else {
         // Chromium asks the app for it then, which has one for each profile and none for what
         // Chromium wants by itself.
@@ -121,26 +105,6 @@ async fn connect(addresses: &[SocketAddr]) -> Option<TcpStream> {
         }
     }
     None
-}
-
-/// The lines before the body, or nothing when they do not end as they should.
-async fn head(from: &mut (impl AsyncBufRead + Unpin)) -> std::io::Result<Option<Vec<Vec<u8>>>> {
-    let mut from = from.take(HEAD_MOST);
-    let mut lines = Vec::new();
-    loop {
-        let mut line = Vec::new();
-        from.read_until(b'\n', &mut line).await?;
-        if line.pop() != Some(b'\n') {
-            return Ok(None);
-        }
-        if line.last() == Some(&b'\r') {
-            line.pop();
-        }
-        if line.is_empty() {
-            return Ok((!lines.is_empty()).then_some(lines));
-        }
-        lines.push(line);
-    }
 }
 
 async fn refuse(
@@ -209,11 +173,6 @@ impl<'a> Request<'a> {
         }
     }
 
-    fn value(&self, name: &str) -> Option<&str> {
-        let line = self.headers.iter().find(|it| is_named(it, &[name]))?;
-        Some(std::str::from_utf8(line).ok()?.split_once(':')?.1.trim())
-    }
-
     /// The lines for the server. It closes the connection behind its answer, so that the next
     /// request, which can be for another site, is looked at as well.
     fn passed_on(&self) -> Vec<u8> {
@@ -234,24 +193,6 @@ fn answered(lines: &[Vec<u8>]) -> Vec<u8> {
         Some((first, headers)) => written(first, headers.iter()),
         None => Vec::new(),
     }
-}
-
-fn written<'a>(first: &[u8], headers: impl Iterator<Item = &'a Vec<u8>>) -> Vec<u8> {
-    let mut all = first.to_vec();
-    for line in headers.filter(|it| !is_named(it, HOPS)) {
-        all.extend_from_slice(b"\r\n");
-        all.extend_from_slice(line);
-    }
-    all.extend_from_slice(b"\r\nConnection: close\r\n\r\n");
-    all
-}
-
-fn is_named(line: &[u8], names: &[&str]) -> bool {
-    let name = line.split(|it| *it == b':').next().unwrap_or_default();
-    let name = name.trim_ascii();
-    names
-        .iter()
-        .any(|it| name.eq_ignore_ascii_case(it.as_bytes()))
 }
 
 #[cfg(test)]

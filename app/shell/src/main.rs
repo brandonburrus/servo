@@ -66,6 +66,7 @@ fn main() {
             commands::copied_files,
             commands::drag,
             commands::open_link,
+            commands::reach_canvas,
             commands::reveal,
             commands::edit,
             commands::look,
