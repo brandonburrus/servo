@@ -3588,6 +3588,10 @@ const RECORDED_LOGS: &[(&str, &[u8])] = &[
         "0.33.2",
         include_bytes!("../../tests/fixtures/logs/0.33.2.jsonl"),
     ),
+    (
+        "0.34.0",
+        include_bytes!("../../tests/fixtures/logs/0.34.0.jsonl"),
+    ),
 ];
 
 /// Seed a session directory with a release's log and the one blob its
