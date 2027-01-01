@@ -18,7 +18,7 @@ test("a drawing for a canvas has the colors of the canvas, so it is right in lig
   for (const text of ['pie\n  "A" : 3\n  "B" : 1', "xychart-beta\n  x-axis [a, b]\n  bar [1, 2]\n  line [2, 1]", "flowchart LR\n  A --> B{Ok?}", "gantt\n  section A\n  One : a, 2026-01-01, 2d"]) {
     const svg = await draw(text);
     expect(svg, text).toMatch(/^<svg .*<\/svg>$/s);
-    expect(svg.match(/#(46a3e3|84bd5e|eab053|a078e1|5cb2aa|e57c54|e6e4ea|0d0f12|aaa6b2)/gi), text).toBeNull();
+    expect(svg.match(/#(46a3e3|84bd5e|eab053|a078e1|5cb2aa|e57c54|e6e8ea|121315|a2a5a9)/gi), text).toBeNull();
     for (const [, name] of svg.matchAll(/var\(--([\w-]+)\)/g)) if (!name!.startsWith("_")) expect(css, `${text}: ${name}`).toContain(`--${name}:`);
   }
   expect(await draw('pie\n  "A" : 3')).toContain("var(--s4)");
