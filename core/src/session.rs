@@ -113,6 +113,7 @@ use crate::hooks::{AfterMessage, HookChain, HookText, Verdict};
 use crate::keyed;
 use crate::metering::Meter;
 use crate::names::{self, Elsewhere, FirstNames, Names};
+use crate::others;
 use crate::outside;
 use crate::permissions::{
     History, InShell, Permissions, Remembered, Surroundings, hardened_git_env,
@@ -4445,7 +4446,9 @@ impl Session {
         {
             self.place.tree.attention().owner_spoke(sent);
         }
+        // What another session wrote goes on holding until the model has read it.
         if self.depth() == 0
+            && !self.turn.steering.has_one_of_a_session()
             && self
                 .permissions
                 .release_from_senders(sent.map(crate::attention::Moment::at))
@@ -4491,6 +4494,7 @@ impl Session {
             pass.name(&mut from);
         }
         self.place.outside.store(true, Ordering::SeqCst);
+        let note = others::sender(&from).map(others::arrived);
         self.record_message(CommittedPayload::OutsideMessage {
             msg_id: MsgId::from(self.mint("msg")),
             content: outside::fenced(&from, attachments, text.clone()),
@@ -4498,6 +4502,9 @@ impl Session {
             steered,
             queue_id,
         });
+        if let Some(note) = note {
+            self.record_quietly(note, steered);
+        }
         text
     }
 

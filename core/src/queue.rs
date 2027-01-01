@@ -121,6 +121,14 @@ impl Board {
         self.lists().outside.get(id).cloned()
     }
 
+    /// Whether a message that another session wrote waits to be read.
+    pub(crate) fn has_one_of_a_session(&self) -> bool {
+        let lists = self.lists();
+        let waiting = lists.steered.iter().chain(&lists.queued);
+        let mut from = waiting.filter_map(|message| lists.outside.get(&message.id));
+        from.any(|from| crate::others::sender(from).is_some())
+    }
+
     /// The turn that the message its sender called `id` was to be read in, and whether it was
     /// steered into it, if there was one.
     pub(crate) fn sent(&self, id: &QueueId) -> Option<(TurnId, bool)> {

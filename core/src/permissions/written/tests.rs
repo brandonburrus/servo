@@ -77,7 +77,11 @@ fn entries_only_narrow_and_relative_ones_stay_in_their_checkout() {
     let mut written = Written::default();
     written.add(limits(PermissionMode::All).with_entries(vec![
         entry(PermissionKind::Command, "rm *", PermissionVerdict::Allow),
-        entry(PermissionKind::Command, "git push *", PermissionVerdict::Deny),
+        entry(
+            PermissionKind::Command,
+            "git push *",
+            PermissionVerdict::Deny,
+        ),
         entry(PermissionKind::File, "infra/**", PermissionVerdict::Ask),
     ]));
     let hold = |here: &str| {
@@ -127,7 +131,11 @@ fn a_sandbox_is_needed_where_the_one_that_wrote_has_one() {
     assert!(holdable(confined.clone(), Some(&loose), Some(&[])).is_none());
     // Which paths are closed here is not known.
     assert!(holdable(confined.clone(), Some(&posture(open())), None).is_none());
-    let held = holdable(confined, Some(&posture(open())), Some(&[PathBuf::from("/a")]));
+    let held = holdable(
+        confined,
+        Some(&posture(open())),
+        Some(&[PathBuf::from("/a")]),
+    );
     let held = held.expect("both are confined");
     assert_eq!(held.closed, [PathBuf::from("/c")]);
     assert!(!held.offline);

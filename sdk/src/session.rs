@@ -1369,6 +1369,19 @@ pub trait SessionDriver: SessionOps {
             "this session cannot be asked".to_owned(),
         ))
     }
+    /// Take the message that the model of another session of the owner's wrote.
+    ///
+    /// # Errors
+    ///
+    /// The session takes none, cannot be held to the limits of the one that wrote, or got as
+    /// many as the owner lets go between two sessions without a word from them.
+    async fn tell_other(
+        &self,
+        told: &crate::protocol::connection::TellSession,
+    ) -> Result<Delivery> {
+        let _ = told;
+        Err(crate::Error::Invalid("it takes no messages".to_owned()))
+    }
     /// Answer the pending request named `approval_id`. A request that is not
     /// pending is refused, so a late or repeated answer grants nothing.
     async fn resolve_approval(

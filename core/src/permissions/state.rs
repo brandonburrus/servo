@@ -651,11 +651,20 @@ impl Permissions {
 
     /// Hold the session and its agents to the `limits` of the session `from` too, and record
     /// that.
-    pub(crate) fn hold_to_sender(&self, from: SessionId, limits: SessionLimits) -> Result<()> {
+    pub(crate) fn hold_to_sender(
+        &self,
+        from: SessionId,
+        title: Option<String>,
+        limits: SessionLimits,
+    ) -> Result<()> {
         let mut state = self.change();
         state.chose.hold(limits.clone());
         state.written_at = Some(Instant::now());
-        state.commit(CommittedPayload::SessionHeld { from, limits })
+        state.commit(CommittedPayload::SessionHeld {
+            from,
+            title,
+            limits,
+        })
     }
 
     /// The owner wrote at `sent`, so nothing of a session that wrote before holds any more.

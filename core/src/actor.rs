@@ -23,7 +23,7 @@ use futures::future::BoxFuture;
 use servo_agent_sdk::BackgroundEntryState;
 use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::protocol::connection::{
-    AskSession, HandoffDraft, HandoffTo, OUTPUT_PART_MOST, OutputPart, SessionAnswer,
+    AskSession, HandoffDraft, HandoffTo, OUTPUT_PART_MOST, OutputPart, SessionAnswer, TellSession,
 };
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AnswerResult, Attachment, BTW_PURPOSE, BackgroundProcesses,
@@ -643,6 +643,7 @@ pub(crate) fn launch(
     // the session, so it is supervised where the parent's close and the watcher
     // that answers ctrl-c are polled rather than beside them.
     let attached = session.place().tree.attached_env();
+    let offline = Arc::clone(&session.place().offline);
     let driver = children.spawn_driver(drive(
         session,
         ids,
@@ -677,6 +678,8 @@ pub(crate) fn launch(
         fanout,
         idle,
         watch,
+        telling: tokio::sync::Mutex::new(()),
+        offline,
     });
     let driven: Weak<Driven> = Arc::downgrade(&driver_handle);
     names.skills.load_for(driven);
@@ -735,6 +738,10 @@ struct Driven {
     fanout: Option<Arc<Fanout>>,
     idle: Arc<Idle>,
     watch: Watch,
+    /// Held while a message of another session is taken in.
+    telling: tokio::sync::Mutex<()>,
+    /// Whether the commands of the session have no network for now.
+    offline: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl fmt::Debug for Driven {
@@ -972,6 +979,11 @@ fn check_from(input: &Input) -> Result<()> {
         return Ok(());
     };
     check_outside_name(from)?;
+    if crate::others::sender(from).is_some() {
+        return Err(Error::Invalid(
+            "text from another session comes by `session send`".to_owned(),
+        ));
+    }
     if input.expand.is_empty() && input.excerpts.is_empty() {
         return Ok(());
     }
@@ -1066,6 +1078,27 @@ impl Driven {
         let call = Call::Send {
             message,
             count,
+            reply,
+        };
+        if self.calls.send(call).is_err() {
+            return Err(gone(&"the session"));
+        }
+        handed_over();
+        match answer.await {
+            Ok(answered) => answered,
+            Err(_) => Err(gone(&"the session")),
+        }
+    }
+
+    /// Leave `input` for the turn that runs, or for one of its own.
+    async fn hand_in(&self, input: Input) -> Result<Delivery> {
+        let message = self.accept(input).await?;
+        let (reply, answer) = oneshot::channel();
+        // Counted for the reasons a send is, and let go of when the input is steered, because
+        // the turn it joins holds the one that keeps the session busy.
+        let call = Call::Steer {
+            message,
+            count: Counted::by(&self.idle),
             reply,
         };
         if self.calls.send(call).is_err() {
@@ -1364,9 +1397,6 @@ impl SessionDriver for Driven {
     }
 
     async fn steer(&self, input: Input) -> Result<Delivery> {
-        // Refused and counted for the reasons a send is. The count is let go of when the
-        // input is steered, because the turn it joins holds the one that keeps the session
-        // busy.
         reached_itself(&self.hosted.id())?;
         check_from(&input)?;
         if input.terms.is_some() {
@@ -1374,21 +1404,7 @@ impl SessionDriver for Driven {
                 "a run begins with a turn of its own, so send its message instead".to_owned(),
             ));
         }
-        let message = self.accept(input).await?;
-        let (reply, answer) = oneshot::channel();
-        let call = Call::Steer {
-            message,
-            count: Counted::by(&self.idle),
-            reply,
-        };
-        if self.calls.send(call).is_err() {
-            return Err(gone(&"the session"));
-        }
-        handed_over();
-        match answer.await {
-            Ok(answered) => answered,
-            Err(_) => Err(gone(&"the session")),
-        }
+        self.hand_in(input).await
     }
 
     async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>> {
@@ -1432,6 +1448,40 @@ impl SessionDriver for Driven {
         let denied = self.hosted.read_denied();
         let closed = crate::others::limits(&self.permissions, denied, is_confined)?;
         crate::others::answer(&self.aside, &self.said_so_far(), asked, &closed).await
+    }
+
+    async fn tell_other(&self, told: &TellSession) -> Result<Delivery> {
+        let id = self.hosted.id();
+        reached_itself(&id)?;
+        if self.idle.ended() {
+            return Err(gone(&id));
+        }
+        let messages = self.aside.get().and_then(|seed| seed.providers);
+        let messages = messages.map(|providers| providers.session_messages());
+        let messages = messages.filter(|messages| !messages.is_off());
+        let is_owners = self.hosted.depth() == 0 && self.hosted.automation().is_none();
+        let Some(messages) = messages.filter(|_| is_owners && told.from != id) else {
+            return Err(Error::Invalid("it takes no messages".to_owned()));
+        };
+        if self.watch.run.get() {
+            return Err(Error::Invalid(
+                "a run is at work in it: send the message once that is over".to_owned(),
+            ));
+        }
+        // Two at once must not both find the last place free.
+        let _taking = self.telling.lock().await;
+        let input = crate::others::take_in(
+            told,
+            &crate::others::Taking {
+                permissions: &self.permissions,
+                posture: self.hosted.sandbox(),
+                denied: self.hosted.read_denied(),
+                committed: &self.said_so_far(),
+                limit: messages.limit,
+                offline: &self.offline,
+            },
+        )?;
+        self.hand_in(input).await
     }
 
     // The same published cell as the context: what the next request carries is

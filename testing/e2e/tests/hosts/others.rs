@@ -1,4 +1,4 @@
-//! One session asks another what it knows.
+//! One session asks another what it knows, writes to it, and waits for it.
 
 use super::commands::DOWN;
 use super::terminal::Terminal;
@@ -20,6 +20,10 @@ fn knows(home: &Home, mock: &Mock) -> (Terminal, String) {
 
 fn ask(id: &str) -> String {
     format!("session ask {id} \"{QUESTION}\"")
+}
+
+fn send(id: &str, message: &str) -> String {
+    format!("session send {id} \"{message}\"")
 }
 
 /// The log of the session `id`.
@@ -301,5 +305,114 @@ fn an_and_in_a_message_tells_the_model_which_session_is_meant() {
     assert!(told.contains(&format!("session ask {short} ")), "{told}");
     assert_eq!(theirs.requests().len(), 1, "nothing was sent there");
     drop((here, there));
+    home.stop_all();
+}
+
+#[test]
+fn a_message_holds_the_other_session_to_the_limits_of_this_one_until_the_user_writes() {
+    let home = Home::new();
+    let theirs = Mock::start(vec![
+        says("Redis it is."),
+        calls("touch first.txt"),
+        says("The type is taken over."),
+        calls("touch second.txt"),
+        says("That is done too."),
+    ]);
+    let args = ["--permissions", "all", "-p", "choose a store"];
+    let mut there = Terminal::open(home.path(), &theirs, &args);
+    there.wait_for("Redis it is.");
+    there.wait_until_idle();
+    let id = home.host().session.to_string();
+
+    let ours = Mock::start(vec![
+        calls(&send(&id, "Policy takes a Duration now.")),
+        says("It knows."),
+    ]);
+    let args = ["--permissions", "manual", "-p", "change the type"];
+    let mut here = Terminal::open(home.path(), &ours, &args);
+    here.wait_for("Send this message to another session?");
+    here.wait_for("Policy takes a Duration now.");
+    here.mark(DOWN, "Once");
+    here.press_until_gone("\r", "Send this message to another session?");
+    here.wait_for("It knows.");
+    here.wait_until_idle();
+    let told = ours.requests()[1].to_string();
+    assert!(told.contains("which starts a turn on it."), "{told}");
+
+    // It runs everything without a question otherwise.
+    there.catch_up();
+    there.wait_for("Run this command?");
+    let read = theirs.requests()[1].to_string();
+    for part in [
+        "It is not from the user",
+        "Policy takes a Duration now.",
+        "sent this message. If it needs an answer",
+    ] {
+        assert!(read.contains(part), "{part}: {read}");
+    }
+    there.mark(DOWN, "Once");
+    there.press_until_gone("\r", "Run this command?");
+    there.wait_for("The type is taken over.");
+    there.wait_until_idle();
+    there.type_at("go on");
+    there.press_until("\r", "That is done too.");
+    there.wait_until_idle();
+    assert!(!there.text().contains("Run this command?"));
+
+    let held = log(&home, &id);
+    assert!(held.contains("session.held") && held.contains("session.released"));
+    let our_id = home
+        .hosts()
+        .into_iter()
+        .map(|host| host.session.to_string())
+        .find(|other| *other != id)
+        .expect("two run");
+    assert!(log(&home, &our_id).contains("session.sent"));
+    assert!(theirs.failures().is_empty(), "{:?}", theirs.failures());
+    drop((here, there));
+    home.stop_all();
+}
+
+#[test]
+fn a_message_too_many_and_one_to_a_saved_session_are_refused() {
+    let home = Home::new();
+    let config = r#"{"experimental": {"session_message_limit": 1}}"#;
+    std::fs::write(home.servo().join("config.json"), config).expect("a config");
+    let theirs = Mock::start(vec![says("Redis it is."), says("I see.")]);
+    let (mut there, id) = knows(&home, &theirs);
+    let ours = Mock::start(vec![
+        calls(&send(&id, "The type changed.")),
+        calls(&send(&id, "Did you see it?")),
+        says("That was one too many."),
+        calls(&send(&id, "Hello?")),
+        says("It is saved."),
+    ]);
+    let mut here = Terminal::open(home.path(), &ours, &["-p", "change the type"]);
+    here.wait_for("That was one too many.");
+    here.wait_until_idle();
+    let told = ours.requests()[2].to_string();
+    assert!(
+        told.contains("1 messages went between these two sessions"),
+        "{told}"
+    );
+    there.catch_up();
+    there.wait_for("I see.");
+    there.wait_until_idle();
+    let asked = theirs.requests().len();
+    drop(there);
+    let record = home
+        .hosts()
+        .into_iter()
+        .find(|host| host.session.to_string() == id)
+        .expect("it runs");
+    stop(&record);
+    eventually("the host ended", || !runs(record.pid));
+    here.type_at("try again");
+    here.press_until("\r", "It is saved.");
+    here.wait_until_idle();
+    let told = ours.requests()[4].to_string();
+    assert!(told.contains("it is saved, not open"), "{told}");
+    assert_eq!(theirs.requests().len(), asked);
+    drop(here);
     home.stop_all();
 }

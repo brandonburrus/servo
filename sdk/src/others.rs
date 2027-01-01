@@ -19,6 +19,14 @@ pub trait OtherSessions: Send + Sync {
     /// copy of it answers. One of another project is refused without `all`.
     async fn ask(&self, id: &str, question: &str, all: bool) -> Result<String>;
 
+    /// Put `text` into the open session that `id` starts, and say how it went, in words for the
+    /// model. One of another project is refused without `all`.
+    async fn send(&self, _id: &str, _text: &str, _all: bool) -> Result<String> {
+        Err(crate::Error::Invalid(
+            "this session cannot write to others".to_owned(),
+        ))
+    }
+
     /// Those that `name` means in any project: a title, or with `is_id` the start of an ID.
     /// None when it means none.
     async fn named(&self, _name: &str, _is_id: bool) -> Result<Vec<NamedSession>> {

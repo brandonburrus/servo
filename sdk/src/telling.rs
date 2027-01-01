@@ -584,6 +584,15 @@ pub fn noted_sessions(note: &str) -> impl Iterator<Item = &str> {
     names.filter_map(|line| Some(line.rsplit_once(" is session ")?.0))
 }
 
+/// The start of the ID that a line of [`session_note_line`] has.
+#[must_use]
+pub fn session_of_note(line: &str) -> Option<&str> {
+    let named = line.strip_prefix("- &")?;
+    // A title can hold these words too, and what Servo wrote comes last.
+    let (_, id) = named.rsplit_once(" is session ")?;
+    Some(id.split_once(", which ")?.0)
+}
+
 /// The next step for a request the model's endpoint failed, from what the log
 /// says of it: the error itself does not cross the event.
 #[must_use]

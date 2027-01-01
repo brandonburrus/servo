@@ -50,6 +50,9 @@ impl NameSource for Named {
     }
 }
 
+/// How the note about named sessions begins, before a line for each.
+pub(super) const NOTE_BEGINS: &str = "The user's message names these sessions:\n";
+
 /// What the model is told of the names `written`, each with its `&`.
 pub(super) async fn note(written: &[&str], others: &dyn OtherSessions) -> Option<String> {
     let mut found: Vec<(&str, NamedSession)> = Vec::new();
@@ -69,7 +72,7 @@ pub(super) async fn note(written: &[&str], others: &dyn OtherSessions) -> Option
 /// What the model is told of the sessions `found`, each with how the owner wrote its name.
 /// The owner approves every word of it.
 fn told(found: &[(&str, NamedSession)]) -> Option<String> {
-    let mut text = "The user's message names these sessions:\n".to_owned();
+    let mut text = NOTE_BEGINS.to_owned();
     for (written, NamedSession { session, .. }) in found {
         let state = match session.state {
             OtherState::Working => "is working",
@@ -96,6 +99,17 @@ fn told(found: &[(&str, NamedSession)]) -> Option<String> {
         text,
         "Ask what {one} knows with: session ask {id} \"<question>\"{all}"
     );
+    // A saved one gets no message and is finished already.
+    if found
+        .iter()
+        .any(|(_, named)| named.session.state != OtherState::Saved)
+    {
+        let _ = write!(
+            text,
+            "\nTell {one} something with: session send {id} \"<message>\"{all}\nWait until {one} \
+             is done with: wake {id}{all}"
+        );
+    }
     Some(text)
 }
 

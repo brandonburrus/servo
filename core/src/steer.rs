@@ -182,6 +182,11 @@ impl Steering {
         let _ = self.board.set(board);
     }
 
+    /// Whether a message that another session wrote waits to be read.
+    pub(crate) fn has_one_of_a_session(&self) -> bool {
+        self.board.get().is_some_and(Board::has_one_of_a_session)
+    }
+
     /// Take the input listed as `id` away and record `why`, when the turn has not read it.
     pub(crate) fn withdraw(&self, id: &QueueId, why: Withdrawal) -> Option<Accepted> {
         let find = |pending: &VecDeque<Accepted>| {

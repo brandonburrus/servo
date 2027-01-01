@@ -1484,6 +1484,7 @@ macro_rules! event_payload {
                 | Self::SessionAsked { .. }
                 | Self::SessionQuestioned { .. }
                 | Self::SessionHeld { .. }
+                | Self::SessionSent { .. }
                 | Self::SessionReleased { .. }
                 | Self::Notice { .. }
                 | Self::PermissionReviewed { .. }
@@ -1872,7 +1873,15 @@ event_payload! {
     /// The session `from` wrote to this one, which is held to its limits too from here on.
     SessionHeld("session.held") {
         from: SessionId,
+        /// What that session was called then.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        title: Option<String>,
         limits: SessionLimits,
+    },
+    /// This session's model wrote to the session `to`. How many messages went between the two
+    /// is counted by these and by `session.held`.
+    SessionSent("session.sent") {
+        to: SessionId,
     },
     /// The owner wrote, so no other session's limits hold any more.
     SessionReleased("session.released") {},

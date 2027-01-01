@@ -469,10 +469,13 @@ impl<'a> Observation<'a> {
             EventPayload::SessionQuestioned { to } => {
                 new("session.questioned", LogLevel::Info).log("to", to.as_str())
             }
-            EventPayload::SessionHeld { from, limits } => new("session.held", LogLevel::Info)
+            EventPayload::SessionHeld { from, limits, .. } => new("session.held", LogLevel::Info)
                 .log("from", from.as_str())
                 .log("mode", limits.mode.as_str())
                 .log("offline", limits.offline),
+            EventPayload::SessionSent { to } => {
+                new("session.sent", LogLevel::Info).log("to", to.as_str())
+            }
             EventPayload::SessionReleased {} => new("session.released", LogLevel::Info),
             EventPayload::ContextEdit {
                 edit: ContextEdit { op, msg_ids, .. },

@@ -73,6 +73,8 @@ async fn a_driven_session_says_what_the_owner_allowed_by_name() {
         fanout: None,
         idle: Arc::default(),
         watch: Watch::default(),
+        telling: tokio::sync::Mutex::default(),
+        offline: Arc::default(),
     };
 
     assert!(driven.allowed_by_name(&["mcp-hub", "search"].map(str::to_owned)));
@@ -108,6 +110,8 @@ async fn a_command_cannot_send_into_the_session_it_runs_inside() {
         )),
         idle: Arc::clone(&idle),
         watch: Watch::default(),
+        telling: tokio::sync::Mutex::default(),
+        offline: Arc::default(),
     };
     let refused = crate::child::EXECUTING
         .scope(hosted.clone(), async {
@@ -357,6 +361,8 @@ async fn a_command_cannot_run_a_shell_command_in_the_session_it_runs_inside() {
         names: crate::names::Lookup::default(),
         published: Default::default(),
         watch: Watch::default(),
+        telling: tokio::sync::Mutex::default(),
+        offline: Arc::default(),
     };
     let refused = crate::child::EXECUTING
         .scope(hosted, async { driven.run_shell("ls").await })
@@ -392,6 +398,8 @@ async fn a_command_with_nothing_in_it_is_refused_before_the_session_is_asked() {
         names: crate::names::Lookup::default(),
         published: Default::default(),
         watch: Watch::default(),
+        telling: tokio::sync::Mutex::default(),
+        offline: Arc::default(),
     };
     for empty in ["", "  \n\t "] {
         let refused = driven.run_shell(empty).await;
@@ -783,6 +791,8 @@ async fn a_frontend_handle_reports_the_hooks_the_session_turned_off() {
         names: crate::names::Lookup::default(),
         published: Default::default(),
         watch: Watch::default(),
+        telling: tokio::sync::Mutex::default(),
+        offline: Arc::default(),
     };
     assert!(driven.hooks_active("checkpoints"));
 
@@ -823,6 +833,8 @@ async fn a_frontend_handle_names_the_directory_of_the_session_it_drives() {
         names: crate::names::Lookup::default(),
         published: Default::default(),
         watch: Watch::default(),
+        telling: tokio::sync::Mutex::default(),
+        offline: Arc::default(),
     };
     let id = || SessionId::from("01J0000000000000000000000A");
 
@@ -884,6 +896,8 @@ async fn a_frontend_reads_and_edits_the_context_of_the_session_it_drives() {
         permissions: Arc::default(),
         refresher: None,
         watch: Watch::default(),
+        telling: tokio::sync::Mutex::default(),
+        offline: Arc::default(),
     };
 
     assert!(
@@ -951,6 +965,8 @@ async fn a_frontend_reads_the_prompt_the_session_published() {
         permissions: Arc::default(),
         refresher: None,
         watch: Watch::default(),
+        telling: tokio::sync::Mutex::default(),
+        offline: Arc::default(),
     };
 
     let refused = driven.system_prompt().await.expect_err("nothing published");
@@ -1011,6 +1027,8 @@ async fn a_frontend_inspects_the_session_while_a_turn_runs() {
         permissions: Arc::default(),
         refresher: None,
         watch: Watch::default(),
+        telling: tokio::sync::Mutex::default(),
+        offline: Arc::default(),
     };
 
     let inspection = driven
@@ -1069,6 +1087,8 @@ async fn a_session_is_named_while_a_turn_runs_without_going_through_the_mailbox(
         permissions: Arc::default(),
         refresher: None,
         watch: Watch::default(),
+        telling: tokio::sync::Mutex::default(),
+        offline: Arc::default(),
     };
 
     driven.rename("  a name ").await.expect("a rename");
@@ -1122,6 +1142,8 @@ async fn a_command_cannot_interrupt_the_session_it_runs_inside() {
         )),
         idle,
         watch: Watch::default(),
+        telling: tokio::sync::Mutex::default(),
+        offline: Arc::default(),
     };
     let refused = crate::child::EXECUTING
         .scope(hosted, async { driven.interrupt().await })
@@ -1157,6 +1179,8 @@ async fn a_command_cannot_ask_the_session_it_runs_inside() {
         )),
         idle,
         watch: Watch::default(),
+        telling: tokio::sync::Mutex::default(),
+        offline: Arc::default(),
     };
     let refused = crate::child::EXECUTING
         .scope(hosted, async { driven.ask("hello").await })
@@ -1192,6 +1216,8 @@ async fn a_command_cannot_change_the_reasoning_of_the_session_it_runs_inside() {
         )),
         idle,
         watch: Watch::default(),
+        telling: tokio::sync::Mutex::default(),
+        offline: Arc::default(),
     };
     let refused = crate::child::EXECUTING
         .scope(hosted, async { driven.set_reasoning(Some("high")).await })
@@ -1227,6 +1253,8 @@ async fn a_command_cannot_steer_the_session_it_runs_inside() {
         )),
         idle: Arc::clone(&idle),
         watch: Watch::default(),
+        telling: tokio::sync::Mutex::default(),
+        offline: Arc::default(),
     };
     let refused = crate::child::EXECUTING
         .scope(hosted, async { driven.steer(Input::new("hello")).await })
@@ -3334,6 +3362,8 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
         )),
         idle: Arc::clone(&idle),
         watch: Watch::default(),
+        telling: tokio::sync::Mutex::default(),
+        offline: Arc::default(),
     };
     let running = Counted::by(&idle);
     let refused = driven
