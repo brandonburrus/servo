@@ -6153,6 +6153,7 @@ fn kept_beside(temporary: &Path) -> Vec<PathBuf> {
 async fn a_held_project_leaves_only_the_folders_open_that_it_names() {
     let root = home_scratch("held");
     let main = repository(root.path(), &[]);
+    std::fs::write(main.join("kept.txt"), "kept\n").expect("file");
     std::fs::create_dir_all(main.join("target/debug")).expect("a folder");
     std::fs::write(main.join("target/.servo.json"), "{}").expect("written");
     std::fs::create_dir_all(main.join("build")).expect("a folder");
