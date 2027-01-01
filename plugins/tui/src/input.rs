@@ -27,7 +27,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use servo_agent_sdk::{Attachment, AttachmentKind, display_safe};
+use servo_agent_plugin_sdk::{Attachment, AttachmentKind, display_safe};
 
 use crate::cells;
 use crate::keymap::{KeyAction, Keymap};

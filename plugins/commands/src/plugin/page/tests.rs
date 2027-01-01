@@ -1,4 +1,4 @@
-use servo_agent_sdk::PluginContributionsListing;
+use servo_agent_plugin_sdk::PluginContributionsListing;
 
 use super::*;
 

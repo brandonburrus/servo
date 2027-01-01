@@ -1,5 +1,5 @@
-use servo_agent_sdk::SessionId;
-use servo_agent_sdk::host::SessionState;
+use servo_agent_plugin_sdk::SessionId;
+use servo_agent_plugin_sdk::host::SessionState;
 
 use super::*;
 use crate::ID;

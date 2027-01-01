@@ -4,7 +4,7 @@
 //! what an agent answered does: as a message of its own kind, between two lines that carry a
 //! token nobody could know when they wrote it. Files that came with it are between them too.
 
-use servo_agent_sdk::{ContentPart, Error, Result};
+use servo_agent_plugin_sdk::{ContentPart, Error, Result};
 
 /// The most characters the name of where text came from can have.
 const NAME_CHARS: usize = 40;
@@ -26,7 +26,7 @@ pub fn check_outside_name(name: &str) -> Result<()> {
 }
 
 /// What a message `from` elsewhere holds: `files` and `text` between two lines that
-/// [`outside_words`](servo_agent_sdk::outside_words) reads past.
+/// [`outside_words`](servo_agent_plugin_sdk::outside_words) reads past.
 pub(crate) fn fenced(from: &str, files: Vec<ContentPart>, text: String) -> Vec<ContentPart> {
     // Made now, so nothing in the text can have it.
     let token = crate::id::new_id_string().split_off(14).to_lowercase();

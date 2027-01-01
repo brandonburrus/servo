@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::{CallId, EventPayload, PERMISSIONS_ID, ReviewResult};
+use servo_agent_plugin_sdk::{CallId, EventPayload, PERMISSIONS_ID, ReviewResult};
 
 use super::Conversation;
 

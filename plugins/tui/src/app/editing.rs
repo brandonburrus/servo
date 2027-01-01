@@ -6,7 +6,7 @@
 //! in the session until the person sends or drops it: the session has no way to take one back
 //! without sending it.
 
-use servo_agent_sdk::{Attachment, Input, QueueId};
+use servo_agent_plugin_sdk::{Attachment, Input, QueueId};
 
 use super::modal::{Aside, Shown};
 use super::{Action, App, Place, skill_names, unsent_notice, whereabouts};

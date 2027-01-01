@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use servo_agent_sdk::{ChildSpec, SessionId, SessionRef, Spawned, SpendingSession};
+use servo_agent_plugin_sdk::{ChildSpec, SessionId, SessionRef, Spawned, SpendingSession};
 
 use super::*;
 

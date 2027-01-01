@@ -5,7 +5,7 @@
 //! bytes, while every other object is sorted to be the same on every build.
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{Error, ModelRequest, Result, WireRequest};
+use servo_agent_plugin_sdk::{Error, ModelRequest, Result, WireRequest};
 
 /// Where an API keeps the two things whose order a model follows.
 pub(super) struct Places {

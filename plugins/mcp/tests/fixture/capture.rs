@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
-use servo_agent_sdk::CommandIo;
+use servo_agent_plugin_sdk::CommandIo;
 use tokio::io::AsyncWrite;
 
 /// A writer whose bytes the test keeps a handle to.

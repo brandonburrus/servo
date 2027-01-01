@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::time::Instant;
 
 use crossterm::event::{KeyEvent, KeyEventKind};
-use servo_agent_sdk::{Machine, SessionHandle, StartupQuestion};
+use servo_agent_plugin_sdk::{Machine, SessionHandle, StartupQuestion};
 
 use crate::app::{SETTLE, Standing};
 use crate::keymap::{KeyAction, Keymap};

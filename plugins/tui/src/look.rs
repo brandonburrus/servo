@@ -3,7 +3,7 @@
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use servo_agent_sdk::{Presentation, PromptLights};
+use servo_agent_plugin_sdk::{Presentation, PromptLights};
 
 use crate::app::App;
 

@@ -47,7 +47,7 @@ fn of_process(pid: u32) -> Option<u64> {
 
 #[cfg(not(target_os = "linux"))]
 fn of_process(pid: u32) -> Option<u64> {
-    let told = servo_agent_sdk::helpers::program::command("ps", Path::new("/"))
+    let told = servo_agent_plugin_sdk::helpers::program::command("ps", Path::new("/"))
         .ok()?
         .args(["-o", "rss=", "-p", &pid.to_string()])
         .output()
@@ -93,7 +93,7 @@ fn processes() -> Vec<(u32, u32, u64)> {
 
 #[cfg(not(target_os = "linux"))]
 fn processes() -> Vec<(u32, u32, u64)> {
-    let told = servo_agent_sdk::helpers::program::command("ps", Path::new("/"))
+    let told = servo_agent_plugin_sdk::helpers::program::command("ps", Path::new("/"))
         .ok()
         .and_then(|mut ps| ps.args(["-axo", "pid=,ppid=,rss="]).output().ok());
     let told = told.map(|told| told.stdout).unwrap_or_default();

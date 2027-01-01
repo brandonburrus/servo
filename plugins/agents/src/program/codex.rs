@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, ProgramDriver, ProgramLaunch, ProgramNews, ProgramQuestion, ProgramStep, ProgramWants,
     Result,
 };

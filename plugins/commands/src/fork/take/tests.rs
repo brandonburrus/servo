@@ -1,5 +1,5 @@
-use servo_agent_sdk::protocol::{ForkWorkspace, ForkedFiles};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{ForkWorkspace, ForkedFiles};
+use servo_agent_plugin_sdk::{
     ChangeStatus, ChangedFile, ForkedFrom, SessionId, SessionStatus, SlashCommand as _,
 };
 
@@ -204,7 +204,7 @@ async fn changes_that_do_not_fit_cannot_be_taken() {
             "The lines of b.rs"
         ]
     );
-    let servo_agent_sdk::PageContent::Browser { browser, sheets } = &page.content else {
+    let servo_agent_plugin_sdk::PageContent::Browser { browser, sheets } = &page.content else {
         panic!("not a list");
     };
     assert!(browser.actions.is_empty());

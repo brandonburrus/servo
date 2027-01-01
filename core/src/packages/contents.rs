@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::Sha256Hex;
-use servo_agent_sdk::json::sorted;
+use servo_agent_plugin_sdk::Sha256Hex;
+use servo_agent_plugin_sdk::json::sorted;
 
 use super::hooks::Hook;
 use super::{PackageError, claude, copilot, files, frontmatter, names, standard};

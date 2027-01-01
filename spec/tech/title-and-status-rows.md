@@ -132,7 +132,7 @@ named below, a piece is drawn whole or not at all. Each key of `{hints}` is a pi
 
 | Area | Where |
 |---|---|
-| Templates and values | [`sdk/src/rows.rs`](../../sdk/src/rows.rs), [`readout/tests.rs`](../../plugins/tui/src/readout/tests.rs) |
+| Templates and values | [`protocol/src/rows.rs`](../../protocol/src/rows.rs), [`readout/tests.rs`](../../plugins/tui/src/readout/tests.rs) |
 | Config, its mistakes, and a project's part | [`core/src/config/rows.rs`](../../core/src/config/rows.rs) |
 | Programs | [`readout/script/tests.rs`](../../plugins/tui/src/readout/script/tests.rs) |
 | The two lines on screen | [`view/arranged.rs`](../../plugins/tui/src/view/arranged.rs) |

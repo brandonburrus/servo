@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
-use servo_agent_sdk::{AgentState, BackgroundStart, CallId};
+use servo_agent_plugin_sdk::{AgentState, BackgroundStart, CallId};
 use tokio::io::AsyncWrite;
 
 use super::*;
@@ -46,7 +46,7 @@ async fn job(session: &Arc<StubSession>, cwd: &Path, argv: &[&str]) -> (i32, Str
         argv.iter().map(|arg| (*arg).to_owned()).collect(),
         cwd.to_path_buf(),
     )
-    .with_session(Arc::clone(session) as Arc<dyn servo_agent_sdk::SessionOps>);
+    .with_session(Arc::clone(session) as Arc<dyn servo_agent_plugin_sdk::SessionOps>);
     let command = JobCommand::new(Settings {
         max_log_bytes: 1 << 20,
     });

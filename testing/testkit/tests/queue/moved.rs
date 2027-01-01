@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use servo_agent_core::FirstNames;
-use servo_agent_sdk::Event;
+use servo_agent_plugin_sdk::Event;
 use tokio::sync::Notify;
 
 use super::names::{Workspace, block, warnings};

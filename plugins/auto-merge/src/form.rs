@@ -1,6 +1,6 @@
 //! The settings to tick, alone or beside the pull requests they are for.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BrowserCell, FormItem, FormLevel, FormSwitch, FrontendServices, GitHubRepository, GithubState,
     OpenPage, Page, PageAnswer, PageChoice, PageForm, PagePart, PageQuestion, PromptAdornmentSpan,
     Result, Role,

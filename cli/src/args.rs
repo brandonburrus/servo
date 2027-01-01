@@ -14,17 +14,17 @@ use servo_agent_core::{BASH_ENV, ConfigError, ConfigOverride, check_outside_name
 use servo_agent_plugin_agents::MARKER as PROGRAM_AGENT_ENV;
 use servo_agent_plugin_budgeting::usage::Day;
 use servo_agent_plugin_mcp::{AddRequest, McpError, parse_scope};
-use servo_agent_plugin_workflows::Ask;
-use servo_agent_sdk::ApprovalPolicy;
-use servo_agent_sdk::ConfigScope;
-use servo_agent_sdk::Error;
-use servo_agent_sdk::PermissionMode;
-use servo_agent_sdk::WorktreeChoice;
-use servo_agent_sdk::protocol::OnAsk;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::ApprovalPolicy;
+use servo_agent_plugin_sdk::ConfigScope;
+use servo_agent_plugin_sdk::Error;
+use servo_agent_plugin_sdk::PermissionMode;
+use servo_agent_plugin_sdk::WorktreeChoice;
+use servo_agent_plugin_sdk::protocol::OnAsk;
+use servo_agent_plugin_sdk::{
     CommandGlob, CommandLevel, ForkFiles, ForkOpts, IMPORT_TOOLS, ImportFrom, ReasoningEffort,
     SpendLimits,
 };
+use servo_agent_plugin_workflows::Ask;
 
 use crate::answer::SchemaSource;
 use crate::completions::Shell;

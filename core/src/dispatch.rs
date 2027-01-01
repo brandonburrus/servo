@@ -24,8 +24,8 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use servo_agent_sdk::protocol::is_invisible;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::is_invisible;
+use servo_agent_plugin_sdk::{
     Asked, AskingAgent, CallId, CommittedPayload, EmptyResult, Error, FileRule, InvocationId,
     InvokeParams, InvokeResult, METHOD_INVOKE, METHOD_OUTPUT, METHOD_SECRET_RESOLVED,
     METHOD_SESSION_RENAME, Notification, OUTPUT_CHUNK, OutputParams, QuestionHost, QuestionId,
@@ -33,7 +33,7 @@ use servo_agent_sdk::{
     RenameResult, Request, Response, Result as SdkResult, RpcError, STDIN_LIMIT,
     SecretResolvedParams, SessionId, Stream, VERSION, Warning, joined,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CallTimeout, Command, CommandIo, CommandSpec, Invocation, RegisteredCommand, SessionOps,
     TimeoutPaused,
 };
@@ -688,7 +688,7 @@ impl Dispatcher {
     /// caller releases the writer on return, so the error is the difference
     /// between a log whose last invocation closed itself and one that was cut
     /// short, and the session's close has to say which it was.
-    pub async fn shutdown(&self) -> servo_agent_sdk::Result<()> {
+    pub async fn shutdown(&self) -> servo_agent_plugin_sdk::Result<()> {
         // Refuse admission while a connection that is already parsing its request
         // can still reach an invocation. The connections themselves are closed
         // once the running invocations have recorded their completions, so a
@@ -722,7 +722,7 @@ impl Dispatcher {
         self.connections.stop();
         let _ = std::fs::remove_file(&self.socket);
         if waited.is_err() {
-            return Err(servo_agent_sdk::Error::Other(format!(
+            return Err(servo_agent_plugin_sdk::Error::Other(format!(
                 "the session closed while {unrecorded} command(s) were still running, so \
                  their invocations never recorded a completion"
             )));
@@ -3004,7 +3004,7 @@ fn unbound(socket: &Path, error: BindError) -> DispatchError {
 /// The program that the shims start: this one, wherever an update or a package manager has
 /// put the next one meanwhile.
 fn this_program() -> io::Result<PathBuf> {
-    let program = servo_agent_sdk::paths::this_program()?;
+    let program = servo_agent_plugin_sdk::paths::this_program()?;
     if program.exists() {
         return Ok(program);
     }

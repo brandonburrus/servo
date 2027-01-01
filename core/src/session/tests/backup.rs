@@ -1,6 +1,8 @@
 //! Going on with a backup model, over whole turns with scripted providers.
 
-use servo_agent_sdk::{EventPayload, HookOutcome, HookPayload, HookPoint, PriceTable, Pricing};
+use servo_agent_plugin_sdk::{
+    EventPayload, HookOutcome, HookPayload, HookPoint, PriceTable, Pricing,
+};
 
 use super::super::Error;
 use super::*;
@@ -158,7 +160,7 @@ fn switches(keeps: &Keeps) -> Vec<(String, String, String)> {
         let EventPayload::ModelChanged {
             provider,
             model,
-            reason: servo_agent_sdk::ModelChangeReason::Backup,
+            reason: servo_agent_plugin_sdk::ModelChangeReason::Backup,
             from: Some(from),
             error_kind: Some(kind),
             ..
@@ -238,7 +240,7 @@ async fn a_provider_that_is_down_hands_the_turn_to_the_backup() {
 
 #[tokio::test]
 async fn a_failure_that_another_provider_would_not_fix_stays_where_it_is() {
-    let mut said = servo_agent_sdk::ApiError::default();
+    let mut said = servo_agent_plugin_sdk::ApiError::default();
     said.kind = Some("insufficient_quota".to_owned());
     let quota = Error::Status {
         status: 429,
@@ -472,7 +474,7 @@ async fn a_cost_limit_keeps_a_backup_with_no_price_out() {
     let prices = PriceTable::new()
         .with_model("alpha", "main", price())
         .with_model("gamma", "second", price());
-    let cap = servo_agent_sdk::SpendCap::new(None, None, Some(1_000_000));
+    let cap = servo_agent_plugin_sdk::SpendCap::new(None, None, Some(1_000_000));
     let id = session.id().clone();
     session.place.tree.configure(&id, cap, prices);
 
@@ -543,7 +545,7 @@ async fn an_interrupt_while_a_backup_gets_ready_ends_the_turn() {
     let (turn, ()) = tokio::join!(session.send("hello", &cancel), stop);
 
     let turn = turn.expect("an interrupted turn is a turn");
-    assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
+    assert_eq!(turn.reason, servo_agent_plugin_sdk::TurnReason::Interrupted);
     assert_eq!(session.model_selector(), MAIN);
     assert!(switches(&keeps).is_empty() && skipped(&keeps).is_empty());
 }
@@ -567,11 +569,11 @@ async fn answering(
                 tokio::task::yield_now().await;
             };
             let reply = match answer {
-                Some(at) => servo_agent_sdk::QuestionReply::AnsweredChoices {
+                Some(at) => servo_agent_plugin_sdk::QuestionReply::AnsweredChoices {
                     choices: vec![choices[*at].clone()],
                     context: None,
                 },
-                None => servo_agent_sdk::QuestionReply::Declined,
+                None => servo_agent_plugin_sdk::QuestionReply::Declined,
             };
             owner.resolve_question(&id, reply).expect("it is pending");
         }
@@ -582,7 +584,7 @@ async fn answering(
 }
 
 /// The questions the log holds, with their choices.
-fn questions(keeps: &Keeps) -> Vec<(servo_agent_sdk::QuestionId, Vec<String>)> {
+fn questions(keeps: &Keeps) -> Vec<(servo_agent_plugin_sdk::QuestionId, Vec<String>)> {
     let asked = keeps.events().into_iter().filter_map(|event| {
         let EventPayload::QuestionRequested {
             question_id,
@@ -599,7 +601,8 @@ fn questions(keeps: &Keeps) -> Vec<(servo_agent_sdk::QuestionId, Vec<String>)> {
 
 fn attended(session: &Session) {
     session.approvals.set_report(
-        crate::session::ApprovalReport::new(servo_agent_sdk::ApprovalPolicy::Never).with_asks(true),
+        crate::session::ApprovalReport::new(servo_agent_plugin_sdk::ApprovalPolicy::Never)
+            .with_asks(true),
     );
 }
 
@@ -692,7 +695,7 @@ async fn an_agent_asks_the_owner_of_the_session_above_it() {
     ]);
     let (mut agent, keeps) = Arc::new(stage.asking()).session(|_| {});
     agent.join(crate::child::Place {
-        agent: Some(servo_agent_sdk::AskingAgent::new("2", "checker")),
+        agent: Some(servo_agent_plugin_sdk::AskingAgent::new("2", "checker")),
         ..Default::default()
     });
     agent.permissions = shared;
@@ -702,7 +705,7 @@ async fn an_agent_asks_the_owner_of_the_session_above_it() {
             tokio::task::yield_now().await;
         }
         let (id, choices) = questions(&above).remove(0);
-        let reply = servo_agent_sdk::QuestionReply::AnsweredChoices {
+        let reply = servo_agent_plugin_sdk::QuestionReply::AnsweredChoices {
             choices: vec![choices[0].clone()],
             context: None,
         };

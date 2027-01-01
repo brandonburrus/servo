@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
-use servo_agent_sdk::palette::Role;
-use servo_agent_sdk::{ROW_ENV_PREFIX, Row, RowEntry, RowScript, RowValue, display_safe};
+use servo_agent_plugin_sdk::palette::Role;
+use servo_agent_plugin_sdk::{ROW_ENV_PREFIX, Row, RowEntry, RowScript, RowValue, display_safe};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::task::JoinSet;

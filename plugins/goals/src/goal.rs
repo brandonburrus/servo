@@ -1,8 +1,8 @@
 //! A goal, and what is known of it. All of it outlives the process.
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::SessionCtx;
-use servo_agent_sdk::protocol::{GoalFacts, GoalState};
+use servo_agent_plugin_sdk::SessionCtx;
+use servo_agent_plugin_sdk::protocol::{GoalFacts, GoalState};
 
 use crate::evidence::Evidence;
 use crate::words;

@@ -6,7 +6,7 @@ use servo_agent_core::{
     CHOSEN_BY_SERVO, ConfigOverride, Cutoff, LoadedConfig, PRESETS, PluginSet, Preset, PromptSetup,
     ResolvedModel, RuntimeSelection, SYSTEMONE_API, Sources,
 };
-use servo_agent_sdk::{OfferedPrice, ProviderChoice, ReviewerChoice, ReviewerChoices};
+use servo_agent_plugin_sdk::{OfferedPrice, ProviderChoice, ReviewerChoice, ReviewerChoices};
 
 use super::{Adding, key_state, stored_names, variables_set};
 use crate::args::Fail;

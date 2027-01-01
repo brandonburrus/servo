@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::{Map, Value as Json};
-use servo_agent_sdk::helpers::front_matter::{self, FrontMatter};
-use servo_agent_sdk::{ReasoningEffort, SpendLimits};
+use servo_agent_plugin_sdk::helpers::front_matter::{self, FrontMatter};
+use servo_agent_plugin_sdk::{ReasoningEffort, SpendLimits};
 
 use crate::condition::Condition;
 use crate::template::{Piece, Template};

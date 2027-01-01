@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering;
 
-use servo_agent_sdk::ModelPick;
+use servo_agent_plugin_sdk::ModelPick;
 
 use super::*;
 use crate::testing::{Does, Screen, World, lines, settings};

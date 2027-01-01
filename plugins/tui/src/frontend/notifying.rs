@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use servo_agent_sdk::{EventPayload, NotifyMethod, OwnerNotice, StreamItem};
+use servo_agent_plugin_sdk::{EventPayload, NotifyMethod, OwnerNotice, StreamItem};
 
 use super::Attended;
 use crate::tab::{Stands, Takes};

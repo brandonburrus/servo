@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CacheTtl, LimitReached, LimitSource, ModelRef, PriceTable, Pricing, SessionId, Spend, SpendCap,
     SpendLimit, Usage, cost_of_reply,
 };

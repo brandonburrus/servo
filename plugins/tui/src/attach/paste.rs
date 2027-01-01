@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::{Attachment, AttachmentError, Warning};
+use servo_agent_plugin_sdk::{Attachment, AttachmentError, Warning};
 
 use super::{LINE_MOST, Places, Reach, Read, Refused, over_the_line, read};
 

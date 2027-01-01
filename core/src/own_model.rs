@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, ModelRef, OwnModel, OwnReply, OwnRequest, Pricing, Result, cost_of_reply,
     estimate_tokens,
 };
@@ -44,7 +44,7 @@ pub(crate) struct Own {
 
 impl Own {
     fn units(&self, input: u64, output: u64) -> Option<u128> {
-        let mut usage = servo_agent_sdk::Usage::default();
+        let mut usage = servo_agent_plugin_sdk::Usage::default();
         (usage.input_tokens, usage.output_tokens) = (input, output);
         cost_of_reply(usage, None, self.served.price.as_ref())
     }

@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use servo_agent_core::connection::blob_part;
 use servo_agent_core::{SessionStore, StoredConversation};
-use servo_agent_sdk::protocol::connection::BlobPart;
-use servo_agent_sdk::protocol::rpc::{ReadSession, ReadSessionBlob};
-use servo_agent_sdk::view::{BlockPage, VIEW_LIMIT};
-use servo_agent_sdk::{Result, SessionId};
+use servo_agent_plugin_sdk::protocol::connection::BlobPart;
+use servo_agent_plugin_sdk::protocol::rpc::{ReadSession, ReadSessionBlob};
+use servo_agent_plugin_sdk::view::{BlockPage, VIEW_LIMIT};
+use servo_agent_plugin_sdk::{Result, SessionId};
 
 use super::listing::beside;
 use crate::manager::failed;

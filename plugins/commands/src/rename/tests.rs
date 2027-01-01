@@ -1,4 +1,4 @@
-use servo_agent_sdk::PriceTable;
+use servo_agent_plugin_sdk::PriceTable;
 
 use super::*;
 use crate::builtins;

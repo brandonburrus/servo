@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use servo_agent_core::{LocalExecutor, RedactionBoundary};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, Event, EventPayload, ExecChild, Executor, ExecutorInfo, Input, QueueId, Reaped,
     Redaction, Redactor, RegisteredHook, Result, SandboxPosture, SessionCtx, SpawnSpec,
     UserMessageAnswer, UserMessageHook, UserMessageInput, WatchFrom,
@@ -104,7 +104,7 @@ fn names(text: &str) -> Vec<Range<usize>> {
 }
 
 pub(super) fn block(name: &str, body: &str) -> String {
-    servo_agent_sdk::mention_block(name, body)
+    servo_agent_plugin_sdk::mention_block(name, body)
 }
 
 /// What the log says the person was warned of.

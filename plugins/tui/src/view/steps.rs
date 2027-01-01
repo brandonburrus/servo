@@ -100,7 +100,7 @@ impl Shares {
 /// How many lines the longest preview has.
 fn tallest(question: &Question) -> usize {
     let previews = question.look.previews.iter();
-    let lines = previews.map(|it| servo_agent_sdk::preview_of(it).0.lines().count());
+    let lines = previews.map(|it| servo_agent_plugin_sdk::preview_of(it).0.lines().count());
     lines.max().unwrap_or_default()
 }
 
@@ -204,7 +204,9 @@ pub(super) fn preview(
     let mut drawn = Vec::with_capacity(rows);
     let shown = rows.saturating_sub(1);
     let text = question.look.previews.get(question.pick);
-    let lines = text.map_or(0, |it| servo_agent_sdk::preview_of(it).0.lines().count());
+    let lines = text.map_or(0, |it| {
+        servo_agent_plugin_sdk::preview_of(it).0.lines().count()
+    });
     let first = question
         .preview
         .first(question.pick, lines.saturating_sub(shown), area);

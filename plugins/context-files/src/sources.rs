@@ -9,9 +9,11 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_sdk::helpers::git::HostGit;
-use servo_agent_sdk::helpers::program::{Limits, Ran};
-use servo_agent_sdk::{ContextDraft, ContextSources, ContextStrategy, NoDraft, ProjectContext};
+use servo_agent_plugin_sdk::helpers::git::HostGit;
+use servo_agent_plugin_sdk::helpers::program::{Limits, Ran};
+use servo_agent_plugin_sdk::{
+    ContextDraft, ContextSources, ContextStrategy, NoDraft, ProjectContext,
+};
 
 use crate::gate::Gate;
 use crate::rules::{front_matter, patterns};

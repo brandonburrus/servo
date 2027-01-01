@@ -5,7 +5,7 @@
 //! the settings of the plugins too, so the two cannot say different things.
 
 use serde_json::Value;
-use servo_agent_sdk::{ConfigOverridden, ConfigSetting, ConfigSettingKind};
+use servo_agent_plugin_sdk::{ConfigOverridden, ConfigSetting, ConfigSettingKind};
 
 use super::{ResolvedSetting, UserConfig, applies, keys, resolved_value};
 

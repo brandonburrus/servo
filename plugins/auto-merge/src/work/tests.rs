@@ -1,7 +1,7 @@
 use super::*;
 use crate::settings::{Config, Limits, Settings};
 use crate::testing::{Shape, World, git};
-use servo_agent_sdk::{TurnId, TurnReason};
+use servo_agent_plugin_sdk::{TurnId, TurnReason};
 
 fn only(change: impl FnOnce(&mut Settings)) -> Settings {
     let mut settings = Settings::NOTHING;

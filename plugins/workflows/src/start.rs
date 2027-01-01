@@ -5,8 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::{Sha256Hex, WorkflowGiven, WorkflowNews, WorkflowStart};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{Sha256Hex, WorkflowGiven, WorkflowNews, WorkflowStart};
+use servo_agent_plugin_sdk::{
     CallId, CancellationToken, Error, HostedJob, JobSpent, Result, SessionOps, StartRequest,
     WorkflowState, WorkflowSupport, format_count, format_usd,
 };
@@ -169,7 +169,7 @@ impl Workflows {
         if name.contains('/') {
             let tmp = session.and_then(|session| {
                 let dir = session.dir()?;
-                Some(dir.join(servo_agent_sdk::SESSION_TMP_DIR))
+                Some(dir.join(servo_agent_plugin_sdk::SESSION_TMP_DIR))
             });
             let tmp = tmp.ok_or_else(|| {
                 Error::Invalid("a workflow can only be named by its path in a session".to_owned())
@@ -1042,7 +1042,9 @@ pub(crate) fn looks_in(workflow: &Workflow) -> Option<String> {
 /// What ends a run early, as the question at a start says it.
 fn stops_at(limits: &Limits) -> String {
     let spent = spent(limits);
-    let time = limits.time.map(servo_agent_sdk::protocol::time_taken);
+    let time = limits
+        .time
+        .map(servo_agent_plugin_sdk::protocol::time_taken);
     let time = time.map(|time| format!("after {time}"));
     let spent = (!spent.is_empty()).then(|| format!("at {}", spent.join(", ")));
     let parts: Vec<String> = [spent, time].into_iter().flatten().collect();
@@ -1068,7 +1070,11 @@ fn spent(limits: &Limits) -> Vec<String> {
 /// What a run may use, or that it has no limits of its own.
 pub(crate) fn limits(limits: &Limits) -> String {
     let mut parts = spent(limits);
-    parts.extend(limits.time.map(servo_agent_sdk::protocol::time_taken));
+    parts.extend(
+        limits
+            .time
+            .map(servo_agent_plugin_sdk::protocol::time_taken),
+    );
     if parts.is_empty() {
         return "none of its own".to_owned();
     }

@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use serde_json::{Value, json};
 use servo_agent_core::Sources;
-use servo_agent_sdk::{ImportRow, SecretEntry, SecretStore, SecretValue};
+use servo_agent_plugin_sdk::{ImportRow, SecretEntry, SecretStore, SecretValue};
 
 use super::*;
 
@@ -24,7 +24,9 @@ impl SecretStore for Keychain {
 
     fn get(&self, name: &str) -> Result<Option<SecretValue>> {
         if self.locked {
-            return Err(servo_agent_sdk::Error::Other("it is locked".to_owned()));
+            return Err(servo_agent_plugin_sdk::Error::Other(
+                "it is locked".to_owned(),
+            ));
         }
         let values = self.values.lock().unwrap();
         Ok(values.get(name).map(SecretValue::new))
@@ -33,7 +35,9 @@ impl SecretStore for Keychain {
     fn set(&self, name: &str, value: &SecretValue) -> Result<()> {
         let mut values = self.values.lock().unwrap();
         if self.room.is_some_and(|room| values.len() >= room) {
-            return Err(servo_agent_sdk::Error::Other("it is full".to_owned()));
+            return Err(servo_agent_plugin_sdk::Error::Other(
+                "it is full".to_owned(),
+            ));
         }
         values.insert(name.to_owned(), value.expose_secret().to_owned());
         Ok(())
@@ -113,7 +117,7 @@ impl Home {
     }
 
     /// Bring what is ticked, and say where it went.
-    fn bring(&self, day: jiff::civil::Date) -> servo_agent_sdk::ImportReport {
+    fn bring(&self, day: jiff::civil::Date) -> servo_agent_plugin_sdk::ImportReport {
         let offer = self.offer(None, day);
         writing::bring(&offer, &offer.picked(&ticked(&offer)))
             .map_err(|fail| fail.message().to_owned())

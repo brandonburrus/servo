@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::{display_safe, is_invisible};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{display_safe, is_invisible};
+use servo_agent_plugin_sdk::{
     Command, CommandEffect, CommandIo, CommandSpec, Invocation, Result, RunHost,
 };
 use tokio::io::AsyncWriteExt as _;

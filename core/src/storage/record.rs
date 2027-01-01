@@ -11,7 +11,7 @@ use std::path::Path;
 use nix::fcntl::{Flock, FlockArg};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use servo_agent_sdk::STORAGE_FILE;
+use servo_agent_plugin_sdk::STORAGE_FILE;
 
 use crate::durable;
 use crate::store::read_private;

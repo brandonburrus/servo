@@ -5,7 +5,7 @@ description: Use when adding a new built-in Servo plugin (a harness plugin, not 
 
 # Add a plugin
 
-A plugin is one crate under `plugins/<name>/` that depends only on `servo-agent-sdk`. Most of the work outside the crate is registration that no compiler checks, so follow the list in order. `plugins/btw/` is the smallest complete example.
+A plugin is one crate under `plugins/<name>/` that depends only on `servo-agent-plugin-sdk`. Most of the work outside the crate is registration that no compiler checks, so follow the list in order. `plugins/btw/` is the smallest complete example.
 
 ## Before writing code
 

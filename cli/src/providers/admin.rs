@@ -11,7 +11,7 @@ use servo_agent_core::{
     OffersAsked, PRESETS, PluginSet, Preset, ProjectConfigPolicy, PromptSetup, ProviderCheck,
     Providers as _, ResolvedModel, Sources, parse_config_key, running_locally, user_file_setting,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ConfiguredProvider, ModelOffers, ProviderAdded, ProviderAdmin, ProviderChecked, ProviderChoice,
     ProviderChoices, ProviderRemoved, ProviderSetup, Result, ReviewerChoices, SetupKey,
     redacted_url,
@@ -140,7 +140,8 @@ impl Admin {
         let stands_in = |model: &str| model.ends_with(&format!("/{}", provider_cmd::NO_MODEL));
         offers.default = offers.default.filter(|model| !stands_in(model));
         for provider in &mut offers.providers {
-            let real = |model: &servo_agent_sdk::OfferedModel| model.id != provider_cmd::NO_MODEL;
+            let real =
+                |model: &servo_agent_plugin_sdk::OfferedModel| model.id != provider_cmd::NO_MODEL;
             provider.models.retain(real);
         }
         offers.current = offers.default.clone().unwrap_or_default();
@@ -299,7 +300,7 @@ pub(super) fn keeps_keys(plugins: &PluginSet) -> bool {
 }
 
 /// Whether there is a store, and it can be read.
-pub(crate) fn answers(store: Option<Arc<dyn servo_agent_sdk::SecretStore>>) -> bool {
+pub(crate) fn answers(store: Option<Arc<dyn servo_agent_plugin_sdk::SecretStore>>) -> bool {
     store.is_some_and(|store| store.get("setup/none").is_ok())
 }
 
@@ -337,7 +338,7 @@ fn offered(
     sources: &Sources,
     adding: &Adding,
     check: &ProviderCheck,
-) -> std::result::Result<Vec<servo_agent_sdk::OfferedModel>, Fail> {
+) -> std::result::Result<Vec<servo_agent_plugin_sdk::OfferedModel>, Fail> {
     let provider = &adding.provider;
     if provider.preset.is_some_and(Preset::only_decides) {
         // Nobody holds a conversation with these, so there is none to offer.

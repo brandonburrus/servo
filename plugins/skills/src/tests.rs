@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::json;
-use servo_agent_sdk::{HostContext, PromptEnv};
+use servo_agent_plugin_sdk::{HostContext, PromptEnv};
 
 use super::*;
 
@@ -231,7 +231,7 @@ fn the_command_for_a_person_exists_even_when_there_is_nothing_to_load() {
     let command = skill_command(&config, Audience::Person, crate::command::plain_table).unwrap();
     assert_eq!(command.spec().name, "skill");
 }
-fn slash_names(contributions: &servo_agent_sdk::Contributions) -> Vec<String> {
+fn slash_names(contributions: &servo_agent_plugin_sdk::Contributions) -> Vec<String> {
     let mut names: Vec<String> = contributions
         .slash_commands()
         .iter()
@@ -241,7 +241,7 @@ fn slash_names(contributions: &servo_agent_sdk::Contributions) -> Vec<String> {
     names
 }
 
-fn prompt_text(contributions: &servo_agent_sdk::Contributions) -> Option<String> {
+fn prompt_text(contributions: &servo_agent_plugin_sdk::Contributions) -> Option<String> {
     let env = PromptEnv::new("macos", "aarch64", "/repo");
     contributions
         .prompts()
@@ -390,7 +390,7 @@ fn a_name_that_cannot_be_typed_is_reported_by_who_can_still_reach_it() {
 fn a_project_cannot_choose_folders_outside_it() {
     let rules = plugin().manifest().narrow;
     let keys: Vec<_> = rules.iter().map(|rule| (&*rule.key, rule.check)).collect();
-    let user_only = servo_agent_sdk::NarrowCheck::UserOnly;
+    let user_only = servo_agent_plugin_sdk::NarrowCheck::UserOnly;
     assert_eq!(keys, [("global_dirs", user_only)]);
 }
 

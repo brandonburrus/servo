@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use servo_agent_sdk::Machine;
+use servo_agent_plugin_sdk::Machine;
 
 use super::*;
 
@@ -114,7 +114,7 @@ async fn an_export_says_which_machine_has_the_file() {
 async fn that_nothing_could_be_read_is_said_until_it_can_be() {
     let library = mini();
     let mut surface = there(Arc::clone(&library), "", None).await;
-    let lost = servo_agent_sdk::Error::Other("Lost the connection to mini".to_owned());
+    let lost = servo_agent_plugin_sdk::Error::Other("Lost the connection to mini".to_owned());
     let same = library.running.lock().expect("not poisoned").clone();
     let screen = surface.app.sessions.as_mut().expect("it is up");
     assert!(screen.runs(Err(lost)));

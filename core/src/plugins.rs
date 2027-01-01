@@ -13,18 +13,18 @@
 //! about what exists; reload swaps the whole set at once instead of registering
 //! per turn.
 
-use servo_agent_sdk::{grouped, joined};
+use servo_agent_plugin_sdk::{grouped, joined};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::PluginRef;
-use servo_agent_sdk::packages::Packages;
-use servo_agent_sdk::redaction::Scrub;
-pub(crate) use servo_agent_sdk::redaction::without_notices;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::PluginRef;
+use servo_agent_plugin_sdk::packages::Packages;
+use servo_agent_plugin_sdk::redaction::Scrub;
+pub(crate) use servo_agent_plugin_sdk::redaction::without_notices;
+use servo_agent_plugin_sdk::{
     CommandSpec, ConfigScope, Contributions, Error, ErrorKind, HostContext, Manifest, ModelDelta,
     ModelRequest, NarrowCheck, NarrowRule, Plugin, PluginConfig, Redactor, Registered,
     RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand, RegisteredHook,
@@ -354,32 +354,32 @@ impl PluginSet {
 
     /// The sources of what changed in the files, in registration order.
     #[must_use]
-    pub fn change_sources(&self) -> &[servo_agent_sdk::RegisteredChangeSource] {
+    pub fn change_sources(&self) -> &[servo_agent_plugin_sdk::RegisteredChangeSource] {
         self.contributions.change_sources()
     }
 
     /// What to call once a session goes by this set in place of an earlier one.
     #[must_use]
-    pub fn on_used(&self) -> &[servo_agent_sdk::OnUsed] {
+    pub fn on_used(&self) -> &[servo_agent_plugin_sdk::OnUsed] {
         self.contributions.on_used()
     }
 
     /// The source of what was spent, when an enabled plugin is one.
     #[must_use]
-    pub fn spending_source(&self) -> Option<Arc<dyn servo_agent_sdk::SpendingSource>> {
+    pub fn spending_source(&self) -> Option<Arc<dyn servo_agent_plugin_sdk::SpendingSource>> {
         self.contributed()
     }
 
     /// The spend limits the config sets, and `None` when no enabled plugin keeps a
     /// session to any.
     #[must_use]
-    pub fn spend_cap(&self) -> Option<servo_agent_sdk::SpendCap> {
+    pub fn spend_cap(&self) -> Option<servo_agent_plugin_sdk::SpendCap> {
         self.contributions.spend_cap()
     }
 
     /// The factory registered for a `sandbox.mode` value, when one is enabled.
     #[must_use]
-    pub fn executor(&self, id: &str) -> Option<&servo_agent_sdk::RegisteredExecutor> {
+    pub fn executor(&self, id: &str) -> Option<&servo_agent_plugin_sdk::RegisteredExecutor> {
         self.contributions
             .executors()
             .iter()
@@ -404,13 +404,13 @@ impl PluginSet {
     /// selection by outbidding another; `check_context_policies` rejects an
     /// ambiguous set at load.
     #[must_use]
-    pub fn context_policy(&self) -> Arc<dyn servo_agent_sdk::ContextPolicy> {
+    pub fn context_policy(&self) -> Arc<dyn servo_agent_plugin_sdk::ContextPolicy> {
         let candidates: Vec<&RegisteredContextPolicy> = self
             .contributions
             .context_policies()
             .iter()
             .filter(|registered| {
-                registered.item().id() != servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID
+                registered.item().id() != servo_agent_plugin_sdk::IDENTITY_CONTEXT_POLICY_ID
             })
             .collect();
         let root = candidates.iter().copied().find(|registered| {
@@ -419,7 +419,7 @@ impl PluginSet {
                 .any(|outer| outer.item().wraps() == Some(registered.item().id()))
         });
         root.map_or_else(
-            || Arc::new(servo_agent_sdk::IdentityContextPolicy) as Arc<_>,
+            || Arc::new(servo_agent_plugin_sdk::IdentityContextPolicy) as Arc<_>,
             |registered| registered.item_arc(),
         )
     }
@@ -577,7 +577,7 @@ impl PluginSet {
     /// questions: a surface without an owner can neither run it nor wait on it. One that is
     /// only for a run of an `automation` is absent anywhere else, one that such a run must not
     /// have is absent there, and one that cannot be
-    /// used now is absent too. One for a session of a [purpose](servo_agent_sdk::Command::purpose)
+    /// used now is absent too. One for a session of a [purpose](servo_agent_plugin_sdk::Command::purpose)
     /// is never here: [`index_of`](Self::index_of) has those a session hosts.
     #[must_use]
     pub fn index_for(&self, owner: bool, automation: bool) -> Vec<IndexEntry> {
@@ -742,7 +742,7 @@ fn check_context_policies(contributions: &Contributions) -> std::result::Result<
         let Some(target) = registered.item().wraps() else {
             continue;
         };
-        if id == servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID {
+        if id == servo_agent_plugin_sdk::IDENTITY_CONTEXT_POLICY_ID {
             return Err(PluginError::new(
                 format!(
                     "the {} plugin registered a wrapping identity context policy",
@@ -769,8 +769,8 @@ fn check_context_policies(contributions: &Contributions) -> std::result::Result<
                 "a context policy cannot wrap itself; remove wraps or name another policy",
             ));
         }
-        let builtin = target == servo_agent_sdk::EDIT_CONTEXT_POLICY_ID
-            || target == servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID;
+        let builtin = target == servo_agent_plugin_sdk::EDIT_CONTEXT_POLICY_ID
+            || target == servo_agent_plugin_sdk::IDENTITY_CONTEXT_POLICY_ID;
         if !builtin && !policies.iter().any(|other| other.item().id() == target) {
             return Err(PluginError::new(
                 format!(
@@ -805,7 +805,9 @@ fn check_context_policies(contributions: &Contributions) -> std::result::Result<
 
     let candidates: Vec<&RegisteredContextPolicy> = policies
         .iter()
-        .filter(|registered| registered.item().id() != servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID)
+        .filter(|registered| {
+            registered.item().id() != servo_agent_plugin_sdk::IDENTITY_CONTEXT_POLICY_ID
+        })
         .collect();
     let roots: Vec<&RegisteredContextPolicy> = candidates
         .iter()
@@ -1101,7 +1103,7 @@ fn check_frontends(contributions: &Contributions) -> std::result::Result<(), Plu
 /// Take out the slash commands that give way to another plugin's spelling, and
 /// say which.
 ///
-/// A command that [yields](servo_agent_sdk::SlashCommandEntry::yields) takes its names
+/// A command that [yields](servo_agent_plugin_sdk::SlashCommandEntry::yields) takes its names
 /// from the workspace, so it cannot promise they are free. If a command that does
 /// not yield already holds one of its spellings, the yielding one is dropped here
 /// and reported, and then each that [yields last](SlashCommandOptions::yields_last) and
@@ -1555,7 +1557,7 @@ struct HoldStream {
     withheld: bool,
 }
 
-impl servo_agent_sdk::RedactionStream for HoldStream {
+impl servo_agent_plugin_sdk::RedactionStream for HoldStream {
     fn push(&mut self, text: &str) -> String {
         if self.withheld {
             return String::new();
@@ -1678,10 +1680,10 @@ struct Relearning {
     /// What the newest stage was opened with.
     known: Vec<String>,
     /// Newest first.
-    stages: Vec<Box<dyn servo_agent_sdk::RedactionStream>>,
+    stages: Vec<Box<dyn servo_agent_plugin_sdk::RedactionStream>>,
 }
 
-impl servo_agent_sdk::RedactionStream for Relearning {
+impl servo_agent_plugin_sdk::RedactionStream for Relearning {
     fn push(&mut self, text: &str) -> String {
         let known = self.pass.known();
         if known
@@ -1760,7 +1762,7 @@ impl RedactionPass {
     }
 
     /// A bounded stateful stream when the redactor supports repeated chunks.
-    pub(crate) fn streamer(&self) -> Option<Box<dyn servo_agent_sdk::RedactionStream>> {
+    pub(crate) fn streamer(&self) -> Option<Box<dyn servo_agent_plugin_sdk::RedactionStream>> {
         let known = self.known();
         let stage = self.redactor.bounded_stream(&known)?;
         Some(Box::new(Relearning {
@@ -1772,7 +1774,7 @@ impl RedactionPass {
 
     /// A bounded stream for any redactor: built-in patterns stream statefully;
     /// a custom redactor holds at most 16 KiB and then fails closed.
-    pub(crate) fn bounded_stream(&self) -> Box<dyn servo_agent_sdk::RedactionStream> {
+    pub(crate) fn bounded_stream(&self) -> Box<dyn servo_agent_plugin_sdk::RedactionStream> {
         self.streamer().unwrap_or_else(|| {
             Box::new(HoldStream {
                 pass: self.clone(),
@@ -1887,7 +1889,7 @@ impl RedactionPass {
 
     /// Redact one message in place, returning whether anything changed.
     #[cfg(test)]
-    pub(crate) fn message(&self, message: &mut servo_agent_sdk::Message) -> bool {
+    pub(crate) fn message(&self, message: &mut servo_agent_plugin_sdk::Message) -> bool {
         self.over(|scrub| scrub.message(message))
     }
 
@@ -2654,11 +2656,15 @@ impl Plugin for CorePlugin {
         registry.provider(std::sync::Arc::new(crate::provider::GenerateContentFactory));
         registry.provider(std::sync::Arc::new(crate::provider::InteractionsFactory));
         registry.decision_provider(std::sync::Arc::new(crate::provider::SystemOneFactory));
-        registry.context_policy(std::sync::Arc::new(servo_agent_sdk::IdentityContextPolicy));
+        registry.context_policy(std::sync::Arc::new(
+            servo_agent_plugin_sdk::IdentityContextPolicy,
+        ));
         registry.prompt(base());
         // The agent of a program has only what is on its list, and can have its own of a name
         // that is not.
-        let agent = config.host().extension::<servo_agent_sdk::GivenAgent>();
+        let agent = config
+            .host()
+            .extension::<servo_agent_plugin_sdk::GivenAgent>();
         let described = agent.as_ref().map(|agent| agent.described());
         if described.is_none_or(|agent| agent.has_command(crate::ask_user::SPEC_NAME)) {
             registry.command(std::sync::Arc::new(crate::ask_user::AskUser {
@@ -2668,7 +2674,8 @@ impl Plugin for CorePlugin {
         if described.is_none() {
             registry.command(std::sync::Arc::new(crate::view_image::ViewImage));
         }
-        if described.is_none_or(servo_agent_sdk::protocol::rpc::DescribedAgent::has_to_wait) {
+        if described.is_none_or(servo_agent_plugin_sdk::protocol::rpc::DescribedAgent::has_to_wait)
+        {
             registry.command(std::sync::Arc::new(crate::wake::Wake));
         }
         if described.is_none() {

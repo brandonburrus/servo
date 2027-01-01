@@ -159,7 +159,7 @@ fn output_thinking_and_what_came_with_a_prompt_are_not_searched() {
     let home = Home::new();
     let mut typed = prompt("Read this\n\nA zebra came along with it");
     typed["typed"] = json!("Read @notes.md");
-    let mentioned = servo_agent_sdk::mention_block("notes.md", "a zebra");
+    let mentioned = servo_agent_plugin_sdk::mention_block("notes.md", "a zebra");
     let id = home.session(
         1,
         "/work",

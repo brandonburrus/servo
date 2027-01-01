@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Style};
-use servo_agent_sdk::{PromptLights, Rgb};
+use servo_agent_plugin_sdk::{PromptLights, Rgb};
 
 use crate::app::App;
 

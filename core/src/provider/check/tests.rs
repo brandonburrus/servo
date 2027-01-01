@@ -95,7 +95,10 @@ async fn a_decision_models_provider_is_checked_by_its_list() {
         .await
         .expect_err("refused");
     let kind = error.error_kind().expect("a kind");
-    assert_eq!(kind.as_str(), servo_agent_sdk::ErrorKind::INVALID_KEY);
+    assert_eq!(
+        kind.as_str(),
+        servo_agent_plugin_sdk::ErrorKind::INVALID_KEY
+    );
 
     let lister = lister(&factories(), "systemone").expect("asks for models");
     assert_eq!(lister.api(), "systemone");
@@ -113,7 +116,7 @@ async fn a_refused_key_is_told_apart_and_never_repeated() {
         .expect_err("refused");
     assert_eq!(
         error.error_kind().map(|kind| kind.as_str().to_owned()),
-        Some(servo_agent_sdk::ErrorKind::INVALID_KEY.to_owned())
+        Some(servo_agent_plugin_sdk::ErrorKind::INVALID_KEY.to_owned())
     );
     assert!(!error.to_string().contains("sk-mine"), "{error}");
 }

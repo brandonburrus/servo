@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Keep the public SDK types open to additive change.
 
-Every ``pub struct`` with a public field and every ``pub enum`` in ``sdk/src``
+Every ``pub struct`` with a public field and every ``pub enum`` of the published libraries
 carries ``#[non_exhaustive]``, so a later field or variant does not break a
 plugin built outside the workspace (spec/adr/0052-sdk-contract-shape.md). A
 type that is closed on purpose is named in ``ALLOW`` with the reason.
@@ -18,6 +18,9 @@ import re
 import sys
 from pathlib import Path
 
+# The libraries that programs outside the workspace build on.
+CRATES = ("protocol", "plugin-sdk", "sdk")
+
 ENVELOPE = "a JSON-RPC 2.0 envelope, whose members that specification fixes"
 PAIR = "a host and an optional port are the whole of a network rule"
 THEME = "a surface draws every member, so a new one must not compile unhandled"
@@ -25,22 +28,22 @@ PACKAGE = "a loader handles every form of a part, so a new one must not compile 
 
 # Keyed by "<path>::<Name>"; an entry that no longer excuses anything fails.
 ALLOW: dict[str, str] = {
-    "sdk/src/protocol/dispatch.rs::Request": ENVELOPE,
-    "sdk/src/protocol/dispatch.rs::Notification": ENVELOPE,
-    "sdk/src/protocol/dispatch.rs::Response": ENVELOPE,
-    "sdk/src/protocol/network.rs::HostPort": PAIR,
-    "sdk/src/theme.rs::Role": THEME,
-    "sdk/src/theme.rs::Code": THEME,
-    "sdk/src/theme.rs::Tone": THEME,
-    "sdk/src/theme.rs::Paint": THEME,
-    "sdk/src/theme.rs::Ground": THEME,
-    "sdk/src/packages.rs::PackageText": PACKAGE,
-    "sdk/src/packages.rs::PackageTransport": PACKAGE,
-    "sdk/src/packages.rs::PackageValue": PACKAGE,
-    "sdk/src/packages.rs::PackagePiece": PACKAGE,
-    "sdk/src/packages.rs::PackageEvent": PACKAGE,
-    "sdk/src/packages.rs::PackageDialect": PACKAGE,
-    "sdk/src/packages.rs::PackageProgram": PACKAGE,
+    "protocol/src/dispatch.rs::Request": ENVELOPE,
+    "protocol/src/dispatch.rs::Notification": ENVELOPE,
+    "protocol/src/dispatch.rs::Response": ENVELOPE,
+    "protocol/src/network.rs::HostPort": PAIR,
+    "protocol/src/theme.rs::Role": THEME,
+    "plugin-sdk/src/theme.rs::Code": THEME,
+    "plugin-sdk/src/theme.rs::Tone": THEME,
+    "plugin-sdk/src/theme.rs::Paint": THEME,
+    "plugin-sdk/src/theme.rs::Ground": THEME,
+    "plugin-sdk/src/packages.rs::PackageText": PACKAGE,
+    "plugin-sdk/src/packages.rs::PackageTransport": PACKAGE,
+    "plugin-sdk/src/packages.rs::PackageValue": PACKAGE,
+    "plugin-sdk/src/packages.rs::PackagePiece": PACKAGE,
+    "plugin-sdk/src/packages.rs::PackageEvent": PACKAGE,
+    "plugin-sdk/src/packages.rs::PackageDialect": PACKAGE,
+    "plugin-sdk/src/packages.rs::PackageProgram": PACKAGE,
 }
 
 ITEM = re.compile(r"\bpub\s+(struct|enum)\s+(\$?\w+)")
@@ -139,9 +142,11 @@ def has_public_field(fields: str) -> bool:
 
 
 def offenders(root: Path, allow: dict[str, str]) -> list[str]:
-    sources = sorted((root / "sdk" / "src").rglob("*.rs"))
+    sources = sorted(path for crate in CRATES for path in (root / crate / "src").rglob("*.rs"))
     if not sources:
-        raise SystemExit(f"check-sdk-non-exhaustive: no sources under {root / 'sdk' / 'src'}")
+        raise SystemExit(
+            f"check-sdk-non-exhaustive: no sources under {root} in {', '.join(CRATES)}"
+        )
     problems = []
     excused = set()
     for path in sources:

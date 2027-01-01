@@ -2,8 +2,8 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
-use servo_agent_sdk::CommittedPayload;
-use servo_agent_sdk::protocol::{
+use servo_agent_plugin_sdk::CommittedPayload;
+use servo_agent_plugin_sdk::protocol::{
     QuestionLine, QuestionLook, ShownWidget, WidgetColor, WidgetPiece, WidgetPlace, WidgetPress,
 };
 
@@ -13,7 +13,7 @@ use crate::app::permission::tests::{Asking, app, event, type_in};
 use crate::menu::Candidate;
 use crate::palette_style::PaletteStyle;
 use crate::view::{View, draw};
-use servo_agent_sdk::palette::Role;
+use servo_agent_plugin_sdk::palette::Role;
 
 /// A widget with a line of one row that says `says`.
 fn line(name: &str, place: WidgetPlace, says: &str) -> ShownWidget {

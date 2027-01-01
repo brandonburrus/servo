@@ -5,8 +5,8 @@ use std::sync::Arc;
 use servo_agent_core::{ProjectConfigPolicy, plugin_config};
 use servo_agent_plugin_memory::{self as memory, Memories};
 use servo_agent_plugin_reflection as reflection;
-use servo_agent_sdk::Error;
-use servo_agent_sdk::protocol::rpc::{Attention, ReadAttention};
+use servo_agent_plugin_sdk::Error;
+use servo_agent_plugin_sdk::protocol::rpc::{Attention, ReadAttention};
 
 use super::widgets::refused;
 use super::workspaces::{Result, beside};

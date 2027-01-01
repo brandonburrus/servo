@@ -1,4 +1,4 @@
-use servo_agent_sdk::ServiceHandle;
+use servo_agent_plugin_sdk::ServiceHandle;
 
 use super::*;
 use crate::branch::tests::{git, repository};
@@ -22,7 +22,7 @@ fn here() -> Here {
     git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     offered(&world);
     let hub = Hub::of(&root);
-    let github: Arc<dyn servo_agent_sdk::GitHubReader> = Arc::new(hub.clone());
+    let github: Arc<dyn servo_agent_plugin_sdk::GitHubReader> = Arc::new(hub.clone());
     let own = Arc::new(world.with_github(ServiceHandle::of(github)));
     let screen = Screen::doing([]);
     *screen.set.root.lock().unwrap() = Some(root.clone());

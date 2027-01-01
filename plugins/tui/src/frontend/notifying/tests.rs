@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crossterm::event::Event as Input;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AttentionKind, Event, Notifications, NotifyMethod, OwnerNotices, SessionHandle,
     TransientPayload,
 };

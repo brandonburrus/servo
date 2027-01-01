@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::{Capabilities, NetworkGrant, NetworkMode, NetworkPolicy};
+use servo_agent_plugin_sdk::{Capabilities, NetworkGrant, NetworkMode, NetworkPolicy};
 
 use crate::grant::DNS_SOCKET;
 use crate::layout::{
@@ -34,7 +34,7 @@ pub(crate) const MACH_SERVICES: &[&str] = &[
     "com.apple.system.opendirectoryd.membership",
 ];
 
-/// The ones that a program with a [`ReadScope`](servo_agent_sdk::ReadScope) can look up.
+/// The ones that a program with a [`ReadScope`](servo_agent_plugin_sdk::ReadScope) can look up.
 const CLOSED_MACH_SERVICES: &[&str] = &[
     "com.apple.system.logger",
     "com.apple.system.notification_center",

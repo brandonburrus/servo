@@ -8,8 +8,8 @@ mod markdown;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use servo_agent_sdk::tilde;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::tilde;
+use servo_agent_plugin_sdk::{
     AssistantBlock, CallId, ContentPart, ContextOp, Event, EventPayload, LogReadError, Logged,
     Message, MsgId, ReportedAgent, SessionId, SessionMeta, StoppedBy, Transcript, TurnReason,
     agent_answers, display_safe, hook_words, outside_words, split_mentions, tool_result_text,

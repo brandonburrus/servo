@@ -1,6 +1,6 @@
 use serde_json::json;
-use servo_agent_sdk::protocol::{ForkWorkspace, ForkedFiles};
-use servo_agent_sdk::{ChangeStatus, ChangedFile, ForkStart, PriceTable, ResumeTarget};
+use servo_agent_plugin_sdk::protocol::{ForkWorkspace, ForkedFiles};
+use servo_agent_plugin_sdk::{ChangeStatus, ChangedFile, ForkStart, PriceTable, ResumeTarget};
 
 use super::*;
 use crate::builtins;

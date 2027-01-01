@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandActivity, CommandDoc, Completion, Error, FrontendServices, NoticeKind, OpenPage, Page,
     Result, SessionHandle, SlashCommand,
 };

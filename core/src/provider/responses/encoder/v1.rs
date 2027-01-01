@@ -6,8 +6,8 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::json::sorted;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::json::sorted;
+use servo_agent_plugin_sdk::{
     AssistantBlock, ContentPart, Error, ModelRequest, ReasoningBlock, Result, TextBlock, ToolCall,
     WireRequest,
 };

@@ -1,7 +1,7 @@
 use std::fs;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::OtherState;
+use servo_agent_plugin_sdk::OtherState;
 
 use super::finding::title_from_start;
 use super::*;

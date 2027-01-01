@@ -19,7 +19,7 @@ use std::fmt::Display;
 use std::io::{IsTerminal, Write as _};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use servo_agent_sdk::palette::{Palette, Role, Theme};
+use servo_agent_plugin_sdk::palette::{Palette, Role, Theme};
 
 const RESET: &str = "\x1b[0m";
 
@@ -72,7 +72,7 @@ pub(crate) fn paths(text: &str) -> Cow<'_, str> {
     static MODEL: OnceLock<bool> = OnceLock::new();
     match MODEL.get_or_init(|| std::env::var_os("SERVO_BASH").is_some()) {
         true => Cow::Borrowed(text),
-        false => servo_agent_sdk::tilde_said(text),
+        false => servo_agent_plugin_sdk::tilde_said(text),
     }
 }
 
@@ -103,7 +103,7 @@ pub(crate) fn stderr(text: impl Display) -> String {
 
 /// Feedback written to stderr that has a command or a name to copy, so its backticks stay.
 pub(crate) fn literal(text: impl Display) -> String {
-    servo_agent_sdk::display_safe(&paths(&text.to_string())).into_owned()
+    servo_agent_plugin_sdk::display_safe(&paths(&text.to_string())).into_owned()
 }
 
 /// The roles stdout is written in, for a report that paints its own lines.
@@ -162,12 +162,12 @@ impl Ink {
     }
 
     pub(crate) fn paint(&self, role: Role, text: &str) -> String {
-        self.span(Some(role), &servo_agent_sdk::display_safe(text))
+        self.span(Some(role), &servo_agent_plugin_sdk::display_safe(text))
     }
 
     fn plain(&self, role: Option<Role>, text: impl Display) -> String {
         let text = text.to_string();
-        let safe = servo_agent_sdk::display_safe(&text);
+        let safe = servo_agent_plugin_sdk::display_safe(&text);
         self.span(role, &safe.replace('`', ""))
     }
 
@@ -185,7 +185,7 @@ impl Ink {
     }
 
     fn spans(&self, base: Option<Role>, text: &str) -> String {
-        let text = servo_agent_sdk::display_safe(text);
+        let text = servo_agent_plugin_sdk::display_safe(text);
         if self.palette.plain() {
             return text.replace('`', "");
         }

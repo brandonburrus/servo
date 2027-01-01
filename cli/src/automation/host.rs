@@ -15,8 +15,8 @@ use servo_agent_core::{
     SmallModel, sha256_hex, storage,
 };
 use servo_agent_plugin_budgeting::usage::{self, Query, Scope, SessionSource};
-use servo_agent_sdk::json::sorted;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::json::sorted;
+use servo_agent_plugin_sdk::{
     AutomationRun, CheckScript, Checked, ChildSpec, DecisionRequest, Error, Event, EventPayload,
     GitHubReader, GitHubRepository, Input, ModelAnswer, PermissionMode, PriceTable, Result,
     RunCommit, RunGlance, RunHost, RunOutlook, RunRequest, RunState, RunStatus, Runner,
@@ -404,7 +404,7 @@ fn mode(
 }
 
 /// The digest of the definition `spec`, with everything that it gives a session.
-fn digest(spec: &ChildSpec) -> servo_agent_sdk::Sha256Hex {
+fn digest(spec: &ChildSpec) -> servo_agent_plugin_sdk::Sha256Hex {
     let spec = serde_json::to_value(spec).map(sorted).unwrap_or_default();
     sha256_hex(spec.to_string().as_bytes())
 }

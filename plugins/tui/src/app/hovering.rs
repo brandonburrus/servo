@@ -9,8 +9,8 @@ use crossterm::event::{MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
-use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::protocol::WidgetPress;
+use servo_agent_plugin_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::protocol::WidgetPress;
 
 use super::modal::Shown;
 use super::{App, Front};
@@ -139,7 +139,7 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
     use ratatui::style::Modifier;
-    use servo_agent_sdk::{TranscriptVerbosity, TurnReason};
+    use servo_agent_plugin_sdk::{TranscriptVerbosity, TurnReason};
 
     use super::*;
     use crate::app::Action;

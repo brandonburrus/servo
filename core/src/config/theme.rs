@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::palette::{Code, Rgb, Role, Theme, is_theme_name, parse_hex};
-use servo_agent_sdk::{ThemeEntry, ThemeList};
+use servo_agent_plugin_sdk::palette::{Code, Rgb, Role, Theme, is_theme_name, parse_hex};
+use servo_agent_plugin_sdk::{ThemeEntry, ThemeList};
 
 use super::Sources;
 use super::error::ConfigError;

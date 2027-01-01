@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{CommandActivity, FrontendServices, Result, SessionHandle, SlashCommand};
+use servo_agent_plugin_sdk::{
+    CommandActivity, FrontendServices, Result, SessionHandle, SlashCommand,
+};
 
 use crate::permissions::{Part, open};
 

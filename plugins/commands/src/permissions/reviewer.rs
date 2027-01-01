@@ -1,10 +1,10 @@
 //! Choosing the model that reviews commands in `auto`, and saying who is sent them with
 //! it before it is chosen.
 
-use servo_agent_sdk::CHOSEN_BY_PERMISSIONS;
+use servo_agent_plugin_sdk::CHOSEN_BY_PERMISSIONS;
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
     ConfigAdmin, ConfigApply, Error, FrontendServices, OfferedPrice, OpenPage, Page, PageAction,
     PageAnswer, PageChoice, PageField, PageKey, PagePart, PageQuestion, PermissionMode,

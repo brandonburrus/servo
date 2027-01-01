@@ -7,10 +7,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_sdk::helpers::files::{self, Replace};
-use servo_agent_sdk::protocol::EmptyResult;
-use servo_agent_sdk::protocol::rpc::{BrowserTabs, KeepBrowserTabs, ReadBrowserTabs};
-use servo_agent_sdk::{BROWSER_DIR, ErrorCode, RpcError, SESSIONS_DIR, SessionId};
+use servo_agent_plugin_sdk::helpers::files::{self, Replace};
+use servo_agent_plugin_sdk::protocol::EmptyResult;
+use servo_agent_plugin_sdk::protocol::rpc::{BrowserTabs, KeepBrowserTabs, ReadBrowserTabs};
+use servo_agent_plugin_sdk::{BROWSER_DIR, ErrorCode, RpcError, SESSIONS_DIR, SessionId};
 
 use crate::rpc::App;
 use crate::rpc::workspaces::{Result, beside};

@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::{GitHubProblem, GitHubReader};
+use servo_agent_plugin_sdk::{GitHubProblem, GitHubReader};
 
 use crate::brief::also;
 use crate::pull::{self, Pull, Talk, Thread, Who};

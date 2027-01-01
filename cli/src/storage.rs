@@ -3,7 +3,7 @@
 //! What can go, and from which sessions, is core's to decide. This reads the settings,
 //! asks, and says what happened.
 
-use servo_agent_sdk::json::sorted;
+use servo_agent_plugin_sdk::json::sorted;
 use std::io::{self, BufRead as _, IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
@@ -17,8 +17,8 @@ use servo_agent_core::{
     ConfigOverride, LoadedConfig, OverLimit, ProjectConfigPolicy, SessionStore, Sources,
     StorageConfig,
 };
-pub(crate) use servo_agent_sdk::readable_size as size;
-use servo_agent_sdk::{
+pub(crate) use servo_agent_plugin_sdk::readable_size as size;
+use servo_agent_plugin_sdk::{
     Error, LOGS_DIR, SessionHandle, SessionId, StorageAdmin, StoragePart, StorageReport,
     StoredSize, TrimReport, TrimRequest, TrimmedSession, USAGE_DIR, grouped, joined,
 };
@@ -830,8 +830,8 @@ impl Admin {
     /// Run `work` where it may read every session, which takes a while.
     async fn beside<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&Context) -> servo_agent_sdk::Result<T> + Send + 'static,
-    ) -> servo_agent_sdk::Result<T> {
+        work: impl FnOnce(&Context) -> servo_agent_plugin_sdk::Result<T> + Send + 'static,
+    ) -> servo_agent_plugin_sdk::Result<T> {
         let overrides = self.0.clone();
         tokio::task::spawn_blocking(move || {
             let context = settings(ProjectConfigPolicy::IgnoreUntrusted, &overrides)
@@ -846,7 +846,7 @@ impl Admin {
 
 #[async_trait]
 impl StorageAdmin for Admin {
-    async fn storage(&self) -> servo_agent_sdk::Result<StorageReport> {
+    async fn storage(&self) -> servo_agent_plugin_sdk::Result<StorageReport> {
         self.beside(|context| {
             let report = Shown::read(context).map_err(failed)?.report(context);
             let sessions = memory::of_sessions(&context.home);
@@ -859,7 +859,7 @@ impl StorageAdmin for Admin {
         .await
     }
 
-    async fn trim(&self, request: TrimRequest) -> servo_agent_sdk::Result<TrimReport> {
+    async fn trim(&self, request: TrimRequest) -> servo_agent_plugin_sdk::Result<TrimReport> {
         self.beside(move |context| {
             let days = request.older_than_days;
             let mut wanted =
@@ -888,7 +888,7 @@ impl StorageAdmin for Admin {
         .await
     }
 
-    async fn keep(&self, session: &SessionId, kept: bool) -> servo_agent_sdk::Result<bool> {
+    async fn keep(&self, session: &SessionId, kept: bool) -> servo_agent_plugin_sdk::Result<bool> {
         let id = session.clone();
         self.beside(move |context| storage::keep(&context.store, &id, kept).map_err(refused))
             .await

@@ -5,7 +5,7 @@
 //! off while this session is running, and how the user config changes. Keeping
 //! those answers here is what stops the two surfaces from drifting.
 
-use servo_agent_sdk::{PluginApply, PluginListing, PluginRuntimeView, PluginToggle};
+use servo_agent_plugin_sdk::{PluginApply, PluginListing, PluginRuntimeView, PluginToggle};
 
 use crate::config::{self, Sources, StoredKey};
 use crate::plugins::{PluginError, PluginSet};
@@ -116,7 +116,7 @@ fn held<'a>(
         return Some(Held::Executor(executor.item().id()));
     }
     let key = stored_key?;
-    let store = contributions.service::<dyn servo_agent_sdk::SecretStore>();
+    let store = contributions.service::<dyn servo_agent_plugin_sdk::SecretStore>();
     let store = store.filter(|store| store.plugin() == id)?;
     Some(Held::Key {
         store: store.item().id(),

@@ -1,8 +1,8 @@
 //! Reading what changed in the files, over a connection.
 
 use servo_agent_core::ChangeSources;
-use servo_agent_sdk::protocol::connection::{ReadChangeViews, ReadChanges, ReadFileChanges};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::{ReadChangeViews, ReadChanges, ReadFileChanges};
+use servo_agent_plugin_sdk::{
     ChangeSet, ChangeSource, ChangeStatus, ChangeView, ChangedFile, FileDiff, Registry,
 };
 

@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalId, AssistantBlock, CallId, EVENTS_FILE, Event, EventPayload, InspectedAgent,
     InspectedMessage, Inspection, InvocationId, MsgId, PermissionId, SessionId, StoredRecord,
     Transcript,

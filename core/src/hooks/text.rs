@@ -4,7 +4,7 @@
 //! the model as what an agent answered does: as words nobody vouches for, between two lines
 //! with a token that the handler could not know.
 
-use servo_agent_sdk::{ConfiguredHook, HookPoint, UserMessagePatch, is_opening_text};
+use servo_agent_plugin_sdk::{ConfiguredHook, HookPoint, UserMessagePatch, is_opening_text};
 
 /// The most bytes of one handler's text that the model reads.
 pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024;
@@ -70,7 +70,7 @@ impl HookText {
     }
 
     /// The content of its `hook.context`, which
-    /// [`hook_words`](servo_agent_sdk::hook_words) reads the text from. What a plugin starts
+    /// [`hook_words`](servo_agent_plugin_sdk::hook_words) reads the text from. What a plugin starts
     /// a conversation with, such as the notes in memory, ran at nothing that the model knows
     /// of, so it reads as text from there.
     pub(crate) fn framed(&self) -> String {

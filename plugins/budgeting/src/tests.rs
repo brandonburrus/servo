@@ -1,9 +1,11 @@
 use std::path::Path;
 
-use servo_agent_sdk::SessionView;
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::protocol::{FinishReason, ModelReply, ModelRequest, SessionId, TurnId, Usage};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::SessionView;
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::protocol::{
+    FinishReason, ModelReply, ModelRequest, SessionId, TurnId, Usage,
+};
+use servo_agent_plugin_sdk::{
     Contributions, HookPoint, HostContext, ModelRef, ModelRequestAnswer, ModelRequestHook,
     ModelRequestInput, ModelResponseHook, ModelResponseInput, PriceTable, Pricing, SessionCtx,
     StopKind, TurnStartAnswer, TurnStartHook, TurnStartInput,
@@ -69,7 +71,7 @@ fn it_registers_the_turn_request_and_reply_hooks_with_the_request_gate_late() {
     ] {
         let contributions = registered(settings.clone()).expect("registers");
 
-        let hooks: Vec<(HookPoint, servo_agent_sdk::HookPhase)> = contributions
+        let hooks: Vec<(HookPoint, servo_agent_plugin_sdk::HookPhase)> = contributions
             .hooks()
             .iter()
             .map(|registered| (registered.point(), registered.phase()))
@@ -77,9 +79,18 @@ fn it_registers_the_turn_request_and_reply_hooks_with_the_request_gate_late() {
         assert_eq!(
             hooks,
             [
-                (HookPoint::TurnStart, servo_agent_sdk::HookPhase::Normal),
-                (HookPoint::ModelRequest, servo_agent_sdk::HookPhase::Late),
-                (HookPoint::ModelResponse, servo_agent_sdk::HookPhase::Normal),
+                (
+                    HookPoint::TurnStart,
+                    servo_agent_plugin_sdk::HookPhase::Normal
+                ),
+                (
+                    HookPoint::ModelRequest,
+                    servo_agent_plugin_sdk::HookPhase::Late
+                ),
+                (
+                    HookPoint::ModelResponse,
+                    servo_agent_plugin_sdk::HookPhase::Normal
+                ),
             ],
             "{settings}"
         );
@@ -137,7 +148,7 @@ fn turn_start_hook(contributions: &Contributions) -> Arc<dyn TurnStartHook> {
     contributions
         .hooks()
         .iter()
-        .find_map(servo_agent_sdk::RegisteredHook::turn_start_hook)
+        .find_map(servo_agent_plugin_sdk::RegisteredHook::turn_start_hook)
         .expect("the turn start hook is registered")
 }
 
@@ -145,7 +156,7 @@ fn model_request_hook(contributions: &Contributions) -> Arc<dyn ModelRequestHook
     contributions
         .hooks()
         .iter()
-        .find_map(servo_agent_sdk::RegisteredHook::model_request_hook)
+        .find_map(servo_agent_plugin_sdk::RegisteredHook::model_request_hook)
         .expect("the model request hook is registered")
 }
 
@@ -153,7 +164,7 @@ fn model_response_hook(contributions: &Contributions) -> Arc<dyn ModelResponseHo
     contributions
         .hooks()
         .iter()
-        .find_map(servo_agent_sdk::RegisteredHook::model_response_hook)
+        .find_map(servo_agent_plugin_sdk::RegisteredHook::model_response_hook)
         .expect("the model response hook is registered")
 }
 
@@ -231,7 +242,7 @@ async fn the_hosts_prices_cost_a_reply_so_a_cost_limit_can_stop_the_next_request
         serde_json::Map::new(),
         None,
         false,
-        servo_agent_sdk::Media::default(),
+        servo_agent_plugin_sdk::Media::default(),
     );
 
     let gate = model_request_hook(&contributions);
@@ -263,7 +274,7 @@ async fn run_model_request(contributions: &Contributions, ctx: &SessionCtx) -> M
         serde_json::Map::new(),
         None,
         false,
-        servo_agent_sdk::Media::default(),
+        servo_agent_plugin_sdk::Media::default(),
     );
     let hook = model_request_hook(contributions);
     ModelRequestHook::call(hook.as_ref(), ModelRequestInput::new(request), ctx)

@@ -1,8 +1,8 @@
 //! What a terminal has of another machine, over a real `servo rpc` that a home of its own
 //! stands in for.
 
-use servo_agent_sdk::protocol::PermissionMode;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::PermissionMode;
+use servo_agent_plugin_sdk::{
     CommandDoc, ConfigAdmin as _, CreateOpts, EndReason, FrontendServices, Input, NewSession,
     PickItem, Preview, ResumeOpts, Sessions, SlashCommandEntry, SlashCommandOptions, StartupStep,
     SwitchTo, Switched, ThemeAdmin as _, UsageNews, UsageQuery, Warning,
@@ -68,7 +68,7 @@ impl FrontendServices for Said {
         unreachable!("no command here asks for them")
     }
 
-    async fn switch_to(&self, _: SwitchTo) -> servo_agent_sdk::Result<Switched> {
+    async fn switch_to(&self, _: SwitchTo) -> servo_agent_plugin_sdk::Result<Switched> {
         unreachable!("no command here goes to another")
     }
 
@@ -82,11 +82,15 @@ impl FrontendServices for Said {
         self.0.lock().expect("not poisoned").push(warning.clone());
     }
 
-    async fn ask(&self, _: &str) -> servo_agent_sdk::Result<String> {
+    async fn ask(&self, _: &str) -> servo_agent_plugin_sdk::Result<String> {
         Ok(String::new())
     }
 
-    async fn pick(&self, _: &str, _: Vec<PickItem>) -> servo_agent_sdk::Result<Option<usize>> {
+    async fn pick(
+        &self,
+        _: &str,
+        _: Vec<PickItem>,
+    ) -> servo_agent_plugin_sdk::Result<Option<usize>> {
         Ok(None)
     }
 }
@@ -114,7 +118,10 @@ fn a_new_session_works_there_and_the_next_one_beside_it() {
             let cwd = first.cwd().expect("it works somewhere");
             assert_eq!(cwd.canonicalize().expect("a folder"), folder);
             let placed = control.before_first_send(&first).await.expect("it stays");
-            assert!(matches!(placed, servo_agent_sdk::Placed::Kept { .. }));
+            assert!(matches!(
+                placed,
+                servo_agent_plugin_sdk::Placed::Kept { .. }
+            ));
 
             // The next one can name no folder here, so it works in the same one there.
             let next = sessions.create(opts()).await.expect("it opens").session;

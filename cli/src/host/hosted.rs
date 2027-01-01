@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use servo_agent_core::connection::RemoteSession;
 use servo_agent_core::host::{HostRecord, HostState};
 use servo_agent_core::{OnDisconnect, StoreError};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CreateOpts, Dictation, EndReason, Error, FileDiff, ForkChanges, ForkOpts, ForkStart, Forked,
     ListFilter, Listing, ModelNames, Opened, Placed, Presentation, PromptAdornment,
     ReasoningEffort, Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionId,

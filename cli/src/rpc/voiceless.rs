@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::rpc::{ReadVoice, VoiceState};
-use servo_agent_sdk::{EmptyResult, ErrorCode, RpcError};
+use servo_agent_plugin_sdk::protocol::rpc::{ReadVoice, VoiceState};
+use servo_agent_plugin_sdk::{EmptyResult, ErrorCode, RpcError};
 
 use super::App;
 use super::workspaces::Result;

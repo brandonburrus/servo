@@ -1,15 +1,19 @@
 use super::*;
 use crate::app::log::Dice;
 use ratatui::style::Color;
-use servo_agent_sdk::palette::Role;
+use servo_agent_plugin_sdk::palette::Role;
 
 /// One palette for every test: what a line says does not depend on the
 /// terminal it will be said on, and a test that checks a hue checks the hue
 /// a dark 24-bit terminal gets.
-fn palette() -> &'static servo_agent_sdk::palette::Palette {
-    static ONCE: OnceLock<servo_agent_sdk::palette::Palette> = OnceLock::new();
+fn palette() -> &'static servo_agent_plugin_sdk::palette::Palette {
+    static ONCE: OnceLock<servo_agent_plugin_sdk::palette::Palette> = OnceLock::new();
     ONCE.get_or_init(|| {
-        servo_agent_sdk::palette::Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false)
+        servo_agent_plugin_sdk::palette::Palette::new(
+            servo_agent_plugin_sdk::palette::Theme::dark(),
+            true,
+            false,
+        )
     })
 }
 
@@ -93,7 +97,7 @@ fn a_fenced_block_is_highlighted_in_the_neonchalk_groups() {
 /// the slot the keyword belongs to.
 #[test]
 fn a_snippet_is_drawn_in_the_tones_of_the_theme() {
-    let keyword = |palette: servo_agent_sdk::palette::Palette| {
+    let keyword = |palette: servo_agent_plugin_sdk::palette::Palette| {
         let lines = highlight("let s = 1;", "rust", Chrome::new(&palette));
         lines[0]
             .iter()
@@ -101,15 +105,16 @@ fn a_snippet_is_drawn_in_the_tones_of_the_theme() {
             .expect("the keyword is on the line")
             .style
     };
-    let theme = |name: &str| servo_agent_sdk::palette::Theme::builtin(name).expect("a built-in");
-    let exact = keyword(servo_agent_sdk::palette::Palette::new(
+    let theme =
+        |name: &str| servo_agent_plugin_sdk::palette::Theme::builtin(name).expect("a built-in");
+    let exact = keyword(servo_agent_plugin_sdk::palette::Palette::new(
         theme("light-high-contrast"),
         true,
         false,
     ));
     assert_eq!(exact.fg, Some(Color::Rgb(0xa2, 0x06, 0x7e)));
     assert!(exact.add_modifier.contains(Modifier::ITALIC));
-    let slots = keyword(servo_agent_sdk::palette::Palette::new(
+    let slots = keyword(servo_agent_plugin_sdk::palette::Palette::new(
         theme("dark"),
         false,
         false,
@@ -119,7 +124,7 @@ fn a_snippet_is_drawn_in_the_tones_of_the_theme() {
         Some(Color::Magenta),
         "a slot, not a guess at a tone"
     );
-    let ansi = keyword(servo_agent_sdk::palette::Palette::new(
+    let ansi = keyword(servo_agent_plugin_sdk::palette::Palette::new(
         theme("ansi"),
         true,
         false,
@@ -135,8 +140,8 @@ fn a_snippet_is_drawn_in_the_tones_of_the_theme() {
 /// keyword is still a keyword when the hue is gone.
 #[test]
 fn a_block_in_a_frame_without_colour_keeps_the_attributes() {
-    let plain = Chrome::new(&servo_agent_sdk::palette::Palette::new(
-        servo_agent_sdk::palette::Theme::dark(),
+    let plain = Chrome::new(&servo_agent_plugin_sdk::palette::Palette::new(
+        servo_agent_plugin_sdk::palette::Theme::dark(),
         false,
         true,
     ));
@@ -155,8 +160,8 @@ fn a_block_in_a_frame_without_colour_keeps_the_attributes() {
 /// a near-white and on paper has to be ink.
 #[test]
 fn a_block_on_paper_is_drawn_in_ink() {
-    let paper = Chrome::new(&servo_agent_sdk::palette::Palette::new(
-        servo_agent_sdk::palette::Theme::builtin("light").expect("a built-in"),
+    let paper = Chrome::new(&servo_agent_plugin_sdk::palette::Palette::new(
+        servo_agent_plugin_sdk::palette::Theme::builtin("light").expect("a built-in"),
         true,
         false,
     ));
@@ -872,8 +877,8 @@ fn a_combining_mark_stays_with_its_base_character_when_code_wraps() {
 /// placeholders upright like a coloured one does.
 #[test]
 fn a_quote_keeps_code_html_and_placeholders_out_of_italics_without_colour() {
-    let plain = Chrome::new(&servo_agent_sdk::palette::Palette::new(
-        servo_agent_sdk::palette::Theme::dark(),
+    let plain = Chrome::new(&servo_agent_plugin_sdk::palette::Palette::new(
+        servo_agent_plugin_sdk::palette::Theme::dark(),
         false,
         true,
     ));

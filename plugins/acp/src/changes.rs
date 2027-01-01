@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use servo_agent_sdk::changes::{ChangeSet, ChangeStatus, ChangedFile, FileDiff, Hunk, LineSide};
+use servo_agent_plugin_sdk::changes::{
+    ChangeSet, ChangeStatus, ChangedFile, FileDiff, Hunk, LineSide,
+};
 
 use crate::acp::{Location, ToolCall, ToolContent, ToolStatus};
 use crate::text;

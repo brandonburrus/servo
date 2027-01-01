@@ -142,7 +142,7 @@ fn a_form_asks_for_each_type() {
 #[test]
 fn a_message_that_was_handed_off_is_read_whole() {
     let message = "Say \"hi\" in C:\\x\n\nand score=9 -- --stop \\";
-    let line = servo_agent_sdk::handoff::starts_workflow("improve", "goal", message);
+    let line = servo_agent_plugin_sdk::handoff::starts_workflow("improve", "goal", message);
     let inputs = line.strip_prefix("start improve ").unwrap();
     assert_eq!(
         read(&workflow(), inputs).unwrap(),

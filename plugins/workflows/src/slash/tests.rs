@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering;
 
-use servo_agent_sdk::{FilledInputs, WorkflowState};
+use servo_agent_plugin_sdk::{FilledInputs, WorkflowState};
 
 use super::*;
 use crate::testing::{Desk, Reply, Stage, write};

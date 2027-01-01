@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 use keyring_core::{CredentialStore, Entry, Error as KeyringError, Result as KeyringResult};
-use servo_agent_sdk::{Result, SecretError};
+use servo_agent_plugin_sdk::{Result, SecretError};
 
 /// The keychain service every Servo entry uses.
 pub(crate) const SERVICE: &str = "servo-agent";

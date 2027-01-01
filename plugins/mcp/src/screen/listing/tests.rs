@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use serde_json::json;
-use servo_agent_sdk::PageContent;
+use servo_agent_plugin_sdk::PageContent;
 
 use super::*;
 use crate::config::ValueSource;
@@ -276,8 +276,8 @@ fn a_server_of_the_projects_file_names_what_it_reads_and_cannot_be_changed_here(
         "headers": { "K": "Bearer ${TOKEN}" },
     } } });
     std::fs::write(dir.path().join(".mcp.json"), file.to_string()).unwrap();
-    let host = servo_agent_sdk::HostContext::new().with_project(dir.path(), true);
-    let config = servo_agent_sdk::PluginConfig::new(serde_json::Map::new()).with_host(host);
+    let host = servo_agent_plugin_sdk::HostContext::new().with_project(dir.path(), true);
+    let config = servo_agent_plugin_sdk::PluginConfig::new(serde_json::Map::new()).with_host(host);
     let mut resolved = crate::config::resolve(&config).unwrap();
     let state = State::Ready(Arc::default());
     let server = Shown {

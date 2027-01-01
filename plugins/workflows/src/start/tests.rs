@@ -1,4 +1,4 @@
-use servo_agent_sdk::{CancellationToken, WorkflowState};
+use servo_agent_plugin_sdk::{CancellationToken, WorkflowState};
 
 use super::*;
 use crate::testing::{Reply, Stage, write};

@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use rmcp::RoleClient;
 use rmcp::transport::{IntoTransport, TokioChildProcess};
-use servo_agent_sdk::helpers::groups;
-use servo_agent_sdk::{BASE_ENV, Confinement, SpawnSpec, Stdin};
+use servo_agent_plugin_sdk::helpers::groups;
+use servo_agent_plugin_sdk::{BASE_ENV, Confinement, SpawnSpec, Stdin};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 

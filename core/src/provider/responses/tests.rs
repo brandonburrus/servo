@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 
 use futures::StreamExt as _;
 use serde_json::json;
-use servo_agent_sdk::{FinishReason, Media, Message, ProviderEndpoint, ProviderFactory as _};
+use servo_agent_plugin_sdk::{
+    FinishReason, Media, Message, ProviderEndpoint, ProviderFactory as _,
+};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
@@ -12,7 +14,7 @@ use crate::config::KeySource;
 use crate::provider::ResponsesFactory;
 use crate::provider::api::HttpProvider;
 use crate::provider::http;
-use servo_agent_sdk::{ModelDelta, ModelRequest, Provider as _, Result};
+use servo_agent_plugin_sdk::{ModelDelta, ModelRequest, Provider as _, Result};
 use tokio_util::sync::CancellationToken;
 
 fn endpoint(base_url: &str, extra_body: Value) -> Endpoint {
@@ -207,7 +209,7 @@ async fn an_endpoint_that_does_not_answer_is_tried_again() {
         .await
         .expect_err("nobody listens");
     assert!(
-        matches!(error, servo_agent_sdk::Error::Connect(_)),
+        matches!(error, servo_agent_plugin_sdk::Error::Connect(_)),
         "{error:?}"
     );
     assert!(error.is_retryable());

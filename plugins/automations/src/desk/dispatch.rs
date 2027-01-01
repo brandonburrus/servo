@@ -6,7 +6,7 @@
 
 use jiff::Timestamp;
 use serde_json::json;
-use servo_agent_sdk::{Decision, DecisionRequest, Question, RunItem, SessionId};
+use servo_agent_plugin_sdk::{Decision, DecisionRequest, Question, RunItem, SessionId};
 
 use super::start_of;
 use crate::file::Automation;

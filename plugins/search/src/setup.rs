@@ -1,6 +1,8 @@
 //! Asking the owner for a service, and for its key or address.
 
-use servo_agent_sdk::{Asked, CommandIo, QuestionReply, QuestionRequest, Result, SecretValue};
+use servo_agent_plugin_sdk::{
+    Asked, CommandIo, QuestionReply, QuestionRequest, Result, SecretValue,
+};
 
 use crate::http::Failure;
 use crate::services::Service;

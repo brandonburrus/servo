@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use futures::future::join_all;
 use serde_json::Value;
-use servo_agent_sdk::protocol::WorkflowRepair;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::WorkflowRepair;
+use servo_agent_plugin_sdk::{
     ChildHandle, Diagram, Error, FrontendServices, Message, OpenPage, Page, PageAct, PageAnswer,
     PageChoice, PagePart, PageQuestion, Result, SessionHandle, SessionOps, ToolCall, Transcript,
 };

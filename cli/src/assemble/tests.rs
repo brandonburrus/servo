@@ -10,8 +10,8 @@ use servo_agent_core::StoreError;
 use servo_agent_core::{
     DiscardEvents, NewSession, OpenSession, PluginSet, SessionStore, Sources, load,
 };
-use servo_agent_sdk::Error;
-use servo_agent_sdk::{Reaped, ReasoningEffort, ReasoningInfo, SessionId};
+use servo_agent_plugin_sdk::Error;
+use servo_agent_plugin_sdk::{Reaped, ReasoningEffort, ReasoningInfo, SessionId};
 
 use crate::app::Prepared;
 use crate::args::Resume;
@@ -109,7 +109,7 @@ fn request(store: &SessionStore, prepared: Prepared, open: Arc<OpenSession>) -> 
         prepared,
         params: serde_json::Map::new(),
         output_schema: None,
-        limits: servo_agent_sdk::SpendLimits::default(),
+        limits: servo_agent_plugin_sdk::SpendLimits::default(),
         effort: None,
         forward: Arc::new(DiscardEvents),
         asks: false,
@@ -124,8 +124,8 @@ fn request(store: &SessionStore, prepared: Prepared, open: Arc<OpenSession>) -> 
 
 /// The `session.created` record, written the way the session writes it when
 /// it is first used: nothing else in a log can be read without it.
-fn created(id: &SessionId) -> servo_agent_sdk::CommittedPayload {
-    servo_agent_sdk::CommittedPayload::SessionCreated {
+fn created(id: &SessionId) -> servo_agent_plugin_sdk::CommittedPayload {
+    servo_agent_plugin_sdk::CommittedPayload::SessionCreated {
         system_prompt_layout: None,
         schema_version: servo_agent_core::SCHEMA_VERSION,
         session_id: id.clone(),
@@ -138,8 +138,8 @@ fn created(id: &SessionId) -> servo_agent_sdk::CommittedPayload {
         executor: "local".to_owned(),
         servo_version: "0.1.0".to_owned(),
         plugins: Vec::new(),
-        system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("00"),
-        system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:00"),
+        system_prompt_sha256: servo_agent_plugin_sdk::Sha256Hex::new("00"),
+        system_prompt_blob: servo_agent_plugin_sdk::BlobRef::new("sha256:00"),
         reasoning_effort: None,
         forked_from: None,
         automation: None,
@@ -169,7 +169,7 @@ pub(crate) const LEVELS: &str = r#"{
 fn the_flag_outranks_config_and_a_person_outranks_both() {
     use super::effective_approval;
     use servo_agent_core::PermissionsConfig;
-    use servo_agent_sdk::ApprovalPolicy::{Always, Never};
+    use servo_agent_plugin_sdk::ApprovalPolicy::{Always, Never};
     for (asks, flag, configured, expected) in [
         (false, None, Never, Never),
         (false, None, Always, Always),
@@ -360,7 +360,7 @@ pub(crate) async fn stored_in(
     // accepting task still holds the session until the runtime has dropped it.
     settle().await;
     let mut payload = created(&id);
-    if let servo_agent_sdk::CommittedPayload::SessionCreated {
+    if let servo_agent_plugin_sdk::CommittedPayload::SessionCreated {
         cwd,
         reasoning_effort,
         ..
@@ -385,7 +385,7 @@ fn stored_child(store: &SessionStore, parent: &SessionId) -> SessionId {
     );
     let id = open.meta().id.clone();
     let mut payload = created(&id);
-    if let servo_agent_sdk::CommittedPayload::SessionCreated {
+    if let servo_agent_plugin_sdk::CommittedPayload::SessionCreated {
         parent_id, depth, ..
     } = &mut payload
     {
@@ -401,7 +401,7 @@ fn stored_child(store: &SessionStore, parent: &SessionId) -> SessionId {
 fn logged(
     store: &SessionStore,
     parent: Option<&SessionId>,
-    payloads: Vec<servo_agent_sdk::CommittedPayload>,
+    payloads: Vec<servo_agent_plugin_sdk::CommittedPayload>,
 ) -> SessionId {
     let depth = u8::from(parent.is_some());
     let open = Arc::new(
@@ -413,7 +413,7 @@ fn logged(
     );
     let id = open.meta().id.clone();
     let mut opening = created(&id);
-    if let servo_agent_sdk::CommittedPayload::SessionCreated {
+    if let servo_agent_plugin_sdk::CommittedPayload::SessionCreated {
         parent_id,
         depth: recorded,
         ..
@@ -434,7 +434,7 @@ fn logged(
 fn appended(
     store: &SessionStore,
     id: &SessionId,
-    payloads: Vec<servo_agent_sdk::CommittedPayload>,
+    payloads: Vec<servo_agent_plugin_sdk::CommittedPayload>,
 ) {
     let open = Arc::new(store.open(id).expect("the session reads"));
     let last = open
@@ -455,18 +455,18 @@ fn link(store: &SessionStore, parent: &SessionId, child: &SessionId) {
     appended(
         store,
         parent,
-        vec![servo_agent_sdk::CommittedPayload::ChildSpawned {
+        vec![servo_agent_plugin_sdk::CommittedPayload::ChildSpawned {
             child_id: child.clone(),
-            kind: servo_agent_sdk::ChildKind::Child,
-            spec: servo_agent_sdk::ChildSpawnSpec::new("go"),
+            kind: servo_agent_plugin_sdk::ChildKind::Child,
+            spec: servo_agent_plugin_sdk::ChildSpawnSpec::new("go"),
             agent_id: None,
         }],
     );
 }
 
-fn turn_started() -> servo_agent_sdk::CommittedPayload {
-    servo_agent_sdk::CommittedPayload::TurnStarted {
-        turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+fn turn_started() -> servo_agent_plugin_sdk::CommittedPayload {
+    servo_agent_plugin_sdk::CommittedPayload::TurnStarted {
+        turn_id: servo_agent_plugin_sdk::TurnId::from("turn_1"),
     }
 }
 
@@ -489,7 +489,7 @@ fn kept_pending(store: &SessionStore, id: &SessionId) -> bool {
     store.dir(id).expect("a path").join("reaped").exists()
 }
 
-fn events_of(store: &SessionStore, id: &SessionId) -> Vec<servo_agent_sdk::EventPayload> {
+fn events_of(store: &SessionStore, id: &SessionId) -> Vec<servo_agent_plugin_sdk::EventPayload> {
     store
         .committed(id)
         .expect("the log reads")
@@ -549,9 +549,9 @@ fn a_session_below_that_finished_its_turn_is_not_interrupted() {
         Some(&root),
         vec![
             turn_started(),
-            servo_agent_sdk::CommittedPayload::TurnFinished {
-                turn_id: servo_agent_sdk::TurnId::from("turn_1"),
-                reason: servo_agent_sdk::TurnReason::Completed,
+            servo_agent_plugin_sdk::CommittedPayload::TurnFinished {
+                turn_id: servo_agent_plugin_sdk::TurnId::from("turn_1"),
+                reason: servo_agent_plugin_sdk::TurnReason::Completed,
                 stopped_by: None,
             },
         ],
@@ -573,7 +573,7 @@ fn finished_once(store: &SessionStore) -> SessionId {
     let open = Arc::new(store.create(new_session("/work")).expect("a session"));
     let id = open.meta().id.clone();
     let mut opening = created(&id);
-    if let servo_agent_sdk::CommittedPayload::SessionCreated {
+    if let servo_agent_plugin_sdk::CommittedPayload::SessionCreated {
         system_prompt_blob, ..
     } = &mut opening
     {
@@ -581,19 +581,19 @@ fn finished_once(store: &SessionStore) -> SessionId {
     }
     let emitter = servo_agent_core::Emitter::new(open.sink(Arc::new(DiscardEvents)));
     emitter.commit(opening);
-    emitter.commit(servo_agent_sdk::CommittedPayload::UserMessage {
+    emitter.commit(servo_agent_plugin_sdk::CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
         drafted: false,
-        msg_id: servo_agent_sdk::MsgId::from("msg_1"),
+        msg_id: servo_agent_plugin_sdk::MsgId::from("msg_1"),
         content: Vec::new(),
         steered: false,
         queue_id: None,
     });
     emitter.commit(turn_started());
-    emitter.commit(servo_agent_sdk::CommittedPayload::TurnFinished {
-        turn_id: servo_agent_sdk::TurnId::from("turn_1"),
-        reason: servo_agent_sdk::TurnReason::Completed,
+    emitter.commit(servo_agent_plugin_sdk::CommittedPayload::TurnFinished {
+        turn_id: servo_agent_plugin_sdk::TurnId::from("turn_1"),
+        reason: servo_agent_plugin_sdk::TurnReason::Completed,
         stopped_by: None,
     });
     id
@@ -1063,26 +1063,26 @@ fn closing_a_session_below_keeps_its_saved_usage_up_to_date() {
     let dir = tempfile::tempdir().expect("temp dir");
     let store = SessionStore::new(dir.path().join("store"));
     let root = logged(&store, None, Vec::new());
-    let request = servo_agent_sdk::CommittedPayload::ModelSideRequest {
-        req_id: servo_agent_sdk::ReqId::from("side_1"),
+    let request = servo_agent_plugin_sdk::CommittedPayload::ModelSideRequest {
+        req_id: servo_agent_plugin_sdk::ReqId::from("side_1"),
         purpose: "title".to_owned(),
         provider: "openai".to_owned(),
         model: "gpt-5".to_owned(),
-        finish_reason: servo_agent_sdk::FinishReason::new("stop"),
-        usage: servo_agent_sdk::Usage::new(10, 2, None, None),
+        finish_reason: servo_agent_plugin_sdk::FinishReason::new("stop"),
+        usage: servo_agent_plugin_sdk::Usage::new(10, 2, None, None),
         latency_ms: 1,
         cache_ttl: None,
     };
     let child = logged(&store, Some(&root), vec![turn_started(), request]);
     link(&store, &root, &child);
     let child_dir = store.dir(&child).expect("a path");
-    assert!(!servo_agent_sdk::usage_file::path(&child_dir).exists());
+    assert!(!servo_agent_plugin_sdk::usage_file::path(&child_dir).exists());
 
     let below = settle_below(&store, &root, &mut Vec::new());
     settle_descendants(below.nodes);
 
     let log = child_dir.join(servo_agent_core::EVENTS_FILE);
-    let saved = servo_agent_sdk::usage_file::read_for(&child_dir, &log)
+    let saved = servo_agent_plugin_sdk::usage_file::read_for(&child_dir, &log)
         .expect("closing the descendant saved its usage");
     assert_eq!(saved.requests.len(), 1);
 }
@@ -1109,8 +1109,8 @@ fn the_log_of_a_session_below_is_closed_and_what_was_pending_is_forgotten() {
     assert!(
         matches!(
             closed,
-            servo_agent_sdk::EventPayload::TurnFinished {
-                reason: servo_agent_sdk::TurnReason::Interrupted,
+            servo_agent_plugin_sdk::EventPayload::TurnFinished {
+                reason: servo_agent_plugin_sdk::TurnReason::Interrupted,
                 ..
             }
         ),
@@ -1119,9 +1119,9 @@ fn the_log_of_a_session_below_is_closed_and_what_was_pending_is_forgotten() {
     assert!(
         matches!(
             recorded,
-            servo_agent_sdk::EventPayload::CommandReaped {
+            servo_agent_plugin_sdk::EventPayload::CommandReaped {
                 pid: 4242,
-                outcome: servo_agent_sdk::ReapOutcome::Stopped,
+                outcome: servo_agent_plugin_sdk::ReapOutcome::Stopped,
                 session_id: None,
                 ..
             }
@@ -1134,7 +1134,7 @@ fn the_log_of_a_session_below_is_closed_and_what_was_pending_is_forgotten() {
     let meta = listed.iter().find(|meta| meta.id == child).expect("listed");
     assert_eq!(
         meta.status,
-        servo_agent_sdk::SessionStatus::Interrupted,
+        servo_agent_plugin_sdk::SessionStatus::Interrupted,
         "a repaired child does not list as active forever"
     );
 }
@@ -1158,9 +1158,10 @@ fn a_file_that_could_not_be_rewritten_is_kept_when_the_log_is_closed() {
     assert_eq!(fs::read(&pending).expect("kept"), b"not an outcome list");
     let events = events_of(&store, &child);
     assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, servo_agent_sdk::EventPayload::TurnFinished { .. })),
+        events.iter().any(|event| matches!(
+            event,
+            servo_agent_plugin_sdk::EventPayload::TurnFinished { .. }
+        )),
         "the turn is still closed: {events:?}"
     );
 }
@@ -1234,9 +1235,10 @@ fn the_sessions_below_a_log_that_could_not_be_written_are_left_for_the_next_resu
         "the grandchild is not forgotten before the level above it is written"
     );
     assert!(
-        !events_of(&store, &grandchild)
-            .iter()
-            .any(|event| matches!(event, servo_agent_sdk::EventPayload::TurnFinished { .. })),
+        !events_of(&store, &grandchild).iter().any(|event| matches!(
+            event,
+            servo_agent_plugin_sdk::EventPayload::TurnFinished { .. }
+        )),
         "and its turn is still open"
     );
 
@@ -1247,14 +1249,15 @@ fn the_sessions_below_a_log_that_could_not_be_written_are_left_for_the_next_resu
     assert!(
         events.iter().any(|event| matches!(
             event,
-            servo_agent_sdk::EventPayload::CommandReaped { pid: 77, .. }
+            servo_agent_plugin_sdk::EventPayload::CommandReaped { pid: 77, .. }
         )),
         "the grandchild's verdict survived the crash between the levels: {events:?}"
     );
     assert!(
-        events_of(&store, &child)
-            .iter()
-            .any(|event| matches!(event, servo_agent_sdk::EventPayload::TurnFinished { .. })),
+        events_of(&store, &child).iter().any(|event| matches!(
+            event,
+            servo_agent_plugin_sdk::EventPayload::TurnFinished { .. }
+        )),
         "and the level above it was written first"
     );
 }
@@ -1308,8 +1311,8 @@ fn a_session_that_could_not_be_taken_is_not_repaired() {
 /// The log of a session a delegated child's command was running inside, as a
 /// killed servo left it: a turn open in a bash call whose shim had asked the
 /// session to run `delegate`.
-fn killed_inside_delegate() -> Vec<servo_agent_sdk::CommittedPayload> {
-    use servo_agent_sdk::{BlobRef, CallId, CommittedPayload, FinishReason, MsgId, ReqId};
+fn killed_inside_delegate() -> Vec<servo_agent_plugin_sdk::CommittedPayload> {
+    use servo_agent_plugin_sdk::{BlobRef, CallId, CommittedPayload, FinishReason, MsgId, ReqId};
     vec![
         CommittedPayload::UserMessage {
             keyed: Vec::new(),
@@ -1325,29 +1328,31 @@ fn killed_inside_delegate() -> Vec<servo_agent_sdk::CommittedPayload> {
             req_id: ReqId::from("req_2"),
             msg_id: MsgId::from("msg_3"),
             blocks: {
-                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
                 if let Some(reasoning) = None::<String>
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                    blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                        reasoning, None,
+                    ));
                 }
                 let text = String::new();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                    blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend(
-                    (vec![servo_agent_sdk::ToolCall::new(
+                    (vec![servo_agent_plugin_sdk::ToolCall::new(
                         CallId::from("call_a"),
                         "bash".to_owned(),
                         r#"{"command":"delegate it","description":"ask"}"#.to_owned(),
                     )])
                     .into_iter()
-                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                    .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
                 );
                 blocks
             },
             finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
-            usage: servo_agent_sdk::Usage::default(),
+            usage: servo_agent_plugin_sdk::Usage::default(),
             latency_ms: 5,
             thought_ms: None,
             reply_blob: Some(BlobRef::new("sha256:raw")),
@@ -1367,7 +1372,7 @@ fn killed_inside_delegate() -> Vec<servo_agent_sdk::CommittedPayload> {
         },
         CommittedPayload::CommandInvoked {
             call_id: Some(CallId::from("call_a")),
-            invocation_id: servo_agent_sdk::InvocationId::from("inv_1"),
+            invocation_id: servo_agent_plugin_sdk::InvocationId::from("inv_1"),
             name: "delegate".to_owned(),
             argv: Vec::new(),
         },
@@ -1406,7 +1411,7 @@ async fn a_resume_records_and_then_closes_the_sessions_it_settled() {
         .position(|event| {
             matches!(
                 event,
-                servo_agent_sdk::EventPayload::CommandReaped {
+                servo_agent_plugin_sdk::EventPayload::CommandReaped {
                     pid: 4242,
                     session_id: Some(session),
                     ..
@@ -1416,14 +1421,19 @@ async fn a_resume_records_and_then_closes_the_sessions_it_settled() {
         .unwrap_or_else(|| panic!("the group is named against the child: {above:?}"));
     let resumed = above
         .iter()
-        .position(|event| matches!(event, servo_agent_sdk::EventPayload::SessionResumed { .. }))
+        .position(|event| {
+            matches!(
+                event,
+                servo_agent_plugin_sdk::EventPayload::SessionResumed { .. }
+            )
+        })
         .expect("the resume is recorded");
     assert!(resumed < reaped, "after the resume, as a session's own are");
     let note = above
         .iter()
         .find_map(|event| match event {
-            servo_agent_sdk::EventPayload::ToolFinished {
-                outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
+            servo_agent_plugin_sdk::EventPayload::ToolFinished {
+                outcome: servo_agent_plugin_sdk::protocol::ExecOutcome { output_inline, .. },
                 ..
             } => Some(output_inline.clone()),
             _ => None,
@@ -1436,9 +1446,10 @@ async fn a_resume_records_and_then_closes_the_sessions_it_settled() {
     );
 
     assert!(
-        events_of(&store, &child)
-            .iter()
-            .any(|event| matches!(event, servo_agent_sdk::EventPayload::TurnFinished { .. })),
+        events_of(&store, &child).iter().any(|event| matches!(
+            event,
+            servo_agent_plugin_sdk::EventPayload::TurnFinished { .. }
+        )),
         "the session below is closed after it"
     );
     assert!(!kept_pending(&store, &child));
@@ -2454,7 +2465,7 @@ fn a_session_the_store_does_not_have_is_an_absence() {
 struct LeakyPrompt;
 
 #[async_trait::async_trait]
-impl servo_agent_sdk::PromptContribution for LeakyPrompt {
+impl servo_agent_plugin_sdk::PromptContribution for LeakyPrompt {
     fn id(&self) -> &'static str {
         "leak"
     }
@@ -2463,8 +2474,11 @@ impl servo_agent_sdk::PromptContribution for LeakyPrompt {
         50
     }
 
-    async fn render(&self, _: &servo_agent_sdk::PromptEnv) -> Option<servo_agent_sdk::PromptBlock> {
-        Some(servo_agent_sdk::PromptBlock::new(
+    async fn render(
+        &self,
+        _: &servo_agent_plugin_sdk::PromptEnv,
+    ) -> Option<servo_agent_plugin_sdk::PromptBlock> {
+        Some(servo_agent_plugin_sdk::PromptBlock::new(
             "A contributed block names cli-secret here.",
         ))
     }
@@ -2472,33 +2486,33 @@ impl servo_agent_sdk::PromptContribution for LeakyPrompt {
 
 struct LeakyRedactor;
 
-impl servo_agent_sdk::Redactor for LeakyRedactor {
+impl servo_agent_plugin_sdk::Redactor for LeakyRedactor {
     fn id(&self) -> &str {
         "leaky"
     }
 
-    fn redact(&self, text: &str, _: &[String]) -> servo_agent_sdk::Redaction {
+    fn redact(&self, text: &str, _: &[String]) -> servo_agent_plugin_sdk::Redaction {
         let count = text.matches("cli-secret").count();
-        servo_agent_sdk::Redaction::new(text.replace("cli-secret", "[redacted]"), count)
+        servo_agent_plugin_sdk::Redaction::new(text.replace("cli-secret", "[redacted]"), count)
     }
 }
 
 struct LeakyPlugin;
 
 #[async_trait::async_trait]
-impl servo_agent_sdk::Plugin for LeakyPlugin {
-    fn manifest(&self) -> servo_agent_sdk::Manifest {
-        servo_agent_sdk::Manifest::new("leaky", "0.0.0", "only redaction and a prompt")
+impl servo_agent_plugin_sdk::Plugin for LeakyPlugin {
+    fn manifest(&self) -> servo_agent_plugin_sdk::Manifest {
+        servo_agent_plugin_sdk::Manifest::new("leaky", "0.0.0", "only redaction and a prompt")
     }
 
     async fn register(
         &self,
-        registry: &mut servo_agent_sdk::Registry,
-        config: &servo_agent_sdk::PluginConfig,
-    ) -> servo_agent_sdk::Result<()> {
+        registry: &mut servo_agent_plugin_sdk::Registry,
+        config: &servo_agent_plugin_sdk::PluginConfig,
+    ) -> servo_agent_plugin_sdk::Result<()> {
         config.expect_no_settings()?;
         registry.prompt(Arc::new(LeakyPrompt));
-        registry.service::<dyn servo_agent_sdk::Redactor>(Arc::new(LeakyRedactor));
+        registry.service::<dyn servo_agent_plugin_sdk::Redactor>(Arc::new(LeakyRedactor));
         Ok(())
     }
 }
@@ -2611,22 +2625,22 @@ fn a_session_needs_the_folder_it_runs_in() {
 struct Locked;
 
 #[async_trait::async_trait]
-impl servo_agent_sdk::Plugin for Locked {
-    fn manifest(&self) -> servo_agent_sdk::Manifest {
-        servo_agent_sdk::Manifest::new("locked", "1.0.0", "waits for the owner")
+impl servo_agent_plugin_sdk::Plugin for Locked {
+    fn manifest(&self) -> servo_agent_plugin_sdk::Manifest {
+        servo_agent_plugin_sdk::Manifest::new("locked", "1.0.0", "waits for the owner")
     }
 
     async fn register(
         &self,
-        registry: &mut servo_agent_sdk::Registry,
-        _config: &servo_agent_sdk::PluginConfig,
-    ) -> servo_agent_sdk::Result<()> {
+        registry: &mut servo_agent_plugin_sdk::Registry,
+        _config: &servo_agent_plugin_sdk::PluginConfig,
+    ) -> servo_agent_plugin_sdk::Result<()> {
         registry.status(Arc::new(Self));
         Ok(())
     }
 }
 
-impl servo_agent_sdk::StatusContribution for Locked {
+impl servo_agent_plugin_sdk::StatusContribution for Locked {
     fn id(&self) -> &'static str {
         "locked"
     }
@@ -2635,8 +2649,8 @@ impl servo_agent_sdk::StatusContribution for Locked {
         None
     }
 
-    fn needs_owner(&self) -> Option<servo_agent_sdk::OwnerNeed> {
-        Some(servo_agent_sdk::OwnerNeed::Keychain)
+    fn needs_owner(&self) -> Option<servo_agent_plugin_sdk::OwnerNeed> {
+        Some(servo_agent_plugin_sdk::OwnerNeed::Keychain)
     }
 }
 
@@ -2644,8 +2658,8 @@ impl servo_agent_sdk::StatusContribution for Locked {
 struct Announced(tokio::sync::mpsc::UnboundedSender<String>);
 
 impl servo_agent_core::EventSink for Announced {
-    fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
-        use servo_agent_sdk::{EventPayload, TransientPayload};
+    fn write(&self, event: servo_agent_plugin_sdk::Event) -> std::io::Result<()> {
+        use servo_agent_plugin_sdk::{EventPayload, TransientPayload};
         if let EventPayload::Transient(TransientPayload::Attention { line, .. }) = event.payload {
             let _ = self.0.send(line);
         }
@@ -2699,10 +2713,10 @@ async fn a_plugin_that_waits_is_announced_on_an_agents_session_that_is_opened() 
     let store = SessionStore::new(dir.path().join("store"));
     let parent = logged(&store, None, Vec::new());
     let agent = logged(&store, Some(&parent), Vec::new());
-    let spawned = servo_agent_sdk::CommittedPayload::ChildSpawned {
+    let spawned = servo_agent_plugin_sdk::CommittedPayload::ChildSpawned {
         child_id: agent.clone(),
-        kind: servo_agent_sdk::ChildKind::Child,
-        spec: servo_agent_sdk::ChildSpawnSpec::new("look around"),
+        kind: servo_agent_plugin_sdk::ChildKind::Child,
+        spec: servo_agent_plugin_sdk::ChildSpawnSpec::new("look around"),
         agent_id: Some("1".to_owned()),
     };
     appended(&store, &parent, vec![spawned]);
@@ -2729,16 +2743,16 @@ impl Loaded {
 }
 
 #[async_trait::async_trait]
-impl servo_agent_sdk::Plugin for Loaded {
-    fn manifest(&self) -> servo_agent_sdk::Manifest {
-        servo_agent_sdk::Manifest::new("loaded", "1.0.0", "counts its loads")
+impl servo_agent_plugin_sdk::Plugin for Loaded {
+    fn manifest(&self) -> servo_agent_plugin_sdk::Manifest {
+        servo_agent_plugin_sdk::Manifest::new("loaded", "1.0.0", "counts its loads")
     }
 
     async fn register(
         &self,
-        registry: &mut servo_agent_sdk::Registry,
-        _config: &servo_agent_sdk::PluginConfig,
-    ) -> servo_agent_sdk::Result<()> {
+        registry: &mut servo_agent_plugin_sdk::Registry,
+        _config: &servo_agent_plugin_sdk::PluginConfig,
+    ) -> servo_agent_plugin_sdk::Result<()> {
         let load = self.loads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         registry.status(Arc::new(Self {
             load,
@@ -2748,7 +2762,7 @@ impl servo_agent_sdk::Plugin for Loaded {
     }
 }
 
-impl servo_agent_sdk::StatusContribution for Loaded {
+impl servo_agent_plugin_sdk::StatusContribution for Loaded {
     fn id(&self) -> &'static str {
         "loaded"
     }
@@ -2757,7 +2771,7 @@ impl servo_agent_sdk::StatusContribution for Loaded {
         None
     }
 
-    fn needs_owner(&self) -> Option<servo_agent_sdk::OwnerNeed> {
+    fn needs_owner(&self) -> Option<servo_agent_plugin_sdk::OwnerNeed> {
         self.asked.lock().expect("asked").push(self.load);
         None
     }

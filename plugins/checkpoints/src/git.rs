@@ -11,8 +11,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use servo_agent_sdk::helpers::git::HostGit;
-use servo_agent_sdk::helpers::program::Missing;
+use servo_agent_plugin_sdk::helpers::git::HostGit;
+use servo_agent_plugin_sdk::helpers::program::Missing;
 
 /// Why a git operation was refused or failed, said the way a surface says it.
 #[derive(Clone, Debug, PartialEq, Eq)]

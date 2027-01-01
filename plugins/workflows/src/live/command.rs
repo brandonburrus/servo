@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_sdk::{Invocation, LineOutcome, LineRan, PluginLine, Result, SessionOps};
+use servo_agent_plugin_sdk::{Invocation, LineOutcome, LineRan, PluginLine, Result, SessionOps};
 
 use super::{Live, Worker, end_of, kept, script_line};
 use crate::file::Step;

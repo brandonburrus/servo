@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 
-use servo_agent_sdk::protocol::{PlanState, QuestionReview, ReviewPart, TaskState};
-use servo_agent_sdk::{OwnerNews, TurnId, TurnReason};
+use servo_agent_plugin_sdk::protocol::{PlanState, QuestionReview, ReviewPart, TaskState};
+use servo_agent_plugin_sdk::{OwnerNews, TurnId, TurnReason};
 
 use super::*;
 use crate::testing::{Owner, World, plan};

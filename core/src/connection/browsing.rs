@@ -3,10 +3,12 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::protocol::connection::{
     AskForBrowser, BrowserAllowed, BrowserDone, CancelBrowser, OfferBrowser, RunBrowser,
 };
-use servo_agent_sdk::{BrowserAttached, BrowserSurface, EmptyResult, Error, FrontendHost, Result};
+use servo_agent_plugin_sdk::{
+    BrowserAttached, BrowserSurface, EmptyResult, Error, FrontendHost, Result,
+};
 
 use super::link::{Link, Unanswered};
 

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
-use servo_agent_sdk::{Completions, GithubState, SessionHandle};
+use servo_agent_plugin_sdk::{Completions, GithubState, SessionHandle};
 
 use crate::menu::{Candidate, Kind};
 use crate::offers::row;
@@ -69,7 +69,7 @@ impl Numbers {
         let rows: Vec<Candidate> = rows.collect();
         let problem = offered
             .problem
-            .map(|problem| servo_agent_sdk::display_safe(&problem).into_owned());
+            .map(|problem| servo_agent_plugin_sdk::display_safe(&problem).into_owned());
         let mut states = self.states.clone();
         states.extend(rows.iter().map(|row| (row.name.clone(), row.state)));
         if known == Known::Read && !typed.is_empty() {

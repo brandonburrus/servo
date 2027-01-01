@@ -1,4 +1,4 @@
-use servo_agent_sdk::{Rates, Tier};
+use servo_agent_plugin_sdk::{Rates, Tier};
 
 use super::*;
 

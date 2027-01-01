@@ -22,8 +22,8 @@ use crate::mention::number_end;
 use crate::naming::OtherSessions;
 use crate::numbers::Numbers;
 use crate::palette_style::PaletteStyle;
-use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{GithubState, NameSign};
+use servo_agent_plugin_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::{GithubState, NameSign};
 
 /// What the list of issues says while GitHub is asked, with a wedge that turns after it.
 const FETCHING: &str = "Fetching from GitHub...";

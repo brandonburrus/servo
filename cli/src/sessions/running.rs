@@ -8,8 +8,8 @@ use std::path::Path;
 
 use serde::Serialize;
 use servo_agent_core::host::{HostError, HostFiles, HostRecord, HostState};
-use servo_agent_sdk::protocol::rpc::{self, RunState};
-use servo_agent_sdk::{SessionId, SessionMeta, SessionStatus};
+use servo_agent_plugin_sdk::protocol::rpc::{self, RunState};
+use servo_agent_plugin_sdk::{SessionId, SessionMeta, SessionStatus};
 
 use super::status_text;
 use crate::args::Fail;

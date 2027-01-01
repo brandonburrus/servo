@@ -1,6 +1,8 @@
 use std::sync::Mutex;
 
-use servo_agent_sdk::{Event, EventSink, PriceTable, Pricing, ReasoningDelta, SpendCap, TextDelta};
+use servo_agent_plugin_sdk::{
+    Event, EventSink, PriceTable, Pricing, ReasoningDelta, SpendCap, TextDelta,
+};
 
 use super::*;
 
@@ -175,7 +177,7 @@ fn tries_that_are_cut_off_reach_a_limit_and_are_no_requests() {
     }
     drop(meter.follow(sending("req_1", 400)));
     let reached = meter.tree.limit_reached(&meter.session).expect("a limit");
-    assert_eq!(reached.kind, servo_agent_sdk::SpendKind::Tokens);
+    assert_eq!(reached.kind, servo_agent_plugin_sdk::SpendKind::Tokens);
 }
 
 #[test]

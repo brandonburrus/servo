@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use servo_agent_sdk::{ModelOffers, ModelPick, ReasoningInfo, SessionRef as _};
+use servo_agent_plugin_sdk::{ModelOffers, ModelPick, ReasoningInfo, SessionRef as _};
 
 use crate::builtins;
 use crate::config::tests::{ConfigCall, ConfigManager};
 use crate::testing::{Fake, Said, does_its_work, named};
-use servo_agent_sdk::PriceTable;
+use servo_agent_plugin_sdk::PriceTable;
 
 /// Switching the model is asked of the session, and asked of it only when it
 /// has nothing in flight: `set_model` between turns is the one that does not
@@ -266,9 +266,9 @@ async fn choosing_nothing_changes_nothing_and_a_refused_switch_is_said() {
 
 struct Names;
 
-impl servo_agent_sdk::SessionSurfaces for Names {
-    fn model_names(&self, _: &std::path::Path) -> servo_agent_sdk::ModelNames {
-        servo_agent_sdk::ModelNames::default().with_model("b/two", "Two 2.0", true)
+impl servo_agent_plugin_sdk::SessionSurfaces for Names {
+    fn model_names(&self, _: &std::path::Path) -> servo_agent_plugin_sdk::ModelNames {
+        servo_agent_plugin_sdk::ModelNames::default().with_model("b/two", "Two 2.0", true)
     }
 }
 

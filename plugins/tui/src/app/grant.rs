@@ -7,7 +7,7 @@
 //! permission questions and an owner question. Refusing comes first, so `No` is
 //! the choice a stray `Enter` takes; `Esc` refuses at once.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AskingAgent, GrantDecision, GrantId, GrantRequest, StartupQuestion, display_safe,
 };
 

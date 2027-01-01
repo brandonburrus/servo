@@ -1,7 +1,7 @@
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::palette::Theme;
-use servo_agent_sdk::protocol::QuestionSection;
+use servo_agent_plugin_sdk::palette::Theme;
+use servo_agent_plugin_sdk::protocol::QuestionSection;
 
 use super::*;
 
@@ -204,7 +204,7 @@ fn nothing_on_the_page_can_hide() {
 /// and with what cannot be seen spelled out.
 #[test]
 fn code_is_colored_and_all_of_it_is_there() {
-    use servo_agent_sdk::Code;
+    use servo_agent_plugin_sdk::Code;
 
     let long = format!("name = \"{}\"", "word ".repeat(20));
     let code = format!("import json\n\n    return 1\n{long}\n# a\u{202e}b");
@@ -251,7 +251,7 @@ fn code_is_colored_and_all_of_it_is_there() {
 /// Prose has `~` for the home folder. A script is what will run, so it is shown as it is.
 #[test]
 fn code_keeps_the_home_folder_as_it_is_written() {
-    let home = servo_agent_sdk::home_dir().expect("a home");
+    let home = servo_agent_plugin_sdk::home_dir().expect("a home");
     let code = format!("open('{}/a')", home.display());
     let palette = Palette::new(Theme::dark(), true, false);
     let lines = vec![QuestionLine::code(&code, "python")];

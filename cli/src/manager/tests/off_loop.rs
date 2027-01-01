@@ -8,7 +8,7 @@ use std::pin::pin;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ConfigScope, Frontend, FrontendHost, FrontendStart, SettingChange, SettingEdit,
 };
 use tokio::sync::oneshot;
@@ -615,7 +615,7 @@ fn resuming() -> Option<ResumeTarget> {
 fn unsaved_run(root: &Path, id: &str) -> PathBuf {
     store_session(root, id, root.join("project").to_str().expect("utf8"));
     let session = root.join("home/.servo/sessions").join(id);
-    let mark = session.join(servo_agent_sdk::UNSAVED_FILE);
+    let mark = session.join(servo_agent_plugin_sdk::UNSAVED_FILE);
     fs::write(mark, format!("{id}\n")).expect("the mark");
     session
 }

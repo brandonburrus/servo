@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
 
-use servo_agent_sdk::{CallId, Event, EventPayload, Sha256Hex, TurnReason};
+use servo_agent_plugin_sdk::{CallId, Event, EventPayload, Sha256Hex, TurnReason};
 
 /// Why a session cannot be forked where it was asked to be.
 #[derive(Debug)]
@@ -187,7 +187,7 @@ pub(crate) fn settled(events: &[Event]) -> usize {
         match &event.payload {
             EventPayload::ModelResponse { blocks, .. } => {
                 unanswered.extend(blocks.iter().filter_map(|block| match block {
-                    servo_agent_sdk::AssistantBlock::ToolCall(call) => Some(&call.call_id),
+                    servo_agent_plugin_sdk::AssistantBlock::ToolCall(call) => Some(&call.call_id),
                     _ => None,
                 }));
             }

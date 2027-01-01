@@ -22,7 +22,7 @@ use servo_agent_core::{
     RedactionBoundary, ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session,
     SessionSettings, Shell, ShellSettings, StoredLog, render,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Attachment, BoxStream, ConfiguredHook, ContentPart, Delivery, EndReason, Error, Event,
     EventPayload, HookOutcome, HookPayload, HookPoint, Input, ModelDelta, ModelRequest, PromptEnv,
     Provider, QueueId, RegisteredHook, Result, SessionCtx, SessionHandle, SlashCommandEntry,
@@ -223,7 +223,7 @@ impl Disk {
 fn prompt() -> Prompt {
     futures::FutureExt::now_or_never(render(
         &PromptEnv::new("linux", "x86_64", "/work"),
-        &servo_agent_sdk::Contributions::default(),
+        &servo_agent_plugin_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
     ))
@@ -940,7 +940,11 @@ impl ConfiguredHook for Holding {
         PATIENCE
     }
 
-    async fn call(&self, _: HookPayload, _: &servo_agent_sdk::HandlerCtx) -> Result<HookOutcome> {
+    async fn call(
+        &self,
+        _: HookPayload,
+        _: &servo_agent_plugin_sdk::HandlerCtx,
+    ) -> Result<HookOutcome> {
         self.reached.notify_one();
         let _ = self.held.acquire().await;
         Ok(HookOutcome::Stop {

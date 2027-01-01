@@ -1,4 +1,4 @@
-use servo_agent_sdk::{Manifest, PluginConfig, Registry};
+use servo_agent_plugin_sdk::{Manifest, PluginConfig, Registry};
 
 use super::*;
 use crate::config::experimental::UNRELEASED;
@@ -13,7 +13,11 @@ impl Plugin for Stub {
         Manifest::new(self.0, "1.0.0", "a stub")
     }
 
-    async fn register(&self, _: &mut Registry, _: &PluginConfig) -> servo_agent_sdk::Result<()> {
+    async fn register(
+        &self,
+        _: &mut Registry,
+        _: &PluginConfig,
+    ) -> servo_agent_plugin_sdk::Result<()> {
         Ok(())
     }
 

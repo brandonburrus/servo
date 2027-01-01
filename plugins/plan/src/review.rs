@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use servo_agent_sdk::GoalLimits;
-use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::protocol::{
+use servo_agent_plugin_sdk::GoalLimits;
+use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::protocol::{
     QuestionReview, ReviewChoice, ReviewField, ReviewMore, ReviewPart, ReviewTab, TaskChange,
 };
 
@@ -250,7 +250,7 @@ pub(crate) fn of_running(home: &Path, plan: &Plan) -> Result<QuestionReview, Str
         (Vec::new(), text),
     );
     let hint = match plan.state {
-        servo_agent_sdk::protocol::PlanState::Working => WHILE_IT_WORKS,
+        servo_agent_plugin_sdk::protocol::PlanState::Working => WHILE_IT_WORKS,
         _ => "",
     };
     Ok(QuestionReview::new(tabs, hint).with_start(1))

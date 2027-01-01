@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::{ExecutorContext, NetworkMode, PACKAGE_CACHE_DIR, ReadScope};
+use servo_agent_plugin_sdk::{ExecutorContext, NetworkMode, PACKAGE_CACHE_DIR, ReadScope};
 
 use crate::layout::normalized;
 

@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_sdk::SessionId;
+use servo_agent_plugin_sdk::SessionId;
 
 pub(super) fn meta(id: &str, title: Option<&str>, updated_at: &str) -> SessionMeta {
     SessionMeta::new(
@@ -261,7 +261,11 @@ fn a_fork_is_listed_as_forked() {
         Some("write the store"),
         "2026-01-01T00:00:00.000Z",
     );
-    fork.forked_from = Some(servo_agent_sdk::ForkedFrom::new(source.id.clone(), 2, 40));
+    fork.forked_from = Some(servo_agent_plugin_sdk::ForkedFrom::new(
+        source.id.clone(),
+        2,
+        40,
+    ));
     let mut untitled = fork.clone();
     untitled.id = SessionId::from("c");
     untitled.title = None;

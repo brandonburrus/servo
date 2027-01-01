@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use futures::FutureExt as _;
-use servo_agent_sdk::{Error, Reconnected, Result};
+use servo_agent_plugin_sdk::{Error, Reconnected, Result};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 

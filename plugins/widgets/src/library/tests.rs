@@ -1,7 +1,7 @@
 use std::fs;
 
-use servo_agent_sdk::WidgetPlace;
-use servo_agent_sdk::protocol::QuestionLine;
+use servo_agent_plugin_sdk::WidgetPlace;
+use servo_agent_plugin_sdk::protocol::QuestionLine;
 
 use super::*;
 use crate::testing::{World, widget};

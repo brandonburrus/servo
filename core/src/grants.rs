@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{AgentProgram, GRANTS_FILE, ProgramPlace, lock_beside};
+use servo_agent_plugin_sdk::{AgentProgram, GRANTS_FILE, ProgramPlace, lock_beside};
 
 use crate::config::read_own;
 use crate::durable::{LOCK_HELD_HINT, LOCK_PATIENCE, atomic_write, lock_exclusive};

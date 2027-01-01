@@ -1,6 +1,6 @@
 //! `servo sandbox status`: what would confine a session, without starting one.
 
-use servo_agent_sdk::json::sorted;
+use servo_agent_plugin_sdk::json::sorted;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use servo_agent_core::{
     ConfigOverride, LoadedConfig, PluginSet, SandboxConfig, SandboxSetup, Sources,
 };
-use servo_agent_sdk::{Confinement, PriceTable, SESSION_TMP_DIR, SandboxPosture};
+use servo_agent_plugin_sdk::{Confinement, PriceTable, SESSION_TMP_DIR, SandboxPosture};
 
 use crate::args::Fail;
 use crate::out::Out;
@@ -103,7 +103,7 @@ struct Report {
     unavailable_reason: Option<String>,
     posture: Option<SandboxPosture>,
     available_executors: Vec<String>,
-    network: servo_agent_sdk::NetworkPolicy,
+    network: servo_agent_plugin_sdk::NetworkPolicy,
 }
 
 fn describe(
@@ -224,8 +224,8 @@ impl Bare {
     /// One that holds nothing back.
     #[cfg(test)]
     pub(crate) fn unconfined() -> Self {
-        let info = servo_agent_sdk::ExecutorInfo::new(false, "none");
-        let executor = servo_agent_sdk::ProcessExecutor::new("none", info);
+        let info = servo_agent_plugin_sdk::ExecutorInfo::new(false, "none");
+        let executor = servo_agent_plugin_sdk::ProcessExecutor::new("none", info);
         let env = crate::app::process_env()
             .into_iter()
             .filter(|(name, _)| name == "PATH");
@@ -240,19 +240,19 @@ impl Bare {
 pub(crate) fn context(
     sandbox: &SandboxConfig,
     paths: &SandboxPaths,
-) -> servo_agent_sdk::ExecutorContext {
+) -> servo_agent_plugin_sdk::ExecutorContext {
     let audit_path = paths
         .servo_home
         .as_ref()
-        .map(|home| servo_agent_sdk::network_denials_path(home));
-    servo_agent_sdk::ExecutorContext::new(
+        .map(|home| servo_agent_plugin_sdk::network_denials_path(home));
+    servo_agent_plugin_sdk::ExecutorContext::new(
         paths.cwd.clone(),
         paths.user_home.clone(),
         paths.servo_home.clone(),
         paths.user_config.clone(),
         std::env::temp_dir(),
     )
-    .with_read_deny(servo_agent_sdk::resolve_read_deny(
+    .with_read_deny(servo_agent_plugin_sdk::resolve_read_deny(
         paths.user_home.as_deref(),
         &sandbox.read_deny,
     ))

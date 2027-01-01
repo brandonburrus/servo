@@ -8,8 +8,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::helpers::files::{self, FileLock};
-use servo_agent_sdk::{DEFAULT_WEB_PORT, WEB_PORTS_FILE};
+use servo_agent_plugin_sdk::helpers::files::{self, FileLock};
+use servo_agent_plugin_sdk::{DEFAULT_WEB_PORT, WEB_PORTS_FILE};
 
 use crate::base64;
 use crate::passkey::Passkey;
@@ -642,11 +642,12 @@ mod tests {
     #[test]
     fn a_port_that_was_chosen_is_kept_once() {
         let home = tempfile::tempdir().expect("a folder");
-        let browsers = Browsers::open(&home.path().join(servo_agent_sdk::WEB_DIR)).expect("open");
+        let browsers =
+            Browsers::open(&home.path().join(servo_agent_plugin_sdk::WEB_DIR)).expect("open");
         for port in [7612, DEFAULT_WEB_PORT, 7612, 7613] {
             browsers.keep_port(port).expect("written");
         }
-        let kept = servo_agent_sdk::web_ports(Some(home.path()));
+        let kept = servo_agent_plugin_sdk::web_ports(Some(home.path()));
         assert_eq!(kept, [DEFAULT_WEB_PORT, 7612, 7613]);
     }
 }

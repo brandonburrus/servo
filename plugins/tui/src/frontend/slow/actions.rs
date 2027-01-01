@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use futures::{FutureExt, StreamExt};
-use servo_agent_sdk::{AgentState, Dictation, FrontendServices, Recording, Result};
+use servo_agent_plugin_sdk::{AgentState, Dictation, FrontendServices, Recording, Result};
 
 use super::command::DONE;
 use super::desk::Desk;

@@ -12,7 +12,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentInfo, AgentSent, AgentState, ChildHandle, Error, Event, EventStream, Result,
     SessionHandle, SessionSurfaces, SessionWorkflows, StreamItem, WorkflowRun,
 };

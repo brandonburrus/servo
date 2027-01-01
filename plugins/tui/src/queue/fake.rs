@@ -1,6 +1,6 @@
 //! What waits in a fake session, kept as a real one keeps it.
 
-use servo_agent_sdk::{Input, QueueId, QueuedInput, TurnId, UnsentInput};
+use servo_agent_plugin_sdk::{Input, QueueId, QueuedInput, TurnId, UnsentInput};
 
 #[derive(Debug, Default)]
 pub(crate) struct FakeQueue {

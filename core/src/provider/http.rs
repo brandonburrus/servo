@@ -10,7 +10,7 @@ use std::time::Duration;
 use futures::stream::BoxStream;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
 use serde_json::Value;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApiError, EndpointSecrets, Error, ErrorKind, ModelDelta, ProviderError, Result, WireRequest,
 };
 use tokio_util::sync::CancellationToken;
@@ -224,7 +224,7 @@ fn failed(
 ) -> Error {
     // A status alone does not say which URL earned it, and a 404 is
     // almost always the URL. Name it here, where it is known.
-    let url = secrets.scrub(&servo_agent_sdk::redacted_url(url));
+    let url = secrets.scrub(&servo_agent_plugin_sdk::redacted_url(url));
     let parsed = serde_json::from_str::<Value>(raw).ok();
     let detail = parsed
         .as_ref()
@@ -750,7 +750,7 @@ fn whole((body, cut): (Vec<u8>, bool), url: &str, secrets: &EndpointSecrets) -> 
     if cut {
         return Err(ProviderError::Decode(format!(
             "the reply from {} is longer than {MAX_BODY_BYTES} bytes",
-            secrets.scrub(&servo_agent_sdk::redacted_url(url))
+            secrets.scrub(&servo_agent_plugin_sdk::redacted_url(url))
         ))
         .into());
     }
@@ -870,7 +870,7 @@ pub(super) fn transport(error: reqwest::Error, url: &str, secrets: &EndpointSecr
     let text = format!(
         "{} for url ({})",
         redact_error_text(secrets, &error.to_string()),
-        secrets.scrub(&servo_agent_sdk::redacted_url(url))
+        secrets.scrub(&servo_agent_plugin_sdk::redacted_url(url))
     );
     // First, because a connection that was not made in time is both, and nothing was sent.
     if error.is_connect() {

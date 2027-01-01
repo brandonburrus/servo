@@ -1,4 +1,4 @@
-use servo_agent_sdk::MAX_ATTACHMENT_BYTES;
+use servo_agent_plugin_sdk::MAX_ATTACHMENT_BYTES;
 
 use super::*;
 

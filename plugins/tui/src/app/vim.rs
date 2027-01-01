@@ -5,7 +5,7 @@
 //! `j` and `k` go over to.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use servo_agent_sdk::EditingMode;
+use servo_agent_plugin_sdk::EditingMode;
 
 use super::modal::Shown;
 use super::{App, Front};

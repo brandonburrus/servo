@@ -9,9 +9,11 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use serde_json::value::RawValue;
-use servo_agent_sdk::framing::{FrameError, Frames, piece_of, read_params};
-use servo_agent_sdk::protocol::connection::{Call, INVALID_REQUEST, PIECE_SIZE, Piece, Tell};
-use servo_agent_sdk::{ErrorCode, RpcError};
+use servo_agent_plugin_sdk::framing::{FrameError, Frames, piece_of, read_params};
+use servo_agent_plugin_sdk::protocol::connection::{
+    Call, INVALID_REQUEST, PIECE_SIZE, Piece, Tell,
+};
+use servo_agent_plugin_sdk::{ErrorCode, RpcError};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 use tokio::sync::{Notify, oneshot};
 

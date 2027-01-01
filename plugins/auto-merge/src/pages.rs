@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
     FrontendServices, OpenPage, Page, PageAct, PageAction, PageKey, PagePart, Role, SessionHandle,
     Sheet,
@@ -396,7 +396,7 @@ fn said(thread: &Thread) -> Vec<PagePart> {
     let mut parts = vec![PagePart::heading(thread.place())];
     for note in &thread.notes {
         parts.push(PagePart::note(format!("@{}", note.by.name)));
-        parts.push(PagePart::text(servo_agent_sdk::display_safe(
+        parts.push(PagePart::text(servo_agent_plugin_sdk::display_safe(
             note.text.trim(),
         )));
     }

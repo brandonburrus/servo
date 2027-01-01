@@ -1,6 +1,6 @@
 use std::os::unix::fs::PermissionsExt as _;
 
-use servo_agent_sdk::{ChangeStatus, LineSide};
+use servo_agent_plugin_sdk::{ChangeStatus, LineSide};
 
 use super::super::agent::{Owner, Sandboxes, Scratch, start};
 use super::super::testing::{commit, repository, run};

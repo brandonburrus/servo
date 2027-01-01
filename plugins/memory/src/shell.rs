@@ -1,7 +1,7 @@
 //! The notes for `servo memory`, which the owner runs in a shell.
 
 use serde::Serialize;
-use servo_agent_sdk::HostContext;
+use servo_agent_plugin_sdk::HostContext;
 
 use crate::command::{found_lines, search, whole};
 use crate::note::{By, Important, is_name};

@@ -1,8 +1,8 @@
 //! Sessions that are open at once, each behind a socket and with a host file, as hosts have
 //! them.
 
-use servo_agent_sdk::testing::FakeManager;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::testing::FakeManager;
+use servo_agent_plugin_sdk::{
     Command as _, CommandEffect, CommandIo, FrontendHost, Input, Invocation, LineName,
     NameSource as _, NamedLine, PermissionMode, RunTerms, SessionEnd, WakeTrigger,
 };
@@ -15,7 +15,7 @@ use crate::connection::Server;
 use crate::host::HostState;
 use crate::session::{Providers, ResolvedProvider};
 use crate::socket::{socket_dir_from, socket_path};
-use servo_agent_sdk::protocol::connection::PROTOCOL;
+use servo_agent_plugin_sdk::protocol::connection::PROTOCOL;
 
 const A: &str = "01J0000000000000000000000A";
 const B: &str = "01K0000000000000000000000B";

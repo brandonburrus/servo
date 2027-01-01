@@ -11,7 +11,7 @@ use servo_agent_core::{
     ModelListing, NewProvider, Part, Preset, ProbeAnswer, ProbeOutcome, ProbeReport, ProviderCheck,
     ResolvedModel, model_list_is_public,
 };
-use servo_agent_sdk::{Error, redacted_url};
+use servo_agent_plugin_sdk::{Error, redacted_url};
 
 use crate::args::{Fail, ProviderAddArgs, ProviderArgs, ProviderKey};
 use crate::out::Out;
@@ -552,7 +552,7 @@ pub(crate) fn facts(config: &Config, model: &ResolvedModel, listing: &ModelListi
     let levels: Vec<&str> = profile
         .supported
         .iter()
-        .map(servo_agent_sdk::ReasoningEffort::as_str)
+        .map(servo_agent_plugin_sdk::ReasoningEffort::as_str)
         .collect();
     let mut levels = match (levels.is_empty(), profile.efforts_source) {
         (_, None) => "not known, so any is sent".to_owned(),
@@ -563,7 +563,7 @@ pub(crate) fn facts(config: &Config, model: &ResolvedModel, listing: &ModelListi
         let rejected: Vec<&str> = profile
             .rejected_efforts
             .iter()
-            .map(servo_agent_sdk::ReasoningEffort::as_str)
+            .map(servo_agent_plugin_sdk::ReasoningEffort::as_str)
             .collect();
         levels.push_str(&format!(
             "; {} rejected, from {}",

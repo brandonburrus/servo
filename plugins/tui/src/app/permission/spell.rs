@@ -4,7 +4,7 @@
 //! read. A question is answered on what it shows, so here each such character stands
 //! as its escape: a line that hides something looks like one.
 
-use servo_agent_sdk::{PermissionCause, PermissionItem, is_hidden};
+use servo_agent_plugin_sdk::{PermissionCause, PermissionItem, is_hidden};
 
 /// Spell out one row of text.
 pub(in crate::app) fn spell(text: &mut String) {

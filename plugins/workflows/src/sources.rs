@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use servo_agent_sdk::{KnownWorkflow, WorkflowDraft, WorkflowSources};
+use servo_agent_plugin_sdk::{KnownWorkflow, WorkflowDraft, WorkflowSources};
 
 use crate::check::check;
 use crate::command::GUIDE;

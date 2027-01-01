@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use servo_agent_core::{LockedDir, OpenSession, SessionStore, StoreError, moved_path};
-use servo_agent_sdk::protocol::EventPayload;
-use servo_agent_sdk::{PLUGIN_STATE_DIR, SessionId};
+use servo_agent_plugin_sdk::protocol::EventPayload;
+use servo_agent_plugin_sdk::{PLUGIN_STATE_DIR, SessionId};
 
 use super::{fail, store};
 use crate::args::Fail;

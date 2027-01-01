@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD as URL64};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AuditSink, Denial, Error, HostPort, NetworkPolicy, Result, SessionId, TextRedactor,
 };
 

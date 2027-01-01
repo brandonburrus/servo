@@ -10,7 +10,7 @@
 
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::{Message, ModelRequest, TITLE_PURPOSE};
+use servo_agent_plugin_sdk::{Message, ModelRequest, TITLE_PURPOSE};
 
 use crate::metering::Meter;
 use crate::plugins::RedactionBoundary;
@@ -75,7 +75,7 @@ async fn generate_within(
         // A title is one small request with its own prompt, so there is no prefix
         // to keep warm.
         false,
-        servo_agent_sdk::Media::default(),
+        servo_agent_plugin_sdk::Media::default(),
     );
     // Only the role the summarizer's endpoint wants for instructions, and the output
     // limit its API may require: a title has no reasoning to echo, no knob to send,

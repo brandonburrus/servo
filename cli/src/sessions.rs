@@ -11,13 +11,13 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use servo_agent_core::host::HostError;
 use servo_agent_core::{ForkRefusal, SessionStore, Skipped, Sources, StoreError, storage};
-use servo_agent_plugin_worktree::git;
-use servo_agent_sdk::protocol::rpc::SessionRow;
-use servo_agent_sdk::resume::{self, Named};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::rpc::SessionRow;
+use servo_agent_plugin_sdk::resume::{self, Named};
+use servo_agent_plugin_sdk::{
     ForkFiles, ForkOpts, METHOD_SESSION_RENAME, RenameParams, RenameResult, SessionId, SessionMeta,
     SessionStatus, TurnReason, Warning, joined,
 };
+use servo_agent_plugin_worktree::git;
 
 use crate::app::Given;
 use crate::args::{Access, Fail};

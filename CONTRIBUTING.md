@@ -65,6 +65,6 @@ full local gate. The [documentation site](https://getservo.dev) and
 
 ## License
 
-`servo-agent-sdk` is licensed under [MIT](LICENSE-MIT). Everything else is
+`servo-agent-sdk`, `servo-agent-plugin-sdk`, and `servo-agent-protocol` are licensed under [MIT](LICENSE-MIT). Everything else is
 licensed under [FSL-1.1-MIT](LICENSE.md). See [GOVERNANCE.md](GOVERNANCE.md) for
 why.

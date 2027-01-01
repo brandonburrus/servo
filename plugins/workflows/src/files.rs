@@ -9,8 +9,8 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use servo_agent_sdk::protocol::AgentWorktree;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::AgentWorktree;
+use servo_agent_plugin_sdk::{
     Attachment, AttachmentKind, CancellationToken, Invocation, LineFile, LineOutcome,
     MAX_ATTACHMENT_BYTES, PluginLine, SessionOps,
 };

@@ -1,7 +1,7 @@
 //! The reviewer of the permission mode `auto`: which model it is, and what it is told.
 //!
 //! The questions and what their answers come to are a plugin's
-//! ([`servo_agent_sdk::Reviewer`]). Whether a line is reviewed, and what happens to one
+//! ([`servo_agent_plugin_sdk::Reviewer`]). Whether a line is reviewed, and what happens to one
 //! that is flagged, is the session's (`core/src/session/review.rs`). The contract is
 //! `spec/tech/auto-permissions.md`.
 
@@ -9,7 +9,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Contributions, Error, OwnerRefusal, PolicyEntry, RegisteredUndoCheck, Result, ReviewContext,
     Reviewer, ReviewerReport, Said, SessionId, Speaker,
 };

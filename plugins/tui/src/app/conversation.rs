@@ -1,14 +1,14 @@
 use super::agent_steps::{Heading, SeenAgent, Step};
 use super::permission::spell::spell;
 use super::*;
-use servo_agent_sdk::protocol::RunningWorkflow;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::RunningWorkflow;
+use servo_agent_plugin_sdk::{
     Change, HookPoint, Machine, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId,
     StoppedBy, Transcript, agent_answers, asked_line, ended_caption, held_line, hook_caption,
     is_opening_text, memory_touches, noted_agents, noted_sessions, outside_words, sending_session,
     skill_turns, split_mentions, wake_caption, woken_by,
 };
-use servo_agent_sdk::{GrantRequest, ReasoningBlock, TextBlock};
+use servo_agent_plugin_sdk::{GrantRequest, ReasoningBlock, TextBlock};
 
 /// The headless conversation view-model of a session.
 ///
@@ -32,7 +32,7 @@ pub(crate) struct Conversation {
     /// The model the owner chose, when the log says.
     main_model: Option<String>,
     /// What people call the models.
-    pub(crate) names: servo_agent_sdk::ModelNames,
+    pub(crate) names: servo_agent_plugin_sdk::ModelNames,
     /// The backup the session went on with, until it is on another model again.
     backup: Option<String>,
     pub(crate) effort: Option<String>,
@@ -766,7 +766,7 @@ impl Conversation {
             EventPayload::ToolFinished {
                 cwd,
                 outcome:
-                    servo_agent_sdk::protocol::ExecOutcome {
+                    servo_agent_plugin_sdk::protocol::ExecOutcome {
                         output_inline,
                         output_path,
                         ..
@@ -1191,7 +1191,7 @@ impl Conversation {
                 self.close_reply();
                 self.push_block(Block::Failure {
                     problem: format!("the model failed: {message}"),
-                    hint: servo_agent_sdk::model_error_hint(&error_kind, status).into(),
+                    hint: servo_agent_plugin_sdk::model_error_hint(&error_kind, status).into(),
                 });
                 self.model_failure = Some(message);
                 true
@@ -2032,10 +2032,10 @@ impl Conversation {
     fn tool_finished(
         &mut self,
         call_id: &CallId,
-        outcome: servo_agent_sdk::protocol::ExecOutcome,
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome,
         person: bool,
     ) -> bool {
-        let servo_agent_sdk::protocol::ExecOutcome {
+        let servo_agent_plugin_sdk::protocol::ExecOutcome {
             exit_code,
             signal,
             timed_out,
@@ -3077,7 +3077,7 @@ fn as_tool_event(payload: EventPayload) -> (EventPayload, bool) {
         EventPayload::ShellFinished {
             shell_id,
             outcome:
-                servo_agent_sdk::protocol::ExecOutcome {
+                servo_agent_plugin_sdk::protocol::ExecOutcome {
                     exit_code,
                     signal,
                     timed_out,
@@ -3095,17 +3095,20 @@ fn as_tool_event(payload: EventPayload) -> (EventPayload, bool) {
             EventPayload::ToolFinished {
                 call_id: shell_id,
                 shell_reset: false,
-                shell: servo_agent_sdk::protocol::ShellRecord::default(),
+                shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
                 cwd: None,
-                outcome: servo_agent_sdk::protocol::ExecOutcome::new(duration_ms, output_inline)
-                    .with_exit_code(exit_code)
-                    .with_signal(signal)
-                    .with_timed_out(timed_out)
-                    .with_interrupted(interrupted)
-                    .with_output_path(output_path)
-                    .with_output_bytes(output_bytes)
-                    .with_output_lines(output_lines)
-                    .with_binary(binary),
+                outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(
+                    duration_ms,
+                    output_inline,
+                )
+                .with_exit_code(exit_code)
+                .with_signal(signal)
+                .with_timed_out(timed_out)
+                .with_interrupted(interrupted)
+                .with_output_path(output_path)
+                .with_output_bytes(output_bytes)
+                .with_output_lines(output_lines)
+                .with_binary(binary),
                 parts: Vec::new(),
                 annotations: Vec::new(),
             },

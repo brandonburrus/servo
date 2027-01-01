@@ -10,17 +10,17 @@
 //! process or a year from now — produces identical bytes, which is what lets a
 //! stored `body_sha256` be re-verified.
 
-use servo_agent_sdk::{ReasoningDelta, TextDelta};
+use servo_agent_plugin_sdk::{ReasoningDelta, TextDelta};
 use std::fmt;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CallId, FinishReason, ModelDelta, ModelRequest, ReasoningField, ServedBy, Usage, WireRequest,
 };
-use servo_agent_sdk::{Error, ErrorKind, Provider, ProviderError, Result};
+use servo_agent_plugin_sdk::{Error, ErrorKind, Provider, ProviderError, Result};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{CacheMode, DEFAULT_API, Endpoint};

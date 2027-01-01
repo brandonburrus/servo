@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::connection::{Call, History};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::{Call, History};
+use servo_agent_plugin_sdk::{
     Event, EventSink as _, EventStream, HistoryPage, Moment, Result, WatchFrom, Watched,
 };
 use tokio::sync::Mutex;

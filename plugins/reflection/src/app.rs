@@ -5,13 +5,13 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     DecideSuggestion, LearnedChange, LearnedMemory, ReflectionReport, ReflectionSettings,
     SessionRead, Suggested, SuggestionDecided, SuggestionDecision, SuggestionDetail,
     SuggestionEdit, SuggestionEvidence, SuggestionKind, SuggestionMade, SuggestionPlace,
     SuggestionPlaces, SuggestionPull, SuggestionState,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Memories, NewSession, PastSession, PluginConfig, Result, SessionId, display_safe,
 };
 use sha2::{Digest as _, Sha256};

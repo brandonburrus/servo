@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::FutureExt as _;
-use servo_agent_sdk::protocol::connection::Complete;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::Complete;
+use servo_agent_plugin_sdk::{
     CommandDoc, Completions, ConfigAdmin, Error, FrontendServices, PickItem, PluginAdmin, Result,
     SessionControl, Sessions, StorageAdmin, SwitchTo, Switched, UpdateAdmin, WorktreeAdmin,
 };

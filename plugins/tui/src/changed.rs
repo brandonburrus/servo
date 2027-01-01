@@ -8,8 +8,8 @@ use std::fmt::Write as _;
 use std::ops::Range;
 use std::sync::{Mutex, PoisonError};
 
-use servo_agent_sdk::palette::Code;
-use servo_agent_sdk::{FileDiff, Hunk, LineSide, is_invisible};
+use servo_agent_plugin_sdk::palette::Code;
+use servo_agent_plugin_sdk::{FileDiff, Hunk, LineSide, is_invisible};
 
 use crate::cells;
 use crate::highlight::Highlighter;

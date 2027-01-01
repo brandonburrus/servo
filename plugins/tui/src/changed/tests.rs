@@ -1,4 +1,4 @@
-use servo_agent_sdk::DiffLine;
+use servo_agent_plugin_sdk::DiffLine;
 
 use super::*;
 

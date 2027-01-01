@@ -1,7 +1,9 @@
 //! The MCP servers that a client gives a session, and a client that ends its session as it goes.
 
-use servo_agent_sdk::GivenServers;
-use servo_agent_sdk::protocol::connection::{GiveServers, GivenServer, Leave, ServerReached};
+use servo_agent_plugin_sdk::GivenServers;
+use servo_agent_plugin_sdk::protocol::connection::{
+    GiveServers, GivenServer, Leave, ServerReached,
+};
 
 use super::*;
 

@@ -1,5 +1,5 @@
 use serde_json::json;
-use servo_agent_sdk::{ErrorKind, ProviderFactory};
+use servo_agent_plugin_sdk::{ErrorKind, ProviderFactory};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 

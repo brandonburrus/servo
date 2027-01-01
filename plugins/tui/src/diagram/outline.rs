@@ -9,7 +9,7 @@
 use ratatui::style::Modifier;
 use vt_mermaid::{Canvas, Emphasis, GlyphSet, Paint, Role};
 
-use servo_agent_sdk::palette::Code;
+use servo_agent_plugin_sdk::palette::Code;
 
 use super::labels::Labels;
 use super::members::Members;

@@ -1,4 +1,4 @@
-use servo_agent_sdk::TextDelta;
+use servo_agent_plugin_sdk::TextDelta;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -7,11 +7,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream::BoxStream;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CallId, ChildSpec, ContentPart, DefaultTimeout, Event, FinishReason, ModelDelta, ModelRequest,
     PromptEnv, Provider, SessionHandle, ToolDefinition, Usage, WireRequest,
 };
-use servo_agent_sdk::{Error, Message};
+use servo_agent_plugin_sdk::{Error, Message};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -228,7 +228,7 @@ fn held(
     alive: Alive,
     gate: Arc<Notify>,
     deltas: Vec<ModelDelta>,
-) -> BoxStream<'static, servo_agent_sdk::Result<ModelDelta>> {
+) -> BoxStream<'static, servo_agent_plugin_sdk::Result<ModelDelta>> {
     Box::pin(futures::stream::unfold(
         (alive, Some(gate), VecDeque::from(deltas)),
         |(alive, gate, mut rest)| async move {
@@ -247,7 +247,7 @@ impl Provider for Model {
         "chat_completions"
     }
 
-    fn encode(&self, request: &ModelRequest) -> servo_agent_sdk::Result<WireRequest> {
+    fn encode(&self, request: &ModelRequest) -> servo_agent_plugin_sdk::Result<WireRequest> {
         let body = serde_json::to_vec(request).expect("a request serializes");
         self.asked
             .lock()
@@ -268,7 +268,9 @@ impl Provider for Model {
         &self,
         _wire: WireRequest,
         cancel: CancellationToken,
-    ) -> servo_agent_sdk::Result<BoxStream<'static, servo_agent_sdk::Result<ModelDelta>>> {
+    ) -> servo_agent_plugin_sdk::Result<
+        BoxStream<'static, servo_agent_plugin_sdk::Result<ModelDelta>>,
+    > {
         self.tokens
             .lock()
             .expect("no test poisons the lock")
@@ -349,7 +351,7 @@ impl Parent {
 fn prompt() -> crate::prompt::Prompt {
     futures::FutureExt::now_or_never(crate::prompt::render(
         &PromptEnv::new("linux", "x86_64", "."),
-        &servo_agent_sdk::Contributions::default(),
+        &servo_agent_plugin_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
     ))
@@ -491,7 +493,8 @@ async fn a_fork_answers_and_leaves_the_session_it_was_cut_from_as_it_was() {
 async fn a_session_that_only_text_from_elsewhere_was_sent_to_can_be_forked() {
     let model = Model::new([Play::Say("the first answer"), Play::Say("a side answer")]);
     let parent = parent(&model);
-    let sent = servo_agent_sdk::Input::new("it crashes").with_from(Some("acme/app#7".to_owned()));
+    let sent =
+        servo_agent_plugin_sdk::Input::new("it crashes").with_from(Some("acme/app#7".to_owned()));
     parent.handle.send(sent).await.expect("it is taken");
     parent.handle.wait_idle().await.expect("a turn ran");
     let fork = parent.handle.ephemeral_fork().await;
@@ -546,7 +549,7 @@ async fn a_session_that_is_only_named_has_nothing_to_fork() {
 
     let refused = session
         .aside_seed()
-        .fork(&[named], servo_agent_sdk::BTW_PURPOSE)
+        .fork(&[named], servo_agent_plugin_sdk::BTW_PURPOSE)
         .err();
 
     assert!(
@@ -606,7 +609,7 @@ async fn a_call_the_fork_makes_is_refused_unrun_and_the_model_then_answers_in_te
 /// asked the words the session is sent next, the two are the same bytes.
 #[tokio::test]
 async fn the_fork_asks_what_the_session_asks_next() {
-    let high = servo_agent_sdk::ReasoningEffort::parse("high").expect("a level");
+    let high = servo_agent_plugin_sdk::ReasoningEffort::parse("high").expect("a level");
     let model = Model::new([
         Play::Say("the first answer"),
         Play::Say("a side answer"),
@@ -690,7 +693,7 @@ async fn a_fork_speaks_the_sessions_dialect_and_forces_no_tool_call() {
     let parent = tuned(
         &model,
         |set| {
-            set.reasoning.dialect.system_role = servo_agent_sdk::SystemRole::Developer;
+            set.reasoning.dialect.system_role = servo_agent_plugin_sdk::SystemRole::Developer;
             set.reasoning.request.insert("seed".to_owned(), 7.into());
             set.reasoning
                 .request
@@ -708,7 +711,7 @@ async fn a_fork_speaks_the_sessions_dialect_and_forces_no_tool_call() {
     assert_eq!(asked[1].dialect, asked[0].dialect);
     assert_eq!(
         asked[1].dialect.system_role,
-        servo_agent_sdk::SystemRole::Developer
+        servo_agent_plugin_sdk::SystemRole::Developer
     );
     assert_eq!(asked[1].params["seed"], 7);
     assert!(
@@ -726,7 +729,8 @@ struct Elsewhere(Arc<Model>);
 impl crate::session::Providers for Elsewhere {
     fn resolve(&self, spec: &str) -> Result<crate::session::ResolvedProvider> {
         let (provider, model) = spec.split_once('/').expect("a test names provider/model");
-        let level = |name: &str| servo_agent_sdk::ReasoningEffort::parse(name).expect("a level");
+        let level =
+            |name: &str| servo_agent_plugin_sdk::ReasoningEffort::parse(name).expect("a level");
         Ok((
             Arc::clone(&self.0) as Arc<dyn Provider>,
             crate::session::ModelChoice {
@@ -776,7 +780,7 @@ async fn the_fork_asks_the_model_the_session_was_switched_to() {
 /// with, not the one it began on.
 #[tokio::test]
 async fn the_fork_asks_the_effort_the_session_was_changed_to() {
-    let level = |name: &str| servo_agent_sdk::ReasoningEffort::parse(name).expect("a level");
+    let level = |name: &str| servo_agent_plugin_sdk::ReasoningEffort::parse(name).expect("a level");
     let model = Model::new([Play::Say("the first answer"), Play::Say("a side answer")]);
     let parent = tuned(
         &model,
@@ -828,13 +832,13 @@ async fn a_fork_of_a_session_that_offers_no_tool_offers_none() {
 /// Hides a secret wherever it is written, the way the host's boundary does.
 struct Hides;
 
-impl servo_agent_sdk::Redactor for Hides {
+impl servo_agent_plugin_sdk::Redactor for Hides {
     fn id(&self) -> &str {
         "aside-test-redactor"
     }
 
-    fn redact(&self, text: &str, _known: &[String]) -> servo_agent_sdk::Redaction {
-        servo_agent_sdk::Redaction::new(
+    fn redact(&self, text: &str, _known: &[String]) -> servo_agent_plugin_sdk::Redaction {
+        servo_agent_plugin_sdk::Redaction::new(
             text.replace("hunter2", "[redacted]"),
             text.matches("hunter2").count(),
         )
@@ -872,12 +876,12 @@ async fn a_secret_in_a_side_question_never_reaches_the_model() {
 /// Shows the model only what came last, standing in for a plugin's policy.
 struct LastOnly;
 
-impl servo_agent_sdk::ContextPolicy for LastOnly {
+impl servo_agent_plugin_sdk::ContextPolicy for LastOnly {
     fn id(&self) -> &str {
         "aside-test-last-only"
     }
 
-    fn view(&self, snapshot: &servo_agent_sdk::SessionSnapshot) -> Vec<Message> {
+    fn view(&self, snapshot: &servo_agent_plugin_sdk::SessionSnapshot) -> Vec<Message> {
         snapshot.messages.last().cloned().into_iter().collect()
     }
 }
@@ -1054,7 +1058,7 @@ async fn a_session_that_ends_cancels_a_question_and_records_it() {
 
     parent
         .closer
-        .close(servo_agent_sdk::EndReason::Completed)
+        .close(servo_agent_plugin_sdk::EndReason::Completed)
         .await
         .expect("the session closes");
 
@@ -1199,7 +1203,7 @@ async fn a_fork_reads_the_sessions_files_and_writes_nothing_beside_them() {
     let picture = blob_ref(&sha256_hex(PNG));
     assert_eq!(model.asked()[1].media.get(&picture), Some(PNG));
     let mut after = files_under(open.dir());
-    let log = open.dir().join(servo_agent_sdk::EVENTS_FILE);
+    let log = open.dir().join(servo_agent_plugin_sdk::EVENTS_FILE);
     let grown = after.insert(log.clone(), before[&log].clone());
     // What the session list reads is kept up with the log.
     let index = open.dir().join("meta.json");
@@ -1225,7 +1229,7 @@ async fn a_closed_session_is_not_kept_open_by_its_handle_or_by_a_fork() {
 
     parent
         .closer
-        .close(servo_agent_sdk::EndReason::Completed)
+        .close(servo_agent_plugin_sdk::EndReason::Completed)
         .await
         .expect("the session closes");
 
@@ -1245,7 +1249,7 @@ async fn a_closed_session_cannot_be_forked() {
     parent.say("first").await;
     parent
         .closer
-        .close(servo_agent_sdk::EndReason::Completed)
+        .close(servo_agent_plugin_sdk::EndReason::Completed)
         .await
         .expect("the session closes");
 
@@ -1341,14 +1345,14 @@ async fn the_fork_holds_the_conversation_it_was_cut_from_and_its_own_exchange() 
 struct Counts(Arc<AtomicUsize>);
 
 #[async_trait]
-impl servo_agent_sdk::ModelRequestHook for Counts {
+impl servo_agent_plugin_sdk::ModelRequestHook for Counts {
     async fn call(
         &self,
-        _: servo_agent_sdk::ModelRequestInput,
-        _ctx: &servo_agent_sdk::SessionCtx,
-    ) -> Result<servo_agent_sdk::ModelRequestAnswer> {
+        _: servo_agent_plugin_sdk::ModelRequestInput,
+        _ctx: &servo_agent_plugin_sdk::SessionCtx,
+    ) -> Result<servo_agent_plugin_sdk::ModelRequestAnswer> {
         self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(servo_agent_sdk::ModelRequestAnswer::unchanged())
+        Ok(servo_agent_plugin_sdk::ModelRequestAnswer::unchanged())
     }
 }
 
@@ -1362,7 +1366,7 @@ async fn the_fork_runs_none_of_the_sessions_hooks() {
     let parent = tuned(
         &model,
         |set| {
-            set.hooks = vec![servo_agent_sdk::RegisteredHook::model_request(
+            set.hooks = vec![servo_agent_plugin_sdk::RegisteredHook::model_request(
                 "counter",
                 Arc::new(Counts(Arc::clone(&seen))),
             )];
@@ -1400,7 +1404,7 @@ async fn a_fork_cut_off_by_the_output_limit_answers_with_what_it_said_and_says_s
     while let Ok(Some(item)) =
         tokio::time::timeout(Duration::from_millis(50), watching.next()).await
     {
-        if let servo_agent_sdk::StreamItem::Event { event, .. } = item {
+        if let servo_agent_plugin_sdk::StreamItem::Event { event, .. } = item {
             heard.push(*event);
         }
     }

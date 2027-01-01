@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     FaultPolicy, NoticeKind, PastSession, Result, SessionCtx, SessionEndAnswer, SessionEndHook,
     SessionEndInput, SessionId, SessionOps, SessionStartAnswer, SessionStartHook,
     SessionStartInput, WorkOrigin,

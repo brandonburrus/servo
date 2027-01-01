@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     COMMAND_PERMISSION_KIND, ConfigScope, ConfiguredHook, Confinement, ESCALATION_KIND,
     ExecutorInfo, HandlerCtx, HookOutcome, HookPayload, HookPoint, HostContext, NarrowRule,
     PluginConfig, ProcessExecutor, Registry, Result, SessionId, SettingsLayer,
@@ -17,7 +17,7 @@ fn object(value: Value) -> Map<String, Value> {
 fn registered(
     settings: Value,
     host: HostContext,
-) -> servo_agent_sdk::Result<servo_agent_sdk::Contributions> {
+) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::Contributions> {
     let mut registry = Registry::new(PLUGIN_ID);
     futures::FutureExt::now_or_never(plugin().register(
         &mut registry,

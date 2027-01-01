@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommittedPayload, Error, Event, EventPayload, LimitReached, LimitSource, ModelRef, Result,
     SessionId, Spend, SpendLimit, Spending, counts_as_request,
 };
@@ -77,7 +77,7 @@ impl Budget {
             tree: Tree::new(),
             session: SessionId::from("sess_1"),
             identity: Identity::created(),
-            emitter: Emitter::new(Arc::new(servo_agent_sdk::DiscardEvents)),
+            emitter: Emitter::new(Arc::new(servo_agent_plugin_sdk::DiscardEvents)),
         }
     }
 

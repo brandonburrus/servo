@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{SessionRef, WidgetPiece, WidgetPress, WidgetRow};
+use servo_agent_plugin_sdk::{SessionRef, WidgetPiece, WidgetPress, WidgetRow};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::folder::Folder;
@@ -119,7 +119,7 @@ impl Tried {
     }
 }
 
-fn key(place: servo_agent_sdk::WidgetPlace) -> String {
+fn key(place: servo_agent_plugin_sdk::WidgetPlace) -> String {
     let key = serde_json::to_value(place).unwrap_or_default();
     key.as_str().unwrap_or_default().to_owned()
 }

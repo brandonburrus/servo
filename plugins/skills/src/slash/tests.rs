@@ -1,14 +1,14 @@
 use async_trait::async_trait;
-use servo_agent_sdk::{SwitchTo, Switched};
+use servo_agent_plugin_sdk::{SwitchTo, Switched};
 use std::fs;
 use std::sync::Mutex;
 
 use futures::stream::BoxStream;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ChildSpec, CommandDoc, EventStream, ModelInfo, PickItem, SessionSnapshot, Sessions, Spawned,
     TurnId, TurnOutcome,
 };
-use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
+use servo_agent_plugin_sdk::{SessionDriver, SessionOps, SessionRef};
 
 use super::*;
 use crate::catalog::Scope;
@@ -60,8 +60,8 @@ struct Session;
 
 #[async_trait]
 impl SessionRef for Session {
-    fn id(&self) -> servo_agent_sdk::SessionId {
-        servo_agent_sdk::SessionId::new("test")
+    fn id(&self) -> servo_agent_plugin_sdk::SessionId {
+        servo_agent_plugin_sdk::SessionId::new("test")
     }
 
     fn depth(&self) -> u8 {
@@ -82,7 +82,7 @@ impl SessionDriver for Session {
         Err(Error::Other("no asking".to_owned()))
     }
 
-    async fn send(&self, _: servo_agent_sdk::Input) -> Result<TurnId> {
+    async fn send(&self, _: servo_agent_plugin_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("a skill sends through the surface".to_owned()))
     }
 

@@ -11,8 +11,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::packages::{PackageWarning, Placeholder, placeholders, plain_name};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::packages::{PackageWarning, Placeholder, placeholders, plain_name};
+use servo_agent_plugin_sdk::{
     CURSOR_MCP_FILE as CURSOR, ConfigScope, GivenAgent, HostContext, PROJECT_MCP_FILE as FILE,
     grouped, joined,
 };

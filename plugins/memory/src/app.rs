@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     ChangeMemory, MemoryAuthor, MemoryTo, OwnMemories, OwnMemory, WaitingMemory,
 };
 

@@ -3,7 +3,7 @@
 //! The model only picks it from the commands that ran and passed in the session, so none comes
 //! from its own words. A hook gets no shell, so the command has to be plain words.
 
-use servo_agent_sdk::{CommandHook, display_safe};
+use servo_agent_plugin_sdk::{CommandHook, display_safe};
 
 use crate::jobs::NO_STEPS;
 use crate::text::Text;

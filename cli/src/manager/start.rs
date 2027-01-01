@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use servo_agent_core::{LoadedConfig, ProjectConfigPolicy, ProjectWalk, Sources};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, Result, ResumeTarget, SessionMeta, StartupAnswer, StartupStep, Warning,
 };
 use tokio::task::AbortHandle;

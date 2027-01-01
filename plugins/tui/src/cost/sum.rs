@@ -1,6 +1,6 @@
 //! What the entries of a report come to, for each row of the screen.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     COST_UNITS_PER_USD, Estimated, REVIEW_PURPOSE, SessionId, SpendingCost, SpendingEntry,
     SpendingLimit, SpendingLimitKind, SpendingReport, SpendingSession, counts_as_request,
     format_usd,

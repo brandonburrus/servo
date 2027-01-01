@@ -16,8 +16,8 @@ use std::time::Instant;
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use servo_agent_sdk::palette::Palette;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Palette;
+use servo_agent_plugin_sdk::{
     CallId, CommandLevel, Event, EventPayload, MsgId, StreamItem, ThinkingVerbosity,
     TransientPayload,
 };
@@ -296,7 +296,7 @@ impl RunOutput {
             return;
         }
         self.write_finished(false);
-        let safe = servo_agent_sdk::display_safe(text).into_owned();
+        let safe = servo_agent_plugin_sdk::display_safe(text).into_owned();
         for line in safe.lines() {
             let width = self.width();
             let mut rows = Vec::new();

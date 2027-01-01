@@ -2,9 +2,9 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
-use servo_agent_sdk::palette::Theme;
-use servo_agent_sdk::testing::{FakeManager, FakeSession};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Theme;
+use servo_agent_plugin_sdk::testing::{FakeManager, FakeSession};
+use servo_agent_plugin_sdk::{
     CommittedPayload, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Error, FrontendHost,
     PermissionAnswer, PermissionCause, PermissionItem, PermissionMode, PermissionModeSource,
     PermissionPattern, PermissionReport, PermissionVerdict, ProjectMode, Result, SessionDriver,
@@ -106,7 +106,7 @@ impl ConfigAdmin for Config {
     }
 }
 
-fn fold(events: Vec<servo_agent_sdk::Event>) -> SessionSnapshot {
+fn fold(events: Vec<servo_agent_plugin_sdk::Event>) -> SessionSnapshot {
     Transcript::from_events(events).into_snapshot()
 }
 
@@ -620,10 +620,10 @@ async fn an_owner_allows_one_call_for_the_session_and_refuses_the_next() {
 /// line ahead ended: the wait would hold back the keys that answer the question.
 #[tokio::test]
 async fn a_question_that_is_up_is_not_kept_waiting_on_a_held_line() {
-    let turn = servo_agent_sdk::testing::FakeTurn::new("go", "done");
+    let turn = servo_agent_plugin_sdk::testing::FakeTurn::new("go", "done");
     let fake = Arc::new(FakeSession::with_script(fold, [turn]));
     // At rest, which a session that has ended no turn is not said to be.
-    fake.send(servo_agent_sdk::Input::new("go".to_owned()))
+    fake.send(servo_agent_plugin_sdk::Input::new("go".to_owned()))
         .await
         .expect("sent");
     fake.finish_turn();

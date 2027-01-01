@@ -1,7 +1,7 @@
 //! What a person types, completed by the host: only it has the workspace and the plugins.
 
-use servo_agent_sdk::protocol::connection::Complete;
-use servo_agent_sdk::{CommandActivity, Completion, Completions};
+use servo_agent_plugin_sdk::protocol::connection::Complete;
+use servo_agent_plugin_sdk::{CommandActivity, Completion, Completions};
 use tokio::sync::Notify;
 
 use super::remote::joined;
@@ -251,13 +251,13 @@ async fn a_command_of_the_host_offers_a_surface_what_the_host_offers() {
 struct Issues;
 
 #[async_trait]
-impl servo_agent_sdk::NameSource for Issues {
+impl servo_agent_plugin_sdk::NameSource for Issues {
     fn id(&self) -> &str {
         "issues"
     }
 
-    fn sign(&self) -> servo_agent_sdk::NameSign {
-        servo_agent_sdk::NameSign::Hash
+    fn sign(&self) -> servo_agent_plugin_sdk::NameSign {
+        servo_agent_plugin_sdk::NameSign::Hash
     }
 
     fn holds(&self, _: &str, _: bool) -> bool {
@@ -271,11 +271,11 @@ impl servo_agent_sdk::NameSource for Issues {
         }
     }
 
-    async fn resolve(&self, name: &str) -> Result<Option<servo_agent_sdk::Reference>> {
+    async fn resolve(&self, name: &str) -> Result<Option<servo_agent_plugin_sdk::Reference>> {
         if name != "7" {
             return Err(Error::Invalid("no such issue".to_owned()));
         }
-        let issue = servo_agent_sdk::Reference::new("github-reference")
+        let issue = servo_agent_plugin_sdk::Reference::new("github-reference")
             .with_attribute("kind", "issue")
             .with_attribute("number", name);
         Ok(Some(issue.with_body(Some("It exits.".to_owned()))))

@@ -1,5 +1,5 @@
-use servo_agent_sdk::testing::FakeSession;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::testing::FakeSession;
+use servo_agent_plugin_sdk::{
     Event, PermissionAccess, PermissionEntry, PermissionModeSource, PermissionPattern,
     PermissionVerdict, PriceTable, ProjectMode, SessionDriver, SessionSnapshot, Transcript,
 };
@@ -98,10 +98,10 @@ async fn a_mode_is_set_by_its_name() {
 async fn a_mode_can_be_set_while_a_turn_runs() {
     let session = Arc::new(FakeSession::with_script(
         fold,
-        [servo_agent_sdk::testing::FakeTurn::new("go", "done")],
+        [servo_agent_plugin_sdk::testing::FakeTurn::new("go", "done")],
     ));
     session
-        .send(servo_agent_sdk::Input::new("go"))
+        .send(servo_agent_plugin_sdk::Input::new("go"))
         .await
         .expect("a turn");
     assert!(session.is_busy());

@@ -5,7 +5,7 @@
 //! as they were typed one after the other and with one word about it, so the first to be heard
 //! of waits a moment for the rest.
 
-use servo_agent_sdk::{Error, TurnReason};
+use servo_agent_plugin_sdk::{Error, TurnReason};
 use tokio::time::Instant;
 
 use super::{Attended, QUIET};

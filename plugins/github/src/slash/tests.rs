@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
-use servo_agent_sdk::{PickItem, Sessions, SwitchTo, Switched};
+use servo_agent_plugin_sdk::{PickItem, Sessions, SwitchTo, Switched};
 
 use super::*;
 use crate::account::tests::{Safe, account};
@@ -35,14 +35,14 @@ struct Shared(Arc<Up>);
 
 #[async_trait]
 impl OpenPage for Shared {
-    async fn next(&self) -> Option<servo_agent_sdk::PageAct> {
+    async fn next(&self) -> Option<servo_agent_plugin_sdk::PageAct> {
         None
     }
 
     async fn ask(
         &self,
-        question: servo_agent_sdk::PageQuestion,
-    ) -> Option<servo_agent_sdk::PageAnswer> {
+        question: servo_agent_plugin_sdk::PageQuestion,
+    ) -> Option<servo_agent_plugin_sdk::PageAnswer> {
         self.0.ask(question).await
     }
 

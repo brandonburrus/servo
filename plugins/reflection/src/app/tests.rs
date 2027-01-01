@@ -1,8 +1,8 @@
 use std::fs;
 use std::sync::Mutex;
 
-use servo_agent_sdk::ServiceHandle;
-use servo_agent_sdk::protocol::rpc::SuggestionDecision::{Accept, Decline, Edit, TakeBack};
+use servo_agent_plugin_sdk::ServiceHandle;
+use servo_agent_plugin_sdk::protocol::rpc::SuggestionDecision::{Accept, Decline, Edit, TakeBack};
 
 use super::*;
 use crate::branch::tests::{git, repository};
@@ -28,7 +28,7 @@ fn here() -> Here {
     repository(&root);
     git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     offered(&world);
-    let github: Arc<dyn servo_agent_sdk::GitHubReader> = Arc::new(GitHub::of(&root));
+    let github: Arc<dyn servo_agent_plugin_sdk::GitHubReader> = Arc::new(GitHub::of(&root));
     let screen = Screen::doing([]);
     *screen.set.root.lock().unwrap() = Some(root);
     let desk = Desk {
@@ -262,7 +262,7 @@ async fn an_app_hears_of_changed_memories_that_stand() {
     let mut about = own.kept.about(session).unwrap();
     about.passes[0].outcomes = vec![outcome("tabs"), outcome("undone")];
     own.kept.keep(session, &mut about).unwrap();
-    let by = servo_agent_sdk::MemoryBy::Reflection;
+    let by = servo_agent_plugin_sdk::MemoryBy::Reflection;
     here.world.note("tabs", "Use tabs, hunter2", by);
     let report = here.listed().await;
     let [one] = &*report.memories else {

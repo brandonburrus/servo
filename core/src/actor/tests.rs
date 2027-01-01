@@ -2,13 +2,13 @@ use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
 use futures::StreamExt;
-use servo_agent_sdk::BackgroundProcesses;
-use servo_agent_sdk::Error;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::BackgroundProcesses;
+use servo_agent_plugin_sdk::Error;
+use servo_agent_plugin_sdk::{
     Input, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, TurnId, TurnReason,
 };
 
-use servo_agent_sdk::{ChildSpec, EventStream, ModelInfo, Result, Spawned, TurnOutcome};
+use servo_agent_plugin_sdk::{ChildSpec, EventStream, ModelInfo, Result, Spawned, TurnOutcome};
 use tokio::sync::{mpsc, oneshot};
 
 use tokio_util::sync::CancellationToken;
@@ -462,8 +462,10 @@ async fn a_command_that_raced_the_end_of_the_one_before_is_run_not_refused() {
     #[derive(Default)]
     struct Counts(Mutex<Vec<String>>);
     impl EventSink for Counts {
-        fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
-            if let servo_agent_sdk::EventPayload::ShellFinished { command, .. } = event.payload {
+        fn write(&self, event: servo_agent_plugin_sdk::Event) -> std::io::Result<()> {
+            if let servo_agent_plugin_sdk::EventPayload::ShellFinished { command, .. } =
+                event.payload
+            {
                 self.0.lock().expect("commands").push(command);
             }
             Ok(())
@@ -500,8 +502,8 @@ async fn a_command_that_raced_the_end_of_the_one_before_is_run_not_refused() {
             reasoning_effort: None,
         },
         crate::prompt::render(
-            &servo_agent_sdk::PromptEnv::new("linux", "x86_64", "."),
-            &servo_agent_sdk::Contributions::default(),
+            &servo_agent_plugin_sdk::PromptEnv::new("linux", "x86_64", "."),
+            &servo_agent_plugin_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
         )
@@ -556,12 +558,15 @@ async fn a_command_that_raced_the_end_of_the_one_before_is_run_not_refused() {
 struct NoProvider;
 
 #[async_trait]
-impl servo_agent_sdk::Provider for NoProvider {
+impl servo_agent_plugin_sdk::Provider for NoProvider {
     fn id(&self) -> &str {
         "chat_completions"
     }
 
-    fn encode(&self, _: &servo_agent_sdk::ModelRequest) -> Result<servo_agent_sdk::WireRequest> {
+    fn encode(
+        &self,
+        _: &servo_agent_plugin_sdk::ModelRequest,
+    ) -> Result<servo_agent_plugin_sdk::WireRequest> {
         Err(Error::Other("no model".to_owned()))
     }
 
@@ -571,9 +576,10 @@ impl servo_agent_sdk::Provider for NoProvider {
 
     async fn send(
         &self,
-        _: servo_agent_sdk::WireRequest,
+        _: servo_agent_plugin_sdk::WireRequest,
         _: CancellationToken,
-    ) -> Result<futures::stream::BoxStream<'static, Result<servo_agent_sdk::ModelDelta>>> {
+    ) -> Result<futures::stream::BoxStream<'static, Result<servo_agent_plugin_sdk::ModelDelta>>>
+    {
         Err(Error::Other("no model".to_owned()))
     }
 }
@@ -609,7 +615,7 @@ impl SessionDriver for Hosted {
         Err(Error::Other("nothing to ask".to_owned()))
     }
 
-    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
+    async fn send(&self, _input: servo_agent_plugin_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("nothing to send".to_owned()))
     }
 
@@ -633,7 +639,10 @@ impl SessionDriver for Hosted {
         Err(Error::Other("nothing to switch".to_owned()))
     }
 
-    async fn set_reasoning(&self, _effort: Option<&str>) -> Result<servo_agent_sdk::ReasoningInfo> {
+    async fn set_reasoning(
+        &self,
+        _effort: Option<&str>,
+    ) -> Result<servo_agent_plugin_sdk::ReasoningInfo> {
         Err(Error::Other("nothing to change".to_owned()))
     }
 }
@@ -736,7 +745,7 @@ async fn dropping_the_driver_guard_clears_the_background_wake_listener() {
         mail: Default::default(),
     });
     let error = background
-        .wake(servo_agent_sdk::BackgroundWake::All)
+        .wake(servo_agent_plugin_sdk::BackgroundWake::All)
         .await
         .unwrap_err();
     assert!(
@@ -867,7 +876,7 @@ async fn a_frontend_handle_names_the_directory_of_the_session_it_drives() {
             ..crate::Place::default()
         };
         let hosting = crate::child::Hosting::new(id(), 0, "/work").with_place(place);
-        let limits = servo_agent_sdk::protocol::connection::ReadLimits::default();
+        let limits = servo_agent_plugin_sdk::protocol::connection::ReadLimits::default();
         let reply = driven(hosting).reply_to(&limits, "done", 20);
         reply.map(|reply| reply.text).map_err(|why| why.to_string())
     };
@@ -922,18 +931,23 @@ async fn a_frontend_reads_and_edits_the_context_of_the_session_it_drives() {
     );
     assert!(
         driven
-            .edit_context(servo_agent_sdk::ContextEdit::pin(vec!["msg_1".into()]))
+            .edit_context(servo_agent_plugin_sdk::ContextEdit::pin(vec![
+                "msg_1".into()
+            ]))
             .await
             .is_err(),
         "so a pin of one is refused"
     );
 
     shared.set(
-        servo_agent_sdk::ContextInfo::default()
-            .with_entries(vec![servo_agent_sdk::ContextEntry::new("msg_1", "user", 5)]),
+        servo_agent_plugin_sdk::ContextInfo::default().with_entries(vec![
+            servo_agent_plugin_sdk::ContextEntry::new("msg_1", "user", 5),
+        ]),
     );
     driven
-        .edit_context(servo_agent_sdk::ContextEdit::pin(vec!["msg_1".into()]))
+        .edit_context(servo_agent_plugin_sdk::ContextEdit::pin(vec![
+            "msg_1".into(),
+        ]))
         .await
         .expect("a held message can be pinned");
     let info = driven.context().await.expect("readable");
@@ -988,7 +1002,7 @@ async fn a_frontend_reads_the_prompt_the_session_published() {
     let refused = driven.system_prompt().await.expect_err("nothing published");
     assert!(refused.to_string().contains("system prompt"), "{refused}");
 
-    let mut report = servo_agent_sdk::PromptReport::default();
+    let mut report = servo_agent_plugin_sdk::PromptReport::default();
     report.text = "You are servo.".to_owned();
     shared.set_prompt(report.clone());
     assert_eq!(driven.system_prompt().await.expect("published"), report);
@@ -998,11 +1012,11 @@ async fn a_frontend_reads_the_prompt_the_session_published() {
 /// while a turn is running, without going through the mailbox the turn is holding.
 #[tokio::test]
 async fn a_frontend_inspects_the_session_while_a_turn_runs() {
-    use servo_agent_sdk::{ContentPart, Event, MsgId};
+    use servo_agent_plugin_sdk::{ContentPart, Event, MsgId};
     let history = vec![Event::committed(
         1,
         "2026-12-09T10:00:00.000Z",
-        servo_agent_sdk::CommittedPayload::UserMessage {
+        servo_agent_plugin_sdk::CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
             drafted: false,
@@ -1064,9 +1078,9 @@ async fn a_frontend_inspects_the_session_while_a_turn_runs() {
 /// while a turn is running, and never queued behind it in the mailbox.
 #[tokio::test]
 async fn a_session_is_named_while_a_turn_runs_without_going_through_the_mailbox() {
-    struct Keep(std::sync::Mutex<Vec<servo_agent_sdk::EventPayload>>);
+    struct Keep(std::sync::Mutex<Vec<servo_agent_plugin_sdk::EventPayload>>);
     impl crate::events::EventSink for Keep {
-        fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
+        fn write(&self, event: servo_agent_plugin_sdk::Event) -> std::io::Result<()> {
             self.0.lock().expect("the record").push(event.payload);
             Ok(())
         }
@@ -1111,7 +1125,7 @@ async fn a_session_is_named_while_a_turn_runs_without_going_through_the_mailbox(
 
     assert_eq!(
         *keep.0.lock().expect("the record"),
-        vec![servo_agent_sdk::EventPayload::SessionRenamed {
+        vec![servo_agent_plugin_sdk::EventPayload::SessionRenamed {
             title: "a name".to_owned(),
             generated: false,
         }]
@@ -1119,13 +1133,13 @@ async fn a_session_is_named_while_a_turn_runs_without_going_through_the_mailbox(
     // What became of the changes of a fork is written the same way: whoever takes them keeps
     // every turn from starting, and waiting for one would be waiting for ever.
     let snapshot = "abc".to_owned();
-    let back = servo_agent_sdk::ForkTake::Untaken {
+    let back = servo_agent_plugin_sdk::ForkTake::Untaken {
         snapshot: snapshot.clone(),
     };
     driven.record_take(back).await.expect("a record");
     assert_eq!(
         keep.0.lock().expect("the record").last(),
-        Some(&servo_agent_sdk::EventPayload::ForkUntaken { snapshot })
+        Some(&servo_agent_plugin_sdk::EventPayload::ForkUntaken { snapshot })
     );
     assert!(mailbox.try_recv().is_err(), "the turn was not asked");
 }
@@ -1296,7 +1310,7 @@ fn steered_by(steering: Steering) -> Queue {
 #[test]
 fn steered_input_the_running_turn_takes_does_not_stay_counted() {
     let steering = Steering::default();
-    steering.open(servo_agent_sdk::TurnId::from("turn_1"));
+    steering.open(servo_agent_plugin_sdk::TurnId::from("turn_1"));
     let idle = Arc::default();
     let _running = Counted::by(&idle);
     let queue = steered_by(steering);
@@ -1315,7 +1329,7 @@ fn steered_input_the_running_turn_takes_does_not_stay_counted() {
     assert!(queue.is_empty(), "it joined the turn instead of queueing");
     assert_eq!(
         answered.try_recv().expect("answered at once").unwrap(),
-        servo_agent_sdk::Delivery::Steered(servo_agent_sdk::TurnId::from("turn_1"))
+        servo_agent_plugin_sdk::Delivery::Steered(servo_agent_plugin_sdk::TurnId::from("turn_1"))
     );
     assert_eq!(idle.busy(), 1, "only the running turn is still counted");
     let waiting = queue.steering.close().remove(0);
@@ -1327,7 +1341,7 @@ fn steered_input_the_running_turn_takes_does_not_stay_counted() {
 #[test]
 fn steered_input_the_turn_cannot_take_is_queued_and_stays_counted() {
     let steering = Steering::default();
-    steering.open(servo_agent_sdk::TurnId::from("turn_1"));
+    steering.open(servo_agent_plugin_sdk::TurnId::from("turn_1"));
     assert!(steering.close_if_empty(), "the last reply is decided");
     let idle = Arc::default();
     let _running = Counted::by(&idle);
@@ -1344,7 +1358,7 @@ fn steered_input_the_turn_cannot_take_is_queued_and_stays_counted() {
         desk(&Ids::new(), &queue, &idle),
     );
     assert!(held.is_none());
-    let servo_agent_sdk::Delivery::Queued(turn) = answered
+    let servo_agent_plugin_sdk::Delivery::Queued(turn) = answered
         .try_recv()
         .expect("answered at once")
         .expect("not an error")
@@ -1363,16 +1377,17 @@ fn steered_input_the_turn_cannot_take_is_queued_and_stays_counted() {
 #[test]
 fn a_message_can_be_taken_back_while_it_moves() {
     let ids = Ids::new();
-    let turn = servo_agent_sdk::TurnId::from("turn_1");
+    let turn = servo_agent_plugin_sdk::TurnId::from("turn_1");
     for _ in 0..2_000 {
         let queue = Queue::default();
         queue.steering.post_on(queue.board.clone());
         queue.steering.open(turn.clone());
         queue.steer(said("mine")).expect("the inbox is open");
-        let id = servo_agent_sdk::QueueId::new("queue_1");
+        let id = servo_agent_plugin_sdk::QueueId::new("queue_1");
         let idle = Arc::default();
         let taken = std::thread::scope(|threads| {
-            let taking = threads.spawn(|| queue.withdraw(&id, servo_agent_sdk::Withdrawal::Taken));
+            let taking =
+                threads.spawn(|| queue.withdraw(&id, servo_agent_plugin_sdk::Withdrawal::Taken));
             queue.requeue_unread(&ids, &idle);
             taking.join().expect("it does not panic")
         });
@@ -1399,8 +1414,8 @@ fn a_message_that_starts_at_once_cannot_be_taken_back() {
         desk(&Ids::new(), &queue, &idle),
         reply,
     );
-    let id = servo_agent_sdk::QueueId::new("queue_1");
-    let taken = queue.withdraw(&id, servo_agent_sdk::Withdrawal::Taken);
+    let id = servo_agent_plugin_sdk::QueueId::new("queue_1");
+    let taken = queue.withdraw(&id, servo_agent_plugin_sdk::Withdrawal::Taken);
     assert_eq!(taken, None);
     let next = queue.next().expect("it is still there to run");
     assert_eq!(next.message.queue_id, Some(id));
@@ -1447,7 +1462,7 @@ async fn a_hosted_handle_is_a_name_for_a_session_and_not_a_way_into_it() {
 /// answers, one that never does until it is cancelled, and one that unwinds
 /// the way a plugin bug does.
 mod through_a_driver {
-    use servo_agent_sdk::TextDelta;
+    use servo_agent_plugin_sdk::TextDelta;
 
     use std::collections::VecDeque;
     use std::io;
@@ -1458,12 +1473,12 @@ mod through_a_driver {
     use async_trait::async_trait;
     use futures::StreamExt;
     use futures::stream::BoxStream;
-    use servo_agent_sdk::{
+    use servo_agent_plugin_sdk::{
         BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundWake,
         BackgroundWakeEvent, ContentPart, Event, EventPayload, FinishReason, Input, Message,
         ModelDelta, ModelRequest, PromptEnv, TurnReason, Usage, WireRequest,
     };
-    use servo_agent_sdk::{
+    use servo_agent_plugin_sdk::{
         Provider, SessionDriver, SessionHandle, SessionOps, SessionRef, StreamItem,
     };
     use tokio::sync::Notify;
@@ -1538,7 +1553,7 @@ mod through_a_driver {
             "test"
         }
 
-        fn encode(&self, req: &ModelRequest) -> servo_agent_sdk::Result<WireRequest> {
+        fn encode(&self, req: &ModelRequest) -> servo_agent_plugin_sdk::Result<WireRequest> {
             self.requests
                 .lock()
                 .expect("the test owns its lock")
@@ -1554,8 +1569,9 @@ mod through_a_driver {
             &self,
             _wire: WireRequest,
             _cancel: CancellationToken,
-        ) -> servo_agent_sdk::Result<BoxStream<'static, servo_agent_sdk::Result<ModelDelta>>>
-        {
+        ) -> servo_agent_plugin_sdk::Result<
+            BoxStream<'static, servo_agent_plugin_sdk::Result<ModelDelta>>,
+        > {
             self.entered.notify_one();
             let next = self
                 .script
@@ -1580,7 +1596,7 @@ mod through_a_driver {
                 }
                 // Running out of script fails the turn: a loop that asks the
                 // model one time too many is a test failure, not a hang.
-                None => Err(servo_agent_sdk::Error::Other(
+                None => Err(servo_agent_plugin_sdk::Error::Other(
                     "the script ran out".to_owned(),
                 )),
                 Some(Reply::Answers) => Ok(Box::pin(futures::stream::iter(vec![
@@ -1593,7 +1609,7 @@ mod through_a_driver {
                 Some(Reply::Calls) => Ok(Box::pin(futures::stream::iter(vec![
                     Ok(ModelDelta::ToolCall {
                         index: 0,
-                        id: Some(servo_agent_sdk::CallId::from("call_1")),
+                        id: Some(servo_agent_plugin_sdk::CallId::from("call_1")),
                         name: Some("bash".to_owned()),
                         arguments: Some(r#"{"command":"true","description":"check"}"#.to_owned()),
                         opaque: None,
@@ -1605,7 +1621,9 @@ mod through_a_driver {
                 ]))),
                 Some(Reply::SaysThenFails) => Ok(Box::pin(futures::stream::iter(vec![
                     Ok(ModelDelta::Text(TextDelta::new("half an answer"))),
-                    Err(servo_agent_sdk::Error::Other("the stream broke".to_owned())),
+                    Err(servo_agent_plugin_sdk::Error::Other(
+                        "the stream broke".to_owned(),
+                    )),
                 ]))),
             }
         }
@@ -1615,7 +1633,7 @@ mod through_a_driver {
     /// in force; the next request carries it.
     #[tokio::test]
     async fn setting_reasoning_through_the_handle_changes_the_next_request() {
-        let high = servo_agent_sdk::ReasoningEffort::parse("high").unwrap();
+        let high = servo_agent_plugin_sdk::ReasoningEffort::parse("high").unwrap();
         let profile = crate::config::ReasoningProfile {
             supported: vec![high.clone()],
             default: None,
@@ -1833,14 +1851,14 @@ mod through_a_driver {
     struct Ended(AtomicBool);
 
     #[async_trait]
-    impl servo_agent_sdk::SessionEndHook for Ended {
+    impl servo_agent_plugin_sdk::SessionEndHook for Ended {
         async fn call(
             &self,
-            _: servo_agent_sdk::SessionEndInput,
-            _ctx: &servo_agent_sdk::SessionCtx,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::SessionEndAnswer> {
+            _: servo_agent_plugin_sdk::SessionEndInput,
+            _ctx: &servo_agent_plugin_sdk::SessionCtx,
+        ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::SessionEndAnswer> {
             self.0.store(true, Ordering::SeqCst);
-            Ok(servo_agent_sdk::SessionEndAnswer::Continue)
+            Ok(servo_agent_plugin_sdk::SessionEndAnswer::Continue)
         }
     }
 
@@ -1848,7 +1866,7 @@ mod through_a_driver {
         cwd: &std::path::Path,
         ended: &Arc<Ended>,
         reasoning: crate::config::ReasoningProfile,
-        hooks: Vec<servo_agent_sdk::RegisteredHook>,
+        hooks: Vec<servo_agent_plugin_sdk::RegisteredHook>,
     ) -> SessionSettings {
         SessionSettings {
             session_id: "sess_1".into(),
@@ -1870,9 +1888,9 @@ mod through_a_driver {
             blobs: None,
             providers: None,
             dispatcher: None,
-            hooks: std::iter::once(servo_agent_sdk::RegisteredHook::session_end(
+            hooks: std::iter::once(servo_agent_plugin_sdk::RegisteredHook::session_end(
                 "test",
-                Arc::clone(ended) as Arc<dyn servo_agent_sdk::SessionEndHook>,
+                Arc::clone(ended) as Arc<dyn servo_agent_plugin_sdk::SessionEndHook>,
             ))
             .chain(hooks)
             .collect(),
@@ -1888,7 +1906,7 @@ mod through_a_driver {
         session: Arc<dyn SessionHandle>,
         driver: std::sync::Weak<crate::actor::Driven>,
         closer: Closer,
-        stream: servo_agent_sdk::EventStream,
+        stream: servo_agent_plugin_sdk::EventStream,
         keeps: Arc<Kept>,
         ended: Arc<Ended>,
         background: Option<Arc<dyn BackgroundProcesses>>,
@@ -1936,7 +1954,7 @@ mod through_a_driver {
         ended: Arc<Ended>,
         frontend: Option<Arc<dyn EventSink>>,
         reasoning: crate::config::ReasoningProfile,
-        hooks: Vec<servo_agent_sdk::RegisteredHook>,
+        hooks: Vec<servo_agent_plugin_sdk::RegisteredHook>,
     ) -> Driven {
         driven_in(provider, ended, frontend, reasoning, hooks, None)
     }
@@ -1963,7 +1981,7 @@ mod through_a_driver {
         ended: Arc<Ended>,
         frontend: Option<Arc<dyn EventSink>>,
         reasoning: crate::config::ReasoningProfile,
-        hooks: Vec<servo_agent_sdk::RegisteredHook>,
+        hooks: Vec<servo_agent_plugin_sdk::RegisteredHook>,
         session_dir: Option<std::path::PathBuf>,
     ) -> Driven {
         driven_with_providers(
@@ -1984,7 +2002,7 @@ mod through_a_driver {
         ended: Arc<Ended>,
         frontend: Option<Arc<dyn EventSink>>,
         reasoning: crate::config::ReasoningProfile,
-        hooks: Vec<servo_agent_sdk::RegisteredHook>,
+        hooks: Vec<servo_agent_plugin_sdk::RegisteredHook>,
         session_dir: Option<std::path::PathBuf>,
         providers: Option<Arc<dyn crate::session::Providers>>,
         refresher: Option<Arc<dyn crate::session::SessionRefresher>>,
@@ -2009,7 +2027,7 @@ mod through_a_driver {
         let stream = fanout.subscribe(None);
         let as_provider: Arc<dyn Provider> = Arc::clone(&provider) as Arc<dyn Provider>;
         let selector =
-            crate::child::ReasoningSelector::new(servo_agent_sdk::ReasoningInfo::default());
+            crate::child::ReasoningSelector::new(servo_agent_plugin_sdk::ReasoningInfo::default());
         let mut session_settings = settings(&cwd, &ended, reasoning, hooks);
         session_settings.session_dir = session_dir.clone();
         session_settings.providers = providers;
@@ -2019,7 +2037,7 @@ mod through_a_driver {
             session_settings,
             futures::FutureExt::now_or_never(crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", "."),
-                &servo_agent_sdk::Contributions::default(),
+                &servo_agent_plugin_sdk::Contributions::default(),
                 &[],
                 SYSTEM_PROMPT_WARN_LIMIT,
             ))
@@ -2054,11 +2072,11 @@ mod through_a_driver {
 
     #[async_trait]
     impl SessionRef for Unused {
-        fn id(&self) -> servo_agent_sdk::SessionId {
-            servo_agent_sdk::SessionId::from(&*self.0)
+        fn id(&self) -> servo_agent_plugin_sdk::SessionId {
+            servo_agent_plugin_sdk::SessionId::from(&*self.0)
         }
 
-        fn reasoning(&self) -> servo_agent_sdk::ReasoningInfo {
+        fn reasoning(&self) -> servo_agent_plugin_sdk::ReasoningInfo {
             self.1.get()
         }
 
@@ -2071,42 +2089,56 @@ mod through_a_driver {
     impl SessionOps for Unused {
         async fn spawn(
             &self,
-            _spec: servo_agent_sdk::ChildSpec,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::Spawned> {
-            Err(servo_agent_sdk::Error::Other("nothing to spawn".to_owned()))
+            _spec: servo_agent_plugin_sdk::ChildSpec,
+        ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::Spawned> {
+            Err(servo_agent_plugin_sdk::Error::Other(
+                "nothing to spawn".to_owned(),
+            ))
         }
     }
 
     #[async_trait]
     impl SessionDriver for Unused {
-        async fn ask(&self, _task: &str) -> servo_agent_sdk::Result<String> {
-            Err(servo_agent_sdk::Error::Other("nothing to ask".to_owned()))
+        async fn ask(&self, _task: &str) -> servo_agent_plugin_sdk::Result<String> {
+            Err(servo_agent_plugin_sdk::Error::Other(
+                "nothing to ask".to_owned(),
+            ))
         }
 
         async fn send(
             &self,
-            _input: servo_agent_sdk::Input,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::TurnId> {
-            Err(servo_agent_sdk::Error::Other("nothing to send".to_owned()))
+            _input: servo_agent_plugin_sdk::Input,
+        ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::TurnId> {
+            Err(servo_agent_plugin_sdk::Error::Other(
+                "nothing to send".to_owned(),
+            ))
         }
 
         async fn subscribe(
             &self,
             _since: Option<u64>,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::EventStream> {
-            Err(servo_agent_sdk::Error::Other("nothing to read".to_owned()))
+        ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::EventStream> {
+            Err(servo_agent_plugin_sdk::Error::Other(
+                "nothing to read".to_owned(),
+            ))
         }
 
-        async fn snapshot(&self) -> servo_agent_sdk::Result<servo_agent_sdk::SessionSnapshot> {
-            Err(servo_agent_sdk::Error::Other("nothing to read".to_owned()))
+        async fn snapshot(
+            &self,
+        ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::SessionSnapshot> {
+            Err(servo_agent_plugin_sdk::Error::Other(
+                "nothing to read".to_owned(),
+            ))
         }
 
-        async fn interrupt(&self) -> servo_agent_sdk::Result<()> {
+        async fn interrupt(&self) -> servo_agent_plugin_sdk::Result<()> {
             Ok(())
         }
 
-        async fn wait_idle(&self) -> servo_agent_sdk::Result<servo_agent_sdk::TurnOutcome> {
-            Err(servo_agent_sdk::Error::Other(
+        async fn wait_idle(
+            &self,
+        ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::TurnOutcome> {
+            Err(servo_agent_plugin_sdk::Error::Other(
                 "no turn to report".to_owned(),
             ))
         }
@@ -2114,8 +2146,8 @@ mod through_a_driver {
         async fn set_model(
             &self,
             _spec: &str,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::ModelInfo> {
-            Err(servo_agent_sdk::Error::Other(
+        ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::ModelInfo> {
+            Err(servo_agent_plugin_sdk::Error::Other(
                 "nothing to switch".to_owned(),
             ))
         }
@@ -2123,8 +2155,8 @@ mod through_a_driver {
         async fn set_reasoning(
             &self,
             _effort: Option<&str>,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::ReasoningInfo> {
-            Err(servo_agent_sdk::Error::Other(
+        ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::ReasoningInfo> {
+            Err(servo_agent_plugin_sdk::Error::Other(
                 "nothing to change".to_owned(),
             ))
         }
@@ -2185,8 +2217,8 @@ mod through_a_driver {
     async fn a_send_the_session_refuses_is_answered_rather_than_left_waiting() {
         let driven = driven(Scripted::new([Reply::Answers]), Arc::new(Ended::default()));
         // This session has no blob store, so it cannot take any file.
-        let input = servo_agent_sdk::Input::new("look").with_attachments(vec![
-            servo_agent_sdk::Attachment::new("a.png", b"\x89PNG\r\n\x1a\n".to_vec()),
+        let input = servo_agent_plugin_sdk::Input::new("look").with_attachments(vec![
+            servo_agent_plugin_sdk::Attachment::new("a.png", b"\x89PNG\r\n\x1a\n".to_vec()),
         ]);
 
         let sent = tokio::time::timeout(Duration::from_secs(5), driven.session.send(input))
@@ -2263,7 +2295,7 @@ mod through_a_driver {
         driven.session.wait_idle().await.expect("the turn");
 
         assert!(driven.closer.log_failure().is_none());
-        let other = servo_agent_sdk::Error::Other("a child".to_owned());
+        let other = servo_agent_plugin_sdk::Error::Other("a child".to_owned());
         assert!(!driven.closer.is_log_failure(&other));
     }
 
@@ -2274,15 +2306,15 @@ mod through_a_driver {
     }
 
     #[async_trait]
-    impl servo_agent_sdk::TurnStartHook for Gate {
+    impl servo_agent_plugin_sdk::TurnStartHook for Gate {
         async fn call(
             &self,
-            _: servo_agent_sdk::TurnStartInput,
-            _ctx: &servo_agent_sdk::SessionCtx,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::TurnStartAnswer> {
+            _: servo_agent_plugin_sdk::TurnStartInput,
+            _ctx: &servo_agent_plugin_sdk::SessionCtx,
+        ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::TurnStartAnswer> {
             self.entered.notify_one();
             self.release.notified().await;
-            Ok(servo_agent_sdk::TurnStartAnswer::Continue)
+            Ok(servo_agent_plugin_sdk::TurnStartAnswer::Continue)
         }
     }
 
@@ -2298,7 +2330,7 @@ mod through_a_driver {
             Arc::new(Ended::default()),
             None,
             crate::config::ReasoningProfile::default(),
-            vec![servo_agent_sdk::RegisteredHook::turn_start(
+            vec![servo_agent_plugin_sdk::RegisteredHook::turn_start(
                 "gate",
                 Arc::new(Gate {
                     entered: Arc::clone(&entered),
@@ -2348,13 +2380,15 @@ mod through_a_driver {
     struct Refuses(&'static str);
 
     #[async_trait]
-    impl servo_agent_sdk::ModelRequestHook for Refuses {
+    impl servo_agent_plugin_sdk::ModelRequestHook for Refuses {
         async fn call(
             &self,
-            _: servo_agent_sdk::ModelRequestInput,
-            _ctx: &servo_agent_sdk::SessionCtx,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::ModelRequestAnswer> {
-            Ok(servo_agent_sdk::ModelRequestAnswer::stop(self.0.to_owned()))
+            _: servo_agent_plugin_sdk::ModelRequestInput,
+            _ctx: &servo_agent_plugin_sdk::SessionCtx,
+        ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::ModelRequestAnswer> {
+            Ok(servo_agent_plugin_sdk::ModelRequestAnswer::stop(
+                self.0.to_owned(),
+            ))
         }
     }
 
@@ -2368,7 +2402,7 @@ mod through_a_driver {
             Arc::new(Ended::default()),
             None,
             crate::config::ReasoningProfile::default(),
-            vec![servo_agent_sdk::RegisteredHook::model_request(
+            vec![servo_agent_plugin_sdk::RegisteredHook::model_request(
                 "budgeting",
                 Arc::new(Refuses("budget reached: 1 of 1 requests")),
             )],
@@ -2386,7 +2420,7 @@ mod through_a_driver {
         assert_eq!(outcome.reason, TurnReason::Stopped);
         assert_eq!(
             outcome.stopped_by,
-            Some(servo_agent_sdk::StoppedBy::new(
+            Some(servo_agent_plugin_sdk::StoppedBy::new(
                 "budgeting".to_owned(),
                 "budget reached: 1 of 1 requests".to_owned()
             ))
@@ -2413,15 +2447,15 @@ mod through_a_driver {
             spec: &str,
         ) -> std::result::Result<
             (
-                Arc<dyn servo_agent_sdk::Provider>,
+                Arc<dyn servo_agent_plugin_sdk::Provider>,
                 crate::session::ModelChoice,
                 crate::config::ReasoningProfile,
             ),
-            servo_agent_sdk::Error,
+            servo_agent_plugin_sdk::Error,
         > {
             let (provider, model) = spec.split_once('/').expect("provider/model");
             Ok((
-                Arc::clone(&self.provider) as Arc<dyn servo_agent_sdk::Provider>,
+                Arc::clone(&self.provider) as Arc<dyn servo_agent_plugin_sdk::Provider>,
                 crate::session::ModelChoice {
                     provider: provider.to_owned(),
                     model: model.to_owned(),
@@ -2443,9 +2477,9 @@ mod through_a_driver {
         }
 
         #[async_trait]
-        impl servo_agent_sdk::ConfiguredHook for Stalled {
-            fn point(&self) -> servo_agent_sdk::HookPoint {
-                servo_agent_sdk::HookPoint::PreModelSwitch
+        impl servo_agent_plugin_sdk::ConfiguredHook for Stalled {
+            fn point(&self) -> servo_agent_plugin_sdk::HookPoint {
+                servo_agent_plugin_sdk::HookPoint::PreModelSwitch
             }
 
             fn handler_id(&self) -> String {
@@ -2458,12 +2492,12 @@ mod through_a_driver {
 
             async fn call(
                 &self,
-                _payload: servo_agent_sdk::HookPayload,
-                _ctx: &servo_agent_sdk::HandlerCtx,
-            ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+                _payload: servo_agent_plugin_sdk::HookPayload,
+                _ctx: &servo_agent_plugin_sdk::HandlerCtx,
+            ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::HookOutcome> {
                 self.entered.notify_one();
                 self.release.notified().await;
-                Ok(servo_agent_sdk::HookOutcome::Continue)
+                Ok(servo_agent_plugin_sdk::HookOutcome::Continue)
             }
         }
 
@@ -2475,7 +2509,7 @@ mod through_a_driver {
             Arc::new(Ended::default()),
             None,
             crate::config::ReasoningProfile::default(),
-            vec![servo_agent_sdk::RegisteredHook::configured(
+            vec![servo_agent_plugin_sdk::RegisteredHook::configured(
                 "stalled",
                 Arc::new(Stalled {
                     entered: Arc::clone(&entered),
@@ -2512,7 +2546,7 @@ mod through_a_driver {
             .expect("the stopped switch returns")
             .expect("the task did not panic");
         assert!(
-            matches!(&result, Err(servo_agent_sdk::Error::Invalid(message)) if message.contains("interrupted")),
+            matches!(&result, Err(servo_agent_plugin_sdk::Error::Invalid(message)) if message.contains("interrupted")),
             "the interrupted switch answered {result:?}"
         );
         let snapshot = driven.session.snapshot().await.expect("a snapshot");
@@ -2531,22 +2565,23 @@ mod through_a_driver {
     struct LastWords;
 
     #[async_trait]
-    impl servo_agent_sdk::SessionEndHook for LastWords {
+    impl servo_agent_plugin_sdk::SessionEndHook for LastWords {
         async fn call(
             &self,
-            _: servo_agent_sdk::SessionEndInput,
-            ctx: &servo_agent_sdk::SessionCtx,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::SessionEndAnswer> {
+            _: servo_agent_plugin_sdk::SessionEndInput,
+            ctx: &servo_agent_plugin_sdk::SessionCtx,
+        ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::SessionEndAnswer> {
             ctx.warn("one more thing", "nothing to do");
-            Ok(servo_agent_sdk::SessionEndAnswer::Continue)
+            Ok(servo_agent_plugin_sdk::SessionEndAnswer::Continue)
         }
     }
 
     #[tokio::test]
     async fn the_checked_answer_is_the_last_event_of_the_session() {
-        let last_words = servo_agent_sdk::RegisteredHook::session_end("late", Arc::new(LastWords));
+        let last_words =
+            servo_agent_plugin_sdk::RegisteredHook::session_end("late", Arc::new(LastWords));
         for answer in [
-            Some(servo_agent_sdk::protocol::AnswerResult::fits(
+            Some(servo_agent_plugin_sdk::protocol::AnswerResult::fits(
                 serde_json::json!({"ok": true}),
             )),
             None,
@@ -2636,17 +2671,19 @@ mod through_a_driver {
         fn refresh(
             &self,
             _: &SessionSettings,
-            _: servo_agent_sdk::Registering,
-        ) -> servo_agent_sdk::Result<crate::session::SessionRefresh> {
+            _: servo_agent_plugin_sdk::Registering,
+        ) -> servo_agent_plugin_sdk::Result<crate::session::SessionRefresh> {
             self.refreshes.fetch_add(1, Ordering::SeqCst);
-            Err(servo_agent_sdk::Error::Invalid("no such plugin".to_owned()))
+            Err(servo_agent_plugin_sdk::Error::Invalid(
+                "no such plugin".to_owned(),
+            ))
         }
 
         fn permissions(
             &self,
             _: &str,
-        ) -> servo_agent_sdk::Result<Option<crate::session::RefreshedPermissions>> {
-            use servo_agent_sdk::{CommandGlob, Contributions, PermissionVerdict};
+        ) -> servo_agent_plugin_sdk::Result<Option<crate::session::RefreshedPermissions>> {
+            use servo_agent_plugin_sdk::{CommandGlob, Contributions, PermissionVerdict};
 
             self.permissions.fetch_add(1, Ordering::SeqCst);
             let dir = tempfile::tempdir().expect("a config directory");
@@ -2710,7 +2747,7 @@ mod through_a_driver {
 
         let refused = driven.session.apply_config().await;
         assert!(
-            matches!(&refused, Err(servo_agent_sdk::Error::Invalid(why)) if why == "no such plugin"),
+            matches!(&refused, Err(servo_agent_plugin_sdk::Error::Invalid(why)) if why == "no such plugin"),
             "{refused:?}"
         );
         assert_eq!(refresher.permissions.load(Ordering::SeqCst), 0);
@@ -2721,7 +2758,10 @@ mod through_a_driver {
         for _ in 0..2 {
             let applied = driven.session.apply_config().await;
             assert!(
-                matches!(applied, Ok(servo_agent_sdk::ConfigApplied::AfterTurn)),
+                matches!(
+                    applied,
+                    Ok(servo_agent_plugin_sdk::ConfigApplied::AfterTurn)
+                ),
                 "{applied:?}"
             );
         }
@@ -2968,7 +3008,7 @@ mod through_a_driver {
         // switch: both are said rather than answered with something made up.
         assert!(matches!(
             driven.session.wait_idle().await,
-            Err(servo_agent_sdk::Error::Invalid(_))
+            Err(servo_agent_plugin_sdk::Error::Invalid(_))
         ));
         assert!(driven.session.set_model("beta/other").await.is_err());
         // A cancel button pressed between turns lands on nothing.
@@ -2978,12 +3018,12 @@ mod through_a_driver {
         );
         let refused = [driven
             .session
-            .spawn(servo_agent_sdk::ChildSpec::new("do it"))
+            .spawn(servo_agent_plugin_sdk::ChildSpec::new("do it"))
             .await];
         assert!(
             refused
                 .iter()
-                .all(|attempt| matches!(attempt, Err(servo_agent_sdk::Error::Other(_)))),
+                .all(|attempt| matches!(attempt, Err(servo_agent_plugin_sdk::Error::Other(_)))),
             "the session took what it should have refused: {refused:?}"
         );
         driven
@@ -3000,13 +3040,15 @@ mod through_a_driver {
         let driven = driven(provider, Arc::new(Ended::default()));
         let cancel = tokio_util::sync::CancellationToken::new();
         let limit = Duration::from_secs(5);
-        let line = servo_agent_sdk::PluginLine::new("workflows", "true", "Test", "/nowhere", limit);
+        let line =
+            servo_agent_plugin_sdk::PluginLine::new("workflows", "true", "Test", "/nowhere", limit);
         let ran = driven.session.run_line(line, &cancel).await;
         assert!(ran.is_err(), "it may not run in a folder of somebody else");
         assert!(driven.session.start_worktree("convert").await.is_err());
-        let gone = servo_agent_sdk::protocol::AgentWorktree::new("/no", "agents/a", "abc", None);
+        let gone =
+            servo_agent_plugin_sdk::protocol::AgentWorktree::new("/no", "agents/a", "abc", None);
         let left = driven.session.end_worktree(&gone).await;
-        assert_eq!(left, servo_agent_sdk::WorktreeLeft::default());
+        assert_eq!(left, servo_agent_plugin_sdk::WorktreeLeft::default());
         let closed = driven.closer.close(EndReason::Completed).await;
         closed.expect("the session closes");
     }
@@ -3042,7 +3084,7 @@ mod through_a_driver {
     async fn a_hosted_handle_refuses_the_turns_it_is_asked_for() {
         let hosted = Unused(
             "01J0000000000000000000000A".to_owned(),
-            crate::child::ReasoningSelector::new(servo_agent_sdk::ReasoningInfo::default()),
+            crate::child::ReasoningSelector::new(servo_agent_plugin_sdk::ReasoningInfo::default()),
         );
         assert_eq!(hosted.id().as_str(), "01J0000000000000000000000A");
         assert_eq!(hosted.depth(), 0);
@@ -3055,14 +3097,14 @@ mod through_a_driver {
             hosted.wait_idle().await.err(),
             hosted.set_model("beta/other").await.err(),
             hosted
-                .spawn(servo_agent_sdk::ChildSpec::new("do it"))
+                .spawn(servo_agent_plugin_sdk::ChildSpec::new("do it"))
                 .await
                 .err(),
         ];
         assert!(
             refused
                 .iter()
-                .all(|error| matches!(error, Some(servo_agent_sdk::Error::Other(_)))),
+                .all(|error| matches!(error, Some(servo_agent_plugin_sdk::Error::Other(_)))),
             "a hosted handle answered as {refused:?}"
         );
     }
@@ -3119,17 +3161,15 @@ mod through_a_driver {
         let event = BackgroundWakeEvent::new(vec![
             (
                 "build".to_owned(),
-                background_status(BackgroundState::Exited(servo_agent_sdk::ExitStatus::new(
-                    Some(0),
-                    None,
-                ))),
+                background_status(BackgroundState::Exited(
+                    servo_agent_plugin_sdk::ExitStatus::new(Some(0), None),
+                )),
             ),
             (
                 "watch".to_owned(),
-                background_status(BackgroundState::Killed(servo_agent_sdk::ExitStatus::new(
-                    None,
-                    Some(9),
-                ))),
+                background_status(BackgroundState::Killed(
+                    servo_agent_plugin_sdk::ExitStatus::new(None, Some(9)),
+                )),
             ),
             (
                 "wait".to_owned(),
@@ -3181,7 +3221,7 @@ mod through_a_driver {
                 assert!(input.contains("- build: still running"));
                 assert_eq!(
                     trigger,
-                    servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }
+                    servo_agent_plugin_sdk::WakeTrigger::BackgroundJobs { count: 1 }
                 );
             }
             _ => panic!("unexpected call"),
@@ -3236,7 +3276,7 @@ mod through_a_driver {
             &event.payload,
             EventPayload::DeveloperMessage { content, trigger: Some(trigger), .. }
                 if content.contains("- build: exited 0")
-                    && *trigger == servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }
+                    && *trigger == servo_agent_plugin_sdk::WakeTrigger::BackgroundJobs { count: 1 }
         )));
         assert!(
             !events
@@ -3345,7 +3385,7 @@ mod through_a_driver {
         .expect("nothing failed on the way out");
         let error = background.wake(BackgroundWake::All).await.unwrap_err();
         assert!(
-            matches!(&error, servo_agent_sdk::Error::Invalid(message) if message.contains("no session is listening")),
+            matches!(&error, servo_agent_plugin_sdk::Error::Invalid(message) if message.contains("no session is listening")),
             "{error:?}"
         );
         assert!(provider.requests().is_empty());
@@ -3501,7 +3541,7 @@ fn methods<'a>(source: &'a str, opening: &str) -> std::collections::BTreeSet<&'a
 // when a surface's handle leaves one to it.
 #[test]
 fn a_surfaces_handle_has_every_method_of_the_session_traits() {
-    let traits = include_str!("../../../sdk/src/session.rs");
+    let traits = include_str!("../../../plugin-sdk/src/session.rs");
     let driven = include_str!("../actor.rs");
     for name in ["SessionRef", "SessionOps"] {
         let declared = methods(traits, &format!("pub trait {name}:"));

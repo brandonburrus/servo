@@ -5,7 +5,7 @@ use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     JOBS_DIR, Manifest, OUTPUTS_DIR, PLUGIN_STATE_DIR, SESSION_PLAN_DIR, SESSION_SCRATCH_DIR,
 };
 

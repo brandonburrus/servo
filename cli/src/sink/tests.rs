@@ -4,9 +4,9 @@ use super::{
 };
 use crate::hint;
 use servo_agent_core::EventSink;
-use servo_agent_sdk::CommandLevel;
-use servo_agent_sdk::palette::{Palette, Role, Theme};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::CommandLevel;
+use servo_agent_plugin_sdk::palette::{Palette, Role, Theme};
+use servo_agent_plugin_sdk::{
     BlobRef, CommittedPayload, ErrorKind, Event, EventPayload, FinishReason, MsgId, ReapOutcome,
     ReqId, SessionId, TransientPayload, TurnId, TurnReason, Usage,
 };
@@ -109,9 +109,9 @@ fn printed(text: &str) -> Event {
         CommittedPayload::ToolFinished {
             call_id: "call_1".into(),
             shell_reset: false,
-            shell: servo_agent_sdk::protocol::ShellRecord::default(),
+            shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
             cwd: None,
-            outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, text.to_owned())
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(1, text.to_owned())
                 .with_exit_code(Some(0))
                 .with_signal(None)
                 .with_timed_out(false)
@@ -529,7 +529,7 @@ fn a_terminal_run_colours_the_block_in_the_surfaces_roles() {
         commands: CommandLevel::Command,
     });
     out.out_ink = Ink::of(Palette::new(
-        servo_agent_sdk::palette::Theme::dark(),
+        servo_agent_plugin_sdk::palette::Theme::dark(),
         true,
         false,
     ));
@@ -546,9 +546,9 @@ fn failed_command() -> Event {
         CommittedPayload::ToolFinished {
             call_id: "call_1".into(),
             shell_reset: false,
-            shell: servo_agent_sdk::protocol::ShellRecord::default(),
+            shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
             cwd: None,
-            outcome: servo_agent_sdk::protocol::ExecOutcome::new(
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(
                 1,
                 "the reason it died\n".to_owned(),
             )
@@ -701,20 +701,22 @@ fn responded() -> Event {
             req_id: ReqId::from("req_1"),
             msg_id: MsgId::from("msg_1"),
             blocks: {
-                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
                 if let Some(reasoning) = None::<String>
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                    blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                        reasoning, None,
+                    ));
                 }
                 let text = "Hello again".to_owned();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                    blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend(
-                    (Vec::<servo_agent_sdk::ToolCall>::new())
+                    (Vec::<servo_agent_plugin_sdk::ToolCall>::new())
                         .into_iter()
-                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                        .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
                 );
                 blocks
             },
@@ -797,7 +799,7 @@ fn faulted(plugin: &str, message: &str) -> Event {
         "2026-01-01T00:00:00Z",
         CommittedPayload::PluginError {
             plugin: plugin.to_owned(),
-            point: servo_agent_sdk::HookPoint::ModelRequest,
+            point: servo_agent_plugin_sdk::HookPoint::ModelRequest,
             message: message.to_owned(),
         },
     )
@@ -898,11 +900,11 @@ fn a_warning_cannot_move_the_cursor() {
 #[test]
 fn a_refused_command_and_the_policys_answer_are_both_said() {
     let asked = CommittedPayload::ApprovalRequested {
-        approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+        approval_id: servo_agent_plugin_sdk::ApprovalId::from("apr_1"),
         call_id: "call_1".into(),
-        detail: servo_agent_sdk::Escalation::new(
+        detail: servo_agent_plugin_sdk::Escalation::new(
             Some(1),
-            vec![servo_agent_sdk::Denial::new(
+            vec![servo_agent_plugin_sdk::Denial::new(
                 "file-write-create",
                 "/opt/\u{1b}[2Ja",
             )],
@@ -911,11 +913,11 @@ fn a_refused_command_and_the_policys_answer_are_both_said() {
     };
     for (decision, expected) in [
         (
-            servo_agent_sdk::ApprovalDecision::Deny,
+            servo_agent_plugin_sdk::ApprovalDecision::Deny,
             "not rerun: refused by the approval policy (see --approve)",
         ),
         (
-            servo_agent_sdk::ApprovalDecision::AllowOnce,
+            servo_agent_plugin_sdk::ApprovalDecision::AllowOnce,
             "rerunning with ",
         ),
     ] {
@@ -928,9 +930,9 @@ fn a_refused_command_and_the_policys_answer_are_both_said() {
             2,
             "2026-01-01T00:00:00Z",
             CommittedPayload::ApprovalResolved {
-                approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+                approval_id: servo_agent_plugin_sdk::ApprovalId::from("apr_1"),
                 decision,
-                by: servo_agent_sdk::ApprovalBy::Policy,
+                by: servo_agent_plugin_sdk::ApprovalBy::Policy,
             },
         ));
         let text = String::from_utf8(out.out).expect("text");
@@ -978,14 +980,14 @@ fn what_was_granted_is_said_even_when_quiet() {
         1,
         "2026-01-01T00:00:00Z",
         CommittedPayload::ApprovalRequested {
-            approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+            approval_id: servo_agent_plugin_sdk::ApprovalId::from("apr_1"),
             call_id: "call_1".into(),
-            detail: servo_agent_sdk::Escalation::new(
+            detail: servo_agent_plugin_sdk::Escalation::new(
                 Some(1),
                 Vec::new(),
-                Some(servo_agent_sdk::Capabilities::new(
+                Some(servo_agent_plugin_sdk::Capabilities::new(
                     vec!["/opt/\u{1b}[2Jout".to_owned()],
-                    Some(servo_agent_sdk::NetworkGrant::Hosts(vec![
+                    Some(servo_agent_plugin_sdk::NetworkGrant::Hosts(vec![
                         "crates.io:443".to_owned(),
                     ])),
                 )),
@@ -996,9 +998,9 @@ fn what_was_granted_is_said_even_when_quiet() {
         2,
         "2026-01-01T00:00:00Z",
         CommittedPayload::ApprovalResolved {
-            approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
-            decision: servo_agent_sdk::ApprovalDecision::AllowOnce,
-            by: servo_agent_sdk::ApprovalBy::Policy,
+            approval_id: servo_agent_plugin_sdk::ApprovalId::from("apr_1"),
+            decision: servo_agent_plugin_sdk::ApprovalDecision::AllowOnce,
+            by: servo_agent_plugin_sdk::ApprovalBy::Policy,
         },
     ));
 
@@ -1504,7 +1506,7 @@ fn an_answer_that_was_not_written_is_remembered_in_every_mode() {
 #[test]
 fn the_log_ends_with_the_result_of_the_run() {
     let mut out = writer(Mode::Jsonl);
-    let result = servo_agent_sdk::protocol::AnswerResult::fits(true.into());
+    let result = servo_agent_plugin_sdk::protocol::AnswerResult::fits(true.into());
     out.event(&Event::committed(
         1,
         "now",
@@ -1564,7 +1566,7 @@ fn on_a_terminal(answer_too: bool) -> (Buffered, Shared) {
     let look = servo_agent_tui::RunLook {
         palette: Palette::none(),
         commands: CommandLevel::Command,
-        thinking: servo_agent_sdk::ThinkingVerbosity::Line,
+        thinking: servo_agent_plugin_sdk::ThinkingVerbosity::Line,
         quiet: false,
         max_width: None,
     };

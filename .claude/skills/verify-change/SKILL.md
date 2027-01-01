@@ -21,12 +21,12 @@ Prove a change with the smallest set of local checks that can fail because of it
 
 | The change touches | Run |
 |---|---|
-| Rust code | `task verify:changed`: format, spec lint, clippy, and tests for the touched crates and their dependents. `sdk/`, `core/`, and `cli/` add `task invariants` |
+| Rust code | `task verify:changed`: format, spec lint, clippy, and tests for the touched crates and their dependents. `protocol/`, `plugin-sdk/`, `sdk/`, `core/`, and `cli/` add `task invariants` |
 | A manifest, `Cargo.lock`, `rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/` | `task verify:changed`, which adds the audits and `task invariants` |
 | Signals, resume, sandboxing, or what a terminal user sees | also `task test:e2e`, with a filter for the behavior: `task test:e2e -- -E 'test(resume)'` |
 | The macOS sandbox | also `task test:native` |
 | The Linux sandbox | also `task test:native:linux`, which needs bubblewrap |
-| Wire types in `sdk/src/protocol/` | also `task schema:check` |
+| Wire types in `protocol/src/` | also `task schema:check` |
 | A config key | `task docs:config`, then commit what it rewrote |
 | `README.md`, or a crate's name, license, or description | `task readmes`, then commit what it rewrote |
 | `spec/` | `task spec:check` |

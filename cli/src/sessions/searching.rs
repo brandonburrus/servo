@@ -7,7 +7,7 @@ use serde::Serialize;
 use servo_agent_core::host::HostState;
 use servo_agent_core::search::{Found, Kind, Line, Query, search};
 use servo_agent_core::{LoadedConfig, SessionStore, Skipped, Sources, storage};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     FoundKind, FoundLine, FoundSession, Result as Answer, SearchItem, SessionId, SessionMeta,
     SessionQuery, SessionStatus,
 };
@@ -105,7 +105,7 @@ pub(crate) fn stream(
     match done {
         Ok(skipped) => {
             for Skipped { id, error } in skipped {
-                let unread = servo_agent_sdk::Skipped::new(id, error.to_string());
+                let unread = servo_agent_plugin_sdk::Skipped::new(id, error.to_string());
                 took(Ok(SearchItem::Unread(unread)));
             }
         }

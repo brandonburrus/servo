@@ -15,7 +15,7 @@ fn a_missing_git_binary_is_a_hinted_refusal() {
 
 #[test]
 fn a_git_that_is_not_found_is_a_hinted_refusal() {
-    let missing = servo_agent_sdk::helpers::program::find("no-such-git", Path::new("/"))
+    let missing = servo_agent_plugin_sdk::helpers::program::find("no-such-git", Path::new("/"))
         .expect_err("there is none");
     let refusal = no_git(missing);
     assert_eq!(refusal.problem, "no-such-git is not installed");

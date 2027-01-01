@@ -11,9 +11,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use jiff::Timestamp;
 use serde_json::Value;
-use servo_agent_sdk::GitHubReader;
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::GitHubReader;
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::{
     AgentDraft, AgentSources, ChildSpec, CommandDoc, CommandHook, ConfigAdmin, ConfigApplied,
     ConfigApply, ConfigChange, ConfigDraft, ConfigEntry, ContextDraft, ContextSources,
     ContextStrategy, Error, EventStream, FileDiff, FrontendServices, HookSources, Input,

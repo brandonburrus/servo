@@ -3,14 +3,14 @@
 //! Nothing else may touch a session that is open, and it is what grows fastest, so it
 //! stays within its own limit. The files that a plugin keeps are the plugin's to drop,
 //! because only the plugin knows which are the oldest and which one it is writing. So it
-//! asks first, through [`SessionCtx::storage`](servo_agent_sdk::SessionCtx::storage),
+//! asks first, through [`SessionCtx::storage`](servo_agent_plugin_sdk::SessionCtx::storage),
 //! and what agents that have ended saved goes when that was not enough.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-use servo_agent_sdk::{SessionId, StorageRoom, readable_size};
+use servo_agent_plugin_sdk::{SessionId, StorageRoom, readable_size};
 
 use super::index::{Index, Pass};
 use super::kinds::Kinds;

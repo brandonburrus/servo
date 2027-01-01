@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
 use futures::stream::BoxStream;
-use servo_agent_sdk::{ModelDelta, ProviderEndpoint, ProviderFactory, TextDelta};
+use servo_agent_plugin_sdk::{ModelDelta, ProviderEndpoint, ProviderFactory, TextDelta};
 
 use super::*;
 use crate::config::{Sources, load};
@@ -286,7 +286,7 @@ async fn what_a_probe_used_is_kept_outside_of_any_session() {
     let report = setup.probe().await.run().await.expect("runs");
     assert_eq!(report.unkept, None);
     let home = setup.sources.servo_home().expect("a home");
-    let [usage] = servo_agent_sdk::kept::read(&home)
+    let [usage] = servo_agent_plugin_sdk::kept::read(&home)
         .expect("it reads")
         .usage
         .try_into()

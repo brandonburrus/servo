@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::ahead::Followed;
 use crate::caches::Caches;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AUTOMATIONS_CHECKS, BIN_DIR, CACHE_DIR, CHATS_DIR, CONFIG_FILE, CURSOR_MCP_FILE, Error,
     ExecutorContext, GIT_STEERS, HOME_PROTECTED, HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX,
     OUTPUTS_DIR, PLUGIN_STATE_DIR, PROJECT_FILES, ReadScope, Result, SERVO_HOME_DIR,

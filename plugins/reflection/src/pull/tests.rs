@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use servo_agent_sdk::{GitHubProblem, GitHubRepository, SecretValue};
+use servo_agent_plugin_sdk::{GitHubProblem, GitHubRepository, SecretValue};
 
 use super::*;
 use crate::branch::To;

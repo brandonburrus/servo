@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use futures::StreamExt as _;
 use futures::stream;
-use servo_agent_sdk::view::{BlockPage, BlocksFrom, ViewMoment, ViewQueue};
-use servo_agent_sdk::{Event, ViewPages, Viewed};
+use servo_agent_plugin_sdk::view::{BlockPage, BlocksFrom, ViewMoment, ViewQueue};
+use servo_agent_plugin_sdk::{Event, ViewPages, Viewed};
 
 use super::{Fold, stretches};
 use crate::events::LogSpan;

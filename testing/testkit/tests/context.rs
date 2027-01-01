@@ -12,7 +12,7 @@ use servo_agent_core::{
     Prompt, ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings,
     SharedContext, Shell, ShellSettings, StoredLog, fold, render,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ContextEdit, ContextInfo, EditContextPolicy, Error, Event, EventPayload, Message, ModelDelta,
     PromptEnv, RegisteredHook, Result, SessionCtx, SessionOps, ToolBeforeAnswer, ToolBeforeHook,
     ToolBeforeInput, Usage,
@@ -122,7 +122,7 @@ fn shell(cwd: &Path) -> Shell {
 fn prompt(cwd: &Path) -> Prompt {
     futures::FutureExt::now_or_never(render(
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string()),
-        &servo_agent_sdk::Contributions::default(),
+        &servo_agent_plugin_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
     ))
@@ -262,7 +262,7 @@ async fn two_turns(rig: &mut Rig) {
 }
 
 /// The ids of the entries at `positions`, in the order the command read them.
-fn at(context: &ContextInfo, positions: &[usize]) -> Vec<servo_agent_sdk::MsgId> {
+fn at(context: &ContextInfo, positions: &[usize]) -> Vec<servo_agent_plugin_sdk::MsgId> {
     positions
         .iter()
         .map(|position| context.entries[*position].id.clone())

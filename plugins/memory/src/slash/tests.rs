@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
-use servo_agent_sdk::testing::FakeSession;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::testing::FakeSession;
+use servo_agent_plugin_sdk::{
     CommandDoc, CreateOpts, EndReason, Error, ForkOpts, Forked, Listing, OpenPage, Opened, Page,
     PickItem, ResumeOpts, SessionSnapshot, Sessions, Switched,
 };

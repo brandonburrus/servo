@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex as StdMutex, PoisonError, Weak};
 
 use futures::stream::BoxStream;
-use servo_agent_sdk::protocol::{ModelDelta, ModelRequest, ReasoningEffort, WireRequest};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{ModelDelta, ModelRequest, ReasoningEffort, WireRequest};
+use servo_agent_plugin_sdk::{
     CancellationToken, Error, ListedModel, ModelListFormat, Provider, ProviderEndpoint,
     ProviderFactory, Result,
 };

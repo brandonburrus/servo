@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Capabilities, ExecutorContext, FileAccess, FileRule, HostPort, NetworkMode, NetworkPolicy,
     PathGlob, PermissionAccess, PermissionVerdict, ReadScope,
 };
@@ -138,7 +138,7 @@ fn with_the_network(tree: &Tree, offline: bool) -> String {
     let open = NetworkPolicy::default().with_mode(NetworkMode::Open);
     let context = tree.context("work", open);
     let mut grant = Capabilities::default();
-    grant.network = Some(servo_agent_sdk::NetworkGrant::Open);
+    grant.network = Some(servo_agent_plugin_sdk::NetworkGrant::Open);
     Profile {
         layout: Layout::from_context(&context),
         policy: context.policy.clone(),

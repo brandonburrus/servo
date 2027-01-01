@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use servo_agent_sdk::{Attachment, AttachmentError, AttachmentKind, MAX_ATTACHMENT_BYTES, Warning};
+use servo_agent_plugin_sdk::{
+    Attachment, AttachmentError, AttachmentKind, MAX_ATTACHMENT_BYTES, Warning,
+};
 use tokio::io::AsyncReadExt as _;
 use tokio::process::Command;
 
@@ -167,7 +169,7 @@ impl Tool {
                 Some(kind) => Warning::new(
                     format!(
                         "The clipboard image is {}, which cannot be attached",
-                        servo_agent_sdk::display_safe(kind)
+                        servo_agent_plugin_sdk::display_safe(kind)
                     ),
                     NAME_A_FILE,
                 ),

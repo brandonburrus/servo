@@ -1,7 +1,7 @@
 //! The rows of `/permissions` and what there is to read of each.
 
-use servo_agent_sdk::CHOSEN_BY_SERVO;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::CHOSEN_BY_SERVO;
+use servo_agent_plugin_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalPolicy, ApprovalRecord, ApprovalReport, Browser,
     BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
     NetworkGrant, NetworkMode, Page, PageAction, PageKey, PagePart, PermissionAccess,

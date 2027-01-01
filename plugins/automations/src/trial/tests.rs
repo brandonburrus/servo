@@ -1,4 +1,4 @@
-use servo_agent_sdk::{Checked, GitHubProblem};
+use servo_agent_plugin_sdk::{Checked, GitHubProblem};
 
 use crate::check::script::{Approved, Scripts};
 use crate::desk::tests::{Office, clock, python};

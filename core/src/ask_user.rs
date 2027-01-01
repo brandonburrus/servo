@@ -1,7 +1,7 @@
 //! The core-owned `ask-user` command: questions to the owner, answered as data.
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Asked, Command, CommandEffect, CommandIo, CommandSpec, Invocation, QuestionId, QuestionOutcome,
     QuestionReply, QuestionRequest, QuestionStep, Result,
 };
@@ -384,7 +384,7 @@ impl Command for AskUser {
                     .write_all(text.as_bytes())
                     .await
                     .map_err(|error| {
-                        servo_agent_sdk::Error::Other(format!("write to the host: {error}"))
+                        servo_agent_plugin_sdk::Error::Other(format!("write to the host: {error}"))
                     })?;
                 Ok(0)
             }

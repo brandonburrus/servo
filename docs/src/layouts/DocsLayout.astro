@@ -13,6 +13,7 @@ import {
   docsRsAvailable,
   docsRsUrl,
   navPath,
+  pluginSdkCrate,
   SECTION_LABELS,
   type DocTabKey,
   type NavGroup,
@@ -86,7 +87,7 @@ const showDocsRs =
           {showDocsRs && (
             <p class="sdk-api-link">
               <Icon name="external-link" size={15} />
-              <a href={docsRsUrl(release.version)}>Rust API reference for servo-agent-sdk {release.version} on docs.rs</a>
+              <a href={docsRsUrl(release.version)}>Rust API reference for {pluginSdkCrate(release.version)} {release.version} on docs.rs</a>
             </p>
           )}
         </header>

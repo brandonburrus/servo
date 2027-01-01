@@ -13,7 +13,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BackgroundEntryState, BackgroundKill, BackgroundProcesses, BackgroundStart, BackgroundState,
     BackgroundStatus, CallId, Error, JOBS_DIR, PLUGIN_STATE_DIR, Result, SESSION_RUN_DIR,
     SessionCtx, SessionOps, without_escapes,

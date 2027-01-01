@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use futures::StreamExt as _;
 use serde_json::json;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     FinishReason, Media, Message, ProviderEndpoint, ProviderFactory as _, TextDelta,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -13,7 +13,7 @@ use crate::config::Endpoint;
 use crate::config::KeySource;
 use crate::provider::MessagesFactory;
 use crate::provider::api::HttpProvider;
-use servo_agent_sdk::{ModelDelta, ModelRequest, Provider as _, Result, WireRequest};
+use servo_agent_plugin_sdk::{ModelDelta, ModelRequest, Provider as _, Result, WireRequest};
 use tokio_util::sync::CancellationToken;
 
 fn endpoint(base_url: &str, extra_body: Value) -> Endpoint {
@@ -182,7 +182,7 @@ fn a_setting_the_api_cannot_honor_is_refused() {
 /// Encode a request with a tool for `model`, asked for with `params` and `extra_body`.
 fn encode_with_tool(model: &str, params: Value, extra_body: Value) -> Result<WireRequest> {
     let mut request = request(params);
-    request.tools = servo_agent_sdk::ToolDefinition::bash();
+    request.tools = servo_agent_plugin_sdk::ToolDefinition::bash();
     provider(&endpoint("http://h", extra_body), model, "k")
         .expect("builds")
         .encode(&request)

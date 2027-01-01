@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::rpc::SuggestionPlace;
+use servo_agent_plugin_sdk::protocol::rpc::SuggestionPlace;
 
 use crate::branch::{self, Made, Opened, Repository, To};
 use crate::kept::now;

@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use nix::unistd::{Pid, getpgid};
 use servo_agent_plugin_sandbox::{listening, reserved_address};
-use servo_agent_sdk::protocol::rpc::{BrowserRefusal, JobPort};
-use servo_agent_sdk::{DEFAULT_WEB_PORT, HostPort};
+use servo_agent_plugin_sdk::protocol::rpc::{BrowserRefusal, JobPort};
+use servo_agent_plugin_sdk::{DEFAULT_WEB_PORT, HostPort};
 
 /// What Chromium asks by itself. The switches turn it off, and this holds what they miss. Sites
 /// use other names of Google.

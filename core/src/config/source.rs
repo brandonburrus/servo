@@ -1,6 +1,6 @@
 //! Where a value Servo resolved about a model came from.
 
-use servo_agent_sdk::ReasoningEffort;
+use servo_agent_plugin_sdk::ReasoningEffort;
 
 /// Who said a model takes a level, a kind of input, or a window of some size.
 ///

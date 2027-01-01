@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use async_trait::async_trait;
 use jiff::ZonedDateTime;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AutomationRun, CheckScript, Checked, DecisionRequest, Error, GitHubReader, GitHubRepository,
     Input, ModelAnswer, OnAsk, PermissionMode, Result, RunGlance, RunHost, RunOutlook, RunRequest,
     RunState, RunStatus, RunTells, Runner, SeenSession, SessionId, Sha256Hex, StartRun, TurnId,

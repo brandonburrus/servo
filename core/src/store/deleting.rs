@@ -28,7 +28,7 @@ impl SessionStore {
     /// deleted sessions pass through, which [`SessionStore::empty_deleted`] removes
     /// later.
     ///
-    /// What it used stays countable: that is [written down](servo_agent_sdk::kept) before
+    /// What it used stays countable: that is [written down](servo_agent_plugin_sdk::kept) before
     /// the session goes. A session goes also when that fails, since a full disk may be why it
     /// does, and the answer is then why.
     pub fn remove(&self, locked: LockedDir) -> Result<Option<StoreError>, StoreError> {

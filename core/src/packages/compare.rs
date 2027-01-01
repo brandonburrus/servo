@@ -9,9 +9,9 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use servo_agent_sdk::changes::AROUND;
-use servo_agent_sdk::changes::git::{self as changes, Problem};
-use servo_agent_sdk::{ChangedFile, FileDiff};
+use servo_agent_plugin_sdk::changes::AROUND;
+use servo_agent_plugin_sdk::changes::git::{self as changes, Problem};
+use servo_agent_plugin_sdk::{ChangedFile, FileDiff};
 
 use super::files::FileChanges;
 use super::git;
@@ -147,7 +147,7 @@ impl Repository<'_> {
 
 #[cfg(test)]
 mod tests {
-    use servo_agent_sdk::ChangeStatus;
+    use servo_agent_plugin_sdk::ChangeStatus;
 
     use super::super::testing::write;
     use super::*;

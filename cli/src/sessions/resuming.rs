@@ -7,8 +7,8 @@ use std::path::Path;
 use servo_agent_core::SessionStore;
 use servo_agent_core::host::HostFiles;
 use servo_agent_core::storage;
-use servo_agent_sdk::resume;
-use servo_agent_sdk::{ResumeTarget, SessionId, SessionMeta};
+use servo_agent_plugin_sdk::resume;
+use servo_agent_plugin_sdk::{ResumeTarget, SessionId, SessionMeta};
 
 use super::running::{Running, unread};
 use super::{fail, home, stamp, store, warn_skipped};

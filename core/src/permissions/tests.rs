@@ -19,7 +19,7 @@ mod wrappers;
 
 use std::path::PathBuf;
 
-use servo_agent_sdk::{AllowedBy, CommandGlob, PermissionMode, PermissionVerdict};
+use servo_agent_plugin_sdk::{AllowedBy, CommandGlob, PermissionMode, PermissionVerdict};
 
 use super::{Examined, Policy, Surroundings, examine};
 use crate::config::CommandRule;
@@ -136,9 +136,9 @@ fn a_line_says_the_most_of_what_let_it_run() {
 struct ModelOnly;
 
 #[async_trait::async_trait]
-impl servo_agent_sdk::Command for ModelOnly {
-    fn spec(&self) -> servo_agent_sdk::CommandSpec {
-        servo_agent_sdk::CommandSpec::new("only", "only", "only")
+impl servo_agent_plugin_sdk::Command for ModelOnly {
+    fn spec(&self) -> servo_agent_plugin_sdk::CommandSpec {
+        servo_agent_plugin_sdk::CommandSpec::new("only", "only", "only")
     }
 
     fn model_only(&self, argv: &[Option<String>]) -> bool {
@@ -151,9 +151,9 @@ impl servo_agent_sdk::Command for ModelOnly {
 
     async fn invoke(
         &self,
-        _invocation: servo_agent_sdk::Invocation,
-        _io: servo_agent_sdk::CommandIo,
-    ) -> servo_agent_sdk::Result<i32> {
+        _invocation: servo_agent_plugin_sdk::Invocation,
+        _io: servo_agent_plugin_sdk::CommandIo,
+    ) -> servo_agent_plugin_sdk::Result<i32> {
         Ok(0)
     }
 }
@@ -163,7 +163,7 @@ fn a_line_records_each_model_only_place_with_its_known_words() {
     let mut hosted = std::collections::BTreeMap::new();
     hosted.insert(
         "only".to_owned(),
-        std::sync::Arc::new(ModelOnly) as std::sync::Arc<dyn servo_agent_sdk::Command>,
+        std::sync::Arc::new(ModelOnly) as std::sync::Arc<dyn servo_agent_plugin_sdk::Command>,
     );
     let around = Surroundings {
         hosted: std::sync::Arc::new(hosted),
@@ -196,7 +196,7 @@ fn a_question_to_another_session_waits_for_the_user_in_manual_and_for_nobody_in_
     let session = crate::others::Sessions::new(None);
     let hosted = std::collections::BTreeMap::from([(
         "session".to_owned(),
-        std::sync::Arc::new(session) as std::sync::Arc<dyn servo_agent_sdk::Command>,
+        std::sync::Arc::new(session) as std::sync::Arc<dyn servo_agent_plugin_sdk::Command>,
     )]);
     let around = Surroundings {
         hosted: std::sync::Arc::new(hosted),
@@ -227,7 +227,7 @@ fn a_name_is_servos_own_command_only_where_nothing_changes_what_it_runs() {
         let command = std::sync::Arc::new(ModelOnly);
         (
             name.to_owned(),
-            command as std::sync::Arc<dyn servo_agent_sdk::Command>,
+            command as std::sync::Arc<dyn servo_agent_plugin_sdk::Command>,
         )
     });
     let around = Surroundings {
@@ -266,7 +266,8 @@ fn a_name_is_servos_own_command_only_where_nothing_changes_what_it_runs() {
 /// line does as before.
 #[test]
 fn an_offered_command_runs_in_any_line_that_is_certain_to_be_of_it() {
-    let only = std::sync::Arc::new(ModelOnly) as std::sync::Arc<dyn servo_agent_sdk::Command>;
+    let only =
+        std::sync::Arc::new(ModelOnly) as std::sync::Arc<dyn servo_agent_plugin_sdk::Command>;
     let look = |offered, line: &str| {
         let around = Surroundings {
             offered,
@@ -309,7 +310,7 @@ fn a_model_only_place_has_the_input_that_the_line_writes_out() {
     let mut hosted = std::collections::BTreeMap::new();
     hosted.insert(
         "only".to_owned(),
-        std::sync::Arc::new(ModelOnly) as std::sync::Arc<dyn servo_agent_sdk::Command>,
+        std::sync::Arc::new(ModelOnly) as std::sync::Arc<dyn servo_agent_plugin_sdk::Command>,
     );
     let around = Surroundings {
         hosted: std::sync::Arc::new(hosted),

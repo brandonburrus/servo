@@ -1,4 +1,4 @@
-use servo_agent_sdk::TextDelta;
+use servo_agent_plugin_sdk::TextDelta;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -6,12 +6,12 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, Capabilities, Denial,
     Event, EventPayload, ExecChild, Executor, ExecutorInfo, ExitStatus, FinishReason, Grant,
     ModelDelta, ModelRequest, NetworkGrant, PromptEnv, Signal, SpawnSpec, Usage, WireRequest,
 };
-use servo_agent_sdk::{CallId, Provider, RunTerms, TurnReason};
+use servo_agent_plugin_sdk::{CallId, Provider, RunTerms, TurnReason};
 use tokio_util::sync::CancellationToken;
 
 use super::{Approvals, listen_hint};
@@ -72,7 +72,7 @@ impl Executor for Confined {
         ExecutorInfo::new(true, "confined")
     }
 
-    fn spawn(&self, mut spec: SpawnSpec) -> servo_agent_sdk::Result<Box<dyn ExecChild>> {
+    fn spawn(&self, mut spec: SpawnSpec) -> servo_agent_plugin_sdk::Result<Box<dyn ExecChild>> {
         if let Some(spawned) = &self.spawned {
             spawned();
         }
@@ -109,11 +109,11 @@ impl ExecChild for Refused {
         self.inner.output()
     }
 
-    fn signal_group(&self, sig: Signal) -> servo_agent_sdk::Result<()> {
+    fn signal_group(&self, sig: Signal) -> servo_agent_plugin_sdk::Result<()> {
         self.inner.signal_group(sig)
     }
 
-    async fn wait(&mut self) -> servo_agent_sdk::Result<ExitStatus> {
+    async fn wait(&mut self) -> servo_agent_plugin_sdk::Result<ExitStatus> {
         self.inner.wait().await
     }
 
@@ -138,7 +138,7 @@ impl Provider for CallsThenStops {
         "chat_completions"
     }
 
-    fn encode(&self, _: &ModelRequest) -> servo_agent_sdk::Result<WireRequest> {
+    fn encode(&self, _: &ModelRequest) -> servo_agent_plugin_sdk::Result<WireRequest> {
         Ok(WireRequest::new(b"{}".to_vec()))
     }
 
@@ -150,7 +150,9 @@ impl Provider for CallsThenStops {
         &self,
         _: WireRequest,
         _: CancellationToken,
-    ) -> servo_agent_sdk::Result<BoxStream<'static, servo_agent_sdk::Result<ModelDelta>>> {
+    ) -> servo_agent_plugin_sdk::Result<
+        BoxStream<'static, servo_agent_plugin_sdk::Result<ModelDelta>>,
+    > {
         let round = self.rounds.fetch_add(1, Ordering::SeqCst);
         let (delta, reason) = if let Some(call) = self.calls.get(round) {
             (
@@ -212,7 +214,7 @@ impl Keeps {
             .filter_map(|payload| match payload {
                 EventPayload::ToolFinished {
                     outcome:
-                        servo_agent_sdk::protocol::ExecOutcome {
+                        servo_agent_plugin_sdk::protocol::ExecOutcome {
                             exit_code,
                             output_inline,
                             ..
@@ -261,7 +263,7 @@ fn session_hooked(
     command: &'static str,
     asks: bool,
     headless: ApprovalPolicy,
-    hooks: Vec<servo_agent_sdk::RegisteredHook>,
+    hooks: Vec<servo_agent_plugin_sdk::RegisteredHook>,
 ) -> Session {
     let cwd = std::env::temp_dir();
     let settings = SessionSettings {
@@ -294,7 +296,7 @@ fn session_hooked(
         settings,
         futures::FutureExt::now_or_never(crate::prompt::render(
             &PromptEnv::new("linux", "x86_64", "."),
-            &servo_agent_sdk::Contributions::default(),
+            &servo_agent_plugin_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
         ))
@@ -577,13 +579,13 @@ async fn interrupting_a_pending_request_denies_it() {
 
 struct Hides;
 
-impl servo_agent_sdk::Redactor for Hides {
+impl servo_agent_plugin_sdk::Redactor for Hides {
     fn id(&self) -> &str {
         "hides"
     }
 
-    fn redact(&self, text: &str, _: &[String]) -> servo_agent_sdk::Redaction {
-        servo_agent_sdk::Redaction::new(
+    fn redact(&self, text: &str, _: &[String]) -> servo_agent_plugin_sdk::Redaction {
+        servo_agent_plugin_sdk::Redaction::new(
             text.replace("out", "[redacted]"),
             text.matches("out").count(),
         )
@@ -628,7 +630,7 @@ fn shell_results(keeps: &Keeps) -> Vec<(Option<i32>, String)> {
         .filter_map(|payload| match payload {
             EventPayload::ShellFinished {
                 outcome:
-                    servo_agent_sdk::protocol::ExecOutcome {
+                    servo_agent_plugin_sdk::protocol::ExecOutcome {
                         exit_code,
                         output_inline,
                         ..
@@ -878,14 +880,18 @@ fn an_answer_naming_no_pending_request_is_refused() {
 
 struct Answer {
     handler: String,
-    act: Box<dyn Fn(&servo_agent_sdk::HookPayload) -> servo_agent_sdk::HookOutcome + Send + Sync>,
-    seen: Arc<Mutex<Vec<servo_agent_sdk::HookPayload>>>,
+    act: Box<
+        dyn Fn(&servo_agent_plugin_sdk::HookPayload) -> servo_agent_plugin_sdk::HookOutcome
+            + Send
+            + Sync,
+    >,
+    seen: Arc<Mutex<Vec<servo_agent_plugin_sdk::HookPayload>>>,
 }
 
 #[async_trait]
-impl servo_agent_sdk::ConfiguredHook for Answer {
-    fn point(&self) -> servo_agent_sdk::HookPoint {
-        servo_agent_sdk::HookPoint::PermissionRequest
+impl servo_agent_plugin_sdk::ConfiguredHook for Answer {
+    fn point(&self) -> servo_agent_plugin_sdk::HookPoint {
+        servo_agent_plugin_sdk::HookPoint::PermissionRequest
     }
 
     fn handler_id(&self) -> String {
@@ -898,9 +904,9 @@ impl servo_agent_sdk::ConfiguredHook for Answer {
 
     async fn call(
         &self,
-        payload: servo_agent_sdk::HookPayload,
-        _ctx: &servo_agent_sdk::HandlerCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+        payload: servo_agent_plugin_sdk::HookPayload,
+        _ctx: &servo_agent_plugin_sdk::HandlerCtx,
+    ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::HookOutcome> {
         self.seen.lock().expect("seen").push(payload.clone());
         Ok((self.act)(&payload))
     }
@@ -909,15 +915,18 @@ impl servo_agent_sdk::ConfiguredHook for Answer {
 fn permission<F>(
     act: F,
 ) -> (
-    servo_agent_sdk::RegisteredHook,
-    Arc<Mutex<Vec<servo_agent_sdk::HookPayload>>>,
+    servo_agent_plugin_sdk::RegisteredHook,
+    Arc<Mutex<Vec<servo_agent_plugin_sdk::HookPayload>>>,
 )
 where
-    F: Fn(&servo_agent_sdk::HookPayload) -> servo_agent_sdk::HookOutcome + Send + Sync + 'static,
+    F: Fn(&servo_agent_plugin_sdk::HookPayload) -> servo_agent_plugin_sdk::HookOutcome
+        + Send
+        + Sync
+        + 'static,
 {
     let seen = Arc::new(Mutex::new(Vec::new()));
     (
-        servo_agent_sdk::RegisteredHook::configured(
+        servo_agent_plugin_sdk::RegisteredHook::configured(
             "gate",
             Arc::new(Answer {
                 handler: "command#0".to_owned(),
@@ -930,8 +939,8 @@ where
 }
 
 fn take_answered(
-    seen: &Arc<Mutex<Vec<servo_agent_sdk::HookPayload>>>,
-) -> Vec<servo_agent_sdk::HookPayload> {
+    seen: &Arc<Mutex<Vec<servo_agent_plugin_sdk::HookPayload>>>,
+) -> Vec<servo_agent_plugin_sdk::HookPayload> {
     std::mem::take(&mut *seen.lock().expect("seen"))
 }
 
@@ -954,7 +963,7 @@ fn hook_completions(keeps: &Keeps) -> Vec<String> {
 #[tokio::test]
 async fn a_permission_request_hook_allow_reruns_the_offered_command() {
     let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
-    let (hook, seen) = permission(|_| servo_agent_sdk::HookOutcome::Allow {
+    let (hook, seen) = permission(|_| servo_agent_plugin_sdk::HookOutcome::Allow {
         reason: "this once".to_owned(),
     });
     let mut session = session_hooked(
@@ -986,7 +995,10 @@ async fn a_permission_request_hook_allow_reruns_the_offered_command() {
     let seen = take_answered(&seen);
     assert_eq!(seen.len(), 1);
     let payload = &seen[0];
-    assert_eq!(payload.point, servo_agent_sdk::HookPoint::PermissionRequest);
+    assert_eq!(
+        payload.point,
+        servo_agent_plugin_sdk::HookPoint::PermissionRequest
+    );
     assert!(
         payload
             .approval_id
@@ -997,7 +1009,7 @@ async fn a_permission_request_hook_allow_reruns_the_offered_command() {
     assert_eq!(payload.call_id.as_deref(), Some("call_1"));
     assert_eq!(
         payload.kind.as_deref(),
-        Some(servo_agent_sdk::ESCALATION_KIND)
+        Some(servo_agent_plugin_sdk::ESCALATION_KIND)
     );
     assert_eq!(payload.session_id.as_deref(), Some("sess_1"));
     let detail = payload.detail.as_ref().expect("detail");
@@ -1013,11 +1025,11 @@ async fn a_permission_request_hook_deny_or_block_refuses_before_the_owner() {
         let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
         let (hook, seen) = permission(move |_| {
             if block {
-                servo_agent_sdk::HookOutcome::Block {
+                servo_agent_plugin_sdk::HookOutcome::Block {
                     reason: "not now".to_owned(),
                 }
             } else {
-                servo_agent_sdk::HookOutcome::Deny {
+                servo_agent_plugin_sdk::HookOutcome::Deny {
                     reason: "not now".to_owned(),
                 }
             }
@@ -1055,7 +1067,7 @@ async fn a_permission_request_hook_deny_or_block_refuses_before_the_owner() {
 #[tokio::test]
 async fn a_configured_permission_request_hook_decides_and_reports_a_completion() {
     let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
-    let (hook, seen) = permission(|_| servo_agent_sdk::HookOutcome::Allow {
+    let (hook, seen) = permission(|_| servo_agent_plugin_sdk::HookOutcome::Allow {
         reason: "trusted".to_owned(),
     });
     let mut session = session_hooked(
@@ -1084,7 +1096,7 @@ async fn a_configured_permission_request_hook_decides_and_reports_a_completion()
 #[tokio::test]
 async fn a_permission_request_hook_allow_without_an_offer_or_ask_defers() {
     let (executor, keeps) = (Confined::offering(None), Keeps::default());
-    let (hook, _) = permission(|_| servo_agent_sdk::HookOutcome::Allow {
+    let (hook, _) = permission(|_| servo_agent_plugin_sdk::HookOutcome::Allow {
         reason: "allow".to_owned(),
     });
     let mut session = session_hooked(
@@ -1135,7 +1147,7 @@ async fn a_permission_request_hook_allow_without_an_offer_or_ask_defers() {
 #[tokio::test]
 async fn a_permission_request_hook_ask_defers_to_the_owner_or_headless_policy() {
     let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
-    let (hook, _) = permission(|_| servo_agent_sdk::HookOutcome::Ask {
+    let (hook, _) = permission(|_| servo_agent_plugin_sdk::HookOutcome::Ask {
         reason: "you decide".to_owned(),
     });
     let mut session = session_hooked(
@@ -1161,7 +1173,7 @@ async fn a_permission_request_hook_ask_defers_to_the_owner_or_headless_policy() 
     assert_eq!(executor.grants().len(), 2);
 
     let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
-    let (continue_hook, _) = permission(|_| servo_agent_sdk::HookOutcome::Continue);
+    let (continue_hook, _) = permission(|_| servo_agent_plugin_sdk::HookOutcome::Continue);
     let mut session = session_hooked(
         &executor,
         &keeps,
@@ -1221,7 +1233,7 @@ async fn a_read_only_session_can_still_be_granted_a_write_outside_its_project() 
 #[tokio::test]
 async fn a_hook_that_allows_cannot_undo_read_only() {
     let (executor, keeps) = (Confined::offering(project_offer()), Keeps::default());
-    let (hook, seen) = permission(|_| servo_agent_sdk::HookOutcome::Allow {
+    let (hook, seen) = permission(|_| servo_agent_plugin_sdk::HookOutcome::Allow {
         reason: "trusted".to_owned(),
     });
     let session = session_hooked(
@@ -1399,7 +1411,7 @@ async fn a_persons_line_that_reads_a_secret_is_asked_about_before_it_runs() {
         asked,
         vec![(
             CallId::from("shell_1"),
-            servo_agent_sdk::Escalation::new(None, Vec::new(), None)
+            servo_agent_plugin_sdk::Escalation::new(None, Vec::new(), None)
         )]
     );
     assert_eq!(
@@ -1627,9 +1639,9 @@ fn the_hint_names_a_port_a_job_can_have_and_a_line_no_shell_changes() {
 struct Serves;
 
 #[async_trait]
-impl servo_agent_sdk::Command for Serves {
-    fn spec(&self) -> servo_agent_sdk::CommandSpec {
-        servo_agent_sdk::CommandSpec::new("serve", "a server", "serve")
+impl servo_agent_plugin_sdk::Command for Serves {
+    fn spec(&self) -> servo_agent_plugin_sdk::CommandSpec {
+        servo_agent_plugin_sdk::CommandSpec::new("serve", "a server", "serve")
     }
 
     fn model_only(&self, _: &[Option<String>]) -> bool {
@@ -1642,9 +1654,9 @@ impl servo_agent_sdk::Command for Serves {
 
     async fn invoke(
         &self,
-        _: servo_agent_sdk::Invocation,
-        _: servo_agent_sdk::CommandIo,
-    ) -> servo_agent_sdk::Result<i32> {
+        _: servo_agent_plugin_sdk::Invocation,
+        _: servo_agent_plugin_sdk::CommandIo,
+    ) -> servo_agent_plugin_sdk::Result<i32> {
         Ok(0)
     }
 }
@@ -1656,7 +1668,7 @@ async fn a_line_that_runs_again_may_use_its_own_commands_again() {
         "true || serve 3000; if [ -n \"$GRANTED\" ]; then echo through; else exit 1; fi";
     let home = tempfile::tempdir().expect("temp dir");
     let keeps = Keeps::default();
-    let mut plugins = servo_agent_sdk::Registry::new("test_plugin");
+    let mut plugins = servo_agent_plugin_sdk::Registry::new("test_plugin");
     plugins.command(Arc::new(Serves));
     let dispatcher = Arc::new(
         Dispatcher::start(
@@ -1717,7 +1729,7 @@ async fn a_write_to_a_held_project_is_not_asked_about() {
             .hold
             .install(crate::HeldExecutors::new(Box::new(make), true));
         let places = vec!["$SESSION/scratch".to_owned()];
-        let request = servo_agent_sdk::HoldRequest::new("plan", "Plan mode is on.", places);
+        let request = servo_agent_plugin_sdk::HoldRequest::new("plan", "Plan mode is on.", places);
         place.hold.start(request).expect("held");
         session.join(place);
 

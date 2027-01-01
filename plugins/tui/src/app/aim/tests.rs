@@ -2,7 +2,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::style::Modifier;
-use servo_agent_sdk::TurnReason;
+use servo_agent_plugin_sdk::TurnReason;
 
 use super::super::older::log::{BOTH, Dice, Log, frame, opened};
 use super::*;

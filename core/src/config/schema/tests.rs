@@ -1,6 +1,6 @@
 use super::*;
 use serde_json::json;
-use servo_agent_sdk::ConfigApply;
+use servo_agent_plugin_sdk::ConfigApply;
 use std::path::Path;
 
 fn check(value: Value) -> Result<(), ConfigError> {

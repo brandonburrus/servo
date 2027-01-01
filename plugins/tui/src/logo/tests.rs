@@ -1,7 +1,7 @@
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::palette::Theme;
-use servo_agent_sdk::{Logo, Presentation};
+use servo_agent_plugin_sdk::palette::Theme;
+use servo_agent_plugin_sdk::{Logo, Presentation};
 
 use super::*;
 use crate::app::App;

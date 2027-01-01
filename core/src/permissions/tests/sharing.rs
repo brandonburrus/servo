@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AutomationRun, CommandGlob, CommittedPayload, Denial, Event, EventPayload, FileAccess,
     FileRule, ForkedFrom, PathGlob, PathPlaces, PermissionAccess, PermissionMode,
     PermissionModeSource, PermissionPattern, PermissionVerdict, RunTerms, SessionId, TurnReason,
@@ -66,7 +66,7 @@ fn numbered(payloads: Vec<CommittedPayload>) -> Vec<Event> {
 fn created(forked_through: Option<u64>) -> CommittedPayload {
     let mut created: CommittedPayload = serde_json::from_value(serde_json::json!({
         "type": "session.created",
-        "schema_version": servo_agent_sdk::EVENT_SCHEMA_VERSION,
+        "schema_version": servo_agent_plugin_sdk::EVENT_SCHEMA_VERSION,
         "session_id": "sess_1",
         "cwd": "/",
         "model": "m",
@@ -89,7 +89,7 @@ fn created(forked_through: Option<u64>) -> CommittedPayload {
 
 fn remembered(pattern: &str) -> CommittedPayload {
     CommittedPayload::PermissionRemembered {
-        kind: servo_agent_sdk::PermissionKind::Command,
+        kind: servo_agent_plugin_sdk::PermissionKind::Command,
         pattern: pattern.to_owned(),
         access: None,
     }
@@ -115,19 +115,19 @@ fn a_log_gives_back_the_answers_and_the_mode_it_holds() {
         remembered("npm install"),
         remembered("npm install"),
         CommittedPayload::PermissionForgotten {
-            kind: Some(servo_agent_sdk::PermissionKind::Command),
+            kind: Some(servo_agent_plugin_sdk::PermissionKind::Command),
             pattern: Some("git push".to_owned()),
             access: None,
         },
         CommittedPayload::PermissionRemembered {
-            kind: servo_agent_sdk::PermissionKind::File,
+            kind: servo_agent_plugin_sdk::PermissionKind::File,
             pattern: "/work/a".to_owned(),
             access: Some(PermissionAccess::Write),
         },
         // Neither can be read, so neither allows anything.
         remembered(""),
         CommittedPayload::PermissionRemembered {
-            kind: servo_agent_sdk::PermissionKind::File,
+            kind: servo_agent_plugin_sdk::PermissionKind::File,
             pattern: "/work/b".to_owned(),
             access: None,
         },

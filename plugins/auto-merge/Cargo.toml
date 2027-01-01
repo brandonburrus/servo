@@ -12,7 +12,7 @@ license = "FSL-1.1-MIT"
 [features]
 # The JSON Schema of this plugin's settings, for the generator of the published
 # config schema. Off in a release build, so `schemars` stays out of the binary.
-schema = ["dep:schemars", "servo-agent-sdk/schema"]
+schema = ["dep:schemars", "servo-agent-plugin-sdk/schema"]
 
 [dependencies]
 async-trait.workspace = true
@@ -20,13 +20,13 @@ jiff = { workspace = true, features = ["serde"] }
 schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-servo-agent-sdk = { workspace = true, features = ["files"] }
+servo-agent-plugin-sdk = { workspace = true, features = ["files"] }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
 
 [dev-dependencies]
 futures.workspace = true
 # Tests construct registries and session state with the host-side SDK APIs.
-servo-agent-sdk = { workspace = true, features = ["host", "process"] }
+servo-agent-plugin-sdk = { workspace = true, features = ["host", "process"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util"] }
 

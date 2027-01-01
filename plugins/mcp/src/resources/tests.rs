@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_sdk::reference_block;
+use servo_agent_plugin_sdk::reference_block;
 
 #[test]
 fn a_resource_that_a_prompt_holds_is_a_block() {

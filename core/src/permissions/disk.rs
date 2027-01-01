@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::NAMES_IGNORE_CASE;
+use servo_agent_plugin_sdk::NAMES_IGNORE_CASE;
 
 /// How many files are looked at for one line. A test has to make that many.
 pub(super) const MOST: usize = if cfg!(test) { 500 } else { 10_000 };

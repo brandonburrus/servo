@@ -2,8 +2,8 @@
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::protocol::ExecOutcome;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::ExecOutcome;
+use servo_agent_plugin_sdk::{
     AssistantBlock, CommittedPayload, ContentPart, FinishReason, HistoryPage, InvocationId, MsgId,
     ReportedAgent, ReqId, ServedBy, ToolCall, TurnId, Usage,
 };
@@ -59,7 +59,7 @@ impl Log {
             panic!("a reply comes last");
         };
         let models = models.iter().map(|&model| model.to_owned()).collect();
-        let routed = servo_agent_sdk::protocol::Routed::new(router, models);
+        let routed = servo_agent_plugin_sdk::protocol::Routed::new(router, models);
         *served = Some(ServedBy::default().with_routed(Some(routed)));
         self
     }
@@ -153,7 +153,7 @@ impl Log {
 
     /// The model is asked for a reply.
     pub(crate) fn asks(&mut self) -> &mut Self {
-        let hash = || servo_agent_sdk::Sha256Hex::new("0".repeat(64));
+        let hash = || servo_agent_plugin_sdk::Sha256Hex::new("0".repeat(64));
         self.add(CommittedPayload::ModelRequest {
             shared_prompt: None,
             turn_id: TurnId::from("turn"),
@@ -180,7 +180,7 @@ impl Log {
             cache_key: None,
             max_output_tokens: None,
             thinking_digest: None,
-            dialect: servo_agent_sdk::Dialect::default(),
+            dialect: servo_agent_plugin_sdk::Dialect::default(),
         })
     }
 
@@ -203,7 +203,7 @@ impl Log {
             outcome: outcome(call, exit),
             parts: Vec::new(),
             annotations: Vec::new(),
-            shell: servo_agent_sdk::protocol::ShellRecord::default(),
+            shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
         })
     }
 
@@ -309,7 +309,7 @@ fn outcome(id: &str, exit: i32) -> ExecOutcome {
 pub(crate) fn opened(page: HistoryPage, transcript: TranscriptVerbosity) -> App {
     let mut app = App::new("a/model".to_owned(), History::at(None));
     app.opened("/work/project");
-    app.palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    app.palette = Palette::new(servo_agent_plugin_sdk::palette::Theme::dark(), true, false);
     app.transcript = transcript;
     replay(&mut app, page, &[]);
     app

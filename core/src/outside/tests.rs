@@ -29,7 +29,7 @@ fn a_name_that_could_be_more_than_a_name_is_refused() {
 fn each_message_has_a_token_of_its_own() {
     let one = fenced("mail", Vec::new(), "hello".to_owned());
     let two = fenced("mail", Vec::new(), "hello".to_owned());
-    assert_eq!(servo_agent_sdk::outside_words(&one), &one[1..2]);
+    assert_eq!(servo_agent_plugin_sdk::outside_words(&one), &one[1..2]);
     assert_eq!(one[1], two[1]);
     assert_ne!(one[0], two[0]);
     assert_ne!(one[2], two[2]);

@@ -4,11 +4,11 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use servo_agent_sdk::packages::{
+use servo_agent_plugin_sdk::packages::{
     ListedPackage, PackageAdmin, PackageAnswers, PackageFound, PackageInside, PackageListing,
     PackageOffer, PackageSetting, PackageShelf, PackageState, PackageVariable,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserRowKind, BrowserSource, BrowserView, ConfigApply,
     Error, FrontendServices, OpenPage, Page, PageAction, PageAnswer, PageChoice, PageField,
     PageKey, PagePart, PageQuestion, Result, Role, SessionHandle, Sheet, readable_size,

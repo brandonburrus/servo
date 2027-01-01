@@ -10,7 +10,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BlobRef, ContextPolicy, Error, Event, EventPayload, ExecChild, Executor, ExecutorInfo,
     HANDOFF_PURPOSE, Provider, Result, SpawnSpec, ToolDefinition,
 };

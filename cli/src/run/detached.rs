@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use serde_json::json;
-use servo_agent_sdk::{RunTerms, SessionId, Warning};
+use servo_agent_plugin_sdk::{RunTerms, SessionId, Warning};
 use tokio_util::sync::CancellationToken;
 
 use super::{Chosen, INTERRUPTED, Left, forked, noted, task_and_schema, warn, watch_interrupt};

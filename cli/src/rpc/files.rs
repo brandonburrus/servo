@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use servo_agent_core::browse::Stamp;
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     AttachFile, FileContent, FileList, FileToAttach, FilesChanged, FindFiles, FoundFiles,
     ListFiles, ReadFile, WatchFiles, WriteFile, WrittenFile,
 };
-use servo_agent_sdk::{EmptyResult, Error};
+use servo_agent_plugin_sdk::{EmptyResult, Error};
 use tokio::task::JoinHandle;
 
 use super::workspaces::{Places, Result, beside};

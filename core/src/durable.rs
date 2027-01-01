@@ -10,10 +10,10 @@ use std::io::{self, BufRead as _, BufReader, Read as _};
 use std::path::Path;
 use std::time::Duration;
 
-pub(crate) use servo_agent_sdk::helpers::files::{
+pub(crate) use servo_agent_plugin_sdk::helpers::files::{
     FileLock, create_private as open_new, lock_file as lock_exclusive, open_private,
 };
-use servo_agent_sdk::helpers::files::{Replace, Sync};
+use servo_agent_plugin_sdk::helpers::files::{Replace, Sync};
 
 /// How long a change to the config or the trust store waits for the lock on it.
 ///

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandActivity, Error, FrontendServices, HelpEntry, HelpSection, PermissionMode, Result,
     SessionHandle, SessionRef as _, SlashCommand, SlashCommandEntry, SlashCommandOptions,
     TakesHandoff,
@@ -106,7 +106,7 @@ async fn goes_back(desk: &Desk) {
 }
 
 /// The words of the first prompt that the session at `index` was sent.
-async fn first_prompt(desk: &Desk, index: usize) -> servo_agent_sdk::Input {
+async fn first_prompt(desk: &Desk, index: usize) -> servo_agent_plugin_sdk::Input {
     desk.until("a prompt", |desk| {
         desk.host.did().iter().any(|did| did.starts_with("send "))
     })

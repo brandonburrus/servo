@@ -45,7 +45,7 @@ fn finish(deltas: &[ModelDelta]) -> (&str, &Usage) {
 fn thinking(index: u32, text: &str, opaque: Option<Value>) -> ModelDelta {
     ModelDelta::Reasoning(
         ReasoningDelta::new(text)
-            .with_field(Some(servo_agent_sdk::ReasoningField::Native))
+            .with_field(Some(servo_agent_plugin_sdk::ReasoningField::Native))
             .with_block(Some(index))
             .with_opaque(opaque.map(ProviderOpaque::new)),
     )

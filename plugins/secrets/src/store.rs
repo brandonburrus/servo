@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use keyring_core::Error as KeyringError;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, Result, SECRET_PREFIX, SecretEntry, SecretError, SecretName, SecretStore, SecretValue,
 };
 

@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ConfiguredProvider, FrontendServices as _, FrontendStart, ImportAdmin, OfferedModel,
     OfferedPrice, PermissionMode, ProviderAdded, ProviderChoices, ProviderRemoved, Result,
     ReviewerChoice, ReviewerChoices, SessionHandle,

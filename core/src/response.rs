@@ -5,7 +5,7 @@ use std::io;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AssistantBlock, BlobRef, EventPayload, FinishReason, Message, MsgId, ReasoningField, ReqId,
     SessionId, ToolCall, Usage,
 };

@@ -8,7 +8,7 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use servo_agent_sdk::resolve_links;
+use servo_agent_plugin_sdk::resolve_links;
 
 use super::find::{FindWord, read_find};
 use super::git;

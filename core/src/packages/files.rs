@@ -12,7 +12,7 @@ use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt 
 use std::path::{Component, Path, PathBuf};
 
 use icu_normalizer::ComposingNormalizerBorrowed;
-use servo_agent_sdk::Sha256Hex;
+use servo_agent_plugin_sdk::Sha256Hex;
 use sha2::{Digest as _, Sha256};
 
 use super::PackageError;

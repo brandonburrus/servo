@@ -1,7 +1,9 @@
 //! The names a person typed in a message, read by the host for a client that only says
 //! where they are.
 
-use servo_agent_sdk::{CommandActivity, ContentPart, Excerpt, SlashCommandOptions, mention_block};
+use servo_agent_plugin_sdk::{
+    CommandActivity, ContentPart, Excerpt, SlashCommandOptions, mention_block,
+};
 
 use super::*;
 
@@ -14,7 +16,7 @@ pub(super) fn one(name: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>> {
 pub(super) fn said(events: &[Event]) -> Vec<String> {
     let said = events.iter().filter_map(|event| match &event.payload {
         EventPayload::UserMessage { content, .. } => content.iter().find_map(|part| match part {
-            servo_agent_sdk::ContentPart::Text { text } => Some(text.clone()),
+            servo_agent_plugin_sdk::ContentPart::Text { text } => Some(text.clone()),
             _ => None,
         }),
         EventPayload::Warning { code, message, .. }

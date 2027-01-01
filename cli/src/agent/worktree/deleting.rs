@@ -9,9 +9,9 @@ use std::rc::Rc;
 
 use servo_agent_core::SessionStore;
 use servo_agent_core::storage::{Contents, Going, GoingBranch, GoingRef, GoingWorktree};
+use servo_agent_plugin_sdk::{HookPoint, SessionId, Stays, shown_path};
 use servo_agent_plugin_worktree::git::agent::{self, Branch};
 use servo_agent_plugin_worktree::git::{self, Checkout};
-use servo_agent_sdk::{HookPoint, SessionId, Stays, shown_path};
 
 use super::{Confined, Ground, ran};
 use crate::app::{self, Given};
@@ -221,7 +221,7 @@ pub(crate) fn remove(
         match ground.hooks.may_remove(removal, faults) {
             Said::Go => {}
             Said::Blocked(reason) => {
-                kept.push(servo_agent_sdk::Kept::new(
+                kept.push(servo_agent_plugin_sdk::Kept::new(
                     shown_path(&gone.path, home.as_deref()),
                     reason,
                 ));

@@ -8,7 +8,9 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use servo_agent_sdk::{Delivery, Error, Input, QueueId, Result, SessionHandle, TurnId, WatchFrom};
+use servo_agent_plugin_sdk::{
+    Delivery, Error, Input, QueueId, Result, SessionHandle, TurnId, WatchFrom,
+};
 use tokio::time::Instant;
 
 use super::placing::Outgoing;

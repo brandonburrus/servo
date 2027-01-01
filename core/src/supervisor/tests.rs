@@ -26,12 +26,12 @@ impl ExecChild for FakeChild {
         Box::new(tokio::io::empty())
     }
 
-    fn signal_group(&self, signal: Signal) -> servo_agent_sdk::Result<()> {
+    fn signal_group(&self, signal: Signal) -> servo_agent_plugin_sdk::Result<()> {
         self.signals.lock().unwrap().push(signal);
         Ok(())
     }
 
-    fn guard(&self, path: &Path) -> servo_agent_sdk::Result<()> {
+    fn guard(&self, path: &Path) -> servo_agent_plugin_sdk::Result<()> {
         if self.record_fails {
             return Err(Error::Process("cannot write the record".to_owned()));
         }
@@ -39,7 +39,7 @@ impl ExecChild for FakeChild {
         Ok(())
     }
 
-    async fn wait(&mut self) -> servo_agent_sdk::Result<ExitStatus> {
+    async fn wait(&mut self) -> servo_agent_plugin_sdk::Result<ExitStatus> {
         if let Some(gate) = &self.gate {
             gate.notified().await;
         }

@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
-use servo_agent_sdk::Usage;
-use servo_agent_sdk::protocol::AnswerError;
+use servo_agent_plugin_sdk::Usage;
+use servo_agent_plugin_sdk::protocol::AnswerError;
 
 use super::*;
 

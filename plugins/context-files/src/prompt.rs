@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::PromptEnv;
-use servo_agent_sdk::{InstructionSource, PromptBlock, PromptContribution, PromptEntry};
+use servo_agent_plugin_sdk::protocol::PromptEnv;
+use servo_agent_plugin_sdk::{InstructionSource, PromptBlock, PromptContribution, PromptEntry};
 
 use crate::Config;
 use crate::files::{self, Seen, Shown};

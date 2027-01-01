@@ -1,6 +1,6 @@
 use super::*;
 use crate::testing::{World, until, widget};
-use servo_agent_sdk::WidgetPlace;
+use servo_agent_plugin_sdk::WidgetPlace;
 
 const LINE: &str = r#","line":"top""#;
 const TICKS: &str = r#"  [ "$method" = tick ] && show '{"line":["ticks sk-secret"]}'"#;

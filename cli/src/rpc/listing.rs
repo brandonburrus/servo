@@ -12,14 +12,14 @@ use servo_agent_core::connection::{Lane, Outbound, encode_tell};
 use servo_agent_core::host::{HostFiles, HostRecord, HostState, NewsKind};
 use servo_agent_core::{SessionIndex, SessionStore, is_chat, storage};
 use servo_agent_plugin_github as github;
-use servo_agent_plugin_worktree::git;
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     LIST_LIMIT, LastEvent, LastEventKind, ListSessions, Now, RunState, RunningRow, RunningSessions,
     SessionList, SessionRow, SessionsChanged,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AttentionKind, Ended, Error, PLUGIN_STATE_DIR, Result, SessionId, SessionMeta,
 };
+use servo_agent_plugin_worktree::git;
 
 use super::workspaces::{self, Roots};
 use crate::host::unseen;

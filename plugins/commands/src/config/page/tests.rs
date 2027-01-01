@@ -1,5 +1,5 @@
 use serde_json::json;
-use servo_agent_sdk::ConfigOverridden;
+use servo_agent_plugin_sdk::ConfigOverridden;
 
 use super::*;
 

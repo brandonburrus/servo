@@ -4,7 +4,7 @@
 //! the error carries the cause where it knows one. Generic failures cannot name
 //! a remedy on their own: the callsite that knows the operation supplies one.
 
-use servo_agent_sdk::Error;
+use servo_agent_plugin_sdk::Error;
 
 /// The specific next step for `error`, or `fallback` when the error is too
 /// generic to name one.

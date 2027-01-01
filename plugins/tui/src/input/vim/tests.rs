@@ -547,7 +547,7 @@ fn a_long_draft_takes_a_command_in_time() {
 fn a_file_goes_through_the_register_the_history_and_the_editor() {
     let files = |input: &Input| input.draft().attachments().len();
     let mut input = field("|look");
-    input.attach(servo_agent_sdk::Attachment::new(
+    input.attach(servo_agent_plugin_sdk::Attachment::new(
         "a.png",
         b"\x89PNG\r\n\x1a\n1".to_vec(),
     ));

@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_sdk::ProcessExecutor;
+use servo_agent_plugin_sdk::ProcessExecutor;
 use std::sync::Mutex;
 
 /// Says it is a sandbox, and keeps what each spawn was told of the network.
@@ -16,7 +16,7 @@ impl Executor for Told {
 
     fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
         self.1.lock().expect("told").push(spec.offline);
-        Err(servo_agent_sdk::Error::Invalid("a test".to_owned()))
+        Err(servo_agent_plugin_sdk::Error::Invalid("a test".to_owned()))
     }
 }
 

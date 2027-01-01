@@ -8,7 +8,7 @@ use std::cell::RefCell;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Position, Rect};
-use servo_agent_sdk::protocol::WidgetPress;
+use servo_agent_plugin_sdk::protocol::WidgetPress;
 
 /// Where the last draw put what takes a click.
 ///

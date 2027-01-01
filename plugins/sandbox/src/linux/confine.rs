@@ -11,7 +11,7 @@ use seccompiler::{
     BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
     SeccompRule,
 };
-use servo_agent_sdk::{Error, Result};
+use servo_agent_plugin_sdk::{Error, Result};
 
 /// The bit that marks a system call of the x32 ABI, which a 64-bit program can make as well.
 #[cfg(target_arch = "x86_64")]

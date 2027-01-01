@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::io::{self, IsTerminal as _};
 
 use servo_agent_core::SessionStore;
-use servo_agent_sdk::{Deletion, readable_size};
+use servo_agent_plugin_sdk::{Deletion, readable_size};
 
 use super::{fail, store};
 use crate::app::Given;

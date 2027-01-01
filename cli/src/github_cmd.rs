@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use servo_agent_core::ConfigOverride;
 use servo_agent_plugin_github::{Account, SignInProblem, Via};
-use servo_agent_sdk::Role;
+use servo_agent_plugin_sdk::Role;
 
 use crate::app::{host_context, load_from, require_plugin, sources_for};
 use crate::args::{Fail, GitHubArgs};

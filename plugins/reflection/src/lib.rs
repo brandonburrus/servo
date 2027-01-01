@@ -17,8 +17,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use servo_agent_sdk::helpers::words::line;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::words::line;
+use servo_agent_plugin_sdk::{
     HelpTopic, HostContext, Manifest, Memories, MemoryWhat, NarrowRule, Plugin, PluginConfig,
     Registry, Result, SlashCommandOptions,
 };
@@ -189,7 +189,7 @@ impl Plugin for ReflectionPlugin {
 
     #[cfg(feature = "schema")]
     fn config_schema(&self) -> Option<serde_json::Value> {
-        Some(servo_agent_sdk::settings_schema::<settings::Raw>())
+        Some(servo_agent_plugin_sdk::settings_schema::<settings::Raw>())
     }
 }
 

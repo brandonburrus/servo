@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BackgroundProcesses, BrowserCell, BrowserRow, PagePart, PromptAdornment, PromptAdornmentEnv,
     PromptAdornmentSlot, PromptAdornmentSpan, Role, SessionOps, WakeTimer,
 };

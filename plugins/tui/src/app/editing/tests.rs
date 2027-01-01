@@ -1,5 +1,5 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use servo_agent_sdk::{EditingMode, QueuedInput, TurnId, UnsentInput, Withdrawal};
+use servo_agent_plugin_sdk::{EditingMode, QueuedInput, TurnId, UnsentInput, Withdrawal};
 use tokio::sync::oneshot;
 
 use super::*;

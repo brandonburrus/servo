@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::helpers::program;
-use servo_agent_sdk::{Error, Executor, FileHost, FileRule, Result, SpawnSpec, Stdin};
+use servo_agent_plugin_sdk::helpers::program;
+use servo_agent_plugin_sdk::{Error, Executor, FileHost, FileRule, Result, SpawnSpec, Stdin};
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 
 use crate::permissions::Permissions;

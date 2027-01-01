@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use serde_json::json;
-use servo_agent_sdk::QuestionId;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::QuestionId;
+use servo_agent_plugin_sdk::{
     ApprovalPolicy, ApprovalReport, ConfiguredHook, Event, EventPayload, HookOutcome, OnAsk,
     RegisteredHook, Result as PluginResult, RunTerms, SessionId,
 };
@@ -188,7 +188,7 @@ impl ConfiguredHook for Fixed {
     async fn call(
         &self,
         _: HookPayload,
-        _: &servo_agent_sdk::HandlerCtx,
+        _: &servo_agent_plugin_sdk::HandlerCtx,
     ) -> PluginResult<HookOutcome> {
         Ok(self.outcome.clone())
     }
@@ -216,7 +216,7 @@ impl ConfiguredHook for Seer {
     async fn call(
         &self,
         payload: HookPayload,
-        _: &servo_agent_sdk::HandlerCtx,
+        _: &servo_agent_plugin_sdk::HandlerCtx,
     ) -> PluginResult<HookOutcome> {
         self.seen.lock().expect("seen").push(payload);
         Ok(HookOutcome::Continue)

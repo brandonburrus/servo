@@ -7,10 +7,10 @@
 use std::path::Path;
 
 #[cfg(not(unix))]
-use servo_agent_sdk::Error;
+use servo_agent_plugin_sdk::Error;
 #[cfg(unix)]
-use servo_agent_sdk::ProcessExecutor;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::ProcessExecutor;
+use servo_agent_plugin_sdk::{
     Executor, ExecutorContext, ExecutorFactory, ExecutorInfo, NetworkMode, NetworkPolicy, Reaped,
     Result, SandboxPosture, SpawnSpec,
 };
@@ -91,12 +91,12 @@ impl Executor for LocalExecutor {
     }
 
     #[cfg(unix)]
-    fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn servo_agent_sdk::ExecChild>> {
+    fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn servo_agent_plugin_sdk::ExecChild>> {
         self.inner.spawn(spec)
     }
 
     #[cfg(not(unix))]
-    fn spawn(&self, _spec: SpawnSpec) -> Result<Box<dyn servo_agent_sdk::ExecChild>> {
+    fn spawn(&self, _spec: SpawnSpec) -> Result<Box<dyn servo_agent_plugin_sdk::ExecChild>> {
         Err(Error::Invalid(
             "the none executor is unavailable: this build has no process executor".to_owned(),
         ))

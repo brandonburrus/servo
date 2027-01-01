@@ -2,7 +2,7 @@
 //! questions.
 
 use servo_agent_core::connection::RemoteSession;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalBy, EventStream, PermissionAccess, PermissionAnswer, PermissionDecision, PermissionId,
     PermissionMode, PermissionPattern, PermissionVerdict, SessionDriver as _, Standing,
 };

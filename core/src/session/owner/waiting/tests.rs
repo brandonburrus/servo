@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalDecision, ApprovalPolicy, ApprovalReport, CallId, PermissionAnswer, QuestionReply,
     Result as SdkResult, RunTerms,
 };

@@ -11,11 +11,11 @@ use servo_agent_plugin_mcp::{
     self as servers, McpError, Resolved, ServerDef, add_edit, forget_removed_login, is_valid_name,
     logout, parse_server, remove_edit,
 };
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     CancelMcpSignIn, CheckMcpServer, ListMcpServers, McpChecked, McpServerRemoved, McpServers,
     McpSignInPage, McpSignedIn, RemoveMcpServer, SaveMcpServer, SignInToMcp, SignOutOfMcp,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ConfigChange, ConfigScope, EmptyResult, Error, ErrorCode, RpcError, SecretStore, SecretValue,
     Warning,
 };

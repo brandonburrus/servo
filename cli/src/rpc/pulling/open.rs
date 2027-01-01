@@ -10,12 +10,12 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use servo_agent_core::RedactionBoundary;
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     CheckState, ClosedIssue, CommentPlace, NoPulls, OpenPull, OpenPulls, Pull, PullAnswer,
     PullArtifact, PullCheck, PullChecks, PullComment, PullCommit, PullFile, PullFileState,
     PullLabel, PullLeftOut, PullReview, PullState, PullText, ReviewState,
 };
-use servo_agent_sdk::{GitHubProblem, GitHubReader, GitHubRepository, display_safe};
+use servo_agent_plugin_sdk::{GitHubProblem, GitHubReader, GitHubRepository, display_safe};
 
 use super::{Pulling, lasts, title, why};
 

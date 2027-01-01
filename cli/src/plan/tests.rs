@@ -1,6 +1,6 @@
 use super::*;
 use servo_agent_core::{DiscardEvents, SessionStore};
-use servo_agent_sdk::{Command, CommandIo, CommandSpec, Invocation};
+use servo_agent_plugin_sdk::{Command, CommandIo, CommandSpec, Invocation};
 
 /// `servo` run inside the session asks it over the socket, whatever it hosts.
 #[tokio::test]

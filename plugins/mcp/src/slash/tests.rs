@@ -1,12 +1,12 @@
 use async_trait::async_trait;
-use servo_agent_sdk::host::SecretsSlot;
-use servo_agent_sdk::{OpenPage, Page, Registering, SecretsHandle, SwitchTo, Switched};
+use servo_agent_plugin_sdk::host::SecretsSlot;
+use servo_agent_plugin_sdk::{OpenPage, Page, Registering, SecretsHandle, SwitchTo, Switched};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
 use crate::config::{Resolved, Transport};
-use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
+use servo_agent_plugin_sdk::{SessionDriver, SessionOps, SessionRef};
 
 fn words(line: &str) -> Vec<String> {
     split_words(line).expect("the line splits")
@@ -82,7 +82,7 @@ fn a_bare_insecure_flag_does_not_swallow_the_next_flag() {
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ChildSpec, CommandDoc, CreateOpts, EndReason, EventStream, ListFilter, Listing, ModelInfo,
     Opened, PickItem, PluginAdmin, ResumeOpts, SessionId, SessionSnapshot, SessionSurfaces,
     Sessions, SettingChange, SettingEdit, SettingEditReport, Spawned, TurnId, TurnOutcome,
@@ -125,7 +125,10 @@ impl Sessions for Edits {
     async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         Ok(())
     }
-    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+    async fn fork(
+        &self,
+        _opts: servo_agent_plugin_sdk::ForkOpts,
+    ) -> Result<servo_agent_plugin_sdk::Forked> {
         Err(Error::Invalid("this manager cannot fork".to_owned()))
     }
 }
@@ -134,11 +137,15 @@ impl SessionSurfaces for Edits {}
 
 #[async_trait]
 impl PluginAdmin for Edits {
-    async fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
+    async fn plugins(&self) -> Result<Vec<servo_agent_plugin_sdk::PluginListing>> {
         Err(Error::Other("this manager lists no plugins".into()))
     }
 
-    async fn set_plugin_enabled(&self, _: &str, _: bool) -> Result<servo_agent_sdk::PluginToggle> {
+    async fn set_plugin_enabled(
+        &self,
+        _: &str,
+        _: bool,
+    ) -> Result<servo_agent_plugin_sdk::PluginToggle> {
         Err(Error::Other("this manager toggles no plugins".into()))
     }
 
@@ -147,7 +154,7 @@ impl PluginAdmin for Edits {
         _: &Arc<dyn SessionHandle>,
         _: &str,
         _: bool,
-    ) -> Result<servo_agent_sdk::PluginToggle> {
+    ) -> Result<servo_agent_plugin_sdk::PluginToggle> {
         Err(Error::Other("this manager toggles no plugins".into()))
     }
 
@@ -171,7 +178,7 @@ impl PluginAdmin for Edits {
         &self,
         plugin: &str,
         name: &str,
-        definition: &servo_agent_sdk::Sha256Hex,
+        definition: &servo_agent_plugin_sdk::Sha256Hex,
     ) -> Result<()> {
         assert_eq!(plugin, "mcp");
         self.approved
@@ -304,7 +311,7 @@ impl SessionDriver for Idle {
         Err(Error::Other("this session takes no tasks".into()))
     }
 
-    async fn send(&self, _: servo_agent_sdk::Input) -> Result<TurnId> {
+    async fn send(&self, _: servo_agent_plugin_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("this session takes no input".into()))
     }
 
@@ -844,7 +851,7 @@ fn secrets_holding(held: &[&str]) -> (SecretsHandle, Arc<testing::store::MemoryS
 }
 
 fn holds(store: &testing::store::MemoryStore, name: &str) -> bool {
-    use servo_agent_sdk::SecretStore;
+    use servo_agent_plugin_sdk::SecretStore;
     store.get(name).expect("readable").is_some()
 }
 
@@ -948,16 +955,16 @@ async fn removing_needs_one_name_and_only_the_scope_flag() {
 /// A store whose delete takes long enough to notice if it blocks the runtime.
 struct SlowDelete;
 
-impl servo_agent_sdk::SecretStore for SlowDelete {
+impl servo_agent_plugin_sdk::SecretStore for SlowDelete {
     fn id(&self) -> &str {
         "slow"
     }
 
-    fn get(&self, _: &str) -> Result<Option<servo_agent_sdk::SecretValue>> {
+    fn get(&self, _: &str) -> Result<Option<servo_agent_plugin_sdk::SecretValue>> {
         Ok(None)
     }
 
-    fn set(&self, _: &str, _: &servo_agent_sdk::SecretValue) -> Result<()> {
+    fn set(&self, _: &str, _: &servo_agent_plugin_sdk::SecretValue) -> Result<()> {
         Ok(())
     }
 
@@ -966,7 +973,7 @@ impl servo_agent_sdk::SecretStore for SlowDelete {
         Ok(true)
     }
 
-    fn list(&self) -> Result<Vec<servo_agent_sdk::SecretEntry>> {
+    fn list(&self) -> Result<Vec<servo_agent_plugin_sdk::SecretEntry>> {
         Ok(Vec::new())
     }
 }
@@ -974,7 +981,7 @@ impl servo_agent_sdk::SecretStore for SlowDelete {
 /// A locked keychain blocks only its own call, not the surface drawing around it.
 #[tokio::test(flavor = "current_thread")]
 async fn removing_a_login_does_not_block_the_async_runtime() {
-    let slot = servo_agent_sdk::host::SecretsSlot::new();
+    let slot = servo_agent_plugin_sdk::host::SecretsSlot::new();
     slot.provide(Some(Arc::new(SlowDelete)));
     let slash = command(remote(&["demo"]), Fake::serving(), slot.handle());
     let said = Said::new();
@@ -1178,16 +1185,16 @@ fn a_build_with_no_secret_store_has_no_login_to_forget() {
 /// A store whose deletes fail, as a locked keychain's do.
 struct Locked;
 
-impl servo_agent_sdk::SecretStore for Locked {
+impl servo_agent_plugin_sdk::SecretStore for Locked {
     fn id(&self) -> &str {
         "locked"
     }
 
-    fn get(&self, _: &str) -> Result<Option<servo_agent_sdk::SecretValue>> {
+    fn get(&self, _: &str) -> Result<Option<servo_agent_plugin_sdk::SecretValue>> {
         Ok(None)
     }
 
-    fn set(&self, _: &str, _: &servo_agent_sdk::SecretValue) -> Result<()> {
+    fn set(&self, _: &str, _: &servo_agent_plugin_sdk::SecretValue) -> Result<()> {
         Ok(())
     }
 
@@ -1195,7 +1202,7 @@ impl servo_agent_sdk::SecretStore for Locked {
         Err(Error::Other("the keychain is locked".into()))
     }
 
-    fn list(&self) -> Result<Vec<servo_agent_sdk::SecretEntry>> {
+    fn list(&self) -> Result<Vec<servo_agent_plugin_sdk::SecretEntry>> {
         Ok(Vec::new())
     }
 }
@@ -1351,12 +1358,13 @@ fn the_command_documents_each_form_as_a_subcommand() {
 
 #[test]
 fn the_plugin_registers_the_command_beside_the_servers_it_configures() {
-    let mut registry = servo_agent_sdk::Registry::new("mcp");
+    let mut registry = servo_agent_plugin_sdk::Registry::new("mcp");
     let plugin = crate::plugin::plugin_with(Arc::new(Fake::serving()));
 
-    futures::FutureExt::now_or_never(
-        plugin.register(&mut registry, &servo_agent_sdk::PluginConfig::default()),
-    )
+    futures::FutureExt::now_or_never(plugin.register(
+        &mut registry,
+        &servo_agent_plugin_sdk::PluginConfig::default(),
+    ))
     .expect("registration waits on nothing")
     .expect("an empty config registers");
 

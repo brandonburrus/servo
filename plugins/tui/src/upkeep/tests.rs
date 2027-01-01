@@ -1,5 +1,5 @@
-use servo_agent_sdk::protocol::TurnReason;
-use servo_agent_sdk::{ChangeSet, ChangeStatus, ChangedFile, Presentation, Rows};
+use servo_agent_plugin_sdk::protocol::TurnReason;
+use servo_agent_plugin_sdk::{ChangeSet, ChangeStatus, ChangedFile, Presentation, Rows};
 
 use super::*;
 use crate::agents::fake::FakeTree;
@@ -92,7 +92,7 @@ async fn a_turn_says_what_it_changed_once_it_ended_here() {
 fn nothing_is_asked_that_no_line_shows() {
     let tree = FakeTree::of([]);
     let mut app = surface();
-    let bare = Rows::default().with_titleline(servo_agent_sdk::Row::Parts {
+    let bare = Rows::default().with_titleline(servo_agent_plugin_sdk::Row::Parts {
         left: Vec::new(),
         center: Vec::new(),
         right: Vec::new(),

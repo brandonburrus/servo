@@ -5,8 +5,8 @@ use std::time::Duration;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::protocol::{ContextUse, MsgId, Routed, TransientPayload, TurnReason};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{ContextUse, MsgId, Routed, TransientPayload, TurnReason};
+use servo_agent_plugin_sdk::{
     CommittedPayload, ContentPart, Event, ModelNames, Presentation, ReqId, Row, RowEntry,
     RowTemplate, Rows, StreamItem, ThinkingVerbosity, TurnId,
 };
@@ -417,7 +417,7 @@ fn the_room_past_the_end_stays_when_a_message_is_sent() {
     let mut seen = vec![first(&frame(&mut app, 80, 24))];
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     seen.push(first(&frame(&mut app, 80, 24)));
-    app.sent(&servo_agent_sdk::Input::new(words));
+    app.sent(&servo_agent_plugin_sdk::Input::new(words));
     seen.push(first(&frame(&mut app, 80, 24)));
     app.apply(asked(words));
     seen.push(first(&frame(&mut app, 80, 24)));
@@ -468,7 +468,7 @@ fn who_waits_for_whom_is_said_above_the_prompt() {
             .iter()
             .map(|(title, needs)| ((*title).to_owned(), *needs));
         let by = by.iter().map(|title| (*title).to_owned());
-        app.waits = servo_agent_sdk::SessionWaits::new(on.collect(), by.collect());
+        app.waits = servo_agent_plugin_sdk::SessionWaits::new(on.collect(), by.collect());
         let rows = frame(&mut app, 100, 20);
         let row = rows.iter().find(|row| row.contains('&'));
         row.map(|row| row.trim().to_owned()).unwrap_or_default()
@@ -537,8 +537,8 @@ fn a_completion_list_shows_as_many_as_config_says() {
 fn a_changed_permission_mode_is_said_once() {
     let mut app = plain();
     for mode in [
-        servo_agent_sdk::PermissionMode::Manual,
-        servo_agent_sdk::PermissionMode::Auto,
+        servo_agent_plugin_sdk::PermissionMode::Manual,
+        servo_agent_plugin_sdk::PermissionMode::Auto,
     ] {
         app.mode = mode;
         app.say_mode();
@@ -597,7 +597,7 @@ fn first_message(app: &mut App) -> (usize, usize) {
 /// and the rows of a view that follows never come back down.
 #[test]
 fn steering_does_not_scroll_the_transcript() {
-    use servo_agent_sdk::Delivery;
+    use servo_agent_plugin_sdk::Delivery;
 
     for (up, notches) in [(true, 0), (true, 1), (true, 3), (true, 12), (false, 1)] {
         for draft in ["short", "one\ntwo\nthree\nfour"] {

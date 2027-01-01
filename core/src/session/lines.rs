@@ -12,8 +12,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use servo_agent_sdk::paths::{CACHE_DIR, PLUGIN_STATE_DIR};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::paths::{CACHE_DIR, PLUGIN_STATE_DIR};
+use servo_agent_plugin_sdk::{
     BashArgs, BashCall, CallId, Error, Executor, ExitStatus, HookPayload, HookPoint,
     LINE_OUTPUT_MAX, LineFile, LineOutcome, LineRan, LineTap, PermissionCause, PermissionItem,
     PermissionVerdict, PluginLine, Result, SpawnSpec, StartRequest,
@@ -347,7 +347,7 @@ impl LineHost {
             _ => child.stop(DEFAULT_GRACE).await,
         };
         // Nothing that it left running outlives the step it was for.
-        let _ = child.signal_group(servo_agent_sdk::Signal::Kill);
+        let _ = child.signal_group(servo_agent_plugin_sdk::Signal::Kill);
         stdout.rest().await;
         let end = match (end, stdout.lost()) {
             (End::Exited, Some(why)) => End::Stopped(why),

@@ -9,7 +9,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AttentionKind, BackgroundProcesses, EventPayload, OwnerNeed, OwnerNews, Standing,
     StatusContribution, StopKind, StoppedBy, TransientPayload, TurnReason,
 };

@@ -1,6 +1,6 @@
 use serde_json::json;
-use servo_agent_sdk::HostContext;
-use servo_agent_sdk::packages::{Package, PackageAgent, PackageSkill, Packages};
+use servo_agent_plugin_sdk::HostContext;
+use servo_agent_plugin_sdk::packages::{Package, PackageAgent, PackageSkill, Packages};
 
 use super::*;
 use crate::settings::Settings;

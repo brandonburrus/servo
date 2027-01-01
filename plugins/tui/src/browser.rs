@@ -13,8 +13,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use servo_agent_sdk as sdk;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk as sdk;
+use servo_agent_plugin_sdk::{
     BrowserRow, BrowserRowKind, BrowserSheets, PageAct, PageAction, PageKey, PagePart, PagePreview,
     Sheet,
 };

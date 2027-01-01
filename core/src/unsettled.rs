@@ -5,7 +5,7 @@
 //! listed here only. A process that is gone answers none of them, so whoever goes on from
 //! such a log closes them first.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalId, CallId, CommittedPayload, Escalation, Event,
     EventPayload, GrantDecision, GrantId, InvocationId, PermissionDecision, PermissionId,
     QuestionId, QuestionOutcome,

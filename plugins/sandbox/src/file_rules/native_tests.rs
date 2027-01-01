@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Capabilities, ExecChild, Executor, ExecutorContext, ExecutorFactory as _, FileAccess, FileRule,
     Grant, PathGlob, PermissionAccess, PermissionVerdict, SpawnSpec,
 };

@@ -1,4 +1,4 @@
-use servo_agent_sdk::palette::{Palette, Theme};
+use servo_agent_plugin_sdk::palette::{Palette, Theme};
 
 use super::*;
 use crate::verbs::{BARE, VERBS};

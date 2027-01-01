@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::palette::Role;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Role;
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, CommandActivity, Completion,
     FrontendServices, Page, PagePart, PageRow, Result, SessionHandle, Sheet, SlashCommand,
     SlashCommandEntry, SlashCommandOptions,

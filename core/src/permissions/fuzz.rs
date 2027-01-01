@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandGlob, EarlierCommand, FileRule, PathGlob, PermissionAccess, PermissionMode,
     PermissionVerdict, ReviewPlace, Said, Speaker,
 };

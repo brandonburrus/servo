@@ -4,8 +4,8 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::helpers::front_matter;
-use servo_agent_sdk::{PermissionMode, ReasoningEffort, SessionId};
+use servo_agent_plugin_sdk::helpers::front_matter;
+use servo_agent_plugin_sdk::{PermissionMode, ReasoningEffort, SessionId};
 
 use crate::check::Check;
 use crate::limits::Limits;

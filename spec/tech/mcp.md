@@ -654,7 +654,7 @@ needs. How they are shown, and how a call from one is decided, is in
 
 ## SDK seams
 
-The plugin uses these additive `servo-agent-sdk` contributions, documented in
+The plugin uses these additive `servo-agent-plugin-sdk` contributions, documented in
 the [plugin system](plugin-system.md):
 
 - `Command::help`, for help computed when asked.

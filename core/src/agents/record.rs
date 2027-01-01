@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentState, ChildSpawnSpec, Event, EventPayload, Message, SessionId, TurnId, TurnReason,
 };
 
@@ -261,7 +261,7 @@ pub(crate) fn words_for(events: &[Event], owed: &Owed) -> Option<String> {
     let events = own(events);
     let first = owed.after.as_ref().map_or(0, |turn| end_of(events, turn));
     let last = end_of(events, owed.turn.as_ref()?);
-    servo_agent_sdk::Transcript::from_events_ref(events.get(first..last)?)
+    servo_agent_plugin_sdk::Transcript::from_events_ref(events.get(first..last)?)
         .entries()
         .iter()
         .rev()

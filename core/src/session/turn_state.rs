@@ -6,7 +6,7 @@ use super::*;
 
 /// What the model said last in a turn, as the log has it.
 ///
-/// [`TurnOutcome::text`](servo_agent_sdk::TurnOutcome) is made for a screen, so it is
+/// [`TurnOutcome::text`](servo_agent_plugin_sdk::TurnOutcome) is made for a screen, so it is
 /// without the characters that steer a terminal. This has them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]

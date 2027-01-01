@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use serde_json::Value;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Event, EventPayload, Message, ToolCall, Transcript, display_safe, hook_words,
 };
 

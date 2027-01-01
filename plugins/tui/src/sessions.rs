@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crossterm::event::{KeyEvent, KeyEventKind, MouseEvent};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Deletion, Ended, Error, FoundSession, Machine, PickItem, Result, RunningSession, SearchItem,
     SessionId, SessionMeta,
 };

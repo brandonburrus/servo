@@ -4,7 +4,7 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
-use servo_agent_sdk::{DEFAULT_BACKGROUND_LOG_CAP, Error, PluginConfig, Result};
+use servo_agent_plugin_sdk::{DEFAULT_BACKGROUND_LOG_CAP, Error, PluginConfig, Result};
 
 /// The plugin's id: its top-level config key and the name its session state
 /// directory takes under `plugins/`.

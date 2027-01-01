@@ -13,9 +13,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::helpers::git::{Checkout, HostGit, is_branch};
-use servo_agent_sdk::helpers::program::{self, Limits};
-use servo_agent_sdk::{FileDiff, LineSide};
+use servo_agent_plugin_sdk::helpers::git::{Checkout, HostGit, is_branch};
+use servo_agent_plugin_sdk::helpers::program::{self, Limits};
+use servo_agent_plugin_sdk::{FileDiff, LineSide};
 
 use crate::files;
 use crate::suggest::{Does, Edit, diff};

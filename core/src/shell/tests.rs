@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use async_trait::async_trait;
-use servo_agent_sdk::ExecChild;
+use servo_agent_plugin_sdk::ExecChild;
 
 use super::*;
 use crate::exec::LocalExecutor;
@@ -95,7 +95,7 @@ fn a_coloured_line_is_kept_whole_for_the_surface() {
     let view = view(raw.as_bytes(), 16384, 400);
     assert_eq!(view.text(None, None), raw);
     assert_eq!(
-        servo_agent_sdk::without_escapes(&view.text(None, None)),
+        servo_agent_plugin_sdk::without_escapes(&view.text(None, None)),
         "ok one\nFAILED two\n"
     );
     assert!(
@@ -133,7 +133,7 @@ fn a_cut_output_counts_the_lines_it_kept() {
     }
     let view = view(text.as_bytes(), 16384, 400);
     let drawn = view.text(None, None);
-    let model = servo_agent_sdk::without_escapes(&drawn);
+    let model = servo_agent_plugin_sdk::without_escapes(&drawn);
     assert!(!model.contains('\u{1b}'), "{model:?}");
     let shown = view.head.lines().count() + view.tail.lines().count();
     let dropped = view
@@ -175,7 +175,7 @@ fn the_environment_is_stripped_and_augmented() {
             ("SERVO_TOKEN".to_owned(), "secret".to_owned()),
             ("TERM".to_owned(), "xterm".to_owned()),
         ],
-        &servo_agent_sdk::default_env_allow(),
+        &servo_agent_plugin_sdk::default_env_allow(),
         &["HOME".to_owned()],
         &[("SERVO_SESSION_ID".to_owned(), "abc".to_owned())],
     );
@@ -627,11 +627,11 @@ impl ExecChild for StubChild {
         Box::new(tokio::io::empty())
     }
 
-    fn signal_group(&self, _: Signal) -> servo_agent_sdk::Result<()> {
+    fn signal_group(&self, _: Signal) -> servo_agent_plugin_sdk::Result<()> {
         Ok(())
     }
 
-    fn guard(&self, path: &Path) -> servo_agent_sdk::Result<()> {
+    fn guard(&self, path: &Path) -> servo_agent_plugin_sdk::Result<()> {
         if self.fails {
             return Err(Error::Process("the record cannot be written".to_owned()));
         }
@@ -642,7 +642,7 @@ impl ExecChild for StubChild {
         Ok(())
     }
 
-    async fn wait(&mut self) -> servo_agent_sdk::Result<ExitStatus> {
+    async fn wait(&mut self) -> servo_agent_plugin_sdk::Result<ExitStatus> {
         Ok(ExitStatus::new(Some(0), None))
     }
 }
@@ -668,8 +668,8 @@ impl Executor for Ordered {
         "ordered"
     }
 
-    fn info(&self) -> servo_agent_sdk::ExecutorInfo {
-        servo_agent_sdk::ExecutorInfo::new(false, "ordered")
+    fn info(&self) -> servo_agent_plugin_sdk::ExecutorInfo {
+        servo_agent_plugin_sdk::ExecutorInfo::new(false, "ordered")
     }
 
     fn prepare(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
@@ -679,7 +679,7 @@ impl Executor for Ordered {
         })
     }
 
-    fn spawn(&self, spec: SpawnSpec) -> servo_agent_sdk::Result<Box<dyn ExecChild>> {
+    fn spawn(&self, spec: SpawnSpec) -> servo_agent_plugin_sdk::Result<Box<dyn ExecChild>> {
         self.steps.lock().expect("steps").push("spawn");
         LocalExecutor::new().spawn(spec)
     }
@@ -1091,12 +1091,12 @@ fn scratch(name: &str) -> PathBuf {
 #[tokio::test]
 async fn a_saved_binary_output_without_a_secret_is_unchanged_under_a_redactor() {
     struct Masks;
-    impl servo_agent_sdk::Redactor for Masks {
+    impl servo_agent_plugin_sdk::Redactor for Masks {
         fn id(&self) -> &str {
             "masks"
         }
-        fn redact(&self, text: &str, _: &[String]) -> servo_agent_sdk::Redaction {
-            servo_agent_sdk::Redaction::new(
+        fn redact(&self, text: &str, _: &[String]) -> servo_agent_plugin_sdk::Redaction {
+            servo_agent_plugin_sdk::Redaction::new(
                 text.replace("hunter2", "[redacted]"),
                 text.matches("hunter2").count(),
             )
@@ -1528,7 +1528,9 @@ async fn a_redacted_spill_past_its_cap_stays_capped_redacted_and_clean() {
     settings.max_output_bytes = 120;
     let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
     let boundary = crate::plugins::RedactionBoundary::new(
-        Some(Arc::new(servo_agent_sdk::redaction::PatternRedactor::new())),
+        Some(Arc::new(
+            servo_agent_plugin_sdk::redaction::PatternRedactor::new(),
+        )),
         None,
     );
     let pass = boundary.pass();
@@ -1576,7 +1578,9 @@ fn redacting_shell(root: &Path, outputs: &Path) -> (Shell, Option<crate::plugins
     settings.inline_output_lines = 1;
     let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
     let boundary = crate::plugins::RedactionBoundary::new(
-        Some(Arc::new(servo_agent_sdk::redaction::PatternRedactor::new())),
+        Some(Arc::new(
+            servo_agent_plugin_sdk::redaction::PatternRedactor::new(),
+        )),
         None,
     );
     boundary.add_seeds([PLANTED]);
@@ -1836,7 +1840,7 @@ fn a_reconcile_pass_settles_records_and_reports_the_ones_it_cannot() {
 #[tokio::test]
 async fn pausing_a_call_clock_holds_its_deadline_and_excludes_paused_time() {
     let clocks = Arc::new(CallClocks::default());
-    let call_id = servo_agent_sdk::CallId::from("call_paused");
+    let call_id = servo_agent_plugin_sdk::CallId::from("call_paused");
     let registration = clocks.register(&call_id);
     let clock = clocks.clock(&call_id).expect("registered");
     clock.arm(Duration::from_millis(80));
@@ -1900,7 +1904,7 @@ async fn a_paused_shell_is_not_killed_until_the_clock_resumes() {
     let dir = tempfile::tempdir().expect("a temporary directory");
     let shell = shell(dir.path());
     let clocks = Arc::new(CallClocks::default());
-    let call_id = servo_agent_sdk::CallId::from("call_shell_pause");
+    let call_id = servo_agent_plugin_sdk::CallId::from("call_shell_pause");
     let registration = clocks.register(&call_id);
     let clock = clocks.clock(&call_id).expect("registered");
     let task_clock = Arc::clone(&clock);
@@ -2196,7 +2200,7 @@ async fn a_command_sees_its_session_and_temp_directories() {
 
 #[tokio::test]
 async fn a_withheld_variable_reaches_neither_later_commands_nor_background_jobs() {
-    use servo_agent_sdk::BackgroundProcesses as _;
+    use servo_agent_plugin_sdk::BackgroundProcesses as _;
 
     let root = tempfile::tempdir().expect("temp dir");
     let mut settings = ShellSettings::new(root.path());
@@ -2247,8 +2251,8 @@ async fn a_withheld_variable_reaches_neither_later_commands_nor_background_jobs(
 /// The variables are lent only as far as the config lets commands have them.
 #[tokio::test]
 async fn commands_and_jobs_have_what_the_attached_surface_lends() {
-    use servo_agent_sdk::BackgroundProcesses as _;
-    use servo_agent_sdk::protocol::connection::SurfaceEnv;
+    use servo_agent_plugin_sdk::BackgroundProcesses as _;
+    use servo_agent_plugin_sdk::protocol::connection::SurfaceEnv;
 
     let root = tempfile::tempdir().expect("temp dir");
     let mut settings = ShellSettings::new(root.path());
@@ -2296,7 +2300,7 @@ async fn no_full_output_is_saved_while_the_disk_is_nearly_full() {
         crate::SessionStore::new(root.path()),
         crate::storage::Kinds::default(),
         crate::StorageConfig::default(),
-        servo_agent_sdk::SessionId::from("sess_1"),
+        servo_agent_plugin_sdk::SessionId::from("sess_1"),
     );
     shell.set_room(Arc::new(room.with_free(|| Some(1000))));
 

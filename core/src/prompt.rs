@@ -12,10 +12,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use changes::Piece;
-use servo_agent_sdk::PromptEnv;
+use servo_agent_plugin_sdk::PromptEnv;
 
 use crate::child::Reach;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Contributions, InstructionSource, PromptBlock, PromptContribution, PromptEntry, PromptLayout,
     PromptSection,
 };
@@ -523,7 +523,7 @@ fn unannounced<'a>(before: &str, after: &'a str) -> &'a str {
     }
 }
 
-pub use servo_agent_sdk::estimate_tokens;
+pub use servo_agent_plugin_sdk::estimate_tokens;
 
 /// The base prompt, as a contribution core registers.
 ///
@@ -601,7 +601,7 @@ pub struct HostBlock {
     /// What the size breakdown calls it.
     pub id: String,
     /// Where it goes, on the scale of
-    /// [`PromptContribution::order`](servo_agent_sdk::PromptContribution::order).
+    /// [`PromptContribution::order`](servo_agent_plugin_sdk::PromptContribution::order).
     pub order: i32,
     pub text: String,
 }

@@ -2,7 +2,7 @@
 //! prompt cache belongs to, for the providers that take one.
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{ModelRequest, Result, WireRequest};
+use servo_agent_plugin_sdk::{ModelRequest, Result, WireRequest};
 
 pub(super) fn encode_body(
     model: &str,

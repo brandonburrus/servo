@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Denial, Error, ExecutorContext, FileAccess, FileRule, PathGlob, PathMatcher, PathPlaces,
     PermissionAccess, PermissionVerdict, Result, SpawnSpec,
 };

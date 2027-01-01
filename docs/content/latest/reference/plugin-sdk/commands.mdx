@@ -300,7 +300,7 @@ path.
 
 ## Related
 
-- [Servo SDK](/reference/plugin-sdk/)
+- [Servo Plugin SDK](/reference/plugin-sdk/)
 - [Registration](/reference/plugin-sdk/registration/)
 - [Servo Protocol](/reference/servo-protocol/)
 - [Errors](/reference/plugin-sdk/errors/)
@@ -311,7 +311,7 @@ A command that counts its arguments and writes to stdout:
 
 ```rust
 use async_trait::async_trait;
-use servo_agent_sdk::{Command, CommandIo, CommandSpec, Invocation, Result};
+use servo_agent_plugin_sdk::{Command, CommandIo, CommandSpec, Invocation, Result};
 use tokio::io::AsyncWriteExt;
 
 struct Count;
@@ -331,7 +331,7 @@ impl Command for Count {
         io.stdout()
             .write_all(line.as_bytes())
             .await
-            .map_err(|error| servo_agent_sdk::Error::Other(error.to_string()))?;
+            .map_err(|error| servo_agent_plugin_sdk::Error::Other(error.to_string()))?;
         Ok(0)
     }
 }

@@ -14,7 +14,7 @@
 
 use std::collections::VecDeque;
 
-use servo_agent_sdk::TurnReason;
+use servo_agent_plugin_sdk::TurnReason;
 
 use crate::input::Draft;
 

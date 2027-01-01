@@ -14,10 +14,14 @@ mod ssh;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::connection::OnLost;
-use servo_agent_sdk::protocol::rpc::{ListSessions, OpenSession, SessionRow, StartSession, Which};
-use servo_agent_sdk::resume::{self, Named};
-use servo_agent_sdk::{FrontendHost, Machine, ModelNames, Presentation, ResumeTarget, SessionId};
+use servo_agent_plugin_sdk::protocol::connection::OnLost;
+use servo_agent_plugin_sdk::protocol::rpc::{
+    ListSessions, OpenSession, SessionRow, StartSession, Which,
+};
+use servo_agent_plugin_sdk::resume::{self, Named};
+use servo_agent_plugin_sdk::{
+    FrontendHost, Machine, ModelNames, Presentation, ResumeTarget, SessionId,
+};
 
 use self::config::Settings;
 use self::link::Link;
@@ -131,7 +135,7 @@ fn there(folder: &Path, local: Option<&Path>, home: Option<&Path>) -> PathBuf {
         .collect()
 }
 
-fn unread(error: &servo_agent_sdk::Error) -> Fail {
+fn unread(error: &servo_agent_plugin_sdk::Error) -> Fail {
     Fail::of(error, "run servo session ls there").exiting(1)
 }
 

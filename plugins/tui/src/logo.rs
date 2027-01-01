@@ -14,7 +14,7 @@ use std::f32::consts::TAU;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
-use servo_agent_sdk::palette::{Ground, Paint, Palette, Role, Tone};
+use servo_agent_plugin_sdk::palette::{Ground, Paint, Palette, Role, Tone};
 
 use crate::palette_style::PaletteStyle;
 

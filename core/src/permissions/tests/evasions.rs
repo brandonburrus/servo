@@ -392,7 +392,7 @@ fn a_command_named_in_other_letters_is_the_same_command_where_files_ignore_case(
     let found = commands("ENV rm x").expect("it is read");
     assert_eq!(
         found.contains(&"rm x".to_owned()),
-        servo_agent_sdk::NAMES_IGNORE_CASE,
+        servo_agent_plugin_sdk::NAMES_IGNORE_CASE,
         "{found:?}"
     );
 }

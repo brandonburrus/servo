@@ -2,8 +2,8 @@
 
 use std::fmt::Write as _;
 
-use servo_agent_sdk::helpers::front_matter;
-use servo_agent_sdk::is_invisible;
+use servo_agent_plugin_sdk::helpers::front_matter;
+use servo_agent_plugin_sdk::is_invisible;
 use sha2::{Digest as _, Sha256};
 
 /// The most characters of a name.

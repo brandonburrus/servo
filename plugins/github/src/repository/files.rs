@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::Path;
 
-use servo_agent_sdk::helpers::git::Checkout;
+use servo_agent_plugin_sdk::helpers::git::Checkout;
 
 /// The files do not say it plainly.
 #[derive(Debug, PartialEq, Eq)]

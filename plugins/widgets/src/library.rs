@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     OwnWidget, OwnWidgetState, OwnWidgets, SetWidget, TurnOnWidget, WidgetOffer,
 };
-use servo_agent_sdk::{Error, Result, WidgetHost};
+use servo_agent_plugin_sdk::{Error, Result, WidgetHost};
 
 use crate::ask::{Wants, facts};
 use crate::check::{Place, attempt};

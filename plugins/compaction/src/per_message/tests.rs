@@ -1,4 +1,4 @@
-use servo_agent_sdk::{ContextEdit, ContextInfo, SummarizerRequest};
+use servo_agent_plugin_sdk::{ContextEdit, ContextInfo, SummarizerRequest};
 
 use super::*;
 use crate::compact::Outcome;

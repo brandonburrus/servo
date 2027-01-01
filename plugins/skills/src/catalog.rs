@@ -7,7 +7,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_sdk::packages::Package;
+use servo_agent_plugin_sdk::packages::Package;
 
 use crate::files::{self, CommandFiles};
 use crate::settings::Dirs;

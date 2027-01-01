@@ -9,11 +9,11 @@ use servo_agent_core::{
     SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, SessionStore, Shell, ShellSettings,
     StoredLog, fold, render, response,
 };
-use servo_agent_sdk::{Error, Provider};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{Error, Provider};
+use servo_agent_plugin_sdk::{
     EventPayload, FinishReason, Message, ModelDelta, PromptEnv, TurnReason, Usage,
 };
-use servo_agent_sdk::{ReasoningDelta, TextDelta};
+use servo_agent_plugin_sdk::{ReasoningDelta, TextDelta};
 use servo_agent_testkit::{
     DyingSink, FullSink, RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply,
 };
@@ -55,7 +55,7 @@ fn shell(cwd: &Path) -> Shell {
 fn prompt(cwd: &Path) -> Prompt {
     futures::FutureExt::now_or_never(render(
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string()),
-        &servo_agent_sdk::Contributions::default(),
+        &servo_agent_plugin_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
     ))
@@ -116,7 +116,7 @@ async fn a_turn_runs_the_call_and_asks_the_model_again() {
         .find_map(|payload| match payload {
             EventPayload::ToolFinished {
                 outcome:
-                    servo_agent_sdk::protocol::ExecOutcome {
+                    servo_agent_plugin_sdk::protocol::ExecOutcome {
                         exit_code,
                         output_inline,
                         ..
@@ -193,7 +193,7 @@ async fn several_calls_in_one_reply_run_in_order_and_each_gets_one_result() {
         .filter_map(|payload| match payload {
             EventPayload::ToolFinished {
                 call_id,
-                outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
+                outcome: servo_agent_plugin_sdk::protocol::ExecOutcome { output_inline, .. },
                 ..
             } => Some(format!("{call_id}:{output_inline}")),
             _ => None,
@@ -276,7 +276,7 @@ async fn a_command_killed_by_a_signal_reaches_the_model_as_a_failure() {
         sink.payloads().iter().any(|payload| matches!(
             payload,
             EventPayload::ToolFinished {
-                outcome: servo_agent_sdk::protocol::ExecOutcome {
+                outcome: servo_agent_plugin_sdk::protocol::ExecOutcome {
                     exit_code: None,
                     signal: Some(15),
                     ..

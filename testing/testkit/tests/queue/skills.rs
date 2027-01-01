@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandActivity, CreateOpts, Error, EventPayload, FrontendServices, Input, QueueId,
     RegisteredHook, Result, SessionHandle, SlashCommand, SlashCommandEntry, SlashCommandOptions,
     TurnReason, UserMessageAnswer, UserMessageHook, UserMessageInput,
@@ -362,7 +362,7 @@ impl UserMessageHook for Shown {
     async fn call(
         &self,
         input: UserMessageInput,
-        _: &servo_agent_sdk::SessionCtx,
+        _: &servo_agent_plugin_sdk::SessionCtx,
     ) -> Result<UserMessageAnswer> {
         self.0.lock().unwrap().push(input.input);
         Ok(UserMessageAnswer::unchanged())

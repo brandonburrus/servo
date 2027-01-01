@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use servo_agent_sdk::changes::AROUND;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::changes::AROUND;
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
     ChangeStatus, ChangedFile, FileDiff, LineCounts, Page, PageAction, PageKey, PagePart, Role,
     Sheet,

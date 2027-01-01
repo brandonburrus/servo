@@ -1,7 +1,7 @@
 use crossterm::event::{KeyCode, KeyModifiers, MouseEventKind};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::{FrontendHost, RunningState, SessionLibrary, Sessions, StorageAdmin};
+use servo_agent_plugin_sdk::{FrontendHost, RunningState, SessionLibrary, Sessions, StorageAdmin};
 use std::sync::Arc;
 
 use super::fake::{FakeLibrary, failed, finished, runs, saved};

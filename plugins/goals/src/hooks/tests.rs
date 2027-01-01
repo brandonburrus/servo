@@ -1,8 +1,8 @@
 use super::*;
 use crate::goal::Stands;
 use crate::testing::{World, call, wish};
-use servo_agent_sdk::protocol::{FinishReason, ModelReply, Sha256Hex};
-use servo_agent_sdk::{BashArgs, BashCall, BashOutput, TurnId, TurnReason};
+use servo_agent_plugin_sdk::protocol::{FinishReason, ModelReply, Sha256Hex};
+use servo_agent_plugin_sdk::{BashArgs, BashCall, BashOutput, TurnId, TurnReason};
 
 fn output(id: &str) -> ToolAfterInput {
     let text = "31 passed".to_owned();
@@ -99,7 +99,7 @@ async fn a_turn_sets_the_goal_and_leaves_evidence() {
 
 #[tokio::test]
 async fn a_reload_keeps_what_is_known_and_the_end_lets_go() {
-    use servo_agent_sdk::{EndReason, SessionInfo};
+    use servo_agent_plugin_sdk::{EndReason, SessionInfo};
     let world = World::new();
     let own = Own(Arc::clone(&world.hub));
     let ctx = world.ctx();

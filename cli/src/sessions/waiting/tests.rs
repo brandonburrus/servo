@@ -1,7 +1,7 @@
 use std::io::Write as _;
 use std::path::Path;
 
-use servo_agent_sdk::{Input, SessionRef as _};
+use servo_agent_plugin_sdk::{Input, SessionRef as _};
 use tokio::task::spawn_blocking;
 
 use super::*;

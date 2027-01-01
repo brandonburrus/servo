@@ -6,7 +6,7 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{SESSION_TMP_DIR, WIDGET_STATE_DIR, WIDGETS_DIR, WidgetPlace};
+use servo_agent_plugin_sdk::{SESSION_TMP_DIR, WIDGET_STATE_DIR, WIDGETS_DIR, WidgetPlace};
 
 use crate::folder::{self, Folder};
 use crate::manifest::{Manifest, check_name};

@@ -10,7 +10,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
-use servo_agent_sdk::{GitHubProblem, GitHubReader, GitHubRepository, RunItem};
+use servo_agent_plugin_sdk::{GitHubProblem, GitHubReader, GitHubRepository, RunItem};
 
 use super::{Branches, Found, Known, Missed, Place, Source, TAKEN, listed, many};
 use crate::state::Fix;

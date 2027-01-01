@@ -6,8 +6,8 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
-use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{BrowserCell, BrowserRow, BrowserRowKind, Sheet};
+use servo_agent_plugin_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::{BrowserCell, BrowserRow, BrowserRowKind, Sheet};
 
 use super::lay::{self, Act, Changed, Ink, Layout, Strip, Way, pad};
 use super::{Browser, Raw, Sent, Shape, Spot, Zone};

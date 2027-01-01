@@ -1,4 +1,4 @@
-use servo_agent_sdk::{Presentation, Rows};
+use servo_agent_plugin_sdk::{Presentation, Rows};
 
 use super::*;
 use crate::app::Block;

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Enforce the plugin dependency rule.
 
-A plugin may depend on ``servo-agent-sdk`` and third-party crates, but never on
-``servo-agent-core``, the CLI, another plugin, or any other ``servo-agent-*``
-crate. The test-only fixture plugin is held to the same rule. The check uses the
-resolved dependency graph from ``cargo metadata`` so target-specific tables,
-renamed packages, optional and feature-gated edges, dev/build dependencies, and
-transitive paths cannot hide a forbidden dependency.
+A plugin may depend on ``servo-agent-plugin-sdk``, the ``servo-agent-protocol``
+below it, and third-party crates, but never on ``servo-agent-core``, the CLI,
+another plugin, or any other ``servo-agent-*`` crate. The test-only fixture
+plugin is held to the same rule. The check uses the resolved dependency graph
+from ``cargo metadata`` so target-specific tables, renamed packages, optional
+and feature-gated edges, dev/build dependencies, and transitive paths cannot
+hide a forbidden dependency.
 
 The rule keeps a frontend plugin from linking the terminal frontend into the
 desktop surface, and keeps the MIT/FSL split honest
@@ -23,7 +24,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-ALLOWED = {"servo-agent-sdk"}
+ALLOWED = {"servo-agent-plugin-sdk", "servo-agent-protocol"}
 PREFIX = "servo-agent"
 
 

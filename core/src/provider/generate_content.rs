@@ -7,7 +7,7 @@
 
 use reqwest::Url;
 use serde_json::{Map, Value};
-use servo_agent_sdk::{Error, Result};
+use servo_agent_plugin_sdk::{Error, Result};
 
 use crate::config::{CacheMode, GENERATE_CONTENT_API};
 use crate::provider::api::{Api, any_forced_call, list_as, send_as};
@@ -58,7 +58,7 @@ fn url(base_url: &str, model: &str, stream: bool) -> Result<(String, String)> {
     let unusable = || {
         Error::Invalid(format!(
             "{} is not a base_url a request can be sent to",
-            servo_agent_sdk::redacted_url(base_url)
+            servo_agent_plugin_sdk::redacted_url(base_url)
         ))
     };
     // A URL parser drops tabs and newlines, which would let one hide a `..`.

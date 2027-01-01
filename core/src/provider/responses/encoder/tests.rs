@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AssistantBlock, BlobRef, CallId, ContentPart, Dialect, Media, Message, ModelRequest,
     ProviderOpaque, ReasoningEffort, TextBlock, ToolCall, ToolDefinition,
 };

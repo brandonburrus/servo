@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, QuestionOutcome, QuestionReply, QuestionRequest, Result, display_safe,
 };
 

@@ -3,9 +3,11 @@
 use std::io;
 
 use serde::Serialize;
-use servo_agent_sdk::protocol::{Message, ModelRequest};
-use servo_agent_sdk::{LimitReached, Pricing, Spend, SpendLimit, estimate_tokens};
-pub(crate) use servo_agent_sdk::{calibration, format_count as grouped, format_usd as usd, scaled};
+use servo_agent_plugin_sdk::protocol::{Message, ModelRequest};
+use servo_agent_plugin_sdk::{LimitReached, Pricing, Spend, SpendLimit, estimate_tokens};
+pub(crate) use servo_agent_plugin_sdk::{
+    calibration, format_count as grouped, format_usd as usd, scaled,
+};
 
 use crate::cost;
 use crate::settings::Limits;

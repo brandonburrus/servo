@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::json;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AssistantBlock, CallId, CommittedPayload, ContentPart, Event, EventPayload, ExecOutcome,
     FinishReason, MsgId, ReqId, ShellRecord, ToolCall, TurnId, TurnReason, Usage,
 };
@@ -278,7 +278,7 @@ mod tests {
         });
         assert_eq!(sessions.count(), 1);
         assert_eq!(crate::agents::record::turn_since(&events, None), Some(turn));
-        let entries = servo_agent_sdk::Transcript::from_events_ref(&events);
+        let entries = servo_agent_plugin_sdk::Transcript::from_events_ref(&events);
         let said: Vec<String> = entries.entries().iter().map(|e| e.message.text()).collect();
         assert!(said.iter().any(|text| text.contains("lib.rs")), "{said:?}");
     }

@@ -1,6 +1,6 @@
 //! Sizing what the summarizer is given to the window it has.
 
-use servo_agent_sdk::ContextInfo;
+use servo_agent_plugin_sdk::ContextInfo;
 
 /// How many bytes the summarizer is given for each token of its window: half the
 /// window at four bytes a token, which leaves the other half for the

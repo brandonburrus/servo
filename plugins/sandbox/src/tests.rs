@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 #[cfg(target_os = "macos")]
-use servo_agent_sdk::ReadScope;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::ReadScope;
+use servo_agent_plugin_sdk::{
     HostPort, NetworkDenial, NetworkMode, NetworkPolicy, SessionId, TextRedactor,
 };
 
@@ -580,7 +580,7 @@ fn executor_reports_its_identity_posture_and_reaps_a_missing_guard() {
     let missing = std::env::temp_dir().join(format!("servo-missing-guard-{}", std::process::id()));
     let _ = std::fs::remove_file(&missing);
     let reaped = executor.reap(&missing).expect("reap missing guard");
-    assert!(matches!(reaped, servo_agent_sdk::Reaped::Gone));
+    assert!(matches!(reaped, servo_agent_plugin_sdk::Reaped::Gone));
     drop(executor);
 }
 
@@ -813,7 +813,7 @@ async fn run(
     program: &str,
     args: &[&str],
     env: Vec<(String, String)>,
-) -> (servo_agent_sdk::ExitStatus, String) {
+) -> (servo_agent_plugin_sdk::ExitStatus, String) {
     use tokio::io::AsyncReadExt as _;
     let mut spec = SpawnSpec::new(program, cwd);
     spec.args = args.iter().map(|arg| (*arg).to_owned()).collect();
@@ -835,7 +835,7 @@ async fn run_granted(
     cwd: &Path,
     command: &str,
     grant: Option<Grant>,
-) -> (servo_agent_sdk::ExitStatus, Vec<Denial>) {
+) -> (servo_agent_plugin_sdk::ExitStatus, Vec<Denial>) {
     use tokio::io::AsyncReadExt as _;
     let mut spec = SpawnSpec::new("/bin/sh", cwd);
     spec.args = vec!["-c".to_owned(), command.to_owned()];
@@ -1508,7 +1508,7 @@ fn the_scratch_of_a_widget_can_be_among_the_state_of_widgets() {
     let layout = Layout::from_context(
         &context
             .clone()
-            .with_reads(servo_agent_sdk::ReadScope::Only(Vec::new())),
+            .with_reads(servo_agent_plugin_sdk::ReadScope::Only(Vec::new())),
     );
     assert!(
         layout.writable.contains(&own.join("tmp")),
@@ -4434,7 +4434,7 @@ fn a_denial_is_told_and_written_down_whoever_has_the_record_locked() {
 
     // Another Servo that hangs holds nobody up for long, and the session hears of it all the
     // same.
-    let other = std::fs::File::create(servo_agent_sdk::lock_beside(&path)).expect("opens");
+    let other = std::fs::File::create(servo_agent_plugin_sdk::lock_beside(&path)).expect("opens");
     other.lock().expect("locks");
     let started = Instant::now();
     audit.record("second.test", 443, "not on allowlist", None);
@@ -6521,7 +6521,7 @@ fn the_connect_list_adds_direct_local_rules_and_skips_servo_port_and_denied() {
         only: None,
     };
     let policy = NetworkPolicy::default()
-        .with_connect(vec![3000, 5432, servo_agent_sdk::DEFAULT_WEB_PORT])
+        .with_connect(vec![3000, 5432, servo_agent_plugin_sdk::DEFAULT_WEB_PORT])
         .with_deny(vec![HostPort::parse("localhost:5432").expect("rule")]);
     let rendered = Profile {
         layout,
@@ -6564,9 +6564,13 @@ fn the_broker_finds_nobody_at_a_port_of_the_web_interface() {
     let resolver = Resolver::without_web(Some(home.path().to_owned()));
     let finds = |host: &str, port| !resolver.resolve(host, port).expect("resolved").is_empty();
     assert!(finds("127.0.0.1", 7612));
-    let folder = home.path().join(servo_agent_sdk::WEB_DIR);
+    let folder = home.path().join(servo_agent_plugin_sdk::WEB_DIR);
     std::fs::create_dir(&folder).expect("made");
-    std::fs::write(folder.join(servo_agent_sdk::WEB_PORTS_FILE), "[7612]").expect("written");
+    std::fs::write(
+        folder.join(servo_agent_plugin_sdk::WEB_PORTS_FILE),
+        "[7612]",
+    )
+    .expect("written");
     for host in [
         "localhost",
         "127.0.0.1",
@@ -6588,7 +6592,7 @@ async fn no_command_is_at_a_port_of_the_web_interface() {
     let folder = root
         .path()
         .join("home/.servo")
-        .join(servo_agent_sdk::WEB_DIR);
+        .join(servo_agent_plugin_sdk::WEB_DIR);
     std::fs::create_dir_all(&work).expect("work");
     std::fs::create_dir_all(&folder).expect("home");
     let context = context_in(root.path(), &work)
@@ -6604,7 +6608,7 @@ async fn no_command_is_at_a_port_of_the_web_interface() {
     // It is read for each command, so one that starts later is kept off.
     let [free] = free_ports();
     std::fs::write(
-        folder.join(servo_agent_sdk::WEB_PORTS_FILE),
+        folder.join(servo_agent_plugin_sdk::WEB_PORTS_FILE),
         format!("[{port},{free}]"),
     )
     .expect("written");
@@ -6658,7 +6662,7 @@ async fn a_job_listens_on_the_ports_it_names_and_on_no_other() {
     assert_eq!(found.port, named);
     assert!(found.loopback, "{found:?}");
     server
-        .signal_group(servo_agent_sdk::Signal::Kill)
+        .signal_group(servo_agent_plugin_sdk::Signal::Kill)
         .expect("kill");
     server.wait().await.expect("wait");
 
@@ -6698,7 +6702,7 @@ async fn a_server_on_every_address_is_found_whichever_port_it_took() {
         assert_eq!(found.port, open);
         assert!(!found.loopback, "{found:?}");
         server
-            .signal_group(servo_agent_sdk::Signal::Kill)
+            .signal_group(servo_agent_plugin_sdk::Signal::Kill)
             .expect("kill");
         server.wait().await.expect("wait");
     }
@@ -6813,7 +6817,7 @@ async fn one_grant_is_enough_to_fetch_a_crate() {
 
 /// The first listener on one of `ports`, once there is one.
 #[cfg(target_os = "macos")]
-async fn found_on(executor: &Arc<dyn Executor>, ports: &[u16]) -> servo_agent_sdk::Listener {
+async fn found_on(executor: &Arc<dyn Executor>, ports: &[u16]) -> servo_agent_plugin_sdk::Listener {
     let looked = async {
         loop {
             if let Some(found) = executor.listening(ports).expect("looked up").pop() {

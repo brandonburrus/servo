@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use servo_agent_core::{
     LOGGING_WARNING_MESSAGE, LocalLog, LocalLogHandle, LogLevel, LoggingConfig,
 };
-use servo_agent_sdk::{SessionId, Warning};
+use servo_agent_plugin_sdk::{SessionId, Warning};
 
 const LOGGING_WARNING_HINT: &str =
     "check that the session directory is writable and has free space, then restart servo";

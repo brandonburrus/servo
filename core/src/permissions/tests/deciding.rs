@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Command, CommandGlob, CommandIo, CommandSpec, Invocation, PermissionCause, PermissionItem,
     PermissionMode, PermissionModeSource, PermissionVerdict, Result as SdkResult,
 };
@@ -416,7 +416,7 @@ fn a_file_opened_with_no_command_is_asked_about_in_manual() {
         expected.sort();
         assert_eq!(found, expected, "{line}");
         let mode = manual(&[]).mode_source;
-        assert_eq!(mode, servo_agent_sdk::PermissionModeSource::Default);
+        assert_eq!(mode, servo_agent_plugin_sdk::PermissionModeSource::Default);
     }
     assert!(
         raised("> a", &guarding(&[("rm", ASK)])).is_empty(),
@@ -425,9 +425,9 @@ fn a_file_opened_with_no_command_is_asked_about_in_manual() {
 
     // A rule or an answer about the file settles it.
     let file = |verdict| crate::config::GuardedFile {
-        rule: servo_agent_sdk::FileRule::new(
-            servo_agent_sdk::PathGlob::parse("a").expect("a glob"),
-            servo_agent_sdk::PermissionAccess::Write,
+        rule: servo_agent_plugin_sdk::FileRule::new(
+            servo_agent_plugin_sdk::PathGlob::parse("a").expect("a glob"),
+            servo_agent_plugin_sdk::PermissionAccess::Write,
             verdict,
         ),
         source: None,
@@ -441,8 +441,8 @@ fn a_file_opened_with_no_command_is_asked_about_in_manual() {
     assert_eq!(raised("> a", &with(DENY)), one, "once");
     let answered = Policy {
         answers: vec![crate::permissions::Allowed::File(
-            servo_agent_sdk::PathGlob::parse("/work/app/a").expect("a glob"),
-            servo_agent_sdk::PermissionAccess::Write,
+            servo_agent_plugin_sdk::PathGlob::parse("/work/app/a").expect("a glob"),
+            servo_agent_plugin_sdk::PermissionAccess::Write,
         )],
         ..manual(&[])
     };

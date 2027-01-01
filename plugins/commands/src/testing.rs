@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use futures::StreamExt as _;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalRecord, ApprovalReport, ChildSpec, CommandDoc, ConfigAdmin, ConfigApplied, CreateOpts,
     EndReason, Error, Event, EventPayload, EventStream, FileDiff, ForkChanges, ForkOpts,
     FrontendServices, HistoryPage, ImportReport, Inspection, ListFilter, ModelInfo, ModelOffers,
@@ -60,7 +60,7 @@ pub(crate) struct Fake {
     pub(crate) current: Option<(String, String)>,
     pub(crate) refuse: bool,
     pub(crate) switches: Mutex<Vec<String>>,
-    pub(crate) posture: Option<servo_agent_sdk::SandboxPosture>,
+    pub(crate) posture: Option<servo_agent_plugin_sdk::SandboxPosture>,
     pub(crate) reload_error: bool,
     pub(crate) reasoning: Mutex<ReasoningInfo>,
     pub(crate) refuse_reasoning: bool,
@@ -78,7 +78,7 @@ pub(crate) struct Fake {
     /// The models it offers.
     pub(crate) offers: Option<ModelOffers>,
     /// What decides its commands, which can be changed.
-    pub(crate) deciding: Option<servo_agent_sdk::testing::FakeSession>,
+    pub(crate) deciding: Option<servo_agent_plugin_sdk::testing::FakeSession>,
     /// What it says would become of any command.
     pub(crate) check: Option<PermissionCheck>,
     pub(crate) approvals: Vec<ApprovalRecord>,
@@ -205,13 +205,13 @@ impl SessionRef for Fake {
         0
     }
 
-    fn activity(&self) -> servo_agent_sdk::Activity {
-        servo_agent_sdk::Activity::default()
+    fn activity(&self) -> servo_agent_plugin_sdk::Activity {
+        servo_agent_plugin_sdk::Activity::default()
             .with_busy(self.busy)
             .with_surfaces(self.surfaces)
     }
 
-    fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
+    fn sandbox(&self) -> Option<servo_agent_plugin_sdk::SandboxPosture> {
         self.posture.clone()
     }
 
@@ -272,7 +272,7 @@ impl SessionDriver for Fake {
         Err(Error::Other("this session takes no tasks".into()))
     }
 
-    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
+    async fn send(&self, _input: servo_agent_plugin_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("this session takes no input".into()))
     }
 
@@ -295,16 +295,16 @@ impl SessionDriver for Fake {
         let mut snapshot = SessionSnapshot::default();
         snapshot.approvals.clone_from(&self.approvals);
         if self.finished {
-            snapshot.turns.push(servo_agent_sdk::TurnRecord::new(
+            snapshot.turns.push(servo_agent_plugin_sdk::TurnRecord::new(
                 TurnId::new("turn_1"),
                 Some(TurnReason::Completed),
             ));
         }
         for event in &self.log {
             match &event.payload {
-                EventPayload::TurnStarted { turn_id } => snapshot
-                    .turns
-                    .push(servo_agent_sdk::TurnRecord::new(turn_id.clone(), None)),
+                EventPayload::TurnStarted { turn_id } => snapshot.turns.push(
+                    servo_agent_plugin_sdk::TurnRecord::new(turn_id.clone(), None),
+                ),
                 EventPayload::TurnFinished { reason, .. } => {
                     let last = snapshot.turns.last_mut().expect("a turn that started");
                     last.reason = Some(*reason);
@@ -417,10 +417,10 @@ impl SessionDriver for Fake {
         }
         let hash = "a".repeat(64);
         Ok(ReloadReport::new(
-            servo_agent_sdk::Sha256Hex::new(hash.clone()),
-            servo_agent_sdk::BlobRef::new(format!("sha256:{hash}")),
+            servo_agent_plugin_sdk::Sha256Hex::new(hash.clone()),
+            servo_agent_plugin_sdk::BlobRef::new(format!("sha256:{hash}")),
         )
-        .with_plugins(vec![servo_agent_sdk::PluginRef::new(
+        .with_plugins(vec![servo_agent_plugin_sdk::PluginRef::new(
             "core".into(),
             "1.0.0".into(),
         )])
@@ -446,22 +446,25 @@ pub(crate) struct NoManager;
 
 #[async_trait]
 impl Sessions for NoManager {
-    async fn create(&self, _opts: CreateOpts) -> Result<servo_agent_sdk::Opened> {
+    async fn create(&self, _opts: CreateOpts) -> Result<servo_agent_plugin_sdk::Opened> {
         Err(Error::Other("this manager opens nothing".into()))
     }
 
-    async fn resume(&self, _opts: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+    async fn resume(&self, _opts: ResumeOpts) -> Result<servo_agent_plugin_sdk::Opened> {
         Err(Error::Other("this manager resumes nothing".into()))
     }
 
-    async fn list(&self, _filter: ListFilter) -> Result<servo_agent_sdk::Listing> {
-        Ok(servo_agent_sdk::Listing::default())
+    async fn list(&self, _filter: ListFilter) -> Result<servo_agent_plugin_sdk::Listing> {
+        Ok(servo_agent_plugin_sdk::Listing::default())
     }
 
     async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
         Ok(())
     }
-    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+    async fn fork(
+        &self,
+        _opts: servo_agent_plugin_sdk::ForkOpts,
+    ) -> Result<servo_agent_plugin_sdk::Forked> {
         Err(Error::Invalid("this manager cannot fork".to_owned()))
     }
 }
@@ -477,9 +480,9 @@ pub(crate) struct Manager {
     /// What a fork answers with when it fails; `None` forks.
     pub(crate) fork_fails: Option<String>,
     /// Where a fork says it works, and what else it says.
-    pub(crate) fork_place: Option<(servo_agent_sdk::protocol::ForkWorkspace, Vec<String>)>,
+    pub(crate) fork_place: Option<(servo_agent_plugin_sdk::protocol::ForkWorkspace, Vec<String>)>,
     /// What there is to choose before a fork that names no files.
-    pub(crate) fork_start: servo_agent_sdk::ForkStart,
+    pub(crate) fork_start: servo_agent_plugin_sdk::ForkStart,
     /// The sessions it lists.
     pub(crate) stored: Vec<SessionMeta>,
     /// What it says is new in a fork, the next answer first; the last one stays.
@@ -532,7 +535,7 @@ impl Manager {
             forked: Mutex::new(Vec::new()),
             fork_fails: None,
             fork_place: None,
-            fork_start: servo_agent_sdk::ForkStart::default(),
+            fork_start: servo_agent_plugin_sdk::ForkStart::default(),
             stored: Vec::new(),
             changes: Mutex::default(),
             refusals: Mutex::default(),
@@ -557,7 +560,7 @@ impl Manager {
 
     /// Take the answer this manager was built with, which is spent by the
     /// first call that asks for it.
-    pub(crate) fn answer(&self) -> Result<servo_agent_sdk::Opened> {
+    pub(crate) fn answer(&self) -> Result<servo_agent_plugin_sdk::Opened> {
         match self
             .opened
             .lock()
@@ -565,7 +568,7 @@ impl Manager {
             .take()
         {
             Some(Answer::Opens(session, warnings)) => {
-                Ok(servo_agent_sdk::Opened::new(session).with_warnings(warnings))
+                Ok(servo_agent_plugin_sdk::Opened::new(session).with_warnings(warnings))
             }
             Some(Answer::Fails(error)) => Err(error),
             None => Err(Error::Other("this manager was asked twice".into())),
@@ -575,11 +578,11 @@ impl Manager {
 
 #[async_trait]
 impl Sessions for Manager {
-    async fn create(&self, _opts: CreateOpts) -> Result<servo_agent_sdk::Opened> {
+    async fn create(&self, _opts: CreateOpts) -> Result<servo_agent_plugin_sdk::Opened> {
         self.answer()
     }
 
-    async fn resume(&self, opts: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+    async fn resume(&self, opts: ResumeOpts) -> Result<servo_agent_plugin_sdk::Opened> {
         self.resumed
             .lock()
             .expect("the record is not poisoned")
@@ -587,8 +590,8 @@ impl Sessions for Manager {
         self.answer()
     }
 
-    async fn list(&self, _filter: ListFilter) -> Result<servo_agent_sdk::Listing> {
-        Ok(servo_agent_sdk::Listing::default().with_entries(self.stored.clone()))
+    async fn list(&self, _filter: ListFilter) -> Result<servo_agent_plugin_sdk::Listing> {
+        Ok(servo_agent_plugin_sdk::Listing::default().with_entries(self.stored.clone()))
     }
 
     async fn fork_changes(&self, session: &SessionId) -> Result<ForkChanges> {
@@ -604,7 +607,7 @@ impl Sessions for Manager {
 
     async fn fork_file(&self, changes: &ForkChanges, file: usize) -> Result<FileDiff> {
         match changes.files[file].status {
-            servo_agent_sdk::ChangeStatus::Deleted => Err(Error::Other("no lines".into())),
+            servo_agent_plugin_sdk::ChangeStatus::Deleted => Err(Error::Other("no lines".into())),
             _ => Ok(FileDiff::Binary),
         }
     }
@@ -627,14 +630,14 @@ impl Sessions for Manager {
         Ok(Taken::new("otter", "/work", vec!["a.rs".to_owned()]))
     }
 
-    async fn fork_start(&self, opts: &ForkOpts) -> Result<servo_agent_sdk::ForkStart> {
+    async fn fork_start(&self, opts: &ForkOpts) -> Result<servo_agent_plugin_sdk::ForkStart> {
         Ok(match opts.files.is_some() || opts.here {
-            true => servo_agent_sdk::ForkStart::default(),
+            true => servo_agent_plugin_sdk::ForkStart::default(),
             false => self.fork_start.clone(),
         })
     }
 
-    async fn fork(&self, opts: ForkOpts) -> Result<servo_agent_sdk::Forked> {
+    async fn fork(&self, opts: ForkOpts) -> Result<servo_agent_plugin_sdk::Forked> {
         self.forked
             .lock()
             .expect("the record is not poisoned")
@@ -643,9 +646,9 @@ impl Sessions for Manager {
             return Err(Error::Other(error.clone()));
         }
         let (place, notes) = self.fork_place.clone().unzip();
-        Ok(servo_agent_sdk::Forked::new(
+        Ok(servo_agent_plugin_sdk::Forked::new(
             SessionId::new("forked"),
-            servo_agent_sdk::ForkedFrom::new(
+            servo_agent_plugin_sdk::ForkedFrom::new(
                 SessionId::new(opts.source),
                 opts.turn.unwrap_or(2),
                 9,

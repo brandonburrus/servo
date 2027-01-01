@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use servo_agent_sdk::protocol::{WorkflowAt, time_taken, workflow_step};
+use servo_agent_plugin_sdk::protocol::{WorkflowAt, time_taken, workflow_step};
 
-use servo_agent_sdk::{format_count, format_usd};
+use servo_agent_plugin_sdk::{format_count, format_usd};
 
 use crate::file::{Limits, Workflow};
 use crate::live::{Moment, standing};

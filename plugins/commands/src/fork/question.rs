@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, Error, ForkFiles, ForkStart,
     FrontendServices, Page, PageAction, PageKey, PagePart, Result, Sheet,
 };

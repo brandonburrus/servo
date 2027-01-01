@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::sync::atomic::AtomicUsize;
 use std::task::{Context, Poll};
 
-use servo_agent_sdk::{ExecutorInfo, Stdin};
+use servo_agent_plugin_sdk::{ExecutorInfo, Stdin};
 use tokio::io::ReadBuf;
 
 use super::*;
@@ -188,7 +188,7 @@ struct FakeExecutor {
     prepare_wait: Mutex<PrepareWait>,
     reap_probe: Mutex<Option<(Duration, Arc<ReapProbe>)>>,
     sticky_unverified: Mutex<Option<String>>,
-    listener: Mutex<Option<servo_agent_sdk::Listener>>,
+    listener: Mutex<Option<servo_agent_plugin_sdk::Listener>>,
     /// How many looks at the ports fail before one works.
     failing_looks: AtomicUsize,
     looks: AtomicUsize,
@@ -244,7 +244,7 @@ impl FakeExecutor {
         self
     }
 
-    fn with_listener(self, listener: servo_agent_sdk::Listener) -> Self {
+    fn with_listener(self, listener: servo_agent_plugin_sdk::Listener) -> Self {
         *self.listener.lock().unwrap() = Some(listener);
         self
     }
@@ -259,8 +259,8 @@ impl Executor for FakeExecutor {
         ExecutorInfo::new(true, "fake")
     }
 
-    fn posture(&self) -> servo_agent_sdk::SandboxPosture {
-        servo_agent_sdk::SandboxPosture::new(
+    fn posture(&self) -> servo_agent_plugin_sdk::SandboxPosture {
+        servo_agent_plugin_sdk::SandboxPosture::new(
             "fake".to_owned(),
             true,
             true,
@@ -268,14 +268,14 @@ impl Executor for FakeExecutor {
             None,
             Vec::new(),
             Vec::new(),
-            servo_agent_sdk::NetworkPolicy::default(),
+            servo_agent_plugin_sdk::NetworkPolicy::default(),
             None,
             true,
             0,
         )
     }
 
-    fn listening(&self, ports: &[u16]) -> Result<Vec<servo_agent_sdk::Listener>> {
+    fn listening(&self, ports: &[u16]) -> Result<Vec<servo_agent_plugin_sdk::Listener>> {
         if self.looks.fetch_add(1, Ordering::SeqCst) < self.failing_looks.load(Ordering::SeqCst) {
             return Err(Error::Process("lsof took too long".to_owned()));
         }
@@ -1813,7 +1813,7 @@ async fn stopping_everything_also_settles_guards_no_job_claims() {
 fn redacting(known: &str) -> crate::plugins::RedactionBoundary {
     crate::plugins::RedactionBoundary::new(
         Some(Arc::new(
-            servo_agent_sdk::redaction::PatternRedactor::default(),
+            servo_agent_plugin_sdk::redaction::PatternRedactor::default(),
         )),
         None,
     )
@@ -1888,12 +1888,12 @@ async fn a_value_spanning_lines_stays_out_of_the_log_while_the_job_runs() {
 #[tokio::test]
 async fn a_redactor_that_cannot_stream_withholds_rather_than_writing_raw_bytes() {
     struct Opaque;
-    impl servo_agent_sdk::Redactor for Opaque {
+    impl servo_agent_plugin_sdk::Redactor for Opaque {
         fn id(&self) -> &str {
             "opaque"
         }
-        fn redact(&self, text: &str, _known: &[String]) -> servo_agent_sdk::Redaction {
-            servo_agent_sdk::Redaction::new(text.to_owned(), 0)
+        fn redact(&self, text: &str, _known: &[String]) -> servo_agent_plugin_sdk::Redaction {
+            servo_agent_plugin_sdk::Redaction::new(text.to_owned(), 0)
         }
     }
     let boundary = crate::plugins::RedactionBoundary::new(Some(Arc::new(Opaque)), None);
@@ -2002,7 +2002,7 @@ async fn a_job_that_listens_on_every_address_is_killed_with_its_reason_and_the_o
     let signal = Arc::new(FakeSignal::default());
     let executor = Arc::new(
         FakeExecutor::pushing([SpawnPlan::pending(rx).with_signal(Arc::clone(&signal))])
-            .with_listener(servo_agent_sdk::Listener::new(
+            .with_listener(servo_agent_plugin_sdk::Listener::new(
                 3000,
                 "*",
                 false,
@@ -2011,7 +2011,7 @@ async fn a_job_that_listens_on_every_address_is_killed_with_its_reason_and_the_o
             )),
     );
     let bg = background(executor, root.path());
-    let warnings = Arc::new(Mutex::new(Vec::<servo_agent_sdk::Warning>::new()));
+    let warnings = Arc::new(Mutex::new(Vec::<servo_agent_plugin_sdk::Warning>::new()));
     let sink = Arc::clone(&warnings);
     bg.set_warning_sink(Arc::new(move |warning| {
         sink.lock().unwrap().push(warning);
@@ -2074,7 +2074,7 @@ struct WebAt(u16);
 impl Passes for WebAt {
     fn issue(&self, _: Option<&CallId>) -> JobPass {
         JobPass {
-            files: servo_agent_sdk::FileAccess::Unrestricted,
+            files: servo_agent_plugin_sdk::FileAccess::Unrestricted,
             env: Vec::new(),
             pass: None,
         }

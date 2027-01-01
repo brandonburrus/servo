@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     FaultPolicy, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, RegisteredHook, Registry,
     Result, SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput, ToolAfterAnswer,
     ToolAfterHook, ToolAfterInput, TurnEndAnswer, TurnEndHook, TurnEndInput, TurnStartAnswer,

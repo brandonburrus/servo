@@ -1,8 +1,8 @@
 //! Reading what a session spent, over a connection.
 
 use servo_agent_core::SpendingSources;
-use servo_agent_sdk::protocol::connection::{ReadSpending, ReadSpendingTotals};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::{ReadSpending, ReadSpendingTotals};
+use servo_agent_plugin_sdk::{
     MsgId, SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind, SpendingMessage,
     SpendingReport, SpendingSession, SpendingSource, Usage,
 };

@@ -7,11 +7,13 @@ use std::time::Duration;
 
 use servo_agent_core::connection::RemoteSession;
 use servo_agent_core::{ProjectConfigPolicy, SessionStore};
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     CardChanges, CardFrom, CardText, ReadCard, ReadSession, SessionCard,
 };
-use servo_agent_sdk::view::{BlockKind, BlocksFrom, ReadBlocks};
-use servo_agent_sdk::{ChangeView, ChangedFile, SessionDriver as _, SessionId, SessionRef as _};
+use servo_agent_plugin_sdk::view::{BlockKind, BlocksFrom, ReadBlocks};
+use servo_agent_plugin_sdk::{
+    ChangeView, ChangedFile, SessionDriver as _, SessionId, SessionRef as _,
+};
 
 use super::workspaces::{Result, beside};
 use super::{App, failure, refusal};

@@ -1,4 +1,4 @@
-use servo_agent_sdk::{CallId, ToolCallDelta};
+use servo_agent_plugin_sdk::{CallId, ToolCallDelta};
 
 use super::ComposingCall;
 

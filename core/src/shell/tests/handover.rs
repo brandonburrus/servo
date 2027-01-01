@@ -1,6 +1,6 @@
 //! A command that outlives the default timeout goes on as a background job.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BackgroundProcesses as _, BackgroundState, BackgroundStatus, BackgroundWakeEvent, Redaction,
     Redactor, StreamRedaction,
 };

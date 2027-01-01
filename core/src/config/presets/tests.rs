@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::ListedModel;
+use servo_agent_plugin_sdk::ListedModel;
 
 use super::*;
 use crate::config::{Config, ConfigError, KeySource, Sources, load};

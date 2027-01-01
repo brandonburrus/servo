@@ -5,8 +5,8 @@ use std::ops::{Range, RangeInclusive};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
-use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{LineCounts, LineSide};
+use servo_agent_plugin_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::{LineCounts, LineSide};
 
 use super::{Body, Line, Lines, Row, Run, Shown};
 use crate::clicks::{Clicks, Zone};

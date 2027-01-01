@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::rpc::SuggestionPlace;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::rpc::SuggestionPlace;
+use servo_agent_plugin_sdk::{
     AsideSession, CommandActivity, ConfigAdmin, Error, FrontendServices, Memories, MemoryProblem,
     NewSession, NoticeKind, OpenPage, PageAnswer, PageField, PageQuestion, PastSession, Result,
     SessionHandle, SessionId, SlashCommand, StoredSession, SwitchTo, Warning,

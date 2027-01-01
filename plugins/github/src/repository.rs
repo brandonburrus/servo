@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use servo_agent_sdk::helpers::git::HostGit;
-use servo_agent_sdk::helpers::program::Limits;
+use servo_agent_plugin_sdk::helpers::git::HostGit;
+use servo_agent_plugin_sdk::helpers::program::Limits;
 use tokio::sync::OnceCell;
 
 mod files;

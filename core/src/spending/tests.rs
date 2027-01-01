@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{LimitSource, PriceTable, Pricing, SpendCap};
+use servo_agent_plugin_sdk::{LimitSource, PriceTable, Pricing, SpendCap};
 
 use super::*;
 use crate::child::ChildRequest;
@@ -340,7 +340,7 @@ async fn what_the_run_spent_stays_the_runs_however_often_the_logs_are_read_again
             request.sent();
             request.answered(Bill {
                 model: ModelRef::new("mock", "small"),
-                usage: servo_agent_sdk::Usage::new(10, 0, None, None),
+                usage: servo_agent_plugin_sdk::Usage::new(10, 0, None, None),
                 cache_ttl: None,
             });
         }

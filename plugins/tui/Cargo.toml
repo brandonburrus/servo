@@ -13,7 +13,7 @@ keywords = ["servo", "agent", "tui", "terminal", "ai"]
 categories = ["command-line-interface"]
 
 [dependencies]
-servo-agent-sdk = { workspace = true, features = ["files", "palette", "helpers"] }
+servo-agent-plugin-sdk = { workspace = true, features = ["files", "palette", "helpers"] }
 async-trait.workspace = true
 base64.workspace = true
 crossterm.workspace = true
@@ -36,7 +36,7 @@ unicode-width.workspace = true
 vt-mermaid.workspace = true
 
 [dev-dependencies]
-servo-agent-sdk = { workspace = true, features = ["host", "testing"] }
+servo-agent-plugin-sdk = { workspace = true, features = ["host", "testing"] }
 insta.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

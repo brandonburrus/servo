@@ -8,7 +8,7 @@ use std::io;
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{AttentionKind, Ended, SessionId};
+use servo_agent_plugin_sdk::{AttentionKind, Ended, SessionId};
 
 use super::{ENDED_FILE, SEEN_FILE, SessionStore, StoreError, durable, read_private};
 use crate::clock::{rfc3339_millis, utc_now};

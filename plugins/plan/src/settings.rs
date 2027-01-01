@@ -3,7 +3,7 @@
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::Deserialize;
-use servo_agent_sdk::NarrowRule;
+use servo_agent_plugin_sdk::NarrowRule;
 
 /// The plugin id, which is also the config entry it is switched off under.
 pub const ID: &str = "plan";

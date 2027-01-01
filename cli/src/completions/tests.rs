@@ -407,7 +407,7 @@ fn a_hand_written_list_of_values_has_what_its_source_has() {
     let Value::OneOf(tools) = takes::IMPORT_FROM else {
         panic!("a list");
     };
-    let named: Vec<&str> = servo_agent_sdk::IMPORT_TOOLS
+    let named: Vec<&str> = servo_agent_plugin_sdk::IMPORT_TOOLS
         .iter()
         .map(|(name, _)| *name)
         .collect();

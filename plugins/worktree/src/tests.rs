@@ -1,4 +1,4 @@
-use servo_agent_sdk::{Contributions, HookPoint, NarrowRule};
+use servo_agent_plugin_sdk::{Contributions, HookPoint, NarrowRule};
 
 use super::*;
 

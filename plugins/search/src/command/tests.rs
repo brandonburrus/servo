@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Map, json};
-use servo_agent_sdk::testing::FakeSession;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::testing::FakeSession;
+use servo_agent_plugin_sdk::{
     Asked, CallTimeout, CancellationToken, NetworkMode, NetworkPolicy, QuestionHost, QuestionReply,
     QuestionRequest, SandboxPosture, SecretAnswer, SecretEntry, SecretStore, SecretsSlot,
     SessionId, SessionRef, Spawned, TimeoutPaused,
@@ -157,7 +157,7 @@ impl SessionRef for Session {
 
 #[async_trait]
 impl SessionOps for Session {
-    async fn spawn(&self, spec: servo_agent_sdk::ChildSpec) -> Result<Spawned> {
+    async fn spawn(&self, spec: servo_agent_plugin_sdk::ChildSpec) -> Result<Spawned> {
         self.inner.spawn(spec).await
     }
     async fn log_warning(&self, code: &str, warning: &Warning) -> Result<()> {
@@ -824,7 +824,7 @@ async fn a_page_is_read_through_the_service_that_the_owner_chose() {
         NetworkPolicy::default()
             .with_mode(NetworkMode::Open)
             .with_deny(vec![
-                servo_agent_sdk::HostPort::parse("b.com").expect("a rule"),
+                servo_agent_plugin_sdk::HostPort::parse("b.com").expect("a rule"),
             ]),
     ];
     for network in limits {

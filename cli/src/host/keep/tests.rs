@@ -3,7 +3,7 @@ use std::path::Path;
 use async_trait::async_trait;
 use futures::channel::mpsc::UnboundedSender;
 use servo_agent_core::host::{HostFiles, HostNews, NewsKind, Teller};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Activity, AgentLoad, AttentionKind, ChildSpec, CommittedPayload, Error, Escalation,
     HistoryPage, Input, ModelInfo, Moment, Notifications, QuestionId, Result, RunTells, RunTerms,
     SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, Standing,
@@ -197,7 +197,7 @@ fn question() -> Event {
             multiple: false,
             allow_blank: false,
             own_words: false,
-            look: servo_agent_sdk::QuestionLook::default(),
+            look: servo_agent_plugin_sdk::QuestionLook::default(),
             page: None,
             agent: None,
             steps: Vec::new(),
@@ -639,7 +639,7 @@ fn a_question_is_one_line_in_the_file() {
     let port = CommittedPayload::GrantRequested {
         grant_id: "grant_1".into(),
         call_id: None,
-        request: servo_agent_sdk::GrantRequest::listen(vec![5173], "npm run dev"),
+        request: servo_agent_plugin_sdk::GrantRequest::listen(vec![5173], "npm run dev"),
         agent: None,
     };
     assert_eq!(
@@ -710,7 +710,7 @@ async fn how_work_ended_is_kept_only_while_nobody_is_there() {
     let ends = |told: &mut Told| {
         told.logged = vec![logged(CommittedPayload::ModelError {
             req_id: "req".into(),
-            error_kind: servo_agent_sdk::ErrorKind::new("other"),
+            error_kind: servo_agent_plugin_sdk::ErrorKind::new("other"),
             status: None,
             message: "The provider refused hunter2".to_owned(),
         })];

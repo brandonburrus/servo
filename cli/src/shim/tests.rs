@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 
 use super::*;
-use servo_agent_sdk::{METHOD_OUTPUT, Refusal, RpcError};
+use servo_agent_plugin_sdk::{METHOD_OUTPUT, Refusal, RpcError};
 
 #[test]
 fn the_binary_knows_its_own_name() {

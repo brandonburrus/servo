@@ -7,10 +7,10 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use servo_agent_core::RedactionBoundary;
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     ChangePull, CheckLog, NewPullText, NoPulls, PullChoices, ReadCheckLog, RerunCheck,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ErrorCode, GitHubMethod, GitHubProblem, GitHubReader, GitHubRefusal, GitHubWriter, RpcError,
     display_safe,
 };

@@ -5,7 +5,7 @@ use crate::download::Artifact;
 use crate::models::{Kit, Model};
 use crate::settings::Settings;
 use crate::setup::ModelStatus;
-use servo_agent_sdk::StatusContribution as _;
+use servo_agent_plugin_sdk::StatusContribution as _;
 
 fn kit() -> Kit {
     let file = |name: &str| Artifact {

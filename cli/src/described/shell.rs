@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use servo_agent_core::{DEFAULT_SANDBOX_MODE, LINUX_SANDBOX_MODE, MACOS_SANDBOX_MODE};
-use servo_agent_sdk::protocol::rpc::{DescribedAgent, DescribedShell};
-use servo_agent_sdk::{ExecutorContext, HostPort, ReadScope, SERVO_HOME_DIR};
+use servo_agent_plugin_sdk::protocol::rpc::{DescribedAgent, DescribedShell};
+use servo_agent_plugin_sdk::{ExecutorContext, HostPort, ReadScope, SERVO_HOME_DIR};
 
 use super::refused;
 use crate::args::Fail;
@@ -147,7 +147,7 @@ pub(crate) fn held(mut context: ExecutorContext, agent: &DescribedAgent) -> Exec
     }
     let system = SYSTEM.iter().chain(&CERTIFICATES).map(PathBuf::from);
     // The commands of the session are links to the program that it runs in.
-    let own = servo_agent_sdk::paths::this_program().ok();
+    let own = servo_agent_plugin_sdk::paths::this_program().ok();
     let reads = system.chain(own).chain(agent.skills.iter().cloned());
     let read_only = context.read_only || shell.read_only;
     context

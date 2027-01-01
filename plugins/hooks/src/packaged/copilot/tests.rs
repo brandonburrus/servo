@@ -1,5 +1,5 @@
-use servo_agent_sdk::packages::{PackagePiece, PackageValue};
-use servo_agent_sdk::{ConfiguredHook, HookPoint};
+use servo_agent_plugin_sdk::packages::{PackagePiece, PackageValue};
+use servo_agent_plugin_sdk::{ConfiguredHook, HookPoint};
 
 use super::super::tests::{after, at, before, block, ctx, deny, handler, hook, says};
 use super::*;

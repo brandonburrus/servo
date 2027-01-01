@@ -1,4 +1,4 @@
-use servo_agent_sdk::protocol::rpc::SecretKey;
+use servo_agent_plugin_sdk::protocol::rpc::SecretKey;
 
 use super::*;
 

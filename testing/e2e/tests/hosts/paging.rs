@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::ToolCall;
-use servo_agent_sdk::protocol::connection::History;
+use servo_agent_plugin_sdk::protocol::connection::History;
 
 use super::opening::saved;
 use super::relay::Relay;

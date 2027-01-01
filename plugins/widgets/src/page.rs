@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::json;
-use servo_agent_sdk::protocol::QuestionLine;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::QuestionLine;
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, FrontendServices, NoticeKind,
     OpenPage, Page, PageAct, PageAction, PageAnswer, PageChoice, PageKey, PagePart, PageQuestion,
     PromptAdornmentSpan, Result, Role, SessionHandle, SessionId, Sheet as Behind, WidgetPiece,
@@ -38,8 +38,8 @@ fn spans(row: &WidgetRow, clean: &Clean) -> Vec<PromptAdornmentSpan> {
 }
 
 fn drawn(piece: &WidgetPiece) -> (String, Role) {
-    let role = |color: &Option<servo_agent_sdk::WidgetColor>| {
-        color.map_or(Role::Prose, servo_agent_sdk::WidgetColor::role)
+    let role = |color: &Option<servo_agent_plugin_sdk::WidgetColor>| {
+        color.map_or(Role::Prose, servo_agent_plugin_sdk::WidgetColor::role)
     };
     match piece {
         WidgetPiece::Text { text, color } => (text.clone(), role(color)),

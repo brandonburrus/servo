@@ -5,7 +5,7 @@
 //! again with the results in the transcript. Nothing here branches on the model,
 //! the provider, or the frontend, and nothing runs a loop of its own.
 
-use servo_agent_sdk::{ReasoningDelta, TextBlock, TextDelta};
+use servo_agent_plugin_sdk::{ReasoningDelta, TextBlock, TextDelta};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Write as _};
 use std::ops::{ControlFlow, Range};
@@ -14,11 +14,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::AskingAgent;
-use servo_agent_sdk::BackgroundProcesses;
-use servo_agent_sdk::Media;
-use servo_agent_sdk::NameNote;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::AskingAgent;
+use servo_agent_plugin_sdk::BackgroundProcesses;
+use servo_agent_plugin_sdk::Media;
+use servo_agent_plugin_sdk::NameNote;
+use servo_agent_plugin_sdk::{
     Allowance, AllowedBy, AssistantBlock, AutomationRun, BASH_TOOL_NAME, BashArgs, BlobRef, CallId,
     CommittedPayload, ContentPart, DefaultTimeout, EventPayload, FinishReason, HookPoint, Message,
     ModelDelta, ModelReply, ModelRequest, MsgId, NameSource, OpeningText, OutputAnnotation,
@@ -28,7 +28,7 @@ use servo_agent_sdk::{
     ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry, TransientPayload, TurnId,
     TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
     EndReason, Error, FileRule, HookPayload, IdentityContextPolicy, ModelOffers, ModelRequestInput,
     ModelResponseInput, NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook,
@@ -36,7 +36,7 @@ use servo_agent_sdk::{
     SlashCommandEntry, ToolAfterInput, ToolBeforeInput, TurnEndInput, TurnStartInput,
     UserMessageInput, hook_words, removed_ids,
 };
-use servo_agent_sdk::{ContextEdit, Told};
+use servo_agent_plugin_sdk::{ContextEdit, Told};
 use tokio_util::sync::CancellationToken;
 
 mod backup;
@@ -135,10 +135,10 @@ use crate::store::{TurnLock, is_chat};
 use crate::title::{NameRefusal, chosen_title};
 use crate::tree::Turnstile;
 use crate::view_image;
-use servo_agent_sdk::AttachmentKind;
+use servo_agent_plugin_sdk::AttachmentKind;
 
 /// The version of the `events.jsonl` shape this core writes.
-pub const SCHEMA_VERSION: u32 = servo_agent_sdk::EVENT_SCHEMA_VERSION;
+pub const SCHEMA_VERSION: u32 = servo_agent_plugin_sdk::EVENT_SCHEMA_VERSION;
 
 /// The background jobs of a session, reconciled before it was rebuilt. Whoever opens a session
 /// settles process groups and background guards before it can read the log or build the live
@@ -432,7 +432,7 @@ pub trait Providers: Send + Sync + fmt::Debug {
     /// The model of the owner's own that `choice` is. What a project's files say of models has no part in it.
     fn own_model(
         &self,
-        choice: &servo_agent_sdk::OwnChoice,
+        choice: &servo_agent_plugin_sdk::OwnChoice,
     ) -> Result<crate::own_model::OwnServed> {
         let _ = choice;
         Err(Error::Invalid("this host has no models to ask".to_owned()))
@@ -458,7 +458,7 @@ pub trait Providers: Send + Sync + fmt::Debug {
     fn read_limits_in(
         &self,
         folder: &Path,
-    ) -> Option<servo_agent_sdk::protocol::connection::ReadLimits> {
+    ) -> Option<servo_agent_plugin_sdk::protocol::connection::ReadLimits> {
         let _ = folder;
         None
     }
@@ -1113,7 +1113,7 @@ pub struct Session {
     /// What the log this session was opened from says the owner chose for it.
     remembered: Remembered,
     /// The events of that log which reviews go by, until permissions are set.
-    past: Vec<servo_agent_sdk::Event>,
+    past: Vec<servo_agent_plugin_sdk::Event>,
     /// Timeout clocks of the model calls currently running, shared with the
     /// dispatcher so a question can pause one.
     call_clocks: Arc<CallClocks>,
@@ -1207,7 +1207,7 @@ pub struct Session {
     /// The usage the last reply that counted its input reported: the size of the
     /// context, and what hooks read. Unknown until the first reply lands, unless
     /// a resume finds a reading in the log that still stands.
-    last_usage: Option<servo_agent_sdk::Usage>,
+    last_usage: Option<servo_agent_plugin_sdk::Usage>,
     /// How many entries of the transcript were looked through for the name of a picture file.
     pictures_seen: usize,
     /// What decides how long the provider's cache is asked to keep the next request.
@@ -1516,7 +1516,7 @@ impl Session {
             .then(|| cache_reset_note(&cold))
             .flatten();
         emitter.commit(CommittedPayload::SessionResumed {
-            schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
+            schema_version: servo_agent_plugin_sdk::EVENT_SCHEMA_VERSION,
             recovered_events: recovery.last_seq + recovery.repair.len() as u64,
             dropped_bytes,
             servo_version: settings.servo_version.clone(),
@@ -1808,7 +1808,7 @@ impl Session {
     /// A model switch compares what goes back under the old target with what
     /// goes back under the new one using this, so the notice does not depend on
     /// building or encoding a request the person never sends.
-    fn preview_request(&self, dialect: servo_agent_sdk::Dialect) -> ModelRequest {
+    fn preview_request(&self, dialect: servo_agent_plugin_sdk::Dialect) -> ModelRequest {
         let snapshot = self.context_snapshot();
         let mut request = ModelRequest::new(
             self.prompt.text().to_owned(),
@@ -2332,13 +2332,13 @@ impl Session {
 
     /// Hand the hooks the handle a command running in this session is given, so a
     /// hook can start a child or edit the context as a command can.
-    pub fn set_session_handle(&mut self, handle: Arc<dyn servo_agent_sdk::SessionOps>) {
+    pub fn set_session_handle(&mut self, handle: Arc<dyn servo_agent_plugin_sdk::SessionOps>) {
         self.hooks.set_session_handle(handle);
     }
 
     /// The reentrant hook runner this session's chain exposes to its command handle.
     #[must_use]
-    pub fn hook_runner(&self) -> Arc<dyn servo_agent_sdk::HookRunner> {
+    pub fn hook_runner(&self) -> Arc<dyn servo_agent_plugin_sdk::HookRunner> {
         self.hooks.runner()
     }
 
@@ -2471,8 +2471,8 @@ impl Session {
     /// can read, as the transcript stands now.
     fn sync_context(&self) {
         self.hooks.set_view(
-            servo_agent_sdk::SessionView::default()
-                .with_model(Some(servo_agent_sdk::ModelRef::new(
+            servo_agent_plugin_sdk::SessionView::default()
+                .with_model(Some(servo_agent_plugin_sdk::ModelRef::new(
                     self.settings.provider.clone(),
                     self.settings.model.clone(),
                 )))
@@ -3120,7 +3120,7 @@ impl Session {
     }
 
     /// The snapshot a context policy sees for the current transcript.
-    fn context_snapshot(&self) -> servo_agent_sdk::SessionSnapshot {
+    fn context_snapshot(&self) -> servo_agent_plugin_sdk::SessionSnapshot {
         let mut snapshot = self.emitter.history();
         snapshot.session = Some(self.info());
         snapshot.messages = self.transcript.messages();
@@ -3733,7 +3733,7 @@ impl Session {
     /// How long the provider's cache is asked to keep the next request: as the config says,
     /// else for as long as the session's pauses make it worth. An agent is not kept waiting
     /// by anybody, so it stays with what the provider does by itself.
-    fn cache_ttl(&self) -> Option<servo_agent_sdk::CacheTtl> {
+    fn cache_ttl(&self) -> Option<servo_agent_plugin_sdk::CacheTtl> {
         let profile = &self.settings.reasoning;
         profile.cache_ttl.or_else(|| {
             if !profile.adapts_cache_ttl || self.settings.depth > 0 {
@@ -4536,7 +4536,7 @@ impl Session {
             pass.name(&mut from);
         }
         self.place.outside.store(true, Ordering::SeqCst);
-        let note = servo_agent_sdk::sending_session(&from).map(others::arrived);
+        let note = servo_agent_plugin_sdk::sending_session(&from).map(others::arrived);
         self.record_message(CommittedPayload::OutsideMessage {
             msg_id: MsgId::from(self.mint("msg")),
             content: outside::fenced(&from, attachments, text.clone()),
@@ -5673,7 +5673,7 @@ impl Session {
     /// [`names_the_same_model`] tells them apart. Each other value is named once
     /// per session so a gateway that always answers with its own alias does not
     /// repeat itself on every reply.
-    fn note_served_model(&mut self, served: &servo_agent_sdk::ServedBy) {
+    fn note_served_model(&mut self, served: &servo_agent_plugin_sdk::ServedBy) {
         let Some(model) = served.model.as_deref().filter(|model| !model.is_empty()) else {
             return;
         };
@@ -5703,7 +5703,7 @@ impl Session {
     /// quiet. The newest fingerprint is remembered either way, and a reply that
     /// reports none leaves the remembered one alone: it says nothing about the
     /// backend. A change to a given fingerprint is reported once in a session.
-    fn note_fingerprint(&mut self, served: &servo_agent_sdk::ServedBy) {
+    fn note_fingerprint(&mut self, served: &servo_agent_plugin_sdk::ServedBy) {
         let Some(fingerprint) = served
             .system_fingerprint
             .as_deref()
@@ -6227,7 +6227,7 @@ impl Session {
             shell_reset,
             shell,
             cwd: Some(outcome.cwd.display().to_string()),
-            outcome: servo_agent_sdk::protocol::ExecOutcome::new(
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(
                 output.duration_ms,
                 output.text.clone(),
             )
@@ -6372,7 +6372,7 @@ impl Session {
                 shell_reset: false,
                 shell: ShellRecord::default(),
                 cwd: None,
-                outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, String::new())
+                outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(0, String::new())
                     .with_exit_code(None)
                     .with_signal(None)
                     .with_timed_out(false)
@@ -6473,8 +6473,8 @@ fn cache_reset_note(causes: &[&str]) -> Option<String> {
 /// a request that is not there counts as having carried none, which makes the
 /// reading a stale one as soon as the log holds an edit.
 pub(crate) fn standing_usage(
-    events: &[servo_agent_sdk::Event],
-) -> Option<(servo_agent_sdk::Usage, usize)> {
+    events: &[servo_agent_plugin_sdk::Event],
+) -> Option<(servo_agent_plugin_sdk::Usage, usize)> {
     let (req_id, usage) = events
         .iter()
         .rev()
@@ -6508,7 +6508,7 @@ pub(crate) fn standing_usage(
 }
 
 /// The prompt cache the last request in the log was sent under.
-fn recorded_cache_key(events: &[servo_agent_sdk::Event]) -> Option<String> {
+fn recorded_cache_key(events: &[servo_agent_plugin_sdk::Event]) -> Option<String> {
     events.iter().rev().find_map(|event| match &event.payload {
         EventPayload::ModelRequest { cache_key, .. } => cache_key.clone(),
         _ => None,
@@ -6522,7 +6522,7 @@ fn recorded_cache_key(events: &[servo_agent_sdk::Event]) -> Option<String> {
 /// The level that a resume of the session with `events` gives its `model`, as far as the log
 /// says. Nothing for the model's own default.
 pub(crate) fn chosen_effort(
-    events: &[servo_agent_sdk::Event],
+    events: &[servo_agent_plugin_sdk::Event],
     provider: &str,
     model: &str,
 ) -> Option<ReasoningEffort> {
@@ -6534,7 +6534,9 @@ pub(crate) fn chosen_effort(
 
 /// The explicit efforts a session log remembers for each provider/model.
 #[cfg(test)]
-fn reasoning_memory(events: &[servo_agent_sdk::Event]) -> BTreeMap<ModelKey, ReasoningEffort> {
+fn reasoning_memory(
+    events: &[servo_agent_plugin_sdk::Event],
+) -> BTreeMap<ModelKey, ReasoningEffort> {
     ReasoningMemory::from_events(events).into_map()
 }
 
@@ -6569,7 +6571,7 @@ pub(crate) fn identity_of(settings: &SessionSettings, prompt: &Prompt) -> Commit
 ///
 /// A record that a fork copied from its source is about the source.
 #[must_use]
-pub fn recorded_read_only(events: &[servo_agent_sdk::Event]) -> bool {
+pub fn recorded_read_only(events: &[servo_agent_plugin_sdk::Event]) -> bool {
     let copied_through = copied_through(events);
     events.iter().any(|event| {
         matches!(event.payload, EventPayload::SessionReadOnly {})
@@ -6581,7 +6583,9 @@ pub fn recorded_read_only(events: &[servo_agent_sdk::Event]) -> bool {
 ///
 /// A record that a fork copied from its source is about the source.
 #[must_use]
-pub fn recorded_hold(events: &[servo_agent_sdk::Event]) -> Option<servo_agent_sdk::HoldRequest> {
+pub fn recorded_hold(
+    events: &[servo_agent_plugin_sdk::Event],
+) -> Option<servo_agent_plugin_sdk::HoldRequest> {
     let copied_through = copied_through(events);
     let own = events
         .iter()
@@ -6593,7 +6597,7 @@ pub fn recorded_hold(events: &[servo_agent_sdk::Event]) -> Option<servo_agent_sd
             why,
             places,
             ..
-        } => Some(Some(servo_agent_sdk::HoldRequest::new(
+        } => Some(Some(servo_agent_plugin_sdk::HoldRequest::new(
             plugin.clone(),
             why.clone(),
             places.clone(),
@@ -6608,7 +6612,7 @@ pub fn recorded_hold(events: &[servo_agent_sdk::Event]) -> Option<servo_agent_sd
 ///
 /// A record that a fork copied from its source is about the source.
 #[must_use]
-pub fn recorded_only_command(events: &[servo_agent_sdk::Event]) -> Option<String> {
+pub fn recorded_only_command(events: &[servo_agent_plugin_sdk::Event]) -> Option<String> {
     let copied_through = copied_through(events);
     events.iter().find_map(|event| match &event.payload {
         EventPayload::SessionOnlyCommand { command }
@@ -6622,7 +6626,7 @@ pub fn recorded_only_command(events: &[servo_agent_sdk::Event]) -> Option<String
 
 /// What a plugin opened the session of this log for.
 #[must_use]
-pub fn recorded_purpose(events: &[servo_agent_sdk::Event]) -> Option<String> {
+pub fn recorded_purpose(events: &[servo_agent_plugin_sdk::Event]) -> Option<String> {
     events.iter().find_map(|event| match &event.payload {
         EventPayload::SessionCreated { purpose, .. } => purpose.clone(),
         _ => None,
@@ -6630,7 +6634,7 @@ pub fn recorded_purpose(events: &[servo_agent_sdk::Event]) -> Option<String> {
 }
 
 /// The last record a fork copied from its source, or 0 for a session that is none.
-pub(crate) fn copied_through(events: &[servo_agent_sdk::Event]) -> u64 {
+pub(crate) fn copied_through(events: &[servo_agent_plugin_sdk::Event]) -> u64 {
     events
         .iter()
         .find_map(|event| match &event.payload {
@@ -6689,7 +6693,7 @@ fn unrun_finished(call_id: CallId, note: String) -> CommittedPayload {
         shell_reset: false,
         shell: ShellRecord::default(),
         cwd: None,
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, note.clone())
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(0, note.clone())
             .with_exit_code(None)
             .with_signal(None)
             .with_timed_out(false)
@@ -6754,8 +6758,8 @@ fn chain_for(settings: &SessionSettings, shell: &Shell, emitter: Emitter) -> Hoo
         emitter,
     );
     chain.set_view(
-        servo_agent_sdk::SessionView::default()
-            .with_model(Some(servo_agent_sdk::ModelRef::new(
+        servo_agent_plugin_sdk::SessionView::default()
+            .with_model(Some(servo_agent_plugin_sdk::ModelRef::new(
                 settings.provider.clone(),
                 settings.model.clone(),
             )))

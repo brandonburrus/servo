@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
-use servo_agent_sdk::{SessionControl, SessionId, SessionWaits};
+use servo_agent_plugin_sdk::{SessionControl, SessionId, SessionWaits};
 use tokio::time::Instant;
 
 /// How often the host is asked. It reads files for its answer.

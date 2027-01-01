@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 use futures::{FutureExt as _, StreamExt as _};
 use servo_agent_core::host::{HostFile, HostRecord, HostState};
 use servo_agent_core::rfc3339_millis;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Activity, AttentionKind, CallId, Ended, Event, EventPayload, EventStream, OwnerNeed,
     SessionHandle, StreamItem, TransientPayload, TurnReason, WatchFrom,
 };

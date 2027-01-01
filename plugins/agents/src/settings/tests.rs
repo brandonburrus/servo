@@ -1,5 +1,5 @@
 use serde_json::json;
-use servo_agent_sdk::HostContext;
+use servo_agent_plugin_sdk::HostContext;
 
 use super::*;
 use crate::testing::config;

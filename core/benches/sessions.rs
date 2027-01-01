@@ -12,8 +12,8 @@ use servo_agent_core::search::{Query, search};
 use servo_agent_core::{
     EVENTS_FILE, META_FILE, SessionIndex, SessionStore, StoredConversation, new_session_id,
 };
-use servo_agent_sdk::view::{BlocksFrom, VIEW_LIMIT};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::view::{BlocksFrom, VIEW_LIMIT};
+use servo_agent_plugin_sdk::{
     BlobRef, CommittedPayload, ContentPart, EVENT_SCHEMA_VERSION, Event, MsgId, SessionId,
     SessionMeta, SessionStatus, Sha256Hex,
 };

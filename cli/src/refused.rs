@@ -1,7 +1,7 @@
 //! The commands a run went without, because they needed permission and nobody was
 //! there to give it.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalBy, EventPayload, GrantDecision, GrantId, GrantRequest, PermissionAccess,
     PermissionCause, PermissionDecision, PermissionId, PermissionItem, display_safe,
 };
@@ -115,7 +115,7 @@ fn described(item: &PermissionItem) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use servo_agent_sdk::{PermissionMode, PermissionVerdict};
+    use servo_agent_plugin_sdk::{PermissionMode, PermissionVerdict};
 
     fn command(words: &[Option<&str>], cause: PermissionCause) -> PermissionItem {
         PermissionItem::command(

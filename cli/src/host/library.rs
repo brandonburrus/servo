@@ -12,7 +12,7 @@ use futures::stream::BoxStream;
 use servo_agent_core::connection::RemoteSession;
 use servo_agent_core::host::{HostFiles, HostRecord, HostState};
 use servo_agent_core::{SessionIndex, SessionStore, StoreError, rfc3339_millis, storage};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AttentionKind, Deleted, Deletion, Ended, Error, ExportRequest, HistoryPage, Input, Listing,
     NewSession, Preview, Result, RunningSession, RunningState, SearchStream, SessionDriver as _,
     SessionId, SessionLibrary, SessionMeta, SessionOps as _, SessionQuery, SessionRef as _,

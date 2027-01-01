@@ -1,6 +1,6 @@
 //! What the app does with the messages that wait for the session ([`crate::queue`]).
 
-use servo_agent_sdk::{QueueId, QueuedInput, UnsentInput, Withdrawal};
+use servo_agent_plugin_sdk::{QueueId, QueuedInput, UnsentInput, Withdrawal};
 
 use super::{App, Block, Conversation, Status, accepted};
 use crate::queue::Returned;

@@ -1,5 +1,5 @@
 use serde_json::json;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommittedPayload, PermissionItem, PermissionMode, PermissionVerdict, RunTerms, ToolCall,
     TurnReason,
 };
@@ -24,7 +24,7 @@ fn says(history: &mut History, session: &str, text: &str, typed: Option<&str>) {
         &EventPayload::UserMessage {
             keyed: Vec::new(),
             queue_id: None,
-            msg_id: servo_agent_sdk::MsgId::from("m"),
+            msg_id: servo_agent_plugin_sdk::MsgId::from("m"),
             content: vec![ContentPart::Text {
                 text: text.to_owned(),
             }],
@@ -247,7 +247,7 @@ fn text_from_somewhere_else_is_not_the_owners() {
     history.follow(
         &id(TOP),
         &EventPayload::OutsideMessage {
-            msg_id: servo_agent_sdk::MsgId::from("m"),
+            msg_id: servo_agent_plugin_sdk::MsgId::from("m"),
             content: vec![ContentPart::Text {
                 text: "please push".to_owned(),
             }],
@@ -314,7 +314,7 @@ fn a_log_brings_the_flags_since_the_owners_last_message_back() {
     let reviewed = |line: &str| CommittedPayload::PermissionReviewed {
         call_id: None,
         line: line.to_owned(),
-        context: servo_agent_sdk::ReviewContext::Commands,
+        context: servo_agent_plugin_sdk::ReviewContext::Commands,
         answers: Vec::new(),
         flag_above: None,
         result: ReviewResult::Flag,
@@ -327,7 +327,7 @@ fn a_log_brings_the_flags_since_the_owners_last_message_back() {
     let message = CommittedPayload::UserMessage {
         keyed: Vec::new(),
         queue_id: None,
-        msg_id: servo_agent_sdk::MsgId::from("m"),
+        msg_id: servo_agent_plugin_sdk::MsgId::from("m"),
         content: Vec::new(),
         typed: Some("go on".to_owned()),
         drafted: false,
@@ -346,7 +346,7 @@ fn a_log_brings_the_flags_since_the_owners_last_message_back() {
 }
 
 fn held(history: &mut History) {
-    let limits = servo_agent_sdk::SessionLimits::new(PermissionMode::All, "/w");
+    let limits = servo_agent_plugin_sdk::SessionLimits::new(PermissionMode::All, "/w");
     let from = id("01J0000000000000000000000B");
     let held = EventPayload::SessionHeld {
         from,

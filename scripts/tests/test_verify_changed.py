@@ -111,11 +111,11 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(checker.plan(True, set(), set()), [*checker.ALWAYS, *gates])
 
     def test_a_crate_that_the_invariants_read_adds_them_alone(self) -> None:
-        crate = {"servo-agent-sdk"}
+        crate = {"servo-agent-protocol"}
         commands = checker.plan(False, crate, crate, invariants=True)
         self.assertIn(["task", "invariants"], commands)
         self.assertNotIn(["task", "deny"], commands)
-        for path in ("sdk/src/protocol/event.rs", "cli/src/lib.rs", "action/lib/run.py"):
+        for path in ("protocol/src/event.rs", "cli/src/lib.rs", "action/lib/run.py"):
             self.assertTrue(path.startswith(checker.INVARIANT_PATHS), path)
 
     def test_gate_input_still_verifies_the_changed_crates(self) -> None:

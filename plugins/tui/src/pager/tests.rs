@@ -1,12 +1,12 @@
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::{PageAnswer, PageChoice, PageQuestion, PageRow};
+use servo_agent_plugin_sdk::{PageAnswer, PageChoice, PageQuestion, PageRow};
 
 use super::*;
 
 fn palette() -> &'static Palette {
     static ONCE: std::sync::OnceLock<Palette> = std::sync::OnceLock::new();
-    ONCE.get_or_init(|| Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false))
+    ONCE.get_or_init(|| Palette::new(servo_agent_plugin_sdk::palette::Theme::dark(), true, false))
 }
 
 /// Press `code`, and read the detail it opens, as the command that shows the page does.

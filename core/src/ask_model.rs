@@ -3,7 +3,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_sdk::{Decider as _, Decision, DecisionRequest, Error, Result, cost_of_reply};
+use servo_agent_plugin_sdk::{
+    Decider as _, Decision, DecisionRequest, Error, Result, cost_of_reply,
+};
 
 use crate::config::{ResolvedModel, ReviewerModel};
 use crate::decision::{Asking, Judges, Standby};

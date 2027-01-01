@@ -1,6 +1,6 @@
 //! What the rows of the table come to.
 
-use servo_agent_sdk::{Estimated, SpendingCost, SpendingEntry, UsageRow, counts_as_request};
+use servo_agent_plugin_sdk::{Estimated, SpendingCost, SpendingEntry, UsageRow, counts_as_request};
 
 use super::Place;
 use crate::cost::money;

@@ -1,7 +1,7 @@
 //! What a person sees while older pages arrive, held to a surface that has all of the log.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use servo_agent_sdk::{StreamItem, TurnReason};
+use servo_agent_plugin_sdk::{StreamItem, TurnReason};
 
 use super::log::{BOTH, Dice, Log, frame, opened};
 use super::*;

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use servo_agent_sdk::{ConfigScope, SecretEntry, SecretStore, SecretValue, SecretsSlot};
+use servo_agent_plugin_sdk::{ConfigScope, SecretEntry, SecretStore, SecretValue, SecretsSlot};
 
 use super::*;
 use crate::config::parse_server;
@@ -17,19 +17,19 @@ impl SecretStore for Names {
         "names"
     }
 
-    fn get(&self, name: &str) -> servo_agent_sdk::Result<Option<SecretValue>> {
+    fn get(&self, name: &str) -> servo_agent_plugin_sdk::Result<Option<SecretValue>> {
         panic!("{name} was read");
     }
 
-    fn set(&self, _: &str, _: &SecretValue) -> servo_agent_sdk::Result<()> {
+    fn set(&self, _: &str, _: &SecretValue) -> servo_agent_plugin_sdk::Result<()> {
         Ok(())
     }
 
-    fn remove(&self, _: &str) -> servo_agent_sdk::Result<bool> {
+    fn remove(&self, _: &str) -> servo_agent_plugin_sdk::Result<bool> {
         Ok(false)
     }
 
-    fn list(&self) -> servo_agent_sdk::Result<Vec<SecretEntry>> {
+    fn list(&self) -> servo_agent_plugin_sdk::Result<Vec<SecretEntry>> {
         Ok(self.0.iter().map(|name| SecretEntry::new(*name)).collect())
     }
 }

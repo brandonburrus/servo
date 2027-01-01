@@ -7,7 +7,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandDoc, Error, FrontendServices, HelpEntry, NoticeKind, PickItem, Result, SessionHandle,
     Sessions, SwitchTo, Switched,
 };

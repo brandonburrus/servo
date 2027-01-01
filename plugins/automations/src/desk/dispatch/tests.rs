@@ -1,5 +1,7 @@
 use jiff::Timestamp;
-use servo_agent_sdk::{Answer, Decision, ModelAnswer, RunState, RunStatus, SeenSession, SessionId};
+use servo_agent_plugin_sdk::{
+    Answer, Decision, ModelAnswer, RunState, RunStatus, SeenSession, SessionId,
+};
 
 use super::{MOST, picked};
 use crate::desk::tests::{Office, clock, done};

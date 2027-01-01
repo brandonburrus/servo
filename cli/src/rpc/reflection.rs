@@ -10,11 +10,11 @@ use servo_agent_core::{
     plugin_config,
 };
 use servo_agent_plugin_reflection::{self as reflection, Desk, ProjectConfig};
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     DecideSuggestion, PullSuggestions, ReadReflection, ReadSuggestion, ReflectionReport,
     ReviewSuggestion, SuggestionDecided, SuggestionDetail, SuggestionPull,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandHook, ConfigDraft, EmptyResult, Error, ErrorCode, LOCKS_DIR, PastSession, PluginConfig,
     RpcError, ServiceSlot, SessionLibrary as _, SessionMeta, StricterRule,
 };
@@ -182,7 +182,7 @@ impl OfSources {
     async fn with<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Sources) -> std::result::Result<T, ConfigError> + Send + 'static,
-    ) -> servo_agent_sdk::Result<T> {
+    ) -> servo_agent_plugin_sdk::Result<T> {
         let sources = self.0.clone();
         let done = tokio::task::spawn_blocking(move || work(&sources)).await;
         let done = done.map_err(|error| Error::Other(error.to_string()))?;
@@ -195,7 +195,7 @@ impl ProjectConfig for OfSources {
     async fn draft_rule(
         &self,
         rule: &StricterRule,
-    ) -> servo_agent_sdk::Result<Option<ConfigDraft>> {
+    ) -> servo_agent_plugin_sdk::Result<Option<ConfigDraft>> {
         let rule = rule.clone();
         self.with(move |sources| servo_agent_core::draft_project_rule(sources, &rule))
             .await
@@ -205,13 +205,16 @@ impl ProjectConfig for OfSources {
         &self,
         rule: &StricterRule,
         draft: &ConfigDraft,
-    ) -> servo_agent_sdk::Result<bool> {
+    ) -> servo_agent_plugin_sdk::Result<bool> {
         let (rule, draft) = (rule.clone(), draft.clone());
         self.with(move |sources| servo_agent_core::add_project_rule(sources, &rule, &draft))
             .await
     }
 
-    async fn draft_hook(&self, hook: &CommandHook) -> servo_agent_sdk::Result<Option<ConfigDraft>> {
+    async fn draft_hook(
+        &self,
+        hook: &CommandHook,
+    ) -> servo_agent_plugin_sdk::Result<Option<ConfigDraft>> {
         let hook = hook.clone();
         self.with(move |sources| servo_agent_core::draft_project_hook(sources, &hook))
             .await
@@ -221,7 +224,7 @@ impl ProjectConfig for OfSources {
         &self,
         hook: &CommandHook,
         draft: &ConfigDraft,
-    ) -> servo_agent_sdk::Result<bool> {
+    ) -> servo_agent_plugin_sdk::Result<bool> {
         let (hook, draft) = (hook.clone(), draft.clone());
         self.with(move |sources| servo_agent_core::add_project_hook(sources, &hook, &draft))
             .await
@@ -232,7 +235,7 @@ impl ProjectConfig for OfSources {
         file: &Path,
         old: Option<&str>,
         new: &str,
-    ) -> servo_agent_sdk::Result<bool> {
+    ) -> servo_agent_plugin_sdk::Result<bool> {
         let (file, old, new) = (file.to_path_buf(), old.map(str::to_owned), new.to_owned());
         self.with(move |sources| servo_agent_core::write_project_part(sources, &file, &old, &new))
             .await
@@ -243,7 +246,7 @@ impl ProjectConfig for OfSources {
         file: &Path,
         now: &str,
         was: Option<&str>,
-    ) -> servo_agent_sdk::Result<bool> {
+    ) -> servo_agent_plugin_sdk::Result<bool> {
         let (file, now, was) = (file.to_path_buf(), now.to_owned(), was.map(str::to_owned));
         self.with(move |sources| {
             let store = TrustStore::for_env(&sources.env);

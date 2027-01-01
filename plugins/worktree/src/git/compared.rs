@@ -14,11 +14,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, PoisonError};
 
-use servo_agent_sdk::changes::git::{self as compare, Problem};
-use servo_agent_sdk::{AgentWorktree, ChangedFile, FileDiff, read_unlinked};
+use servo_agent_plugin_sdk::changes::git::{self as compare, Problem};
+use servo_agent_plugin_sdk::{AgentWorktree, ChangedFile, FileDiff, read_unlinked};
 
 use super::agent::{Repo, STARTS, Tree};
-use servo_agent_sdk::helpers::git::HostGit;
+use servo_agent_plugin_sdk::helpers::git::HostGit;
 
 use super::{Checkout, HEAD_COMMIT, Refusal, finished, private_dir, unwritable};
 

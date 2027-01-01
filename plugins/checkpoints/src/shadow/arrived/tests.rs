@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use servo_agent_sdk::TurnId;
+use servo_agent_plugin_sdk::TurnId;
 
 use super::super::{Kind, Since};
 use super::*;
@@ -104,7 +104,7 @@ fn changed_in(shadow: &Shadow, since: Since) -> Vec<(String, u64, u64)> {
         .expect("compares")
         .expect("a start")
         .files;
-    let of = |file: servo_agent_sdk::ChangedFile| {
+    let of = |file: servo_agent_plugin_sdk::ChangedFile| {
         let counts = file.counts.unwrap_or_default();
         (file.path, counts.added, counts.removed)
     };

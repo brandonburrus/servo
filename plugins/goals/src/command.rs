@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{Command, CommandEffect, CommandIo, CommandSpec, Invocation, Result};
+use servo_agent_plugin_sdk::{Command, CommandEffect, CommandIo, CommandSpec, Invocation, Result};
 use tokio::io::AsyncWriteExt as _;
 
 use crate::track::{Hub, Said, Track, now_ms};

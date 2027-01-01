@@ -26,12 +26,12 @@ use servo_agent_core::{
     recorded_read_only, turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalPolicy, ApprovalReport, AutomationRun, ChildSpec, Error, OnAsk, OpenOptions,
     PermissionMode, ReasoningEffort, RunTerms, SessionId, SessionSource, SpendCap, SpendLimit,
     SpendLimits, Warning,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandSpec, NameSource, OpeningText, Plugin, PromptAdornment, Provider, Registering,
     Result as PluginResult, SessionOps, SlashCommandEntry, SlashCommandSource, StatusContribution,
 };
@@ -210,7 +210,7 @@ fn settle_below(store: &SessionStore, parent: &SessionId, recovery: &mut Vec<War
 /// A line for the person, with nothing in it a terminal would act on: the ids and
 /// paths in it come out of files a person can edit.
 fn said(line: String) -> String {
-    servo_agent_sdk::display_safe(&line).into_owned()
+    servo_agent_plugin_sdk::display_safe(&line).into_owned()
 }
 
 fn recovery_warning(message: String, hint: &str) -> Warning {
@@ -364,7 +364,7 @@ impl OpenError {
 
 /// What a frontend is told when the store refuses: a lock names its owner, and
 /// anything else is a failure that is not about the log being busy.
-impl From<OpenError> for servo_agent_sdk::Error {
+impl From<OpenError> for servo_agent_plugin_sdk::Error {
     fn from(error: OpenError) -> Self {
         match error {
             OpenError::Locked(fail) => Self::Locked(fail.message().to_owned()),
@@ -816,11 +816,11 @@ pub(crate) struct Installed {
     pub(crate) opening_texts: Vec<Arc<dyn OpeningText>>,
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
     pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
-    pub(crate) dictations: Vec<Arc<dyn servo_agent_sdk::Dictation>>,
-    pub(crate) auto_merge: Option<Arc<dyn servo_agent_sdk::AutoMerge>>,
-    pub(crate) jobs: Option<Arc<dyn servo_agent_sdk::SessionJobs>>,
-    pub(crate) widgets: Option<Arc<dyn servo_agent_sdk::Widgets>>,
-    pub(crate) workflows: Option<Arc<dyn servo_agent_sdk::SessionWorkflows>>,
+    pub(crate) dictations: Vec<Arc<dyn servo_agent_plugin_sdk::Dictation>>,
+    pub(crate) auto_merge: Option<Arc<dyn servo_agent_plugin_sdk::AutoMerge>>,
+    pub(crate) jobs: Option<Arc<dyn servo_agent_plugin_sdk::SessionJobs>>,
+    pub(crate) widgets: Option<Arc<dyn servo_agent_plugin_sdk::Widgets>>,
+    pub(crate) workflows: Option<Arc<dyn servo_agent_plugin_sdk::SessionWorkflows>>,
 }
 
 impl Installed {
@@ -1580,8 +1580,11 @@ impl SessionRefresher for CliRefresher {
             app::read_at(workspace, self.policy, &self.overrides).map_err(Fail::into_error)?;
         // As the plugin gets them when it registers, without what is the host's.
         let plugins = loaded.prompt_setup().plugins;
-        let config =
-            servo_agent_core::plugin_config(&plugins, plugin, &servo_agent_sdk::HostContext::new());
+        let config = servo_agent_core::plugin_config(
+            &plugins,
+            plugin,
+            &servo_agent_plugin_sdk::HostContext::new(),
+        );
         Ok(config.settings().clone())
     }
 

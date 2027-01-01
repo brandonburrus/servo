@@ -22,7 +22,7 @@ where
         (self.0)("graphql")
     }
 
-    async fn password(&self) -> Result<servo_agent_sdk::SecretValue, GitHubProblem> {
+    async fn password(&self) -> Result<servo_agent_plugin_sdk::SecretValue, GitHubProblem> {
         Err(GitHubProblem::NoSuch)
     }
 }
@@ -100,7 +100,7 @@ impl GitHubWriter for Refusing {
         Err(self.0.clone())
     }
 
-    async fn password(&self) -> Result<servo_agent_sdk::SecretValue, GitHubProblem> {
+    async fn password(&self) -> Result<servo_agent_plugin_sdk::SecretValue, GitHubProblem> {
         Err(self.0.problem.clone())
     }
 }

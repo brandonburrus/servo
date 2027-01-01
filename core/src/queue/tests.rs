@@ -1,6 +1,6 @@
 use std::io;
 
-use servo_agent_sdk::{BlobRef, Event, EventPayload, EventSink, Input, TurnReason};
+use servo_agent_plugin_sdk::{BlobRef, Event, EventPayload, EventSink, Input, TurnReason};
 
 use super::*;
 

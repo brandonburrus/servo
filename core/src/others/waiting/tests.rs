@@ -1,4 +1,4 @@
-use servo_agent_sdk::PermissionMode;
+use servo_agent_plugin_sdk::PermissionMode;
 
 use super::*;
 
@@ -73,7 +73,7 @@ fn a_turn_says_how_the_session_ended_and_never_has_a_reply_whose_limits_do_not_h
         assert_eq!(text, said);
         assert!(matches!(trigger, WakeTrigger::Session { how: told, .. } if told == how));
     }
-    let limits = servo_agent_sdk::SessionLimits::new(PermissionMode::All, "/w");
+    let limits = servo_agent_plugin_sdk::SessionLimits::new(PermissionMode::All, "/w");
     let reply = SessionReply::new("31 tests pass.", limits, None, 20);
     let came = Came::Ended(Box::new(SessionWaited::new(
         SessionEnd::Finished,

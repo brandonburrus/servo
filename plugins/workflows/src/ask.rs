@@ -4,8 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::protocol::{WorkflowNews, workflow_title};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{WorkflowNews, workflow_title};
+use servo_agent_plugin_sdk::{
     CancellationToken, OwnTurn, QuestionReply, QuestionRequest, Result, SessionOps,
 };
 
@@ -233,7 +233,7 @@ impl Allowed {
             fs::write(state.join(ALLOWED), text)
         });
         kept.map_err(|error| {
-            servo_agent_sdk::Error::Other(format!("the start could not be kept: {error}"))
+            servo_agent_plugin_sdk::Error::Other(format!("the start could not be kept: {error}"))
         })
     }
 

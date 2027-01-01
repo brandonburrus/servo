@@ -9,8 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::helpers::files::FileLock;
-use servo_agent_sdk::{PLUGIN_STATE_DIR, SESSIONS_DIR, SessionId};
+use servo_agent_plugin_sdk::helpers::files::FileLock;
+use servo_agent_plugin_sdk::{PLUGIN_STATE_DIR, SESSIONS_DIR, SessionId};
 
 use crate::files;
 use crate::suggest::Offered;

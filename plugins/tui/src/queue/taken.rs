@@ -7,7 +7,7 @@
 //! list, and can say so before it answers for the line that the message was made of. What it
 //! says meanwhile is kept for that answer.
 
-use servo_agent_sdk::{QueueId, QueuedInput, TurnId, TurnReason, Withdrawal};
+use servo_agent_plugin_sdk::{QueueId, QueuedInput, TurnId, TurnReason, Withdrawal};
 
 use super::Returned;
 

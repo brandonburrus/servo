@@ -8,7 +8,7 @@
 //! person needs to see to fix the file.
 
 use serde_json::Value;
-use servo_agent_sdk::ConfigApply;
+use servo_agent_plugin_sdk::ConfigApply;
 
 use super::error::ConfigError;
 use ConfigApply::{NextSession, Reload, Restart};

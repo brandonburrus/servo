@@ -1,4 +1,4 @@
-use servo_agent_sdk::host::SecretsSlot;
+use servo_agent_plugin_sdk::host::SecretsSlot;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Mutex as StdMutex;
@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use rmcp::transport::auth::OAuthTokenResponse;
 use serde_json::{Value, json};
-use servo_agent_sdk::{Error, SecretEntry};
+use servo_agent_plugin_sdk::{Error, SecretEntry};
 
 use super::*;
 
@@ -67,7 +67,7 @@ impl SecretStore for FakeSecretStore {
         "fake"
     }
 
-    fn get(&self, name: &str) -> servo_agent_sdk::Result<Option<SecretValue>> {
+    fn get(&self, name: &str) -> servo_agent_plugin_sdk::Result<Option<SecretValue>> {
         if *self.fault.lock().unwrap() == Fault::FailReads {
             return Err(Error::Secret {
                 problem: "the keychain is locked".into(),
@@ -77,7 +77,7 @@ impl SecretStore for FakeSecretStore {
         Ok(self.raw(name).map(SecretValue::new))
     }
 
-    fn set(&self, name: &str, value: &SecretValue) -> servo_agent_sdk::Result<()> {
+    fn set(&self, name: &str, value: &SecretValue) -> servo_agent_plugin_sdk::Result<()> {
         let text = value.expose_secret();
         if text.is_empty() || text.chars().any(char::is_control) {
             return Err(Error::Secret {
@@ -98,7 +98,7 @@ impl SecretStore for FakeSecretStore {
         }
     }
 
-    fn remove(&self, name: &str) -> servo_agent_sdk::Result<bool> {
+    fn remove(&self, name: &str) -> servo_agent_plugin_sdk::Result<bool> {
         if *self.fault.lock().unwrap() == Fault::FailWrites
             || self.fail_remove_for.lock().unwrap().as_deref() == Some(name)
         {
@@ -110,7 +110,7 @@ impl SecretStore for FakeSecretStore {
         Ok(self.entries.lock().unwrap().remove(name).is_some())
     }
 
-    fn list(&self) -> servo_agent_sdk::Result<Vec<SecretEntry>> {
+    fn list(&self) -> servo_agent_plugin_sdk::Result<Vec<SecretEntry>> {
         Ok(self
             .entries
             .lock()

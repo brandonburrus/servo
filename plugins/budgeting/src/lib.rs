@@ -26,7 +26,7 @@ pub mod usage;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Manifest, NarrowRule, Plugin, PluginConfig, PriceTable, Registry, Result, SpendingSource,
 };
 
@@ -115,7 +115,7 @@ impl Plugin for Budgeting {
 
     #[cfg(feature = "schema")]
     fn config_schema(&self) -> Option<serde_json::Value> {
-        Some(servo_agent_sdk::settings_schema::<settings::Raw>())
+        Some(servo_agent_plugin_sdk::settings_schema::<settings::Raw>())
     }
 }
 

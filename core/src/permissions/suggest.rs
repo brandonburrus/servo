@@ -1,6 +1,6 @@
 //! The glob a question about a command offers to remember.
 
-use servo_agent_sdk::CommandGlob;
+use servo_agent_plugin_sdk::CommandGlob;
 
 /// Commands whose first argument is a file, a text, or another command, and not
 /// a subcommand.

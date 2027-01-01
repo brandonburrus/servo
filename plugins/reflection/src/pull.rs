@@ -6,7 +6,7 @@
 
 use jiff::Timestamp;
 use serde_json::{Value, json};
-use servo_agent_sdk::{GitHubMethod, GitHubReader, GitHubRefusal, GitHubWriter};
+use servo_agent_plugin_sdk::{GitHubMethod, GitHubReader, GitHubRefusal, GitHubWriter};
 
 use crate::branch::{Commit, Opened, Person, Repository};
 use crate::page::Redact;

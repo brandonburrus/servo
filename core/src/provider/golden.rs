@@ -6,7 +6,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use servo_agent_sdk::{BlobRef, Media, ModelRequest};
+use servo_agent_plugin_sdk::{BlobRef, Media, ModelRequest};
 
 use super::{EncodeAt, EncodeError};
 

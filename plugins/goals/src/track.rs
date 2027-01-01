@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::protocol::{CommandFacts, CommandNews, GoalFacts};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::protocol::{CommandFacts, CommandNews, GoalFacts};
+use servo_agent_plugin_sdk::{
     GoalNote, GoalPlans, NoticeKind, OwnTurn, OwnerNews, PlanProgress, PriceTable, QuestionReply,
     QuestionRequest, ServiceHandle, SessionCtx, SessionId, TurnId, TurnReason,
 };

@@ -3,7 +3,9 @@ use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use servo_agent_core::ConfigOverride;
-use servo_agent_sdk::{Input, PermissionMode, SessionDriver as _, SessionHandle, SessionRef as _};
+use servo_agent_plugin_sdk::{
+    Input, PermissionMode, SessionDriver as _, SessionHandle, SessionRef as _,
+};
 
 use super::super::tests::{
     SOON, STORED, asked, at_home, at_home_with, effort, eventually, files, hang, hold, new_in,
@@ -381,7 +383,7 @@ fn a_session_that_cannot_be_opened_says_why() {
             start.session = Asked::New {
                 cwd: Some(root.join("project")),
                 model: Some("nobody/knows".to_owned()),
-                worktree: servo_agent_sdk::WorktreeChoice::Off,
+                worktree: servo_agent_plugin_sdk::WorktreeChoice::Off,
                 unsaved: false,
             };
             let refused = hosts(&root)
@@ -491,7 +493,10 @@ fn a_host_of_another_protocol_is_named_with_its_version() {
             let start = saved(&root);
             let held = hold(&root);
             // An older one and a newer one.
-            for protocol in [0, servo_agent_sdk::protocol::connection::PROTOCOL + 1] {
+            for protocol in [
+                0,
+                servo_agent_plugin_sdk::protocol::connection::PROTOCOL + 1,
+            ] {
                 let (file, listener) = posing(&root, std::process::id());
                 let host = std::thread::spawn(move || {
                     let (mut stream, _) = listener.accept().expect("somebody connects");

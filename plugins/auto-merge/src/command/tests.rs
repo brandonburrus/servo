@@ -1,7 +1,7 @@
 use super::*;
 use crate::settings::Settings;
 use crate::testing::World;
-use servo_agent_sdk::SessionOps;
+use servo_agent_plugin_sdk::SessionOps;
 
 fn words(line: &[&str]) -> Vec<String> {
     line.iter().map(|word| (*word).to_owned()).collect()

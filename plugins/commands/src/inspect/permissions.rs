@@ -1,7 +1,7 @@
 //! Who let a command run or kept it from running, and why, in words.
 
-use servo_agent_sdk::ASKED_FOR;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::ASKED_FOR;
+use servo_agent_plugin_sdk::{
     Allowance, AllowedBy, ApprovalBy, EventPayload, InspectedStep, PagePart, PermissionAccess,
     PermissionCause, PermissionDecision, PermissionItem, PermissionMode, PermissionVerdict,
     ReviewAnswer, ReviewContext, ReviewResult, Role,

@@ -1,16 +1,18 @@
-use servo_agent_sdk::EventPayload;
+use servo_agent_plugin_sdk::EventPayload;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{BashArgs, CallId, Event, SessionId};
-use servo_agent_sdk::{BashCall, BashOutput, Error, ModelRequest, Result as PluginResult, TurnId};
-use servo_agent_sdk::{ConfiguredHook, HookOutcome, HookPayload};
+use servo_agent_plugin_sdk::{BashArgs, CallId, Event, SessionId};
+use servo_agent_plugin_sdk::{
+    BashCall, BashOutput, Error, ModelRequest, Result as PluginResult, TurnId,
+};
+use servo_agent_plugin_sdk::{ConfiguredHook, HookOutcome, HookPayload};
 
 use super::*;
 use crate::events::EventSink;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ModelRequestAnswer, ModelRequestHook, ModelRequestInput, ModelResponseAnswer,
     ModelResponseHook, ModelResponseInput, SessionCtx, SessionEndAnswer, SessionEndHook,
     SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput, ToolAfterAnswer,
@@ -19,11 +21,11 @@ use servo_agent_sdk::{
     TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch,
 };
 
-fn phase(value: i32) -> servo_agent_sdk::HookPhase {
+fn phase(value: i32) -> servo_agent_plugin_sdk::HookPhase {
     match value.cmp(&0) {
-        std::cmp::Ordering::Less => servo_agent_sdk::HookPhase::Early,
-        std::cmp::Ordering::Equal => servo_agent_sdk::HookPhase::Normal,
-        std::cmp::Ordering::Greater => servo_agent_sdk::HookPhase::Late,
+        std::cmp::Ordering::Less => servo_agent_plugin_sdk::HookPhase::Early,
+        std::cmp::Ordering::Equal => servo_agent_plugin_sdk::HookPhase::Normal,
+        std::cmp::Ordering::Greater => servo_agent_plugin_sdk::HookPhase::Late,
     }
 }
 
@@ -123,7 +125,7 @@ macro_rules! read_only_probe {
     ($trait:ident, $input:ty, $answer:ty, $continue:expr) => {
         #[async_trait]
         impl $trait for Probe {
-            fn phase(&self) -> servo_agent_sdk::HookPhase {
+            fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
                 phase(self.priority)
             }
 
@@ -166,7 +168,7 @@ read_only_probe!(
 
 #[async_trait]
 impl TurnStartHook for Probe {
-    fn phase(&self) -> servo_agent_sdk::HookPhase {
+    fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
         phase(self.priority)
     }
 
@@ -186,7 +188,7 @@ impl TurnStartHook for Probe {
 
 #[async_trait]
 impl UserMessageHook for Probe {
-    fn phase(&self) -> servo_agent_sdk::HookPhase {
+    fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
         phase(self.priority)
     }
 
@@ -205,7 +207,7 @@ impl UserMessageHook for Probe {
 
 #[async_trait]
 impl ModelRequestHook for Probe {
-    fn phase(&self) -> servo_agent_sdk::HookPhase {
+    fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
         phase(self.priority)
     }
 
@@ -229,7 +231,7 @@ impl ModelRequestHook for Probe {
 
 #[async_trait]
 impl ToolBeforeHook for Probe {
-    fn phase(&self) -> servo_agent_sdk::HookPhase {
+    fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
         phase(self.priority)
     }
 
@@ -248,7 +250,7 @@ impl ToolBeforeHook for Probe {
 
 #[async_trait]
 impl ToolAfterHook for Probe {
-    fn phase(&self) -> servo_agent_sdk::HookPhase {
+    fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
         phase(self.priority)
     }
 
@@ -456,7 +458,7 @@ fn registered_edit(plugin: &'static str, edit: Arc<Edit>) -> RegisteredHook {
 
 #[async_trait]
 impl UserMessageHook for Edit {
-    fn phase(&self) -> servo_agent_sdk::HookPhase {
+    fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
         phase(self.priority)
     }
 
@@ -476,7 +478,7 @@ impl UserMessageHook for Edit {
 
 #[async_trait]
 impl ModelRequestHook for Edit {
-    fn phase(&self) -> servo_agent_sdk::HookPhase {
+    fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
         phase(self.priority)
     }
 
@@ -501,7 +503,7 @@ impl ModelRequestHook for Edit {
 
 #[async_trait]
 impl ToolBeforeHook for Edit {
-    fn phase(&self) -> servo_agent_sdk::HookPhase {
+    fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
         phase(self.priority)
     }
 
@@ -522,7 +524,7 @@ impl ToolBeforeHook for Edit {
 
 #[async_trait]
 impl ToolAfterHook for Edit {
-    fn phase(&self) -> servo_agent_sdk::HookPhase {
+    fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
         phase(self.priority)
     }
 
@@ -549,8 +551,8 @@ struct Append {
 
 #[async_trait]
 impl UserMessageHook for Append {
-    fn phase(&self) -> servo_agent_sdk::HookPhase {
-        servo_agent_sdk::HookPhase::Late
+    fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
+        servo_agent_plugin_sdk::HookPhase::Late
     }
 
     fn fault_policy(&self) -> FaultPolicy {
@@ -580,7 +582,7 @@ async fn hooks_run_in_phase_order_then_by_plugin_id() {
 
     #[async_trait]
     impl UserMessageHook for Recorder {
-        fn phase(&self) -> servo_agent_sdk::HookPhase {
+        fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
             phase(self.priority)
         }
 
@@ -1297,7 +1299,7 @@ impl ConfiguredHook for Handler {
     async fn call(
         &self,
         payload: HookPayload,
-        _: &servo_agent_sdk::HandlerCtx,
+        _: &servo_agent_plugin_sdk::HandlerCtx,
     ) -> PluginResult<HookOutcome> {
         self.asked.fetch_add(1, Ordering::Relaxed);
         self.payloads.lock().unwrap().push(payload);
@@ -1320,12 +1322,12 @@ async fn observed(chain: &HookChain, point: HookPoint) -> Verdict {
 
 struct Redactor;
 
-impl servo_agent_sdk::Redactor for Redactor {
+impl servo_agent_plugin_sdk::Redactor for Redactor {
     fn id(&self) -> &str {
         "hooks-test-redactor"
     }
 
-    fn redact(&self, text: &str, known: &[String]) -> servo_agent_sdk::Redaction {
+    fn redact(&self, text: &str, known: &[String]) -> servo_agent_plugin_sdk::Redaction {
         let mut output = text.to_owned();
         let mut count = 0;
         for needle in known.iter().map(String::as_str).chain(["secret"]) {
@@ -1338,7 +1340,7 @@ impl servo_agent_sdk::Redactor for Redactor {
                 output = output.replace(needle, "[redacted]");
             }
         }
-        servo_agent_sdk::Redaction::new(output, count)
+        servo_agent_plugin_sdk::Redaction::new(output, count)
     }
 }
 
@@ -1783,10 +1785,11 @@ async fn a_stop_made_for_a_fault_is_tagged_hook_fault() {
 #[tokio::test]
 async fn an_elicitation_nobody_can_answer_is_declined_and_says_why() {
     let (chain, _log) = chain(Vec::new(), BTreeMap::new());
-    let request: servo_agent_sdk::ElicitationRequest = serde_json::from_value(serde_json::json!({
-        "server": "docs", "request_id": "r1", "mode": "form", "message": "name?"
-    }))
-    .expect("a request");
+    let request: servo_agent_plugin_sdk::ElicitationRequest =
+        serde_json::from_value(serde_json::json!({
+            "server": "docs", "request_id": "r1", "mode": "form", "message": "name?"
+        }))
+        .expect("a request");
 
     let outcome = chain.elicit(request).await;
 

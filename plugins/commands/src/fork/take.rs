@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ForkChanges, FrontendServices, ListFilter, NoticeKind, OpenPage, PageAnswer, PageChoice,
     PagePart, PageQuestion, Result, SessionHandle, SessionMeta, Sessions, Taken,
 };

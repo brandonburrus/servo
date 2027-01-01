@@ -1,7 +1,7 @@
 //! What a `widget.json` says.
 
 use serde::Deserialize;
-use servo_agent_sdk::{CommandSpec, HostPort, WidgetPlace};
+use servo_agent_plugin_sdk::{CommandSpec, HostPort, WidgetPlace};
 
 /// The file that makes a folder a widget.
 pub(crate) const FILE: &str = "widget.json";

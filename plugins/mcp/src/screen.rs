@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rmcp::model::Tool;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, FrontendServices, OpenPage, PageAct, PageAnswer, PageChoice, PagePart, PageQuestion,
     Result, SessionHandle,
 };

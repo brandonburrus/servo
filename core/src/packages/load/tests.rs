@@ -1,7 +1,7 @@
 use std::fs;
 
 use serde_json::json;
-use servo_agent_sdk::packages::{PackageDialect, PackageEvent, PackageTransport};
+use servo_agent_plugin_sdk::packages::{PackageDialect, PackageEvent, PackageTransport};
 use tempfile::TempDir;
 
 use super::super::testing::write;

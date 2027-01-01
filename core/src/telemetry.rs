@@ -26,7 +26,7 @@ use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::trace::{
     SdkTracer, SdkTracerProvider, SpanData, SpanExporter as SdkSpanExporter, SpanProcessor,
 };
-use servo_agent_sdk::{EventPayload, HookPoint, SessionId};
+use servo_agent_plugin_sdk::{EventPayload, HookPoint, SessionId};
 
 use crate::config::LogLevel;
 use crate::config::OtlpConfig;

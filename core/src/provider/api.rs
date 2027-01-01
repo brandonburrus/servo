@@ -10,7 +10,7 @@ use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use reqwest::header::HeaderMap;
 use serde_json::{Map, Value};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     EndpointSecrets, Error, ListedModel, ModelDelta, ModelListFormat, ModelRequest, Provider,
     ProviderEndpoint, Result, WireRequest,
 };
@@ -183,7 +183,7 @@ impl HttpProvider {
             secrets: EndpointSecrets::derive(
                 Some(base_url),
                 Some(&api_key),
-                servo_agent_sdk::secret_header_values(headers),
+                servo_agent_plugin_sdk::secret_header_values(headers),
                 extra_body,
             ),
             api_key,
@@ -199,7 +199,7 @@ impl HttpProvider {
 impl fmt::Debug for HttpProvider {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(self.api.type_name)
-            .field("base_url", &servo_agent_sdk::redacted_url(&self.base_url))
+            .field("base_url", &servo_agent_plugin_sdk::redacted_url(&self.base_url))
             .field("model", &self.model)
             // Values can be credentials, so only the names are printed.
             .field("extra_body", &self.extra_body.keys().collect::<Vec<_>>())
@@ -242,7 +242,7 @@ impl Provider for HttpProvider {
     }
 }
 
-/// A [`ProviderFactory`](servo_agent_sdk::ProviderFactory) over one [`Api`].
+/// A [`ProviderFactory`](servo_agent_plugin_sdk::ProviderFactory) over one [`Api`].
 macro_rules! factory {
     ($(#[$doc:meta])* $name:ident, $api:expr) => {
         $(#[$doc])*
@@ -250,16 +250,16 @@ macro_rules! factory {
         pub struct $name;
 
         #[async_trait::async_trait]
-        impl servo_agent_sdk::ProviderFactory for $name {
+        impl servo_agent_plugin_sdk::ProviderFactory for $name {
             fn api(&self) -> &str {
                 $api.name
             }
 
             fn create(
                 &self,
-                endpoint: &servo_agent_sdk::ProviderEndpoint,
+                endpoint: &servo_agent_plugin_sdk::ProviderEndpoint,
                 model: &str,
-            ) -> servo_agent_sdk::Result<std::sync::Arc<dyn servo_agent_sdk::Provider>> {
+            ) -> servo_agent_plugin_sdk::Result<std::sync::Arc<dyn servo_agent_plugin_sdk::Provider>> {
                 Ok(std::sync::Arc::new(crate::provider::api::HttpProvider::new(
                     &$api,
                     endpoint.base_url.as_deref().unwrap_or($api.default_url),
@@ -276,9 +276,9 @@ macro_rules! factory {
 
             async fn list_models(
                 &self,
-                endpoint: &servo_agent_sdk::ProviderEndpoint,
-                format: servo_agent_sdk::ModelListFormat,
-            ) -> servo_agent_sdk::Result<Option<Vec<servo_agent_sdk::ListedModel>>> {
+                endpoint: &servo_agent_plugin_sdk::ProviderEndpoint,
+                format: servo_agent_plugin_sdk::ModelListFormat,
+            ) -> servo_agent_plugin_sdk::Result<Option<Vec<servo_agent_plugin_sdk::ListedModel>>> {
                 ($api.list)($api.publisher, $api.default_url, endpoint, format).await
             }
         }

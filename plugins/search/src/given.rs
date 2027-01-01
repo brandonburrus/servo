@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::rpc::{DescribedSearch, DescribedWeb};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::rpc::{DescribedSearch, DescribedWeb};
+use servo_agent_plugin_sdk::{
     HostPort, NetworkMode, NetworkPolicy, PluginConfig, Registry, Result, SecretValue,
 };
 
@@ -51,7 +51,7 @@ pub(crate) fn add(
 ) -> Result<()> {
     let known = Arc::new(Known::default());
     if let Some(search) = &web.search {
-        let given = access(search).map_err(servo_agent_sdk::Error::Invalid)?;
+        let given = access(search).map_err(servo_agent_plugin_sdk::Error::Invalid)?;
         registry.command(Arc::new(SearchCommand {
             settings: Settings::read(config)?,
             known: Arc::clone(&known),

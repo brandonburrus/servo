@@ -1,7 +1,7 @@
 use std::os::unix::process::ExitStatusExt as _;
 
-use servo_agent_sdk::SessionControl as _;
-use servo_agent_sdk::protocol::rpc::PROTOCOL;
+use servo_agent_plugin_sdk::SessionControl as _;
+use servo_agent_plugin_sdk::protocol::rpc::PROTOCOL;
 
 use super::*;
 use crate::far::opening::tests::far;

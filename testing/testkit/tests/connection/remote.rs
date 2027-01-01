@@ -9,7 +9,7 @@ use super::scripted::Scripted;
 use super::*;
 use servo_agent_core::connection::{RemoteSession, Waited};
 use servo_agent_core::{ModelChoice, Providers, ReasoningProfile};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Attachment, BackgroundWakeEvent, CommittedPayload, Delivery, EventStream, HistoryPage, Input,
     ModelInfo, PermissionAnswer, PermissionMode, SessionDriver as _, mention_block,
 };
@@ -159,7 +159,7 @@ async fn a_host_of_another_protocol_is_not_joined() {
         let welcome = serde_json::json!({
             "jsonrpc": "2.0", "id": hello["id"],
             "result": {
-                "protocol": servo_agent_sdk::protocol::connection::PROTOCOL + 1, "version": "9.9.9", "session_id": "old",
+                "protocol": servo_agent_plugin_sdk::protocol::connection::PROTOCOL + 1, "version": "9.9.9", "session_id": "old",
                 "running": {"turn": false, "queued": 0, "jobs": 0},
             },
         });

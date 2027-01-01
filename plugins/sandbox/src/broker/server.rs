@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::NetworkPolicy;
+use servo_agent_plugin_sdk::NetworkPolicy;
 
 use super::Credentials;
 use super::request::{handle_connection, reject};

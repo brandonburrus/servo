@@ -1,7 +1,7 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::Span;
-use servo_agent_sdk::palette::{Palette, Role, Theme};
+use servo_agent_plugin_sdk::palette::{Palette, Role, Theme};
 
 use super::{cells, fit, fit_at_word, mid, naming, row, select};
 use crate::palette_style::PaletteStyle;

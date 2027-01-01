@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ContextEdit, ContextOp, EventPayload, ProviderEndpoint, ProviderError, ProviderFactory as _,
     ProviderOpaque,
 };
@@ -105,7 +105,7 @@ struct Run {
 struct FixedModels {
     encoder: Arc<dyn Provider>,
     api: String,
-    dialect: servo_agent_sdk::Dialect,
+    dialect: servo_agent_plugin_sdk::Dialect,
 }
 
 impl std::fmt::Debug for FixedModels {
@@ -118,7 +118,10 @@ impl std::fmt::Debug for FixedModels {
 }
 
 impl crate::session::Providers for FixedModels {
-    fn resolve(&self, spec: &str) -> servo_agent_sdk::Result<crate::session::ResolvedProvider> {
+    fn resolve(
+        &self,
+        spec: &str,
+    ) -> servo_agent_plugin_sdk::Result<crate::session::ResolvedProvider> {
         let (provider, model) = spec
             .split_once('/')
             .expect("a model is named provider/model");
@@ -311,7 +314,7 @@ impl Run {
     }
 
     /// Switch every model to the test's encoder on its API, with `dialect`.
-    async fn switch_on(&mut self, spec: &str, dialect: servo_agent_sdk::Dialect) {
+    async fn switch_on(&mut self, spec: &str, dialect: servo_agent_plugin_sdk::Dialect) {
         let encoder: Arc<dyn Provider> = self.provider.clone();
         let api = self.session.settings.api.clone();
         self.session.settings.providers = Some(Arc::new(FixedModels {
@@ -387,7 +390,7 @@ impl Run {
 fn prompt(open: &OpenSession) -> crate::prompt::Prompt {
     let prompt = futures::FutureExt::now_or_never(crate::prompt::render(
         &PromptEnv::new("linux", "x86_64", "."),
-        &servo_agent_sdk::Contributions::default(),
+        &servo_agent_plugin_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
     ))
@@ -418,7 +421,7 @@ async fn thinking_goes_back_through_a_tool_loop_the_next_turn_and_a_resume() {
 async fn a_context_edit_drops_only_the_thinking_after_it() {
     let mut run = Run::new(["a", "b", "c", "d"].map(|name| says(name, name)));
     run.session
-        .set_context_policy(Arc::new(servo_agent_sdk::EditContextPolicy));
+        .set_context_policy(Arc::new(servo_agent_plugin_sdk::EditContextPolicy));
     run.say("one").await;
     run.say("two").await;
     let edit = ContextEdit::new(ContextOp::Drop, vec![run.replies()[0].clone()], None);
@@ -594,7 +597,7 @@ async fn a_request_states_its_output_limit_and_its_cache_lifetime_only_with_mark
     let mut run = Run::new([says("a", "one"), says("b", "two")]);
     let profile = &mut run.session.settings.reasoning;
     profile.max_output_tokens = Some(64_000);
-    profile.cache_ttl = Some(servo_agent_sdk::CacheTtl::OneHour);
+    profile.cache_ttl = Some(servo_agent_plugin_sdk::CacheTtl::OneHour);
     profile.caching = crate::config::CacheMode::Markers;
     run.say("one").await;
     run.session.settings.reasoning.caching = crate::config::CacheMode::None;
@@ -612,7 +615,7 @@ async fn a_request_states_its_output_limit_and_its_cache_lifetime_only_with_mark
 async fn a_compaction_drops_the_thinking_made_from_what_it_replaced() {
     let mut run = Run::new(["a", "b", "c", "d"].map(|name| says(name, name)));
     run.session
-        .set_context_policy(Arc::new(servo_agent_sdk::EditContextPolicy));
+        .set_context_policy(Arc::new(servo_agent_plugin_sdk::EditContextPolicy));
     run.say("one").await;
     run.say("two").await;
     let edit = ContextEdit::new(
@@ -643,7 +646,7 @@ async fn a_reload_that_changes_the_prompt_drops_all_the_thinking_before_it() {
             let mut fresh = refresh(&cwd, changed.clone());
             fresh.api = "messages".to_owned();
             fresh.provider = Arc::clone(&provider) as Arc<dyn Provider>;
-            fresh.context_policy = Arc::new(servo_agent_sdk::IdentityContextPolicy);
+            fresh.context_policy = Arc::new(servo_agent_plugin_sdk::IdentityContextPolicy);
             Ok(fresh)
         })));
     run.session.reload().await.expect("the reload succeeds");
@@ -660,7 +663,7 @@ async fn a_request_hook_drops_only_the_thinking_made_without_it() {
     run.say("one").await;
     run.session.settings.hooks = vec![pointed(
         "adds",
-        servo_agent_sdk::HookPoint::ModelRequest,
+        servo_agent_plugin_sdk::HookPoint::ModelRequest,
         |event: &mut TestEvent<'_>| {
             let TestEvent::ModelRequest { request } = event else {
                 panic!("asked at another point");
@@ -714,7 +717,7 @@ async fn thinking_tied_to_its_producer_survives_a_tool_loop_an_edit_and_a_resume
             ],
         );
         run.session
-            .set_context_policy(Arc::new(servo_agent_sdk::EditContextPolicy));
+            .set_context_policy(Arc::new(servo_agent_plugin_sdk::EditContextPolicy));
         run.say("one").await;
         run.say("two").await;
         let edit = ContextEdit::new(ContextOp::Drop, vec![run.replies()[1].clone()], None);
@@ -724,7 +727,7 @@ async fn thinking_tied_to_its_producer_survives_a_tool_loop_an_edit_and_a_resume
         run.say("three").await;
         run.resume();
         run.session
-            .set_context_policy(Arc::new(servo_agent_sdk::EditContextPolicy));
+            .set_context_policy(Arc::new(servo_agent_plugin_sdk::EditContextPolicy));
         run.say("four").await;
         assert_eq!(
             run.signatures(),
@@ -1033,7 +1036,7 @@ async fn a_switch_says_once_what_thinking_it_leaves_out() {
     ] {
         let mut run = Run::on(api, ["a", "b", "c"].map(|name| says(name, name)));
         run.say("one").await;
-        run.switch_on(target, servo_agent_sdk::Dialect::default())
+        run.switch_on(target, servo_agent_plugin_sdk::Dialect::default())
             .await;
         let said = warnings(&run);
         assert_eq!(
@@ -1073,8 +1076,11 @@ async fn a_switch_without_earlier_thinking_says_nothing() {
     };
     let mut run = Run::on("responses", [plain(), plain()]);
     run.say("one").await;
-    run.switch_on("anthropic/another", servo_agent_sdk::Dialect::default())
-        .await;
+    run.switch_on(
+        "anthropic/another",
+        servo_agent_plugin_sdk::Dialect::default(),
+    )
+    .await;
     assert!(warnings(&run).is_empty());
     run.say("two").await;
     assert!(warnings(&run).is_empty());
@@ -1094,13 +1100,16 @@ async fn switching_back_sends_earlier_thinking_again() {
         ],
     );
     run.say("one").await;
-    run.switch_on("anthropic/another", servo_agent_sdk::Dialect::default())
-        .await;
+    run.switch_on(
+        "anthropic/another",
+        servo_agent_plugin_sdk::Dialect::default(),
+    )
+    .await;
     assert_eq!(warnings(&run).len(), 1);
     run.say("two").await;
     run.switch_on(
         "anthropic/claude-opus-5-6",
-        servo_agent_sdk::Dialect::default(),
+        servo_agent_plugin_sdk::Dialect::default(),
     )
     .await;
     assert_eq!(
@@ -1120,14 +1129,17 @@ async fn switching_back_sends_earlier_thinking_again() {
     let mut quiet = Run::on("responses", [says("a", "one"), plain(), says("c", "three")]);
     quiet.say("one").await;
     quiet
-        .switch_on("anthropic/another", servo_agent_sdk::Dialect::default())
+        .switch_on(
+            "anthropic/another",
+            servo_agent_plugin_sdk::Dialect::default(),
+        )
         .await;
     assert_eq!(warnings(&quiet).len(), 1);
     quiet.say("two").await;
     quiet
         .switch_on(
             "anthropic/claude-opus-5-6",
-            servo_agent_sdk::Dialect::default(),
+            servo_agent_plugin_sdk::Dialect::default(),
         )
         .await;
     assert_eq!(
@@ -1145,11 +1157,14 @@ async fn an_edit_after_a_switch_that_keeps_thinking_is_not_the_switch_leaving_it
     for api in ["messages", "interactions", "chat_completions"] {
         let mut run = Run::on(api, ["a", "b", "c"].map(|name| says(name, name)));
         run.session
-            .set_context_policy(Arc::new(servo_agent_sdk::EditContextPolicy));
+            .set_context_policy(Arc::new(servo_agent_plugin_sdk::EditContextPolicy));
         run.say("one").await;
         run.say("two").await;
-        run.switch_on("anthropic/another", servo_agent_sdk::Dialect::default())
-            .await;
+        run.switch_on(
+            "anthropic/another",
+            servo_agent_plugin_sdk::Dialect::default(),
+        )
+        .await;
         let edit = ContextEdit::new(ContextOp::Drop, vec![run.replies()[0].clone()], None);
         run.session
             .emitter()
@@ -1167,7 +1182,7 @@ async fn a_hook_that_changes_the_prompt_on_a_switch_says_once_what_it_leaves_out
     run.say("one").await;
     run.session.settings.hooks = vec![pointed(
         "note",
-        servo_agent_sdk::HookPoint::ModelRequest,
+        servo_agent_plugin_sdk::HookPoint::ModelRequest,
         |event: &mut TestEvent<'_>| {
             let TestEvent::ModelRequest { request } = event else {
                 panic!("asked at another point");
@@ -1181,8 +1196,11 @@ async fn a_hook_that_changes_the_prompt_on_a_switch_says_once_what_it_leaves_out
         &run.session.shell,
         run.session.emitter.clone(),
     );
-    run.switch_on("anthropic/another", servo_agent_sdk::Dialect::default())
-        .await;
+    run.switch_on(
+        "anthropic/another",
+        servo_agent_plugin_sdk::Dialect::default(),
+    )
+    .await;
     assert!(
         warnings(&run).is_empty(),
         "the preview keeps every earlier thought"
@@ -1199,12 +1217,12 @@ async fn a_hook_that_changes_the_prompt_on_a_switch_says_once_what_it_leaves_out
 #[tokio::test]
 async fn a_chat_completions_switch_says_when_its_echo_stops() {
     for (echo, warned) in [
-        (servo_agent_sdk::ReasoningEcho::None, true),
-        (servo_agent_sdk::ReasoningEcho::Undeclared, false),
+        (servo_agent_plugin_sdk::ReasoningEcho::None, true),
+        (servo_agent_plugin_sdk::ReasoningEcho::Undeclared, false),
     ] {
         let mut run = Run::on("chat_completions", [says("a", "one"), says("b", "two")]);
         run.say("one").await;
-        let dialect = servo_agent_sdk::Dialect::default().with_reasoning_echo(echo);
+        let dialect = servo_agent_plugin_sdk::Dialect::default().with_reasoning_echo(echo);
         run.switch_on("anthropic/another", dialect).await;
         assert_eq!(warnings(&run).len(), usize::from(warned), "{echo:?}");
         run.say("two").await;

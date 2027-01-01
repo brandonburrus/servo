@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
-use servo_agent_sdk::{FrontendServices as _, FrontendStart, ImportFrom, ImportRow};
+use servo_agent_plugin_sdk::{FrontendServices as _, FrontendStart, ImportFrom, ImportRow};
 
 use super::*;
 use crate::opening::tests::Desk;

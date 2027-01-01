@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Capabilities, Denial, ExecChild, Executor, ExecutorInfo, Listener, NetworkMode, Reaped, Result,
     SandboxPosture, SpawnSpec,
 };

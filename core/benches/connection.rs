@@ -14,10 +14,12 @@ use servo_agent_core::connection::{
     Server, pass_call, pass_reply, pass_tell,
 };
 use servo_agent_core::{Children, Emitter, Fanout, StoredLog, fold, start};
-use servo_agent_sdk::protocol::connection::{ClientKind, Hello, Open};
-use servo_agent_sdk::protocol::rpc::InSession;
-use servo_agent_sdk::testing::{FakeManager, FakeSession};
-use servo_agent_sdk::{EventSink, FrontendHost, ReqId, SessionId, StreamItem, TransientPayload};
+use servo_agent_plugin_sdk::protocol::connection::{ClientKind, Hello, Open};
+use servo_agent_plugin_sdk::protocol::rpc::InSession;
+use servo_agent_plugin_sdk::testing::{FakeManager, FakeSession};
+use servo_agent_plugin_sdk::{
+    EventSink, FrontendHost, ReqId, SessionId, StreamItem, TransientPayload,
+};
 use tokio::net::UnixStream;
 
 use common::{Scripted, created, fanout, long_log, resumed};

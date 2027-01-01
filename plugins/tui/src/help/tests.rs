@@ -2,8 +2,8 @@ use crossterm::event::KeyEventKind;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::text::Span;
-use servo_agent_sdk::palette::{Palette, Role, Theme};
-use servo_agent_sdk::{HelpEntry, HelpSection, HelpTopic};
+use servo_agent_plugin_sdk::palette::{Palette, Role, Theme};
+use servo_agent_plugin_sdk::{HelpEntry, HelpSection, HelpTopic};
 
 use super::draw::wrapped;
 use super::*;
@@ -461,7 +461,8 @@ fn a_list_longer_than_the_screen_follows_the_row() {
 
 #[test]
 fn what_a_file_says_cannot_reach_the_terminal_or_show_a_secret() {
-    let clean = |text: &str| servo_agent_sdk::display_safe(text).replace("s3cret", "[hidden]");
+    let clean =
+        |text: &str| servo_agent_plugin_sdk::display_safe(text).replace("s3cret", "[hidden]");
     let entry = HelpEntry::new("odd", "Says\u{1b}[2J s3cret\nthings").with_text("a\u{7}b s3cret");
     let odd = doc("agents", HelpTopic::Background, "List").with_section(Some(
         HelpSection::new("Agents", "").with_entries(vec![entry]),

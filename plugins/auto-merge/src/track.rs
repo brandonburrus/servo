@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::{
     GitHubReader, GitHubRepository, ServiceHandle, SessionCtx, SessionId, StayOpen, TurnId,
 };
 use tokio::sync::{Notify, watch};

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use serde_json::json;
-use servo_agent_sdk::ConfigScope;
+use servo_agent_plugin_sdk::ConfigScope;
 
 use super::*;
 

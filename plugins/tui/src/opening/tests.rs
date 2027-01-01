@@ -5,9 +5,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use futures::StreamExt;
-use servo_agent_sdk::palette::Role;
-use servo_agent_sdk::protocol::ExecOutcome;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Role;
+use servo_agent_plugin_sdk::protocol::ExecOutcome;
+use servo_agent_plugin_sdk::{
     CommandActivity, CommandLevel, CreateOpts, FrontendHost, ImportAdmin, ListFilter, Listing,
     NoticeKind, Page, PickItem, Placed, Presentation, PromptAdornmentEnv, PromptAdornmentSlot,
     PromptAdornmentSpan, ResumeOpts, SessionId, SessionMeta, SessionSurfaces, Sessions,
@@ -170,7 +170,10 @@ impl Sessions for Host {
         Ok(())
     }
 
-    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+    async fn fork(
+        &self,
+        _opts: servo_agent_plugin_sdk::ForkOpts,
+    ) -> Result<servo_agent_plugin_sdk::Forked> {
         Err(Error::Invalid("this manager cannot fork".to_owned()))
     }
 }
@@ -388,7 +391,8 @@ async fn the_first_frame_does_not_wait_for_the_project() {
 /// `servo` was typed in would be a guess.
 #[tokio::test(start_paused = true)]
 async fn the_directory_is_blank_until_a_resumed_session_says_it() {
-    let start = FrontendStart::default().with_resume(Some(servo_agent_sdk::ResumeTarget::Latest));
+    let start =
+        FrontendStart::default().with_resume(Some(servo_agent_plugin_sdk::ResumeTarget::Latest));
     let desk = Desk::with(start);
     desk.until("drawn", |desk| !desk.screen().is_empty()).await;
     assert_eq!(desk.shared.app().cwd, "");
@@ -966,7 +970,8 @@ async fn what_the_project_brings_is_on_the_surface_of_the_session() {
 /// what the config with the project's says.
 #[tokio::test(start_paused = true)]
 async fn vim_editing_is_on_before_the_session_and_after_it() {
-    let vim = || Presentation::default().with_editing_mode(servo_agent_sdk::EditingMode::Vim);
+    let vim =
+        || Presentation::default().with_editing_mode(servo_agent_plugin_sdk::EditingMode::Vim);
     let desk = Desk::with(FrontendStart::default().with_presentation(vim()));
     desk.writes("one two");
     desk.press(KeyCode::Esc, KeyModifiers::NONE);
@@ -1942,9 +1947,9 @@ async fn a_session_that_opens_after_the_person_left_is_closed() {
 /// nobody was asked about. One at rest that nobody else shows ends, as it would on screen.
 #[tokio::test(start_paused = true)]
 async fn a_session_that_the_person_left_goes_on_unless_it_is_at_rest() {
-    let at_rest = servo_agent_sdk::Standing::default().with_empty(true);
+    let at_rest = servo_agent_plugin_sdk::Standing::default().with_empty(true);
     for (surfaces, standing, goes_on) in [
-        (1, servo_agent_sdk::Standing::default(), true),
+        (1, servo_agent_plugin_sdk::Standing::default(), true),
         (2, at_rest, true),
         (1, at_rest, false),
     ] {
@@ -2165,7 +2170,7 @@ async fn keys_typed_before_the_terminal_answered_grant_nothing() {
 fn two_sessions() -> Arc<FakeLibrary> {
     let since = "2026-01-01T00:00:00.000Z";
     let here = std::env::current_dir().expect("a directory");
-    let state = servo_agent_sdk::RunningState::Idle;
+    let state = servo_agent_plugin_sdk::RunningState::Idle;
     FakeLibrary::of(
         [runs("api", "Rate limiter", "/work/api", state, since, "")],
         [saved(
@@ -2362,7 +2367,7 @@ async fn a_start_at_the_list_opens_the_session_that_is_picked() {
     assert!(desk.shared.app().sessions.is_none());
     let resumed = desk.host.resumed.lock().expect("not poisoned");
     let targets: Vec<_> = resumed.iter().map(|opts| opts.target.clone()).collect();
-    let id = |id: &str| servo_agent_sdk::ResumeTarget::Id(id.to_owned());
+    let id = |id: &str| servo_agent_plugin_sdk::ResumeTarget::Id(id.to_owned());
     assert_eq!(targets, [id("api"), id("docs")]);
 }
 

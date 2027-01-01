@@ -1,6 +1,6 @@
 //! Asking the owner for one thing outside a session's sandbox, and keeping the answer.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalBy, AskingAgent, CallId, CommittedPayload, Error, GrantDecision, GrantRequest, Result,
     Warning,
 };

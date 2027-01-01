@@ -4,7 +4,7 @@ use super::*;
 
 fn set(files: Value) -> ChangeSet {
     let view = json!({"kind": "one_turn", "turn_id": "t1"});
-    let view = serde_json::from_value::<servo_agent_sdk::changes::ChangeView>(view);
+    let view = serde_json::from_value::<servo_agent_plugin_sdk::changes::ChangeView>(view);
     let files = serde_json::from_value(files).expect("they are files");
     let mut set = ChangeSet::new(view.expect("a view"), "What it changed", files);
     set.root = Some("/p".into());
