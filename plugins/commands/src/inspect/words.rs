@@ -322,6 +322,10 @@ pub(super) fn told(step: &InspectedStep, names: &ModelNames) -> Told {
         }),
         EventPayload::ForkUntaken { .. } => Told::new("The last take was reversed"),
         EventPayload::SessionReadOnly {} => Told::new("Read-only from here on"),
+        EventPayload::ProjectHeld { plugin, .. } => {
+            Told::new(format!("{} keeps the project as it is", names.text(plugin)))
+        }
+        EventPayload::ProjectReleased { .. } => Told::new("The project can be changed again"),
         EventPayload::SessionOnlyCommand { command } => {
             Told::new(format!("It can run only {}", names.text(command)))
         }

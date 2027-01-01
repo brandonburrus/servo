@@ -6,8 +6,8 @@ use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, Capabilities,
-    CommittedPayload, DEFAULT_WEB_PORT, Denial, ESCALATION_KIND, Escalation, FileRule, Grant,
-    HostPort, MIN_UNPRIVILEGED_PORT, NetworkGrant,
+    CommittedPayload, DEFAULT_WEB_PORT, Denial, ESCALATION_KIND, Escalation, FileAccess, FileRule,
+    Grant, HostPort, MIN_UNPRIVILEGED_PORT, NetworkGrant,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -68,11 +68,7 @@ fn reaches_project(grant: &Grant, cwd: &Path) -> bool {
     let Grant::Capabilities(Capabilities { write, .. }) = grant else {
         return true;
     };
-    let root = cwd
-        .ancestors()
-        .find(|dir| dir.join(".git").exists())
-        .unwrap_or(cwd);
-    let Some(root) = resolve_for_scope(root) else {
+    let Some(root) = resolve_for_scope(project_of(cwd)) else {
         return !write.is_empty();
     };
     write.iter().any(|path| {
@@ -84,6 +80,23 @@ fn reaches_project(grant: &Grant, cwd: &Path) -> bool {
                 || path.components().any(|part| part.as_os_str() == ".git")
         })
     })
+}
+
+/// The top of the checkout that `cwd` is in, or `cwd`.
+fn project_of(cwd: &Path) -> &Path {
+    let mut above = cwd.ancestors();
+    above.find(|dir| dir.join(".git").exists()).unwrap_or(cwd)
+}
+
+/// Whether `path` is in the project of a session working in `cwd`, its history included.
+fn in_project(path: &str, cwd: &Path) -> bool {
+    let root = resolve_for_scope(project_of(cwd));
+    match (resolve_for_scope(Path::new(path)), root) {
+        (Some(path), Some(root)) => {
+            path.starts_with(root) || path.components().any(|part| part.as_os_str() == ".git")
+        }
+        _ => false,
+    }
 }
 
 fn resolve_for_scope(path: &Path) -> Option<PathBuf> {
@@ -295,17 +308,33 @@ impl Session {
         if outcome.status.success() {
             return None;
         }
+        // The project is not up for a question while a plugin holds it.
+        let held = self.held_note(&refused.others);
+        let mut refused = refused;
+        if held.is_some() {
+            refused.others.retain(|denial| !self.is_held(denial));
+            if refused.others.is_empty() && !refused.denied {
+                return held.map(|note| Escalated {
+                    outcome: Ok(outcome),
+                    note,
+                    reran: false,
+                });
+            }
+        }
         let guarded = refused.denied;
         let hint = listen_hint(&outcome.denials, call.command);
         // With a refused file among them, running without the sandbox is not a
         // choice, so with no narrow grant either there is nothing to ask.
         if guarded && watch.shell.grant_for(&refused.others).is_none() {
             let denied = named(&outcome.denials);
+            let mut note =
+                format!("[sandbox denied: {denied}. Not rerun: permissions.files refuses it.]");
+            if let Some(held) = held {
+                note = format!("{note}\n{held}");
+            }
             return Some(Escalated {
                 outcome: Ok(outcome),
-                note: format!(
-                    "[sandbox denied: {denied}. Not rerun: permissions.files refuses it.]"
-                ),
+                note,
                 reran: false,
             });
         }
@@ -317,7 +346,24 @@ impl Session {
             escalated.note.push('\n');
             escalated.note.push_str(&hint);
         }
+        if let Some(held) = held.filter(|_| !escalated.reran) {
+            escalated.note.push('\n');
+            escalated.note.push_str(&held);
+        }
         Some(escalated)
+    }
+
+    /// Whether `denial` is a write that is refused because a plugin holds the project.
+    fn is_held(&self, denial: &Denial) -> bool {
+        let writes = denial.operation.starts_with("file-write");
+        let hold = &self.place().hold;
+        writes && hold.is_on() && in_project(&denial.target, Path::new(self.cwd()))
+    }
+
+    /// What the model is told of `denials`, when one of them is such a write.
+    fn held_note(&self, denials: &[Denial]) -> Option<String> {
+        denials.iter().find(|denial| self.is_held(denial))?;
+        self.place().hold.note(Path::new(self.cwd()))
     }
 
     /// Ask whether `call`, which `outcome` says was refused `denials`, should run
@@ -334,7 +380,11 @@ impl Session {
         let offer = watch.shell.grant_for(denials);
         let detail = Escalation::new(outcome.status.code, outcome.denials.clone(), offer.clone())
             .with_guarded(guarded);
-        let (decision, refusal) = self.decide(call.call_id, detail, watch.cancel).await;
+        // What a plugin holds the project for does not hold the owner.
+        let owners = matches!(call.files, Some(FileAccess::Unrestricted));
+        let read_only = self.place().read_only || (!owners && self.place().is_read_only());
+        let asked = self.decide(call.call_id, detail, read_only, watch.cancel);
+        let (decision, refusal) = asked.await;
 
         let denied = named(&outcome.denials);
         let grant = granted(decision, offer);
@@ -381,6 +431,7 @@ impl Session {
         &self,
         call_id: &str,
         detail: Escalation,
+        read_only: bool,
         cancel: &CancellationToken,
     ) -> (ApprovalDecision, &'static str) {
         let offer = detail.grant.clone();
@@ -412,7 +463,6 @@ impl Session {
             }
             _ => None,
         };
-        let read_only = self.place().read_only;
         // With no offer, all that is left to allow is running unsandboxed, which a
         // read-only session never does.
         let can_ask = self.approvals.asks_about_sandbox() && !(read_only && offer.is_none());

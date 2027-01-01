@@ -370,7 +370,7 @@ impl Screen {
     /// Do what a key or a click on the list came to.
     fn took(&mut self, control: Control) -> Outcome {
         let asks = match control {
-            Control::Close => return Outcome::Close,
+            Control::Close | Control::Leave(_) => return Outcome::Close,
             Control::Act(act) => {
                 self.act(&act);
                 Vec::new()
@@ -396,7 +396,10 @@ impl Screen {
                     browser::Got::Found(text, rows)
                 }
                 // No field of this list has one.
-                browser::Ask::Preview(..) | browser::Ask::Copy(_) | browser::Ask::Open(_) => {
+                browser::Ask::Preview(..)
+                | browser::Ask::Copy(_)
+                | browser::Ask::Open(_)
+                | browser::Ask::Picture(_) => {
                     continue;
                 }
             };

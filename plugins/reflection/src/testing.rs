@@ -196,6 +196,10 @@ fn not_here<T>() -> Result<T> {
 
 #[async_trait]
 impl SessionOps for Session {
+    async fn models(&self, _: bool) -> Result<ModelOffers> {
+        Ok(ModelOffers::default())
+    }
+
     async fn spawn(&self, _: ChildSpec) -> Result<Spawned> {
         not_here()
     }
@@ -257,10 +261,6 @@ impl SessionDriver for Session {
 
     async fn set_model(&self, _: &str) -> Result<ModelInfo> {
         not_here()
-    }
-
-    async fn models(&self, _: bool) -> Result<ModelOffers> {
-        Ok(ModelOffers::default())
     }
 
     async fn apply_config(&self) -> Result<ConfigApplied> {

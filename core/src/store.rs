@@ -54,13 +54,13 @@ use crate::title::{NameRefusal, chosen_title, retitle};
 
 pub(crate) use servo_agent_sdk::REAPED_FILE;
 pub use servo_agent_sdk::RUN_DIR;
-pub(crate) use servo_agent_sdk::SESSION_TMP_DIR;
 pub use servo_agent_sdk::{
     BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, META_FILE, OUTPUTS_DIR,
 };
 pub(crate) use servo_agent_sdk::{
     DELETED_DIR, ENDED_FILE, SEEN_FILE, TURN_LOCK_FILE, UNSAVED_FILE,
 };
+pub(crate) use servo_agent_sdk::{SESSION_SCRATCH_DIR, SESSION_TMP_DIR};
 
 mod beside;
 mod blobs;
@@ -103,8 +103,8 @@ use files::{
     verify_private_dir,
 };
 pub(crate) use files::{
-    create_dir_private, create_new_dir_private, ensure_private_dir, ensure_session_tmp,
-    read_private,
+    create_dir_private, create_new_dir_private, ensure_private_dir, ensure_session_scratch,
+    ensure_session_tmp, read_private,
 };
 pub(crate) use forking::folder_of;
 #[cfg(test)]

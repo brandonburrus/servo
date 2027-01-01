@@ -1672,9 +1672,9 @@ fn the_key_opens_what_agents_ask_and_keeps_the_line() {
 }
 
 #[test]
-fn the_key_does_nothing_when_no_agent_asks() {
+fn the_key_opens_what_waits_when_no_agent_asks() {
     let mut app = app();
-    assert_eq!(ctrl(&mut app, 'y'), Action::None);
+    assert_eq!(ctrl(&mut app, 'y'), Action::OpenWaiting);
     app.apply(Asking::by_agent("perm_1", "1", "make a").event());
     type_in(&mut app, "x");
     drawn(&mut app, 80, 24);

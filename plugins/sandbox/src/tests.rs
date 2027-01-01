@@ -54,6 +54,7 @@ fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
             own_session: None,
             redirected: None,
             own_folder: None,
+            opened: Vec::new(),
             plugin_caches: None,
             scratch: Vec::new(),
             write_denied: Vec::new(),
@@ -150,6 +151,7 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
             own_session: None,
             redirected: None,
             own_folder: None,
+            opened: Vec::new(),
             plugin_caches: None,
             scratch: Vec::new(),
             write_denied: Vec::new(),
@@ -210,6 +212,7 @@ fn profile_quotes_paths_with_spaces_and_quotes() {
             own_session: None,
             redirected: None,
             own_folder: None,
+            opened: Vec::new(),
             plugin_caches: None,
             scratch: Vec::new(),
             write_denied: Vec::new(),
@@ -538,6 +541,7 @@ fn executor_with_broker() -> MacosExecutor {
                 own_session: None,
                 redirected: None,
                 own_folder: None,
+                opened: Vec::new(),
                 plugin_caches: None,
                 scratch: Vec::new(),
                 write_denied: Vec::new(),
@@ -3748,8 +3752,10 @@ fn layout_never_makes_shared_or_overlapping_paths_a_scratch_root() {
     }
     assert_eq!(
         Layout::from_context(&context(root.join("private-temp"))).scratch,
-        vec![root.join("private-temp"), session_tmp]
+        ["plan", "scratch", "tmp"]
+            .map(|name| session.join(name))
             .into_iter()
+            .chain([root.join("private-temp")])
             .map(|path| normalized(&path))
             .collect::<Vec<_>>()
             .into_iter()
@@ -4076,6 +4082,7 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
             own_session: Some(own_session.clone()),
             redirected: None,
             own_folder: None,
+            opened: Vec::new(),
             plugin_caches: None,
             scratch: vec![own_session.join("tmp")],
             write_denied: vec![own_session.join("run"), events.clone()],
@@ -4182,6 +4189,7 @@ fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_direc
                 own_session: None,
                 redirected: None,
                 own_folder: None,
+                opened: Vec::new(),
                 plugin_caches: None,
                 scratch: Vec::new(),
                 write_denied: Vec::new(),
@@ -6202,7 +6210,63 @@ async fn a_read_only_session_reads_its_project_and_writes_only_its_own_scratch()
         std::fs::read_to_string(main.join("kept.txt")).expect("kept"),
         "kept\n"
     );
-    assert_eq!(executor.posture().writable_paths, vec![scratch]);
+    assert_eq!(executor.posture().writable_paths, kept_beside(&scratch));
+}
+
+/// The folders of a session that it can always write to, of which `temporary` is one.
+#[cfg(target_os = "macos")]
+fn kept_beside(temporary: &Path) -> Vec<PathBuf> {
+    let session = temporary.parent().expect("the session's folder");
+    let names = ["plan", "scratch", "tmp"];
+    names.map(|name| session.join(name)).to_vec()
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_held_project_leaves_only_the_folders_open_that_it_names() {
+    let root = home_scratch("held");
+    let main = repository(root.path(), &[]);
+    std::fs::write(main.join("kept.txt"), "kept\n").expect("file");
+    std::fs::create_dir_all(main.join("target/debug")).expect("a folder");
+    std::fs::write(main.join("target/.servo.json"), "{}").expect("written");
+    std::fs::create_dir_all(main.join("build")).expect("a folder");
+    let (context, scratch) = session_context(root.path(), &main);
+    let opened = ["target", "gone", "."].map(|name| main.join(name));
+    let context = context
+        .with_read_only(true)
+        .with_read_only_except(Some(opened.to_vec()));
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+    for command in [
+        "echo x > kept.txt",
+        "echo x > new",
+        "echo x > build/file",
+        "mkdir gone",
+        "ln kept.txt target/link && echo x > target/link",
+        "mv target elsewhere",
+        "rm -rf target",
+        "mv kept.txt target/kept.txt",
+        "echo x > target/.servo.json",
+        "git commit -q --allow-empty -m no",
+    ] {
+        let (ok, output) = shell(&executor, &main, command).await;
+        assert!(!ok, "{command}: {output}");
+    }
+    let kept = std::fs::read_to_string(main.join("kept.txt")).expect("kept");
+    assert_eq!(kept, "kept\n");
+    let notes = scratch
+        .parent()
+        .expect("the session's folder")
+        .join("scratch");
+    std::fs::create_dir_all(&notes).expect("a folder");
+    let write = "mkdir -p target/a && echo x > target/new && mv target/new target/a/new";
+    let note = format!("echo x > {}/note", notes.display());
+    for command in [write, &note, "git status"] {
+        let (ok, output) = shell(&executor, &main, command).await;
+        assert!(ok, "{command}: {output}");
+    }
+    let writable = executor.posture().writable_paths;
+    assert!(writable.contains(&main.join("target")), "{writable:?}");
+    assert!(!writable.contains(&main), "{writable:?}");
 }
 
 #[cfg(target_os = "macos")]
@@ -6303,7 +6367,8 @@ async fn a_read_only_linked_worktree_cannot_change_itself_or_the_history_it_shar
         assert!(ok, "{at}: {output}");
 
         let (executor, _) = read_only_in(root.path(), &linked);
-        assert_eq!(executor.posture().writable_paths, vec![scratch], "{at}");
+        let writable = executor.posture().writable_paths;
+        assert_eq!(writable, kept_beside(&scratch), "{at}");
         let (ok, output) = shell(&executor, &linked, "git log --oneline").await;
         assert!(ok, "{at}: {output}");
         for command in [
@@ -6362,7 +6427,7 @@ fn a_read_only_posture_names_only_what_can_be_written() {
     let posture = MacosExecutorFactory
         .posture(&context.clone().with_read_only(true))
         .expect("posture");
-    assert_eq!(posture.writable_paths, vec![scratch.clone()]);
+    assert_eq!(posture.writable_paths, kept_beside(&scratch));
     assert_eq!(posture.summary, READ_ONLY_SUMMARY);
     let (executor, _) = read_only_in(root.path(), &linked);
     assert_eq!(executor.posture().summary, READ_ONLY_SUMMARY);
@@ -6399,6 +6464,7 @@ fn a_job_listen_rule_is_only_for_the_ports_passed() {
         own_session: None,
         redirected: None,
         own_folder: None,
+        opened: Vec::new(),
         plugin_caches: None,
         scratch: Vec::new(),
         write_denied: Vec::new(),
@@ -6445,6 +6511,7 @@ fn the_connect_list_adds_direct_local_rules_and_skips_servo_port_and_denied() {
         own_session: None,
         redirected: None,
         own_folder: None,
+        opened: Vec::new(),
         plugin_caches: None,
         scratch: Vec::new(),
         write_denied: Vec::new(),

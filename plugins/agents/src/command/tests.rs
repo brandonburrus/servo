@@ -379,6 +379,26 @@ async fn send_says_what_the_message_did() {
 }
 
 #[tokio::test]
+async fn a_session_that_may_not_write_has_no_older_agent_write_for_it() {
+    let agent = |id: &str| AgentInfo::new(id, "work", "a task", AgentState::Running);
+    let session = Arc::new(Stage {
+        agents: vec![agent("1"), agent("2").with_read_only(true)],
+        read_only: true,
+        ..Stage::default()
+    });
+    let refused = ran(&["send", "1", "change it"], &session).await;
+    assert_eq!(
+        (refused.code, refused.err.as_str()),
+        (
+            2,
+            "agent: agent 1 can change files, and this session can't now. Start another agent, \
+             which only reads\n"
+        )
+    );
+    assert_eq!(ran(&["send", "2", "look"], &session).await.code, 0);
+}
+
+#[tokio::test]
 async fn stop_takes_several_ids_and_leaves_an_ended_agent_as_it_is() {
     let session = fake();
     for _ in 0..2 {

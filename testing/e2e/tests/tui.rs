@@ -52,6 +52,8 @@ mod packages;
 mod pages;
 #[path = "tui/permissions.rs"]
 mod permissions;
+#[path = "tui/plans.rs"]
+mod plans;
 #[path = "tui/providers.rs"]
 mod providers;
 #[path = "tui/references.rs"]

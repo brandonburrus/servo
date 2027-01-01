@@ -31,7 +31,7 @@ const ALWAYS: &str = "always";
 const PROJECT: &str = "project";
 const NARROW: &str = "narrow";
 const UNSANDBOXED: &str = "unsandboxed";
-const NO: &str = "no";
+pub(crate) const NO: &str = "no";
 
 /// A question with a few choices.
 #[derive(Clone, Debug)]
@@ -396,8 +396,8 @@ pub(crate) fn granted(chosen: &str) -> GrantDecision {
 
 // ---- A question of the model ----
 
-const ANSWER: &str = "answer";
-const CHOICE: &str = "choice";
+pub(crate) const ANSWER: &str = "answer";
+pub(crate) const CHOICE: &str = "choice";
 
 /// What a form says above its fields, and its fields.
 pub(crate) struct Form {

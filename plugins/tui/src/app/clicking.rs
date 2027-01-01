@@ -116,7 +116,13 @@ impl App {
                 Some(Shown::List { .. } | Shown::Ask { .. }) => None,
                 _ => Some(self.click_modal(event)),
             },
-            Front::Question if !self.browses() => self.question.as_ref().and_then(|question| {
+            Front::Question if !self.browses() => self.question.as_mut().and_then(|question| {
+                if let Some(review) = &mut question.review {
+                    if question.standing.seen() {
+                        review.click(x, y);
+                    }
+                    return Some(Clicked::Moved);
+                }
                 let reading = question.reading.as_ref()?;
                 if question.standing.seen() {
                     // It is selected. Enter has to say so.

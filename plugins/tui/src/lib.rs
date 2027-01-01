@@ -78,6 +78,7 @@ mod proof;
 mod queue;
 mod reader;
 mod readout;
+mod reviewing;
 mod seen;
 mod sessions;
 mod setup;

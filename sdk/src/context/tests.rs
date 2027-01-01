@@ -171,6 +171,7 @@ fn a_summary_with_no_text_changes_nothing() {
         op: ContextOp::Summarize,
         msg_ids: vec![id(1)],
         text: None,
+        owner: None,
     };
     assert_eq!(view(vec![edit]), ["q1", "a1", "r1", "q2", "a2"]);
 }
@@ -348,4 +349,26 @@ fn a_context_is_not_rejected_for_length_until_a_reply_says_so() {
     };
     assert!(rejected.rejected_for_length);
     assert_ne!(rejected, ContextInfo::default());
+}
+
+#[test]
+fn only_the_plugin_withdraws_its_pin() {
+    let says = "has the plan";
+    let pin = ContextEdit::pin_for("plan", vec![id(1)], says);
+    let by_the_model = vec![
+        pin.clone(),
+        ContextEdit::pin(vec![id(1)]),
+        ContextEdit::unpin(vec![id(1)]),
+    ];
+    assert_eq!(
+        plugin_pins(&by_the_model),
+        [(id(1), "plan".to_owned(), says.to_owned())]
+    );
+    assert_eq!(pinned_ids(&by_the_model), [id(1)].into_iter().collect());
+
+    let release = ContextEdit::release_for("plan");
+    release.check(&[]).unwrap();
+    let withdrawn = [pin, ContextEdit::pin(vec![id(2)]), release];
+    assert!(plugin_pins(&withdrawn).is_empty());
+    assert_eq!(pinned_ids(&withdrawn), [id(2)].into_iter().collect());
 }

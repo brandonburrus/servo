@@ -663,6 +663,7 @@ fn page_of(
             return Page::browser(title, browser, source);
         }
         ShownContent::Diagram { diagram } => return Page::diagram(title, diagram),
+        ShownContent::Review { review } => return Page::review(title, *review),
         _ => return Page::text(title, ""),
     };
     let rows = rows.into_iter().enumerate().map(|(at, row)| {

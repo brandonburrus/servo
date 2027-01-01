@@ -246,9 +246,9 @@ export class Slash extends Store {
 
   // A page
 
-  act(page: SheetOf<"page">, action: string, rows: string[]) {
+  act(page: SheetOf<"page">, action: string, rows: string[], text?: string) {
     if (page.said) this.put({ ...page, said: null });
-    this.around.ask("page.act", { page_id: page.id, action, rows }).catch((error: unknown) => {
+    this.around.ask("page.act", { page_id: page.id, action, rows, ...(text === undefined ? {} : { text }) }).catch((error: unknown) => {
       const { message, hint } = Problem.of(error);
       this.tell(page.id, [message, hint].filter(Boolean).join(". "));
     });

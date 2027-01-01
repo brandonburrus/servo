@@ -7,7 +7,7 @@
 /// The order that slash completion lists commands in: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and the two that
 /// leave at the end. Skills are not listed here: they follow every other command.
-pub(super) const LISTED: [&str; 43] = [
+pub(super) const LISTED: [&str; 44] = [
     "new",
     "sessions",
     "fork",
@@ -22,6 +22,7 @@ pub(super) const LISTED: [&str; 43] = [
     "branch",
     "undo",
     "diff",
+    "plan",
     "goal",
     "auto-merge",
     "cost",
@@ -85,7 +86,7 @@ pub(super) const OFFERED: [&str; 26] = [
 ];
 
 /// The commands in the order their topics list them. One that is not here follows them.
-pub(crate) const IN_TOPICS: [&str; 43] = [
+pub(crate) const IN_TOPICS: [&str; 44] = [
     "new",
     "sessions",
     "fork",
@@ -110,6 +111,7 @@ pub(crate) const IN_TOPICS: [&str; 43] = [
     "auto-merge",
     "agents",
     "jobs",
+    "plan",
     "goal",
     "workflows",
     "automation",

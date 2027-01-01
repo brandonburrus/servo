@@ -54,7 +54,7 @@ The screens are in the [mock](https://claude.ai/artifact/MBMRvSo7UbddHbSbo45PC4)
 - **With a new session, the earlier one stays** as after `/new`: it is saved, it is in `/sessions`, and what runs in it goes on there. A line names jobs and agents that stay behind, because the new session can't see them. The new session gets no worktree of its own, whatever `worktree.auto` says.
 - **Files** that the owner attaches to the message go to a new session. For an agent or a workflow the message is refused and stays in the field.
 - **A message that can't be sent** stays in the field, with the reason above it.
-- **What doesn't come along**: approvals given for the session, its goal, its budget's use, its pins, and its attachments. Limits of the config apply afresh.
+- **What doesn't come along**: approvals given for the session, its goal, its budget's use, its pins, and its attachments. Limits of the config apply afresh. A [plan](plans.md#handing-a-plan-off) that is worked on does come along, with its files and tasks.
 - **Refused** while a turn runs, in a session with no finished turn, and from an agent. A message that is already in the prompt field stays in the earlier session.
 - **`/sessions` and `/inspect` show the link** in both directions. `session.created` has an optional `handed_off_from`, and the earlier log is not changed. A fork has none.
 - **Everywhere.** `session.handoff` answers with the text over the [session connection](protocols.md#session-connection) and `servo rpc`, and `session.handoff.stop` stops it, so the Mac app and the web can show the same draft in their field. An editor over ACP doesn't offer it, because it can't put text in the field.

@@ -1256,6 +1256,14 @@ impl Attended<'_> {
                 open_file(&self.shared, &at).await;
                 self.dirty = true;
             }
+            Action::OpenWaiting => match self.shared.waiting() {
+                Some(waits) => self.run_slash(waits.opens),
+                None => self.dirty = true,
+            },
+            Action::OpenPicture(path) => {
+                let shared = Arc::clone(&self.shared);
+                tokio::spawn(async move { open_picture(&shared, &path).await });
+            }
             Action::Slash(line) => self.run_slash(line),
             Action::Inspect(call) => self.run_inspect(&call),
             Action::InlineSkills { line, steer } => {
@@ -1330,6 +1338,10 @@ impl Attended<'_> {
                         hint: "the question is no longer pending; answer the prompt that is on screen",
                     }
                 });
+                let then = self.shared.app().after_answer.take();
+                if let Some(line) = then {
+                    self.run_slash(line);
+                }
                 self.dirty = true;
             }
             Action::ResolvePermission(id, answer) => {
@@ -2067,6 +2079,35 @@ async fn open_file(shared: &Shared, at: &crate::diff::At) {
     if let Some(screen) = &mut shared.app().diff {
         screen.edited(opened);
     }
+}
+
+/// Open the picture in the file `path`, and say on the review it belongs to why it can't be.
+async fn open_picture(shared: &Shared, path: &Path) {
+    let machine = shared.app().machine.as_ref().map(|it| it.name.clone());
+    let opened = match machine {
+        Some(name) => Err(format!(
+            "The picture is on {name}, and can't be opened here"
+        )),
+        None => pictures_program(path).await,
+    };
+    if let Err(why) = opened {
+        let mut app = shared.app();
+        let question = app.question.as_mut();
+        if let Some(review) = question.and_then(|question| question.review.as_mut()) {
+            review.tell(&why);
+        }
+        drop(app);
+        shared.ask_for_frame();
+    }
+}
+
+#[cfg(not(test))]
+use crate::opener::open_picture as pictures_program;
+
+/// A test opens nothing on the machine.
+#[cfg(test)]
+async fn pictures_program(_: &Path) -> Result<(), String> {
+    Err("a test opens nothing".to_owned())
 }
 
 /// What a keypress asks for, with the app let go of before anything is awaited.

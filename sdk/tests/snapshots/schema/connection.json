@@ -18,6 +18,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "text": {
+          "description": "What they wrote, on a page that has a box for it.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -97,6 +104,17 @@
             "$ref": "#/$defs/PromptAdornmentSpan"
           },
           "type": "array"
+        },
+        "waits": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Waiting"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What waits for the owner until they open it."
         }
       },
       "required": [
@@ -1837,6 +1855,17 @@
           "description": "Whether there are blocks before these.",
           "type": "boolean"
         },
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlanFacts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the plan of the session stands, when it has one that is open. Only the newest page\nhas it."
+        },
         "waiting": {
           "description": "Blocks before these that still wait for the owner, oldest first. Only the newest page\nhas them.",
           "items": {
@@ -3178,6 +3207,19 @@
           "properties": {
             "kind": {
               "const": "goal",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/PlanFacts",
+          "properties": {
+            "kind": {
+              "const": "plan",
               "type": "string"
             }
           },
@@ -4711,7 +4753,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 17,
+              "default": 18,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as the current schema.",
               "format": "uint32",
               "minimum": 0,
@@ -5188,6 +5230,64 @@
           "required": [
             "type",
             "command"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "enforced": {
+              "description": "Whether a sandbox enforces it.",
+              "type": "boolean"
+            },
+            "folders": {
+              "description": "The folders of the project that stay writable because git ignores them, relative\nto the session's folder where they are below it.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "places": {
+              "description": "Where it can write instead, before the folders.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "plugin": {
+              "type": "string"
+            },
+            "type": {
+              "const": "project.held",
+              "type": "string"
+            },
+            "why": {
+              "description": "What a command that cannot write there is told.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "plugin",
+            "why",
+            "places",
+            "enforced",
+            "folders"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "plugin": {
+              "type": "string"
+            },
+            "type": {
+              "const": "project.released",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "plugin"
           ],
           "type": "object"
         },
@@ -6680,8 +6780,15 @@
             "op": {
               "$ref": "#/$defs/ContextOp"
             },
+            "owner": {
+              "description": "The plugin whose pin it sets or withdraws. Only that plugin can withdraw one, and\n`text` then says what the pinned messages have, for whoever tries to.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "text": {
-              "description": "The summary, for [`ContextOp::Summarize`] and for nothing else.",
+              "description": "The summary, for [`ContextOp::Summarize`], or what a pin of a plugin is for.",
               "type": [
                 "string",
                 "null"
@@ -8292,6 +8399,22 @@
     "FinishReason": {
       "description": "Why the model stopped. Providers report reasons servo does not enumerate, so\nthis is an open string rather than an enum that would reject them.",
       "type": "string"
+    },
+    "FirstMessage": {
+      "description": "The first message of a session that a command opens.",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "typed": {
+          "description": "The part of it that the owner wrote. The rest is not taken for their word.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
     },
     "ForAgent": {
       "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
@@ -11036,6 +11159,23 @@
             "null"
           ]
         },
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "first": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FirstMessage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What is sent to it once it is shown."
+        },
         "handed_off_from": {
           "anyOf": [
             {
@@ -11046,6 +11186,24 @@
             }
           ],
           "description": "The session whose `/handoff` wrote its first message."
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The permission mode it starts in. A session that can't have it isn't opened."
+        },
+        "model": {
+          "description": "The model it starts on, as `provider/model`, and otherwise the default.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "only_command": {
           "description": "The one command that its model can run, such as `mcp-jira`. It has no other, no\nprogram, and nothing that plugins add to a session, and the owner is asked before each\ncall that does more than read, whatever their permissions say. A resume keeps it.",
@@ -11096,6 +11254,11 @@
           "type": "string"
         },
         {
+          "const": "plan",
+          "description": "A plan of the model's.",
+          "type": "string"
+        },
+        {
           "const": "other",
           "description": "Anything else, and what this build does not know.",
           "type": "string"
@@ -11114,6 +11277,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlanNote"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What became of a plan, when the line says that. What it is called and what there is to\nsay about it stand apart by two spaces."
         },
         "workflow": {
           "anyOf": [
@@ -13367,6 +13541,240 @@
       },
       "type": "object"
     },
+    "PlanFacts": {
+      "description": "A plan, and how far it is.",
+      "properties": {
+        "changed": {
+          "description": "Whether it was approved before, so that what waits is a changed copy.",
+          "type": "boolean"
+        },
+        "done": {
+          "default": 0,
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "enforced": {
+          "default": false,
+          "description": "Whether the sandbox keeps the project as it is while it is held.",
+          "type": "boolean"
+        },
+        "failed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "description": "The names of the files that come with it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "Its number in the session, from 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/PlanState",
+          "default": "planning"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/PlanItem"
+          },
+          "type": "array"
+        },
+        "title": {
+          "description": "Empty until one was proposed.",
+          "type": "string"
+        },
+        "total": {
+          "default": 0,
+          "description": "How many tasks there are, without those that were dropped or have others below them.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "PlanItem": {
+      "description": "One entry of a list of tasks. They are done from top to bottom.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/PlanTask",
+          "properties": {
+            "type": {
+              "const": "task",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Tasks that don't need each other.",
+          "properties": {
+            "tasks": {
+              "items": {
+                "$ref": "#/$defs/PlanTask"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "any_order",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "tasks"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PlanNote": {
+      "description": "What a notice about the session's plan says.\n\nThe message is the whole of it. Its first line can end in two spaces and words that matter\nless, and the lines after it are the owner's notes.",
+      "oneOf": [
+        {
+          "enum": [
+            "approved",
+            "task_done",
+            "task_failed",
+            "task_waits",
+            "task_dropped",
+            "task_added",
+            "completed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "mode",
+          "description": "Plan mode is on.",
+          "type": "string"
+        },
+        {
+          "const": "not_enforced",
+          "description": "Nothing keeps the model from changing the project in it.",
+          "type": "string"
+        },
+        {
+          "const": "off",
+          "description": "Plan mode is off, with no plan.",
+          "type": "string"
+        },
+        {
+          "const": "proposed",
+          "description": "The owner is to answer a plan.",
+          "type": "string"
+        },
+        {
+          "const": "kept",
+          "description": "The owner sent it back, or kept things as they were.",
+          "type": "string"
+        },
+        {
+          "const": "task_open",
+          "description": "It is to be done again.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
+    },
+    "PlanState": {
+      "description": "How a plan stands.",
+      "oneOf": [
+        {
+          "const": "planning",
+          "description": "The model looks around and writes it. The project is held.",
+          "type": "string"
+        },
+        {
+          "const": "waiting",
+          "description": "The owner is to answer it, or a changed copy of it. The project is held.",
+          "type": "string"
+        },
+        {
+          "const": "working",
+          "description": "It is approved, and its tasks are worked on.",
+          "type": "string"
+        },
+        {
+          "const": "completed",
+          "description": "No task is left to do.",
+          "type": "string"
+        },
+        {
+          "const": "ended",
+          "description": "It is not worked on any more, or another session works on it.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
+    },
+    "PlanTask": {
+      "description": "A task of a plan.",
+      "properties": {
+        "below": {
+          "items": {
+            "$ref": "#/$defs/PlanItem"
+          },
+          "type": "array"
+        },
+        "change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskChange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "number": {
+          "description": "Such as `1.2`. It stays with the task, and the order of the list says what comes next.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/TaskState",
+          "default": "open",
+          "description": "With tasks below it, how those stand together."
+        },
+        "why": {
+          "description": "Why it failed, waits, or was dropped.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "words": {
+          "description": "One line of Markdown.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "words"
+      ],
+      "type": "object"
+    },
     "PlannedStep": {
       "description": "A step as the file of its workflow has it.",
       "properties": {
@@ -14585,6 +14993,17 @@
           },
           "type": "array"
         },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionReview"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What there is to read on the whole screen, with notes and answers of its own. It takes\nthe place of everything else here, which is for a surface that can't show it. The\nquestion's choices are then the labels of its answers."
+        },
         "sections": {
           "items": {
             "$ref": "#/$defs/QuestionSection"
@@ -14660,6 +15079,19 @@
         },
         {
           "additionalProperties": false,
+          "description": "What became of the [`review`](QuestionPage::review) of a question that has one. No\nother question takes it, and that one takes one of its choices too, from a surface that\nshows no review.",
+          "properties": {
+            "reviewed": {
+              "$ref": "#/$defs/ReviewReply"
+            }
+          },
+          "required": [
+            "reviewed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "What the owner says to each of the [`steps`](QuestionRequest::steps) of a question, in\ntheir order. Each is an [`Answered`](Self::Answered), an\n[`AnsweredChoices`](Self::AnsweredChoices), or nothing for one that was left out. At\nleast one has an answer.",
           "properties": {
             "answered_steps": {
@@ -14697,6 +15129,44 @@
           "type": "string"
         }
       ]
+    },
+    "QuestionReview": {
+      "description": "What the owner reads, in tabs, with a box for their notes under it.\n\nThe notes are kept while they go from tab to tab. `Enter` turns the box into the answers,\nwith the notes below them. Without answers it sends the notes.",
+      "properties": {
+        "answers": {
+          "items": {
+            "$ref": "#/$defs/ReviewChoice"
+          },
+          "type": "array"
+        },
+        "hint": {
+          "default": "",
+          "description": "What the empty notes box says.",
+          "type": "string"
+        },
+        "notes": {
+          "description": "What they wrote before and did not send.",
+          "type": "string"
+        },
+        "start": {
+          "description": "The tab that it opens on, counted from 0.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tabs": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ReviewTab"
+          },
+          "type": "array"
+        },
+        "wanted": {
+          "description": "What it says once they chose an answer that needs notes.",
+          "type": "string"
+        }
+      },
+      "type": "object"
     },
     "QuestionSection": {
       "description": "A part of a [`QuestionPage`] under a title of its own.",
@@ -15630,6 +16100,61 @@
       ],
       "type": "object"
     },
+    "ReviewChoice": {
+      "description": "One way to answer a [`QuestionReview`].",
+      "properties": {
+        "id": {
+          "description": "What [`ReviewReply::answer`] calls it.",
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "more": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewMore"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What can be said about it first, which `Tab` opens."
+        },
+        "needs_notes": {
+          "description": "Whether it is no answer without notes.",
+          "type": "boolean"
+        },
+        "says": {
+          "description": "What it does, while the owner is on it. `{x}` stands for what the [`ReviewField`] `x`\ncomes to.",
+          "type": "string"
+        },
+        "then": {
+          "description": "A line with a slash command that the surface runs once it gave this answer, for what\ntakes a surface, such as opening a session.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "with_notes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewWords"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Both of these once there are notes. The ones above when it says nothing."
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "says"
+      ],
+      "type": "object"
+    },
     "ReviewContext": {
       "description": "How much a reviewer is shown.",
       "oneOf": [
@@ -15650,6 +16175,295 @@
         }
       ]
     },
+    "ReviewField": {
+      "description": "One thing to fill in, or to choose from.",
+      "properties": {
+        "choices": {
+          "description": "The values that there are, when it is not typed.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hint": {
+          "description": "What it says while it is empty.",
+          "type": "string"
+        },
+        "id": {
+          "description": "What [`ReviewReply::given`] calls it.",
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "said": {
+          "description": "How the answer's words name it, with `{}` for the value. The value alone without it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "description": "What it has when nothing is changed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "value"
+      ],
+      "type": "object"
+    },
+    "ReviewMore": {
+      "description": "What can be said about an answer before it is given.",
+      "properties": {
+        "asks": {
+          "description": "What is asked over its fields, when they don't say it.",
+          "type": "string"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/ReviewField"
+          },
+          "type": "array"
+        },
+        "label": {
+          "description": "What the key for it is called, such as `Model`.",
+          "type": "string"
+        },
+        "title": {
+          "description": "What it is titled once it is open.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "title",
+        "fields"
+      ],
+      "type": "object"
+    },
+    "ReviewPart": {
+      "description": "A part of what the owner reads.",
+      "oneOf": [
+        {
+          "description": "Markdown, drawn as a reply is. An image or a link that names another tab leads there.",
+          "properties": {
+            "change": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TaskChange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Whether it is new or gone since the owner last answered."
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "markdown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Words of the owner or the model about the rest, under a title that stands out.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "const": "said",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A label for what follows, with what stands out at its end.",
+          "properties": {
+            "note": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "label",
+              "type": "string"
+            },
+            "warns": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "tasks": {
+              "items": {
+                "$ref": "#/$defs/PlanItem"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "tasks",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "tasks"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Text exactly as it is.",
+          "properties": {
+            "language": {
+              "description": "The language that it is in, such as `sql`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "code",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "height": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "path": {
+              "description": "Where a surface on the same machine reads it. No command can change this file.",
+              "type": "string"
+            },
+            "type": {
+              "const": "picture",
+              "type": "string"
+            },
+            "width": {
+              "description": "In pixels, and 0 when that is not known.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "path",
+            "width",
+            "height",
+            "bytes"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A dim line across.",
+          "properties": {
+            "type": {
+              "const": "rule",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One that this build does not know.",
+          "properties": {
+            "type": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ReviewReply": {
+      "description": "What became of a [`QuestionReview`].",
+      "properties": {
+        "answer": {
+          "description": "The [`ReviewChoice::id`]. `None` when the owner closed it to answer later.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "given": {
+          "description": "The [`ReviewField`]s of the answer that they changed, each with its value.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "notes": {
+          "description": "What they wrote, which is kept for the next time when there is no answer.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "ReviewResult": {
       "description": "What came of a review.",
       "oneOf": [
@@ -15669,6 +16483,50 @@
           "type": "string"
         }
       ]
+    },
+    "ReviewTab": {
+      "description": "One part of a [`QuestionReview`], which keeps its place while another is shown.",
+      "properties": {
+        "name": {
+          "description": "Its name. For a file it is the name that links in other tabs have.",
+          "type": "string"
+        },
+        "note": {
+          "description": "What is said beside the name, dimmed, such as how many tasks there are.",
+          "type": "string"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/ReviewPart"
+          },
+          "type": "array"
+        },
+        "warns": {
+          "description": "The end of that which deserves a second look.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "parts"
+      ],
+      "type": "object"
+    },
+    "ReviewWords": {
+      "description": "The words of a [`ReviewChoice`].",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "says": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "says"
+      ],
+      "type": "object"
     },
     "ReviewedLine": {
       "description": "One review that was made.",
@@ -17270,6 +18128,22 @@
             "diagram"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "review": {
+              "$ref": "#/$defs/QuestionReview"
+            },
+            "type": {
+              "const": "review",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "review"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -18693,6 +19567,41 @@
       },
       "type": "object"
     },
+    "TaskChange": {
+      "description": "What a plan that waits for the owner does to a task.",
+      "enum": [
+        "new",
+        "removed"
+      ],
+      "type": "string"
+    },
+    "TaskState": {
+      "description": "How a task stands.",
+      "oneOf": [
+        {
+          "enum": [
+            "open",
+            "done"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "waiting",
+          "description": "It can't go on.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "It was tried and did not work.",
+          "type": "string"
+        },
+        {
+          "const": "dropped",
+          "description": "It is not needed or wanted any more.",
+          "type": "string"
+        }
+      ]
+    },
     "TellSession": {
       "description": "Have the session take a message from another one of the owner's. It is in the log before\nthe answer, holds the session to `limits` until the owner writes there, and approves\nnothing. [`Steered`] says whether the turn that runs reads it.",
       "properties": {
@@ -19256,6 +20165,19 @@
             "queue"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The plan of the session stands like this now, which can be that it is over.",
+          "properties": {
+            "plan": {
+              "$ref": "#/$defs/PlanFacts"
+            }
+          },
+          "required": [
+            "plan"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -19281,6 +20203,17 @@
           "default": false,
           "description": "Whether there are blocks before these.",
           "type": "boolean"
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlanFacts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the plan of the session stands, when it has one that is open. Only the newest page\nhas it."
         },
         "position": {
           "description": "The `seq` of the last event in the log.",
@@ -19423,6 +20356,29 @@
       "required": [
         "from",
         "closed"
+      ],
+      "type": "object"
+    },
+    "Waiting": {
+      "description": "Something that waits for the owner until they open it, as a [`PromptAdornment`] says.",
+      "properties": {
+        "opens": {
+          "description": "The line that opens it, such as `/plan`.",
+          "type": "string"
+        },
+        "says": {
+          "description": "What waits, such as `A plan waits for your answer`.",
+          "type": "string"
+        },
+        "verb": {
+          "description": "What the key that opens it does, in a word.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "says",
+        "verb",
+        "opens"
       ],
       "type": "object"
     },
@@ -21308,6 +22264,12 @@
         "$ref": "#/$defs/ViewMoment"
       }
     },
+    "view.plan": {
+      "from": "host",
+      "params": {
+        "$ref": "#/$defs/PlanFacts"
+      }
+    },
     "view.queue": {
       "from": "host",
       "params": {
@@ -21399,5 +22361,5 @@
       }
     }
   },
-  "protocol": 7
+  "protocol": 8
 }

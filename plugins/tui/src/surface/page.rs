@@ -71,6 +71,10 @@ pub(super) async fn attend(
                             hands.push(async move { hands::open(&url).await.err().map(Got::Unopened) }.boxed());
                             continue;
                         }
+                        Ask::Picture(path) => {
+                            hands.push(async move { hands::open_picture(&path).await.err().map(Got::Unopened) }.boxed());
+                            continue;
+                        }
                         Ask::Sheet(..) | Ask::Find(_) | Ask::Preview(..) => {}
                     }
                     let sheets = sheets.clone();
@@ -87,7 +91,8 @@ pub(super) async fn attend(
                                 let says = Read::of(preview.read(&text));
                                 Got::Previewed(text, says)
                             }
-                            (Ask::Sheet(..) | Ask::Find(_), None) | (Ask::Copy(_) | Ask::Open(_), _) => {
+                            (Ask::Sheet(..) | Ask::Find(_), None)
+                            | (Ask::Copy(_) | Ask::Open(_) | Ask::Picture(_), _) => {
                                 return None;
                             }
                         };
@@ -154,6 +159,7 @@ pub(super) fn has_actions(page: &Page) -> bool {
             let boxes = &diagram.boxes;
             !diagram.actions.is_empty() || boxes.iter().any(|each| !each.actions.is_empty())
         }
+        PageContent::Review(_) => true,
         _ => false,
     }
 }
@@ -275,7 +281,7 @@ impl Drop for Up {
 #[cfg(not(test))]
 mod hands {
     pub(super) use crate::clipboard::copy;
-    pub(super) use crate::opener::open;
+    pub(super) use crate::opener::{open, open_picture};
 }
 
 /// A test leaves the clipboard and the browser of the machine alone.
@@ -288,6 +294,10 @@ mod hands {
     }
 
     pub(super) async fn open(_: &str) -> Result<(), String> {
+        Err("a test opens nothing".to_owned())
+    }
+
+    pub(super) async fn open_picture(_: &std::path::Path) -> Result<(), String> {
         Err("a test opens nothing".to_owned())
     }
 }

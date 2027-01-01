@@ -408,6 +408,7 @@ the project. Its private temporary directory stays writable.
   marks it `read-only (not enforced)`.
 - **No grant can undo it.** The headless policy never allows a write to the project for a
   read-only agent, whatever `permissions.approval.roots` says.
+- **An agent that starts in [plan mode](plans.md#what-can-be-written) is read-only** and stays so. One that can write takes no new work while the project is held.
 - **Servo commands run outside the sandbox**, so each one has to honor read-only itself. A
   command says that it does when it registers, and a read-only agent is offered only those.
   `context`, `skill`, `job`, `agent`, and the `mcp-<server>` commands do.

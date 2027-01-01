@@ -564,6 +564,33 @@ fn a_fork_accepts_what_was_trimmed_and_carries_it() {
 }
 
 #[test]
+fn what_the_model_kept_goes_last_and_its_folders_stay() {
+    let home = Home::new();
+    let id = home.session(40);
+    let dir = home.dir(&id);
+    fs::create_dir_all(dir.join("plan/1")).expect("a plan");
+    fs::write(dir.join("plan/1/plan.md"), "a plan").expect("a plan");
+    fs::create_dir_all(dir.join("scratch")).expect("a folder");
+    fs::write(dir.join("scratch/notes.md"), "notes").expect("notes");
+    let listed = StorageConfig::default().trim;
+    assert!(listed.ends_with(&["plan".to_owned(), "scratch".to_owned()]));
+
+    let trimmed = home.trim_all();
+
+    let kinds = &trimmed.freed.first().expect("one session").kinds;
+    assert!(kinds.contains_key("plan") && kinds.contains_key("scratch"));
+    for kept in ["plan", "scratch"] {
+        assert_eq!(fs::read_dir(dir.join(kept)).expect("the folder").count(), 0);
+        assert!(
+            Record::read(&dir)
+                .expect("its record")
+                .trimmed
+                .contains_key(kept)
+        );
+    }
+}
+
+#[test]
 fn sizes_are_measured_again_only_when_the_log_has_changed() {
     let home = Home::new();
     let id = home.session(40);

@@ -55,6 +55,10 @@ impl Executor for Offline {
         posture
     }
 
+    fn is_held(&self) -> bool {
+        self.inner.is_held()
+    }
+
     fn spawn(&self, mut spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
         spec.offline |= self.is_on();
         self.inner.spawn(spec)

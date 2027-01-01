@@ -88,7 +88,10 @@ impl Session {
         if reads_a_secret {
             // Nothing has run, so there is no status and nothing was refused.
             let ask = Escalation::new(None, Vec::new(), None);
-            let (decision, refusal) = self.decide(shell_id.as_str(), ask, cancel).await;
+            let (decision, refusal) = {
+                let read_only = self.place().read_only;
+                self.decide(shell_id.as_str(), ask, read_only, cancel).await
+            };
             if decision == ApprovalDecision::AllowUnsandboxed
                 && !cancel.is_cancelled()
                 && self.emitter.failure().is_none()

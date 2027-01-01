@@ -310,6 +310,12 @@ pub trait Executor: Send + Sync {
         }
     }
 
+    /// Whether a plugin [holds the project](crate::SessionOps::hold_project), so that what this
+    /// starts now cannot change it, and what it starts later can.
+    fn is_held(&self) -> bool {
+        false
+    }
+
     /// Start a child. The caller owns the returned handle and its lifetime.
     fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>>;
 

@@ -1207,6 +1207,127 @@ async fn a_question_with_a_page_waits_for_a_terminal() {
     assert!(!talk.editor.is_told("elicitation/create"));
 }
 
+fn plan_question() -> Value {
+    let tasks = json!({"type": "tasks", "tasks": [
+        {"type": "task", "number": "1", "words": "Read the `cache`"},
+        {"type": "task", "number": "2", "words": "Write it"},
+    ]});
+    let text = json!({"type": "markdown", "text": "# Cache the models\n\nWhy it helps."});
+    let review = json!({
+        "tabs": [
+            {"name": "Plan", "parts": [tasks, {"type": "rule"}, text]},
+            {"name": "Tasks", "parts": [tasks]},
+        ],
+        "hint": "",
+        "wanted": "Write what to change",
+        "answers": [
+            {"id": "approve", "label": "Approve", "says": "Servo starts"},
+            {"id": "hand_off", "label": "Hand off", "says": "A new session", "then": "/plan x"},
+            {"id": "send_back", "label": "Send back with notes", "says": "", "needs_notes": true},
+        ],
+    });
+    let mut asked = question();
+    asked["page"] = json!({"path": ["Plan 1"], "about": "", "sections": [], "review": review});
+    asked
+}
+
+/// The plan is read in the chat, and an answer that needs notes is not taken without them.
+#[tokio::test]
+async fn a_plan_is_read_in_the_chat_and_answered_by_a_form() {
+    let mut talk = Talk::new(FORMS).await;
+    talk.open().await;
+    talk.block("3.0", Some("t1"), "live", plan_question()).await;
+    let shown = r"- Read the `cache`\n- Write it\n\n---\n\n# Cache the models\n\nWhy it helps.";
+    talk.chat(shown).await;
+    let form = talk.editor.heard("elicitation/create").await;
+    let offered = &form["params"]["requestedSchema"]["properties"]["choice"]["oneOf"];
+    let ids: Vec<_> = offered.as_array().expect("answers").iter().collect();
+    // A hand-off goes on in a window of its own, which an editor does not have.
+    assert_eq!(ids.len(), 2, "{form}");
+    assert_eq!(ids[0]["title"], "Approve: Servo starts");
+    let bare = json!({"action": "accept", "content": {"choice": "send_back"}});
+    talk.editor.reply(&form, bare).await;
+    let form = talk.editor.heard("elicitation/create").await;
+    let message = form["params"]["message"].to_string();
+    assert!(message.contains("Write what to change"), "{form}");
+    assert!(!talk.servo.is_told("session.answer"));
+    let noted = json!({"choice": "send_back", "answer": "Smaller"});
+    let noted = json!({"action": "accept", "content": noted});
+    talk.editor.reply(&form, noted).await;
+    let answer = talk.servo.heard("session.answer").await.to_string();
+    assert!(answer.contains("send_back"), "{answer}");
+    assert!(answer.contains("Smaller"), "{answer}");
+}
+
+#[tokio::test]
+async fn a_closed_form_leaves_the_plan_waiting() {
+    let mut talk = Talk::new(FORMS).await;
+    talk.open().await;
+    talk.block("3.0", Some("t1"), "live", plan_question()).await;
+    let form = talk.editor.heard("elicitation/create").await;
+    talk.editor.reply(&form, json!({"action": "cancel"})).await;
+    let answer = talk.servo.heard("session.answer").await.to_string();
+    assert!(answer.contains("reviewed"), "{answer}");
+    assert!(!answer.contains("approve"), "{answer}");
+    talk.chat("The plan waits for your answer").await;
+}
+
+#[tokio::test]
+async fn a_plan_is_approved_without_forms() {
+    let mut talk = Talk::new("{}").await;
+    talk.open().await;
+    talk.block("3.0", Some("t1"), "live", plan_question()).await;
+    let ask = talk.editor.heard("session/request_permission").await;
+    let options = ask["params"]["options"].as_array().expect("options");
+    let names: Vec<_> = options.iter().map(|it| it["name"].as_str()).collect();
+    assert_eq!(names, [Some("Approve: Servo starts"), Some("Not yet")]);
+    talk.choose(&ask, "answer-1").await;
+    let answer = talk.servo.heard("session.answer").await.to_string();
+    assert!(answer.contains("approve"), "{answer}");
+}
+
+/// An approval would be one to something that the person did not see.
+#[tokio::test]
+async fn a_plan_with_a_part_unknown_here_waits_for_a_terminal() {
+    let mut talk = Talk::new(FORMS).await;
+    talk.open().await;
+    let mut asked = plan_question();
+    asked["page"]["review"]["tabs"][0]["parts"][1] = json!({"type": "hologram"});
+    talk.block("3.0", Some("t1"), "live", asked).await;
+    talk.chat("servo session resume s1").await;
+    assert!(!talk.editor.is_told("elicitation/create"));
+}
+
+#[tokio::test]
+async fn the_tasks_are_the_plan_of_the_editor() {
+    let mut talk = Talk::new("{}").await;
+    talk.open().await;
+    let plan = json!({"id": 1, "state": "working", "tasks": [
+        {"type": "task", "number": "1", "words": "First", "state": "done"},
+        {"type": "any_order", "tasks": [
+            {"type": "task", "number": "2", "words": "Group", "below": [
+                {"type": "task", "number": "2.1", "words": "Bad", "state": "failed", "why": "No"},
+                {"type": "task", "number": "2.2", "words": "Next"},
+            ]},
+        ]},
+        {"type": "task", "number": "3", "words": "Last"},
+        {"type": "task", "number": "4", "words": "Gone", "state": "dropped"},
+    ]});
+    talk.tell("view.plan", plan).await;
+    let told = talk.chat(r#""sessionUpdate":"plan""#).await;
+    let entries = told["entries"].as_array().expect("entries").iter();
+    let entries: Vec<_> = entries
+        .map(|it| (it["content"].as_str(), it["status"].as_str()))
+        .collect();
+    let wanted = [
+        (Some("First"), Some("completed")),
+        (Some("Failed: Bad (No)"), Some("completed")),
+        (Some("Next"), Some("in_progress")),
+        (Some("Last"), Some("pending")),
+    ];
+    assert_eq!(entries, wanted);
+}
+
 // ---- What a turn changed ----
 
 #[tokio::test]

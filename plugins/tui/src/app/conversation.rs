@@ -1444,6 +1444,14 @@ impl Conversation {
                 self.goal(note, message);
                 true
             }
+            EventPayload::Notice {
+                kind: NoticeKind::Plan(note),
+                message,
+                ..
+            } => {
+                self.note(NoteKind::Plan(note), message);
+                true
+            }
             EventPayload::Notice { .. } => false,
             EventPayload::Transient(TransientPayload::Progress {
                 kind: NoticeKind::Compaction,

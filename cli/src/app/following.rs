@@ -13,7 +13,7 @@ use servo_agent_sdk::{
 /// Makes an executor that guards these files.
 pub(crate) type Make = Box<dyn Fn(Vec<FileRule>) -> Result<Arc<dyn Executor>> + Send + Sync>;
 /// The files to guard now.
-pub(crate) type InForce = Box<dyn Fn() -> Result<Vec<FileRule>> + Send + Sync>;
+pub(crate) type InForce = Arc<dyn Fn() -> Result<Vec<FileRule>> + Send + Sync>;
 
 /// An executor keeps the file entries it was made with, and a reload gives the
 /// session that reloads a new one. An agent is never reloaded, so its executor is

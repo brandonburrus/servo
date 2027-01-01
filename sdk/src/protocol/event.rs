@@ -346,6 +346,8 @@ pub enum NoticeKind {
     Feedback,
     /// What became of the goal that the owner set for the session.
     Goal(GoalNote),
+    /// What became of the session's plan, or of one of its tasks.
+    Plan(PlanNote),
     /// A kind this build does not know, preserved verbatim.
     #[doc(hidden)]
     Other(String),
@@ -422,6 +424,91 @@ impl GoalNote {
     }
 }
 
+/// What a notice about the session's plan says.
+///
+/// The message is the whole of it. Its first line can end in two spaces and words that matter
+/// less, and the lines after it are the owner's notes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PlanNote {
+    /// Plan mode is on.
+    Mode,
+    /// Nothing keeps the model from changing the project in it.
+    NotEnforced,
+    /// Plan mode is off, with no plan.
+    Off,
+    /// The owner is to answer a plan.
+    Proposed,
+    Approved,
+    /// The owner sent it back, or kept things as they were.
+    Kept,
+    TaskDone,
+    TaskFailed,
+    TaskWaits,
+    TaskDropped,
+    TaskAdded,
+    /// It is to be done again.
+    TaskOpen,
+    Completed,
+    /// One that this build does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+impl PlanNote {
+    /// Every one there is.
+    pub const ALL: [Self; 13] = [
+        Self::Mode,
+        Self::NotEnforced,
+        Self::Off,
+        Self::Proposed,
+        Self::Approved,
+        Self::Kept,
+        Self::TaskDone,
+        Self::TaskFailed,
+        Self::TaskWaits,
+        Self::TaskDropped,
+        Self::TaskAdded,
+        Self::TaskOpen,
+        Self::Completed,
+    ];
+
+    const fn wire(self) -> &'static str {
+        match self {
+            Self::Mode => "plan_mode",
+            Self::NotEnforced => "plan_not_enforced",
+            Self::Off => "plan_off",
+            Self::Proposed => "plan_proposed",
+            Self::Approved => "plan_approved",
+            Self::Kept => "plan_kept",
+            Self::TaskDone => "plan_task_done",
+            Self::TaskFailed => "plan_task_failed",
+            Self::TaskWaits => "plan_task_waits",
+            Self::TaskDropped => "plan_task_dropped",
+            Self::TaskAdded => "plan_task_added",
+            Self::TaskOpen => "plan_task_open",
+            Self::Completed => "plan_completed",
+            Self::Unknown => "plan_unknown",
+        }
+    }
+
+    /// The mark before its first line.
+    #[must_use]
+    pub const fn mark(self) -> char {
+        match self {
+            Self::TaskDone => '✓',
+            Self::TaskFailed => '✗',
+            Self::TaskWaits => '…',
+            Self::TaskDropped => '–',
+            Self::TaskAdded => '+',
+            Self::TaskOpen => '○',
+            _ => '◇',
+        }
+    }
+}
+
 impl NoticeKind {
     /// Decode the wire string, keeping an unknown one.
     #[must_use]
@@ -430,10 +517,15 @@ impl NoticeKind {
         match value.as_str() {
             "compaction" => Self::Compaction,
             "feedback" => Self::Feedback,
-            _ => match GoalNote::ALL.into_iter().find(|note| note.wire() == value) {
-                Some(note) => Self::Goal(note),
-                None => Self::Other(value),
-            },
+            _ => {
+                let goal = GoalNote::ALL.into_iter().find(|note| note.wire() == value);
+                let plan = PlanNote::ALL.into_iter().find(|note| note.wire() == value);
+                match (goal, plan) {
+                    (Some(note), _) => Self::Goal(note),
+                    (None, Some(note)) => Self::Plan(note),
+                    (None, None) => Self::Other(value),
+                }
+            }
         }
     }
 
@@ -444,6 +536,7 @@ impl NoticeKind {
             Self::Compaction => "compaction",
             Self::Feedback => "feedback",
             Self::Goal(note) => note.wire(),
+            Self::Plan(note) => note.wire(),
             Self::Other(raw) => raw,
         }
     }
@@ -1157,7 +1250,7 @@ impl PromptLayout {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 17;
+pub const EVENT_SCHEMA_VERSION: u32 = 18;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -1487,6 +1580,8 @@ macro_rules! event_payload {
                 | Self::ForkTaken { .. }
                 | Self::ForkUntaken { .. }
                 | Self::SessionReadOnly {}
+                | Self::ProjectHeld { .. }
+                | Self::ProjectReleased { .. }
                 | Self::SessionOnlyCommand { .. }
                 | Self::TurnStarted { .. }
                 | Self::ThinkingDropped { .. }
@@ -1975,6 +2070,25 @@ event_payload! {
     /// it to that. One a fork copied from its source says nothing of the fork.
     SessionOnlyCommand("session.only_command") {
         command: String,
+    },
+    /// A plugin keeps the session's commands from changing its project, as in plan mode, until
+    /// [`ProjectReleased`](Self::ProjectReleased). The later of the two decides after a
+    /// resume. One a fork copied from its source says nothing of the fork.
+    ProjectHeld("project.held") {
+        plugin: String,
+        /// What a command that cannot write there is told.
+        why: String,
+        /// Where it can write instead, before the folders.
+        places: Vec<String>,
+        /// Whether a sandbox enforces it.
+        enforced: bool,
+        /// The folders of the project that stay writable because git ignores them, relative
+        /// to the session's folder where they are below it.
+        folders: Vec<String>,
+    },
+    /// The commands can change the project again.
+    ProjectReleased("project.released") {
+        plugin: String,
     },
     UserMessage("user.message") {
         msg_id: MsgId,

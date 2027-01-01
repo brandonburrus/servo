@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::plan::{PlanAnswered, PlanFacts};
 use super::workflow::WorkflowGiven;
 
 /// What a slash command began, with what is known of it by now.
@@ -15,6 +16,7 @@ pub enum CommandFacts {
     Critic(CriticFacts),
     AutoMerge(AutoMergeFacts),
     Goal(GoalFacts),
+    Plan(PlanFacts),
     Workflow(WorkflowFacts),
     /// One that this build does not know.
     #[serde(other)]
@@ -215,6 +217,7 @@ impl CommandNews {
             CommandFacts::Critic(_) => "agents",
             CommandFacts::AutoMerge(_) => "auto_merge",
             CommandFacts::Goal(_) => "goals",
+            CommandFacts::Plan(_) => PlanAnswered::PLUGIN,
             CommandFacts::Workflow(_) | CommandFacts::Unknown => return None,
         };
         (plugin == of).then_some(news)

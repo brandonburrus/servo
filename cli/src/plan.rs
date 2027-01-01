@@ -14,10 +14,10 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use servo_agent_core::{
-    BlobStore, ChangeSources, ChildHost, Children, CurrentSession, Dispatcher, Emitter, HookFaults,
-    Hosting, Identity, ModelSelector, OpenSession, Permissions, Place, ProjectConfigPolicy, Prompt,
-    ReasoningSelector, RedactionBoundary, RetryPolicy, Session, SessionSettings, SharedContext,
-    Shell, SpendingSources, StoredLog,
+    BlobStore, ChangeSources, ChildHost, Children, CurrentSession, Dispatcher, Emitter, Hold,
+    HookFaults, Hosting, Identity, ModelSelector, OpenSession, Permissions, Place,
+    ProjectConfigPolicy, Prompt, ReasoningSelector, RedactionBoundary, RetryPolicy, Session,
+    SessionSettings, SharedContext, Shell, SpendingSources, StoredLog,
 };
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, Audience, AutomationRun, ChangeSource, CommandFilter,
@@ -499,7 +499,7 @@ impl SharedPermissions {
     fn in_force(&self, workspace: &str) -> Option<app::InForce> {
         let held = (!self.own).then(|| Arc::clone(&self.held))?;
         let workspace = PathBuf::from(workspace);
-        Some(Box::new(move || held.agent_file_rules(&workspace)))
+        Some(Arc::new(move || held.agent_file_rules(&workspace)))
     }
 
     /// The files the sandbox of a session that works in `workspace` guards.
@@ -651,6 +651,7 @@ impl SessionPlan {
                 in_force: permissions.in_force(&workspace),
                 read_only: place.read_only,
                 offline: Arc::clone(&place.offline),
+                hold: Arc::clone(&place.hold),
             },
         )?;
         store_prompt(&open, prompt.text())?;
@@ -889,6 +890,7 @@ impl SessionPlan {
             sandbox: Arc::clone(&self.sandbox),
             read_only: self.place.read_only,
             offline: Arc::clone(&self.place.offline),
+            hold: Arc::clone(&self.place.hold),
             enforced: self.enforced,
         }));
         let permissions = Arc::clone(&self.permissions.held);
@@ -936,6 +938,7 @@ pub(crate) struct WireInput<'a> {
     pub(crate) permissions: &'a SharedPermissions,
     pub(crate) read_only: bool,
     pub(crate) offline: Arc<AtomicBool>,
+    pub(crate) hold: Arc<Hold>,
 }
 
 /// The session that a provider is told the requests of `open` belong to: for a copy, the
@@ -964,6 +967,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         permissions,
         read_only,
         offline,
+        hold,
     } = input;
     let configured = &prepared.config.permissions;
     let file_rules = if permissions.own {
@@ -999,6 +1003,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
             in_force: permissions.in_force(workspace),
             read_only,
             offline,
+            hold,
         },
     )
     .map_err(Fail::into_error)?;

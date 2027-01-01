@@ -835,6 +835,8 @@ impl App {
                         true => flow.across(down, 2 * WHEEL),
                         false => flow.scroll_by(down, WHEEL),
                     }
+                } else if let Some(review) = pager.review() {
+                    review.scroll_by(down, WHEEL);
                 } else {
                     pager.wheel(down, WHEEL);
                 }
@@ -884,6 +886,10 @@ fn pass(heard: &mpsc::UnboundedSender<Reading>, pager: &Pager, control: Control)
         Control::Open(row, detail) => Reading::Opened(row, detail),
         Control::Copy(text) => Reading::Copied(text),
         Control::Act(act) => Reading::Acted(act),
+        Control::Leave(act) => {
+            let _ = heard.send(Reading::Acted(act));
+            return true;
+        }
     };
     let _ = heard.send(reading);
     false

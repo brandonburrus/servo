@@ -3378,7 +3378,14 @@ fn session_storage_reads_each_key_over_its_default() {
     assert_eq!(default.over_limit, OverLimit::Trim);
     assert_eq!(
         default.trim,
-        ["checkpoints", "snapshots", "outputs", "jobs"]
+        [
+            "checkpoints",
+            "snapshots",
+            "outputs",
+            "jobs",
+            "plan",
+            "scratch"
+        ]
     );
     assert_eq!(default.trim_after_days, Some(30));
     assert_eq!(storage(json!({})).expect("loads"), default);

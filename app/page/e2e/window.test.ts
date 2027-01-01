@@ -112,6 +112,8 @@ test("sessions are switched, renamed, and opened again", () =>
     await app.page.type("Two");
     await app.page.press("Enter");
     await app.says("Second answer.");
+    // Its row comes in above the other one, which moves down then.
+    await app.box(SIDEBAR, "The title");
     await app.click(SIDEBAR, "Kept name");
     await app.says("First answer.");
     await app.click("button", "Back");

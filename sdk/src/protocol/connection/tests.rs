@@ -39,7 +39,7 @@ fn the_greeting_is_pinned() {
     called(
         &Hello::new(ClientKind::Surface, "0.12.0"),
         "hello",
-        json!({"protocol": 7, "version": "0.12.0", "client": "surface"}),
+        json!({"protocol": 8, "version": "0.12.0", "client": "surface"}),
     );
     shaped(
         &Welcome::new(
@@ -53,7 +53,7 @@ fn the_greeting_is_pinned() {
                 .with_slash(1),
         ),
         json!({
-            "protocol": 7,
+            "protocol": 8,
             "version": "0.12.0",
             "session_id": "s",
             "running": {"turn": true, "queued": 2, "jobs": 1, "agents": 3, "slash": 1},
@@ -946,6 +946,14 @@ fn an_adornment_is_sent_as_it_was_drawn() {
             "id": "jobs", "slot": "above-right", "order": 5,
             "spans": [{"text": "2 jobs", "role": "dim"}],
         }]}),
+    );
+    shaped(
+        &Adornment::new("plan", PromptAdornmentSlot::AboveRight, 1, Vec::new())
+            .with_waits(Some(crate::Waiting::new("A plan waits", "Review", "/plan"))),
+        json!({
+            "id": "plan", "slot": "above-right", "order": 1, "spans": [],
+            "waits": {"says": "A plan waits", "verb": "Review", "opens": "/plan"},
+        }),
     );
 }
 

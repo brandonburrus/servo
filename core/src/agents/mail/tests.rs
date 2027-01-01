@@ -231,3 +231,22 @@ fn the_news_of_a_run_waits_for_no_agent() {
     }));
     assert_eq!(bell.rung.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn what_a_plugin_tells_starts_a_turn_only_when_it_asks_for_one() {
+    let (mail, bell) = with_bell(Bell::default());
+    mail.tell(Told::new("plan", "later"));
+    assert_eq!(bell.rung.load(Ordering::SeqCst), 0);
+    assert!(!mail.waiting());
+
+    // The end of an agent is no reason to wait with it.
+    mail.wait_for(["1".to_owned()]);
+    mail.tell(Told::new("plan", "now").with_starts_turn(true));
+    assert_eq!(bell.rung.load(Ordering::SeqCst), 1);
+    assert!(mail.waiting());
+
+    let told = mail.take().unwrap().told;
+    let texts: Vec<&str> = told.iter().map(|told| told.text.as_str()).collect();
+    assert_eq!(texts, ["later", "now"]);
+    assert!(mail.take().is_none());
+}

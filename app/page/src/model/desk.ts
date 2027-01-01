@@ -794,6 +794,7 @@ export class Desk extends Store implements Listener {
     if (!next) throw new Problem("That session is not there any more");
     await next.open();
     if (next.session) this.takes(next.session);
+    if (to.type === "new" && to.first) next.begins(to.first);
     this.shown(next, at);
     void this.list();
     return next;
