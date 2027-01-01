@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 use servo_agent_plugin_sdk::{
     ApprovalBy, AssistantBlock, CallId, ContentPart, EarlierCommand, Event, EventPayload,
     OwnerRefusal, PermissionCause, PermissionDecision, PermissionId, PlanAnswered, ReviewResult,
-    Said, SessionId, Speaker,
+    Said, SessionId, Speaker, WakeTrigger,
 };
 
 use super::examine::{Recalled, remembered_as};
@@ -170,13 +170,18 @@ impl History {
                 | EventPayload::SessionHeld { .. }
                 | EventPayload::SessionReleased { .. }
                 | EventPayload::UserMessage { .. }
+                | EventPayload::DeveloperMessage {
+                    trigger: Some(WakeTrigger::Plugin { asked: Some(_), .. }),
+                    ..
+                }
+                | EventPayload::QuestionAnswered { .. }
                 | EventPayload::ModelResponse { .. }
                 | EventPayload::ToolStarted { .. }
                 | EventPayload::ToolVetoed { .. }
                 | EventPayload::PermissionReviewed { .. }
                 | EventPayload::PermissionRequested { .. }
                 | EventPayload::PermissionResolved { .. }
-        )
+        ) || matches!(payload, EventPayload::PluginEvent { kind, .. } if kind == PlanAnswered::KIND)
     }
 
     /// Take the messages of `session` for the owner's from now on.
@@ -267,6 +272,21 @@ impl History {
                         &mut self.own(session).tasks,
                         Said::new(Speaker::Model, text),
                     );
+                }
+            }
+            // A button or command of theirs started the turn. It takes back no refusal and no
+            // flag, because it can be the answer to a question that the model brought about.
+            EventPayload::DeveloperMessage {
+                trigger:
+                    Some(WakeTrigger::Plugin {
+                        asked: Some(asked), ..
+                    }),
+                ..
+            } if self.top.as_ref() == Some(session) => {
+                // The first thing that is said in a run has to be its task.
+                let waits = self.run.as_ref().is_some_and(|run| !run.began);
+                if !self.held && !waits {
+                    push(&mut self.said, Said::new(Speaker::OwnerAction, asked));
                 }
             }
             EventPayload::PluginEvent { plugin, kind, data }

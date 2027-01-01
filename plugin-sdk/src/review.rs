@@ -202,6 +202,8 @@ pub enum Speaker {
     Owner,
     /// The owner's answer to a question that a model wrote.
     OwnerAnswer,
+    /// The owner asked for it with a button or command of Servo's. The words are Servo's.
+    OwnerAction,
     /// A model wrote it: the task an agent was given.
     Model,
 }

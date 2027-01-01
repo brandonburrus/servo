@@ -22,6 +22,12 @@ use crate::write::harmless;
 const BRANCHES: usize = 20;
 /// How many addresses that commands printed are looked at.
 const NAMED: usize = 20;
+/// What the owner asks for with the button or command, for a review of the commands. Servo's
+/// words alone: the name of a branch or a repository could be the model's.
+const ASKED_FOR_PULL: &str =
+    "Commit this session's work, push its branch, and open a pull request for it";
+const ASKED_FOR_DRAFT: &str =
+    "Commit this session's work, push its branch, and open a draft pull request for it";
 
 impl Track {
     /// The session, or an agent of it, works in the checkout around `cwd`.
@@ -421,7 +427,12 @@ impl Track {
         let base = base.ok_or("GitHub did not say which branch is the default one")?;
         let session = self.ctx.session().ok_or("the session is over")?;
         let text = to_open(&way.repository, &base, settings.is_some());
-        let turn = OwnTurn::new(ID, "because you asked for a pull request", text);
+        let asked = match draft {
+            true => ASKED_FOR_DRAFT,
+            false => ASKED_FOR_PULL,
+        };
+        let turn =
+            OwnTurn::new(ID, "because you asked for a pull request", text).with_asked(Some(asked));
         let turn = session.start_turn(turn).await;
         let turn = turn.map_err(|error| error.to_string())?;
         self.state().opening = Some(Opening::new(turn, settings, draft));

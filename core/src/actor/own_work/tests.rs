@@ -60,6 +60,7 @@ async fn a_plugin_has_the_session_take_a_turn() {
     let expected = WakeTrigger::Plugin {
         plugin: "watcher".to_owned(),
         cause: "a failed check".to_owned(),
+        asked: None,
     };
     assert_eq!(*trigger, expected);
     let (own, theirs) = text.split_once("\n\n").expect("two parts");

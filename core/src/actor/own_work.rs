@@ -223,6 +223,7 @@ impl OwnWork {
         let trigger = WakeTrigger::Plugin {
             plugin: turn.plugin,
             cause: redaction.redact_text(&turn.cause),
+            asked: turn.asked.map(str::to_owned),
         };
         self.queue(input, trigger)
     }
