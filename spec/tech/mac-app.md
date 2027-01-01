@@ -729,7 +729,7 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **`⌘1`, `⌘2`, and `⌘5` open `Changes`, `Files`, and `Pull requests`**, and `⌃` with the backtick key [the terminal](#terminals). All are in the menu `View`, with one that opens and closes the panel.
 - **Its own two buttons are at its top right**: one shows it in the whole window, and one closes it. While it is closed, the one that opens it is at the
   same place in the toolbar.
-- **Its tabs give up their names by the room there is**, however many there are: first those that are off, then the one that is on. Nothing beside them is cut off.
+- **Its tabs give up their names by the room there is**, however many there are: first those that are off, then the one that is on. Nothing beside them is cut off. Their icons have no color of their own.
 - **Its left edge drags**, until the conversation is 400 points wide. The width stays for the next start, and a double click goes back to the usual one. In a
   smaller window the panel gives way, and gets its width back with the window's.
 - **The whole window** has it in the place of the conversation, for a review. The changes are in two columns when they fit, and comments and attached lines are counted in a button that leads back to the message. `Esc`

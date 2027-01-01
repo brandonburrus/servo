@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import guides from "../design/guides.json";
 import { type Conversation, type Tab, TABS, tabOf, widgetOf } from "../model/conversation";
 import type { Host } from "../model/host";
 import type { Place } from "../model/place";
@@ -12,7 +13,6 @@ import { Files } from "./Files";
 import { FlowPanel } from "./FlowRun";
 import { dragEdge } from "./grip";
 import { Icon, Line, Ui } from "./icons";
-import { FlowIcon } from "./OwnPages";
 import { Pulls } from "./Pulls";
 import { Runs, TerminalPane } from "./Terminal";
 import { Web } from "./Web";
@@ -31,7 +31,7 @@ const NARROW = "M9.33 6.67l4.67 -4.67M13.33 6.67h-4v-4M2 14l4.67 -4.67M2.67 9.33
 
 /** The icon of each part. One that needs a place beside the conversation adds its name to `TABS`. */
 const ICONS = { Workflow: "workflow", Files: "files", Changes: "file-diff", Terminal: "terminal", Agents: "diamond", Browser: "globe", "Pull requests": "git-pull-request" } as const satisfies Record<(typeof TABS)[number], string>;
-const TabIcon = ({ of }: { of: keyof typeof ICONS | null }) => of === "Workflow" ? <FlowIcon size={14} /> : <Ui of={of ? ICONS[of] : "widget"} size={14} />;
+const TabIcon = ({ of }: { of: keyof typeof ICONS | null }) => of === "Workflow" ? <Line d={guides.workflow} size={14} /> : <Ui of={of ? ICONS[of] : "widget"} size={14} />;
 
 /** Leaves the tabs as many of their names as there is room for beside the buttons at the end, however many tabs there are. */
 function fitTabs(top: HTMLElement | null) {
