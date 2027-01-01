@@ -29,10 +29,13 @@ impl Live {
             let Kind::Ask { choices, .. } = &held.run.step(work).kind else {
                 return;
             };
-            let question = task::plain(&held.run.pieces(work));
+            let pieces = held.run.pieces(work);
+            let question = (task::plain(&pieces), task::asking(&pieces));
             (question, choices.clone(), held.run.name(work))
         };
+        let (question, asks) = question;
         let question = session.redact_text(&question);
+        let asks = asks.map(|asks| session.redact_text(&asks));
         if let Some(told) = self.held().stored.steps.get_mut(&work) {
             told.task = Some(question.clone());
         }
@@ -47,6 +50,7 @@ impl Live {
         ));
         let request = QuestionRequest::new(&question)
             .about_workflow(&workflow_title(&self.name))
+            .with_asks(asks)
             .with_choices(choices.clone(), false);
         let reply = tokio::select! {
             () = worker.cancel.cancelled() => return,

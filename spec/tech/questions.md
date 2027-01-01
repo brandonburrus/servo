@@ -134,7 +134,7 @@ the [reviewer's](auto-permissions.md#what-the-reviewer-sees) list of those, the 
 
 ## Contracts
 
-- **SDK:** `QuestionRequest` gets `steps`, each with a title, words, and choices as a request has them. `QuestionLook` gets `recommended`, an index that only sets the label, since `first` sets where the selection starts, and `previews`, in the order of the choices. `QuestionReply` gets `AnsweredSteps`, with an answer or nothing
+- **SDK:** `QuestionRequest` gets `steps`, each with a title, words, and choices as a request has them. `QuestionLook` gets `recommended`, an index that only sets the label, since `first` sets where the selection starts, and `previews`, in the order of the choices. `asks` is the sentence of a long question that asks, word for word, which only a [workflow](mac-app.md#workflows) says yet. `QuestionReply` gets `AnsweredSteps`, with an answer or nothing
   for each. A request with `steps` has their titles, joined, as its `question`, for the places that have one line.
 - **`CommandIo::ask_question`** takes such a request too, so a plugin can ask several. `--later` is for `ask-user` alone.
 - **Events, in a new schema version**, since an older Servo would refuse the new outcome and leave the answers out of the conversation: `question.requested` gets the same fields, and `later` for one that waits. `question.answered` holds the redacted answer to a `later` question and is a message for the model. For the others the answer stays the output of the command.

@@ -140,6 +140,7 @@ export function AgentsButton({ at, place }: { at: Conversation; place: Place }) 
     >
       {isAgentAsking(at.transcript.waiting) ? <i className="dot" role="img" aria-label="Needs you" /> : <Diamond label="Working" />}
       <b>Agents</b>{last.current}
+      {!isAgentAsking(at.transcript.waiting) && <Icon of="SPIN" />}
     </button>
   );
 }
