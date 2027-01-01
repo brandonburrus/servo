@@ -21,6 +21,7 @@ import { isShell } from "../model/typed";
 import * as Words from "../model/words";
 import { twins } from "../design/orbit.js";
 import { AgentsButton } from "./Agents";
+import { AttentionLine } from "./Attention";
 import { AskCard, LaterCard, NeedCard } from "./Cards";
 import { FlowButton } from "./FlowRun";
 import { FromAutomation } from "./FromAutomation";
@@ -50,7 +51,7 @@ const blockOf = ({ row }: Whole) => (row.kind === "block" ? row.block : null);
 const OVER_DOCK = 48;
 const UNDER_DOCK = 14;
 
-export function Session({ at, desk, place }: { at: Conversation; desk: Desk; place: Place }) {
+export function Session({ at, desk, place, hasSide }: { at: Conversation; desk: Desk; place: Place; hasSide: boolean }) {
   useStore(at);
   // What waits for the owner belongs to the session, also when one of its agents asks.
   const home = useStore(at.inside?.of ?? at);
@@ -72,6 +73,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
   const widgets = useStore(at.widgets);
   const hasWidgets = !at.inside && !at.isBlank;
   const isQuiet = !!(need || ask);
+  const line = <AttentionLine at={home} place={place} hasSide={hasSide} offers={offers} isHidden={isQuiet || !!place.inspector} isUnder={at.isBlank} />;
   const over = hasWidgets ? widgets.linesIn("top", "below_title") : NONE;
 
   return (
@@ -93,8 +95,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
               <path d="M8 3v10M3.600 8.700 8 13l4.400-4.300" />
             </svg>
           </button>
-          <div className="pills"><FlowButton at={home} place={place} /></div>
-          <AgentsButton at={home} place={place} />
+          <div className="pills">{!at.isBlank && line}<FlowButton at={home} place={place} /><AgentsButton at={home} place={place} /></div>
           {hasWidgets && <WidgetLines at={at} places={["above_field"]} side="up1" isQuiet={isQuiet} />}
           <Grow show={isQuiet || home.waitsLater.length > 0} className="card">
             {need ? <NeedCard at={home} need={need} />
@@ -125,6 +126,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
           {hasWidgets && <WidgetLines at={at} places={["below_field"]} side="dn1" isQuiet={isQuiet} />}
           <Under at={at} desk={desk} place={place} offers={offers} load={load} />
           {hasWidgets && <WidgetLines at={at} places={["bottom"]} side="dn1" isQuiet={isQuiet} />}
+          {at.isBlank && line}
         </div>
       </div>
       {home.fixes && <FixKey at={home} server={desk.server} />}

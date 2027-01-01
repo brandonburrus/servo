@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { look, wait } from "./app";
-import { click, isLevel, isUnder, open, page, until } from "./screens";
+import { click, isLevel, isUnder, open, page, texts, until } from "./screens";
 
 /** The screens that no other `screens-*.test.ts` has. A new screen, menu, or dialog gets a line in one of them. */
 
@@ -272,4 +272,38 @@ test("the inspector, in each view, form and width", async () => {
     await click(".ibk");
   }
   await page.size(1440, 900);
+});
+
+test("what waits for the owner, over the field and under the one of a new session", async () => {
+  await open("scene=thought&attention=reviewer,backup,automations,memories,suggestions");
+  const line = async () => (await texts(".atl-l"))[0];
+  expect(await line()).toMatch(/^The permission reviewer is not answering Choose another 4 more$/u);
+  await isLevel("the attention line");
+  await click(".atl-m");
+  await isLevel("all that waits", true);
+  await click(".atl-p .atl-x");
+  await until("one is put away", () => document.querySelectorAll(".atl-r").length === 3);
+  await page.press("Escape");
+  await until("the list closes", () => !document.querySelector(".atl-p.on"));
+  await page.size(900, 700);
+  await click('button[aria-label="Hide the sidebar"]');
+  await until("a session that waits is there", () => !!document.querySelector<HTMLElement>(".atl-l")?.innerText.includes("needs you"));
+  await isLevel("the attention line in a narrow window");
+  await page.size(1440, 900);
+  await open("scene=reading&github=servo");
+  await until("the failed check is there", () => !!document.querySelector<HTMLElement>(".atl-l")?.innerText.includes("1 check failed on #412"));
+  await open("scene=thought&attention=automations,memories");
+  await page.run(() => (window as never as { pick: (it: string) => void }).pick("new"));
+  await until("it stands under the field", () => !!document.querySelector(".atl-f"));
+  await isLevel("the attention line of a new session");
+  await click(".atl-m");
+  await isLevel("all that waits in a new session", true);
+  await page.press("Escape");
+  // News goes by itself once the pointer is elsewhere, and makes room for the next.
+  await page.move({ x: 700, y: 200 });
+  const giveUp = Date.now() + 15_000;
+  while (!(await line())?.startsWith("2 memories")) {
+    if (Date.now() > giveUp) throw new Error("never: the news goes");
+    await wait(200);
+  }
 });

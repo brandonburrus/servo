@@ -67,6 +67,8 @@ export class Slash extends Store {
   /** The side question asked last. Hiding its panel keeps it. */
   side: Side | null = null;
   isSideOpen = false;
+  /** Its answer came while the panel was closed. */
+  hasUnreadSide = false;
   /** What is typed for the next one. */
   sideDraft = "";
   /** Counts how often the owner called for the panel, whose field then takes the keyboard. */
@@ -170,11 +172,18 @@ export class Slash extends Store {
     if (before?.id != null && waits(before)) this.around.ask("aside.close", { aside_id: before.id }).catch(() => {});
     this.side = { id: null, question, text: null, problem: null };
     this.isSideOpen = true;
+    this.hasUnreadSide = false;
   }
   /** Show the last one again, or a field for the first. */
   showSide() {
     this.isSideOpen = true;
+    this.hasUnreadSide = false;
     this.sideCalls += 1;
+    this.changed();
+  }
+  /** The owner knows of the answer, and leaves it. */
+  leavesSide() {
+    this.hasUnreadSide = false;
     this.changed();
   }
   hideSide() {
@@ -354,7 +363,10 @@ export class Slash extends Store {
       case "ui.aside": {
         const { aside_id, title, text, error } = params as Servo.Aside;
         const { side } = this;
-        if (side?.id === aside_id) this.side = { ...side, text: text ?? null, problem: error ? new Problem(error.message, error.hint ?? undefined) : null };
+        if (side?.id === aside_id) {
+          this.side = { ...side, text: text ?? null, problem: error ? new Problem(error.message, error.hint ?? undefined) : null };
+          this.hasUnreadSide = text != null && !this.isSideOpen;
+        }
         // The answer to one that another has replaced is nobody's.
         else if (text == null && error == null) {
           this.side = { id: aside_id, question: side?.id === null ? side.question : title.replace(/^\/btw\s+/u, ""), text: null, problem: null };

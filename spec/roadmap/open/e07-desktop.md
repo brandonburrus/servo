@@ -41,6 +41,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S725** — Show who needs the owner in the menu bar, and start or steer a session from a small window with a shortcut ([how it works](../../tech/mac-app.md#the-menu-bar-and-the-quick-window)).
   - [ ] **S726** — Release the app signed and notarized with each version, signed in CI after the owner approves, and update it.
   - [ ] **S948** — Draw every shortcut in menus, hints, settings, and the quick window with Apple's symbols in Apple's order (`⌘K`, `⇧⌘Z`, `⌥⌘Esc`), never `Cmd+K`.
+  - [x] **S1124** — Say over the message field what waits for the owner elsewhere, one thing at a time with a button, as the [attention line](../../tech/mac-app.md#the-attention-line) of the terminal does. The owner approved the mock on 2027-01-01. ([model](../../../app/page/test/attention.test.ts), [window](../../../app/page/e2e/attention.test.ts), [calls](../../../cli/src/rpc/tests/attention.rs))
 - [ ] **F158 — Mac integrations** (M14) (P3) (after `F66`, `F67`) ([spec](../../tech/mac-app.md#the-release-after-the-first))
   - [ ] **S727** — Show sessions in macOS widgets.
   - [ ] **S728** — Offer actions to Shortcuts and Siri, and session titles to Spotlight. macOS lists an action of an app without its team's signature and refuses to run it (tried on macOS 26), so the actions come after signing. The titles need no signature.

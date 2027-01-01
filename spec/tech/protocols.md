@@ -383,7 +383,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `view.block`, `view.text`, `view.removed`, `view.queue` | told | A block, more of the text of one, the `id` of one that is gone, or what waits, after `view.open` |
 | `view.agent` | told | `agent` and `change`: a change to the blocks of an agent whose view the client has open. `change` holds one of `block`, `text`, `removed`, and `queue` |
 | `agent.closed` | told | `agent`: its session closed, and none of its events or changes follow |
-| `state` | told | The groups `session`, `model`, `activity`, `guard`, `permissions`, `jobs`, `agents`, `display`, `commands`, `prompt`, `surfaces`, and `ports`, where the jobs of the session may listen. All of them after the greeting, `agents` a moment later, then each one whole when anything in it changed |
+| `state` | told | The groups `session`, `model`, `activity`, `guard`, `permissions`, `jobs`, `agents`, `display`, `commands`, `prompt`, `surfaces`, and `ports`, where the jobs of the session may listen. All of them after the greeting, `agents` a moment later, then each one whole when anything in it changed. `model` has `main` while a backup answers in place of the model that the owner chose |
 | `browser.run`, `browser.cancel` | asked, told | [A `browser` command](browser.md#how-it-is-held-to-this), for a client that offered one |
 | `command.run`, `command.cancel` | asked, told | `call`, `command`, `subcommand?`, `arguments`: a [tool of the program](agent-sdk.md#what-servo-rpc-gains) that offered them. Answered with `text` and `is_error` |
 | `ui.print` | told | `text`, `notice?` |

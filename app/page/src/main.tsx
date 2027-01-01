@@ -13,6 +13,7 @@ import "./design/inspector.css";
 import "./design/browser.css";
 import "./design/widgets.css";
 import "./design/automate.css";
+import "./design/attention.css";
 import type { WebHost } from "./host/web";
 import type { Host } from "./model/host";
 import { Looks } from "./model/look";

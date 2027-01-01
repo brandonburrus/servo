@@ -97,6 +97,8 @@ export class SceneHost implements Host {
     switch (method) {
       case "hello": return { home: "/Users/sam/.servo", user_home: "/Users/sam", protocol: Servo.PROTOCOL, version: "0.0.0" } satisfies Servo.Welcome;
       case "config.app": return SETTINGS[method];
+      case "automations.news": return (this.waitsFor("automations") ? { ran: 4, unfinished: 1 } : { ran: 0, unfinished: 0 }) satisfies Servo.AutomationNews;
+      case "attention.read": return { memories: this.waitsFor("memories") ? 2 : 0, suggestions: this.waitsFor("suggestions") ? 3 : 0 } satisfies Servo.Attention;
       case "workspaces.list": return { workspaces: SPACES };
       case "sessions.watch": return { sessions: [] };
       case "sessions.list": return { more: false, sessions: [...ROWS, ...[scene.handed, scene.own].filter((it) => !!it)] } satisfies Servo.SessionList;
@@ -141,6 +143,8 @@ export class SceneHost implements Host {
       }
     }
   }
+  /** `?attention=` names what waits for the owner: memories, suggestions, automations, reviewer, backup. */
+  private waitsFor = (what: string) => !!this.at.get("attention")?.split(",").includes(what);
   private widgets = widgets(this.at);
   private get blocks() {
     const { blocks } = this.scene;
@@ -179,10 +183,10 @@ export class SceneHost implements Host {
       activity: { phase: scene.isWorking ? "working" : "idle" },
       commands: COMMANDS,
       model: {
-        name: "anthropic/claude-opus-5-6",
+        ...(this.waitsFor("backup") ? { main: "anthropic/claude-opus-5-6", name: "anthropic/claude-sonnet-5-6" } : { name: "anthropic/claude-opus-5-6" }),
         reasoning: { effort: "high", supported: ["low", "medium", "high", "xhigh", "max"] },
       },
-      permissions: { files_enforced: false, mode: "auto", mode_source: "default", ...(scene.sites ? { sites: scene.sites } : {}) },
+      permissions: { files_enforced: false, mode: "auto", mode_source: "default", ...(this.waitsFor("reviewer") ? { reviewer: SILENT } : {}), ...(scene.sites ? { sites: scene.sites } : {}) },
       ...(scene.ports ? { ports: scene.ports } : {}),
       ...(this.widgets.shown ? { widgets: this.widgets.shown } : {}),
       session: { id: scene.session, branch: row?.branch ?? null },
@@ -305,6 +309,10 @@ export class SceneHost implements Host {
   private toPanel: (told: Told) => void = () => {};
 }
 
+const SILENT: Servo.ReviewerReport = {
+  chosen_by: "model.permissions", context: "call", model: "openrouter/gpt-5.6-nano",
+  reviews: ["cargo test", "git status", "ls"].map((line) => ({ line, result: "failed" })),
+};
 const place = (root: string, name: string, icon: string, color: string) => ({ root, name, icon, color, session: null });
 const [API, BILLING, WEB, DOTS] = [
   place("/api", "Public API", "zap", "teal"), place("/billing", "Billing", "credit-card", "amber"),
