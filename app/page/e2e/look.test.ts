@@ -81,3 +81,25 @@ test("the projects' own icons in the sidebar have a thinner line than all others
   expect(await lines(".wsh:not(.chh) .wfo .a path")).toEqual(["1.25px"]);
   expect(await lines(".wsh.chh .wfo .a path")).toEqual(["1.71px"]);
 });
+
+test("the send button is flat, and says by its color whether a message steers or queues", async () => {
+  const send = () => page.run(() => {
+    const it = [...document.querySelectorAll(".fbox .send")].at(-1)!;
+    const { backgroundImage, boxShadow } = getComputedStyle(it);
+    return { is: ["steer", "queue", "stop", "quiet"].find((name) => it.classList.contains(name)) ?? "send", isFlat: backgroundImage === "none" && boxShadow === "none" };
+  });
+  const key = (type: string, metaKey: boolean) => page.run((type, metaKey) => void window.dispatchEvent(new KeyboardEvent(type, { key: "Meta", metaKey })), type, metaKey);
+  await open("scene=thought");
+  await click(".mdin");
+  await page.type("Go on");
+  await expect.poll(send).toEqual({ is: "send", isFlat: true });
+  await open("scene=working");
+  await expect.poll(send).toMatchObject({ is: "stop" });
+  await click(".mdin");
+  await page.type("Go on");
+  await expect.poll(send).toEqual({ is: "steer", isFlat: true });
+  await key("keydown", true);
+  await expect.poll(send).toEqual({ is: "queue", isFlat: true });
+  await key("keyup", false);
+  await expect.poll(send).toEqual({ is: "steer", isFlat: true });
+});
