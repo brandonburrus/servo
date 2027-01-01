@@ -102,10 +102,10 @@ pub use packages::{
     PackageFinding, PackageUpdateFinding, RemovePackage, SeenPackage, SeenPackageUpdate,
 };
 pub use pulls::{
-    ChangePull, CheckLog, CheckState, ClosedIssue, CommentPlace, ListOpenPulls, ListPullChoices,
-    NewPullText, OpenPull, OpenPulls, Pull, PullAnswer, PullArtifact, PullCheck, PullChecks,
-    PullChoices, PullComment, PullCommit, PullFile, PullFileState, PullLabel, PullLeftOut,
-    PullReview, PullText, ReadCheckLog, ReadPull, RerunCheck, ReviewState,
+    ChangePull, CheckLog, CheckState, ClosedIssue, CommentPlace, Face, ListOpenPulls,
+    ListPullChoices, NewPullText, OpenPull, OpenPulls, Pull, PullAnswer, PullArtifact, PullCheck,
+    PullChecks, PullChoices, PullComment, PullCommit, PullFile, PullFileState, PullLabel,
+    PullLeftOut, PullReview, PullText, ReadCheckLog, ReadFace, ReadPull, RerunCheck, ReviewState,
 };
 pub use reflection::{
     DecideSuggestion, LearnedChange, LearnedMemory, PullSuggestions, ReadReflection,
@@ -260,6 +260,7 @@ methods! {
         ListPullChoices => "pulls.choices" -> PullChoices,
         ChangePull => "pulls.change" -> EmptyResult,
         ReadCheckLog => "pulls.log" -> CheckLog,
+        ReadFace => "pulls.face" -> Face,
         RerunCheck => "pulls.rerun" -> EmptyResult,
         FindReferences => "workspaces.references" -> Completions,
         ReadGitHub => "github.status" -> GitHubStanding,

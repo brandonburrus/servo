@@ -32,7 +32,9 @@ impl GitHubReader for Said {
 
     async fn get(&self, path: &str) -> Result<Value, GitHubProblem> {
         if path == "pulls/7/requested_reviewers" {
-            return Ok(json!({"users": [{"login": "sam"}], "teams": [{"name": "Core"}]}));
+            return Ok(
+                json!({"users": [{"login": "sam", "avatar_url": "https://a/sam"}], "teams": [{"name": "Core"}]}),
+            );
         }
         if path == "pulls/7/artifacts?commit_oid=all&per_page=100" {
             let one = |number: u64, kind: &str, at: &str| {
@@ -65,6 +67,11 @@ impl GitHubReader for Said {
         self.asked.fetch_add(1, Ordering::Relaxed);
         tokio::task::yield_now().await;
         self.query.clone()
+    }
+
+    async fn face(&self, address: &str, _: usize) -> Result<Vec<u8>, GitHubProblem> {
+        assert!(address.starts_with("https://a/"), "{address}");
+        Ok(b"GIF89a".to_vec())
     }
 
     async fn job_log(&self, _: u64, _: usize) -> Result<String, GitHubProblem> {
@@ -178,7 +185,7 @@ fn whole_one() -> Value {
             {"commit": {"oid": "b".repeat(40), "message": "Retry\n\nTwice", "committedDate": "x",
                 "author": {"name": "Ana", "user": null}, "statusCheckRollup": {"state": "ERROR"}}},
             {"commit": {"oid": "a".repeat(40), "message": "Fix", "committedDate":
-                "2026-01-05T07:00:00Z", "author": {"name": "Ana", "user": {"login": "ana"}},
+                "2026-01-05T07:00:00Z", "author": {"name": "Ana", "user": {"login": "ana", "avatarUrl": "https://a/ana"}},
                 "statusCheckRollup": null}}]},
     });
     let more = more.as_object().expect("an object").clone();
@@ -190,7 +197,12 @@ fn whole_one() -> Value {
 async fn one_comes_with_all_that_its_page_shows() {
     let mut github = Said::new(whole_one());
     github.files = 350;
-    let said = Pulling::default().whole(&github, &hide(), 7, false).await;
+    let pulling = Pulling::default();
+    let said = pulling.whole(&github, &hide(), 7, false).await;
+    for login in ["sam", "ana"] {
+        let face = pulling.faces.get(&github, login).await;
+        assert_eq!(face.media_type.as_deref(), Some("image/gif"), "{login}");
+    }
     assert_eq!((said.why, &said.reason), (None, &None));
     let pull = said.pull.expect("there is one");
     assert_eq!(pull.summary.number, 7);

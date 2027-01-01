@@ -229,6 +229,7 @@ A workspace is such a `root` with what the owner calls it.
   GitHub has another text now, and with `invalid` when what the owner saw was cut or had something hidden, since saving it would lose that.
   A refusal names the parts that were done before it, and the same call can be made again.
 - **`pulls.log`** takes `root` and the `job` of a check, and answers the last 256 KiB of its log without times and colors, the `step` that failed, and `failed_line`. It goes through the redactor.
+- **`pulls.face`** takes `root` and a `login` that one of these answers named, and answers the picture of that person as `data_b64` and `media_type`, or neither when there is [none to show](github.md#pictures-of-people).
 - **`pulls.rerun`** takes `root` and `job`, and has GitHub Actions run it again.
 - **These write with the [sign-in that auto-merge uses](auto-merge.md#logins)**, for a trusted project, and only what the owner pressed ([ADR-0166](../adr/0166-the-app-changes-pull-requests-for-the-owner.md)).
 - **Workspaces are kept in `~/.servo/workspaces.json`**, by root, with the fields of a later version kept. `icon` and `color` are

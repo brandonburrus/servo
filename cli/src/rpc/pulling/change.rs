@@ -11,10 +11,11 @@ use servo_agent_plugin_sdk::protocol::rpc::{
     ChangePull, CheckLog, NewPullText, NoPulls, PullChoices, ReadCheckLog, RerunCheck,
 };
 use servo_agent_plugin_sdk::{
-    ErrorCode, GitHubMethod, GitHubProblem, GitHubReader, GitHubRefusal, GitHubWriter, RpcError,
-    display_safe,
+    ErrorCode, GitHubMethod, GitHubProblem, GitHubReader, GitHubRefusal, GitHubRepository,
+    GitHubWriter, RpcError, display_safe,
 };
 
+use super::faces::Faces;
 use super::open::{Label, Named, login, read, text};
 use super::{Pulling, Result, lasts, title, why};
 
@@ -94,12 +95,14 @@ fn refused(refusal: &GitHubRefusal, hide: &RedactionBoundary) -> RpcError {
 async fn listed<T: DeserializeOwned>(
     reader: &dyn GitHubReader,
     hide: &RedactionBoundary,
+    of: &GitHubRepository,
+    faces: &Faces,
     path: &str,
 ) -> std::result::Result<Vec<T>, GitHubProblem> {
     let mut all = Vec::new();
     for page in 1..=PAGES {
         let path = format!("{path}?per_page={PAGE}&page={page}");
-        let some: Vec<T> = read(reader.get(&path).await?, hide)?;
+        let some: Vec<T> = read(faces.learned(of, reader.get(&path).await?), hide)?;
         let is_last = some.len() < PAGE;
         all.extend(some);
         if is_last {
@@ -112,10 +115,12 @@ async fn listed<T: DeserializeOwned>(
 async fn choices(
     reader: &dyn GitHubReader,
     hide: &RedactionBoundary,
+    of: &GitHubRepository,
+    faces: &Faces,
 ) -> std::result::Result<PullChoices, GitHubProblem> {
     let (people, labels) = tokio::try_join!(
-        listed::<Named>(reader, hide, "assignees"),
-        listed::<Label>(reader, hide, "labels"),
+        listed::<Named>(reader, hide, of, faces, "assignees"),
+        listed::<Label>(reader, hide, of, faces, "labels"),
     )?;
     let mut choices = PullChoices::default();
     choices.people = people
@@ -339,13 +344,15 @@ impl Pulling {
             return no_choices(NoPulls::NoRepository, None);
         };
         let ask = async {
-            let said = choices(reader, hide).await.unwrap_or_else(|problem| {
-                let (why, reason) = why(&problem);
-                no_choices(why, reason)
-            });
+            let said = choices(reader, hide, &of, &self.faces)
+                .await
+                .unwrap_or_else(|problem| {
+                    let (why, reason) = why(&problem);
+                    no_choices(why, reason)
+                });
             (lasts(said.why, FRESH), said)
         };
-        self.choices.get(of, false, ask).await
+        self.choices.get(of.clone(), false, ask).await
     }
 
     pub(super) async fn change(

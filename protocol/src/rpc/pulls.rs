@@ -197,6 +197,38 @@ pub struct CheckLog {
     pub cut: bool,
 }
 
+/// Read the picture of somebody whom an answer about the pull requests of `root` named.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadFace {
+    pub root: PathBuf,
+    /// Their login, as that answer has it.
+    pub login: String,
+}
+
+impl ReadFace {
+    #[must_use]
+    pub fn new(root: PathBuf, login: impl Into<String>) -> Self {
+        Self {
+            root,
+            login: login.into(),
+        }
+    }
+}
+
+/// The picture of somebody on GitHub. It is empty when there is none to show.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Face {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_b64: Option<String>,
+    /// What the bytes are: `image/png`, `image/jpeg`, `image/gif`, or `image/webp`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
+}
+
 /// Have a check run again, by its [`PullCheck::job`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

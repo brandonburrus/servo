@@ -151,6 +151,13 @@ pub trait GitHubReader: Send + Sync + 'static {
     /// The end of the log of the Actions job `job`, at most `most` bytes of it.
     async fn job_log(&self, job: u64, most: usize) -> Result<String, GitHubProblem>;
 
+    /// The picture of somebody, at the address that GitHub gave for it, at most `most` bytes.
+    /// Only GitHub's own server for these is asked, and it is told no login.
+    async fn face(&self, address: &str, most: usize) -> Result<Vec<u8>, GitHubProblem> {
+        let _ = (address, most);
+        Err(GitHubProblem::NoSuch)
+    }
+
     /// What changes the repository with Servo's own sign-in, or `None` when nobody is signed
     /// in or the sign-in does not reach that far.
     async fn writer(&self) -> Result<Option<Arc<dyn GitHubWriter>>, GitHubProblem> {

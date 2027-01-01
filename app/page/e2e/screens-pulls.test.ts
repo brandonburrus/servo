@@ -155,11 +155,50 @@ test("a tab of a pull request comes into view, and the panel stays where it is",
     return { panel: row!.left - aside!.left, isSeen: tab!.left >= row!.left - 1 && tab!.right <= row!.right + 1 };
   });
   const { panel } = await stands();
-  for (const name of ["Comments", "Commits", "Overview"]) {
+  // Beside the chosen tab the next one can be clicked too, in both directions.
+  for (const name of ["Comments", "Checks", "Commits", "Checks", "Comments", "Artifacts", "Files changed", "Overview"]) {
     await click(".ptab", name);
     await wait(200);
     expect(await stands(), name).toEqual({ panel, isSeen: true });
   }
+});
+
+test("no tab of a pull request moves when another one is chosen", async () => {
+  // The names of the front tab are bold, which takes more room.
+  await pulls();
+  // From the first tab, since a row that is too narrow for all of them moves to show the next one.
+  const stand = () => page.run(() => {
+    const all = [...document.querySelectorAll("aside .ptab")].map((it) => it.getBoundingClientRect());
+    return all.map((it) => `${it.left - all[0]!.left} ${it.width}`);
+  });
+  const first = await stand();
+  for (const name of ["Files changed", "Artifacts", "Comments", "Checks", "Commits", "Checks"]) {
+    await click(".ptab", name);
+    await wait(50);
+    expect(await stand(), name).toEqual(first);
+  }
+});
+
+test("people have their picture, its shape while it is read, and else their first letter", async () => {
+  const faces = () => page.run(() => [...document.querySelectorAll("aside .av")].map((it) => {
+    const { width, height } = it.getBoundingClientRect();
+    const img = it.querySelector("img");
+    return `${img ? `picture ${img.naturalWidth > 0}` : it.querySelector(".sk") ? "shape" : it.textContent} ${width}x${height}`;
+  }));
+  await pulls("&wait=pulls.face");
+  await click(".ptab", "Commits");
+  await wait(150);
+  expect(new Set(await faces())).toEqual(new Set(["shape 22x22"]));
+  await isLevel("the commits while pictures are read");
+  await pulls();
+  await wait(150);
+  // Sam has none.
+  expect(new Set(await faces())).toEqual(new Set(["picture true 22x22", "S 22x22"]));
+  await isLevel("the people of a pull request");
+  await click(".ptab", "Commits");
+  await wait(100);
+  expect(new Set(await faces())).toEqual(new Set(["picture true 22x22"]));
+  await isLevel("the commits with pictures");
 });
 
 test("a check that failed opens to its log", async () => {
