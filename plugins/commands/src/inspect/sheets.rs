@@ -5,7 +5,7 @@ use servo_agent_sdk::{
     ApprovalDecision, AssistantBlock, COMPACTION_PURPOSE, ContentPart, EventPayload, InspectedStep,
     Message, PERMISSIONS_ID, PagePart, PromptSection, QuestionOutcome, REVIEW_PURPOSE,
     ReviewResult, Role, SentRequest, Sheet, StepKind, ToolDefinition, hook_words, is_late_answer,
-    protocol::ExecOutcome,
+    prompt_shares, protocol::ExecOutcome,
 };
 
 use super::beside::{blocked_details, called_details, calls, hooks, refused_by};
@@ -850,18 +850,24 @@ impl Book {
                 .sum()
         };
         let tools: usize = sent.tools.iter().map(tool_size).sum();
-        let shares = [
-            ("System prompt", sent.system_prompt.len(), Role::Steer),
-            ("Tool definitions", tools, Role::Steer),
-            ("Earlier messages", sum(true), Role::Faint),
-            ("New messages", sum(false), Role::Accent),
-        ];
+        let pieces = PromptSection::pieces(&sent.system_prompt, &sent.sections).into_iter();
+        let mut shares: Vec<_> =
+            prompt_shares(pieces.map(|(id, text)| (id.unwrap_or_default(), text.len())))
+                .into_iter()
+                .map(|(name, bytes)| (name, bytes, Role::Steer))
+                .collect();
+        let tools = ("Tool definitions".to_owned(), tools, Role::Steer);
+        shares.insert(shares.len().min(1), tools);
+        shares.extend([
+            ("Earlier messages".to_owned(), sum(true), Role::Faint),
+            ("New messages".to_owned(), sum(false), Role::Accent),
+        ]);
         let whole: usize = shares.iter().map(|(_, size, _)| size).sum();
         parts.push(PagePart::heading_with("Size", tokens(whole), Role::Prose));
         for (name, size, tone) in shares {
             if size > 0 {
                 parts.push(PagePart::Bar {
-                    name: name.to_owned(),
+                    name,
                     fill: vec![(0, share(size as u64, whole as u64))],
                     value: tokens(size).trim_end_matches(" tokens").to_owned(),
                     tone,
