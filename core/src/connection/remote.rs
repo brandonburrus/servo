@@ -804,6 +804,10 @@ impl SessionRef for RemoteSession {
             .unwrap_or_default()
     }
 
+    fn main_model(&self) -> Option<String> {
+        self.told(|state| state.model.as_ref()?.main.clone())
+    }
+
     fn cwd(&self) -> Option<PathBuf> {
         self.told(|state| state.session.as_ref()?.cwd.clone())
     }

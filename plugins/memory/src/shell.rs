@@ -75,6 +75,12 @@ impl Memories {
         Ok(all.into_iter().map(Listed::from).collect())
     }
 
+    /// How many changes wait for the owner.
+    pub fn waiting(&self) -> Result<usize, String> {
+        let waiting = self.0.waiting().map_err(|problem| trouble(&problem))?;
+        Ok(waiting.len())
+    }
+
     /// Those that have `text` anywhere, and the same as lines to print.
     pub fn search(&self, text: &str) -> Result<(Vec<Listed>, String), String> {
         let all = self.0.all().map_err(|problem| trouble(&problem))?;

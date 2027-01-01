@@ -2700,6 +2700,10 @@ pub struct ModelState {
     /// The model, as `provider/model`.
     pub name: String,
     pub reasoning: ReasoningInfo,
+    /// The model the owner chose, as `provider/model`, while it does not answer and `name` is a
+    /// backup of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main: Option<String>,
 }
 
 impl ModelState {
@@ -2708,7 +2712,14 @@ impl ModelState {
         Self {
             name: name.into(),
             reasoning,
+            main: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_main(mut self, main: Option<String>) -> Self {
+        self.main = main;
+        self
     }
 }
 

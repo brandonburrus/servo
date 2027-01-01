@@ -812,6 +812,28 @@
       ],
       "type": "object"
     },
+    "Attention": {
+      "description": "How much waits. What is turned off has nothing that does.",
+      "properties": {
+        "memories": {
+          "description": "Changes to memories that the owner has to approve.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "suggestions": {
+          "description": "What reflection suggests for the project and the owner has not decided.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "memories",
+        "suggestions"
+      ],
+      "type": "object"
+    },
     "AutoMergeFacts": {
       "description": "What auto-merge was turned on with.",
       "properties": {
@@ -1007,6 +1029,27 @@
       "required": [
         "day_runs",
         "time_ms"
+      ],
+      "type": "object"
+    },
+    "AutomationNews": {
+      "description": "The runs that ended meanwhile. Those that the owner started are not among them.",
+      "properties": {
+        "ran": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unfinished": {
+          "description": "How many of them did not finish.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ran",
+        "unfinished"
       ],
       "type": "object"
     },
@@ -16539,6 +16582,19 @@
       },
       "type": "object"
     },
+    "ReadAttention": {
+      "description": "Ask what waits for the owner that no session has to be open for.",
+      "properties": {
+        "cwd": {
+          "description": "A folder in the project that they work in. Without one it is only what is for every\nproject. Nothing waits in one that is not trusted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "ReadAutomation": {
       "description": "Read one automation whole.",
       "properties": {
@@ -16549,6 +16605,10 @@
       "required": [
         "name"
       ],
+      "type": "object"
+    },
+    "ReadAutomationNews": {
+      "description": "Ask what ran since this was last asked, by an app or by a terminal that started. Whoever\nasks is told once.",
       "type": "object"
     },
     "ReadAutomationOf": {
@@ -21272,6 +21332,15 @@
         "$ref": "#/$defs/AgentWritten"
       }
     },
+    "attention.read": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadAttention"
+      },
+      "reply": {
+        "$ref": "#/$defs/Attention"
+      }
+    },
     "automations.list": {
       "from": "app",
       "params": {
@@ -21288,6 +21357,15 @@
       },
       "reply": {
         "$ref": "#/$defs/AutomationOffer"
+      }
+    },
+    "automations.news": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadAutomationNews"
+      },
+      "reply": {
+        "$ref": "#/$defs/AutomationNews"
       }
     },
     "automations.of": {

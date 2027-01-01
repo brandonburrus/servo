@@ -22,7 +22,7 @@ use crate::jobs::{self, Skills};
 use crate::kept::{About, Did, Kept, Outcome, Pass, Shown, now};
 use crate::observe::{self, Lesson};
 use crate::outside::{self, Became};
-use crate::settings::{Change, Settings};
+use crate::settings::{Change, Has, Settings};
 use crate::suggest::{self, Does, Offered, Project, Suggestion};
 use crate::text::Text;
 use crate::upkeep::{self, Looked, Over, WEEK};
@@ -452,21 +452,14 @@ impl Reflection {
     /// they cannot be read.
     pub(crate) fn suggestions(&self) -> Vec<Suggestion> {
         let mut there = self.kept.suggestions(&self.project).unwrap_or_default();
-        let has_flows = self.workflows.get().is_some();
-        let has_agents = self.agents.get().is_some();
-        let has_skills = self.skills.get().is_some();
-        let has_hooks = self.hooks.get().is_some();
-        let has_servers = self.servers.get().is_some();
-        there.retain(|one| {
-            let kind = one.kind();
-            self.may(kind)
-                && (kind != Change::Workflows || has_flows)
-                && (kind != Change::Agents || has_agents)
-                && (kind != Change::Skills || has_skills)
-                && (kind != Change::Hooks || has_hooks)
-                && (kind != Change::Outside || has_servers)
-                && !one.is_old()
-        });
+        let has = Has {
+            workflows: self.workflows.get().is_some(),
+            agents: self.agents.get().is_some(),
+            skills: self.skills.get().is_some(),
+            hooks: self.hooks.get().is_some(),
+            servers: self.servers.get().is_some(),
+        };
+        there.retain(|one| self.settings.shows(one, &has));
         there
     }
 

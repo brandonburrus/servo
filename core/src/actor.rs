@@ -778,6 +778,10 @@ impl SessionRef for Driven {
         self.hosted.model()
     }
 
+    fn main_model(&self) -> Option<String> {
+        self.hosted.main_model()
+    }
+
     fn cwd(&self) -> Option<std::path::PathBuf> {
         self.hosted.cwd()
     }

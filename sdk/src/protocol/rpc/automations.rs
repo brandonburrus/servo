@@ -757,3 +757,27 @@ impl RemoveAutomation {
         Self { name: name.into() }
     }
 }
+
+/// Ask what ran since this was last asked, by an app or by a terminal that started. Whoever
+/// asks is told once.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadAutomationNews {}
+
+/// The runs that ended meanwhile. Those that the owner started are not among them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct AutomationNews {
+    pub ran: u64,
+    /// How many of them did not finish.
+    pub unfinished: u64,
+}
+
+impl AutomationNews {
+    #[must_use]
+    pub const fn new(ran: u64, unfinished: u64) -> Self {
+        Self { ran, unfinished }
+    }
+}

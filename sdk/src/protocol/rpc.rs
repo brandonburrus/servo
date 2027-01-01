@@ -30,6 +30,7 @@ use crate::view::{BlockPage, ReadBlocks};
 use crate::warning::Warning;
 
 mod agents;
+mod attention;
 mod automations;
 mod branches;
 mod browser;
@@ -50,13 +51,14 @@ pub use agents::{
     AgentText, AgentWritten, DefinedAgent, DefinedAgents, DeleteAgent, ListAgents, ReadAgent,
     WriteAgent,
 };
+pub use attention::{Attention, ReadAttention};
 pub use automations::{
-    AutomationDay, AutomationDetail, AutomationFound, AutomationLimits, AutomationOf,
-    AutomationOffer, AutomationOutcome, AutomationRan, AutomationScript, AutomationStart,
-    AutomationTrial, AutomationTrigger, AutomationTurnedOn, AutomationWork, ListAutomations,
-    LookAtAutomation, OwnAutomation, OwnAutomationState, OwnAutomations, ReadAutomation,
-    ReadAutomationOf, RemoveAutomation, RunAutomation, TestAutomation, TurnOffAutomation,
-    TurnOnAutomation,
+    AutomationDay, AutomationDetail, AutomationFound, AutomationLimits, AutomationNews,
+    AutomationOf, AutomationOffer, AutomationOutcome, AutomationRan, AutomationScript,
+    AutomationStart, AutomationTrial, AutomationTrigger, AutomationTurnedOn, AutomationWork,
+    ListAutomations, LookAtAutomation, OwnAutomation, OwnAutomationState, OwnAutomations,
+    ReadAutomation, ReadAutomationNews, ReadAutomationOf, RemoveAutomation, RunAutomation,
+    TestAutomation, TurnOffAutomation, TurnOnAutomation,
 };
 pub use branches::{
     BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, SwitchBranch, WorktreeRow,
@@ -302,6 +304,8 @@ methods! {
         SignInToMcp => "mcp.sign_in" -> McpSignInPage,
         CancelMcpSignIn => "mcp.cancel" -> EmptyResult,
         SignOutOfMcp => "mcp.sign_out" -> EmptyResult,
+        ReadAttention => "attention.read" -> Attention,
+        ReadAutomationNews => "automations.news" -> AutomationNews,
         ListAutomations => "automations.list" -> OwnAutomations,
         ReadAutomation => "automations.read" -> AutomationDetail,
         ReadAutomationOf => "automations.of" -> AutomationOf,

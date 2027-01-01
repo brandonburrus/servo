@@ -13,6 +13,7 @@
 //! What holds the browser of an app to its sites is in `browsing.rs`.
 
 mod agents;
+mod attention;
 mod automations;
 mod branching;
 mod browsing;
@@ -68,15 +69,15 @@ use servo_agent_sdk::protocol::rpc::{
     ListProviders, ListPullChoices, ListPulls, ListReviewers, ListSessions, ListSettings,
     ListWidgets, ListWorkflows, ListWorkspaces, LookAtAutomation, LookAtWidget, MakeProject,
     MoveToWorktree, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession, PresentSession,
-    ReadAgent, ReadAppSettings, ReadAutomation, ReadAutomationOf, ReadBrowserProjects,
-    ReadBrowserTabs, ReadCard, ReadChangelog, ReadCheckLog, ReadDeletion, ReadEvents, ReadFile,
-    ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords, ReadSession, ReadSessionBlob,
-    ReadStorage, ReadUsage, ReadVoice, ReadWorkflow, RemoveAutomation, RemoveMcpServer,
-    RemovePackage, RemoveProvider, RemoveVoice, RemoveWidget, RenameSession, RerunCheck,
-    RunAutomation, RunDoctor, SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel,
-    SetProviderKey, SetSetting, SetWidget, SetWorkspace, SignInToGitHub, SignInToMcp,
-    SignOutOfGitHub, SignOutOfMcp, StartFromPull, StartVoice, StopSession, StopVoice, SwitchBranch,
-    TakeDownload, TakeFork, TellOwner, TestAutomation, TestProvider, TrustFolder,
+    ReadAgent, ReadAppSettings, ReadAttention, ReadAutomation, ReadAutomationNews,
+    ReadAutomationOf, ReadBrowserProjects, ReadBrowserTabs, ReadCard, ReadChangelog, ReadCheckLog,
+    ReadDeletion, ReadEvents, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull,
+    ReadRecords, ReadSession, ReadSessionBlob, ReadStorage, ReadUsage, ReadVoice, ReadWorkflow,
+    RemoveAutomation, RemoveMcpServer, RemovePackage, RemoveProvider, RemoveVoice, RemoveWidget,
+    RenameSession, RerunCheck, RunAutomation, RunDoctor, SaveMcpServer, SearchSessions, SeeSession,
+    SetDefaultModel, SetProviderKey, SetSetting, SetWidget, SetWorkspace, SignInToGitHub,
+    SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StartFromPull, StartVoice, StopSession, StopVoice,
+    SwitchBranch, TakeDownload, TakeFork, TellOwner, TestAutomation, TestProvider, TrustFolder,
     TurnOffAutomation, TurnOnAutomation, TurnOnWidget, UnsetSetting, UntakeFork, WatchFiles,
     WatchSessions, Welcome, WriteAgent, WriteFile,
 };
@@ -575,6 +576,8 @@ impl App {
                 SignInToMcp => mcp::sign_in,
                 CancelMcpSignIn => mcp::cancel,
                 SignOutOfMcp => mcp::sign_out,
+                ReadAttention => attention::read,
+                ReadAutomationNews => automations::news,
                 ListAutomations => automations::list,
                 ReadAutomation => automations::read,
                 ReadAutomationOf => automations::of,
