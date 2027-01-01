@@ -106,12 +106,12 @@ test("the conversation is where it was read after the inspector", () =>
   }));
 
 test("the context ring says what fills it, and opens the inspector", () =>
-  inApp({ replies: REPLIES, size: [1400, 860], config: { providers: { mock: { models: { scenario: { context_window: 200_000 } } } } } }, async (app) => {
+  inApp({ replies: REPLIES.map((it) => ({ ...it, used: 24_000 })), size: [1400, 860], config: { providers: { mock: { models: { scenario: { context_window: 200_000 } } } } } }, async (app) => {
     await app.send("Look around");
     await app.says("Completed in");
     await app.click('[data-room]');
     const shown = () => app.page.run(() => document.querySelector<HTMLElement>(".rmp.on")?.innerText.replace(/\s+/g, " ").trim() ?? "");
-    await expect.poll(shown).toMatch(/^\d+% used 1(\.\d)?k \/ 200k (.+ [\d.]+k? <?[\d.]+% )+Open inspector Compact$/);
+    await expect.poll(shown).toMatch(/^12% used 24k \/ 200k (.+ [\d.]+k? <?[\d.]+% )+Open inspector Compact$/);
     for (const part of ["Conversation", "System prompt", "Tools", "Commands"]) expect(await shown()).toContain(`${part} `);
     await app.page.press("Escape");
     await expect.poll(shown).toBe("");
