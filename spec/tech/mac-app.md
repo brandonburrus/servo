@@ -405,7 +405,8 @@ opens the session there, with the field of `⌘F` open on the longest word that 
   can be interrupted, and none is longer than 280 ms, except for the logo while the app starts, the light on what was copied, and the
   [light of the message field](#the-light-of-the-message-field). With `Reduce motion` nothing travels.
 
-- **A spinner says that a session works**, or something that belongs to one, such as a job or a program in a terminal. What loads has a skeleton instead: gray bars in the shape of what comes,
+- **A spinner says that a session works**, or something that belongs to one, such as a job or a program in a terminal. It is three dots in the quiet gray of the icons,
+  which bob one after the other and brighten as they rise. With `Reduce motion` they stand still. What loads has a skeleton instead: gray bars in the shape of what comes,
   which fade a little in and out. It shows after 20 ms, so what is there at once doesn't flash, and `Reduce motion` keeps it still. What is read again stays as it is
   while the arrows of its button fade in and out, and a wait for somebody, such as GitHub's answer to a sign-in, is said in words that do. The checks of a pull request run on GitHub, so one that runs has a still icon.
 
