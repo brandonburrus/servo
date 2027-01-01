@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { ROOTS } from "../src/host/scene-data";
 import { look, wait } from "./app";
-import { click, isLevel, open, page, tab, until } from "./screens";
+import { click, isLevel, open, page, tab, until, showPanel } from "./screens";
 
 /** The settings, the dialogs, and what stands where something loads. */
 
@@ -124,7 +124,7 @@ test("each dialog", async () => {
 
 test("what loads has the shape of what comes, and no spinner", async () => {
   const side = async (name: string) => {
-    await click('button[aria-label="Show the side panel"]');
+    await showPanel();
     await tab(name);
   };
   const all: [query: string, name: string, go?: () => Promise<void>][] = [

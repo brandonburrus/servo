@@ -1,12 +1,12 @@
 import { expect, test } from "vitest";
 import { look, wait } from "./app";
-import { ask, click, isLevel, open, page, until, tab } from "./screens";
+import { ask, click, isLevel, open, page, until, tab, showPanel } from "./screens";
 
 /** The side panel beside a session. */
 
 test("the terminals: one, two of them, what is pointed at, what is selected, and the question before one closes", async () => {
   await open("scene=files");
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await tab("Terminal");
   await isLevel("a terminal");
   const area = await page.run(() => {
@@ -27,8 +27,7 @@ test("the terminals: one, two of them, what is pointed at, what is selected, and
 test("each part of the side panel", async () => {
   for (const scene of ["files", "agents"]) {
     await open(`scene=${scene}`);
-    if (scene === "files") await click('button[aria-label="Show the side panel"]');
-    else if (await page.run(look, 'button[aria-label="Show the side panel"]', null, false)) await click('button[aria-label="Show the side panel"]');
+    await showPanel();
     for (const name of ["Files", "Changes", "Terminal", "Browser", "Agents"]) {
       await tab(name);
       await isLevel(`${name} in the panel in ${scene}`);
@@ -48,7 +47,7 @@ test("each part of the side panel", async () => {
 test("a side question beside each part of the panel", async () => {
   await page.size(1600, 900);
   await open("scene=files");
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await ask();
   for (const name of ["Files", "Changes", "Agents"]) {
     await tab(name);
@@ -90,14 +89,14 @@ test("a button under the pointer stands out from its card in light", async () =>
   // The pointer stays where the next button comes.
   await over(".srow .ch", "Copy and open GitHub");
   await open("scene=reading&github=servo");
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await tab("Pull requests");
   await over("aside .gate .ch", "Ask to fix");
 });
 
 test("the tabs give up their names before anything beside them is cut off", async () => {
   await open("scene=flowworks&github=servo");
-  if (await page.run(look, 'button[aria-label="Show the side panel"]', null, false)) await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await tab("Pull requests");
   const fits = new Set<string>();
   for (const width of [1440, 1200, 1100, 980]) {

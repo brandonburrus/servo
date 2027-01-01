@@ -4,11 +4,9 @@ import { click, isLevel, isUnder, open, page, texts, until, tab } from "./screen
 
 /** The screens that no other `screens-*.test.ts` has. A new screen, menu, or dialog gets a line in one of them. */
 
-test("the conversation, in every state", async () => {
-  for (const scene of ["first", "nomodel", "refused", "thought", "working", "files", "agents", "agent-asks", "asking", "question", "failed", "trust", "gfm", "reading", "page", "began", "chat", "woken"]) {
-    await open(`scene=${scene}`);
-    await isLevel(scene);
-  }
+test.each(["first", "nomodel", "refused", "thought", "working", "files", "agents", "agent-asks", "asking", "question", "failed", "trust", "gfm", "reading", "page", "began", "chat", "woken"])("the conversation: %s", async (scene) => {
+  await open(`scene=${scene}`);
+  await isLevel(scene);
 });
 
 test("several questions are answered one after another, and one that waits is opened and closed", async () => {

@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { expect, test } from "vitest";
 import { look, wait } from "./app";
-import { QUESTION, ask, click, isLevel, isUnder, open, page, tab } from "./screens";
+import { QUESTION, ask, click, isLevel, isUnder, open, page, tab, showPanel } from "./screens";
 
 /** The browser in the side panel. */
 
@@ -13,7 +13,7 @@ const uses = (...args: string[]) =>
 
 test.skipIf(!HAS_BROWSER)("the browser in the side panel", async () => {
   await open("scene=page");
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await tab("Browser");
   await isLevel("what there is to open");
   await click(".wnew .lrow", "localhost");
@@ -46,7 +46,7 @@ test.skipIf(!HAS_BROWSER)("the row under a page has its buttons first, and what 
     await open("scene=page");
     await page.run((width) => localStorage.setItem("panel", String(width)), width);
     await open("scene=page");
-    await click('button[aria-label="Show the side panel"]');
+    await showPanel();
     await tab("Browser");
     await click(".wnew .lrow", "localhost");
     await wait(400);
@@ -98,7 +98,7 @@ test.skipIf(!HAS_BROWSER)("the page of the browser never lies over a side questi
   for (const width of [1600, 1300, 1100]) {
     await page.size(width, 900);
     await open("scene=page");
-    await click('button[aria-label="Show the side panel"]');
+    await showPanel();
     await tab("Browser");
     await click(".wnew .lrow", "localhost");
     await wait(400);
