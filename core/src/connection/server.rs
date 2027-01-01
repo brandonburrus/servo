@@ -19,15 +19,15 @@ use servo_agent_plugin_sdk::protocol::connection::{
     AskSession, Attach, AttachmentId, Call, CallCanvas, CallFromMcpView, CancelSlash, ChangeViews,
     CheckGlob, CheckPermissions, ClientKind, CloseAside, CloseCanvas, CommandChanges, Complete,
     Data, DeliveryKind, Departed, DropQueued, FindInPage, ForAgent, GiveServers, Hello, History,
-    INVALID_PARAMS, INVALID_REQUEST, Interrupt, KeepForCanvas, Leave, ListCanvases, ListMcpViews,
-    MessageBody, NOT_GREETED, OfferBrowser, OfferCanvases, OfferCommands, Open, OpenCanvas,
-    PARSE_ERROR, PROTOCOL, Phase, PinMcpView, Place, Present, PreviewAnswer, ReadBlob, ReadCanvas,
-    ReadChangeViews, ReadChanges, ReadCommandChanges, ReadContextUse, ReadData, ReadDetail,
-    ReadFileChanges, ReadForMcpView, ReadMcpView, ReadModels, ReadOutput, ReadSpending,
+    INVALID_PARAMS, INVALID_REQUEST, Interrupt, KeepDrawing, KeepForCanvas, Leave, ListCanvases,
+    ListMcpViews, MessageBody, NOT_GREETED, OfferBrowser, OfferCanvases, OfferCommands, Open,
+    OpenCanvas, PARSE_ERROR, PROTOCOL, Phase, PinMcpView, Place, Present, PreviewAnswer, ReadBlob,
+    ReadCanvas, ReadChangeViews, ReadChanges, ReadCommandChanges, ReadContextUse, ReadData,
+    ReadDetail, ReadFileChanges, ReadForMcpView, ReadMcpView, ReadModels, ReadOutput, ReadSpending,
     ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn, RunShell, RunSlash, Running,
-    SendInput, SendUnsent, Sent, Set, SetBudget, ShellStarted, SlashEnded, SlashOutcome, Spent,
-    SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StopHandoff, StoredRequest,
-    SurfaceEnv, TakeQueued, Taken, TellSession, UNKNOWN_METHOD, ViewClose, ViewOpen,
+    SendInput, SendUnsent, Sent, Set, SetBudget, SetCanvasIcon, ShellStarted, SlashEnded,
+    SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StopHandoff,
+    StoredRequest, SurfaceEnv, TakeQueued, Taken, TellSession, UNKNOWN_METHOD, ViewClose, ViewOpen,
     WaitForSession, Welcome, WriteHandoff,
 };
 use servo_agent_plugin_sdk::protocol::connection::{
@@ -1321,6 +1321,12 @@ impl Served {
             }),
             KeepForCanvas::METHOD => self.run(id, params, |kept: KeepForCanvas| async move {
                 Kept::of(&shared.frontend, &session)?.keep(kept)
+            }),
+            KeepDrawing::METHOD => self.run(id, params, |kept: KeepDrawing| async move {
+                Kept::of(&shared.frontend, &session)?.keep_drawing(kept)
+            }),
+            SetCanvasIcon::METHOD => self.run(id, params, |asked: SetCanvasIcon| async move {
+                Kept::of(&shared.frontend, &session)?.set_icon(asked)
             }),
             CallCanvas::METHOD => self.run(id, params, |call: CallCanvas| async move {
                 let left = shared.ready().await.host;

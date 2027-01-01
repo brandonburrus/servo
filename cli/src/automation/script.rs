@@ -246,6 +246,7 @@ impl Ready {
     }
 
     async fn run(self) -> servo_agent_plugin_sdk::Result<Checked> {
+        self.executor.prepare().await;
         let mut child = self.executor.spawn(self.spec)?;
         let _ = child.guard(&self.guard);
         let mut output = child.output();

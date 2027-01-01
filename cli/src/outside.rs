@@ -11,6 +11,7 @@ mod folder;
 mod installed;
 mod program;
 mod providers;
+mod sandboxes;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -43,11 +44,14 @@ use crate::described::{hooks, tools};
 use calls::Calls;
 use folder::Folder;
 use installed::Installed;
-pub(crate) use installed::{Reading, provider_apis};
+pub(crate) use installed::{Reading, installed_adds};
 use program::{Running, Said};
 
 /// How long a program has to say what it adds.
 const TO_JOIN: Duration = Duration::from_secs(20);
+
+/// How long one with sandboxes has to take them down once the session is over.
+const TO_CLOSE: Duration = Duration::from_secs(20);
 
 /// How often a program that ended is started again in one session.
 const AGAIN_MOST: usize = 2;
@@ -174,6 +178,8 @@ struct Held {
     slash: Mutex<HashMap<u64, tasks::UnboundedSender<Said>>>,
     /// Who waits for the answer of a model with this number.
     answers: Mutex<HashMap<u64, tasks::UnboundedSender<ProviderPart>>>,
+    /// The sandboxes that there are, each by what it was asked for with.
+    sandboxes: Mutex<Vec<sandboxes::Shared>>,
     /// The pages of its canvases by their names, as they were when it was started.
     pages: Mutex<BTreeMap<String, String>>,
     /// What keeps the canvases of the session.
@@ -218,6 +224,7 @@ impl Held {
             status: Mutex::default(),
             slash: Mutex::default(),
             answers: Mutex::default(),
+            sandboxes: Mutex::default(),
             pages: Mutex::default(),
             canvases: Mutex::default(),
             last: AtomicU64::new(0),
@@ -279,6 +286,9 @@ impl Held {
                 "speaks version {} of the plugin protocol, and this Servo speaks {PROTOCOL}",
                 joined.protocol
             )));
+        }
+        if !joined.sandboxes.is_empty() {
+            running.may_take(TO_CLOSE);
         }
         if let Some(why) = self.folder.beyond(&joined.adds()) {
             return Err(self.fail(why));
@@ -579,6 +589,7 @@ impl Plugin for Outside {
             registry.command(Arc::new(command));
         }
         providers::register(registry, &self.0, &joined.providers)?;
+        sandboxes::register(registry, &self.0, &joined.sandboxes)?;
         hooks::register(
             registry,
             &joined.hooks,

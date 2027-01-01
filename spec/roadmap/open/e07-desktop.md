@@ -65,6 +65,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F68 — Canvases and pages** (M17) (P3) (after `F66`, `F71`) ([ADR-0085](../../adr/0085-pages-and-panels-share-one-locked-frame.md), [spec](../../tech/canvases.md))
   - [ ] **S185** — Run a page in a locked frame in the Mac app and the web interface, and prove in a test that no known way out works beyond those the design names. Built, and [tested](../../../app/page/e2e/canvas.test.ts) in WebKit with about 30 ways. Left is to try them in the window of the Mac app, by hand.
   - [x] **S186** — Show, replace, read, and close a page with `canvas`, answered once it is drawn, and bring it back with its session. ([tests](../../../plugins/canvas/src/command/tests.rs), [app](../../../app/page/e2e/canvas.test.ts))
+  - [x] **S1155** — Give a page the look of the app, in [a copy of its own](../../tech/canvases.md#how-a-page-looks). ([tests](../../../plugins/canvas/src/command/tests.rs), [app](../../../app/page/e2e/canvas.test.ts))
+  - [x] **S1156** — Draw the [Mermaid diagrams and charts](../../tech/canvases.md#how-a-page-looks) of a page, and keep the drawings. ([tests](../../../app/page/test/canvas-look.test.ts), [app](../../../app/page/e2e/canvas.test.ts))
+  - [x] **S1157** — Give a canvas an [icon](../../tech/canvases.md#where-canvases-are), which the owner can change. ([tests](../../../plugins/canvas/src/command/tests.rs), [app](../../../app/page/e2e/canvas.test.ts))
   - [ ] **S741** — Ask the owner about each site a page wants, for that page and session, with entries in config.
   - [ ] **S742** — Put what a page says at the message field as the page's own, and let the owner point at something and add a note.
 - [ ] **F164 — Browser canvas** (M17) (P3) (after `F68`, `F166`) ([ADR-0086](../../adr/0086-a-browser-the-model-drives-asks-for-each-site.md), [ADR-0112](../../adr/0112-the-browser-is-a-part-of-the-mac-app.md), [spec](../../tech/browser.md))

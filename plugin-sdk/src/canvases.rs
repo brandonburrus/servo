@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 
 use crate::protocol::connection::{
     CallCanvas, CanvasCalled, CanvasData, CanvasDrawn, CanvasPage, CanvasSeen, Canvases,
-    DrawCanvas, KeepForCanvas, LookAtCanvas, McpViews, ReadCanvas,
+    DrawCanvas, KeepDrawing, KeepForCanvas, LookAtCanvas, McpViews, ReadCanvas, SetCanvasIcon,
 };
 use crate::{Result, SessionCtx};
 
@@ -158,6 +158,9 @@ pub struct CanvasSpec {
     pub title: String,
     /// One line on what it is for, for the owner and the model.
     pub about: String,
+    /// The icon of its tab, by its name in <https://lucide.dev/icons>, such as `rocket`. The app has
+    /// some three hundred of them, and its usual one for any other name.
+    pub icon: Option<String>,
     /// The JSON Schema of what it can be opened with, which is an object.
     pub input: Map<String, Value>,
     pub actions: Vec<CanvasAction>,
@@ -187,6 +190,7 @@ impl CanvasSpec {
 
     with_fields!(
         with_about => about: String,
+        with_icon => icon: Option<String>,
         with_input => input: Map<String, Value>,
         with_actions => actions: Vec<CanvasAction>,
     );
@@ -287,6 +291,20 @@ pub trait SessionCanvases: Send + Sync + 'static {
     ///
     /// There is none of that name, or it is too much.
     fn keep(&self, ctx: &SessionCtx, kept: KeepForCanvas) -> Result<()>;
+
+    /// Keep a diagram that was drawn for one.
+    ///
+    /// # Errors
+    ///
+    /// There is none of that name, or it is too much.
+    fn keep_drawing(&self, ctx: &SessionCtx, kept: KeepDrawing) -> Result<()>;
+
+    /// The owner gives one another icon, or takes theirs away.
+    ///
+    /// # Errors
+    ///
+    /// There is none of that name, or the icon has no name that could be one.
+    fn set_icon(&self, ctx: &SessionCtx, asked: SetCanvasIcon) -> Result<()>;
 
     /// Its page runs an action.
     ///

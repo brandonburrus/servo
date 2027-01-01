@@ -3,7 +3,7 @@ import type { Conversation, Part } from "../model/conversation";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { useBelow } from "./below";
-import { iconOf } from "./Canvas";
+import { CanvasIcon } from "./Canvas";
 import { Ui } from "./icons";
 import { TabIcon } from "./TabIcon";
 import { useMenuKeys } from "./RowMenu";
@@ -33,7 +33,7 @@ export function TabMenu({ at, parts }: { at: Conversation; parts: Part[] }) {
         {parts.length > 0 && closed.length > 0 && <div className="sepl" />}
         {closed.map((it) => (
           <button key={it.name} type="button" role="menuitem" className="opt" title={it.about ? spelled(it.about) : undefined} onClick={() => { close(); at.canvases.opens(it.name); }}>
-            <Ui of={iconOf(it)} size={15} /><span className="cut">{at.canvases.titleOf(it)}</span>
+            <CanvasIcon of={it} /><span className="cut">{at.canvases.titleOf(it)}</span>
           </button>
         ))}
       </div>

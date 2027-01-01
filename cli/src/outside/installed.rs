@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use servo_agent_core::packages::{LoadedHarness, harnesses, plugin_id};
 use servo_agent_core::{PluginSettings, Sources, load_packages_config};
 use servo_agent_plugin_sdk::packages::{PackagePiece, PackageValue};
+use servo_agent_plugin_sdk::protocol::plugins::Adds;
 use servo_agent_plugin_sdk::{
     Manifest, Plugin, PluginConfig, PriceTable, Registry, Result, SecretStore,
 };
@@ -24,17 +25,15 @@ pub(crate) struct Reading<'a> {
     pub(crate) prices: &'a PriceTable,
 }
 
-/// The `api` of each provider that an installed plugin says it has, also where none is started.
-pub(crate) fn provider_apis(sources: &Sources) -> Vec<String> {
+/// What each installed plugin says it adds, also where none is started.
+pub(crate) fn installed_adds(sources: &Sources) -> Vec<Adds> {
     let home = sources.servo_home();
     let home = home.and_then(|home| crate::sessions::absolute_home(&home).ok());
     let (Some(home), Ok(config)) = (home, load_packages_config(sources)) else {
         return Vec::new();
     };
-    let adds = harnesses(&home, &config).into_iter();
-    adds.filter_map(|loaded| loaded.harness.adds)
-        .flat_map(|adds| adds.providers)
-        .collect()
+    let installed = harnesses(&home, &config).into_iter();
+    installed.filter_map(|it| it.harness.adds).collect()
 }
 
 /// The installed plugins of a session and its agents.

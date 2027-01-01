@@ -162,6 +162,19 @@
       },
       "type": "object"
     },
+    "CloseSandbox": {
+      "additionalProperties": false,
+      "description": "No command uses the sandbox any more.",
+      "properties": {
+        "sandbox": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "CommandDone": {
       "description": "What a command of a program came to.",
       "properties": {
@@ -624,6 +637,13 @@
           },
           "type": "array"
         },
+        "sandboxes": {
+          "description": "Places for commands to run in, which the owner chooses with `sandbox.mode`.",
+          "items": {
+            "$ref": "#/$defs/OfferedSandbox"
+          },
+          "type": "array"
+        },
         "tools": {
           "default": [],
           "description": "Commands in the model's shell.",
@@ -818,6 +838,13 @@
           },
           "type": "array"
         },
+        "icon": {
+          "description": "The icon of its tab, by its name in <https://lucide.dev/icons>.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "input": {
           "additionalProperties": true,
           "description": "The JSON Schema of what it can be opened with, which is an object.",
@@ -887,6 +914,23 @@
       },
       "type": "object"
     },
+    "OfferedSandbox": {
+      "additionalProperties": false,
+      "description": "Where commands run when the owner's `sandbox.mode` is this `mode`.",
+      "properties": {
+        "about": {
+          "default": "",
+          "description": "One line on where commands run, for the owner and the model.",
+          "type": "string"
+        },
+        "mode": {
+          "default": "",
+          "description": "Lower-case letters, digits, hyphens, and underscores.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "OpenCanvas": {
       "additionalProperties": false,
       "description": "Open a canvas of the plugin with `input`.",
@@ -895,6 +939,41 @@
         "name": {
           "default": "",
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OpenSandbox": {
+      "additionalProperties": false,
+      "description": "Get a sandbox ready for the commands of a session or of an agent, before the first.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/SandboxAt",
+          "default": {
+            "closed": [],
+            "hosts": [],
+            "network": "",
+            "paths": [],
+            "temp": "",
+            "workspace": ""
+          }
+        },
+        "call": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mode": {
+          "default": "",
+          "type": "string"
+        },
+        "sandbox": {
+          "default": 0,
+          "description": "Its number, which [`StopInSandbox`] and [`CloseSandbox`] name.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"
@@ -1534,6 +1613,100 @@
       },
       "type": "object"
     },
+    "SandboxAt": {
+      "additionalProperties": false,
+      "description": "What the commands in a sandbox work with. Every path is one on this computer, and the\ncommands look for it at the same place.",
+      "properties": {
+        "closed": {
+          "default": [],
+          "description": "What no command is to read, from `sandbox.read_deny`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hosts": {
+          "default": [],
+          "description": "The hosts that `allowlist` lets them reach.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "network": {
+          "default": "",
+          "description": "`open`, `allowlist`, or `off`, from `sandbox.network`.",
+          "type": "string"
+        },
+        "paths": {
+          "default": [],
+          "description": "Everything they need, the two above included. Each is a file or a folder.",
+          "items": {
+            "$ref": "#/$defs/SandboxPath"
+          },
+          "type": "array"
+        },
+        "temp": {
+          "default": "",
+          "description": "The folder for their temporary files.",
+          "type": "string"
+        },
+        "workspace": {
+          "default": "",
+          "description": "The folder that commands start in.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "SandboxOpened": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "default": [],
+          "description": "The program that brings a command into the sandbox, with its arguments. The command\ncomes after them. `{cwd}` becomes the folder it runs in, and a `{env}` of its own\nbecomes `--env` and a name for each of its variables. Without `{env}` the program is\ngiven the variables itself.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "stops": {
+          "default": false,
+          "description": "Whether it ends a command when it hears [`StopInSandbox`]. Without that, Servo ends\nonly the program that brought the command there.",
+          "type": "boolean"
+        },
+        "variables": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Variables for the program only, such as `DOCKER_HOST`.",
+          "type": "object"
+        },
+        "without": {
+          "description": "The variables that stay out, such as `HOME`. One that ends in `*` is the beginning\nof a name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "SandboxPath": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "default": "",
+          "type": "string"
+        },
+        "writes": {
+          "default": false,
+          "description": "Whether commands change it.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "SetStatus": {
       "additionalProperties": false,
       "description": "Show this while the session has nothing else to say, or nothing.",
@@ -1665,6 +1838,29 @@
       "properties": {
         "name": {
           "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "StopInSandbox": {
+      "additionalProperties": false,
+      "description": "End a command, with everything it started. It can be over already.",
+      "properties": {
+        "run": {
+          "default": "",
+          "description": "What the command has as [`RUN_ENV`].",
+          "type": "string"
+        },
+        "sandbox": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "signal": {
+          "default": "",
+          "description": "`INT`, `TERM`, or `KILL`.",
           "type": "string"
         }
       },
@@ -1922,6 +2118,33 @@
       },
       "reply": {
         "$ref": "#/$defs/ProviderModels"
+      }
+    },
+    "sandbox.close": {
+      "from": "servo",
+      "params": {
+        "$ref": "#/$defs/CloseSandbox"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
+      }
+    },
+    "sandbox.open": {
+      "from": "servo",
+      "params": {
+        "$ref": "#/$defs/OpenSandbox"
+      },
+      "reply": {
+        "$ref": "#/$defs/SandboxOpened"
+      }
+    },
+    "sandbox.stop": {
+      "from": "servo",
+      "params": {
+        "$ref": "#/$defs/StopInSandbox"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
       }
     },
     "session.context": {

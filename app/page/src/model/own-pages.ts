@@ -230,6 +230,7 @@ function addsOf({ harness }: Servo.PackageAbout): Row[] {
     ...parts(named(harness.commands), "slash", "slash", "slash command", (all) => spelled(all.map((it) => `/${it.name}`).join(", "))),
     ...parts(named(harness.canvases), "canvases", "panels-top-left", "canvas", plainly, "canvases"),
     ...parts(named(harness.providers), "providers", "bot", "provider of models", plainly, "providers of models"),
+    ...parts(named(harness.sandboxes), "sandboxes", "package", "sandbox", plainly, "sandboxes"),
     ...(prompt ? [{ id: "prompt", icon: "scroll-text", label: "A text that the model reads in every session", help: `“${spelled(prompt)}”` } satisfies Row] : []),
   ];
 }

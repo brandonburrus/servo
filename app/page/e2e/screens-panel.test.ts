@@ -127,6 +127,14 @@ test("a canvas, what went wrong in one, the ones that were closed, and the quest
   await isLevel("the errors of a canvas");
   await click(".cvr", null, 1);
   await isLevel("one error of a canvas");
+  await click("aside .cvt");
+  await until("the icon that it has is in view", () => !!document.querySelector(".cvp .ic.on"));
+  await isLevel("the icons of a canvas", true);
+  await click('.cvp .ic[aria-label="Activity"]');
+  await until("they are gone", () => !document.querySelector(".cvp"));
+  await click("aside .cvt");
+  await click(".cvp button", "Use the usual icon");
+  await until("they are gone again", () => !document.querySelector(".cvp"));
   await click('aside button[aria-label="Open a tab"]');
   await isLevel("the canvases that were closed", true);
   await click('aside .pop [role="menuitem"]', "Release board");

@@ -1642,6 +1642,13 @@ export interface CanvasDrawn {
 export interface CanvasFacts {
   /** What it is for, in one line, of a plugin's. */
   about?: string | null;
+  /** Whether the owner chose that icon. */
+  has_own_icon?: boolean;
+  /**
+   * The name of its icon, as the app's list of icons has it. An app that has none of that
+   * name shows its usual one.
+   */
+  icon?: string | null;
   /** Whether it has a tab. */
   is_open: boolean;
   kind?: CanvasKind;
@@ -1680,9 +1687,16 @@ export interface CanvasPage {
   address?: string | null;
   /** What its plugin gave it to show. */
   data?: JsonValue;
+  /** The diagrams that were drawn for it, as SVG by their text. */
+  drawings?: { [key: string]: string };
   html: string;
   /** What the page kept for the next time. */
   saved?: JsonValue;
+  /**
+   * The canvas's own copy of Servo's styles, which go before those of the page. A page that
+   * wants none, and that of a plugin, has none.
+   */
+  styles?: string | null;
   version: number;
 }
 
@@ -6009,6 +6023,14 @@ export interface KeepBrowserTabs {
   kept: BrowserTabs;
 }
 
+/** Keep a diagram that the app drew for a canvas, so that it stays as it is. */
+export interface KeepDrawing {
+  name: string;
+  svg: string;
+  /** What the diagram was drawn from. */
+  text: string;
+}
+
 /** Keep what a page wants to have the next time it is shown. Nothing drops it. */
 export interface KeepForCanvas {
   name: string;
@@ -7694,6 +7716,8 @@ export interface PackageHarness {
   prompt?: string | null;
   /** The providers of models, by their `api`. */
   providers?: string[];
+  /** The places for commands to run in, by their `sandbox.mode`. */
+  sandboxes?: string[];
   /** The commands in the model's shell. */
   tools?: string[];
 }
@@ -11636,6 +11660,13 @@ export interface SetBudget {
   cost?: number | null;
 }
 
+/** The owner gives a canvas another icon. */
+export interface SetCanvasIcon {
+  /** Without one it has the icon again that the model or its plugin gave it. */
+  icon?: string | null;
+  name: string;
+}
+
 /** Have new sessions start on a model, in the owner's config. */
 export interface SetDefaultModel {
   /** The effort it is asked for. Without one that is left to the model. */
@@ -14239,9 +14270,11 @@ export interface SessionCalls {
   "canvas.close": { params: CloseCanvas; reply: EmptyResult };
   "canvas.get": { params: ReadCanvas; reply: CanvasPage };
   "canvas.keep": { params: KeepForCanvas; reply: EmptyResult };
+  "canvas.keep_drawing": { params: KeepDrawing; reply: EmptyResult };
   "canvas.list": { params: ListCanvases; reply: Canvases };
   "canvas.offer": { params: OfferCanvases; reply: EmptyResult };
   "canvas.open": { params: OpenCanvas; reply: EmptyResult };
+  "canvas.set_icon": { params: SetCanvasIcon; reply: EmptyResult };
   "changes": { params: ReadChanges; reply: ChangeSet };
   "changes.commands": { params: ReadCommandChanges; reply: CommandChanges };
   "changes.file": { params: ReadFileChanges; reply: FileDiff };

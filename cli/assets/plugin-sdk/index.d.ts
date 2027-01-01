@@ -33,6 +33,8 @@ export interface Plugin {
   canvases?: Canvas[];
   /** Services with models. A provider in the config uses one by its `api`. */
   providers?: Provider[];
+  /** Places for commands to run in. `sandbox.mode` in the config chooses one by its `mode`. */
+  sandboxes?: Sandbox[];
   /** What the model reads about the plugin at the start of each session. */
   prompt?: string;
 }
@@ -145,6 +147,61 @@ export type ProviderPiece =
   /** Only when the model is not done: it reached its limit, or refused. */
   | { type: "end"; reason: "length" | "refused" };
 
+/** Where commands run when `sandbox.mode` in the config is this `mode`, such as a container. */
+export interface Sandbox {
+  /** Lower-case letters, digits, hyphens, and underscores. */
+  mode: string;
+  /** One line on where commands run, for the owner and the model. */
+  about: string;
+  /**
+   * Get it ready, before the first command of a session or of an agent. Commands wait for this.
+   * `signal` tells when none does any more.
+   */
+  open(at: SandboxAt, context: { signal: AbortSignal }): Promise<OpenSandbox>;
+}
+
+/**
+ * What the commands work with. Every path is one on this computer, and the commands look for it
+ * at the same place.
+ */
+export interface SandboxAt {
+  /** The folder that commands start in. */
+  workspace: string;
+  /** The folder for their temporary files. */
+  temp: string;
+  /** Everything they need, the two above included. `writes` says whether commands change it. */
+  paths: { path: string; writes: boolean }[];
+  /** What no command is to read, from `sandbox.read_deny` in the config. */
+  closed: string[];
+  /** From `sandbox.network` in the config. */
+  network: "open" | "allowlist" | "off";
+  /** The hosts that `allowlist` lets commands reach. */
+  hosts: string[];
+}
+
+/** A sandbox that is ready. */
+export interface OpenSandbox {
+  /**
+   * The program that brings a command into the sandbox, with its arguments. Servo puts the
+   * command after them. `{cwd}` becomes the folder that the command runs in, and the word
+   * `{env}` becomes `--env` and a name for each of its variables. Without `{env}`, the program is
+   * given the variables itself.
+   */
+  command: string[];
+  /** The variables that stay out, such as `HOME`, or `XDG_*` for all that begin with it. */
+  without?: string[];
+  /** Variables for the program only, such as `DOCKER_HOST`. */
+  variables?: Record<string, string>;
+  /**
+   * End a command with everything it started. Each of its processes has `run` as the variable
+   * `SERVO_RUN`. The command can be over already. Without this, Servo ends only the program that
+   * brought it there.
+   */
+  stop?(run: string, signal: "INT" | "TERM" | "KILL"): Promise<void>;
+  /** Take the sandbox down. No command uses it any more. */
+  close?(): Promise<void>;
+}
+
 /** A command in the model's shell. */
 export interface Tool {
   /** Lower-case letters, digits, and hyphens. */
@@ -248,6 +305,11 @@ export interface Canvas<Input = any> {
   name: string;
   /** What its tab says. */
   title?: string;
+  /**
+   * The icon of its tab, by its name in https://lucide.dev/icons, such as `rocket`. The app has
+   * some three hundred of them, and its usual one for any other name. The person can choose another.
+   */
+  icon?: string;
   /** One line on what it is for, for the person and the model. */
   about: string;
   /**
