@@ -20,6 +20,8 @@ servo plugin disable <name> [--json]
 servo plugin add <source> [<name>] [--yes] [--install-packages]
 servo plugin update [<name>] [--latest] [--yes] [--install-packages]
 servo plugin rm <name> [--yes]
+servo plugin new <name> [--python | --rust]
+servo plugin check <folder> [--write]
 ```
 
 Without a subcommand it lists the plugins, the same output as `servo plugin ls`.
@@ -168,6 +170,8 @@ Without it, the command prints the names and exits with status `2`.
 - Git settings that turn `https` addresses into `ssh` ones (`insteadOf`) are not
   followed. A private repository needs an `https` login, such as the one that
   `gh auth setup-git` sets up.
+- A plugin can hold a [harness plugin](/reference/harness-plugins/#share-it), a program beside each
+  session. The output says what it can do in your sessions. It runs as you, outside the sandbox.
 - npm packages are offered only when a `bun.lock`, `npm-shrinkwrap.json`, or
   `package-lock.json` pins each to an exact version from a registry. They are
   fetched with `bun` or `npm`, and their install scripts do not run.
@@ -209,8 +213,21 @@ programs saved files, Servo asks whether to delete those too, and `--yes`
 deletes them without asking. It is refused while a running session uses the
 plugin.
 
-`add`, `update`, and `rm` are refused inside bash tool calls, as `enable` and
-`disable` are.
+`add`, `update`, `rm`, `new`, and `check` are refused inside bash tool calls, as
+`enable` and `disable` are.
+
+## `servo plugin new <name>`
+
+Makes the folder `./<name>` with a [harness plugin](/reference/harness-plugins/) that
+gives the model one command. It is in TypeScript, or with `--python` or `--rust` in that language. You
+build one in Rust yourself, with the command that Servo prints. A folder that exists and the name of a
+built-in plugin are refused.
+
+## `servo plugin check <folder>`
+
+Starts the harness plugin in `<folder>` outside the sandbox, prints what it adds, and ends it. The
+status is `0` when `servo.adds` in its `package.json` says the same, and `1` when it does not. With
+`--write`, it writes that part of the file.
 
 Inside a session, use
 [`/plugin`](/reference/slash-commands/plugin/).

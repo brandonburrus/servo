@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::changes::{ChangedFile, FileDiff};
+use crate::plugins::{Adds, Uses};
+use crate::rpc::DescribedHook;
 
 /// What is known of one version of a package.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,7 +23,10 @@ pub struct PackageAbout {
     pub from: String,
     /// The branch or the tag, and the commit, in words.
     pub at: String,
-    /// What it runs or connects to outside the sandbox.
+    /// The plugin for Servo itself that is in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<PackageHarness>,
+    /// What else it runs or connects to outside the sandbox.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runs: Vec<PackageRun>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -58,6 +63,7 @@ impl PackageAbout {
         with_description => description: Option<String>,
         with_from => from: String,
         with_at => at: String,
+        with_harness => harness: Option<PackageHarness>,
         with_runs => runs: Vec<PackageRun>,
         with_commands => commands: Vec<PackagePart>,
         with_skills => skills: Vec<PackagePart>,
@@ -71,11 +77,110 @@ impl PackageAbout {
     /// Whether there is nothing in it that Servo loads.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.runs.is_empty()
+        self.harness.is_none()
+            && self.runs.is_empty()
             && self.commands.is_empty()
             && self.skills.is_empty()
             && self.agents.is_empty()
             && self.programs.is_empty()
+    }
+}
+
+/// A plugin for Servo itself: a program beside each session, outside the sandbox.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PackageHarness {
+    /// The command line that starts it.
+    pub line: String,
+    /// What it can do in sessions, besides what it adds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub can: Vec<HarnessPower>,
+    /// The commands in the model's shell.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
+    /// The slash commands, without the slash.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub canvases: Vec<String>,
+    /// What the model reads in every session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+}
+
+impl PackageHarness {
+    /// What the program that `line` starts says it adds and uses.
+    #[must_use]
+    pub fn new(line: impl Into<String>, adds: Adds, uses: &[Uses]) -> Self {
+        let hooks = adds.hooks.into_iter().map(HarnessPower::of_hook);
+        let mut can: Vec<_> = hooks.chain(uses.iter().map(|it| (*it).into())).collect();
+        can.sort_unstable();
+        can.dedup();
+        Self {
+            line: line.into(),
+            can,
+            tools: adds.tools,
+            commands: adds.commands,
+            canvases: adds.canvases,
+            prompt: adds.prompt,
+        }
+    }
+}
+
+/// Something that a [`PackageHarness`] can do in sessions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum HarnessPower {
+    CommandsBefore,
+    CommandsAfter,
+    RequestsBefore,
+    Turns,
+    Conversation,
+    Agents,
+    Shell,
+    Context,
+    Servo,
+}
+
+impl HarnessPower {
+    fn of_hook(hook: DescribedHook) -> Self {
+        match hook {
+            DescribedHook::ToolBefore => Self::CommandsBefore,
+            DescribedHook::ToolAfter => Self::CommandsAfter,
+            DescribedHook::ModelBefore => Self::RequestsBefore,
+        }
+    }
+
+    /// What the owner reads.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CommandsBefore => "See each command before it runs, and stop or change it",
+            Self::CommandsAfter => "Read what commands print, and change what the model sees of it",
+            Self::RequestsBefore => "Hear of each request to a model, and stop it",
+            Self::Turns => "Start turns, and ask models at your cost",
+            Self::Conversation => "Read the conversation, and each message as you send it",
+            Self::Agents => "Start agents at your cost",
+            Self::Shell => "Run commands in the sandbox, under your permissions",
+            Self::Context => "Choose what the model still reads of the conversation",
+            Self::Servo => "Use Servo's own commands, such as memory and agent, at your cost",
+        }
+    }
+}
+
+impl From<Uses> for HarnessPower {
+    fn from(uses: Uses) -> Self {
+        match uses {
+            Uses::Turns => Self::Turns,
+            Uses::Conversation => Self::Conversation,
+            Uses::Agents => Self::Agents,
+            Uses::Shell => Self::Shell,
+            Uses::Context => Self::Context,
+            Uses::Servo => Self::Servo,
+        }
     }
 }
 

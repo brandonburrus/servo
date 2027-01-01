@@ -92,7 +92,7 @@ teach behavior without internals, while Reference pages keep exact commands,
 defaults, limits, and fields.
 
 `docs/PROSE.md` records the prose profile for both registers, and
-`.claude/skills/docs-prose/` packages it as a skill with a copy of the
+`.servo/skills/docs-prose/` packages it as a skill with a copy of the
 `humanize` reference. Moving a page keeps old routes working through the
 redirects in `docs/astro.config.mjs`. The site has no backend: search, the
 footer version menu, and the theme toggle are static client scripts.
@@ -203,7 +203,7 @@ Release assets were the alternative: publishing a release starts a docs deployme
   with `cratesPublished: true` links to the version-pinned docs.rs API docs.
 
 The archive is immutable once written. The `release` skill at
-`.claude/skills/release/SKILL.md` runs this flow as part of its release PR, then
+`.servo/skills/release/SKILL.md` runs this flow as part of its release PR, then
 publishes the crates and creates the GitHub Release after the PR merges. New
 releases follow the two-step flow documented in `docs/README.md`:
 `task docs:archive -- <outgoing>` writes

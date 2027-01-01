@@ -30,7 +30,7 @@ servo update [--check] [--version <v>] [--yes] [--json]
 $ servo update
 Downloading servo 0.21.0
 Updated servo 0.20.0 to 0.21.0.
-2 open sessions go on with 0.20.0.
+2 open sessions move to 0.21.0 the next time they are idle.
 ```
 
 1. It asks GitHub for the newest release. A release candidate is never that one.
@@ -41,8 +41,9 @@ Updated servo 0.20.0 to 0.21.0.
 4. It puts the new one in the place of the old one, with the same permissions.
 
 When a step fails, the old `servo` stays as it was. If the `servo` on your `PATH`
-is a link, the file it leads to is replaced. An [open session](/docs/use/detach/)
-goes on with the version it started with.
+is a link, the file it leads to is replaced. An open session
+[moves to the new version](/docs/use/detach/#when-you-update-servo) the next time it has
+nothing to do. After an update to an older version, it goes on with the one it has.
 
 An older version asks first. An older Servo cannot open a session that a newer one
 wrote in a newer format, and does not start with a config key it does not know.

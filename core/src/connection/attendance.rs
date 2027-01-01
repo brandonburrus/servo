@@ -30,6 +30,13 @@ pub struct Attendance {
     pub surfaces: usize,
     /// How many of those have the session in view.
     pub in_view: usize,
+    /// How many of the surfaces a session with nothing to do stays for. One that
+    /// [opens it again](servo_agent_plugin_sdk::protocol::connection::Present::reopens) is
+    /// among them only while it has the session in view.
+    pub holding: usize,
+    /// How many of them such a session stays for though a newer Servo is there: all but those
+    /// that open it again, and do that in another version than the host's.
+    pub pinning: usize,
     /// How many only look at the session from somewhere else, which is not being there.
     pub previews: usize,
     /// How many have not said yet what they are.
@@ -52,6 +59,18 @@ impl Attendance {
     /// How many there are of those.
     pub(super) fn people(&self) -> usize {
         self.surfaces + self.arriving
+    }
+
+    fn add(&mut self, [in_view, holding, pinning]: [usize; 3]) {
+        self.in_view += in_view;
+        self.holding += holding;
+        self.pinning += pinning;
+    }
+
+    fn take(&mut self, [in_view, holding, pinning]: [usize; 3]) {
+        self.in_view -= in_view;
+        self.holding -= holding;
+        self.pinning -= pinning;
     }
 }
 
@@ -80,14 +99,19 @@ impl Register {
         self.count(|now| &mut now.commands)
     }
 
-    pub(super) fn shows_surface(&self) -> Screen {
+    /// A surface is there, which is of the `same_version` as the host or is not.
+    pub(super) fn shows_surface(&self, same_version: bool) -> Screen {
         self.0.send_modify(|now| {
             now.surfaces += 1;
             now.in_view += 1;
+            now.holding += 1;
+            now.pinning += 1;
         });
         Screen {
             of: self.clone(),
             in_view: true,
+            reopens: false,
+            same_version,
             has_asked: false,
             on_lost: None,
             left: Left::Lost,
@@ -119,6 +143,10 @@ impl Drop for Counted {
 pub(super) struct Screen {
     of: Register,
     in_view: bool,
+    /// Whether it opens the session again when its host has ended.
+    reopens: bool,
+    /// Whether it is of the host's version.
+    same_version: bool,
     /// Whether it has asked for anything. One that gave up before never showed the session, so
     /// nothing was lost with it.
     has_asked: bool,
@@ -138,9 +166,25 @@ impl Screen {
     }
 
     /// Its owner looks at the session, or does not, and what its loss means is `on_lost`.
-    pub(super) fn says(&mut self, in_view: bool, on_lost: Option<OnLost>) {
-        self.is_in_view(in_view);
+    /// Whether it `reopens` the session decides what the session stays for.
+    pub(super) fn says(&mut self, in_view: bool, reopens: bool, on_lost: Option<OnLost>) {
         self.on_lost = on_lost;
+        let before = self.counts();
+        (self.in_view, self.reopens) = (in_view, reopens);
+        let counts = self.counts();
+        if counts != before {
+            self.of.0.send_modify(|now| {
+                now.take(before);
+                now.add(counts);
+            });
+        }
+    }
+
+    /// What it adds to who has the session in view, and to what the session stays for.
+    fn counts(&self) -> [usize; 3] {
+        let holds = self.in_view || !self.reopens;
+        let pins = self.same_version || !self.reopens;
+        [self.in_view, holds, pins && holds].map(usize::from)
     }
 
     /// It goes, and did so as `left`.
@@ -160,15 +204,6 @@ impl Screen {
     fn was_there(&self) -> bool {
         self.has_asked || self.left != Left::Lost
     }
-
-    fn is_in_view(&mut self, in_view: bool) {
-        if std::mem::replace(&mut self.in_view, in_view) != in_view {
-            self.of.0.send_modify(|now| match in_view {
-                true => now.in_view += 1,
-                false => now.in_view -= 1,
-            });
-        }
-    }
 }
 
 impl Drop for Screen {
@@ -176,7 +211,7 @@ impl Drop for Screen {
         let left = self.went();
         self.of.0.send_modify(|now| {
             now.surfaces -= 1;
-            now.in_view -= usize::from(self.in_view);
+            now.take(self.counts());
             if self.was_there() {
                 now.left = Some(left);
                 now.left_at = Some(Instant::now());
@@ -193,6 +228,7 @@ pub struct Door {
 
 /// One time a door was asked to shut.
 pub(super) struct Shut {
+    pub(super) needs: fn(&Attendance) -> bool,
     pub(super) decide: BoxFuture<'static, bool>,
     pub(super) told: oneshot::Sender<bool>,
 }
@@ -203,16 +239,21 @@ impl Door {
         (Self { asked }, shut)
     }
 
-    /// Take no more clients in, if there is no surface, nobody arriving, and `decide` says
-    /// so, and say whether it is shut. The clients that are there are served to the end of
+    /// Take no more clients in, if nobody is arriving, `needs` does not say that a surface needs
+    /// the session, and `decide` says so, and say whether it is shut. The clients that are there are served to the end of
     /// the session.
     ///
     /// Whoever connects while `decide` works is answered after it: taken in when the door
     /// stays open, and turned away without a word when it does not. So `decide` can end
     /// what a client is told is there.
-    pub async fn shut(&self, decide: impl Future<Output = bool> + Send + 'static) -> bool {
+    pub async fn shut(
+        &self,
+        needs: fn(&Attendance) -> bool,
+        decide: impl Future<Output = bool> + Send + 'static,
+    ) -> bool {
         let (told, shut) = oneshot::channel();
         let asked = self.asked.send(Shut {
+            needs,
             decide: decide.boxed(),
             told,
         });

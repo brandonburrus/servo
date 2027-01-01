@@ -36,6 +36,8 @@ macro_rules! with_fields {
 
 mod admin;
 mod agents;
+#[cfg(feature = "schema")]
+pub mod arguments;
 pub mod attachment;
 mod attention;
 pub mod auto_merge;
@@ -210,6 +212,7 @@ pub use question::{
     QuestionLook, QuestionOutcome, QuestionPage, QuestionRecord, QuestionReply, QuestionRequest,
     QuestionReview, QuestionSection, QuestionStep, ReviewChoice, ReviewField, ReviewMore,
     ReviewPart, ReviewReply, ReviewTab, ReviewWords, SecretAnswer, is_late_answer, preview_of,
+    question_in_brief,
 };
 pub use queue::{QueueId, QueuedFile, QueuedInput, UnsentInput, Withdrawal};
 pub use run::{AutomationRun, OnAsk, OutsideText, RunTells, RunTerms};

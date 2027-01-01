@@ -104,7 +104,21 @@
     "CanvasResult": {
       "additionalProperties": false,
       "properties": {
-        "result": true
+        "address": {
+          "description": "Where the plugin's own server has the page, on this computer. Only for a canvas that\nis opened and has no page in the plugin's folder.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "result": true,
+        "title": {
+          "description": "What a canvas that is opened is called from now on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
       },
       "type": "object"
     },
@@ -151,6 +165,31 @@
         }
       },
       "type": "object"
+    },
+    "ContextOp": {
+      "description": "What a context edit does to the model's view of the transcript.\n\nThe log is never rewritten: an edit is its own record, and the view a policy\nbuilds from the log changes while the stored messages stay as they were.",
+      "oneOf": [
+        {
+          "const": "drop",
+          "description": "Leave the messages out of the view.",
+          "type": "string"
+        },
+        {
+          "const": "summarize",
+          "description": "Replace the messages in the view with one summary.",
+          "type": "string"
+        },
+        {
+          "const": "pin",
+          "description": "Protect the messages from a later `drop` or `summarize`.",
+          "type": "string"
+        },
+        {
+          "const": "unpin",
+          "description": "Withdraw a pin.",
+          "type": "string"
+        }
+      ]
     },
     "ContextRead": {
       "additionalProperties": false,
@@ -234,6 +273,38 @@
     "Done": {
       "additionalProperties": false,
       "description": "It was done.",
+      "type": "object"
+    },
+    "EditContext": {
+      "additionalProperties": false,
+      "description": "Change what the model reads of the conversation from its next request on. What the\nsession keeps of it, and what the owner sees, stays as it is.",
+      "properties": {
+        "messages": {
+          "default": [],
+          "description": "The `id` of each message.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "op": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContextOp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "description": "What is read in place of them, for `summarize`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "FillPrompt": {
@@ -1068,6 +1139,17 @@
       },
       "type": "object"
     },
+    "StopCanvas": {
+      "additionalProperties": false,
+      "description": "The canvas with this name was closed, so a server that it has is not needed.",
+      "properties": {
+        "name": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "StoreScope": {
       "description": "Who shares what a plugin keeps.",
       "oneOf": [
@@ -1235,6 +1317,15 @@
         "$ref": "#/$defs/CanvasResult"
       }
     },
+    "canvas.stop": {
+      "from": "servo",
+      "params": {
+        "$ref": "#/$defs/StopCanvas"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
+      }
+    },
     "canvas.update": {
       "from": "plugin",
       "params": {
@@ -1293,6 +1384,15 @@
       },
       "reply": {
         "$ref": "#/$defs/ContextRead"
+      }
+    },
+    "session.context.edit": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/EditContext"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
       }
     },
     "session.log": {

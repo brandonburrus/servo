@@ -10,8 +10,8 @@ use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 
 use servo_agent_core::packages::{
-    self, At, Candidate, Contents, Found, Grant, Hook, Origin, PackageError, PackagesConfig,
-    Source, State, Status, Transport,
+    self, At, Candidate, Contents, Found, Grant, Harness, Hook, Origin, PackageError,
+    PackagesConfig, Source, State, Status, Transport,
 };
 use servo_agent_core::{
     ProjectConfigPolicy, Sources, forget_package, grant_to_package, load_packages_config,
@@ -19,7 +19,8 @@ use servo_agent_core::{
 };
 use servo_agent_plugin_sdk::BASE_ENV;
 use servo_agent_plugin_sdk::json::sorted;
-use servo_agent_plugin_sdk::packages::PackageProgram;
+use servo_agent_plugin_sdk::packages::{PackageHarness, PackageProgram};
+use servo_agent_plugin_sdk::palette::Role;
 
 use crate::args::{AddPackage, Fail};
 use crate::out::unwritten;
@@ -133,11 +134,8 @@ fn add_in(
         Err(error) => return refuse(&fail(&error)),
     };
     let name = candidate.contents().name.clone();
-    if plugins::is_builtin(&name) {
-        return refuse(&Fail::new(
-            format!("{name} is the name of a plugin that is part of Servo"),
-            "a plugin cannot be installed under that name",
-        ));
+    if let Err(refusal) = is_free(candidate.contents()) {
+        return refuse(&refusal);
     }
     if let Err(error) = candidate.check_name() {
         return refuse(&fail(&error));
@@ -156,7 +154,10 @@ fn add_in(
     let approved = match (asked.yes, ask.as_deref_mut()) {
         (true, _) => true,
         (false, Some(ask)) => {
-            let question = format!("Install {name}?");
+            let question = match candidate.contents().harness {
+                Some(_) => "Install it?".to_owned(),
+                None => format!("Install {name}?"),
+            };
             agrees(ask, &question)?
         }
         (false, None) => {
@@ -174,7 +175,7 @@ fn add_in(
     if !asked.yes
         && let Some(ask) = ask.as_deref_mut()
     {
-        granted = grants(ask, &name, offered)?;
+        granted = grants(ask, candidate.contents(), offered)?;
     }
     let ask = ask.filter(|_| !asked.yes);
     if wants_packages(candidate.contents(), asked.install_packages, ask)? {
@@ -213,15 +214,36 @@ fn add_in(
     Ok(0)
 }
 
-/// Which of `variables` the package `name` may have.
+/// Refuse what has the name of a part of Servo, which everything of it would be taken for. A
+/// plugin for Servo itself has an id like those, so two ways to write a name are one there.
+fn is_free(contents: &Contents) -> Result<(), Fail> {
+    let name = &contents.name;
+    let id = contents.harness.as_ref();
+    let id = id.and_then(|_| packages::plugin_id(name));
+    if !plugins::is_builtin(name) && !id.is_some_and(|id| plugins::is_builtin(&id)) {
+        return Ok(());
+    }
+    Err(Fail::new(
+        format!("{name} is the name of a plugin that is part of Servo"),
+        "a plugin cannot be installed under that name",
+    ))
+}
+
+/// Which of `variables` the package with `contents` may have.
 fn grants(
     ask: &mut dyn FnMut(&str) -> io::Result<String>,
-    name: &str,
+    contents: &Contents,
     variables: Vec<String>,
 ) -> Result<Vec<String>, Fail> {
     let mut granted = Vec::new();
     for variable in variables {
-        let question = format!("Let {name} read the variable {variable} of your environment?");
+        let question = match contents.harness {
+            Some(_) => format!("Give it {variable} from your environment?"),
+            None => format!(
+                "Let {} read the variable {variable} of your environment?",
+                contents.name
+            ),
+        };
         if agrees(ask, &question)? {
             granted.push(variable);
         }
@@ -299,6 +321,18 @@ fn describe(context: &Context, candidate: &Candidate) -> String {
     for (label, value) in origin_lines(candidate.origin(), candidate.date()) {
         let _ = writeln!(text, "{label:<8} {}", printable(&value));
     }
+    let harness = harness(contents);
+    if let Some(harness) = &harness {
+        let heading = "A plugin for Servo itself, which is not in the sandbox:";
+        section(&mut text, heading, std::slice::from_ref(&harness.line));
+        text.push_str(&runs_as_you());
+        section(
+            &mut text,
+            "What it can do in your sessions:",
+            &powers(harness),
+        );
+        section(&mut text, "What it adds:", &adds(harness, Some(contents)));
+    }
     section(
         &mut text,
         "MCP servers, which are not in the sandbox:",
@@ -314,24 +348,26 @@ fn describe(context: &Context, candidate: &Candidate) -> String {
         "Programs that commands in a session can call by name:",
         &contents.programs,
     );
-    names(
-        &mut text,
-        "Skills",
-        contents.skills.iter().map(|it| &it.name),
-        "",
-    );
-    names(
-        &mut text,
-        "Agents",
-        contents.agents.iter().map(|it| &it.name),
-        "",
-    );
-    names(
-        &mut text,
-        "Commands",
-        contents.commands.iter().map(|it| &it.name),
-        "/",
-    );
+    if harness.is_none() {
+        names(
+            &mut text,
+            "Skills",
+            contents.skills.iter().map(|it| &it.name),
+            "",
+        );
+        names(
+            &mut text,
+            "Agents",
+            contents.agents.iter().map(|it| &it.name),
+            "",
+        );
+        names(
+            &mut text,
+            "Commands",
+            contents.commands.iter().map(|it| &it.name),
+            "/",
+        );
+    }
     if let Some(needed) = &contents.dependencies {
         let heading = format!(
             "npm packages it needs, at the versions in {}. Fetching them is a question of its \
@@ -342,12 +378,70 @@ fn describe(context: &Context, candidate: &Candidate) -> String {
     }
     section(
         &mut text,
-        "Variables that its servers name:",
+        match harness {
+            Some(_) => "Variables that it names:",
+            None => "Variables that its servers name:",
+        },
         &variables(context, contents),
     );
     section(&mut text, "Not loaded:", &left_out(candidate));
     text.push('\n');
     text
+}
+
+/// The plugin for Servo itself in a package, as every surface shows it.
+fn harness(contents: &Contents) -> Option<PackageHarness> {
+    let harness = contents.harness.as_ref()?;
+    let adds = harness.adds.clone().unwrap_or_default();
+    Some(PackageHarness::new(line(harness), adds, &harness.uses))
+}
+
+/// The command line that starts `harness`.
+pub(crate) fn line(harness: &Harness) -> String {
+    let line = harness.line();
+    let line: Vec<String> = line.iter().map(|part| word(part)).collect();
+    line.join(" ")
+}
+
+/// What there is to know of a program that no sandbox holds.
+fn runs_as_you() -> String {
+    let ink = style::stdout_ink();
+    let lines = [
+        "It runs as you beside each session, with your files and your network. Servo can't",
+        "hold it back, so add it only if you trust who made it",
+    ];
+    let warn = |line| format!("  {}\n", ink.paint(Role::Warn, line));
+    lines.into_iter().map(warn).collect()
+}
+
+pub(crate) fn powers(harness: &PackageHarness) -> Vec<String> {
+    let powers = harness.can.iter();
+    powers.map(|it| it.as_str().to_owned()).collect()
+}
+
+/// What `harness` and the rest of its package add, a line for each kind.
+pub(crate) fn adds(harness: &PackageHarness, rest: Option<&Contents>) -> Vec<String> {
+    let typed = rest.into_iter().flat_map(|it| &it.commands);
+    let typed = typed.map(|it| &it.name);
+    let skills = rest.into_iter().flat_map(|it| &it.skills);
+    let agents = rest.into_iter().flat_map(|it| &it.agents);
+    let typed = harness.commands.iter().chain(typed);
+    let kinds: [(&str, Vec<String>); 5] = [
+        ("For the model", harness.tools.clone()),
+        ("Slash commands", typed.map(|it| format!("/{it}")).collect()),
+        ("Canvases", harness.canvases.clone()),
+        ("Skills", skills.map(|it| it.name.clone()).collect()),
+        ("Agents", agents.map(|it| it.name.clone()).collect()),
+    ];
+    let kinds = kinds.into_iter().filter(|(_, names)| !names.is_empty());
+    let mut lines: Vec<String> = kinds
+        .map(|(kind, names)| format!("{kind}: {}", names.join(", ")))
+        .collect();
+    if let Some(prompt) = &harness.prompt {
+        lines.push("A text that the model reads in every session:".to_owned());
+        lines.extend(prompt.trim().lines().map(|line| format!("  {line}")));
+    }
+    lines
 }
 
 /// What is in a package and Servo does not load, each with the reason.
@@ -528,7 +622,7 @@ fn variables(context: &Context, contents: &Contents) -> Vec<String> {
     lines.collect()
 }
 
-fn section(text: &mut String, heading: &str, lines: &[String]) {
+pub(crate) fn section(text: &mut String, heading: &str, lines: &[String]) {
     if lines.is_empty() {
         return;
     }

@@ -40,3 +40,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S1136** — An agent of an agent is an ordinary one with its own tools, which the agent above it is not offered. Test: `what_only_a_subagent_has_is_not_offered_to_the_agent_above_it`.
   - [x] **S1137** — Hooks before and after a line, before a request, and at the end of a run, in the program. One that fails lets nothing through. Tests: `hooks_see_and_change_what_the_agent_and_those_below_it_do`, `a_hook_that_fails_lets_nothing_through`.
   - [x] **S1138** — The guide shows each, and its examples run as tests in `testing/e2e/tests/agents_guide.rs`.
+- [x] **F82 — Python SDK for plugins** (M20) (after `F81`, `F53`, `F80`)
+  - [x] **S215** — Demonstrate a subprocess command from a typed, decorated Python function with discoverable help. ([E2E](../../../testing/e2e/tests/outside_plugins.rs))
+- [x] **F83 — TypeScript SDK for plugins** (M20) (after `F82`)
+  - [x] **S216** — Demonstrate a TypeScript external plugin through the same host protocol. ([E2E](../../../testing/e2e/tests/outside_plugins.rs))

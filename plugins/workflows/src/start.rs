@@ -713,7 +713,9 @@ impl Workflows {
             told(name, &findings.wrong),
             new.found.at.path().display()
         );
-        ask::hand_over(session, name, line.unwrap_or_default(), &first).await?;
+        let asked = "Repair the workflow that the check before its start found problems in, and then \
+                     start it";
+        ask::hand_over(session, name, line.unwrap_or_default(), &first, asked).await?;
         Ok(Begun::Fixing)
     }
 
@@ -727,7 +729,8 @@ impl Workflows {
     ) -> Result<()> {
         session.apply_config_later()?;
         let first = "The sandbox was off, and they just turned it on. It is on by now.";
-        ask::hand_over(session, name, line, first).await
+        let asked = "Start the workflow, now that the sandbox is on";
+        ask::hand_over(session, name, line, first, asked).await
     }
 }
 

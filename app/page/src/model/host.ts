@@ -14,6 +14,13 @@ export interface Host {
   readonly isAway?: boolean;
   /** The address of `public/frame.html`, which comes with a policy of its own and holds one canvas. */
   readonly frame?: string;
+  /** Let a frame go to `address`, which is on this computer, where it can go nowhere else. */
+  reaches?(address: string): Promise<void>;
+  /**
+   * The address of `public/live.html` for a page at `port` of this computer. It is not there where the page is open on
+   * another computer than Servo runs on, which has no way to its servers.
+   */
+  live?(port: number): string;
   /** The browsers that are signed in, where this is one of them. */
   readonly browsers?: BrowsersHost;
   /** Whether `start` itself waits and tries until it gets through, so that no loss is the last one. */

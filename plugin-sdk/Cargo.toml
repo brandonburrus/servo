@@ -31,6 +31,8 @@ front-matter = ["helpers", "dep:serde-saphyr"]
 # not pay for schemars; the contract snapshot test enables it, and so does a
 # plugin's `schema` feature, for `settings_schema`.
 schema = ["dep:schemars", "servo-agent-protocol/schema"]
+# What a plugin that is a program of its own joins a session with.
+program = ["schema", "dep:nix", "nix/fs", "tokio/macros"]
 # Host-only construction and state APIs. Plugins depend on the SDK without it.
 host = []
 # The in-process session fakes plugins use in their own tests.
@@ -55,6 +57,8 @@ nix = { workspace = true, optional = true, features = ["signal", "process", "tim
 
 [dev-dependencies]
 insta.workspace = true
+# The tests of these features run without another crate that turns them on.
+servo-agent-plugin-sdk = { path = ".", features = ["program", "testing"] }
 tokio = { workspace = true, features = ["io-util", "macros", "rt"] }
 tempfile = { workspace = true }
 

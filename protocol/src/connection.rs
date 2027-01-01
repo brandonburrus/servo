@@ -2581,6 +2581,11 @@ pub struct Present {
     /// so when this does not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_lost: Option<OnLost>,
+    /// Whether it goes on showing the session when its host has ended, and has it opened again
+    /// when it is needed. A host with nothing to do stays for such a surface only while its
+    /// owner has the session in view, and not when that surface is of another version of Servo.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reopens: bool,
     /// As in [`Hello`], for a client that becomes a surface.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<SurfaceEnv>,
@@ -2593,12 +2598,14 @@ impl Present {
             client,
             in_view,
             on_lost: None,
+            reopens: false,
             env: None,
         }
     }
 
     with_fields!(
         with_on_lost => on_lost: Option<OnLost>,
+        with_reopens => reopens: bool,
         with_env => env: Option<SurfaceEnv>,
     );
 }

@@ -216,6 +216,7 @@ async fn a_step_that_would_fail_can_run_anyway_or_be_fixed() {
     let turn = stage.turns.lock().unwrap().remove(0);
     let at = stage.path("project/.servo/workflows/judge-it/WORKFLOW.md");
     assert!(turn.text.contains("no agent is called nobody"));
+    assert!(turn.asked.is_some_and(|it| it.starts_with("Repair")));
     assert!(
         turn.text.contains(at.parent().unwrap().to_str().unwrap()),
         "{}",

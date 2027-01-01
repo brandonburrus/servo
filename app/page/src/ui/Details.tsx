@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import type * as Servo from "servo-protocol";
 import { type AgentDraft, NEW_AGENT, type Writes, draftOf as agentDraft } from "../model/own-agents";
 import type { Finding } from "../model/own-packages";
-import { type Part, backOf, offersOf, packageOf, partAt, restOf, runsOf, skippedOf } from "../model/own-pages";
+import { type Part, backOf, offersOf, packageOf, partAt, powersOf, restOf, runsOf, skippedOf } from "../model/own-pages";
 import { NEW_SERVER, type Pair, type ServerDraft, draftOf as serverDraft, logoOf, pasted, placeOf } from "../model/own-servers";
 import { type Choice, type Group, type Row, modelsOf } from "../model/pages";
 import { short, spelled } from "../model/seen";
@@ -34,7 +34,7 @@ export function Details(shown: Shown) {
 /** What is over such a page. */
 export function titleOf({ is, name }: Part): string {
   if (name) return spelled(name);
-  return is === "agent" ? "New agent" : is === "server-edit" ? "New MCP server" : "Add an Agent Plugin";
+  return is === "agent" ? "New agent" : is === "server-edit" ? "New MCP server" : "Add a plugin";
 }
 
 const Waiting = ({ label }: { label: string }) => (
@@ -504,12 +504,14 @@ function Review({ settings, part, go }: Shown) {
       ],
     },
     ...(about ? [
-      { name: "What it runs outside the sandbox", rows: runsOf(about, before) },
+      { name: "What it runs outside the sandbox", rows: runsOf(about, before, !!difference || !name) },
+      { name: "What it can do in your sessions", rows: powersOf(about, before) },
+      ...(about.harness ? [{ name: "What it adds", rows: restOf(about) }] : []),
       {
         name: "It asks for", rows: [
           ...(about.variables ?? []).filter((it) => !it.given).map((it): Row => ({
             id: `give ${it.name}`, label: spelled(it.name), isCode: true,
-            help: `${it.in_environment ? "Set in your shell" : "Not set in your shell"}${it.has_default ? "" : ". Without it, what asks for it doesn’t start"}`,
+            help: `${it.in_environment ? "Set in your shell" : "Not set in your shell"}${it.has_default ? "" : about.harness ? ". Without it, some of it may not work" : ". Without it, what asks for it doesn’t start"}`,
             ...(it.in_environment ? {
               control: { is: "switch", on: given.has(it.name), set: (on) => setGiven(new Set([...given].filter((other) => other !== it.name).concat(on ? [it.name] : []))) },
             } : {}),
@@ -520,7 +522,7 @@ function Review({ settings, part, go }: Shown) {
           } satisfies Row] : []),
         ],
       },
-      { name: "It also brings", rows: restOf(about) },
+      { name: "It also brings", rows: about.harness ? [] : restOf(about) },
       {
         name: files.length === 1 ? "1 file changed" : `${files.length} files changed`, rows: files.length ? [
           ...files.slice(0, MOST).map(({ file }): Row => ({ id: `file ${file.path}`, label: spelled(file.path), isCode: true, text: file.counts ? `+${file.counts.added} −${file.counts.removed}` : undefined })),

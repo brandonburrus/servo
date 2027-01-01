@@ -132,15 +132,34 @@ export interface Canvas<Input = any> {
   about: string;
   /**
    * A folder with an `index.html`, or an HTML file, in the folder of the plugin. The page
-   * reaches no network, and uses `servo` to talk to the plugin.
+   * reaches no network, and uses `servo` to talk to the plugin. Leave it out when the plugin
+   * has a server of its own for the page, and return its address from `open`.
    */
-  page: string;
+  page?: string;
   /** The JSON Schema of what it can be opened with, which is an object. */
   input?: Record<string, unknown>;
-  /** What it returns is `servo.data` in the page. */
+  /**
+   * With a `page`, what it returns is `servo.data` there. Without one, it returns where the page
+   * is, as `{ url: "http://127.0.0.1:4000/" }` ({@link CanvasAddress}): a server of the plugin on this computer, such as
+   * one that `listen(0, "127.0.0.1")` started. The page reaches that server and nothing else,
+   * with `fetch`, `EventSource`, and `WebSocket` as in a browser.
+   *
+   * It is called again while the canvas is open when somebody opens it with other input, and
+   * with the same input after the plugin or the session was started again.
+   */
   open?(input: Input, context: CanvasContext): unknown;
+  /** Its tab was closed, so a server that it has can end. */
+  close?(context: CanvasContext): unknown;
   /** What the page can do with `servo.call`, and the model with `canvas do`, by their names. */
   actions?: Record<string, CanvasAction>;
+}
+
+/** Where a server of the plugin has the page of a canvas. */
+export interface CanvasAddress {
+  /** It starts with `http://127.0.0.1:` or `http://localhost:`. */
+  url: string;
+  /** What the tab says from now on. */
+  title?: string;
 }
 
 export interface CanvasAction {
@@ -205,6 +224,13 @@ export interface Session {
   tell(text: string): Promise<void>;
   /** Read the conversation. */
   context(): Promise<Context>;
+  /** Leave the messages with these ids out of what the model reads from now on. */
+  dropMessages(ids: string[]): Promise<void>;
+  /** Have the model read `text` in place of the messages with these ids. */
+  summarizeMessages(ids: string[], text: string): Promise<void>;
+  /** Keep the messages with these ids from being dropped or summarized. */
+  pinMessages(ids: string[]): Promise<void>;
+  unpinMessages(ids: string[]): Promise<void>;
   rename(title: string): Promise<void>;
   /** Keep a line in the session for the person. With `hint`, it is a warning. */
   log(message: string, options?: { hint?: string }): Promise<void>;
@@ -231,7 +257,10 @@ export interface Session {
     }): Promise<{ text: string; complete: boolean; model: string; costMicros?: number }>;
   };
   shell: {
-    /** Run a line of `bash` in the sandbox of the session, under its permissions. */
+    /**
+     * Run a line of `bash` in the sandbox of the session, under its permissions. Servo's own
+     * commands, such as `memory` and `agent`, are there too.
+     */
     run(
       line: string,
       options?: {

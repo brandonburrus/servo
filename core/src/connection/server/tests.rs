@@ -284,6 +284,43 @@ async fn a_client_counts_as_what_it_last_said_it_is() {
     assert_eq!((now.surfaces, now.in_view, now.previews), (1, 1, 0));
 }
 
+/// One that opens the session again needs it only while somebody looks at it there, and not
+/// even then in another version than the host's.
+#[tokio::test]
+async fn what_a_session_stays_for_is_what_its_clients_said() {
+    for (same_version, reopens, in_view, holding, pinning) in [
+        (true, false, false, 1, 1),
+        (false, false, false, 1, 1),
+        (true, true, true, 1, 1),
+        (false, true, true, 1, 0),
+        (true, true, false, 0, 0),
+        (false, true, false, 0, 0),
+    ] {
+        let mut served = behind();
+        served.events = None;
+        served.role = Role::Apart;
+        served.same_version = same_version;
+        let register = served.shared.register.clone();
+        let present = serde_json::json!({"as": "surface", "in_view": in_view, "reopens": reopens});
+        let done = served.call(1, Present::METHOD, &as_raw(&present));
+        assert!(done.expect("it is done at once").answer.is_ok());
+        let now = register.now();
+        let case = format!("{present} with the same version: {same_version}");
+        assert_eq!(
+            (now.surfaces, now.holding, now.pinning),
+            (1, holding, pinning),
+            "{case}"
+        );
+        drop(served);
+        let now = register.now();
+        assert_eq!(
+            (now.surfaces, now.holding, now.pinning),
+            (0, 0, 0),
+            "{case}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn what_the_loss_of_a_client_means_is_what_it_said() {
     for (on_lost, left) in [
@@ -633,6 +670,7 @@ impl SessionCanvases for Board {
     fn update(&self, _: &SessionCtx, name: &str, _: serde_json::Value) -> Result<()> {
         self.hears(name, "updates")
     }
+    async fn started_again(&self, _: &SessionCtx, _: &[String]) {}
 }
 
 struct HasBoard(Arc<Board>);
@@ -780,7 +818,7 @@ async fn an_app_that_shows_canvases_is_asked_until_it_takes_that_back() {
 #[tokio::test]
 async fn a_preview_that_leaves_does_not_end_what_a_terminal_shows() {
     let shared = behind().shared.clone();
-    let _shown = shared.register.shows_surface();
+    let _shown = shared.register.shows_surface(true);
     assert!(shared.end_unless_shared(false).await.expect("it is asked"));
     let ends = shared.end_unless_shared(true).await;
     assert!(!matches!(ends, Ok(true)), "nobody else was there");

@@ -1209,8 +1209,10 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
 
 - **The question shares the box with its answer or choices.** The question is
   drawn in the prose tone after terminal instructions are stripped and is wrapped
-  to the inner width; later lines are cut with `…` when the box cannot show them
-  all. It keeps at least one row, and the answer or choice list gets at least half
+  to the inner width. One of the model's is [Markdown](#markdown), diagrams included. When the
+  box cannot show all of it, it scrolls over a dim `Lines 1-8 of 20, PageUp/PageDown to scroll`,
+  and the sentence that asks, when it ends the question, stays in view below that line.
+  It keeps at least one row, and the answer or choice list gets at least half
   the body rows when space allows, so the thing being answered is never hidden
   behind the question. A blank row separates question and answer when the box has
   at least three rows and both have content.
@@ -1289,11 +1291,12 @@ under the arrows, without wrapping.
 A [plan](tech/plans.md#the-review) that waits for the owner takes the whole screen. The same screen shows one that is worked on.
 
 - **The tabs are on top**: the plan, its tasks, and each file. The one in view is in `ACCENT`, with a `DIM` note such as the number of tasks.
-- **Tasks have their marks**: `○` `✓` `…` `✗` `–`. A line of characters joins a task to the next, a bent one to those below it, and a frame holds tasks that can be done in any order. Reasons are `DIM` below the task, and numbers aren't shown.
+- **Tasks have their marks**: `○` `✓` `…` `✗` `–`. A line of characters joins a task to the next, a bent one to those below it, and a frame holds tasks that can be done in any order. Reasons are `DIM` below the task, and numbers aren't shown. Names of files are in `ACCENT`, as inline code is.
+- **A line in the transcript about a task** begins with `Task:` in the color of its mark.
 - **A dim line** divides the tasks from the text, which has the look of a [reply](#markdown).
 - **The notes box** is always at the bottom, with the frame of the prompt field. `Enter` turns it into the answers, with the notes below them. No answer is marked while there are notes.
 - **What waits** is one row above the prompt field, `A plan waits for your answer  Ctrl+Y Review`.
-- **Over the prompt field** stands `Plan: Planning` in `ACCENT`, `Plan: Needs you` in `WARN`, or `Plan: 4 of 7, 1 failed`, with the failed ones in the alert tone.
+- **Over the prompt field** stands `Planning` in `ACCENT`, `Plan: Needs you` in `WARN`, or `Plan: 4 of 7, 1 failed`, with the failed ones in the alert tone.
 
 ### Questions and lists
 

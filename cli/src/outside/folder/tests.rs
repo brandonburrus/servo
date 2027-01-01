@@ -7,7 +7,9 @@ fn plugin(name: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
     let path = scratch.path().join(name);
     fs::create_dir(&path).expect("the plugin's folder");
     for (file, text) in files {
-        fs::write(path.join(file), text).expect("a file of it");
+        let file = path.join(file);
+        fs::create_dir_all(file.parent().expect("its folder")).expect("the folder");
+        fs::write(file, text).expect("a file of it");
     }
     (scratch, path)
 }
@@ -27,11 +29,7 @@ fn a_plugin_is_called_as_its_package_or_else_as_its_folder() {
         (bare.id.as_str(), bare.version.as_str()),
         ("deploys", "0.0.0")
     );
-    assert!(
-        bare.command
-            .expect("a script")
-            .ends_with("deploys/plugin.ts")
-    );
+    assert_eq!(bare.program, HarnessProgram::Script("plugin.ts".to_owned()));
 
     let package = r#"{"name": "@acme/roll-outs", "version": "1.2.0", "main": "main.js"}"#;
     let (_scratch, path) = plugin("deploys", &[("package.json", package), ("main.js", "")]);
@@ -40,7 +38,7 @@ fn a_plugin_is_called_as_its_package_or_else_as_its_folder() {
         (named.id.as_str(), named.version.as_str()),
         ("roll_outs", "1.2.0")
     );
-    assert!(named.command.expect("a script").ends_with("main.js"));
+    assert_eq!(named.program, HarnessProgram::Script("main.js".to_owned()));
 }
 
 #[test]
@@ -79,11 +77,7 @@ fn a_program_of_its_own_gets_its_paths_and_no_secret_it_did_not_ask_for() {
 fn the_sdk_is_put_there_and_one_that_was_installed_stays() {
     let (_scratch, path) = plugin("one", &[("plugin.ts", "")]);
     let folder = Folder::read(&path).expect("a plugin");
-    let package = folder
-        .path
-        .join("node_modules")
-        .join(SDK)
-        .join("package.json");
+    let package = folder.path.join(OF_NODE.beside).join("package.json");
     folder.supply_sdk().expect("it is put there");
     let text = fs::read_to_string(&package).expect("the package");
     assert!(text.contains(env!("CARGO_PKG_VERSION")), "{text}");
@@ -98,6 +92,45 @@ fn the_sdk_is_put_there_and_one_that_was_installed_stays() {
             .expect("the package")
             .contains("9.0.0")
     );
+}
+
+#[test]
+fn one_in_python_gets_its_sdk_and_no_folder_of_the_person() {
+    let (_scratch, path) = plugin("one", &[("plugin.py", "")]);
+    let folder = Folder::read(&path).expect("a plugin");
+    assert!(folder.is_python());
+    let command = folder.command(Path::new("/"));
+    // Not every computer that tests has Python.
+    if let Ok(command) = command {
+        let mut all = command.get_envs();
+        let (_, set) = all.find(|(name, _)| *name == "PYTHONPATH").expect("set");
+        assert_eq!(set, Some(folder.path.as_os_str()));
+    }
+    folder.supply_sdk().expect("it is put there");
+    let sdk = folder.path.join("servo_agent_plugin_sdk/__init__.py");
+    let text = fs::read_to_string(sdk).expect("the SDK");
+    assert!(text.contains(env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn what_cargo_writes_is_no_change_and_the_program_is_one() {
+    let package = r#"{"servo": {"command": ["./bin/one"]}}"#;
+    let files = [
+        ("package.json", package),
+        ("bin/one", "ELF"),
+        ("target/CACHEDIR.TAG", ""),
+    ];
+    let (_scratch, path) = plugin("one", &files);
+    let folder = Folder::read(&path).expect("a plugin");
+    let first = folder.digest();
+    assert!(first.is_some());
+    fs::write(path.join("target/more"), "x").expect("written");
+    assert_eq!(folder.digest(), first);
+    fs::write(path.join("bin/one"), "other").expect("written");
+    assert_ne!(folder.digest(), first);
+    fs::remove_file(path.join("bin/one")).expect("removed");
+    let error = folder.command(Path::new("/")).expect_err("it is not built");
+    assert!(error.message().contains("./bin/one is not there"));
 }
 
 #[test]

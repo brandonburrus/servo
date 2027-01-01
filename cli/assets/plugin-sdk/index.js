@@ -78,6 +78,18 @@ export async function joinSession(plugin = {}) {
       await ask("session.tell", { text });
     },
     context: () => ask("session.context"),
+    async dropMessages(messages) {
+      await ask("session.context.edit", { op: "drop", messages });
+    },
+    async summarizeMessages(messages, text) {
+      await ask("session.context.edit", { op: "summarize", messages, text });
+    },
+    async pinMessages(messages) {
+      await ask("session.context.edit", { op: "pin", messages });
+    },
+    async unpinMessages(messages) {
+      await ask("session.context.edit", { op: "unpin", messages });
+    },
     async rename(title) {
       await ask("session.rename", { title });
     },
@@ -229,7 +241,16 @@ export async function joinSession(plugin = {}) {
   }
 
   async function startCanvas({ name, input }) {
-    return { result: await boards.get(name).open?.(input, withCanvas(name)) };
+    const canvas = boards.get(name);
+    const opened = await canvas.open?.(input, withCanvas(name));
+    // Without a page in its folder, it says where its own server has one.
+    if (canvas.page) return { result: opened };
+    return { address: opened?.url && String(opened.url), title: opened?.title };
+  }
+
+  async function stopCanvas({ name }) {
+    await boards.get(name).close?.(withCanvas(name));
+    return {};
   }
 
   async function actOnCanvas({ name, action, input }) {
@@ -242,6 +263,7 @@ export async function joinSession(plugin = {}) {
     "command.run": runCommand,
     "canvas.start": startCanvas,
     "canvas.act": actOnCanvas,
+    "canvas.stop": stopCanvas,
   };
 
   async function answer({ id, method, params }) {

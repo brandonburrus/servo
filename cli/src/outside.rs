@@ -1,17 +1,19 @@
 //! Plugins that are programs of their own.
 //!
-//! The person names the folder of one with `--plugin`. Servo starts its program once for a
-//! session and its agents, and makes of what the program says the registrations that a
-//! built-in plugin makes. It runs with the rights of the person, outside the sandbox.
+//! The person names the folder of one with `--plugin`, or installs one in an Agent Plugin.
+//! Servo starts its program once for a session and its agents, and makes of what the program
+//! says the registrations that a built-in plugin makes. It runs with the rights of the person, outside the sandbox.
 
+pub(crate) mod author;
 mod calls;
 mod canvases;
 mod folder;
+mod installed;
 mod program;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak, mpsc};
 use std::time::Duration;
 
@@ -20,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use servo_agent_plugin_sdk::protocol::plugins::{
     Ask, Done, FillPrompt, HAPPENED, Happened, JoinSession, Joined, JoinedSession, OfferedCommand,
-    PROTOCOL, Pick, Picked, RunSlashCommand, SetStatus, ShowPage, ShowText,
+    PROTOCOL, Pick, Picked, RunSlashCommand, SetStatus, ShowPage, ShowText, Uses,
 };
 use servo_agent_plugin_sdk::{
     Canvas, CanvasLink, CommandActivity, Error, FrontendServices, Manifest, Page, PickItem, Plugin,
@@ -38,6 +40,8 @@ use crate::args::Fail;
 use crate::described::{hooks, tools};
 use calls::Calls;
 use folder::Folder;
+use installed::Installed;
+pub(crate) use installed::Reading;
 use program::{Running, Said};
 
 /// How long a program has to say what it adds.
@@ -59,6 +63,7 @@ pub(crate) struct GivenPlugins(Arc<Given>);
 struct Given {
     folders: Vec<PathBuf>,
     made: Mutex<Vec<Arc<dyn Plugin>>>,
+    installed: Mutex<Installed>,
 }
 
 impl std::fmt::Debug for GivenPlugins {
@@ -77,7 +82,7 @@ impl From<Vec<PathBuf>> for GivenPlugins {
     fn from(folders: Vec<PathBuf>) -> Self {
         Self(Arc::new(Given {
             folders,
-            made: Mutex::default(),
+            ..Given::default()
         }))
     }
 }
@@ -93,29 +98,58 @@ impl GivenPlugins {
         self.0.folders.is_empty()
     }
 
-    /// Put them after the plugins in `all`.
-    pub(crate) fn add_to(&self, all: &mut Vec<Arc<dyn Plugin>>) -> Result<(), Fail> {
+    /// Put them after the plugins in `all`, and after them those that are installed.
+    pub(crate) fn add_to(
+        &self,
+        all: &mut Vec<Arc<dyn Plugin>>,
+        reading: &Reading<'_>,
+    ) -> Result<(), Fail> {
         let mut made = locked(&self.0.made);
         if made.is_empty() {
-            let ids = all.iter().map(|plugin| plugin.manifest().id.into_owned());
-            let mut ids: Vec<String> = ids.collect();
+            let mut ids = ids_of(all);
             let mut plugins: Vec<Arc<dyn Plugin>> = Vec::new();
             for path in &self.0.folders {
                 let folder = Folder::read(path)?;
-                if ids.contains(&folder.id) {
+                if !ids.insert(folder.id.clone()) {
                     return Err(Fail::new(
                         format!("there is a plugin named {} already", folder.id),
                         format!("give the one in {} another name", path.display()),
                     ));
                 }
-                ids.push(folder.id.clone());
                 plugins.push(Arc::new(Outside(Arc::new(Held::of(folder)))));
             }
             *made = plugins;
         }
         all.extend(made.iter().cloned());
+        locked(&self.0.installed).add_to(all, reading);
         Ok(())
     }
+
+    /// The plugins of a session after a reload, which had `linked`: those that are installed
+    /// are the ones of now. They take the place of the ones before with
+    /// [`settle`](Self::settle).
+    pub(crate) fn again(
+        &self,
+        linked: Vec<Arc<dyn Plugin>>,
+        reading: &Reading<'_>,
+    ) -> Vec<Arc<dyn Plugin>> {
+        locked(&self.0.installed).again(linked, reading)
+    }
+
+    /// The session goes by its reload.
+    pub(crate) fn settle(&self) {
+        locked(&self.0.installed).settle();
+    }
+
+    /// The values of the variables that the installed ones were given, which are secrets.
+    pub(crate) fn granted(&self) -> Vec<String> {
+        locked(&self.0.installed).granted()
+    }
+}
+
+fn ids_of(plugins: &[Arc<dyn Plugin>]) -> BTreeSet<String> {
+    let ids = plugins.iter().map(|it| it.manifest().id.into_owned());
+    ids.collect()
 }
 
 fn locked<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -143,6 +177,8 @@ struct Held {
     last: AtomicU64,
     /// The registration that the session goes by, 0 for its first.
     used: AtomicU64,
+    /// Whether the session goes on without it.
+    is_left_out: AtomicBool,
 }
 
 /// The program that runs now.
@@ -181,6 +217,7 @@ impl Held {
             canvases: Mutex::default(),
             last: AtomicU64::new(0),
             used: AtomicU64::new(0),
+            is_left_out: AtomicBool::new(false),
         }
     }
 
@@ -238,6 +275,9 @@ impl Held {
                 joined.protocol
             )));
         }
+        if let Some(why) = self.folder.beyond(&joined.adds()) {
+            return Err(self.fail(why));
+        }
         let pages = canvases::pages(&self.folder.path, &joined.canvases)?;
         Ok(Current {
             number,
@@ -286,6 +326,7 @@ impl Held {
                     ctx,
                     servo_home: servo_home.map(Path::to_path_buf),
                     project: project.to_path_buf(),
+                    commands: self.folder.withheld(Uses::Servo).is_none(),
                 }),
                 runtime: tokio::runtime::Handle::current(),
             });
@@ -317,6 +358,25 @@ impl Held {
         current.as_ref().map(|it| Arc::clone(&it.running))
     }
 
+    fn runtime(&self) -> Option<tokio::runtime::Handle> {
+        let opened = locked(&self.opened);
+        opened.as_ref().map(|it| it.runtime.clone())
+    }
+
+    /// Another program has the canvases now, so what was open there is opened in it.
+    fn canvases_again(&self) {
+        let opened = locked(&self.opened);
+        let keeps = locked(&self.canvases).clone().and_then(|it| it.get());
+        let (Some(opened), Some(keeps)) = (&*opened, keeps) else {
+            return;
+        };
+        let own = locked(&self.joined).clone().unwrap_or_default().canvases;
+        let calls = Arc::clone(&opened.calls);
+        opened.runtime.spawn(async move {
+            canvases::again(&*keeps, &calls.ctx, own).await;
+        });
+    }
+
     fn tell(&self, happened: &Happened) {
         if let Some(running) = self.running() {
             running.tell(HAPPENED, &json!(happened));
@@ -334,6 +394,9 @@ impl Held {
         let Some(running) = running else { return };
         let id = said.id.clone().unwrap_or_default();
         let method = said.method.clone().unwrap_or_default();
+        if let Some(why) = Uses::of(&method).and_then(|uses| self.folder.withheld(uses)) {
+            return running.answer(&id, Err(Error::Invalid(why)));
+        }
         if method == calls::STATUS {
             let set = calls::read::<SetStatus>(said.params);
             let set = set.map(|set| {
@@ -413,7 +476,8 @@ impl Held {
         } else {
             match self.start(&ended.cwd, ended.again + 1) {
                 Ok(started) if started.joined == ended.joined => {
-                    return self.go_on_with(started);
+                    self.go_on_with(started);
+                    return self.canvases_again();
                 }
                 Ok(_) => format!("the plugin {} adds something else than before", self.id()),
                 Err(error) => error.message().to_owned(),
@@ -439,13 +503,25 @@ impl Plugin for Outside {
             .as_ref()
             .map(|it| it.joined.about.clone())
             .filter(|about| !about.trim().is_empty());
-        let about = about
-            .unwrap_or_else(|| format!("A plugin of yours, in {}.", self.0.folder.path.display()));
+        let about = about.unwrap_or_else(|| self.0.folder.about());
         let mut manifest = Manifest::new("", "", "").with_hook_timeout_s(hooks::TIMEOUT_S);
         manifest.id = self.0.folder.id.clone().into();
         manifest.version = self.0.folder.version.clone().into();
         manifest.description = about.into();
         manifest
+    }
+
+    fn can_be_left_out(&self) -> bool {
+        self.0.folder.is_installed()
+    }
+
+    fn left_out(&self) {
+        // With a session open, this was about a reload of it or an agent.
+        if locked(&self.0.opened).is_none() {
+            self.0.is_left_out.store(true, Ordering::Relaxed);
+            locked(&self.0.joined).take();
+            locked(&self.0.current).take();
+        }
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
@@ -455,6 +531,12 @@ impl Plugin for Outside {
             Some(cwd) => cwd.to_path_buf(),
             None => std::env::current_dir().map_err(|error| Error::Other(error.to_string()))?,
         };
+        // The agents of the session are without it too.
+        if self.0.is_left_out.load(Ordering::Relaxed)
+            && host.extension() != Some(&Registering::Anew)
+        {
+            return Ok(());
+        }
         // An agent of the session comes here too, and a reload says that it is one. Nothing but
         // a reload may start a program that ended while the session is open, because its files
         // can have changed.
@@ -462,6 +544,7 @@ impl Plugin for Outside {
         let is_there = locked(&self.0.current).is_some() || locked(&self.0.opened).is_some();
         let kept = locked(&self.0.joined).clone();
         let kept = kept.filter(|_| goes_on && is_there);
+        self.0.is_left_out.store(false, Ordering::Relaxed);
         let joined = match kept {
             Some(joined) => joined,
             None => {
@@ -521,6 +604,7 @@ impl Plugin for Outside {
                 if let (Some(calls), Some(link), Some(keeps)) = (calls, &link, keeps.get()) {
                     canvases::tell(&*keeps, &calls.ctx, link);
                 }
+                held.canvases_again();
             }
         };
         // The first registration is used by itself, and an agent's never is.
@@ -650,6 +734,8 @@ impl SessionEndHook for Watch {
 impl TurnStartHook for Watch {
     async fn call(&self, _input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer> {
         if is_top(ctx) {
+            // One that a reload brought has not heard of the session yet.
+            self.open(ctx.clone());
             self.held.tell(&Happened::TurnStarted {});
         }
         Ok(TurnStartAnswer::Continue)
@@ -673,7 +759,7 @@ impl TurnEndHook for Watch {
 #[async_trait]
 impl UserMessageHook for Watch {
     async fn call(&self, input: UserMessageInput, ctx: &SessionCtx) -> Result<UserMessageAnswer> {
-        if is_top(ctx) {
+        if is_top(ctx) && self.held.folder.withheld(Uses::Conversation).is_none() {
             self.held.tell(&Happened::Message { text: input.input });
         }
         Ok(UserMessageAnswer::unchanged())

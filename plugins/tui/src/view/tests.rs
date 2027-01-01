@@ -5236,13 +5236,16 @@ fn what_becomes_of_a_plan_is_a_line_each() {
         ),
         (
             PlanNote::TaskDone,
-            "Write the schema in `schema.sql`  1 of 7",
+            "Task: Write the schema in `schema.sql`  1 of 7",
         ),
         (
             PlanNote::TaskFailed,
-            "Report when the two differ  12 of 2,000 sessions differ",
+            "Task: Report when the two differ  12 of 2,000 sessions differ",
         ),
-        (PlanNote::TaskWaits, "Read from SQLite  waits for your word"),
+        (
+            PlanNote::TaskWaits,
+            "Task: Read from SQLite  waits for your word",
+        ),
         (PlanNote::Completed, "Plan completed  7 tasks, 1 failed"),
         (PlanNote::Off, "Plan canceled Keep sessions in SQLite"),
         (PlanNote::Off, "Plan mode is off"),
@@ -5267,6 +5270,12 @@ fn what_becomes_of_a_plan_is_a_line_each() {
     assert_eq!(hue_of("Plan approved with", 0), hue(Role::User));
     assert_eq!(hue_of("Keep sessions", 0), hue(Role::Prose));
     assert_eq!(hue_of("7 tasks, 2", 0), hue(Role::Dim));
+    assert_eq!(hue_of("Task: Write", 0), hue(Role::Accent));
+    assert_eq!(hue_of("Write the schema", 0), hue(Role::Prose));
+    assert_eq!(hue_of("schema.sql", 0), hue(Role::Accent));
+    assert_eq!(hue_of("1 of 7", 0), hue(Role::Dim));
+    assert_eq!(hue_of("Task: Report", 0), hue(Role::Alert));
+    assert_eq!(hue_of("Task: Read", 0), hue(Role::Warn));
 }
 
 struct Waits;
@@ -8259,6 +8268,9 @@ fn a_filter_wider_than_the_box_keeps_the_row_and_its_count() {
     assert!(row.contains('…') && row.contains("long"), "{row}");
     assert_eq!(crate::list::cells(row), 39, "{row}");
 }
+
+mod asked;
+
 fn owner_question(text: &str, title: Option<&str>, choices: &[&str], multiple: bool) -> Question {
     Question::new(
         servo_agent_plugin_sdk::QuestionId::from("q1".to_owned()),

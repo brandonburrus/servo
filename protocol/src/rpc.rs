@@ -795,6 +795,11 @@ pub struct OpenSession {
     /// `session.on_disconnect` says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_lost: Option<OnLost>,
+    /// Whether this app goes on showing the session when its host has ended, and opens it
+    /// again when it is needed. Its host then ends as
+    /// [`Present`](super::connection::Present::reopens) says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reopens: bool,
     /// The replies to what the last answer said it [needs](Need).
     #[serde(default)]
     pub answers: Answers,
@@ -824,6 +829,7 @@ impl OpenSession {
             which,
             shown: Shown::default(),
             on_lost: None,
+            reopens: false,
             answers: Answers::default(),
             mcp_servers: None,
             browser: false,
@@ -835,6 +841,7 @@ impl OpenSession {
     with_fields!(
         with_shown => shown: Shown,
         with_on_lost => on_lost: Option<OnLost>,
+        with_reopens => reopens: bool,
         with_answers => answers: Answers,
         with_mcp_servers => mcp_servers: Option<Vec<GivenServer>>,
         with_browser => browser: bool,

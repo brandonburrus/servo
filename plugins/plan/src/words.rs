@@ -4,6 +4,7 @@ use servo_agent_plugin_sdk::ProjectHold;
 pub(crate) use servo_agent_plugin_sdk::helpers::words::line;
 use servo_agent_plugin_sdk::protocol::TaskState;
 
+use crate::files::with_files;
 use crate::tasks::{Counts, Tasks};
 
 /// The line in the list of commands.
@@ -34,6 +35,11 @@ pub(crate) fn folder(id: u32) -> String {
 pub(crate) const SCRATCH: &str = "$SESSION/scratch";
 
 /// `1 task` or `3 tasks`.
+/// How a line in the conversation about a task begins.
+pub(crate) fn of_task(words: &str) -> String {
+    format!("Task: {}", with_files(&line(words, 300)))
+}
+
 pub(crate) fn tasks(count: usize) -> String {
     counted(count, "task")
 }

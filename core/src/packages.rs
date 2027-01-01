@@ -17,6 +17,7 @@ mod fetching;
 mod files;
 mod frontmatter;
 mod git;
+mod harness;
 mod hooks;
 mod install;
 mod list;
@@ -44,9 +45,12 @@ pub use contents::{
 };
 pub use fetching::fetches_newest;
 pub use files::{FileChanges, Findings};
+pub use harness::{
+    Harness, HarnessProgram, builds_in, harness_of_copilot, harness_of_python, plugin_id,
+};
 pub use hooks::Hook;
 pub use install::{Candidate, Found, data_folder, find, remove};
-pub use load::{State, Status, load, missing_variables, states};
+pub use load::{LoadedHarness, State, Status, harnesses, load, missing_variables, states};
 pub use names::is_valid_name;
 pub use record::{At, Elsewhere, Installed, Listed, Origin, installed};
 pub use settings::{Grant, PackageOverride, PackagesConfig};

@@ -192,6 +192,7 @@ async fn a_turn_tried_again_is_as_little_the_owners_as_the_one_before() {
     let trigger = WakeTrigger::Plugin {
         plugin: "watcher".to_owned(),
         cause: "a comment".to_owned(),
+        asked: None,
     };
     let words = "Fix it.";
     let _ = session

@@ -2161,12 +2161,28 @@ async fn assemble(
     let mut contributions = Contributions::default();
     let services = ServiceSlot::new();
     let handed = host.clone().with_services(services.clone());
+    let mut left_out = Vec::new();
     for ((at, manifest), mut enabled) in manifests.into_iter().zip(decided) {
         if enabled {
             let mut registry = Registry::prioritized(&*manifest.id, manifest.priority);
             let scoped = plugin_config(settings, &manifest.id, &handed);
             match plugins[at].register(&mut registry, &scoped).await {
+                Ok(()) if plugins[at].can_be_left_out() => {
+                    let before = contributions.clone();
+                    contributions.add(registry);
+                    if let Err(error) = check_names_of(&contributions, program) {
+                        contributions = before;
+                        plugins[at].left_out();
+                        left_out.push(left_out_warning(&manifest.id, &error.problem));
+                        enabled = false;
+                    }
+                }
                 Ok(()) => contributions.add(registry),
+                Err(error) if plugins[at].can_be_left_out() => {
+                    plugins[at].left_out();
+                    left_out.push(left_out_warning(&manifest.id, &error.to_string()));
+                    enabled = false;
+                }
                 Err(error) => {
                     let error = PluginError::new(
                         format!("the {} plugin could not register: {error}", manifest.id),
@@ -2212,6 +2228,7 @@ async fn assemble(
         )
     }));
     warnings.extend(yielded);
+    warnings.extend(left_out);
     let packages = host.extension::<Packages>();
     for warning in packages.into_iter().flat_map(|packages| &packages.warnings) {
         warnings.push(Warning::new(&warning.problem, &warning.hint));
@@ -2221,6 +2238,24 @@ async fn assemble(
         contributions,
         warnings,
     })
+}
+
+/// Whether the commands of both kinds can all be called by their names.
+fn check_names_of(
+    contributions: &Contributions,
+    program: &str,
+) -> std::result::Result<(), PluginError> {
+    check_command_names(contributions, program)?;
+    let mut contributions = contributions.clone();
+    drop_yielding_slash_commands(&mut contributions);
+    check_slash_commands(&contributions)
+}
+
+fn left_out_warning(plugin: &str, why: &str) -> Warning {
+    Warning::new(
+        format!("the plugin {plugin} is not in this session: {why}"),
+        "what it adds is missing, and what it checks is not checked",
+    )
 }
 
 /// Read and check every manifest, before any of them registers.

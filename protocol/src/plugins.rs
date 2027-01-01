@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::rpc::{DescribedHook, DescribedTool};
-use crate::{PickItem, SessionId};
+use crate::{ContextOp, PickItem, SessionId};
 
 /// The version of this protocol, which the SDK that Servo puts beside a plugin always has.
 pub const PROTOCOL: u32 = 1;
@@ -62,6 +62,7 @@ asks! {
         StartTurn => "session.send" -> Done,
         TellModel => "session.tell" -> Done,
         ReadContext => "session.context" -> ContextRead,
+        EditContext => "session.context.edit" -> Done,
         Rename => "session.rename" -> Done,
         Log => "session.log" -> Done,
         SetStatus => "status.set" -> Done,
@@ -88,6 +89,7 @@ asks! {
         RunSlashCommand => "command.run" -> Done,
         StartCanvas => "canvas.start" -> CanvasResult,
         ActOnCanvas => "canvas.act" -> CanvasResult,
+        StopCanvas => "canvas.stop" -> Done,
     }
 }
 
@@ -216,6 +218,18 @@ message! {
         /// `user`, `assistant`, or `outside` for text that came from somewhere else.
         role: String,
         text: String,
+    }
+
+    /// Change what the model reads of the conversation from its next request on. What the
+    /// session keeps of it, and what the owner sees, stays as it is.
+    EditContext {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        op: Option<ContextOp>,
+        /// The `id` of each message.
+        messages: Vec<String>,
+        /// What is read in place of them, for `summarize`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
     }
 
     Rename { title: String, }
@@ -415,9 +429,19 @@ message! {
         input: Value,
     }
 
+    /// The canvas with this name was closed, so a server that it has is not needed.
+    StopCanvas { name: String, }
+
     CanvasResult {
         #[serde(skip_serializing_if = "Value::is_null")]
         result: Value,
+        /// Where the plugin's own server has the page, on this computer. Only for a canvas that
+        /// is opened and has no page in the plugin's folder.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        address: Option<String>,
+        /// What a canvas that is opened is called from now on.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
     }
 
     /// The owner ran a slash command.
@@ -427,6 +451,130 @@ message! {
         name: String,
         /// What was typed after the name.
         args: String,
+    }
+}
+
+/// What the `servo` of a plugin's `package.json` says it adds, which the owner approves before
+/// any of it runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+#[non_exhaustive]
+pub struct Adds {
+    /// The commands in the model's shell, by their names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
+    /// The slash commands, by their names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<String>,
+    /// The canvases, by their titles.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub canvases: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hooks: Vec<DescribedHook>,
+    /// What the model reads about it at the start of each session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+}
+
+/// What a plugin asks of sessions that costs money or shows it what the owner works on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Uses {
+    /// Start turns, tell the model something, and ask a model.
+    Turns,
+    /// Read the conversation, and hear each message.
+    Conversation,
+    /// Start agents.
+    Agents,
+    /// Run lines in the sandbox.
+    Shell,
+    /// Change what the model reads of the conversation.
+    Context,
+    /// Have Servo's own commands, such as `memory` and `agent`, in those lines.
+    Servo,
+}
+
+impl Uses {
+    /// As `package.json` writes it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Turns => "turns",
+            Self::Conversation => "conversation",
+            Self::Agents => "agents",
+            Self::Shell => "shell",
+            Self::Context => "context",
+            Self::Servo => "servo",
+        }
+    }
+
+    /// What the request `method` of a plugin needs. `None` for what every plugin may ask.
+    #[must_use]
+    pub fn of(method: &str) -> Option<Self> {
+        match method {
+            StartTurn::METHOD | TellModel::METHOD | AskModel::METHOD => Some(Self::Turns),
+            ReadContext::METHOD => Some(Self::Conversation),
+            StartAgent::METHOD | WaitForAgent::METHOD | TellAgent::METHOD | StopAgent::METHOD => {
+                Some(Self::Agents)
+            }
+            RunLine::METHOD => Some(Self::Shell),
+            EditContext::METHOD => Some(Self::Context),
+            _ => None,
+        }
+    }
+}
+
+impl JoinSession {
+    /// What of it the owner approves.
+    #[must_use]
+    pub fn adds(&self) -> Adds {
+        let prompt = self.prompt.as_deref().map(str::trim);
+        Adds {
+            tools: self.tools.iter().map(|it| it.name.clone()).collect(),
+            commands: self.commands.iter().map(|it| it.name.clone()).collect(),
+            canvases: self.canvases.iter().map(OfferedCanvas::shown).collect(),
+            hooks: self.hooks.clone(),
+            prompt: prompt.filter(|it| !it.is_empty()).map(str::to_owned),
+        }
+    }
+}
+
+impl OfferedCanvas {
+    /// What the owner knows it by.
+    fn shown(&self) -> String {
+        match self.title.trim() {
+            "" => self.name.clone(),
+            title => title.to_owned(),
+        }
+    }
+}
+
+impl Adds {
+    /// What is in here and not in `approved`, in words, or `None` when nothing is.
+    #[must_use]
+    pub fn beyond(&self, approved: &Self) -> Option<String> {
+        let names = |what: &str, these: &[String], those: &[String]| {
+            let new = these.iter().find(|name| !those.contains(name));
+            new.map(|name| format!("{what} {name}"))
+        };
+        names("the command", &self.tools, &approved.tools)
+            .or_else(|| names("the slash command", &self.commands, &approved.commands))
+            .or_else(|| names("the canvas", &self.canvases, &approved.canvases))
+            .or_else(|| {
+                let new = self.hooks.iter().find(|it| !approved.hooks.contains(it));
+                new.map(|hook| {
+                    let name = serde_json::to_value(hook).unwrap_or_default();
+                    format!("the hook {}", name.as_str().unwrap_or_default())
+                })
+            })
+            .or_else(|| {
+                let trimmed = |adds: &Self| adds.prompt.as_deref().map(|it| it.trim().to_owned());
+                let is_new = self.prompt.is_some() && trimmed(self) != trimmed(approved);
+                is_new.then(|| "another text in the prompt".to_owned())
+            })
     }
 }
 
@@ -462,6 +610,82 @@ pub enum Happened {
     Message { text: String },
     #[serde(rename = "session.ended")]
     SessionEnded {},
+}
+
+impl AskModel {
+    /// Ask the small model about `input`.
+    #[must_use]
+    pub fn new(input: impl Into<String>) -> Self {
+        Self {
+            input: input.into(),
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_instructions => instructions: String,
+        with_schema => schema: Option<Value>,
+        with_model => model: Option<String>,
+        with_max_output_tokens => max_output_tokens: Option<u64>,
+    );
+}
+
+impl EditContext {
+    /// Do `op` with the messages that have the ids `messages`.
+    #[must_use]
+    pub fn new(op: ContextOp, messages: Vec<String>) -> Self {
+        Self {
+            op: Some(op),
+            messages,
+            ..Self::default()
+        }
+    }
+
+    with_fields!(with_text => text: Option<String>);
+}
+
+impl RunLine {
+    /// Run `line`, which is for what `about` says.
+    #[must_use]
+    pub fn new(line: impl Into<String>, about: impl Into<String>) -> Self {
+        Self {
+            line: line.into(),
+            about: about.into(),
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_timeout_s => timeout_s: Option<u64>,
+        with_input => input: Option<String>,
+    );
+}
+
+impl StartAgent {
+    #[must_use]
+    pub fn new(task: impl Into<String>) -> Self {
+        Self {
+            task: task.into(),
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_label => label: Option<String>,
+        with_model => model: Option<String>,
+        with_instructions => instructions: Option<String>,
+        with_read_only => read_only: bool,
+    );
+}
+
+impl PickRow {
+    #[must_use]
+    pub fn new(label: impl Into<String>, detail: Option<String>) -> Self {
+        Self {
+            label: label.into(),
+            detail,
+        }
+    }
 }
 
 impl JoinedSession {

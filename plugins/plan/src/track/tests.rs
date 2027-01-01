@@ -79,8 +79,8 @@ async fn a_plan_goes_from_its_start_to_its_last_task() {
     assert_eq!(
         world.said(),
         [
-            "✓ Add `it`  1 of 2",
-            "✗ Read it  it broke",
+            "✓ Task: Add `it`  1 of 2",
+            "✗ Task: Read it  it broke",
             "◇ Plan completed  2 tasks, 1 failed"
         ]
     );

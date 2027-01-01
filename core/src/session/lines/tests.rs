@@ -10,6 +10,7 @@ use super::super::Session;
 use super::super::permission::tests::{Log, config, session};
 use super::*;
 use crate::child::SharedContext;
+use crate::{DiscardEvents, Emitter};
 
 /// A session with a folder of its own, and one that a plugin made for a line in it.
 struct Bench {
@@ -113,10 +114,33 @@ async fn a_line_cannot_reach_the_session() {
         var(SESSION_ENV, "/s"),
         var(BASH_ENV, "1"),
     ]);
-    let env = host.env_for(&bench.line("true"), &Permitted::default());
+    let env = host.env_for(&bench.line("true"), &Permitted::default(), None);
     let has = |name: &str| env.iter().any(|(known, _)| known == name);
     assert!(has(BASH_ENV) && has("PATH"));
     assert!(!has("SERVO_TOKEN") && !has("SERVO_SOCKET") && !has(SESSION_ENV));
+}
+
+#[tokio::test]
+async fn a_line_has_the_commands_of_the_session_only_when_it_asks_for_them() {
+    let bench = Bench::new(PermissionMode::All, &[]);
+    let dispatcher = Arc::new(
+        Dispatcher::start(None, None, &[], Emitter::new(Arc::new(DiscardEvents)), None)
+            .expect("a dispatcher starts"),
+    );
+    let mut host = LineHost::clone(&bench.context.lines().expect("it runs").0);
+    host.dispatcher = Arc::downgrade(&dispatcher);
+    let permitted = Permitted::default();
+    assert!(host.pass_for(&bench.line("true"), &permitted).is_none());
+
+    let line = bench.line("true").with_commands(true);
+    let pass = host.pass_for(&line, &permitted).expect("it has a pass");
+    let env = host.env_for(&line, &permitted, Some(&pass));
+    let tokens: Vec<_> = env
+        .iter()
+        .filter(|(name, _)| name == "SERVO_TOKEN")
+        .collect();
+    assert_eq!(tokens.len(), 1);
+    assert!(!tokens[0].1.is_empty());
 }
 
 #[tokio::test]

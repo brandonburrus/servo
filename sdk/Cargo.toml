@@ -13,7 +13,7 @@ keywords = ["servo", "agent", "sdk", "llm", "ai"]
 categories = ["api-bindings", "development-tools"]
 
 [dependencies]
-servo-agent-protocol = { workspace = true, features = ["framing"] }
+servo-agent-protocol = { workspace = true, features = ["framing", "schema"] }
 futures.workspace = true
 schemars.workspace = true
 serde.workspace = true

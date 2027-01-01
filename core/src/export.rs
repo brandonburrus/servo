@@ -332,7 +332,7 @@ impl<'a> Page<'a> {
                 if let Some(answer) = &said.answer {
                     self.by(Speaker::Asker);
                     self.text(answer);
-                    let name = inline(&self.clean(said.name()));
+                    let name = inline(&self.clean(&said.name()));
                     self.note(&format!("Answer to {name}"));
                 }
             }

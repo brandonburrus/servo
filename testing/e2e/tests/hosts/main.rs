@@ -99,8 +99,11 @@ impl Home {
     /// Whether no host has got as far as leaving anything here, not even one that has ended.
     fn never_had_a_host(&self) -> bool {
         match std::fs::read_dir(self.servo().join("run")) {
-            // The locks of the copies that `has_run` made.
-            Ok(mut run) => run.all(|entry| entry.expect("an entry").file_name() == "programs"),
+            // The locks of the copies that `has_run` made, and which version was used here.
+            Ok(mut run) => run.all(|entry| {
+                let name = entry.expect("an entry").file_name();
+                name == "programs" || name == "servo-version"
+            }),
             Err(error) => error.kind() == std::io::ErrorKind::NotFound,
         }
     }

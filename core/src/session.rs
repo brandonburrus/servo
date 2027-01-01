@@ -2369,6 +2369,11 @@ impl Session {
             program: self.shell.program().to_owned(),
             guard_dir: self.shell.settings().guard_dir.clone(),
             offline: Arc::clone(&self.place.offline),
+            dispatcher: self
+                .settings
+                .dispatcher
+                .as_ref()
+                .map_or_else(Weak::new, Arc::downgrade),
         });
         shared.set_lines(&lines);
         self.lines = Some(lines);
@@ -4420,7 +4425,12 @@ impl Session {
     /// would say it again. Mail stays in its box, which the next turn empties.
     async fn finish_unread(&mut self, turn_id: &TurnId, input: &str, origin: &TurnOrigin) -> Turn {
         if let TurnOrigin::Developer { trigger } = origin {
-            self.record_developer_message(input.to_owned(), trigger.clone(), false);
+            let mut trigger = trigger.clone();
+            // The model still reads it, but a click that came to nothing excuses no command.
+            if let Some(WakeTrigger::Plugin { asked, .. }) = &mut trigger {
+                *asked = None;
+            }
+            self.record_developer_message(input.to_owned(), trigger, false);
         }
         match self.cancel_source.get() {
             CancelCause::SessionEnd => {}

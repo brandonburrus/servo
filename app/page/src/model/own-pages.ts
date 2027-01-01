@@ -164,8 +164,9 @@ export function pluginsPage(it: Settings, { kept, flip }: RowsOf): Group[] {
 const DAYS = { 0: "Take any", 3: "3 days", 7: "7 days", 14: "14 days" };
 
 const listed = (all: Servo.PackagePart[]) => spelled(all.map((it) => it.name.replace(/^[^:]*:/, "")).join(", "));
-const parts = (all: Servo.PackagePart[] | undefined, id: string, icon: IconName, one: string, names = listed): Row[] =>
-  all?.length ? [{ id, icon, label: all.length === 1 ? `1 ${one}` : `${all.length} ${one}s`, help: names(all) }] : [];
+const plainly = (all: Servo.PackagePart[]) => spelled(all.map((it) => it.name).join(", "));
+const parts = (all: Servo.PackagePart[] | undefined, id: string, icon: IconName, one: string, names = listed, many = `${one}s`): Row[] =>
+  all?.length ? [{ id, icon, label: all.length === 1 ? `1 ${one}` : `${all.length} ${many}`, help: names(all) }] : [];
 const WHEN: Record<string, string> = {
   Stop: "when a turn ends", PreToolUse: "before a command", PostToolUse: "after a command", UserPromptSubmit: "with each message",
   SessionStart: "when a session starts", SessionEnd: "when a session ends", SubagentStart: "when an agent starts", SubagentStop: "when an agent ends", PreCompact: "before compaction",
@@ -173,8 +174,8 @@ const WHEN: Record<string, string> = {
 /** What Servo says of one that runs whatever is newest. */
 const LOOSE = "no version is fixed";
 
-/** What of an Agent Plugin runs outside the sandbox. With `before`, what that did not have says so. */
-export function runsOf(about: Servo.PackageAbout, before?: Servo.PackageAbout): Row[] {
+/** What of an Agent Plugin runs outside the sandbox. With `before`, what that did not have says so. `isOffered` while the owner did not approve it. */
+export function runsOf(about: Servo.PackageAbout, before?: Servo.PackageAbout, isOffered = false): Row[] {
   const had = new Set((before?.runs ?? []).map((it) => it.line));
   const row = (it: Servo.PackageRun, n: number): Row => {
     const notes = it.notes ?? [];
@@ -191,11 +192,49 @@ export function runsOf(about: Servo.PackageAbout, before?: Servo.PackageAbout): 
       } : {}),
     };
   };
-  return [...serversOf(about), ...hooksOf(about)].map(row);
+  const { harness } = about;
+  const isNew = before && !before.harness;
+  return [
+    ...(harness ? [{
+      id: "harness", icon: "puzzle", label: "A plugin for Servo itself, beside each session", code: spelled(harness.line),
+      ...(isOffered && (!before || isNew) ? { warn: `${isNew ? "New. " : ""}It runs as you, with your files and your network. Servo can’t hold it back, so add it only if you trust who made it` }
+        : before && before.harness?.line !== harness.line ? { warn: "New" } : {}),
+    } satisfies Row] : []),
+    ...[...serversOf(about), ...hooksOf(about)].map(row),
+  ];
+}
+const POWERS: Record<Servo.HarnessPower, [icon: IconName, label: string]> = {
+  commands_before: ["terminal", "See each command before it runs, and stop or change it"],
+  commands_after: ["pencil", "Read what commands print, and change what the model sees of it"],
+  requests_before: ["arrow-right-left", "Hear of each request to a model, and stop it"],
+  turns: ["bot", "Start turns, and ask models at your cost"],
+  conversation: ["message-circle", "Read the conversation, and each message as you send it"],
+  agents: ["bot", "Start agents at your cost"],
+  shell: ["square-terminal", "Run commands in the sandbox, under your permissions"],
+  context: ["scroll-text", "Choose what the model still reads of the conversation"],
+  servo: ["command", "Use Servo’s own commands, such as memory and agent, at your cost"],
+};
+/** What a plugin for Servo itself can do in sessions. With `before`, what that could not says so. */
+export const powersOf = (about: Servo.PackageAbout, before?: Servo.PackageAbout): Row[] =>
+  (about.harness?.can ?? []).map((it) => {
+    const [icon, label] = POWERS[it] ?? ["puzzle", sentence(it)];
+    return { id: `can ${it}`, icon, label, ...(before && !before.harness?.can?.includes(it) ? { warn: "New" } : {}) };
+  });
+/** What a plugin for Servo itself adds, besides the rest of its package. */
+function addsOf({ harness }: Servo.PackageAbout): Row[] {
+  if (!harness) return [];
+  const named = (all: string[] | undefined) => all?.map((name) => ({ name }));
+  const prompt = harness.prompt?.trim();
+  return [
+    ...parts(named(harness.tools), "tools", "square-terminal", "command for the model", plainly, "commands for the model"),
+    ...parts(named(harness.commands), "slash", "slash", "slash command", (all) => spelled(all.map((it) => `/${it.name}`).join(", "))),
+    ...parts(named(harness.canvases), "canvases", "panels-top-left", "canvas", plainly, "canvases"),
+    ...(prompt ? [{ id: "prompt", icon: "scroll-text", label: "A text that the model reads in every session", help: `“${spelled(prompt)}”` } satisfies Row] : []),
+  ];
 }
 /** What else an Agent Plugin has. */
 export const restOf = (about: Servo.PackageAbout): Row[] => [
-  ...parts(about.skills, "skills", "scroll-text", "skill"), ...parts(about.commands, "commands", "slash", "command", (all) => spelled(all.map((it) => `/${it.name}`).join(", "))),
+  ...addsOf(about), ...parts(about.skills, "skills", "scroll-text", "skill"), ...parts(about.commands, "commands", "slash", "command", (all) => spelled(all.map((it) => `/${it.name}`).join(", "))),
   ...parts(about.agents, "agents", "bot", "agent"), ...parts(about.programs?.map((name) => ({ name })), "programs", "square-terminal", "program"),
 ];
 export const skippedOf = (about: Servo.PackageAbout): Row[] =>
@@ -233,6 +272,7 @@ export function packageOf(it: Settings, one: Servo.PackageListing, does: { findi
       ],
     },
     { name: "What it runs", rows: runsOf(about) },
+    { name: "What it can do in your sessions", rows: powersOf(about) },
     { name: "What it brings", rows: restOf(about) },
     {
       name: "Variables it may see", rows: (about.variables ?? []).map((one): Row => {
@@ -242,7 +282,7 @@ export function packageOf(it: Settings, one: Servo.PackageListing, does: { findi
         return {
           id: `variable ${one.name}`, label: spelled(one.name), isCode: true,
           help: given && typeof given === "object" && "secret" in given ? `The secret ${spelled(given.secret)}` : one.in_environment ? undefined : given ? "Your shell doesn’t have it" : "Set it in your shell to give it",
-          ...(isMissing ? { warn: "What asks for it doesn’t start without it" } : {}),
+          ...(isMissing ? { warn: about.harness ? "Without it, some of it may not work" : "What asks for it doesn’t start without it" } : {}),
           control: {
             is: "menu", at, choices: [{ id: NOT, name: "Not given" }, { id: SHELL, name: "From my shell" }, ...(at === KEPT ? [{ id: KEPT, name: given === "settings" ? "In the settings file" : "A secret" }] : [])],
             set: (id) => void packages.set(name, { variable: { name: one.name, from: id === SHELL ? { environment: one.name } : null } }),

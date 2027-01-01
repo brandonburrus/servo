@@ -59,6 +59,7 @@ use attaching::Reading;
 use command::{JobId, Running};
 use contributed::Contributed;
 use dictation::Listening;
+use moving_on::MovingOn;
 use notifying::Telling;
 use placing::Outgoing;
 use reaching::Reaching;
@@ -316,6 +317,7 @@ async fn attend(
         parting: None,
         listening: Listening::default(),
         telling: Telling::default(),
+        moving_on: MovingOn::default(),
         dirty: true,
         arrived: false,
         resized: false,
@@ -340,6 +342,8 @@ enum Why {
     Quits,
     /// The person leaves it to go on.
     Parts(Parting),
+    /// The session is opened again in another version of Servo.
+    MovesOn,
     /// The process was sent a signal.
     Signalled,
     /// The terminal has no more keys to read.
@@ -409,6 +413,7 @@ struct Attended<'a> {
     /// The recording that fills the prompt field.
     listening: Listening,
     telling: Telling,
+    moving_on: MovingOn,
     dirty: bool,
     /// Whether a folded event changed something the screen shows since the last
     /// frame. A burst of deltas folds without drawing; the next tick puts one
@@ -545,7 +550,7 @@ impl Attended<'_> {
                 self.resized = false;
                 self.load_older();
             }
-            if let Some(why) = self.quits() {
+            if let Some(why) = self.quits().or_else(|| self.moves_on()) {
                 return Ok(why);
             }
             if self.catch_up().await? {
@@ -585,7 +590,7 @@ impl Attended<'_> {
                         self.fell.take_if(|fell| !fell.explains_an_end());
                     }
                 },
-                event = self.shared.next_key(), if !holds => match event {
+                event = self.shared.next_key(), if !holds => match self.moving_on.sees(event) {
                     Some(Input::Key(key)) if self.hurried_by(&key).await => {}
                     Some(Input::Key(key)) => {
                         let action = pressed(&self.shared, key);
@@ -661,7 +666,9 @@ impl Attended<'_> {
                     self.dirty |= std::mem::replace(&mut app.sessions_waiting, told.waiting)
                         != told.waiting;
                     // The answer may be about a session that was left since.
-                    if told.shown == Some(self.session.id()) && app.waits != told.waits {
+                    let is_shown = told.shown == Some(self.session.id());
+                    self.moving_on.told(is_shown && told.moves_on);
+                    if is_shown && app.waits != told.waits {
                         app.waits = told.waits;
                         self.dirty = true;
                     }
@@ -1611,13 +1618,13 @@ impl Attended<'_> {
         self.shared.app().history.flush();
         // Only a person who quits ends a session, or leaves it to go on. Anything else took
         // the surface away from one that may be able to go on.
-        let quits = matches!(why, Why::Quits | Why::Parts(_));
+        let quits = matches!(why, Why::Quits | Why::Parts(_) | Why::MovesOn);
         let goes_on = matches!(why, Why::Parts(_));
         // A surface that failed has no turn it can report as well run, whatever the
         // fold thought of the last one before it went.
         let mut reason = match why {
             Why::Failed(_) => TurnReason::Error,
-            Why::Parts(_) => TurnReason::Completed,
+            Why::Parts(_) | Why::MovesOn => TurnReason::Completed,
             _ if fell.is_some() => TurnReason::Error,
             Why::Signalled => TurnReason::Interrupted,
             Why::Gone if hosted => TurnReason::Interrupted,
@@ -1683,6 +1690,10 @@ impl Attended<'_> {
                     say_unclosed(&palette, &session.id(), what, &error, machine);
                 }
             }
+        }
+        // It is about to be on screen again.
+        if matches!(why, Why::MovesOn) && closed.is_none() {
+            return Ok(exit_code(reason));
         }
         let stays = hosted
             && (!self.session.activity().ended
@@ -2461,6 +2472,7 @@ pub(crate) use choosing::put_up;
 pub(crate) mod command;
 mod contributed;
 mod dictation;
+mod moving_on;
 mod notifying;
 mod permission;
 pub(crate) use permission::settle;

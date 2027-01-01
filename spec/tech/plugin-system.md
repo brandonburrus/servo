@@ -1608,8 +1608,7 @@ Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-p
   - Invocation is `--json '<object>'`, `--json -` (stdin), or `--<prop> value` flags for top-level scalar properties.
   - Text content prints as-is and other content as compact JSON with binary payloads elided. An error result or a failed connection exits 1; a usage error exits 2.
   - Transports are stdio, Streamable HTTP, and legacy SSE, with OAuth for remote servers. Servers run on the host, outside the executor and its sandbox; configuration scope and project trust are the boundary ([ADR-0025](../adr/0025-mcp-client.md)).
-- **Programs:** a plugin in TypeScript or another language, in [a section of its own](#plugins-that-are-programs).
-- **`@tool` functions (deferred, `F82`):** the Python SDK's decorator will turn a typed function into a `CommandSpec`. The docstring's first line becomes the summary and the full docstring plus the signature become the help. Arguments are parsed from flags. Served through the external protocol. The `@tool` of an [agent built in code](agent-sdk.md) (`F228`) looks the same and is not this: it adds a command to that agent and not to the owner's Servo.
+- **Programs:** a plugin in TypeScript, Python, Rust, or another language, in [a section of its own](#plugins-that-are-programs).
 
 ## Plugins that are programs
 
@@ -1617,14 +1616,19 @@ Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-p
 resume take it too, and so do `servo web` and `servo rpc` for the sessions that they open. The code is in `cli/src/outside/`, and the messages are in [protocols](protocols.md#external-plugin-protocol).
 
 - **The folder.** `package.json` can name the plugin, its version, and its file (`main`). Without it, the plugin is called as its folder and its
-  file is the first of `plugin.ts`, `plugin.mts`, `plugin.js`, `plugin.mjs`, `index.ts`, and `index.js`. `servo.command` names a program in another
+  file is the first of `plugin.ts`, `plugin.mts`, `plugin.js`, `plugin.mjs`, `index.ts`, `index.js`, and `plugin.py`, or the `extension.mjs` of [one for Copilot](canvases.md#extensions-for-copilot). `servo.command` names a program in another
   language. A name that another plugin has is an error.
-- **The SDK.** Servo writes its `servo-agent-plugin-sdk` into the folder's `node_modules`, so an editor finds its types too. One that somebody
-  installed there stays.
-- **The program.** Node runs the file, or else Bun, both found outside the project. It starts in the session's folder, in a process group of its own,
+- **The SDK.** Servo writes its `servo-agent-plugin-sdk` into the folder's `node_modules`, or `servo_agent_plugin_sdk` beside a plugin in Python, so an
+  editor finds its types too. One that somebody installed there stays. An installed plugin gets it from beside all of them, since its own files stay as they were approved.
+- **In Python**, 3.9 or later with its standard library alone. The flags of a tool come from the types of its function, and the sentence about it from
+  the docstring. Plain functions run in threads. `PYTHONPATH` is the SDK's folder and never the owner's own, which could name the project. Python writes no
+  `__pycache__` there, and one that is there counts as a part of the plugin.
+- **In Rust**, a plugin is a program that its author builds with the feature `program` of `servo-agent-plugin-sdk`, and `servo.command` names it. Servo
+  compiles nothing. When the plugin is one compiled program outside Cargo's `target`, that folder is neither copied nor compared.
+- **The program.** Node runs a file in TypeScript or JavaScript, or else Bun, and `python3` one in Python, all found outside the project. It starts in the session's folder, in a process group of its own,
   outside the sandbox. It gets the environment without what starts with `SERVO_` and without names that look like a secret, except for those in
   `servo.env`. It has 20 seconds to call `joinSession`.
-- **Who can start one.** Only the owner, by the flag. A project's config cannot name one, and a command of the model is refused the flag.
+- **Who can start one.** Only the owner, by the flag or by [installing it](agent-plugins.md#a-plugin-for-servo-itself). A project's config cannot name one, and a command of the model is refused the flag.
 - **What it adds** becomes the registrations of a built-in plugin: commands, hooks, slash commands, one prompt block after the index, and one status.
   A tool's command and the hooks share their code with [agents in code](agent-sdk.md#hooks).
 - **Its [canvases](canvases.md#the-canvas-of-a-plugin)** are pages beside the conversation, which an app shows. Each page is read when the program starts.
@@ -1636,8 +1640,15 @@ resume take it too, and so do `servo web` and `servo rpc` for the sessions that 
 - **Its calls** go through the same `SessionOps` that a built-in plugin has, so a line runs in the sandbox under the owner's permissions, and a turn or
   a text is the plugin's and never the owner's. What it keeps for a project or for the owner is in `~/.servo/plugin-data/<plugin>/`, at most 16 MiB in
   one file, and for a session in the session's own folder.
+- **Servo's own commands** are on its lines, so what `job`, `agent`, `memory`, `workflow`, `automation`, `search`, and the others do needs no call of its own. A line
+  gets a token that is worth something while it runs. It is read and settled as one of the model's is, so the owner's permissions hold, and a command that
+  has to be written out on the model's line has to be written out on this one. It can ask the owner no question. A line of a built-in plugin has them only with `PluginLine::with_commands`. An installed plugin names `servo` in `servo.uses`.
+- **A context policy from outside** is a plugin that edits: it reads the conversation when a turn ends and drops, summarizes, or pins messages. The edits
+  are in the log as those of the model and of compaction are, so a resume and a replay build the same requests without the plugin.
 
-Not there yet: installing, Rust and Python, and providers, context policies, and sandboxes from outside (`F53`, `F85`).
+`servo plugin new` makes the folder of one, and `servo plugin check` starts one and compares what it adds with what its `package.json` says.
+
+Not there yet: providers and sandboxes from outside (`F53`).
 
 ## Crate features
 
@@ -1658,6 +1669,7 @@ A crate that only reads or writes the wire form depends on `servo-agent-protocol
   that reads its settings (draft-07, every subschema inline).
   A built-in with settings has a `schema` feature of its own that turns this one
   on, and only the CLI's tests enable it.
+- `program`: `PluginBuilder` and `join_session`, for [a plugin that is a program of its own](#plugins-that-are-programs) (turns on `schema`).
 - `testing`: the SDK plugin test harness.
 
 ## Compatibility rules

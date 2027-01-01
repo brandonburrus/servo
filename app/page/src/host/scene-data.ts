@@ -411,6 +411,33 @@ export const SCENES: Record<string, Scene> = {
       }, { state: "live" }),
     ],
   },
+  /** A question in Markdown that is more than a line, with a diagram in it and in what its choices would look like. */
+  written: {
+    session: "deps", cost: 0.42e12, full: 21, isWorking: true,
+    blocks: [
+      user("Let people upload large files."), command("Look at how uploads work", "rg upload src"),
+      block("question", {
+        question_id: "q_1", call_id: "c", title: "Uploads", markdown: true, own_words: true, recommended: 1, first: 1,
+        question: "Uploads go through the API today, and two things break with **large files**:\n\n- `POST /files` times out after 30 seconds\n- The API holds the whole file in memory\n\n```mermaid\nflowchart LR\n  Browser -->|file| API -->|file| Storage\n  API -->|row| Database\n```\n\nWhich way should an upload take?",
+        choices: ["Through the API, in parts", "Straight to storage"],
+        details: ["Keeps one way in, and `POST /files` checks each part.", "The API only signs a link, so **no file** passes through it."],
+      }, { state: "live", text: "Which way should an upload take?" }),
+    ],
+  },
+  /** Choices that are drawn, and a question of one line with marks in it. */
+  drawn: {
+    session: "deps", cost: 0.42e12, full: 21, isWorking: true,
+    blocks: [
+      user("Let people upload large files."),
+      block("question", {
+        question_id: "q_1", call_id: "c", title: "Retries", markdown: true, own_words: true, recommended: 0,
+        question: "What should `upload()` do when a part fails?",
+        choices: ["Try that part again", "Begin again"],
+        details: ["At most three times.", "Simple, and slow for large files."],
+        previews: ["```mermaid\nflowchart LR\n  Send --> Failed{Failed?}\n  Failed -->|yes| Send\n  Failed -->|no| Next\n```", "| Part | Sent |\n|---|---|\n| 1 | twice |\n| 2 | twice |\n\nAll parts are sent **again**."],
+      }, { state: "live", text: "What should upload() do when a part fails?" }),
+    ],
+  },
   /** A question that the model goes on without. */
   later: {
     session: "deps", cost: 0.42e12, full: 21, isWorking: true,

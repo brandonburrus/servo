@@ -16,6 +16,9 @@ const CONFIG = new URL("../../shell/tauri.conf.json", import.meta.url);
 const ofScripts = () => readFileSync(new URL("../../shell/script-policy.txt", import.meta.url), "utf8").trim();
 /** The policy of the frame that canvases are shown in. */
 const ofFrames = () => readFileSync(new URL("../../shell/frame-policy.txt", import.meta.url), "utf8").trim();
+/** The policy around the page of a plugin's server, which the query names. */
+const ofLive = (query: string) =>
+  readFileSync(new URL("../../shell/live-policy.txt", import.meta.url), "utf8").trim().replace("PORT", new URLSearchParams(query).get("port")!);
 const TERMINALS = new URL("../../shell/target/debug/terminals-for-tests", import.meta.url).pathname;
 const TYPES: Record<string, string> = {
   ".css": "text/css", ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".ttf": "font/ttf",
@@ -60,7 +63,7 @@ function inPage() {
     isTauri: true,
     __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
     __TAURI_INTERNALS__: {
-      convertFileSrc: () => "/frame.html",
+      convertFileSrc: (name: string) => `/${name || "frame.html"}`,
       metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
       transformCallback: (heard: (it: unknown) => void) => {
         calls.set((last += 1), heard);
@@ -78,11 +81,11 @@ function inPage() {
 }
 
 /** Answer with a file of `folder`. */
-function give(folder: string, path: string, response: ServerResponse) {
+function give(folder: string, path: string, response: ServerResponse, query = "") {
   const file = join(folder, normalize(path));
   if (!existsSync(file) || !statSync(file).isFile()) return void response.writeHead(404).end();
   response.setHeader("Content-Type", TYPES[extname(file)] ?? "application/octet-stream");
-  response.setHeader("Content-Security-Policy", path === "/frame.html" ? ofFrames() : ofScripts());
+  response.setHeader("Content-Security-Policy", path === "/frame.html" ? ofFrames() : path === "/live.html" ? ofLive(query) : ofScripts());
   createReadStream(file).pipe(response);
 }
 
@@ -191,7 +194,7 @@ export class Shell {
   constructor(private readonly host: NodeHost) {
     const csp = policy();
     this.server = createServer(async (request, response) => {
-      const { pathname } = new URL(request.url!, "http://page");
+      const { pathname, search } = new URL(request.url!, "http://page");
       if (pathname === "/heard") {
         response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
         response.write(this.waits.splice(0).join("") || ":\n\n");
@@ -234,7 +237,7 @@ export class Shell {
         response.end(readFileSync(join(PAGE, "index.html"), "utf8").replace("<head>", '<head><script src="/shell.js"></script>'));
         return;
       }
-      give(PAGE, pathname, response);
+      give(PAGE, pathname, response, search);
     });
   }
 
@@ -386,7 +389,7 @@ export class Shell {
       // The page is drawn, so the window can show itself.
       case "drawn": return void (this.isSeen = true);
       case "settings_opened": return this.settings;
-      case "open_link": case "drag": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit": case "show": case "quick_hide":
+      case "open_link": case "reach_canvas": case "drag": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit": case "show": case "quick_hide":
         this.asked.push([name, ...Object.values(args ?? {})].join(" "));
         return;
       default: throw new Error(`The shell has no ${name}`);

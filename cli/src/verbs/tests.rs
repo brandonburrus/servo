@@ -411,6 +411,8 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::PluginAdd,
         HelpTopic::PluginUpdate,
         HelpTopic::PluginRm,
+        HelpTopic::PluginNew,
+        HelpTopic::PluginCheck,
         HelpTopic::PluginDisable,
         HelpTopic::Sandbox,
         HelpTopic::SandboxStatus,
@@ -530,6 +532,8 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::PluginAdd => "plugin add",
             HelpTopic::PluginUpdate => "plugin update",
             HelpTopic::PluginRm => "plugin rm",
+            HelpTopic::PluginNew => "plugin new",
+            HelpTopic::PluginCheck => "plugin check",
             HelpTopic::PluginDisable => "plugin disable",
             HelpTopic::Sandbox => "sandbox",
             HelpTopic::SandboxStatus => "sandbox status",
@@ -777,7 +781,7 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
         (
             &["plugin", "bogus"][..],
             "plugin bogus is not a sub-command (the sub-commands are ls, enable, \
-             disable, add, update, and rm)",
+             disable, add, update, rm, new, and check)",
         ),
         (
             &["config", "bogus"][..],
@@ -817,7 +821,7 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
 fn an_agent_refusal_names_the_verbs_it_covers() {
     assert_eq!(
         Denial::PluginToggle.fail().message(),
-        "servo plugin enable|disable|add|update|rm is not available from a bash tool call (ask the user \
+        "servo plugin enable|disable|add|update|rm|new|check is not available from a bash tool call (ask the user \
          to change plugins; servo plugin ls shows what is on)"
     );
     assert_eq!(
@@ -967,6 +971,8 @@ const LINES: &[&str] = &[
     "plugin add a/b",
     "plugin update",
     "plugin rm a",
+    "plugin new a",
+    "plugin check ./a",
     "sandbox status",
     "mcp ls",
     "mcp tools a",

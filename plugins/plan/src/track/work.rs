@@ -51,7 +51,7 @@ impl Track {
                 (_, Some(why)) => why.clone(),
                 _ => String::new(),
             };
-            let says = format!("{}  {about}", words::line(&task.words, 300));
+            let says = format!("{}  {about}", words::of_task(&task.words));
             self.say(note, says.trim_end());
         }
         let over = self.finish_if_over().await;
@@ -72,7 +72,7 @@ impl Track {
         })?;
         self.say(
             PlanNote::TaskAdded,
-            &format!("{}  added to the plan", task.words),
+            &format!("{}  added to the plan", words::of_task(&task.words)),
         );
         Ok(ends(format!("Added: {}", task.line()), next))
     }

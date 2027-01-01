@@ -11,6 +11,7 @@ mod browser;
 mod bundle;
 mod command;
 mod folder;
+mod gate;
 mod hub;
 mod pages;
 mod store;
@@ -24,7 +25,7 @@ use servo_agent_plugin_sdk::{
 
 use browser::BrowserCommand;
 use command::CanvasCommand;
-use hub::Hub;
+use hub::{Gates, Hub};
 
 pub use folder::page_in;
 
@@ -34,11 +35,14 @@ pub const ID: &str = "canvas";
 /// The plugin.
 #[must_use]
 pub fn plugin() -> Arc<dyn Plugin> {
-    Arc::new(Canvas)
+    Arc::new(Canvas::default())
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Canvas;
+#[derive(Default)]
+struct Canvas {
+    /// They stay when a reload registers all of this again, as the pages do that go through them.
+    gates: Arc<Gates>,
+}
 
 #[async_trait]
 impl Plugin for Canvas {
@@ -56,7 +60,7 @@ impl Plugin for Canvas {
             registry.command(Arc::new(BrowserCommand(link.clone())));
         }
         if let Some(link) = config.host().extension::<CanvasLink>() {
-            let hub = Arc::new(Hub::new(link.clone()));
+            let hub = Arc::new(Hub::new(link.clone(), Arc::clone(&self.gates)));
             registry.service::<dyn SessionCanvases>(hub.clone());
             registry.command(Arc::new(CanvasCommand(hub)));
         }

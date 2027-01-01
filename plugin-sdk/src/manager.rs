@@ -994,6 +994,20 @@ pub trait SessionControl: Send + Sync + 'static {
     async fn waiting(&self) -> usize {
         0
     }
+    /// Whether the session `id` is to go on in a newer version of the host, which was installed
+    /// since.
+    ///
+    /// A frontend asks as often as for [`news`](Self::news). Once that is so, the session has
+    /// nothing to do, and the person is not doing anything either, it calls
+    /// [`move_on`](Self::move_on), closes the session and returns. The default is of a host that
+    /// stays.
+    async fn moves_on(&self, _id: &SessionId) -> bool {
+        false
+    }
+
+    /// Open the session `id` again in that version, once the frontend has returned.
+    fn move_on(&self, _id: &SessionId) {}
+
     /// For which sessions `id` waits, and which wait for it, as `wake` has them do. A
     /// frontend asks as often as for [`news`](Self::news).
     async fn waits(&self, _id: &SessionId) -> SessionWaits {

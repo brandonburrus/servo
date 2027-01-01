@@ -260,6 +260,7 @@ export class Conversation extends Store {
     shows: (name, isFirst) => isFirst && this.panel === null && !this.isPanelOpen && this.showPanel(true, canvasTab(name)),
     goes: (name) => this.showPanel(true, canvasTab(name)),
     fails: (problem) => this.stage.is !== "needs" && this.fail(problem),
+    reaches: async (address) => this.desk.host.reaches?.(address),
   });
   /** The session that the running command changed to. What it sends goes there. */
   private goesOnIn: Conversation | null = null;
@@ -778,6 +779,8 @@ export class Conversation extends Store {
     try {
       const what: Servo.OpenSession = {
         ...(answers ? { answers } : {}), ...(this.browser ? { browser: true } : {}), ...(this.desk.host.frame ? { canvases: true } : {}),
+        // Whenever it is needed again, so that its process can end while nobody looks.
+        reopens: true,
         // A tab that closed and a connection that broke look the same from there.
         ...(this.desk.host.isAway ? { on_lost: "detach" } : {}),
         ...(this.session
@@ -1041,6 +1044,24 @@ export class Conversation extends Store {
     this.close();
     this.stands({ is: "stored" });
     this.server.call("sessions.close", { handle }, () => {});
+  }
+
+  private wasLeft = false;
+  /**
+   * Close it if nobody has looked at it since the last time this was called. What kept it open when it was left,
+   * such as that it was still being opened, can be over without a word.
+   */
+  closeIfLeft() {
+    const isLeft = this.viewers === 0 && this.stage.is === "open" && !this.opening;
+    const wasLeft = this.wasLeft;
+    this.wasLeft = isLeft;
+    if (!isLeft || !wasLeft) return;
+    if (this.isBlank && this.session && !this.isWorking && !this.draft && !this.holdsFiles && this.slash.isIdle) {
+      const { session } = this;
+      void this.end();
+      return this.desk.forgets(this, session);
+    }
+    this.closeIfIdle();
   }
 
   /** Follow an agent no longer. It works on. */

@@ -371,6 +371,11 @@ async fn without_one_the_model_prepares_it_and_servo_opens_it() {
     let turns = world.turns();
     assert_eq!(turns[0].cause, "because you asked for a pull request");
     assert!(
+        turns[0]
+            .asked
+            .is_some_and(|it| it.contains("open a pull request"))
+    );
+    assert!(
         turns[0].text.contains("auto-merge open"),
         "{}",
         turns[0].text

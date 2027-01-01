@@ -429,7 +429,21 @@ async fn the_frame_of_canvases_is_no_part_of_this_address() {
     }
     assert!(!frame.contains("allow-same-origin"), "{frame}");
     let index = running.get("/", &host).await;
-    assert!(index.contains("frame-src 'self'"), "{index}");
+    assert!(index.contains("frame-src 'self';"), "{index}");
+    // The page of a plugin's server goes to that server alone.
+    let live = running.get("/live.html?port=4000", &host).await;
+    let policy = "frame-src http://127.0.0.1:4000; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+    assert!(live.contains(policy), "{live}");
+    for odd in [
+        "",
+        "?port=*",
+        "?port=4000;",
+        "?port=4000%20*",
+        "?port=70000",
+    ] {
+        let live = running.get(&format!("/live.html{odd}"), &host).await;
+        assert!(!live.contains("frame-src"), "{odd}: {live}");
+    }
 }
 
 #[tokio::test]

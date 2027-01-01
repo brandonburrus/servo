@@ -152,6 +152,8 @@ mod provider;
 pub use provider::*;
 mod providers;
 pub use providers::*;
+#[cfg(all(unix, feature = "program"))]
+pub mod program;
 pub mod redaction;
 pub mod resume;
 mod review;
@@ -214,7 +216,8 @@ pub use tokio_util::sync::CancellationToken;
 // Also the name of a type of `protocol`, which is reached there.
 pub use browsing::{Attached as BrowserAttached, BrowserLink, BrowserSurface};
 pub use canvases::{
-    Canvas, CanvasAction, CanvasLink, CanvasSpec, CanvasSurface, CanvasesAttached, SessionCanvases,
+    Canvas, CanvasAction, CanvasLink, CanvasOpened, CanvasSpec, CanvasSurface, CanvasesAttached,
+    SessionCanvases,
 };
 #[cfg(all(test, not(feature = "host")))]
 pub use hooks::SessionState;

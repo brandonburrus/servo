@@ -154,9 +154,13 @@ impl GitHub {
     }
 }
 
-/// A program that says it is servo `version`.
+/// A program that says it is servo `version`, and how it was told to open a session.
 fn program(version: &str) -> String {
-    format!("#!/bin/sh\necho '{version} ({})'\n", target())
+    format!(
+        "#!/bin/sh\ncase $1 in\nsession) echo \"{version} opens: $*\"; sleep 60 ;;\n*) echo \
+         '{version} ({})' ;;\nesac\n",
+        target()
+    )
 }
 
 /// The target of the build under test, which its version line ends with.
@@ -687,6 +691,44 @@ fn an_uninstall_removes_the_program_and_its_data_when_asked() {
 }
 
 #[test]
+fn an_idle_terminal_opens_its_session_again_in_the_version_that_was_installed() {
+    let install = Install::new(GitHub::with(NEWER));
+    install.work.configure(&json!({"update": {"check": false}}));
+    let mut command = install.command_at(&install.program);
+    command.args(["-c", "tui.bash_verbosity=output"]);
+    let mut terminal = Terminal::start_installed(&command);
+    terminal.wait_for("mock/scenario");
+    terminal.enter("say hello");
+    wait_until("a stored session", || {
+        install.work.logs().iter().any(|log| !log.is_empty())
+    });
+    let logs = install.work.logs();
+    let id = logs[0][0]["session_id"].as_str().expect("an id").to_owned();
+    let output = install.servo(&["update"]);
+    assert!(output.status.success(), "{output:?}");
+
+    terminal.press("not yet");
+    terminal.wait_for(&format!(
+        "Servo {NEWER} is installed. This session moves to it the next time it is idle"
+    ));
+    // Longer than it waits for somebody who does nothing.
+    std::thread::sleep(Duration::from_secs(7));
+    assert!(terminal.text().contains("not yet"), "{}", terminal.text());
+    for _ in 0.."not yet".len() {
+        terminal.press("\x7f");
+    }
+    terminal.wait_for(&format!("{NEWER} opens: session resume {id}"));
+    assert!(
+        terminal.text().contains("tui.bash_verbosity"),
+        "{}",
+        terminal.text()
+    );
+    let hosts = fs::read_dir(install.home.join("run/hosts"));
+    assert_eq!(hosts.map_or(0, Iterator::count), 0, "the process ended");
+    terminal.kill();
+}
+
+#[test]
 fn an_open_session_goes_on_after_an_update_and_is_stopped_by_an_uninstall() {
     let install = Install::new(GitHub::with(NEWER));
     let mut terminal = Terminal::start_installed(&install.command_at(&install.program));
@@ -697,10 +739,12 @@ fn an_open_session_goes_on_after_an_update_and_is_stopped_by_an_uninstall() {
     });
     let output = install.servo(&["update"]);
     assert!(output.status.success(), "{output:?}");
-    let on = format!("1 open session goes on with {RUNNING}.");
+    let on = format!("1 open session moves to {NEWER} the next time it is idle.");
     assert!(out(&output).contains(&on), "{output:?}");
     terminal.enter("say hello");
     terminal.wait_for("hello");
+    // What is being written keeps the terminal where it is.
+    terminal.press("and then");
 
     // A run in the foreground is no process that a terminal could join.
     let mock = Mock::start(vec![never()]);

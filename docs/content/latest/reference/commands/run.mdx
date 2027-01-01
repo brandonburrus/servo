@@ -69,7 +69,7 @@ gh issue view 7 | servo run --from acme/app#7 -
 | `--allow <command>`, `--deny <command>` | Add one `permissions.commands` entry for this run. Repeatable. See [Allow or deny a command for one run](#allow-or-deny-a-command-for-one-run). |
 | `--trust` | Trust this project for this run and save nothing. See [Trust a project for one run](#trust-a-project-for-one-run). |
 | `-S`, `--simple` | Run without what you or the project added to Servo. See [Start without your setup](/reference/commands/#start-without-your-setup). |
-| `--plugin <folder>` | Add the plugin in this folder. See [Harness Plugins in TypeScript](/reference/harness-plugins/). Repeatable. |
+| `--plugin <folder>` | Add the plugin in this folder. See [Harness Plugins](/reference/harness-plugins/). Repeatable. |
 | `--max-requests <n>` | Stop after this many model requests. See [Limit what a run spends](#limit-what-a-run-spends). |
 | `--max-tokens <n>` | Stop after this many input and output tokens. |
 | `--max-cost <usd>` | Stop after this many US dollars, such as `0.50`. |
@@ -203,7 +203,7 @@ be gone. Requests to leave the sandbox then follow `--on-ask`.
 
 After that it is a session like any other. Only the spending limits of a run that failed stay for
 the agents that go on, until they are done or you send the session a message. With no terminal
-and nothing to do, the session ends after 10 minutes and is saved.
+and nothing to do, the session ends after 15 minutes and is saved.
 
 ### Questions in a detached run
 

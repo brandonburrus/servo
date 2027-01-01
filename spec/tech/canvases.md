@@ -151,7 +151,7 @@ types what should change. The browser has this, and pages are to get it (`S742`)
 
 ## The frame
 
-Every page runs in a frame that reaches nothing. The page can hold the owner's code, and whatever it can send, it can give
+Every page runs in a frame that reaches nothing, or [only the server of its plugin](#a-page-from-the-plugins-own-server). The page can hold the owner's code, and whatever it can send, it can give
 away.
 
 | Layer | Mac app | Web interface |
@@ -160,7 +160,7 @@ away.
 | A content policy, `default-src 'none'`, that allows only what is in the page | A header | The same header, with `frame-ancestors 'self'` |
 | The app's own policy allows it no other frame | `frame-src servo-canvas:` | `frame-src 'self'` |
 | No way to connect directly to another computer (WebRTC) | Removed before any script runs, in every frame | Removed from the page |
-| Everything that is left goes to a proxy where nobody listens | Yes, for the whole window, which needs no network | Not possible |
+| Everything that is left goes to a proxy that lets only gates through | Yes, for the whole window, which needs no network | Not possible |
 
 `app/shell/frame-policy.txt` has the policy, and a test holds the two to the same one. The file in the frame is
 `app/page/public/frame.html`, which is the same few bytes for whoever asks. There is no camera, microphone, location,
@@ -254,9 +254,48 @@ await joinSession({ about: "The board", canvases: [board] });
 - **Limits**: 60 seconds for `open` and for an action, 10 MB for the page.
 - **The model's command is one line in the prompt** however many canvases there are. `canvas ls` has the line on each.
 
-Planned: a canvas whose page is an address of the plugin's own server (`S1143`).
+### A page from the plugin's own server
 
-A plugin in Rust implements `Canvas` (`spec`, `page`, `open`, `act`) and hands it to the `CanvasLink` of its `HostContext` with
+A page with live data is easiest to write as a small web server, and one that exists already may not have to change at all. So a canvas can
+leave out `page` and say where it is from `open`:
+
+```ts
+const board = createCanvas({
+  name: "board",
+  about: "The pipeline",
+  open: async () => ({ url: `http://127.0.0.1:${(await started()).port}/`, title: "Pipeline" }),
+  close: () => stopped(),                // its tab was closed
+});
+```
+
+- **The app shows it from an address of Servo's**, where a gate in the session's process (`plugins/canvas/src/gate.rs`) passes each request on
+  to that server: pages, `fetch`, event streams, and web sockets
+  ([ADR-0184](../adr/0184-the-page-of-a-plugin-s-server-comes-through-a-gate.md)). The address has to be `http`, with a port, and lead to
+  this computer.
+- **The page reaches that server and nothing else.** The gate gives it a policy with only its own address, beside one that the server has.
+  It is in a frame inside of another, `live.html`, which comes with a policy that names this one port (`app/shell/live-policy.txt`), so the
+  page cannot leave for anything else either. The Mac app's proxy lets through the gates of its canvases alone. A library from a CDN has
+  to come from the plugin's server, and what was kept out is listed as an error.
+- **The gate answers only the page.** It wants its own name in `Host` and its own origin in what a page sends, and refuses what another site
+  in the owner's browser starts, because the plugin's server takes every request for one of its own page. Cookies are not passed on.
+- **It has no `servo`.** A small script that the gate puts in front of the page tells the app its errors, its text for `canvas read`, and its
+  links to other sites, which are shown before they open. Where the server's own policy forbids that script, only those are missing.
+- **It comes back.** When the program or the session was started again, `open` is called with what it was opened with last, and the page is loaded
+  from the new server.
+- **On another computer** the web interface says that the canvas can be shown only where Servo runs.
+
+### Extensions for Copilot
+
+A folder with an `extension.mjs` is a plugin too, so `servo --plugin .github/extensions/board` runs an extension for GitHub Copilot as it is. Its
+`import` of `@github/copilot-sdk/extension` leads to `copilot.js` in the SDK, which makes its canvases, tools, and slash commands those of a
+plugin of Servo. It needs Node.
+
+- **Names** become lower-case letters, digits, and hyphens, such as `get-count` for `getCount`. Its handlers get them as they were.
+- **There is one of each canvas**, so its `instanceId` is always its `id`.
+- **Of the session** it has `send`, `sendAndWait`, `log`, `ui.confirm`, `ui.select`, `ui.input`, and the events for a message, and for the start and the
+  end of a turn. All else fails with a line that names it. Its hooks are not called, and a warning says so.
+
+A plugin in Rust implements `Canvas` (`spec`, `page`, `open`, `act`, `closed`) and hands it to the `CanvasLink` of its `HostContext` with
 `offer`. The messages to a program are in the [protocol](protocols.md#external-plugin-protocol).
 
 ## Views of MCP servers, planned

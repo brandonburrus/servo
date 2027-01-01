@@ -41,6 +41,28 @@ test("several questions are answered one after another, and one that waits is op
   await until("it is closed again", () => !!document.querySelector(".qlater"));
 });
 
+test("a question in Markdown has its diagram and what it asks in view, also where there is little room", async () => {
+  await open("scene=written");
+  await until("the diagram is drawn", () => !!document.querySelector(".qmd [data-dia=drawn] svg[role=img]"));
+  await isLevel("a question in Markdown");
+  for (const [width, height] of [[1440, 900], [900, 620]] as const) {
+    await page.size(width, height);
+    const [title, last, top] = await page.run(() => [
+      document.querySelector(".ask h2")!.textContent, document.querySelector(".ask .choice:last-child")!.getBoundingClientRect().bottom - innerHeight, document.querySelector(".ask")!.getBoundingClientRect().top,
+    ] as const);
+    expect(title).toBe("Which way should an upload take?");
+    expect(last, `the choices at ${height}`).toBeLessThan(0);
+    expect(top, `the card at ${height}`).toBeGreaterThan(0);
+  }
+  await isLevel("a question in Markdown in a small window");
+  await open("scene=drawn");
+  await until("the preview is a diagram", () => !!document.querySelector(".qpm [data-dia=drawn]"));
+  await isLevel("a choice that is drawn");
+  await click(".ask .choice", "Begin again");
+  await until("the preview is a table", () => !!document.querySelector(".qpm table"));
+  await isLevel("a choice with a table");
+});
+
 test("what a command began is a card, also where there is little room", async () => {
   await open("scene=began&widgets=line");
   await until("the widget is in its card", () => !!document.querySelector(".sym .syo.on .syw") && document.querySelectorAll(".sym").length === 8);

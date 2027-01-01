@@ -6,7 +6,7 @@ use servo_agent_plugin_sdk::packages::{
     PackageSetting, PackageState, PackageUpdate,
 };
 
-use super::super::tests::{MANIFEST, SERVERS, SKILL, World};
+use super::super::tests::{MANIFEST, SERVERS, SKILL, World, own};
 use super::Owned;
 
 /// The `demo` of `world`, as the page shows it before it is installed.
@@ -152,4 +152,25 @@ async fn what_cannot_be_done_says_so_without_a_command_to_type() {
     let found = owned.find_package("./demo", None, world.root()).await;
     let error = found.unwrap_err().to_string();
     assert!(error.contains("part of Servo"), "{error}");
+}
+
+#[tokio::test]
+async fn a_plugin_for_servo_itself_is_shown_with_what_it_can_do() {
+    let world = own();
+    let owned = Owned::new(world.context().sources);
+    let found = owned.find_package("./deploys", None, world.root()).await;
+    let PackageFound::One(offer) = found.unwrap() else {
+        panic!("it is one")
+    };
+    let harness = offer.about().harness.clone().unwrap();
+    assert_eq!(harness.line, "node plugin.ts");
+    assert_eq!(
+        (harness.tools, harness.canvases),
+        (vec!["deploys".to_owned()], vec!["Releases".to_owned()])
+    );
+    assert_eq!(harness.can.len(), 2);
+    offer.install(PackageAnswers::default()).await.unwrap();
+    let listed = owned.packages().await.unwrap().remove(0);
+    assert!(listed.about.harness.is_some());
+    assert_eq!(listed.missing, ["DEPLOYS_TOKEN"]);
 }

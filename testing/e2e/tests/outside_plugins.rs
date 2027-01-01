@@ -254,4 +254,326 @@ fn the_examples_of_the_guide_start() {
         let mock = Mock::start(vec![says("hello")]);
         work.succeeds(&mock, &["run", "--plugin", &folder, "hi"]);
     }
+
+    let in_python = guide.split("```python\n").nth(1).expect("one in Python");
+    let in_python = in_python.split("```").next().expect("its end");
+    let folder = work.home.join("plugins/python");
+    std::fs::create_dir_all(&folder).expect("a folder for the plugin");
+    std::fs::write(folder.join("plugin.py"), in_python).expect("the plugin is written");
+    let mock = Mock::start(vec![runs("terraform apply"), says("no")]);
+    let folder = folder.to_string_lossy();
+    work.succeeds(&mock, &["run", "--plugin", &folder, "hi"]);
+    let told = told(&mock.requests()[1], "tool").concat();
+    assert!(told.contains("Only CI applies"), "{told}");
+
+    let in_rust = guide.split("```rust\n").nth(1).expect("one in Rust");
+    let in_rust = in_rust.split("```").next().expect("its end");
+    let compiled = include_str!("../src/bin/plugin-in-rust.rs");
+    assert!(
+        compiled.ends_with(in_rust),
+        "the guide has the one that is compiled"
+    );
+}
+
+/// Puts `program` where a plugin in Rust has it once it is built.
+fn built(program: &str, folder: &std::path::Path, name: &str) {
+    std::fs::create_dir_all(folder.join("bin")).expect("a folder for the program");
+    std::fs::copy(program, folder.join("bin").join(name)).expect("the program is copied");
+}
+
+#[test]
+fn a_plugin_in_rust_adds_a_tool_a_hook_and_a_slash_command() {
+    let work = workspace();
+    let folder = work.home.join("plugins/deploys");
+    built(env!("CARGO_BIN_EXE_plugin-in-rust"), &folder, "deploys");
+    let package = json!({ "servo": { "command": ["./bin/deploys"] } });
+    std::fs::write(folder.join("package.json"), package.to_string()).expect("it is written");
+    let folder = folder.to_string_lossy();
+    let mock = Mock::start(vec![
+        runs("deploys --service api && deploys --service web | grep looked_up"),
+        runs("terraform apply"),
+        says("done"),
+    ]);
+    work.succeeds(&mock, &["run", "--plugin", &folder, "look"]);
+    let told = told(&mock.requests()[2], "tool");
+    assert!(told[0].contains("\"service\": \"api\""), "{told:#?}");
+    assert!(told[0].contains("\"looked_up\": 2"), "{told:#?}");
+    assert!(told[1].contains("Only CI applies"), "{told:#?}");
+
+    let mock = Mock::start(vec![says("deployed it")]);
+    let mut terminal = work.terminal(&mock, &["--plugin", &folder]);
+    terminal.enter("/deploy web");
+    terminal.wait_for("deployed it");
+    terminal.wait_for("Deploying web");
+}
+
+#[test]
+fn a_new_plugin_in_rust_can_be_installed_without_what_built_it() {
+    let work = workspace();
+    let mock = Mock::start(vec![runs("count-words --file notes.txt"), says("done")]);
+    work.write("notes.txt", "one two three");
+    work.succeeds(&mock, &["plugin", "new", "count-words", "--rust"]);
+    let early = stderr(&work.servo(&mock, &["plugin", "check", "./count-words"]));
+    assert!(
+        early.contains("./bin/count-words is not there, so build"),
+        "{early}"
+    );
+    let folder = work.project.join("count-words");
+    built(
+        env!("CARGO_BIN_EXE_new-plugin-in-rust"),
+        &folder,
+        "count-words",
+    );
+    work.write("count-words/target/CACHEDIR.TAG", "");
+    work.write("count-words/target/release/large", "");
+    work.succeeds(&mock, &["plugin", "check", "./count-words"]);
+    work.succeeds(&mock, &["plugin", "add", "./count-words", "--yes"]);
+    work.succeeds(&mock, &["run", "count"]);
+    let told = told(&mock.requests()[1], "tool");
+    assert!(told[0].contains("\"words\": 3"), "{told:#?}");
+}
+
+#[test]
+fn an_installed_plugin_is_in_every_session_and_held_to_what_was_shown() {
+    let work = workspace();
+    let folder = plugin(&work, "deploys", DEPLOYS);
+    let about = std::path::Path::new(&folder).join("package.json");
+    let package = json!({
+        "name": "deploys", "version": "1.0.0", "type": "module", "main": "plugin.ts",
+        "servo": {"uses": ["turns", "shell"], "adds": {}},
+    });
+    std::fs::write(&about, package.to_string()).expect("the package is written");
+
+    let mock = Mock::start(vec![says("without it")]);
+    let wrong = work.servo(&mock, &["plugin", "check", &folder]);
+    assert_eq!(wrong.status.code(), Some(1), "{}", stderr(&wrong));
+    work.succeeds(&mock, &["plugin", "add", &folder, "--yes"]);
+    // It adds more than its `package.json` said, so the session goes on without it.
+    let without = work.succeeds(&mock, &["run", "look"]);
+    assert!(stderr(&without).contains("deploys"), "{}", stderr(&without));
+    let prompt = told(&mock.requests()[0], "system").concat();
+    assert!(!prompt.contains("on Fridays"), "{prompt}");
+
+    work.succeeds(&mock, &["plugin", "rm", "deploys", "--yes"]);
+    work.succeeds(&mock, &["plugin", "check", &folder, "--write"]);
+    work.succeeds(&mock, &["plugin", "check", &folder]);
+    let shown = work.succeeds(&mock, &["plugin", "add", &folder, "--yes"]);
+    let shown = String::from_utf8_lossy(&shown.stdout).into_owned() + &stderr(&shown);
+    assert!(shown.contains("It runs as you"), "{shown}");
+    let mock = Mock::start(vec![runs("deploys --service api"), says("done")]);
+    work.succeeds(&mock, &["run", "look"]);
+    let asked = mock.requests();
+    let prompt = told(&asked[0], "system").concat();
+    assert!(prompt.contains("on Fridays"), "{prompt}");
+    let told = told(&asked[1], "tool");
+    assert!(told[0].contains("\"ran\": 0"), "{told:#?}");
+}
+
+const KEEPER: &str = r##"
+import { joinSession } from "servo-agent-plugin-sdk";
+
+const session = await joinSession({
+  about: "Keep the conversation short",
+  tools: [{
+    name: "keeper",
+    about: "Keep what was found",
+    async run() {
+      const saved = await session.shell.run(`memory save port 'Staging is on port 8443' <<'END'
+It is in the config of the proxy.
+END
+hello`);
+      const jobs = await session.shell.run("job list");
+      return { saved, jobs };
+    },
+  }, { name: "hello", about: "Greet", run: () => "hello from the plugin" }],
+});
+session.on("turn.ended", async () => {
+  const { messages } = await session.context();
+  await session.summarizeMessages([messages[0].id], "They asked for the port.");
+  await session.status.set("made shorter");
+});
+"##;
+
+#[test]
+fn a_plugin_uses_the_commands_of_servo_and_changes_what_the_model_reads() {
+    let work = workspace();
+    let folder = plugin(&work, "keeper", KEEPER);
+    let mock = Mock::start(vec![
+        runs("keeper"),
+        says("found it"),
+        runs("memory show port"),
+        says("done"),
+    ]);
+    let mut terminal = work.terminal(&mock, &["--plugin", &folder]);
+    terminal.enter("a long question about the port");
+    terminal.wait_for("made shorter");
+    terminal.enter("and then");
+    terminal.wait_for("done");
+    let asked = mock.requests();
+    let kept = told(&asked[1], "tool").concat();
+    assert!(kept.contains("hello from the plugin"), "{kept}");
+    assert!(!kept.contains("Usage: servo"), "{kept}");
+    let shown = told(&asked[3], "tool").concat();
+    assert!(shown.contains("config of the proxy"), "{shown}");
+    let later = asked[2].to_string();
+    assert!(later.contains("They asked for the port."), "{later}");
+    assert!(!later.contains("a long question"), "{later}");
+}
+
+#[test]
+fn an_installed_plugin_has_the_commands_of_servo_only_when_it_says_so() {
+    for (uses, has) in [
+        (json!(["shell", "conversation"]), false),
+        (json!(["shell", "conversation", "servo"]), true),
+    ] {
+        let work = workspace();
+        let folder = plugin(&work, "keeper", KEEPER);
+        let about = std::path::Path::new(&folder).join("package.json");
+        let package = json!({
+            "name": "keeper", "version": "1.0.0", "type": "module", "main": "plugin.ts",
+            "servo": {"uses": uses, "adds": {"tools": ["keeper", "hello"]}},
+        });
+        std::fs::write(&about, package.to_string()).expect("the package is written");
+        let mock = Mock::start(vec![runs("keeper"), says("done")]);
+        work.succeeds(&mock, &["plugin", "add", &folder, "--yes"]);
+        work.succeeds(&mock, &["run", "look"]);
+        let kept = told(&mock.requests()[1], "tool").concat();
+        assert_eq!(kept.contains("hello from the plugin"), has, "{kept}");
+    }
+}
+
+const IN_PYTHON: &str = r#"
+import asyncio
+import subprocess
+import time
+from typing import Annotated, Literal
+
+from servo_agent_plugin_sdk import (
+    Change, CommandContext, Hooks, PluginError, Refuse, ToolContext, command, join_session, tool,
+)
+
+@tool
+async def deploys(
+    service: Annotated[str, "Which one"],
+    context: ToolContext,
+    replicas: int = 1,
+    where: Literal["test", "prod"] = "test",
+) -> dict:
+    """Show what runs where
+
+    Ask it before a deployment."""
+    print("this is for nobody")
+    subprocess.run(["echo", "nor this"])
+    if service == "gone":
+        raise PluginError("there is no service gone")
+    store = context.session.store.project
+    count = await store.get("count", 0) + 1
+    await store.set("count", count)
+    ran = await context.session.shell.run("pwd", about="see where it is")
+    return {"service": service, "replicas": replicas, "where": where, "count": count, "ran": ran.exit_code}
+
+@tool(reads=True)
+def slow(seconds: float) -> str:
+    """Wait"""
+    time.sleep(seconds)
+    return "waited"
+
+async def before(call):
+    if "rm -rf" in call.line:
+        return Refuse("nothing is removed here")
+    if call.line == "echo old":
+        return Change("echo new")
+    if call.line == "echo broken":
+        raise ValueError("no idea")
+
+def after(result):
+    if "hunter2" in result.text:
+        return Change(result.text.replace("hunter2", "[hidden]"))
+
+@command(usage="[service]")
+async def deploy(args: str, context: CommandContext):
+    """Deploy a service"""
+    service = args or await context.ui.pick("Which service?", ["api", "web"])
+    await context.session.status.set(f"deploying {service}")
+    await context.session.send(f"Deploy {service}.", cause="/deploy")
+    return f"Asked for **{service}**."
+
+async def main():
+    session = await join_session(
+        about="What is deployed", prompt="Deployments of this company are on Fridays.",
+        tools=[deploys, slow], hooks=Hooks(tool_before=before, tool_after=after), commands=[deploy],
+    )
+    await session.closed()
+
+asyncio.run(main())
+"#;
+
+/// The folder of the same plugin in Python.
+fn in_python(work: &Workspace) -> String {
+    let folder = work.home.join("plugins/deploys");
+    std::fs::create_dir_all(&folder).expect("a folder for the plugin");
+    std::fs::write(folder.join("plugin.py"), IN_PYTHON).expect("the plugin is written");
+    folder.to_string_lossy().into_owned()
+}
+
+#[test]
+fn a_plugin_in_python_does_what_one_in_typescript_does() {
+    let work = workspace();
+    let folder = in_python(&work);
+    let mock = Mock::start(vec![
+        runs("deploys --service 'a\u{2028}pi' --replicas 3 --where prod"),
+        runs("deploys --service gone"),
+        runs("deploys"),
+        runs("rm -rf build"),
+        runs("echo old"),
+        runs("echo broken"),
+        runs("echo hunter2"),
+        runs("slow --seconds 0.1 & deploys --service web | grep count; wait"),
+        says("done"),
+    ]);
+    work.succeeds(&mock, &["run", "--plugin", &folder, "look"]);
+    let asked = mock.requests();
+    let prompt = told(&asked[0], "system").concat();
+    assert!(prompt.contains("on Fridays"), "{prompt}");
+    assert!(prompt.contains("Show what runs where"), "{prompt}");
+    let told = told(&asked[8], "tool");
+    assert!(told[0].contains("\"replicas\": 3"), "{told:#?}");
+    assert!(told[0].contains("\"where\": \"prod\""), "{told:#?}");
+    assert!(told[0].contains("\"ran\": 0"), "{told:#?}");
+    assert!(told[1].contains("there is no service gone"), "{told:#?}");
+    assert!(told[2].contains("service"), "{told:#?}");
+    assert!(told[3].contains("nothing is removed here"), "{told:#?}");
+    assert!(told[4].contains("new"), "{told:#?}");
+    assert!(!told[5].starts_with("broken"), "{told:#?}");
+    assert!(told[6].contains("[hidden]"), "{told:#?}");
+    assert!(told[7].contains("\"count\": 2"), "{told:#?}");
+    assert!(told[7].contains("waited"), "{told:#?}");
+}
+
+#[test]
+fn a_slash_command_in_python_picks_shows_a_status_and_starts_a_turn() {
+    let work = workspace();
+    let folder = in_python(&work);
+    let mock = Mock::start(vec![says("deployed it")]);
+    let mut terminal = work.terminal(&mock, &["--plugin", &folder]);
+    terminal.enter("/deploy");
+    terminal.wait_for("Which service?");
+    terminal.press("\x1b[B");
+    terminal.press("\r");
+    terminal.wait_for("Asked for web.");
+    terminal.wait_for("deployed it");
+    terminal.wait_for("deploying web");
+}
+
+#[test]
+fn a_new_plugin_in_python_can_be_installed() {
+    let work = workspace();
+    let mock = Mock::start(vec![runs("words --file notes.txt"), says("done")]);
+    work.write("notes.txt", "one two three");
+    work.succeeds(&mock, &["plugin", "new", "words", "--python"]);
+    work.succeeds(&mock, &["plugin", "check", "./words"]);
+    work.succeeds(&mock, &["plugin", "add", "./words", "--yes"]);
+    work.succeeds(&mock, &["run", "count"]);
+    let told = told(&mock.requests()[1], "tool");
+    assert!(told[0].contains("\"words\": 3"), "{told:#?}");
 }

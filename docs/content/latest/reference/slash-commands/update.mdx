@@ -14,11 +14,11 @@ It never installs a release candidate.
 ```
 
 ```text
-Updated Servo 0.21.0 to 0.22.0. Start servo again to use it
+Updated Servo 0.21.0 to 0.22.0. This session moves to it the next time it is idle
 ```
 
-Every open session goes on with the version it started with, and so does the
-terminal you typed it in. `Esc` cancels an update. One that is canceled or fails
+Every open session [moves to the new version](/docs/use/detach/#when-you-update-servo)
+the next time it has nothing to do, so no work is interrupted. `Esc` cancels an update. One that is canceled or fails
 leaves the installed version as it was.
 
 ## Automatic updates
@@ -35,7 +35,7 @@ When they are on, Servo looks for a new version when a terminal starts, at most
 once a day, and installs it in the background. One line tells you:
 
 ```text
-Servo was updated to 0.22.0. Start servo again to use it
+Servo was updated to 0.22.0. This session moves to it the next time it is idle
 ```
 
 It looks even when [`update.check`](/reference/configuration/config-json/#update)

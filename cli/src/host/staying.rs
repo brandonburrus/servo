@@ -10,6 +10,8 @@ use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 
+use super::newest::Newest;
+
 /// How often the session is looked at while nobody is there. No event says that it has become
 /// empty.
 const LOOK: Duration = Duration::from_millis(250);
@@ -17,7 +19,8 @@ const LOOK: Duration = Duration::from_millis(250);
 /// How long a host waits for whoever it needs.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Patience {
-    /// How long an empty session that no surface shows stays.
+    /// How long an empty session that no surface holds stays. A slash command that is at work
+    /// with nobody there has as long too, and then counts as one that hangs.
     pub(super) empty: Duration,
     /// How long the terminal that the host was started for has to arrive. It can be killed
     /// before it does.
@@ -39,7 +42,7 @@ impl Patience {
 impl Default for Patience {
     fn default() -> Self {
         Self {
-            empty: Duration::from_secs(10 * 60),
+            empty: Duration::from_secs(15 * 60),
             first: Duration::from_secs(60),
             owned: false,
         }
@@ -57,9 +60,11 @@ pub(super) struct Staying {
     /// What the user has a session do whose last terminal is lost. It reads a file.
     pub(super) on_disconnect: Arc<dyn Fn() -> OnDisconnect + Send + Sync>,
     pub(super) patience: Patience,
+    /// Whether a newer Servo was installed meanwhile.
+    pub(super) newest: Newest,
 }
 
-/// Since when the session is empty with nobody there, and what had been done in it by then.
+/// Since when the session is empty with nobody there who holds it, and what had been done in it by then.
 struct Empty {
     since: Instant,
     done: Done,
@@ -67,6 +72,9 @@ struct Empty {
 
 /// How far a session has come: whether it was used at all, and the turn that ended last.
 type Done = (bool, Option<TurnId>);
+
+/// Whether somebody is there for whom a session with nothing to do stays.
+type Held = fn(&Attendance) -> bool;
 
 /// What came of doing what the user wants done when the last terminal is lost.
 enum Lost {
@@ -105,6 +113,8 @@ impl Staying {
         // Whether what the user wants done for the terminal that was lost last is done.
         let mut settled = false;
         let begun = Instant::now();
+        // Since when no surface holds the session.
+        let mut alone: Option<Instant> = None;
         loop {
             // Somebody else ended it. What it is served with can be held for longer, by the
             // session that it took the place of.
@@ -117,7 +127,7 @@ impl Staying {
             }
             let now = *self.attendance.borrow_and_update();
             if now.surfaces > 0 {
-                (empty, settled) = (None, false);
+                settled = false;
             } else {
                 let gone = match self.patience.owned {
                     true => now.left.is_some() || begun.elapsed() >= self.patience.first,
@@ -130,10 +140,24 @@ impl Staying {
                         Lost::NotAlone => {}
                     }
                 }
-                empty = self.empty_since(empty);
+            }
+            let used = self.session.standing().used;
+            let renews = used && !self.patience.owned && self.newest.is_newer().await;
+            let held: Held = match (used, renews) {
+                // Nothing of it is stored, so no surface could open it again.
+                (false, _) => |now| now.surfaces > 0,
+                (true, false) => |now| now.holding > 0,
+                (true, true) => |now| now.pinning > 0,
+            };
+            if held(&now) {
+                (empty, alone) = (None, None);
+            } else {
+                let alone = *alone.get_or_insert_with(Instant::now);
+                let hangs = alone.elapsed() >= self.patience.empty;
+                empty = self.empty_since(empty, hangs);
                 if let Some(Empty { since, done }) = &empty
-                    && since.elapsed() >= self.stays(done, now)
-                    && self.ends_empty(done.clone()).await
+                    && (renews || since.elapsed() >= self.stays(done, now))
+                    && self.ends_empty(done.clone(), hangs, held).await
                 {
                     return (EndReason::Completed, None);
                 }
@@ -148,10 +172,11 @@ impl Staying {
         }
     }
 
-    /// How long a session stays that is empty and that no surface shows.
+    /// How long a session stays that is empty and that no surface holds.
     fn stays(&self, (used, _): &Done, now: Attendance) -> Duration {
         let Patience { empty, first, .. } = self.patience;
         match (now.left, used) {
+            (_, true) if now.surfaces > 0 => empty,
             (Some(_), true) => empty,
             // There is nothing in it to come back to.
             (Some(_), false) => Duration::ZERO,
@@ -162,8 +187,8 @@ impl Staying {
 
     /// Since when the session is empty. Whatever is done in it starts that over, however
     /// short it was.
-    fn empty_since(&self, before: Option<Empty>) -> Option<Empty> {
-        let done = done_when_empty(&*self.session, &self.attendance)?;
+    fn empty_since(&self, before: Option<Empty>, hangs: bool) -> Option<Empty> {
+        let done = done_when_empty(&*self.session, &self.attendance, hangs)?;
         Some(match before {
             Some(empty) if empty.done == done => empty,
             _ => Empty {
@@ -173,14 +198,14 @@ impl Staying {
         })
     }
 
-    /// Take nobody and nothing more in, if the session is still empty and nothing was done in
-    /// it since `done`.
-    async fn ends_empty(&self, done: Done) -> bool {
+    /// Take nobody and nothing more in, if the session is still empty, nothing was done in
+    /// it since `done`, and it is not `held` by a surface.
+    async fn ends_empty(&self, done: Done, hangs: bool, held: Held) -> bool {
         let (session, attendance) = (Arc::clone(&self.session), self.attendance.clone());
         let closer = self.closer.clone();
-        let still = move || done_when_empty(&*session, &attendance) == Some(done);
+        let still = move || done_when_empty(&*session, &attendance, hangs) == Some(done);
         self.door
-            .shut(async move { closer.shut_if(still).await })
+            .shut(held, async move { closer.shut_if(still).await })
             .await
     }
 
@@ -210,7 +235,7 @@ impl Staying {
             }
             _ => return Lost::GoesOn,
         }
-        if !self.door.shut(async { true }).await {
+        if !self.door.shut(|now| now.surfaces > 0, async { true }).await {
             return Lost::NotAlone;
         }
         let reason = match last {
@@ -221,13 +246,15 @@ impl Staying {
     }
 }
 
-/// How far `session` has come, unless something is at work in it.
+/// How far `session` has come, unless something is at work in it. A slash command is not when
+/// it `hangs`.
 fn done_when_empty(
     session: &dyn SessionHandle,
     attendance: &watch::Receiver<Attendance>,
+    hangs: bool,
 ) -> Option<Done> {
     let standing = session.standing();
-    let at_work = attendance.borrow().commands > 0;
+    let at_work = !hangs && attendance.borrow().commands > 0;
     let last = session.activity().last.map(|turn| turn.turn_id.clone());
     (standing.empty && !at_work).then_some((standing.used, last))
 }

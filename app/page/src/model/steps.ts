@@ -48,3 +48,9 @@ export function previewOf(preview: string): { text: string; language: string | n
   if (!fence || last?.trimEnd() !== fence || first!.slice(fence.length).includes("`") || body.some((line) => line.trimStart().startsWith(fence))) return whole;
   return { text: body.join("\n"), language: first!.slice(fence.length).trim().split(/\s+/)[0] || null };
 }
+
+/** Whether `preview`, which is Markdown, is more than one block of code. A diagram is. */
+export function isWritten(preview: string): boolean {
+  const { text, language } = previewOf(preview);
+  return language?.toLowerCase() === "mermaid" || text === preview;
+}

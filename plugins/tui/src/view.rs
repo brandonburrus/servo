@@ -43,6 +43,7 @@ use crate::app::grant::Grant;
 use crate::app::hovering::Hover;
 use crate::app::modal::Shown;
 use crate::app::recall::Recall;
+use crate::app::steps::Text;
 use crate::app::{
     Above, Aimed, App, Approval, Attachment, AttachmentKind, Block, BlocksRef, Browse, Front,
     NoteKind, Opened, Question, Reveal, Spot, Status, Stood, Summary, Tool, ToolState, TurnEnd,
@@ -5303,8 +5304,16 @@ fn question_lines(view: &View<'_>, inner: usize) -> Vec<Piece> {
     let told = &question.look.lines;
     // The edge of the box says it already.
     if told.is_empty() || text != question_label(question) {
-        let rows = question_words(&text, inner);
-        lines.extend(rows.into_iter().map(|row| said(row, Role::Prose)));
+        match question.look.markdown {
+            true => {
+                let rows = steps::written(question, Text::Words, &text, inner, palette);
+                lines.extend(rows.iter().cloned());
+            }
+            false => {
+                let rows = question_words(&text, inner);
+                lines.extend(rows.into_iter().map(|row| said(row, Role::Prose)));
+            }
+        }
         if !told.is_empty() {
             lines.push(Piece::new());
         }
@@ -5574,19 +5583,30 @@ fn choice_rows(question: &Question) -> Vec<ChoiceRow> {
 
 /// What the question says of the selected choice, in as many rows as the longest of these
 /// texts takes, so that the box keeps its height while the selection moves.
-fn choice_detail(question: &Question, inner: usize) -> Vec<String> {
-    let of = |detail: &String| match detail.trim().is_empty() {
-        true => Vec::new(),
-        false => wrap(&servo_agent_plugin_sdk::without_escapes(detail), inner),
+fn choice_detail(question: &Question, inner: usize, palette: &Palette) -> Vec<Piece> {
+    let of = |(at, detail): (usize, &String)| {
+        let detail = servo_agent_plugin_sdk::without_escapes(detail);
+        if detail.trim().is_empty() {
+            return Vec::new();
+        }
+        if question.look.markdown {
+            return steps::written(question, Text::Detail(at), &detail, inner, palette).to_vec();
+        }
+        let mut rows = wrap(&detail, inner);
+        for row in rows.iter_mut().skip(1) {
+            row.drain(..row.len() - row.trim_start().len());
+        }
+        let dim = palette.style(Role::Dim);
+        let rows = rows.into_iter().map(|row| vec![Span::styled(row, dim)]);
+        rows.collect()
     };
-    let details = question.look.details.iter();
-    let height = details.map(|it| of(it).len()).max().unwrap_or_default();
-    let on = question.look.details.get(question.pick);
-    let mut rows = on.map(of).unwrap_or_default();
-    rows.resize(height, String::new());
-    for row in rows.iter_mut().skip(1) {
-        row.drain(..row.len() - row.trim_start().len());
-    }
+    let mut details: Vec<_> = question.look.details.iter().enumerate().map(of).collect();
+    let height = details.iter().map(Vec::len).max().unwrap_or_default();
+    let mut rows = match question.pick < details.len() {
+        true => details.swap_remove(question.pick),
+        false => Vec::new(),
+    };
+    rows.resize(height, Piece::new());
     rows
 }
 
@@ -5600,32 +5620,35 @@ fn question_rows(view: &View<'_>, width: usize, most: usize) -> usize {
     if question.is_covering() {
         return 1;
     }
-    let wanted = steps::Shares::wanted(question, width, |inner| question_needs(view, inner));
+    let wanted = steps::Shares::wanted(question, width, view.palette, |inner, least| {
+        question_needs(view, question_inner(width), inner, least)
+    });
     wanted.min(most.max(1)).max(1)
 }
 
-/// How many rows the question or its summary takes at a width of `inner`.
-fn question_needs(view: &View<'_>, inner: usize) -> usize {
+/// How many rows the question or its summary takes at a width of `whole`, when its answers
+/// have `inner` of it and at least `least` rows.
+fn question_needs(view: &View<'_>, whole: usize, inner: usize, least: usize) -> usize {
     let Some(question) = view.question else {
         return 1;
     };
     if question.in_summary() {
-        return steps::summary(question, inner, view.palette).len();
+        return steps::summary(question, whole, view.palette).len();
     }
-    let q_rows = question_lines(view, inner).len();
+    let q_rows = question_lines(view, whole).len();
     let body = if question.is_choice() {
         let context = question_input(&question.context, inner).lines.len().max(1);
         let context = match question.look.only_choices {
             true => 0,
             false => 1 + context,
         };
-        let detail = choice_detail(question, inner).len();
+        let detail = choice_detail(question, inner, view.palette).len();
         let detail = detail + usize::from(detail > 0);
         choice_rows(question).len() + detail + usize::from(question.blank) + context
     } else {
         question_answer(question, inner).lines.len().max(1)
     };
-    q_rows.max(1) + 1 + body
+    q_rows.max(1) + 1 + body.max(least)
 }
 
 /// A line of the question, marked with an ellipsis when later lines fell outside
@@ -5678,8 +5701,8 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
     let width = area.width as usize;
     let palette = view.palette;
     let border = palette.style(Role::Dim);
-    let shares = steps::Shares::of(question, width, rows.max(1), |inner| {
-        question_needs(view, inner)
+    let shares = steps::Shares::of(question, width, rows.max(1), palette, |inner, least| {
+        question_needs(view, question_inner(width), inner, least)
     });
     let (inner, lead) = (shares.inner, shares.head);
     let label = match question.in_summary() {
@@ -5742,36 +5765,24 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
         frame.render_widget(Paragraph::new(drawn), area);
         return;
     }
-    let beside = shares.beside.map(|wide| {
-        let place = Rect {
-            x: area.x + (FIELD_INSET + inner + GAP) as u16,
-            y: area.y + 1 + lead as u16,
-            width: wide as u16,
-            height: shares.main as u16,
-        };
-        steps::preview(question, wide, shares.main, place, palette)
-    });
     let rows = shares.main;
-    // What is written and marked in the box ends where a preview begins.
+    // What is marked in the box ends where a preview begins.
     let main = Rect {
         y: area.y + lead as u16,
-        width: match beside.is_some() {
+        width: match shares.beside.is_some() {
             true => (inner + FIELD_INSET * 2) as u16,
             false => area.width,
         },
         height: (rows + 2) as u16,
         ..area
     };
-    let q_lines = question_lines(view, inner);
+    let q_lines = question_lines(view, whole);
     let choice = question.is_choice();
     let choice_lines: Vec<Vec<(String, Role)>> = (0..question.choices.len())
         .map(|index| question_choice(view, index, inner))
         .collect();
     let laid = choice_rows(question);
-    let detail: Vec<Piece> = choice_detail(question, inner)
-        .into_iter()
-        .map(|line| vec![Span::styled(line, palette.style(Role::Dim))])
-        .collect();
+    let detail = choice_detail(question, inner, palette);
     let detail_total = detail.len() + usize::from(!detail.is_empty());
     let answer = question_answer(question, inner);
     let takes_context = choice && !question.look.only_choices;
@@ -5798,6 +5809,8 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
     } else {
         answer.lines.len().max(1)
     };
+    // A preview beside the choices needs its rows too.
+    let body_total = body_total.max(steps::beside(question, shares.beside, palette));
     let gap = usize::from(rows >= 3 && !q_lines.is_empty() && body_total > 0);
     let available = rows.saturating_sub(gap);
     let mut body_rows = body_total.min((available / 2).max(1)).min(available);
@@ -5863,13 +5876,28 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
             .unwrap_or(0)
     };
     let body_start = q_rows + gap;
+    let beside = shares.beside.map(|wide| {
+        let place = Rect {
+            x: area.x + (FIELD_INSET + inner + GAP) as u16,
+            y: area.y + (1 + lead + body_start) as u16,
+            width: wide as u16,
+            height: body_rows as u16,
+        };
+        steps::preview(question, wide, body_rows, place, palette)
+    });
+    let place = Rect {
+        y: area.y + 1 + lead as u16,
+        height: q_rows as u16,
+        ..area
+    };
+    let words = steps::words_in_view(view, question, &q_lines, whole, place);
 
     let mut on = None;
     for y in 0..rows {
         let mut spans = vec![Span::styled("│", border), Span::raw(" ")];
         let mut text_width = 0usize;
         if y < q_rows {
-            let line = question_drawn_line(&q_lines, y, q_rows, inner);
+            let line = words.get(y).cloned().unwrap_or_default();
             text_width = line.iter().map(Span::width).sum();
             spans.extend(line);
         } else if y >= body_start && y < body_start + body_rows {
@@ -5959,9 +5987,9 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
                 }
             }
         }
-        let pad = match &beside {
+        let pad = match beside.as_ref().filter(|_| y >= body_start) {
             Some(preview) => {
-                let line = preview.get(y).cloned().unwrap_or_default();
+                let line = preview.get(y - body_start).cloned().unwrap_or_default();
                 let drawn = line.iter().map(Span::width).sum::<usize>();
                 let gap = (inner + GAP).saturating_sub(text_width);
                 spans.push(Span::raw(" ".repeat(gap)));
@@ -7871,17 +7899,39 @@ enum PlanTone {
     Good,
 }
 
+/// How a line about a task of the plan begins.
+const TASK_HEAD: &str = "Task:";
+
+/// `text` without the backticks of its inline code, and where that code is in it.
+fn without_ticks(text: &str) -> (String, Vec<Range<usize>>) {
+    let mut out = String::with_capacity(text.len());
+    let mut codes = Vec::new();
+    let mut parts = text.split('`');
+    out.push_str(parts.next().unwrap_or_default());
+    while let (Some(code), after) = (parts.next(), parts.next()) {
+        let start = out.len();
+        out.push_str(code);
+        // A single backtick opens nothing.
+        if let Some(after) = after {
+            codes.push(start..out.len());
+            out.push_str(after);
+        }
+    }
+    (out, codes)
+}
+
 /// What became of a plan: how it stands in the color of that, what it is about, and after two
 /// spaces what there is to say about it. The person's own notes are under it.
 fn plan_lines(out: &mut Vec<Line<'static>>, note: PlanNote, text: &str, width: usize, ink: Ink) {
-    let safe = servo_agent_plugin_sdk::display_safe(text)
-        .replace("**", "")
-        .replace('`', "");
+    let safe = servo_agent_plugin_sdk::display_safe(text).replace("**", "");
     let body = width.saturating_sub(MARK).max(1);
     let (first, below) = safe.split_once('\n').unwrap_or((&safe, ""));
-    let (about, after) = match first.find("  ") {
-        Some(at) => first.split_at(at),
-        None => (first, ""),
+    let (first, codes) = without_ticks(first);
+    let first = first.as_str();
+    let about = first.find("  ").map_or(first, |at| &first[..at]);
+    let task = match first.starts_with(TASK_HEAD) {
+        true => TASK_HEAD.len(),
+        false => 0,
     };
     let headed = PLAN_HEADS.iter().find(|(head, _)| first.starts_with(head));
     let headed = headed.filter(|_| {
@@ -7902,36 +7952,32 @@ fn plan_lines(out: &mut Vec<Line<'static>>, note: PlanNote, text: &str, width: u
             };
             (tone, head.trim_end().len(), rest)
         }
-        (None, PlanNote::TaskDone) => (ink.accent, 0, ink.prose),
-        (None, PlanNote::TaskFailed) => (ink.alert, 0, ink.prose),
-        (None, PlanNote::TaskWaits) => (ink.warn, 0, ink.prose),
+        (None, PlanNote::TaskDone) => (ink.accent, task, ink.prose),
+        (None, PlanNote::TaskFailed) => (ink.alert, task, ink.prose),
+        (None, PlanNote::TaskWaits) => (ink.warn, task, ink.prose),
         (None, PlanNote::TaskDropped | PlanNote::TaskAdded | PlanNote::TaskOpen) => {
-            (ink.dim, 0, ink.prose)
+            (ink.dim, task, ink.prose)
         }
         (None, PlanNote::NotEnforced) => (ink.warn, 0, ink.warn),
         _ => (ink.dim, 0, ink.dim),
     };
-    let line = format!("{about}{after}");
-    let rows = prompt_lines(&line, body);
-    let starts = prompt_offsets(&line, body);
-    for (at, (row, start)) in rows.into_iter().zip(starts).enumerate() {
+    let mut marks = vec![(0..head, mark)];
+    let mut done = head;
+    // One that the head covers is drawn with it.
+    for code in codes.into_iter().filter(|code| code.start >= head) {
+        let code = code.start.min(about.len())..code.end.min(about.len());
+        marks.push((done..code.start, about_tone));
+        done = code.end;
+        marks.push((code, ink.accent));
+    }
+    marks.push((done..about.len(), about_tone));
+    let starts = prompt_offsets(first, body);
+    for (at, (row, start)) in prompt_lines(first, body).iter().zip(starts).enumerate() {
         let mut spans = match at {
             0 => lead(note.mark(), mark),
             _ => vec![Span::raw(" ".repeat(MARK))],
         };
-        let mut from = 0;
-        for (end, style) in [
-            (head, mark),
-            (about.len(), about_tone),
-            (line.len(), ink.dim),
-        ] {
-            let end = end.saturating_sub(start).min(row.len());
-            let end = row.floor_char_boundary(end);
-            if end > from {
-                spans.push(Span::styled(row[from..end].to_owned(), style));
-                from = end;
-            }
-        }
+        spans.extend(leading(row, start, &marks, ink.dim));
         out.push(Line::from(spans));
     }
     let under = match note {

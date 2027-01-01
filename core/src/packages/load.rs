@@ -14,6 +14,7 @@ use servo_agent_plugin_sdk::packages::{
 };
 
 use super::contents::{self, BIN_DIR, CommandText, Contents, Format, Http, Stdio, Transport};
+use super::harness::Harness;
 use super::hooks::Hook;
 use super::record::{self, Installed, Places};
 use super::settings::{Grant, PackagesConfig};
@@ -86,6 +87,48 @@ pub fn load(home: &Path, config: &PackagesConfig, project: &Path) -> Packages {
         }
     }
     packages
+}
+
+/// A plugin for Servo itself that the owner installed, and that may start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedHarness {
+    /// The package that it is in.
+    pub name: String,
+    pub version: Option<String>,
+    pub description: Option<String>,
+    /// The installed copy, which nothing changes.
+    pub root: PathBuf,
+    pub harness: Harness,
+    /// What the owner granted it of the environment and the secrets.
+    pub env: BTreeMap<String, PackageValue>,
+}
+
+/// The plugins for Servo itself of the servo home `home`, as [`load`] has the other parts.
+/// Whatever is wrong with their packages is said there.
+#[must_use]
+pub fn harnesses(home: &Path, config: &PackagesConfig) -> Vec<LoadedHarness> {
+    let places = Places::new(home);
+    if !record::exists(&places) {
+        return Vec::new();
+    }
+    let installed = record::read(&places).unwrap_or_default().into_iter();
+    let installed = installed.filter(|it| it.has_harness() && !config.is_disabled(&it.name));
+    let loaded = installed.filter_map(|installed| {
+        let (installed, checked) = used_now(&places, installed);
+        let (contents, _) = checked.ok()?;
+        let grants = config.grants(&installed.name);
+        let env = grants.iter();
+        let env = env.map(|(name, grant)| (name.clone(), PackageValue(vec![piece(grant)])));
+        Some(LoadedHarness {
+            root: places.copy(&installed.name, &installed.digest),
+            harness: contents.harness?,
+            version: contents.version,
+            description: contents.description,
+            env: env.collect(),
+            name: installed.name,
+        })
+    });
+    loaded.collect()
 }
 
 /// An installed package, for a listing.

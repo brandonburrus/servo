@@ -8,8 +8,8 @@ use servo_agent_plugin_sdk::protocol::connection::{
     ReadCanvas,
 };
 use servo_agent_plugin_sdk::{
-    Canvas, CanvasAction, CanvasLink, CanvasSurface, ChildSpec, FileHost, SessionOps, SessionRef,
-    SessionState, Spawned,
+    Canvas, CanvasAction, CanvasLink, CanvasOpened, CanvasSurface, ChildSpec, FileHost, SessionOps,
+    SessionRef, SessionState, Spawned,
 };
 
 use super::*;
@@ -127,8 +127,8 @@ impl Canvas for Board {
         Ok("<p>board".to_owned())
     }
 
-    async fn open(&self, _: &SessionCtx, _: Value) -> Result<Value> {
-        Ok(json!({"count": 0}))
+    async fn open(&self, _: &SessionCtx, _: Value) -> Result<CanvasOpened> {
+        Ok(CanvasOpened::with(json!({"count": 0})))
     }
 
     async fn act(&self, _: &SessionCtx, action: &str, input: Value) -> Result<Value> {
@@ -136,6 +136,41 @@ impl Canvas for Board {
             "get" => json!("a secret"),
             _ => input,
         })
+    }
+}
+
+/// One that has its page on a server, which is another one each time.
+#[derive(Default)]
+struct Live {
+    heard: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl Canvas for Live {
+    fn spec(&self) -> CanvasSpec {
+        CanvasSpec::new("live", "Live")
+    }
+
+    async fn page(&self) -> Result<String> {
+        unreachable!("it has none")
+    }
+
+    async fn open(&self, _: &SessionCtx, input: Value) -> Result<CanvasOpened> {
+        let mut heard = locked(&self.heard);
+        heard.push(format!("open {input}"));
+        if input == json!({"fails": true}) {
+            return Err(Error::Invalid("no".to_owned()));
+        }
+        let address = format!("http://127.0.0.1:4000/{}", heard.len());
+        Ok(CanvasOpened::at(address).with_title(Some("Now".to_owned())))
+    }
+
+    async fn act(&self, _: &SessionCtx, _: &str, _: Value) -> Result<Value> {
+        unreachable!("it has no actions")
+    }
+
+    fn closed(&self, _: &SessionCtx) {
+        locked(&self.heard).push("closed".to_owned());
     }
 }
 
@@ -169,7 +204,7 @@ impl Setup {
         let link = CanvasLink::from(true);
         Self {
             temp,
-            command: CanvasCommand(Arc::new(Hub::new(link.clone()))),
+            command: CanvasCommand(Arc::new(Hub::new(link.clone(), Arc::default()))),
             link,
             session: Arc::new(Session { ctx, origin }),
             recorded,
@@ -370,7 +405,7 @@ async fn a_plugin_s_canvas_is_opened_and_used() {
     assert_eq!(effect("do board get").await, CommandEffect::Session);
     assert_eq!(effect("show a.html b c").await, CommandEffect::Session);
     // Without its plugin there is nothing to show.
-    let later = CanvasCommand(Arc::new(Hub::new(CanvasLink::from(true))));
+    let later = CanvasCommand(Arc::new(Hub::new(CanvasLink::from(true), Arc::default())));
     assert!(later.0.list(ctx).unwrap().canvases.is_empty());
 }
 
@@ -390,4 +425,56 @@ fn every_subcommand_has_a_page_that_starts_with_how_it_is_used() {
         assert!(help.starts_with(&format!("usage: canvas {name}")), "{name}");
         assert!(pages::HELP.contains(&format!("canvas {name} ")), "{name}");
     }
+}
+
+#[tokio::test]
+async fn a_page_from_a_server_keeps_its_address_while_the_server_changes() {
+    let it = Setup::new();
+    let live = Arc::new(Live::default());
+    it.link.offer("a", vec![live.clone() as Arc<dyn Canvas>]);
+    let (hub, ctx) = (&it.command.0, &it.session.ctx);
+    let open = |input: Value| hub.open(ctx, "live", input);
+    open(json!({"a": 1})).await.unwrap();
+    let read = || hub.read(ctx, ReadCanvas::new("live"));
+    let page = read().await.unwrap();
+    let address = page.address.unwrap();
+    assert!(address.ends_with("/1"), "{address}");
+    assert_eq!((page.version, page.html.as_str()), (1, ""));
+    assert_eq!(hub.list(ctx).unwrap().canvases[0].title, "Now");
+
+    // The plugin was started again, and has another server.
+    hub.started_again(ctx, &["other".to_owned(), "live".to_owned()])
+        .await;
+    let page = read().await.unwrap();
+    let again = page.address.unwrap();
+    assert_eq!(
+        (page.version, again.as_str()),
+        (2, &*format!("{}/2", &address[..address.len() - 2]))
+    );
+
+    // The owner closes it, and opens it again as it was.
+    hub.close(ctx, "live").unwrap();
+    hub.started_again(ctx, &["live".to_owned()]).await;
+    open(Value::Null).await.unwrap();
+    let opened = r#"open {"a":1}"#;
+    assert_eq!(
+        *locked(&live.heard),
+        [opened, opened, "closed", opened],
+        "nothing is opened that is closed"
+    );
+
+    // Another time that the session is there, whoever shows it has it opened.
+    let later = Hub::new(it.link.clone(), Arc::default());
+    let (one, two) = tokio::join!(
+        later.read(ctx, ReadCanvas::new("live")),
+        later.read(ctx, ReadCanvas::new("live"))
+    );
+    assert_eq!(one.unwrap().address, two.unwrap().address);
+    assert_eq!(locked(&live.heard).len(), 5);
+
+    open(json!({"fails": true})).await.unwrap_err();
+    it.link.offer("a", Vec::new());
+    let gone = Hub::new(it.link.clone(), Arc::default());
+    let gone = gone.read(ctx, ReadCanvas::new("live")).await.unwrap_err();
+    assert!(gone.message().contains("is gone"), "{gone}");
 }

@@ -120,6 +120,26 @@ difference and puts the recorded commit back, for a pinned package too. It never
 The `macos` sandbox lets commands read the packages and not write them. Without a sandbox the check notices an accident, and not
 somebody who means it: such a command runs with the owner's rights, and could rewrite the record as well.
 
+## A plugin for Servo itself
+
+A package whose `package.json` has `servo` holds [a program beside each session](plugin-system.md#plugins-that-are-programs)
+([ADR-0185](../adr/0185-a-plugin-says-what-it-adds-before-it-runs.md)). It can hold skills and the other parts too. Without a manifest of
+its own, the package is called, described, and versioned as its `package.json` says.
+
+- **`servo.adds`** names its `tools`, `commands`, `canvases` (by title), `hooks`, and its `prompt`. Without it, this part is not installed.
+  `servo plugin check --write` writes it.
+- **`servo.uses`** names what it asks of sessions: `turns`, `conversation`, `agents`, `shell`, `servo` (the session's commands on its lines),
+  and `context` (change what the model reads).
+- **The approval** shows the command line, that nothing holds the program back, what it can do in sessions, and all that it adds with the
+  text for the model in full. All of it is one part of the record, so a version that differs in any of it waits for the owner.
+- **Servo holds it to that.** A program that adds something else does not start, and a call that `uses` does not name is refused. This keeps
+  the approval true. It is no sandbox, as the program has the rights of the owner.
+- **Variables** in `servo.env` are asked about one by one. What the owner gave comes from the environment or a stored secret, is given to this
+  program alone, and is redacted from everything that the model and the log get.
+- **It starts from the approved copy**, and Servo's SDK is beside the copies and not in them. One that cannot start is left out of the session with a warning.
+- **A folder named with `--plugin`** takes the place of an installed plugin of the same name, for whoever works on it.
+- **Names.** Its id is its name with `_` for `-`. One that a built-in plugin has is refused.
+
 ## Updates
 
 ```jsonc
