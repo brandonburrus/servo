@@ -442,6 +442,111 @@ fn an_installed_plugin_has_the_commands_of_servo_only_when_it_says_so() {
     }
 }
 
+/// A service that the plugin talks to itself, and one in a format of Servo's that it signs in to.
+const MODELS: &str = r##"
+import { joinSession, ProviderError } from "servo-agent-plugin-sdk";
+
+let times = 0;
+await joinSession({
+  about: "Models of Acme",
+  providers: [{
+    api: "acme",
+    async *ask({ model, messages, tools }, { baseUrl }) {
+      const last = messages.at(-1);
+      if (model === "closed") throw new ProviderError("no such model here", { status: 404 });
+      if (last.role !== "tool") {
+        times += 1;
+        // Servo asks again after this.
+        if (times === 1) throw new TypeError("fetch failed");
+        yield { type: "thinking", text: "let me look", keep: { signature: "s1" } };
+        yield { type: "call", id: "c1", name: tools[0].name, arguments: JSON.stringify({ command: "echo from-$((40 + 2))", description: "Look" }) };
+      } else {
+        const thought = messages.at(-2).parts.find(({ type }) => type === "thinking");
+        yield { type: "text", text: `${thought.keep.signature} said ` };
+        yield { type: "text", text: last.parts[0].text.match(/from-\d+/)[0] };
+      }
+      yield { type: "usage", input: 10, output: 5 };
+    },
+    async models() {
+      return ["talker", { id: "closed", name: "Closed", contextWindow: 9000 }];
+    },
+  }, {
+    api: "corp",
+    speaks: "chat_completions",
+    async connect({ baseUrl }) {
+      return { baseUrl: process.env.CORP_URL ?? baseUrl, headers: { "x-team": "blue" } };
+    },
+  }],
+});
+"##;
+
+fn models(work: &Workspace) -> String {
+    work.configure(&json!({
+        "sandbox": {"mode": "none"},
+        "session": {"auto_title": false},
+        "providers": {"acme": {"api": "acme"}, "corp": {"api": "corp"}},
+    }));
+    let folder = plugin(work, "models", MODELS);
+    let about = std::path::Path::new(&folder).join("package.json");
+    let package = json!({
+        "name": "models", "version": "1.0.0", "type": "module", "main": "plugin.ts",
+        "servo": {"adds": {"providers": ["acme", "corp"]}},
+    });
+    std::fs::write(&about, package.to_string()).expect("the package is written");
+    folder
+}
+
+#[test]
+fn a_model_of_a_plugin_answers_and_calls_commands() {
+    let work = workspace();
+    let folder = models(&work);
+    let mock = Mock::start(vec![says("from the mock")]);
+    let run = |args: &[&str]| {
+        let mut command = work.command(&mock);
+        command
+            .env_remove("SERVO_MODEL")
+            .env_remove("SERVO_BASE_URL");
+        command.env_remove("SERVO_API_KEY_ENV");
+        command.env("CORP_URL", mock.base_url());
+        let output = command.args(args).output().expect("servo runs");
+        let text = [output.stdout, output.stderr].concat();
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&text).into_owned(),
+        )
+    };
+    let given = ["run", "--plugin", &folder, "--model"];
+    let (is_done, said) = run(&[&given[..], &["acme/talker", "look"]].concat());
+    assert!(is_done && said.contains("s1 said from-42"), "{said}");
+    let (is_done, said) = run(&[&given[..], &["acme/closed", "look"]].concat());
+    assert!(!is_done && said.contains("no such model here"), "{said}");
+    assert!(mock.requests().is_empty());
+
+    let (is_done, said) = run(&[&given[..], &["corp/scenario", "look"]].concat());
+    assert!(is_done && said.contains("from the mock"), "{said}");
+}
+
+#[test]
+fn a_provider_of_a_plugin_that_does_not_start_costs_only_its_own_models() {
+    let work = workspace();
+    let folder = models(&work);
+    let mock = Mock::start(vec![says("still here")]);
+    // Nothing has the two apis yet.
+    let refused = work.servo(&mock, &["run", "look"]);
+    let why = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(why.contains("uses api acme"), "{why}");
+
+    std::fs::write(
+        std::path::Path::new(&folder).join("plugin.ts"),
+        "process.exit(3)",
+    )
+    .expect("it is broken");
+    work.succeeds(&mock, &["plugin", "add", &folder, "--yes"]);
+    let output = work.succeeds(&mock, &["run", "look"]);
+    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(said.contains("still here"), "{said}");
+}
+
 const IN_PYTHON: &str = r#"
 import asyncio
 import subprocess

@@ -119,6 +119,8 @@ pub struct PluginSet {
     dormant_frontends: Vec<String>,
     /// The folders of the programs that Agent Plugins bring.
     program_folders: Vec<PathBuf>,
+    /// The provider apis of plugins that are not loaded here.
+    other_apis: Vec<String>,
 }
 
 /// One plugin the build links, and whether the settings left it on.
@@ -252,6 +254,7 @@ impl PluginSet {
             contributions,
             warnings,
             program_folders,
+            other_apis: Vec::new(),
         })
     }
 
@@ -332,6 +335,14 @@ impl PluginSet {
         if messages.is_off() {
             self.contributions.drop_command(crate::others::COMMAND);
         }
+        self
+    }
+
+    /// This set, where a config can name one of `apis` too. What is registered for it is looked
+    /// for once a model is asked, so that a plugin that did not start costs only its own models.
+    #[must_use]
+    pub fn with_other_apis(mut self, apis: Vec<String>) -> Self {
+        self.other_apis = apis;
         self
     }
 
@@ -453,7 +464,9 @@ impl PluginSet {
         executor: &str,
     ) -> std::result::Result<(), PluginError> {
         for (name, api) in providers {
-            if !provider_apis(&self.contributions).any(|(known, _)| known == api) {
+            let is_known = provider_apis(&self.contributions).any(|(known, _)| known == api)
+                || self.other_apis.iter().any(|known| known == api);
+            if !is_known {
                 let known: Vec<&str> = provider_apis(&self.contributions)
                     .map(|(api, _)| api)
                     .collect();

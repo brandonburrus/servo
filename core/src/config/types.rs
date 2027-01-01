@@ -635,6 +635,10 @@ impl ProviderConfig {
             (None, None) if self.preset.is_some_and(|preset| !preset.needs_key()) => {
                 KeySource::Unneeded
             }
+            // A plugin can sign in by itself.
+            (None, None) if self.preset.is_none() && !crate::provider::is_built_in(&self.api) => {
+                KeySource::Unneeded
+            }
             (None, None) => KeySource::Secret(format!("provider/{name}")),
         }
     }

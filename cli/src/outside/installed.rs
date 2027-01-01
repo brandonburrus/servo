@@ -24,6 +24,19 @@ pub(crate) struct Reading<'a> {
     pub(crate) prices: &'a PriceTable,
 }
 
+/// The `api` of each provider that an installed plugin says it has, also where none is started.
+pub(crate) fn provider_apis(sources: &Sources) -> Vec<String> {
+    let home = sources.servo_home();
+    let home = home.and_then(|home| crate::sessions::absolute_home(&home).ok());
+    let (Some(home), Ok(config)) = (home, load_packages_config(sources)) else {
+        return Vec::new();
+    };
+    let adds = harnesses(&home, &config).into_iter();
+    adds.filter_map(|loaded| loaded.harness.adds)
+        .flat_map(|adds| adds.providers)
+        .collect()
+}
+
 /// The installed plugins of a session and its agents.
 #[derive(Default)]
 pub(super) struct Installed {

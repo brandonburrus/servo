@@ -201,6 +201,8 @@ pub(super) fn differs(after: &PackageAbout, difference: &PackageDifference) -> V
             let mut all: Vec<String> = tools.collect();
             all.extend(own.commands.iter().map(|it| format!("command /{it}")));
             all.extend(own.canvases.iter().map(|it| format!("canvas {it}")));
+            let providers = own.providers.iter();
+            all.extend(providers.map(|it| format!("provider of models {it}")));
             let prompt = own.prompt.iter();
             all.extend(
                 prompt.map(|it| format!("a text that the model reads: {}", plain(it.trim()))),

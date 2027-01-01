@@ -104,6 +104,9 @@ pub struct PackageHarness {
     pub commands: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub canvases: Vec<String>,
+    /// The providers of models, by their `api`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub providers: Vec<String>,
     /// What the model reads in every session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
@@ -123,6 +126,7 @@ impl PackageHarness {
             tools: adds.tools,
             commands: adds.commands,
             canvases: adds.canvases,
+            providers: adds.providers,
             prompt: adds.prompt,
         }
     }

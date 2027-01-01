@@ -7571,6 +7571,8 @@ export interface PackageHarness {
   line: string;
   /** What the model reads in every session. */
   prompt?: string | null;
+  /** The providers of models, by their `api`. */
+  providers?: string[];
   /** The commands in the model's shell. */
   tools?: string[];
 }
