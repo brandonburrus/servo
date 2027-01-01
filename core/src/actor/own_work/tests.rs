@@ -239,3 +239,162 @@ async fn a_plugin_keeps_an_event_and_asks_for_the_config_only_while_the_session_
     top.closer.close(EndReason::Completed).await.expect("ended");
     assert!(top.model.apply_config_later().is_err());
 }
+
+/// Hands the project that `place` is in to a plugin that holds it, when one asks.
+fn can_be_held(place: &crate::Place) {
+    let make = |_| Ok(Arc::new(crate::LocalExecutor::new()) as Arc<dyn servo_agent_sdk::Executor>);
+    let executors = crate::HeldExecutors::new(Box::new(make), true);
+    place.hold.install(executors);
+}
+
+fn hold_by(plugin: &str) -> servo_agent_sdk::HoldRequest {
+    let places = vec!["$SESSION/scratch".to_owned()];
+    servo_agent_sdk::HoldRequest::new(plugin, "Plan mode is on.", places)
+}
+
+/// The log has it, so that the session is held again when it is resumed.
+#[tokio::test]
+async fn a_plugin_holds_the_project_until_it_lets_go() {
+    let top = attended().await;
+    assert!(top.session.project_hold().is_none());
+    let refused = top.model.hold_project(hold_by("plan")).await;
+    assert!(refused.is_err(), "nothing here can enforce it");
+    assert!(!top.model.read_only());
+
+    can_be_held(top.hosting.place());
+    let held = top.session.hold_project(hold_by("plan")).await;
+    assert!(held.expect("held").enforced);
+    let holds = top.model.project_hold().expect("held");
+    assert_eq!((holds.plugin.as_str(), holds.git), ("plan", false));
+    assert!(top.session.read_only());
+    let recorded = crate::recorded_hold(&top.events()).expect("in the log");
+    assert_eq!(recorded.plugin, "plan");
+    assert_eq!(recorded.places, ["$SESSION/scratch"]);
+    assert!(top.model.hold_project(hold_by("other")).await.is_err());
+
+    top.model.release_project("other").expect("nothing of it");
+    assert!(top.model.read_only(), "only its own plugin lets go");
+    top.session.release_project("plan").expect("let go");
+    assert!(top.model.project_hold().is_none() && !top.model.read_only());
+    assert!(crate::recorded_hold(&top.events()).is_none());
+    let released = |event: &Event| matches!(event.payload, EventPayload::ProjectReleased { .. });
+    assert_eq!(top.events().iter().filter(|it| released(it)).count(), 1);
+}
+
+/// Otherwise nobody could ever let the project go.
+#[tokio::test]
+async fn the_project_is_let_go_when_the_plugin_is_gone() {
+    let world = Arc::new(World::default());
+    let place = crate::Place::default();
+    can_be_held(&place);
+    let (mut session, _fanout) = world.session("sess_top".into(), 0, None, place.clone());
+    assert!(session.release_without_plugin().is_none());
+    place.hold.restore(hold_by("plan"));
+    assert!(place.is_read_only());
+    let warning = session.release_without_plugin().expect("it is told");
+    assert!(warning.message.starts_with("the plan plugin kept commands"));
+    assert!(!place.is_read_only());
+    assert!(session.release_without_plugin().is_none());
+}
+
+/// What it pins for a plugin takes the place of what it pinned for it before.
+#[tokio::test]
+async fn a_plugin_tells_the_model_something_that_stays() {
+    use servo_agent_sdk::Told;
+    let top = attended().await;
+    let edits = || {
+        let edits = top
+            .events()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                EventPayload::ContextEdit { edit } => Some(edit),
+                _ => None,
+            });
+        edits.collect::<Vec<_>>()
+    };
+    let said = |text: &str| {
+        top.events()
+            .into_iter()
+            .find_map(|event| match event.payload {
+                EventPayload::DeveloperMessage {
+                    msg_id, content, ..
+                } if content == text => Some(msg_id),
+                _ => None,
+            })
+    };
+    for (text, by_surface) in [("Plan one.", false), ("Plan two.", true)] {
+        let told = Told::new("plan", text)
+            .with_starts_turn(true)
+            .with_pin(Some("has the plan.".to_owned()));
+        match by_surface {
+            true => top.session.tell_model(told),
+            false => top.model.tell_model(told),
+        }
+        .expect("told");
+        eventually(|| said(text)).await;
+        eventually(|| top.session.standing().finished.then_some(())).await;
+        let pins = servo_agent_sdk::plugin_pins(&edits());
+        let expected = (
+            said(text).expect("said"),
+            "plan".to_owned(),
+            "has the plan.".to_owned(),
+        );
+        assert_eq!(pins, [expected]);
+    }
+    let told = Told::new("plan", "By the way.");
+    top.session.tell_model(told).expect("told");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(said("By the way.").is_none(), "it waits for a turn");
+    top.session.send(Input::new("go")).await.expect("sent");
+    eventually(|| said("By the way.")).await;
+}
+
+#[tokio::test]
+async fn a_review_is_answered_or_put_off() {
+    use servo_agent_sdk::protocol::{QuestionReview, ReviewChoice, ReviewPart, ReviewTab};
+    use servo_agent_sdk::{QuestionPage, ReviewReply};
+    let reviewed = || {
+        let tab = ReviewTab::new("Plan", vec![ReviewPart::markdown("# Keep it")]);
+        let answers = vec![ReviewChoice::new("approve", "Approve", "")];
+        let review = QuestionReview::new(vec![tab], "A plan").with_answers(answers);
+        let page = QuestionPage::new(vec!["Plan".to_owned()], "Keep it".to_owned(), Vec::new())
+            .with_review(Some(Box::new(review)));
+        QuestionRequest::new("Keep it?")
+            .with_choices(vec!["Approve".to_owned()], false)
+            .with_only_choices()
+            .with_page(page)
+    };
+    for (reply, expected) in [
+        (
+            ReviewReply::new("approve", "Keep it."),
+            QuestionOutcome::Answered,
+        ),
+        (ReviewReply::later("Think."), QuestionOutcome::Declined),
+    ] {
+        let top = attended().await;
+        let model = Arc::clone(&top.model);
+        let asks = reviewed();
+        let asked = tokio::spawn(async move { model.ask_owner(asks).await });
+        let id = eventually(|| {
+            let events = top.events();
+            events.into_iter().find_map(|event| match event.payload {
+                EventPayload::QuestionRequested { question_id, .. } => Some(question_id),
+                _ => None,
+            })
+        })
+        .await;
+        let reply = QuestionReply::Reviewed(reply);
+        let answered = top.session.resolve_question(&id, reply.clone()).await;
+        answered.expect("taken");
+        let said = asked.await.expect("no panic").expect("asked");
+        assert_eq!(said, Some(reply));
+        let outcome = top
+            .events()
+            .into_iter()
+            .find_map(|event| match event.payload {
+                EventPayload::QuestionResolved { outcome, .. } => Some(outcome),
+                _ => None,
+            });
+        assert_eq!(outcome, Some(expected));
+    }
+}

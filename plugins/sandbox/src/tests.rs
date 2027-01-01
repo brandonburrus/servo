@@ -6137,7 +6137,62 @@ async fn a_read_only_session_reads_its_project_and_writes_only_its_own_scratch()
         std::fs::read_to_string(main.join("kept.txt")).expect("kept"),
         "kept\n"
     );
-    assert_eq!(executor.posture().writable_paths, vec![scratch]);
+    assert_eq!(executor.posture().writable_paths, kept_beside(&scratch));
+}
+
+/// The folders of a session that it can always write to, of which `temporary` is one.
+#[cfg(target_os = "macos")]
+fn kept_beside(temporary: &Path) -> Vec<PathBuf> {
+    let session = temporary.parent().expect("the session's folder");
+    let names = ["plan", "scratch", "tmp"];
+    names.map(|name| session.join(name)).to_vec()
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_held_project_leaves_only_the_folders_open_that_it_names() {
+    let root = home_scratch("held");
+    let main = repository(root.path(), &[]);
+    std::fs::create_dir_all(main.join("target/debug")).expect("a folder");
+    std::fs::write(main.join("target/.servo.json"), "{}").expect("written");
+    std::fs::create_dir_all(main.join("build")).expect("a folder");
+    let (context, scratch) = session_context(root.path(), &main);
+    let opened = ["target", "gone", "."].map(|name| main.join(name));
+    let context = context
+        .with_read_only(true)
+        .with_read_only_except(Some(opened.to_vec()));
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+    for command in [
+        "echo x > kept.txt",
+        "echo x > new",
+        "echo x > build/file",
+        "mkdir gone",
+        "ln kept.txt target/link && echo x > target/link",
+        "mv target elsewhere",
+        "rm -rf target",
+        "mv kept.txt target/kept.txt",
+        "echo x > target/.servo.json",
+        "git commit -q --allow-empty -m no",
+    ] {
+        let (ok, output) = shell(&executor, &main, command).await;
+        assert!(!ok, "{command}: {output}");
+    }
+    let kept = std::fs::read_to_string(main.join("kept.txt")).expect("kept");
+    assert_eq!(kept, "kept\n");
+    let notes = scratch
+        .parent()
+        .expect("the session's folder")
+        .join("scratch");
+    std::fs::create_dir_all(&notes).expect("a folder");
+    let write = "mkdir -p target/a && echo x > target/new && mv target/new target/a/new";
+    let note = format!("echo x > {}/note", notes.display());
+    for command in [write, &note, "git status"] {
+        let (ok, output) = shell(&executor, &main, command).await;
+        assert!(ok, "{command}: {output}");
+    }
+    let writable = executor.posture().writable_paths;
+    assert!(writable.contains(&main.join("target")), "{writable:?}");
+    assert!(!writable.contains(&main), "{writable:?}");
 }
 
 #[cfg(target_os = "macos")]
@@ -6238,7 +6293,8 @@ async fn a_read_only_linked_worktree_cannot_change_itself_or_the_history_it_shar
         assert!(ok, "{at}: {output}");
 
         let (executor, _) = read_only_in(root.path(), &linked);
-        assert_eq!(executor.posture().writable_paths, vec![scratch], "{at}");
+        let writable = executor.posture().writable_paths;
+        assert_eq!(writable, kept_beside(&scratch), "{at}");
         let (ok, output) = shell(&executor, &linked, "git log --oneline").await;
         assert!(ok, "{at}: {output}");
         for command in [
@@ -6297,7 +6353,7 @@ fn a_read_only_posture_names_only_what_can_be_written() {
     let posture = MacosExecutorFactory
         .posture(&context.clone().with_read_only(true))
         .expect("posture");
-    assert_eq!(posture.writable_paths, vec![scratch.clone()]);
+    assert_eq!(posture.writable_paths, kept_beside(&scratch));
     assert_eq!(posture.summary, READ_ONLY_SUMMARY);
     let (executor, _) = read_only_in(root.path(), &linked);
     assert_eq!(executor.posture().summary, READ_ONLY_SUMMARY);
