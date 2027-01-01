@@ -341,6 +341,7 @@ async fn what_a_review_changed_is_told_and_not_accepted_unseen() {
             sessions: world.session.past.list.lock().unwrap().clone(),
             config: screen.config(),
             drafts: Drafts::default(),
+            to: SuggestionPlace::default(),
         };
         let look = up.look().await.unwrap();
         let PageContent::Browser { sheets, .. } = look.page().content else {
@@ -428,6 +429,7 @@ async fn what_it_cannot_show_is_said() {
         skills: ServiceHandle::default(),
         hooks: ServiceHandle::default(),
         servers: ServiceHandle::default(),
+        github: ServiceHandle::default(),
         hub: Arc::default(),
     };
     // The rest works without the memory plugin.
@@ -448,5 +450,61 @@ fn help_says_what_it_is() {
     assert_eq!(
         slash.activity(),
         CommandActivity::new("Opening reflection").with_form("here", "Reading this session")
+    );
+}
+
+#[tokio::test]
+async fn a_suggestion_goes_to_a_branch_unless_the_owner_puts_it_elsewhere() {
+    let world = suggest::tests::world("- Be kind\n");
+    let root = world.reflection.root.clone().unwrap();
+    crate::branch::tests::repository(&root);
+    let ids = offered(&world);
+    let screen = Screen::doing([
+        act(page::ACCEPT, &ids[0]),
+        act(page::PLACE, &ids[1]),
+        act(page::PULL, &ids[0]),
+        act(page::TAKE_BACK, &ids[0]),
+        act(page::PLACE, &ids[0]),
+        act(page::ACCEPT, &ids[0]),
+        act(page::TAKE_BACK, &ids[0]),
+        Does::Back,
+    ]);
+    runs(&on(&world), "", &screen, &world).await;
+    assert_eq!(
+        screen.told(),
+        [
+            "It is on reflect/use-pnpm now. Your open files are as they were",
+            "Creating the pull request",
+            "The github plugin is off, so Servo cannot open one",
+            "It is there to decide on again",
+            "Done, and not committed. It works from the next session on",
+            "It is there to decide on again",
+        ]
+    );
+    let text = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();
+    assert_eq!(text, "- Be kind\n");
+    let pages = screen.shown.pages.lock().unwrap();
+    let read = |page: usize, row: usize| {
+        let PageContent::Browser { sheets, .. } = &pages[page].content else {
+            panic!("it has rows");
+        };
+        lines(sheets.read(row, Sheet::Details)).join("\n")
+    };
+    let first = read(0, 1);
+    let places = "Where it goes\n\u{203a} A new branch      reflect/use-pnpm\n  Your open files   On main, \
+                  without a commit";
+    assert!(first.contains(places), "{first}");
+    assert!(
+        first.contains("It works once the branch is merged."),
+        "{first}"
+    );
+    let accepted = read(1, 3);
+    for says in ["reflect/use-pnpm", "None yet", "Press p and Servo pushes"] {
+        assert!(accepted.contains(says), "{accepted}");
+    }
+    let other = read(2, 1);
+    assert!(
+        other.contains("  A new branch      reflect/ask-before-git-push\n\u{203a} Your last branch  reflect/use-pnpm"),
+        "{other}"
     );
 }

@@ -25,7 +25,7 @@ export function NewAutomation({ desk, place }: { desk: Desk; place: Place }) {
   return form && <Form {...{ desk, place, form }} />;
 }
 
-function Row({ name, help, children }: { name: string; help?: string; children: ReactNode }) {
+export function Row({ name, help, children }: { name: string; help?: string; children: ReactNode }) {
   return (
     <label className="gfl">
       <span style={{ flex: 1, minWidth: 0 }}><span className="gl1">{name}</span>{help && <span className="gl2">{help}</span>}</span>
@@ -33,7 +33,7 @@ function Row({ name, help, children }: { name: string; help?: string; children: 
     </label>
   );
 }
-function Choice<T extends string>({ value, of, label, pick }: { value: T; of: readonly (readonly [T, string])[]; label: string; pick: (value: T) => void }) {
+export function Choice<T extends string>({ value, of, label, pick }: { value: T; of: readonly (readonly [T, string])[]; label: string; pick: (value: T) => void }) {
   return (
     <span className="at-sel">
       <select aria-label={label} value={value} onChange={(event) => pick(event.target.value as T)}>{of.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
@@ -41,7 +41,7 @@ function Choice<T extends string>({ value, of, label, pick }: { value: T; of: re
     </span>
   );
 }
-const Flip = ({ name, isOn, flip }: { name: string; isOn: boolean; flip: () => void }) => (
+export const Flip = ({ name, isOn, flip }: { name: string; isOn: boolean; flip: () => void }) => (
   <button type="button" role="switch" className={`sw2 ${isOn ? "on" : ""}`} aria-checked={isOn} aria-label={name} onClick={flip}><i /></button>
 );
 

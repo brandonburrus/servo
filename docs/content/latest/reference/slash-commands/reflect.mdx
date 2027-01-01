@@ -42,16 +42,37 @@ than there is, an empty page says why, such as a daily limit that is used up.
 
 | Key | Action |
 |---|---|
-| `Enter` | Accept a suggestion, once the end of its details was on screen. Servo changes the files. For a ticket, it starts a [session in the background](/reference/built-in-plugins/reflection/#something-that-an-mcp-server-gave) that asks before it sends anything |
+| `Enter` | Accept a suggestion, once the end of its details was on screen. Servo commits it to a [new branch](#where-a-change-goes). For a ticket, it starts a [session in the background](/reference/built-in-plugins/reflection/#something-that-an-mcp-server-gave) that asks before it sends anything |
+| `b` | Choose [another place](#where-a-change-goes) for the change: a new branch, your last branch, or your open files |
+| `p` | Create a pull request for the branch of an accepted suggestion |
 | `r` | [Review](#review) a suggestion together with Servo |
 | `e` | Edit the line or the command of a suggestion, or what is right in a ticket. A workflow, an agent definition, and a skill have no `e` |
 | `d` | Decline a suggestion. Reflection doesn't make it again |
-| `u` | Undo the change to a memory, which reflection doesn't make again, or take a declined suggestion back |
+| `u` | Undo the change to a memory, which reflection doesn't make again, or take back what you decided about a suggestion, with its change |
 | `o` | Open the session it came from |
 | `s` | Open the [setup](#setup) |
 | `/` | Search |
 | `Ctrl+K` | List everything that can be done |
 | `Esc` | Close the page |
+
+## Where a change goes
+
+In a git repository, `b` goes through the places. The details of the suggestion list them.
+
+| Place | What happens |
+|---|---|
+| A new branch | A commit on a new branch, `reflect/` and the first words of the change. It starts from the default branch of `origin` as your computer last saw it. This is the default |
+| Your last branch | One more commit on the branch that the last accepted suggestion went to. Offered while that branch isn't checked out and has no pull request from `/reflect` |
+| Your open files | The files in your checkout change, and nothing is committed |
+
+With a branch, your open files don't change, and lines that are only in them stay out of the commit. Without git there is only one place, your files.
+
+`p` pushes the branch and opens the pull request through GitHub's API, with your [sign-in](/docs/customize/github/). When the
+commit would come out different on GitHub, as a signed one does, nothing is pushed and the page tells you to push the
+branch yourself.
+
+`u` takes an accepted suggestion back while its branch has no pull request. In your open files, only the latest one can
+be taken back, and only while the file wasn't changed since.
 
 ## Here
 

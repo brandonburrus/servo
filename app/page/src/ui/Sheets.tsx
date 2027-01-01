@@ -2,7 +2,6 @@ import type * as Servo from "servo-protocol";
 import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Conversation } from "../model/conversation";
-import type { Desk } from "../model/desk";
 import { destination } from "../model/rich";
 import { spelled } from "../model/seen";
 import type { Sheet, SheetOf, Slash } from "../model/slash";
@@ -16,17 +15,16 @@ import { useCopy } from "./Parts";
 import { OpenLink, Rich } from "./Rich";
 import { RowView, wholes } from "./Rows";
 import { Told } from "./Told";
-import { UsageDialog } from "./Usage";
 import { Segments } from "./Segments";
 
 /** What the commands of a conversation show and ask, each in a dialog. */
-export function Sheets({ at, desk, offers }: { at: Conversation; desk: Desk; offers: Servo.ModelOffers | null }) {
+export function Sheets({ at }: { at: Conversation }) {
   const slash = useStore(at.slash);
   const [win] = useState(() => document.querySelector(".win"));
   // A page that is only there to ask on is not shown.
   const shown = slash.sheets.filter((it) => !(it.is === "page" && it.content.type === "browser" && it.content.browser.bare) && !isBlank(it));
   if (!win || !shown.length) return null;
-  return createPortal(shown.map((it) => <One key={it.key} it={it} slash={slash} at={at} desk={desk} offers={offers} />), win);
+  return createPortal(shown.map((it) => <One key={it.key} it={it} slash={slash} at={at}/>), win);
 }
 
 /** A page without rows or words, behind a question that says all there is. */
@@ -35,7 +33,7 @@ const isBlank = (it: Sheet) =>
   (it.is === "page" && it.content.type === "review") ||
   it.is === "page" && it.content.type === "browser" && !it.content.browser.rows.length && !it.content.browser.empty?.length && !it.content.browser.actions?.length;
 
-function One({ it, slash, at, desk, offers }: { it: Sheet; slash: Slash; at: Conversation; desk: Desk; offers: Servo.ModelOffers | null }): ReactNode {
+function One({ it, slash, at }: { it: Sheet; slash: Slash; at: Conversation }): ReactNode {
   const close = () => slash.close(it);
   switch (it.is) {
     case "page":
@@ -55,7 +53,6 @@ function One({ it, slash, at, desk, offers }: { it: Sheet; slash: Slash; at: Con
     case "agent": return <AgentDialog it={it} at={at} close={close} />;
     case "text":
       return <Dialog title={it.title} width={720} close={close}><div className="scroll sbody"><Rich text={it.text} /></div></Dialog>;
-    case "usage": return <UsageDialog at={at} desk={desk} offers={offers} close={close} />;
     default: return null;
   }
 }

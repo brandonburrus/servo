@@ -115,6 +115,10 @@ test("a click or a key shows something at once, however slow Servo is", { timeou
     await app.page.press("Escape");
     await times.click("main", "button", "Automations");
     await times.click("main", "button", "Workflows");
+    for (const name of ["Memory", "Reflection", "Usage"]) {
+      await times.click(".rf-pages", ".rf-grid");
+      await times.click("main", ".rf-pages button", name);
+    }
     await times.click("main", `[data-id="${first}"]`);
     await times.click(".pop", "button", "More");
     await app.page.press("Escape");
@@ -126,7 +130,7 @@ test("a click or a key shows something at once, however slow Servo is", { timeou
     await settles();
     await times.click(".panel", ".nd", "src");
     await times.click(".panel", ".nd", "b.ts");
-    for (const command of ["mcp", "goal", "usage"]) {
+    for (const command of ["mcp", "goal"]) {
       await app.click(FIELD);
       await app.page.type(`/${command} `);
       await settles();

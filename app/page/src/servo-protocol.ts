@@ -1626,6 +1626,24 @@ export interface ChangeCause {
   label: string;
 }
 
+/** Change a memory for the owner. */
+export interface ChangeMemory {
+  /**
+   * The project that it is of, or for one that is for every project none. To move one from
+   * there to a project, it is that project, with `everywhere`.
+   */
+  cwd?: string | null;
+  /** Whether it is for every project, also when a project is named. */
+  everywhere?: boolean;
+  name: string;
+  /**
+   * The `OwnMemory::seen` that the owner had in front of them. When it is another by now,
+   * nothing is changed.
+   */
+  seen?: string | null;
+  to: MemoryTo;
+}
+
 /** Change one setting of an installed Agent Plugin. */
 export interface ChangePackage {
   name: string;
@@ -2594,6 +2612,19 @@ export interface DataRequest {
 export type Data =
   | DataPrompt
   | DataRequest;
+
+/** Say what the owner makes of a suggestion. */
+export interface DecideSuggestion {
+  /** The `Suggested::cwd`. */
+  cwd: string;
+  decision: SuggestionDecision;
+  id: string;
+  /**
+   * The `SuggestionDetail::seen` that they had in front of them. To accept needs it, and
+   * when the change is another by now, nothing is written.
+   */
+  seen?: string | null;
+}
 
 /** The default model was written. */
 export interface DefaultModelSet {
@@ -5773,6 +5804,28 @@ export interface LateAnswer {
   unattended?: boolean;
 }
 
+/** What reflection did to a memory. */
+export type LearnedChange =
+  /** What reflection did to a memory. */
+  | "added"
+  /** What reflection did to a memory. */
+  | "corrected"
+  /** What reflection did to a memory. */
+  | "removed"
+  | NewerWord;
+
+/** A change that reflection made to a memory, which still stands. */
+export interface LearnedMemory {
+  about: string;
+  /** When, in seconds since 1970. */
+  at: number;
+  cwd: string;
+  did: LearnedChange;
+  /** The memory, for `ChangeMemory`. */
+  name: string;
+  session: SessionId;
+}
+
 /** How many lines a file gained and lost. */
 export interface LineCounts {
   added: number;
@@ -5854,6 +5907,15 @@ export interface ListFolders {
 export interface ListMcpServers {
   /** The project whose servers are listed too, when its owner trusts it. */
   cwd?: string | null;
+}
+
+/** Ask for the memories of the owner and of their projects. */
+export interface ListMemories {
+  /**
+   * Folders in the projects to look in, besides those for every project. One that is not
+   * trusted is passed over.
+   */
+  cwds?: string[];
 }
 
 /**
@@ -6131,6 +6193,16 @@ export interface McpTool {
   title?: string | null;
 }
 
+/** Who wrote a memory. */
+export type MemoryAuthor =
+  | "owner"
+  | "model"
+  /** The plugin that learns from finished sessions. */
+  | "reflection"
+  /** One that this build does not know. */
+  | "unknown"
+  | NewerWord;
+
 /** How many memories were loaded, saved, changed, and removed. What is left out is 0. */
 export interface MemoryCounts {
   asked_to_change?: number;
@@ -6151,6 +6223,60 @@ export type MemoryDid =
   /** The model read it. */
   | "loaded"
   | NewerWord;
+
+/** Make the change that waits. */
+export interface MemoryToApprove {
+  do: "approve";
+}
+
+/** Drop the change that waits. Nothing suggests it again. */
+export interface MemoryToDecline {
+  do: "decline";
+}
+
+/** Take the last approval or refusal back, so that the change waits again. */
+export interface MemoryToAsk {
+  do: "ask";
+}
+
+/** Save other words in its place, which are the owner's then. */
+export interface MemoryToEdit {
+  do: "edit";
+  about: string;
+  details?: string;
+}
+
+export interface MemoryToRemove {
+  do: "remove";
+}
+
+/** Bring back what the last change replaced. */
+export interface MemoryToUndo {
+  do: "undo";
+  /** Only when reflection made that change. */
+  learned?: boolean;
+}
+
+export interface MemoryToMark {
+  do: "mark";
+  important: boolean;
+}
+
+/** From the project to every project, or the other way. */
+export interface MemoryToMove {
+  do: "move";
+}
+
+/** What becomes of a memory. */
+export type MemoryTo =
+  | MemoryToApprove
+  | MemoryToDecline
+  | MemoryToAsk
+  | MemoryToEdit
+  | MemoryToRemove
+  | MemoryToUndo
+  | MemoryToMark
+  | MemoryToMove;
 
 /** One thing that a command did to a memory. */
 export interface MemoryTouch {
@@ -7006,6 +7132,38 @@ export interface OwnAutomations {
   day_cost_micros: number;
   /** What all of them came to today, those that are deleted included. */
   today: AutomationDay;
+}
+
+/**
+ * The memories, those of each project in the order that was asked, and then those for every
+ * project.
+ */
+export interface OwnMemories {
+  memories: OwnMemory[];
+  /** Changes that the owner has to approve. */
+  waiting: WaitingMemory[];
+}
+
+/** One memory. */
+export interface OwnMemory {
+  /** The one line that says the fact. */
+  about: string;
+  by: MemoryAuthor;
+  /**
+   * The folder that was asked about, for one of a project. Without one it is for every
+   * project.
+   */
+  cwd?: string | null;
+  /** What there is to say beyond that. */
+  details?: string;
+  important?: boolean;
+  name: string;
+  /** The day it was saved, such as `2026-12-31`. */
+  saved?: string | null;
+  /** What tells this text from another, for `ChangeMemory::seen`. */
+  seen: string;
+  /** The session it came from, which can be deleted. */
+  session?: string | null;
 }
 
 /** One widget of the owner. */
@@ -8835,6 +8993,14 @@ export type PullState =
   | "other"
   | NewerWord;
 
+/** Push a branch that has accepted suggestions, and open a pull request for it. */
+export interface PullSuggestions {
+  /** The `SuggestionMade::branch`. */
+  branch: string;
+  /** The `Suggested::cwd`. */
+  cwd: string;
+}
+
 /** A text of somebody on GitHub. */
 export interface PullText {
   /** Whether its end is missing. */
@@ -9489,6 +9655,12 @@ export interface ReadRecords {
   sheet: Sheet;
 }
 
+/** Ask what reflection made of the finished sessions. */
+export interface ReadReflection {
+  /** Folders in the projects to look in. One that is not trusted is passed over. */
+  cwds?: string[];
+}
+
 /** One entry about reading files. */
 export interface ReadRule {
   pattern: string;
@@ -9530,6 +9702,13 @@ export interface ReadSpendingTotals {
 
 /** What the stored sessions take on the disk. */
 export interface ReadStorage {
+}
+
+/** Read one suggestion whole, with what it would change now. */
+export interface ReadSuggestion {
+  /** The `Suggested::cwd`. */
+  cwd: string;
+  id: string;
 }
 
 /**
@@ -9683,6 +9862,33 @@ export interface RecordsOpened {
   browser: Browser;
   /** The handle that the other calls name it by. */
   inspect: string;
+}
+
+/** What reflection made of the sessions in some projects. */
+export interface ReflectionReport {
+  /** How many more follow once some are decided. */
+  later?: number;
+  /** What it changed in the memories by itself, the latest first. */
+  memories?: LearnedMemory[];
+  /** The sessions that it read, the latest first. */
+  read?: SessionRead[];
+  settings: ReflectionSettings;
+  /** What today cost, over all projects, in millionths of a US dollar. */
+  spent_micros: number;
+  /** Those that wait first, and then those that the owner accepted, the latest first. */
+  suggestions: Suggested[];
+}
+
+/** The settings of reflection that the owner sets on its page, all from their own config. */
+export interface ReflectionSettings {
+  /** Whether Servo reads finished sessions by itself. */
+  auto: boolean;
+  /** The most that it costs in a day, in millionths of a US dollar. */
+  day_micros: number;
+  every_minutes: number;
+  idle_hours: number;
+  /** Without one it is a small model of the provider that the session ran on. */
+  model?: string | null;
 }
 
 /**
@@ -10020,6 +10226,14 @@ export type ReviewState =
   /** One that this build does not know. */
   | "other"
   | NewerWord;
+
+/** Say that a session, which was opened for that, is there to talk a suggestion over. */
+export interface ReviewSuggestion {
+  /** The `Suggested::cwd`. */
+  cwd: string;
+  id: string;
+  session: SessionId;
+}
 
 /** One part of a `QuestionReview`, which keeps its place while another is shown. */
 export interface ReviewTab {
@@ -10744,6 +10958,17 @@ export interface SessionMoved {
   cwd?: string | null;
   handle: string;
   id: SessionId;
+}
+
+/** A session that reflection read, the last time that it did. */
+export interface SessionRead {
+  /** When, in seconds since 1970. */
+  at: number;
+  cost_micros?: number | null;
+  cwd: string;
+  memories: number;
+  session: SessionId;
+  suggestions: number;
 }
 
 export interface SessionRenamed {
@@ -11780,6 +12005,186 @@ export type SubmitWhileRunning =
   | "queue"
   | NewerWord;
 
+/** A suggestion as a list has it. */
+export interface Suggested {
+  /** What it does, where the title is only a name. */
+  about?: string | null;
+  /** When it was made, in seconds since 1970. */
+  at: number;
+  /** Whether they did by hand what it is for. */
+  by_hand?: boolean;
+  /** Whether it changes one that is there, where the kind is a file of its own. */
+  changes?: boolean;
+  /** The folder that was asked about. */
+  cwd: string;
+  /** When it was accepted. */
+  decided_at?: number | null;
+  id: string;
+  kind: SuggestionKind;
+  /** Where an accepted one went, when that was noted. */
+  made?: SuggestionMade | null;
+  /** The file it is for, or the service that has the ticket. */
+  place?: string | null;
+  /** How many sessions were read after it was accepted. */
+  read_since?: number;
+  /** When the owner had to say it again after that. */
+  repeated_at?: number | null;
+  /** The first thing that the owner said about it. */
+  said?: string | null;
+  /** The session that showed it, while it is there. */
+  session?: SessionId | null;
+  state: SuggestionState;
+  title: string;
+}
+
+/** What became of it. */
+export interface SuggestionDecided {
+  /** Where an accepted one went. */
+  made?: SuggestionMade | null;
+}
+
+/** Make the change. */
+export interface SuggestionDecisionAccept {
+  do: "accept";
+  to: SuggestionPlace;
+}
+
+/** It is not suggested again. */
+export interface SuggestionDecisionDecline {
+  do: "decline";
+}
+
+/** Take the last decision back, with the change that it made. */
+export interface SuggestionDecisionTakeBack {
+  do: "take_back";
+}
+
+/** Change its words. It still waits then. */
+export interface SuggestionDecisionEdit {
+  do: "edit";
+  text: string;
+}
+
+/** What the owner decides. */
+export type SuggestionDecision =
+  | SuggestionDecisionAccept
+  | SuggestionDecisionDecline
+  | SuggestionDecisionTakeBack
+  | SuggestionDecisionEdit;
+
+/** One suggestion whole. */
+export interface SuggestionDetail {
+  /** Why it cannot be accepted. */
+  cannot?: string | null;
+  /** What it changes, one entry for each file. */
+  edits?: SuggestionEdit[];
+  /** What speaks for it. */
+  evidence?: SuggestionEvidence[];
+  /** What one run of a workflow may use, in words. */
+  limits?: string | null;
+  /** The model that wrote it. */
+  model?: string | null;
+  /** What there is to know before it is accepted. */
+  notes?: string[];
+  /** Where it can go. Absent for what is no file of a project in git. */
+  places?: SuggestionPlaces | null;
+  /** The steps of a workflow. */
+  plan?: PlannedStep[];
+  /** What tells this change from another, for `DecideSuggestion::seen`. */
+  seen: string;
+  suggestion: Suggested;
+  /** The words of it that the owner can change, when there are some. */
+  text?: string | null;
+}
+
+/** How a suggestion changes one file. */
+export interface SuggestionEdit {
+  diff: FileDiff;
+  is_new?: boolean;
+  /** From the top of the project, or what the ticket is called. */
+  path: string;
+}
+
+/** One thing that speaks for a suggestion. */
+export interface SuggestionEvidence {
+  /** When the quotes are from, in seconds since 1970. */
+  at?: number | null;
+  commands?: string[];
+  /** What there is to say about it. */
+  note?: string | null;
+  /** What somebody typed. */
+  quotes?: string[];
+  /** What the part is called, such as `You said`. */
+  title: string;
+}
+
+/** What a suggestion is for. */
+export type SuggestionKind =
+  | "workflow"
+  | "agent"
+  | "skill"
+  /** A line in the files that tell agents how to work in the project. */
+  | "instructions"
+  /** To take one out of them. */
+  | "old_instructions"
+  /** A command that is denied, or that the owner is asked about. */
+  | "permission"
+  /** A command at the end of each turn. */
+  | "hook"
+  /** A correction of something outside the project, such as a ticket. */
+  | "outside"
+  /** One that this build does not know. */
+  | "unknown"
+  | NewerWord;
+
+/** Where an accepted suggestion went. */
+export interface SuggestionMade {
+  /** The branch that has it as a commit. Without one it is in the files that are open. */
+  branch?: string | null;
+  /** Whether it can be taken back. */
+  can_undo?: boolean;
+  /** The pull request that Servo opened for the branch. */
+  pull?: SuggestionPull | null;
+}
+
+/** Where an accepted suggestion goes. */
+export type SuggestionPlace =
+  /** A commit on a new branch, beside the files that are open. */
+  | "new_branch"
+  /** A commit on `SuggestionPlaces::last`. */
+  | "last_branch"
+  /** The files that are open, without a commit. What is outside the project goes here too. */
+  | "open_files"
+  | NewerWord;
+
+/** The branches that an accepted suggestion can go to. */
+export interface SuggestionPlaces {
+  /** What a new branch would be called. */
+  branch: string;
+  /** Whether Servo can ask GitHub for a pull request. */
+  can_pull?: boolean;
+  /** The branch that the last accepted one went to, while it has no pull request. */
+  last?: string | null;
+  /** The branch that is checked out. */
+  open?: string | null;
+}
+
+/** The pull request of a branch with suggestions. */
+export interface SuggestionPull {
+  number: number;
+  url: string;
+}
+
+/** What the owner made of a suggestion. */
+export type SuggestionState =
+  /** What the owner made of a suggestion. */
+  | "waits"
+  /** What the owner made of a suggestion. */
+  | "accepted"
+  /** What the owner made of a suggestion. */
+  | "declined"
+  | NewerWord;
+
 /**
  * The variables that commands need to reach where the person is: their SSH agent and their
  * screen. There are no others, and `{:?}` shows only which of them are set.
@@ -12581,6 +12986,20 @@ export interface Waiting {
   verb: string;
 }
 
+/** A change to a memory that waits for the owner. */
+export interface WaitingMemory {
+  /** When it was asked, in seconds since 1970. */
+  at: number;
+  /** What it would be, or for a removal what is there now. */
+  memory: OwnMemory;
+  /** Whether the change removes it. */
+  removes?: boolean;
+  /** What the memory that it replaces says. */
+  replaces?: string | null;
+  /** Why the owner is asked, when no setting of theirs is the reason. */
+  why?: string | null;
+}
+
 /**
  * What caused the harness to activate an agent turn by itself.
  *
@@ -13206,6 +13625,8 @@ export interface AppCalls {
   "mcp.save": { params: SaveMcpServer; reply: ConfigChange };
   "mcp.sign_in": { params: SignInToMcp; reply: McpSignInPage };
   "mcp.sign_out": { params: SignOutOfMcp; reply: EmptyResult };
+  "memories.change": { params: ChangeMemory; reply: EmptyResult };
+  "memories.list": { params: ListMemories; reply: OwnMemories };
   "models.list": { params: ListModels; reply: ModelOffers };
   "models.set_default": { params: SetDefaultModel; reply: DefaultModelSet };
   "packages.approve": { params: ApprovePackage; reply: EmptyResult };
@@ -13230,6 +13651,11 @@ export interface AppCalls {
   "pulls.log": { params: ReadCheckLog; reply: CheckLog };
   "pulls.read": { params: ReadPull; reply: PullAnswer };
   "pulls.rerun": { params: RerunCheck; reply: EmptyResult };
+  "reflection.decide": { params: DecideSuggestion; reply: SuggestionDecided };
+  "reflection.pull": { params: PullSuggestions; reply: SuggestionPull };
+  "reflection.read": { params: ReadReflection; reply: ReflectionReport };
+  "reflection.review": { params: ReviewSuggestion; reply: EmptyResult };
+  "reflection.suggestion": { params: ReadSuggestion; reply: SuggestionDetail };
   "sessions.archive": { params: ArchiveSession; reply: SessionMarked };
   "sessions.blob": { params: ReadSessionBlob; reply: BlobPart };
   "sessions.card": { params: ReadCard; reply: SessionCard };

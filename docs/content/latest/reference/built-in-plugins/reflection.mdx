@@ -120,7 +120,8 @@ Some changes are never made:
 
 A suggestion waits in [`/reflect`](/reference/slash-commands/reflect/) and changes nothing before you accept it. When you
 do, Servo writes exactly the text that the page showed. If a file changed in the meantime, it writes nothing and
-shows the new change. It doesn't commit. A project that you trust stays trusted.
+shows the new change. In a git repository it goes to a [new branch](/reference/slash-commands/reflect/#where-a-change-goes)
+unless you choose another place. When it goes to your open files, a project that you trust stays trusted.
 
 These are never suggested:
 

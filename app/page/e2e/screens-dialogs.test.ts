@@ -107,16 +107,14 @@ test("each dialog", async () => {
     expect(await page.run(look, "dialog[open] .sbtns", null, false), name).toBeTruthy();
     await isLevel(name, true);
   }
-  for (const name of ["memory", "goal", "usage"]) {
-    await open("scene=thought");
-    await click('[aria-label="Message"]');
-    await page.type(`/${name}`);
-    await wait(200);
-    await page.press("Enter");
-    await wait(500);
-    expect(await page.run(look, "dialog[open]", null, false), name).toBeTruthy();
-    await isLevel(`/${name}`, true);
-  }
+  await open("scene=thought");
+  await click('[aria-label="Message"]');
+  await page.type("/goal");
+  await wait(200);
+  await page.press("Enter");
+  await wait(500);
+  expect(await page.run(look, "dialog[open]", null, false)).toBeTruthy();
+  await isLevel("/goal", true);
 });
 
 test("what loads has the shape of what comes, and no spinner", async () => {

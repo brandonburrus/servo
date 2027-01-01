@@ -39,8 +39,10 @@ mod github;
 mod inspecting;
 mod library;
 mod mcp;
+mod memories;
 mod packages;
 mod pulls;
+mod reflection;
 mod settings;
 mod voice;
 mod widgets;
@@ -92,6 +94,9 @@ pub use mcp::{
     McpPrompt, McpResource, McpServerInfo, McpServerRemoved, McpServerState, McpServers,
     McpSignInPage, McpSignedIn, McpTool, RemoveMcpServer, SaveMcpServer, SignInToMcp, SignOutOfMcp,
 };
+pub use memories::{
+    ChangeMemory, ListMemories, MemoryAuthor, MemoryTo, OwnMemories, OwnMemory, WaitingMemory,
+};
 pub use packages::{
     ApprovePackage, ChangePackage, FindPackage, FindPackageUpdate, InstalledPackages, ListPackages,
     PackageFinding, PackageUpdateFinding, RemovePackage, SeenPackage, SeenPackageUpdate,
@@ -101,6 +106,13 @@ pub use pulls::{
     NewPullText, OpenPull, OpenPulls, Pull, PullAnswer, PullArtifact, PullCheck, PullChecks,
     PullChoices, PullComment, PullCommit, PullFile, PullFileState, PullLabel, PullLeftOut,
     PullReview, PullText, ReadCheckLog, ReadPull, RerunCheck, ReviewState,
+};
+pub use reflection::{
+    DecideSuggestion, LearnedChange, LearnedMemory, PullSuggestions, ReadReflection,
+    ReadSuggestion, ReflectionReport, ReflectionSettings, ReviewSuggestion, SessionRead, Suggested,
+    SuggestionDecided, SuggestionDecision, SuggestionDetail, SuggestionEdit, SuggestionEvidence,
+    SuggestionKind, SuggestionMade, SuggestionPlace, SuggestionPlaces, SuggestionPull,
+    SuggestionState,
 };
 pub use settings::{
     AddPrompt, AppSettings, Changelog, CheckStatus, DoctorCheck, DoctorReport, ListPrompts,
@@ -322,6 +334,13 @@ methods! {
         CreateAutomation => "automations.create" -> AutomationCreated,
         ListWorkflows => "workflows.list" -> OwnWorkflows,
         ReadWorkflow => "workflows.read" -> WorkflowDetail,
+        ListMemories => "memories.list" -> OwnMemories,
+        ChangeMemory => "memories.change" -> EmptyResult,
+        ReadReflection => "reflection.read" -> ReflectionReport,
+        ReadSuggestion => "reflection.suggestion" -> SuggestionDetail,
+        DecideSuggestion => "reflection.decide" -> SuggestionDecided,
+        PullSuggestions => "reflection.pull" -> SuggestionPull,
+        ReviewSuggestion => "reflection.review" -> EmptyResult,
         ListWidgets => "widgets.list" -> OwnWidgets,
         LookAtWidget => "widgets.look" -> WidgetOffer,
         TurnOnWidget => "widgets.turn_on" -> EmptyResult,

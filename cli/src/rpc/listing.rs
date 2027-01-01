@@ -49,6 +49,12 @@ impl Listing {
         }
     }
 
+    /// Every stored session, and none while they cannot be read.
+    pub(super) fn all(&self) -> Vec<SessionMeta> {
+        let listed = SessionStore::new(&self.home).list_again(&self.index);
+        listed.map(|listed| listed.entries).unwrap_or_default()
+    }
+
     /// The page of stored sessions that `asked` is for.
     pub(super) async fn page(&self, asked: ListSessions) -> Result<SessionList> {
         let (home, index) = (self.home.clone(), Arc::clone(&self.index));

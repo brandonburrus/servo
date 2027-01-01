@@ -537,23 +537,44 @@ through](../DESIGN.md#a-page-to-look-through):
 │ Memory it changed                  │  what changed"                       │
 │   staging-port                     │                                      │
 ╰───────────────────────────────────────────────────────────────────────────╯
- Enter Accept  r Review together with Servo  e Edit  d Decline  Esc Close
+ Enter Accept in a new branch  b Put it elsewhere  r Review  d Decline  Esc Close
 ```
 
-- **`Enter` makes the change** in the checkout that is open, and does not commit it. It is the exact text shown, or nothing: when the file or the
+- **`Enter` makes the change** [where the page says](#where-an-accepted-change-goes). It is the exact text shown, or nothing: when the file or the
   suggestion changed meanwhile, the page shows the new one and asks again.
 - **Nothing can hide in it.** The full path and every changed line are shown, long lines wrap, hidden characters are written out, and `Enter` works only once
   the end was on screen, as in the [permission box](../DESIGN.md).
-- **It works from the next session**, or after `/reload`. The page says so.
+- **It works from the next session**, or after `/reload`, and on a branch once that is merged. The page says so.
 - **The first `ask` or `deny`** in a project that has none makes Servo read every command, and ask about lines it cannot read. The suggestion says that.
 - **Code picks the file** from the ones that Servo listed. It has to be inside the checkout, and no link is followed.
 - **A suggested hook says** which command it runs, that it runs at the end of each turn, and that a later change to the project changes what that does.
-- **`r`, `Review together with Servo`,** starts a [review](#reviewing-with-a-model) with this suggestion.
+- **`r`, `Review`,** starts a [review](#reviewing-with-a-model) with this suggestion.
 - **`e`** opens the text first. **`o`** opens the session at the owner's words.
 - **`d` is for good.** [The same suggestion](#what-the-owner-declined) is not made again.
 - **The strategies that were found** stand in the details of a suggestion for them, with their weight.
 - **At most five wait** for a project, the owner's corrections before the model's own. The next ones follow when there is room.
-- **An accepted skill, agent definition, workflow, hook, or permission keeps the project trusted**, when that is all that changed since it was trusted ([ADR-0124](../adr/0124-reflection-edits-memory-and-proposes-the-rest.md)). Trust does not cover context files, so a change there never ends it.
+- **An accepted skill, agent definition, workflow, hook, or permission keeps the project trusted**, when that is all that changed since it was trusted ([ADR-0124](../adr/0124-reflection-edits-memory-and-proposes-the-rest.md)). Trust does not cover context files, so a change there never ends it. This is for a change in the open files. One that comes with a merged branch counts like any other pull.
+
+### Where an accepted change goes
+
+In a git repository the owner chooses between three places ([ADR-0180](../adr/0180-an-accepted-suggestion-goes-to-a-branch-of-its-own.md)). `b` on the page goes from one to the next, and the details list them with the chosen one marked:
+
+| Place | What happens |
+|---|---|
+| A new branch, unless the owner says otherwise | A commit on `reflect/<words of the change>`, which starts from the newest state of the default branch that this computer knows |
+| The last branch | One more commit on the branch that the last accepted one went to. Only while that branch is there, is checked out nowhere, and has no pull request that Servo opened |
+| The open files | The files of the open checkout change, without a commit |
+
+- **The open files stay as they are** with a branch. The commit is made from git's own objects with an index of its own, and nothing is checked out. Git does not use the network, no hook of the repository runs, and the author is the owner as git knows them.
+- **Only the accepted change is in the commit.** A line that is in the open file and not on the branch is left out, and where the two cannot be told apart, nothing is accepted.
+- **The commit says what the change does**, in words that code makes from the suggestion. None of the owner's quotes are in it.
+- **Without git, and for a correction outside the project,** there are no places, and the action is `Accept`.
+- **`p` creates the pull request** for the branch of an accepted suggestion, with a title and text that code makes from all suggestions on it. Git has no network in a project, because a command can write its configuration. So Servo makes the commits again through GitHub's API with the owner's sign-in, and only when each comes out as the same commit does it create the branch there and open the pull request. It pushes only commits that the owner accepted there. Otherwise nothing is pushed, and the page says to push the branch by hand. It needs the [`github`](github.md) plugin. Text with a secret that Servo knows is not pushed.
+- **`u` takes an accepted one back.** Its commit leaves the branch, and the branch goes with its last one, or the open files get their old text again. That works as long as nothing else changed there. In the open files it works for the latest one only. With a pull request it is refused, since that is the place to close it.
+
+### In the app
+
+The [Mac app](mac-app.md#reflection) has a page for all its projects, through the [calls](rpc.md#about-memories-and-reflection) of `servo rpc`. What is accepted there takes the same way and passes the same checks.
 
 ## Reviewing with a model
 

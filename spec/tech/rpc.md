@@ -398,6 +398,22 @@ The owner's [widgets](widgets.md), for a settings page. What they show in a sess
 
 A change reaches every session that is open. None of these can be called from a command of the model, except `widgets.list`.
 
+### About memories and reflection
+
+What `/memory` and `/reflect` show and do, for all projects that an app has open at once. `cwds` are folders in them. One that is not trusted is passed over, and what comes from a session or a project has known secrets taken out.
+
+| Call | It gets | It gives |
+|---|---|---|
+| `memories.list` | `cwds` | The `memories` of these projects and those for every project, each with its words, who saved it, when, whether it is `important`, and what it is now as `seen`. Beside them those that wait for the owner, as `waiting` |
+| `memories.change` | `name`, `cwd?` or `everywhere`, `to`, `seen?` | `{}`. `to` is to `approve`, `decline`, `edit`, `mark`, `move`, `remove`, or `undo` it, or to have it `ask` once more. When `seen` is not what is there, nothing changes. `undo` with `learned` only takes back what reflection changed. Text with a secret that Servo knows is not saved, and a memory that holds one is not edited this way, since the app has it without the secret |
+| `reflection.read` | `cwds` | The owner's settings, what today cost, the suggestions that wait and were accepted, how many come `later`, what changed in the memories, and the sessions that were read |
+| `reflection.suggestion` | `cwd`, `id` | One with its exact change for each file, its evidence, the steps of a workflow, the [places](reflection.md#where-an-accepted-change-goes) it can go to, and what it is now as `seen` |
+| `reflection.decide` | `cwd`, `id`, `decision`, `seen?` | Where it went, as `made`. `decision` is to `accept` it at a place, which needs `seen`, to `decline` or `edit` it, or to `take_back` what was decided |
+| `reflection.pull` | `cwd`, `branch` | The pull request that Servo opened for the branch |
+| `reflection.review` | `cwd`, `id`, `session` | `{}`. A session with the purpose `reflection-review` is about this suggestion now |
+
+The settings are written with `config.set`. None of these can be called from a command of the model.
+
 ### About automations and workflows
 
 The owner's [automations](automations.md), as `/automation` has them, and the [workflows](workflows.md) that a session could start.

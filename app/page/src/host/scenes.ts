@@ -11,6 +11,7 @@ import { automate } from "./scene-automate";
 import { changes } from "./scene-changes";
 import { files } from "./scene-files";
 import { inspected } from "./scene-inspect";
+import { learn } from "./scene-learn";
 import { manage } from "./scene-manage";
 import { pulls } from "./scene-pulls";
 import { commands } from "./scene-commands";
@@ -89,6 +90,8 @@ export class SceneHost implements Host {
     if (other) return other;
     const steps = inspected(method, params as Parameters<typeof inspected>[1]);
     if (steps) return steps;
+    const learned = this.learned(method, params as Record<string, unknown>);
+    if (learned) return learned;
     const automated = this.automated.answer(method, params as Record<string, unknown>);
     if (automated) return automated;
     const managed = manage(method, params as Record<string, unknown>);
@@ -176,6 +179,7 @@ export class SceneHost implements Host {
     this.say({ id: this.asked, method: `session.${method}`, params: { handle: "h", params } });
   };
   private automated = automate(this.at);
+  private learned = learn(this.at);
   private pulls = pulls(this.at, (method, params) => this.say({ method, params }));
   private changes = changes(this.ask);
   private others = agents((method, params) => this.tell(method, params), this.automated.agents);
