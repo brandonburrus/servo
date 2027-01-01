@@ -10,7 +10,7 @@ use servo_agent_sdk::{
 
 use super::{Saved, Screen};
 use crate::app::plain;
-use crate::commands::{millis_of, pick_label, when};
+use crate::commands::{millis_of, pick_label, when_at};
 
 /// The parts of the list, from the top.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -93,15 +93,16 @@ impl Row {
 
     /// How long ago that was, or the day once that says more.
     pub(super) fn time(&self, now_ms: u64) -> String {
+        let today = (now_ms / 86_400_000) as i64;
         let Some(since) = millis_of(&self.since) else {
-            return when(&self.since);
+            return when_at(&self.since, today);
         };
         let minutes = (now_ms as i64).saturating_sub(since).max(0) / 60_000;
         match minutes {
             0 => "now".to_owned(),
             1..60 => format!("{minutes}m"),
             60..1_440 => format!("{}h", minutes / 60),
-            _ if !self.runs && self.mark == Mark::None => when(&self.since),
+            _ if !self.runs && self.mark == Mark::None => when_at(&self.since, today),
             _ => format!("{}d", minutes / 1_440),
         }
     }

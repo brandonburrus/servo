@@ -1050,7 +1050,7 @@ pub(crate) fn when(stamp: &str) -> String {
 }
 
 /// [`when`] against a clock the caller supplies, in days since the epoch.
-fn when_at(stamp: &str, today: i64) -> String {
+pub(crate) fn when_at(stamp: &str, today: i64) -> String {
     let Some((day, clock)) = stamp.split_once('T') else {
         return stamp.to_owned();
     };
