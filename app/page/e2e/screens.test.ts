@@ -30,6 +30,12 @@ test("several questions are answered one after another, and one that waits is op
   await click(".ask .ch", "Leave out");
   await until("the summary says what is missing", () => document.querySelectorAll(".qsum .no").length === 1 && document.querySelector(".ask .ch.go")?.textContent === "Send 2 of 3");
   await isLevel("the summary of the answers");
+  expect(await page.run(() => document.querySelector(".qrow.looks pre")?.textContent ?? "")).toContain("items json");
+  await click(".qrow .tx", "Change");
+  await until("its question is there again", () => document.querySelector(".ask h2")?.textContent === "Which database should the orders go to?");
+  await click(".qts button", "Naming");
+  await click(".ask .ch", "Leave out");
+  await until("the answers are there again", () => document.querySelectorAll(".qrow").length === 3);
 
   await open("scene=later");
   await until("it is closed", () => !!document.querySelector(".qlater"));

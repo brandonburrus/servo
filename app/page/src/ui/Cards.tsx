@@ -142,7 +142,7 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
   const words = shown?.words ?? null;
   const parts = words === null ? null : isLong(words) ? partsOf(words) : { asks: words, before: "" };
   const title = parts ? parts.asks && <Line text={parts.asks} />
-    : steps ? (ask.steps![steps.at]?.text ?? null)
+    : steps ? (ask.steps![steps.at]?.text ?? "Check your answers")
     : tells?.before === ask.title ? null : ask.title;
   const pick = (choice: string) => once(() => at.choose(question!, [choice]));
   const areGood = edits.every((it) => it.isChecked && !it.objection);
@@ -221,7 +221,7 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
           </div>
         ) : question ? (
           <>
-            {steps && !shown ? <Summary ask={ask} steps={steps} /> : shown && (
+            {steps && !shown ? <Summary at={at} ask={ask} steps={steps} /> : shown && (
               <Answers
                 key={steps?.at} question={shown} picked={picked} setPicked={setPicked} inView={inView} look={setInView}
                 given={steps ? steps.replies[steps.at] ?? null : null} choose={(choices) => at.choose(shown, choices, comment)}
@@ -232,7 +232,7 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
             )}
             {(steps || shown?.takesSeveral || hasPreviews) && (
               <div className="askb">
-                <span style={{ flex: 1, color: "var(--need)", fontSize: 13 }}>{steps && !shown && !given ? "Nothing is answered yet." : ""}</span>
+                <span style={{ flex: 1, color: "var(--dim)", fontSize: 13 }}>{steps && !shown && !given ? "Nothing is answered yet." : ""}</span>
                 {steps && steps.at > 0 && <button type="button" className="ch" onClick={() => at.goes(ask, steps.at - 1)}>Back</button>}
                 {steps && shown && (
                   <button type="button" className="ch" onClick={() => at.goes(ask, steps.at + 1)}>
@@ -338,13 +338,30 @@ function Preview({ text, isMarkdown }: { text: string; isMarkdown: boolean }) {
   );
 }
 
-const Summary = ({ ask, steps }: { ask: Ask; steps: Steps }) => (
-  <dl className="qsum">
+/** What was answered, before it is sent. */
+const Summary = ({ at, ask, steps }: { at: Conversation; ask: Ask; steps: Steps }) => (
+  <div className="qsum scroll" role="list" aria-label="Your answers">
     {ask.steps!.map((it, n) => {
-      const said = saidIn(steps.replies[n] ?? null);
-      return <div key={n}><dt>{it.title}</dt><dd {...(said ? {} : { className: "no" })}>{said ?? "Not answered"}</dd></div>;
+      const reply = steps.replies[n] ?? null;
+      const said = saidIn(reply);
+      const chosen = chosenIn(reply);
+      const place = chosen.length === 1 ? it.choices.indexOf(chosen[0]!) : -1;
+      const note = it.notes[place];
+      const preview = it.previews[place];
+      return (
+        <div key={n} role="listitem" className={preview ? "qrow looks" : "qrow"}>
+          <span className={`qdot ${said ? "on" : ""}`} aria-hidden>{said && <Icon of="TICK" />}</span>
+          <div className="qsaid">
+            <small>{it.title}</small>
+            <strong className={said ? "" : "no"}>{said ?? "Not answered"}</strong>
+            {note && <small>{it.words === null ? note : <Label text={note} />}</small>}
+          </div>
+          {preview && <Preview text={preview} isMarkdown={it.words !== null} />}
+          <button type="button" className="tx" aria-label={`${said ? "Change" : "Answer"}: ${it.title}`} onClick={once(() => at.goes(ask, n))}>{said ? "Change" : "Answer"}</button>
+        </div>
+      );
     })}
-  </dl>
+  </div>
 );
 
 /** A question that the model goes on without, until the owner opens it. */
