@@ -392,6 +392,15 @@ tasks:
       - python3 scripts/app-types.py --samples {{.SAMPLES}}
       - npx --yes --package {{.TYPESCRIPT}} tsc --noEmit --strict --target es2022 --module esnext {{.SAMPLES}}/samples.ts
 
+  sdk:typescript:
+    desc: Check the types of the SDK for TypeScript and run its own tests (needs Node)
+    dir: sdk/typescript
+    cmds:
+      - npm ci --no-audit --no-fund
+      - npm run check
+      - npm run build
+      - npm test
+
   mac:page:
     desc: Install the packages of the Mac app's page, check its types, and build it (needs Node)
     dir: app/page

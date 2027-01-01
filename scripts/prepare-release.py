@@ -126,6 +126,8 @@ def main(arguments: list[str]) -> int:
     slug = re.sub(r"[^0-9A-Za-z]+", "-", version).strip("-")
     files = ["CHANGELOG.md", "Cargo.toml", "Cargo.lock", "docs/versions.json"]
     files.append("plugins/workflows/pyproject.toml")
+    sdk = "sdk/typescript/"
+    files += [f"{sdk}package.json", f"{sdk}package-lock.json", f"{sdk}src/version.ts"]
     files += [f"docs/content/changelog/{slug}.md", str(log), str(STORE_TESTS)]
     files.append(str(SAID / f"{version}.txt"))
     before = previous(manifest(ROOT), version)

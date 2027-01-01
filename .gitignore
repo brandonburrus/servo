@@ -8,6 +8,10 @@ quality/.ruff_cache
 quality/results/*
 !quality/results/.gitkeep
 
+# the SDK for TypeScript
+sdk/typescript/node_modules/
+sdk/typescript/dist/
+
 # e2e run artifacts
 testing/e2e/target/
 testing/e2e/scenarios/.tmp/

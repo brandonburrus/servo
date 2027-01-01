@@ -6,7 +6,7 @@ Usage: set-release-version.py <tag> [prerelease]
 The release tag is the source of truth: `v1.2.3` sets every workspace crate to
 `1.2.3`, and `v1.2.3-rc.1` sets them to `1.2.3-rc.1` when `prerelease` is
 `true`. `prerelease` defaults to `false`. The workspace dependency constraints,
-the Python package, and the lockfile are rewritten in the same pass so `cargo publish --locked`
+the Python package, the TypeScript SDK, and the lockfile are rewritten in the same pass so `cargo publish --locked`
 sees a consistent tree. It fails when `CHANGELOG.md`, which the CLI embeds, has
 no `## [<version>]` section or an empty one. scripts/prepare-release.py runs this for
 the release pull request; crates.io publishing happens after it merges.
@@ -27,6 +27,12 @@ TAG = re.compile(
 
 # `servo-workflow`, the module that workflow scripts import.
 PYTHON_PACKAGE = Path("plugins/workflows/pyproject.toml")
+# `servo-agent-sdk` on npm, and how many versions of its own each file has.
+NPM_PACKAGE = {
+    Path("sdk/typescript/package.json"): 1,
+    Path("sdk/typescript/package-lock.json"): 2,
+    Path("sdk/typescript/src/version.ts"): 1,
+}
 
 
 def fail(message: str) -> NoReturn:
@@ -83,6 +89,12 @@ def rewrite_python(text: str, version: str) -> str:
     # PyPI reads `1.2.3-rc.1` as `1.2.3rc1`.
     field = re.compile(r'(?m)^version = "[^"]*"$')
     return replace_exactly(text, field, f'version = "{version}"', 1, "version in pyproject.toml")
+
+
+def rewrite_npm(text: str, version: str, count: int, what: str) -> str:
+    # The name stands right above it in the JSON, where other packages have versions too.
+    field = re.compile(r'((?:"name": "servo-agent-sdk",\s+"version": |VERSION = )")[^"]*(?=")')
+    return replace_exactly(text, field, rf"\g<1>{version}", count, f"versions in {what}")
 
 
 def check_changelog(text: str, version: str) -> None:
@@ -162,7 +174,13 @@ def main(argv: list[str]) -> int:
     members = workspace_members(root)
     lock = rewrite_lock(lock_path.read_text(), members, version)
     python = rewrite_python(python_path.read_text(), version)
+    npm = {
+        root / path: rewrite_npm((root / path).read_text(), version, count, path.name)
+        for path, count in NPM_PACKAGE.items()
+    }
     check_changelog(changelog_path.read_text(), version)
+    for path, text in npm.items():
+        path.write_text(text)
     python_path.write_text(python)
     manifest_path.write_text(manifest)
     lock_path.write_text(lock)

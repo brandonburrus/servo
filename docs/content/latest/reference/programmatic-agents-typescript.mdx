@@ -1,0 +1,416 @@
+---
+title: Programmatic Agents in TypeScript
+description: "Build an agent into your own Node program, with your instructions, your functions as commands in its shell, and as much of your computer as you decide."
+order: 111
+---
+
+You can build an agent into a program of your own: a support chat, a report
+writer, a bot. You give it instructions and functions to call, and Servo runs the
+model, the commands, and the sandbox. The people who use your program do not see
+Servo.
+
+This page assumes you know TypeScript and `async`. There is a page for
+[Rust](/reference/programmatic-agents/) too. To run Servo from a shell script instead, use
+[scripted runs](/docs/use/scripting/).
+
+## Set it up
+
+You need [Node](https://nodejs.org) 22 or later, on macOS or Linux.
+
+1. Add the package, and [Zod](https://zod.dev) to describe what your functions take:
+
+   ```sh
+   npm install servo-agent-sdk zod
+   ```
+
+   The package brings the `servo` program with it, so there is nothing else to install.
+
+2. Set the key of your provider, such as `OPENAI_API_KEY`. To read another variable, give the agent
+   `apiKeyEnv: "NAME"`. If you keep keys in a secret store, pass the key as `apiKey`.
+
+## Ask a question
+
+Save this as `support.ts` in a project with `"type": "module"` in its `package.json`:
+
+```ts
+import { Agent } from "servo-agent-sdk";
+
+const agent = new Agent({
+  name: "support",
+  model: "openai/gpt-6.2-sol",
+  instructions: "You help the customers of a bike shop. Be brief.",
+});
+const result = await agent.run("How often should I oil my chain?");
+console.log(result.output);
+```
+
+Run it with `node support.ts`. Before Node 22.18 you have to compile it first.
+
+An `Agent` is a description with a name of your choice. Each `run` on it is a conversation of
+one message. For one that goes on, open a session and run its messages there:
+
+```ts
+const session = await agent.session();
+await session.run("Which tires fit a 28 inch wheel?");
+const result = await session.run("And for winter?");
+await session.close();
+```
+
+Up to 64 sessions of one agent can be open at once, so close each when you are done with it. All of
+them end with your program, even if it is killed. An ended session is deleted, unless you [name a
+folder](#add-tools-of-servo) to keep it in.
+
+## Give it something to do
+
+A tool is a function of your program that the model can call as a command. Its `input` says what it
+takes, and the descriptions in there become the help that the model reads:
+
+```ts
+import { tool, ToolError } from "servo-agent-sdk";
+import { z } from "zod";
+
+const hours = tool({
+  name: "opening-hours",
+  about: "Say when the shop is open on a day.",
+  input: z.object({ day: z.string().describe("The day, such as `monday`.") }),
+  run({ day }) {
+    if (day === "sunday") throw new ToolError("the shop is closed on sundays");
+    return "9 am to 6 pm";
+  },
+});
+const open = agent.with({ tools: [hours] });
+```
+
+`agent.with({...})` gives you another agent and leaves the first as it is. Its `tools` are added to
+those that are there. You can also list them where you make the agent.
+
+The model now runs `opening-hours --day monday`. It is a command like any other in the
+model's shell, so it also works in a pipe, a loop, or a script:
+
+```sh
+for day in saturday sunday; do opening-hours --day $day; done | grep -v closed
+```
+
+The model reads text as you return it, and any other value as JSON. It reads the message of a
+`ToolError` too, so put nothing in there that the user may not see. Any other error goes to your
+console, and the model reads only that the tool failed.
+
+`input` also takes a schema of ArkType, or a JSON Schema as an object. For several commands on one
+subject, give the tool `subtools: { cancel: subtool({...}) }` in place of `input` and `run`. The
+model then writes `orders cancel --id A-1001`.
+
+## Take the user from the session
+
+Your tools run in your program, with everything it can do. The model writes their
+arguments, and whoever writes to your agent can talk the model into any of them. If
+`find-order` took the number of a customer, one customer could ask for the orders of
+another.
+
+So give the session the user you signed in as its `context`, and have the tool read it from there.
+The model does not see it and cannot change it:
+
+```ts
+import { Agent, tool, ToolError } from "servo-agent-sdk";
+import { z } from "zod";
+
+const agent = new Agent({
+  name: "support",
+  model: "openai/gpt-6.2-sol",
+  instructions: "You help the customers of a bike shop with their orders.",
+  tools: [
+    tool({
+      name: "find-order",
+      about: "Find one order of the customer.",
+      input: z.object({ id: z.string().describe("The number of the order, such as `A-1001`.") }),
+      async run({ id }, { context: customer }) {
+        const order = await orders.find(id, customer.id);
+        if (!order) throw new ToolError("this customer has no such order");
+        return order;
+      },
+    }),
+  ],
+});
+
+const session = await agent.session({ context: { id: signedIn.id } });
+const result = await session.run("Where is order A-1001?");
+```
+
+`orders.find` and `signedIn` stand for your own code. The lookup takes both the
+number of the order and the customer, so order `A-1001` of somebody else is not found,
+whatever the message says. A `run` on the agent takes a context in the same way:
+`agent.run("...", { context: customer })`.
+
+### Ask before a call
+
+Add `asks: true` to a tool that does something you want confirmed, and decide in
+`onPermission`. Without that handler, every such call is refused.
+
+```ts
+import { tool } from "servo-agent-sdk";
+import { z } from "zod";
+
+const careful = agent.with({
+  tools: [
+    tool({
+      name: "cancel-order",
+      about: "Cancel an order.",
+      input: z.object({ id: z.string() }),
+      asks: true,
+      run: ({ id }) => cancel(id),
+    }),
+  ],
+  async onPermission({ line }) {
+    return (await confirm(line)) || { refuse: "the customer said no" };
+  },
+});
+```
+
+## Decide what else it can reach
+
+The model has a real shell, which [Servo's sandbox](/docs/use/sandbox/) holds. With nothing
+set, that shell has the programs of the system, your tools, and an empty folder. Name more
+if the agent needs it:
+
+| You write | The model can run | It reaches |
+|---|---|---|
+| Nothing, or `shell: Shell.scratch()` | Your tools and the programs of the system | An empty folder that is deleted with the session |
+| `shell: Shell.workspace("./data")` | The same | That folder too. With `{ readOnly: true }` after the path it cannot write there |
+
+Neither has a network. `Shell.scratch({ allowHosts: ["example.com"] })` opens it to those
+hosts, and a workspace takes the same. Your tools run in your program, so they reach whatever it
+does.
+
+- On Linux the sandbox is bubblewrap, which most containers do not allow. Where it cannot run,
+  the session does not open, and the error says why. See [Run it in a
+  container](#run-it-in-a-container).
+- In the empty folder every program runs without a question. In a workspace, one that does
+  more than read goes to `onPermission`. To let them all run, set `permissions: "all"`.
+- Your tools never need a yes, unless you add `asks: true`. Then each call asks, also one in a pipe
+  or a script.
+- If strangers write to your agent, they can have it run any program of the system in that
+  empty folder. They reach nothing else, but they use your processor.
+- Git has no history to show in a workspace that is a linked worktree, since that is stored
+  outside the folder.
+- A tool cannot have the name of a word that the shell answers itself, such as `test` or `time`.
+
+### Run it in a container
+
+Most containers do not let Servo's sandbox run. If your program has a container of its own,
+the container can hold the shell instead:
+
+```ts
+import { Shell } from "servo-agent-sdk";
+
+const contained = agent.with({ shell: Shell.scratch({ unsandboxed: true }) });
+```
+
+The model can then do all that your program can: read its files, its memory, and its keys, and
+reach its network. Use this only in a container that has nothing to lose. Programs that do more
+than read then go to `onPermission`, as in a workspace.
+
+## Add tools of Servo
+
+Servo has tools of its own. Each is off until you add it to `tools`, beside yours:
+
+| Tool | What the model gets |
+|---|---|
+| `Memory.forUser(id)` | Notes that last from one session of this user to the next. `Memory.shared()` has one set for everybody, which any user can write to |
+| `new Jobs()` | Programs that keep running while it goes on |
+| `new Web()` | `fetch` for public web pages, and `search` once you name a service |
+| `Mcp.http(name, url)`, `Mcp.program(name, command, args)` | The tools of an MCP server |
+| `new ContextFiles()` | The `AGENTS.md` of the workspace |
+
+```ts
+import { Memory, Web } from "servo-agent-sdk";
+
+const support = agent.with({
+  home: "./agent-data",
+  tools: [new Web({ allowHosts: ["docs.example.com"] })],
+});
+
+// For each customer who writes:
+const forCustomer = support.with({ tools: [Memory.forUser(customerId)] });
+```
+
+- Memory and sessions are kept in the folder that you name as `home`. Without one,
+  sessions are deleted when they end, and memory when your program ends. With one,
+  `agent.resume(id)` goes on with the session whose `session.id` you kept.
+- Name the folder once, and use `with` for each user, as above. Each agent that is made with a
+  `home` starts another `servo`, and only one program at a time can use a folder.
+- A user can have `Web` open an address with parts of the conversation in it. Name the hosts
+  when the conversation holds anything private.
+- An MCP server runs outside the sandbox.
+
+`Agent` also takes `skills: ["./skills"]` for [skills](/docs/customize/skills/), and
+`onQuestion`, which lets the model ask the user something. `AgentLoop` is the same type
+without these two: beside its shell, the model has only what you add.
+
+## Hand tasks to another agent
+
+An agent can have other agents. Make each like any agent, and say in `about` what it is
+for, which the model reads to choose one:
+
+```ts
+import { Agent, Web } from "servo-agent-sdk";
+
+const researcher = new Agent({
+  name: "researcher",
+  about: "Finds facts in the documentation.",
+  instructions: "Answer from the documentation only, and name the page.",
+  tools: [new Web({ allowHosts: ["docs.example.com"] })],
+});
+const support = agent.with({ agents: [researcher] });
+```
+
+The model hands the researcher a task, and the researcher works on it in a conversation of its own.
+Only its answer comes back. The pages it read do not fill the conversation with your customer.
+
+- Each agent has the tools you give it and no others. In the example, only the researcher can open
+  pages. To give both the same tool, list it in both.
+- Without a `model`, it runs on the model of the agent above it. Another model has to be from
+  the same provider.
+- Both work in one session and one shell. To keep the other agent from writing in a workspace, give
+  it the same shell with `readOnly: true`.
+- Its `limits` hold for each task. The limits of the agent above it hold for everything
+  together.
+- Handlers, hooks, keys, settings, and memory belong to the agent above it. If the other agent has
+  one of its own, no session opens, and the error names it.
+
+## See and change what it does
+
+Hooks are functions of yours that run at fixed points:
+
+```ts
+const watched = agent.with({
+  hooks: {
+    toolBefore({ about, line }) {
+      console.log(`${about}: ${line}`);
+    },
+    toolAfter({ text }) {
+      if (text.includes("card-number")) return { text: "This text had a card number in it." };
+    },
+    runEnd({ usage }) {
+      console.log(`${usage.requests} requests`);
+    },
+  },
+});
+```
+
+| Hook | Runs | Can return |
+|---|---|---|
+| `toolBefore` | Before each line of the shell | `{ line }` to run another one, or `{ refuse: reason }` |
+| `toolAfter` | Before the model reads what a line printed | `{ text }` for the model to read instead |
+| `modelBefore` | Before each request to the model | `{ refuse: reason }` to end the run |
+| `runEnd` | When a run is over, before you get its result | Nothing |
+
+One that returns nothing lets the work go on. The first three also see what the other agents do,
+and `subagent` is true there. Each gets the `context` of the session, as a tool does.
+
+A hook has up to a minute. If it throws or takes longer, Servo stops what the hook was asked
+about: the line does not run, the model does not get the output, or the run ends.
+
+Do not rely on `toolBefore` to forbid something, because one thing can be written as many
+different lines. Leave out the tool instead, or close the shell to it.
+
+## Get an answer your code can use
+
+Name the shape of the answer as `output`, and you get a value of that type:
+
+```ts
+import { z } from "zod";
+
+const Triage = z.object({
+  urgent: z.boolean(),
+  summary: z.string().describe("One sentence."),
+});
+
+const { output } = await session.run("Triage this message: ...", { output: Triage });
+if (output.urgent) console.log(`Call them: ${output.summary}`);
+```
+
+The model has to support structured output. An answer that breaks a rule of your schema, such as
+`z.number().min(1)`, is a `MisfitError` with the answer in it. With a plain JSON Schema such limits
+are told to the model but not checked, because some providers refuse them.
+
+Beside `output`, a result has `usage`, which says what the run used: requests, tokens, and the cost
+where the price of the model is known. That includes its other agents.
+
+To show progress, use `stream`, and go through what happens until the result is there:
+
+```ts
+const run = session.stream("Where is order A-1001?");
+for await (const event of run) {
+  if (event.type === "text") process.stdout.write(event.text);
+  if (event.type === "again") console.log("\n(trying again)");
+}
+const result = await run.result();
+```
+
+`again` means that a request failed and is sent once more, so the text since the last
+command comes again from its start. The other events are `thinking`, `command`, and `output`.
+
+`run.interrupt()` stops it, along with the tool, the other agents, and the jobs that work on it.
+Leaving the loop early does the same, and so does the `signal` of an `AbortController` that you
+give to `run` or `stream`.
+
+## Limit what it spends
+
+Everybody who writes to your agent spends your money. One message ends after 50 requests to
+the model, counting those of its other agents. Set your own limits:
+
+```ts
+const limited = agent.with({
+  limits: { requests: 20, costMicros: 50_000, timeMs: 120_000 },
+});
+```
+
+`costMicros` is in millionths of a US dollar, so this is 5 cents, and `timeMs` is two minutes. The
+limits hold for each message. How many messages a user can send is for your program to limit.
+
+## What it does not share with your own Servo
+
+If you use Servo yourself, an agent in your program reads none of your setup. Your config, skills,
+memory, hooks, and sessions stay out of it. Settings that you want it to have, such as the
+address of a provider of your own, go in with `settings: { "providers.local.base_url": url }`.
+
+## If it does not work
+
+Every error of the package is an `AgentError`, and its class says what kind it is.
+
+- `NoServoError`: the `servo` program is missing. Install the package without `--omit=optional`,
+  since the program comes as an optional dependency for your system. Or name a program of your own
+  with `servo: "/path/to/servo"`.
+- `WrongServoError`: the `servo` that you named has another version. Until 1.0, both have to be the
+  same up to the last number, such as 0.36.0 and 0.36.2.
+- `the agent has no key for ...`: set the variable that the message names, or pass `apiKey`.
+- `LimitError`: a limit ended the run. The message says which.
+- `the linux sandbox executor is unavailable: ...`: install bubblewrap as the message says, or
+  see [Run it in a container](#run-it-in-a-container).
+
+If you bundle your program into one file, leave this package out of the bundle, such as with
+`--external:servo-agent-sdk` of esbuild. A bundle has no place for the `servo` program.
+
+## License
+
+`servo-agent-sdk` is MIT-licensed, and the agents you build with it are yours. You may run them on the unmodified `servo` program and ship that program with them, also commercially. We do not consider this a Competing Use under the FSL, unless your product is itself a general-purpose coding agent.
+
+The `servo` program is under the
+[FSL-1.1-MIT](https://github.com/brandonburrus/servo/blob/main/LICENSE.md).
+
+## Recap
+
+- `new Agent({...})` describes an agent. `run` says one message to it, and `session` opens a
+  conversation.
+- Your functions are its commands. They run in your program, so check in them what the
+  user may do.
+- The user comes from the `context` of the session, never from an argument.
+- Your functions are commands in a sandboxed shell with an empty folder. `Shell.workspace`
+  opens a folder of yours.
+- `agent.with({...})` adds tools, other agents, and hooks.
+- 50 requests for each message is the default limit.
+
+## Next
+
+- [Sandbox](/docs/use/sandbox/)
+- [Permissions](/docs/use/permissions/)
+- [Harness Plugins](/reference/harness-plugins/)

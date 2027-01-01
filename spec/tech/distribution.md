@@ -140,6 +140,21 @@ starts the rest, which runs on GitHub:
 - **It never holds up a release.** The crates and the GitHub release do not wait for it. When it fails, the comment on the release
   pull request says so, and running the failed jobs again skips a file that PyPI has.
 
+### The npm package
+
+[`servo-agent-sdk`](https://www.npmjs.com/package/servo-agent-sdk) on npm is the [SDK for TypeScript](agent-sdk.md#in-typescript). It brings `servo` with it, so that whoever builds
+an agent installs one thing.
+
+- **One name with a version for each platform.** `1.2.3` is the SDK, and `1.2.3-linux-x64` is a package with `servo` from the archive of that
+  platform. The SDK has those as optional dependencies under names of their own (`npm:servo-agent-sdk@1.2.3-linux-x64`), and npm
+  installs the one whose `os` and `cpu` fit. `@openai/codex` does the same.
+- **Each has a tag of its own**, such as `linux-x64`, so that only the SDK is ever `latest`. A candidate is `next`, and a patch of an older
+  version `stable-1.2`.
+- **It has the version of the workspace**, as the Python package has, and `scripts/npm-packages.py` packs and publishes it.
+- **A release installs the packed SDK** in an empty project, checks its types there, and runs an agent on the `servo` that came with it.
+- **npm trusts `release.yml` and the environment `release`**, so there is no token to keep. It never holds up a release, and run again it skips what npm
+  has.
+
 ## The install script
 
 ```
@@ -368,6 +383,7 @@ never through a setting.
 | The binaries are built before the crates are published | A crates.io version cannot be taken back. A failed build then costs a version number and nothing else |
 | The release is a draft until its files are checked | `servo update` would otherwise find a version with nothing to download |
 | The workflow publishes the crates | The owner's choice. No crates.io token is stored anywhere, and a release does not depend on one machine |
+| The program for each platform is a version of the one npm package | One name to hold and to trust, where a package for each platform needs five, each set up by hand before its first release. A script that downloads `servo` after the install is refused by many package managers, and fails without a network |
 | The Python helper is on PyPI too, published by the release | The owner's choice. An editor cannot find the copy inside Servo, and one version for both says which belong together |
 | Checksums, and no signing key | The owner's choice. There is no key to keep or lose. [What this trusts](#what-this-trusts) says what it leaves open |
 | Each install is updated by what installed it | The owner's choice. Replacing Cargo's file would leave Cargo wrong about its version |

@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Building agents in code
-description: "servo-agent-sdk, with which developers build their own agents, in Rust today and in TypeScript and Python later: Agent and AgentLoop, what bash can reach in each, opt-in memory and jobs, the developer's own tools, agents of agents, hooks, and what servo rpc gains for it."
+description: "servo-agent-sdk, with which developers build their own agents, in Rust and TypeScript today and in Python later: Agent and AgentLoop, what bash can reach in each, opt-in memory and jobs, the developer's own tools, agents of agents, hooks, and what servo rpc gains for it."
 tags: [spec, tech, sdk, protocol, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Building agents in code
 
-**Status**: Built for Rust (`F226`, `F237`). TypeScript (`F227`) and Python (`F228`) are planned · **Owner**: @brandonburrus
+**Status**: Built for Rust (`F226`, `F237`) and TypeScript (`F227`). Python (`F228`) is planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F226`, `F227`, `F228`, `F237`) · **Decisions**: [ADR-0170](../adr/0170-agents-in-code-run-servo-over-rpc.md)
 
 A developer builds an agent of their own as a part of their program: a support agent, a report writer, a bot. It has the developer's
@@ -23,11 +23,12 @@ the developer's program  <-- servo rpc on stdin and stdout -->  servo  <-->  a h
 - **The SDK starts the `servo` program** and speaks [`servo rpc`](rpc.md) to it. The loop is in
   `servo-agent-core`, which is FSL, so the MIT crate does not contain it.
 - **In Rust it is the crate `servo-agent-sdk`**, which has nothing else in it. What a plugin is written against is `servo-agent-plugin-sdk` ([ADR-0179](../adr/0179-three-crates-where-the-sdk-was-one.md)).
-- **The packages for TypeScript and Python carry the program inside** and are called `servo-agent-sdk` too. The Rust crate looks for an
-  installed `servo`, or takes a path.
+- **The package for TypeScript brings the program with it** ([how](distribution.md#the-npm-package)), as the one for Python will, and both are called
+  `servo-agent-sdk` too. The Rust crate looks for an installed `servo`. Each takes a path instead.
 - **The order is Rust, TypeScript, Python.**
 
-What is said below of TypeScript and Python is planned. The guide for developers is [Programmatic Agents](https://getservo.dev/reference/programmatic-agents/), and the Rust types are in `sdk/src/`. What Servo does with a
+What is said below of Python is planned. The guides for developers are [Programmatic Agents](https://getservo.dev/reference/programmatic-agents/) and
+[the same in TypeScript](https://getservo.dev/reference/programmatic-agents-typescript/). The Rust types are in `sdk/src/`, and those for TypeScript in `sdk/typescript/src/`. What Servo does with a
 description is in `cli/src/described.rs`.
 
 ## Two types
@@ -66,6 +67,18 @@ println!("{}", result.output);
 - **Nothing begins before it is awaited.** `run`, `run_as`, `stream`, `session`, and `resume` of an agent give a `Start`, which takes a `.context(value)` before that.
 - **`interrupt`** ends the run: its turn, the tool that runs, and the subagents and jobs that it started, also while only those are at work. A report of a subagent that the model has not read waits for the next message.
 - **What a type says about a number**, such as a range, goes into its description, and nothing checks it. Some providers refuse such a rule in a schema.
+
+### In TypeScript
+
+It is the same API in the manner of the language. What is said below with the Rust names holds for both, and this is what differs.
+
+- **One object has it all**: `new Agent({ name, model, instructions, tools, agents, hooks, shell, limits, ... })`. `agent.with({ ... })` gives a changed copy in the same `servo`, as a clone does in Rust. Lists are added to, and the rest is replaced.
+- **A schema comes from a library**, by [Standard JSON Schema](https://standardschema.dev), such as Zod, or is a JSON Schema. It gives the function and the answer their types. A schema of a library also checks what a provider does not, such as a range.
+- **`run(text, { output: schema })`** is what `run_as` is in Rust.
+- **Only the message of a `ToolError` reaches the model.** JavaScript throws for every bug, so any other error goes to the console and the model reads that the tool failed.
+- **`run` begins at once**, since a promise does. Leaving the loop over a `stream` interrupts the run.
+- **It ends by itself.** An idle `servo` does not keep the program alive, and it ends when the agent is collected. `close()` does it sooner. A shell around `servo` removes a temporary home, also when the program is killed.
+- **It has no dependency**, and needs Node 22. Windows gets an error that says so.
 
 ## The developer's own tools
 
@@ -210,7 +223,7 @@ A stranger can spend the developer's money. One run ends after 50 model requests
 | `session.send` with `terms` | To Servo | The limits of one run, whether somebody answers its questions, and `output_schema` for a typed answer |
 
 - A call goes only to the connection that offered to run them. The host waits for it as `browser.run` does for the app.
-- **These methods are for the SDK, and are no public protocol.** An SDK works with the Servo of the same minor version until 1.0, and says so when it finds another. TypeScript and Python carry theirs, so it concerns Rust.
+- **These methods are for the SDK, and are no public protocol.** An SDK works with the Servo of the same minor version until 1.0, and says so when it finds another. The packages for TypeScript and Python bring theirs, so it concerns Rust, and a program that names a `servo` of its own.
 - `servo rpc` refuses to start from a command of the agent (`SERVO_BASH`). A command can unset that variable, so the sandbox is what holds. A session cannot be reached through a new `servo rpc`, because its home is not visible in the sandbox.
 
 ## License
@@ -250,7 +263,7 @@ The SDK is MIT, in all three languages, and so is what a developer writes with i
 | Tools | Each type of argument, a wrong one, an error, a panic, two at once, an interrupt, a name that is taken |
 | Apart | A home of the owner with skills, hooks, memory, and config, none of which is seen. Two users' memory |
 | The end | The program killed in the middle of a turn, with a job and a tool running |
-| Languages | One set of cases that each SDK runs against a scripted model |
+| Languages | One set of cases that each SDK beside the Rust one runs against a scripted model (`testing/e2e/tests/agents_in_languages.rs`), and each example of its guide (`guides_in_languages.rs`) |
 
 ## What was tried
 

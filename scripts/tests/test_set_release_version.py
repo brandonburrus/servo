@@ -74,6 +74,17 @@ class ReleaseVersionTest(unittest.TestCase):
         updated = tomllib.loads(release.rewrite_python(text, "1.2.3-rc.1"))
         self.assertEqual(updated["project"]["version"], "1.2.3-rc.1")
 
+    def test_the_typescript_sdk_has_the_version_of_the_workspace(self) -> None:
+        root = SCRIPT.parents[1]
+        workspace = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["package"]
+        old = f'"{workspace["version"]}"'
+        for path, count in release.NPM_PACKAGE.items():
+            with self.subTest(path=path):
+                text = (root / path).read_text()
+                updated = release.rewrite_npm(text, "1.2.3-rc.1", count, path.name)
+                self.assertEqual(updated, text.replace(old, '"1.2.3-rc.1"'))
+                self.assertEqual(text.count(old), count)
+
     def test_rewrite_lock_updates_only_workspace_members(self) -> None:
         updated = release.rewrite_lock(LOCK, {"servo-agent-core", "servo-agent"}, "1.2.3")
         self.assertIn('name = "serde"\nversion = "1.0.200"', updated)

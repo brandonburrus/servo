@@ -69,6 +69,7 @@ TEST_INPUTS = {
     "docs/content/latest/": ("servo-agent",),
     "docs/content/latest/reference/harness-plugins.mdx": ("servo-agent-e2e",),
     "docs/content/latest/reference/programmatic-agents.mdx": ("servo-agent-e2e",),
+    "docs/content/latest/reference/programmatic-agents-typescript.mdx": ("servo-agent-e2e",),
     "docs/content/latest/reference/configuration/": ("servo-agent-core",),
     "docs/public/config.json": ("servo-agent",),
     "testing/docs-markdown/": ("servo-agent",),

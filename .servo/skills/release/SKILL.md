@@ -11,7 +11,7 @@ You prepare one pull request. GitHub Actions does everything after its merge:
 2. The owner reads the notes and merges.
 3. `.github/workflows/tag-release.yml` creates the draft GitHub Release and the tag, and starts `release.yml` on the tag.
 4. `.github/workflows/release.yml` builds the binaries into the draft and checks them. Then it waits for the owner to approve the environment `release`.
-5. After the approval it publishes the crates and the Python package `servo-workflow`, then the GitHub Release, then starts the docs deployment, and comments the outcome on the PR.
+5. After the approval it publishes the crates, the Python package `servo-workflow`, and the npm package `servo-agent-sdk`, then the GitHub Release, then starts the docs deployment, and comments the outcome on the PR.
 
 This works from any clean checkout, in the cloud or on the owner's machine. Commands use `gh api`, because `gh pr` and `gh release` do not work in a cloud session.
 
