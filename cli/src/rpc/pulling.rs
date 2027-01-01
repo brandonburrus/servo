@@ -295,6 +295,34 @@ async fn reader(
     Ok(reader.map(|reader| (reader, set.redaction())))
 }
 
+/// The repository that the project at `root` has on github.com.
+pub(super) async fn on_github(app: &Arc<App>, root: &Path) -> Result<GitHubRepository> {
+    let none = |why: String, hint: &str| RpcError::of(ErrorCode::Invalid, why, hint);
+    let shown = root.display();
+    let (reader, _) = reader(app, root.to_owned()).await?.map_err(|why| {
+        let untrusted = why == NoPulls::Untrusted;
+        none(
+            match untrusted {
+                true => format!("{shown} is not trusted"),
+                false => "the github plugin is turned off".to_owned(),
+            },
+            match untrusted {
+                true => "open it in Servo and trust it first",
+                false => "run servo plugin enable github",
+            },
+        )
+    })?;
+    let repository = reader.repository().await;
+    repository
+        .filter(|repository| repository.host == "github.com")
+        .ok_or_else(|| {
+            none(
+                format!("{shown} has no repository on GitHub"),
+                "choose a project with a remote on github.com",
+            )
+        })
+}
+
 pub(super) async fn references(app: Arc<App>, asked: FindReferences) -> Result<Completions> {
     let known = {
         let mut numbers = app.pulling.numbers();

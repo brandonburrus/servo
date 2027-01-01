@@ -41,9 +41,9 @@ const LOGS: Record<string, string> = {
 };
 
 /** What a session with agents and jobs answers, or nothing when it is asked for something else. */
-export function agents(tell: (method: string, params: unknown) => void) {
-  let list = [...AGENTS, ...ENDINGS];
-  let jobs = [...JOBS];
+export function agents(tell: (method: string, params: unknown) => void, own: Servo.AgentInfo[] | undefined) {
+  let list = own ?? [...AGENTS, ...ENDINGS];
+  let jobs = own ? [] : [...JOBS];
   const talks = new Map<string, Servo.Block[]>();
   const say = (info: Servo.AgentInfo[]) => {
     list = info;
@@ -86,3 +86,12 @@ export function agents(tell: (method: string, params: unknown) => void) {
     },
   };
 }
+
+/** The agents of the workflow that converts six files, and one of the session's own. */
+const step = (id: string, name: string, file: string | null, activity: string, cents: number, state: Servo.AgentState = "finished"): Servo.AgentInfo =>
+  ({ ...agent(id, file ? `${name}: ${file}` : name, activity, cents, `${name} ${file ?? "the files"}`, state), step: name, workflow: { name: "convert", number: 1 } });
+export const CONVERTING: Servo.AgentInfo[] = [
+  step("1", "Find", null, "Found 6 files that pass a callback", 8), step("2", "Rewrite", "cleanup.rs", "Changed run() and committed it", 19), step("3", "Rewrite", "digest.rs", "Changed run() and committed it", 24),
+  step("4", "Rewrite", "webhook.rs", "Changed run() and committed it", 36), step("5", "Rewrite", "mail.rs", "Changed run() and two callers", 31), step("6", "Rewrite", "export.rs", "Moving the writer from a callback to async", 42, "running"),
+  agent("7", "Docs", "Looking for pages that mention the callbacks", 5, "Find the pages in docs that mention the callbacks."),
+];

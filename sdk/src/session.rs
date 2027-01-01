@@ -146,6 +146,9 @@ pub struct ChildSpec {
     /// The step of a workflow that the agent does, as `Test#3`, for the session's record.
     #[serde(default)]
     pub step: Option<String>,
+    /// The run that `step` is of, for the same record and for lists of agents.
+    #[serde(default)]
+    pub workflow: Option<crate::protocol::RunOfWorkflow>,
     /// The number of the [hosted job](crate::HostedJob) that the agent works for. What it
     /// spends counts toward the limits of that job too.
     #[serde(skip)]
@@ -252,6 +255,7 @@ impl ChildSpec {
             max_running: None,
             assignment: None,
             step: None,
+            workflow: None,
             job: None,
             program: None,
             brief: AgentBrief::default(),
@@ -272,6 +276,7 @@ impl ChildSpec {
         with_max_running => max_running: Option<usize>,
         with_assignment => assignment: Option<Assignment>,
         with_step => step: Option<String>,
+        with_workflow => workflow: Option<crate::protocol::RunOfWorkflow>,
         with_job => job: Option<String>,
         with_program => program: Option<crate::protocol::AgentProgram>,
         with_brief => brief: AgentBrief,
@@ -306,6 +311,7 @@ impl ChildSpec {
             max_running,
             assignment,
             step,
+            workflow,
             job,
             program,
             brief,
@@ -325,7 +331,7 @@ impl ChildSpec {
             (definition.is_some(), "a definition"),
             (max_running.is_some(), "a limit on running agents"),
             (assignment.is_some() || job.is_some(), "work for a job"),
-            (step.is_some(), "a step of a workflow"),
+            (step.is_some() || workflow.is_some(), "a step of a workflow"),
             (program.is_some(), "a program"),
         ];
         match given.into_iter().find(|(is_given, _)| *is_given) {
@@ -393,6 +399,7 @@ impl ChildSpec {
             limits,
             max_running,
             step,
+            workflow,
             // The event that holds the record has them, or the run and the job they are of.
             label: _,
             assignment: _,
@@ -425,6 +432,7 @@ impl ChildSpec {
         record.limits = *limits;
         record.max_running = *max_running;
         record.step = step.as_deref().map(&redact);
+        record.workflow.clone_from(workflow);
         record
     }
 
@@ -456,6 +464,7 @@ impl ChildSpec {
             worktree,
             max_running,
             step,
+            workflow,
             program,
         } = record.clone();
         Self {
@@ -484,6 +493,7 @@ impl ChildSpec {
             max_running,
             assignment: None,
             step,
+            workflow,
             job: None,
             program: program.map(|program| program.name),
             brief: AgentBrief::default(),
@@ -1728,6 +1738,18 @@ pub trait SessionDriver: SessionOps {
         Err(crate::Error::Other(
             "this session handle cannot read a saved output".to_owned(),
         ))
+    }
+
+    /// The newest run of a workflow in this session. `None` from a handle that cannot say, and
+    /// then the [`SessionWorkflows`](crate::SessionWorkflows) of this process knows.
+    async fn workflow(&self) -> Result<Option<crate::WorkflowLook>> {
+        Ok(None)
+    }
+
+    /// End that run, and return once it has ended. `false` from a handle that cannot, as for
+    /// [`workflow`](Self::workflow).
+    async fn stop_workflow(&self) -> Result<bool> {
+        Ok(false)
     }
 
     /// The bytes of a file that was sent with a message. It answers while a turn runs.

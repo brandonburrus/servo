@@ -4071,6 +4071,17 @@
           "description": "Whether nothing held it to `read_only`: the owner allowed that.",
           "type": "boolean"
         },
+        "workflow": {
+          "description": "The run that the step is of. Absent in a log from before this was written.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunOfWorkflow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "worktree": {
           "anyOf": [
             {
@@ -6185,6 +6196,26 @@
       "required": [
         "router",
         "models"
+      ]
+    },
+    "RunOfWorkflow": {
+      "description": "The run of a workflow that an agent was started for.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "What the workflow is started by.",
+          "type": "string"
+        },
+        "number": {
+          "description": "Which run of the session it is, counted from 1.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "number"
       ]
     },
     "RunTells": {

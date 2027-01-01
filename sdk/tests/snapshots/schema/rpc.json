@@ -841,6 +841,32 @@
       },
       "type": "object"
     },
+    "AutomationCreated": {
+      "description": "What became of a [`CreateAutomation`].",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "says": {
+          "description": "When it runs, as a sentence without its full stop. Absent for one that is off.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trouble": {
+          "description": "Why it is off, when it was to be on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "AutomationDay": {
       "description": "What runs came to in a day.",
       "properties": {
@@ -3115,6 +3141,17 @@
           "description": "Whether nothing held it to `read_only`: the owner allowed that.",
           "type": "boolean"
         },
+        "workflow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunOfWorkflow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run that the step is of. Absent in a log from before this was written."
+        },
         "worktree": {
           "anyOf": [
             {
@@ -4135,6 +4172,45 @@
           "type": "integer"
         }
       },
+      "type": "object"
+    },
+    "CreateAutomation": {
+      "description": "Write an automation from what a person filled in. One that needs a script, several starts, or\nother settings is written as a file.",
+      "properties": {
+        "cost_micros": {
+          "description": "What one run may cost, in millionths of a dollar.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cwd": {
+          "description": "The folder that it works in.",
+          "type": "string"
+        },
+        "start": {
+          "$ref": "#/$defs/NewAutomationStart"
+        },
+        "task": {
+          "description": "What a run is told to do. Its name and its line in a list come from its first sentence.",
+          "type": "string"
+        },
+        "turn_on": {
+          "description": "Whether the person also said yes to turning it on.",
+          "type": "boolean"
+        },
+        "worktree": {
+          "description": "Whether each run has a worktree of its own.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "task",
+        "cwd",
+        "start"
+      ],
       "type": "object"
     },
     "CreateWorkspace": {
@@ -11862,6 +11938,138 @@
         }
       ]
     },
+    "NewAutomationEvent": {
+      "description": "What happens on GitHub that starts an automation.",
+      "enum": [
+        "ci_failed",
+        "review_requested",
+        "assigned",
+        "labeled",
+        "commented"
+      ],
+      "type": "string"
+    },
+    "NewAutomationStart": {
+      "description": "What starts a [`CreateAutomation`].",
+      "oneOf": [
+        {
+          "description": "Each time that a cron line of five fields names, in the time zone of this computer.",
+          "properties": {
+            "is": {
+              "const": "cron",
+              "type": "string"
+            },
+            "line": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "is",
+            "line"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Again and again, such as `1h`.",
+          "properties": {
+            "every": {
+              "type": "string"
+            },
+            "is": {
+              "const": "every",
+              "type": "string"
+            }
+          },
+          "required": [
+            "is",
+            "every"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Once, at a local time such as `2027-01-04T09:00`.",
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "is": {
+              "const": "once",
+              "type": "string"
+            }
+          },
+          "required": [
+            "is",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "New commits on a branch.",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "is": {
+              "const": "git",
+              "type": "string"
+            }
+          },
+          "required": [
+            "is",
+            "branch"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Files that change, as patterns below the folder.",
+          "properties": {
+            "is": {
+              "const": "files",
+              "type": "string"
+            },
+            "paths": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "is",
+            "paths"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Something in the repository that the folder has on GitHub.",
+          "properties": {
+            "event": {
+              "$ref": "#/$defs/NewAutomationEvent"
+            },
+            "is": {
+              "const": "github",
+              "type": "string"
+            },
+            "label": {
+              "description": "Which label, for [`NewAutomationEvent::Labeled`].",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mine": {
+              "description": "Whether only what the owner opened counts.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "is",
+            "event"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "NewFork": {
       "description": "A session that was made by forking another.",
       "properties": {
@@ -17602,6 +17810,26 @@
       },
       "type": "object"
     },
+    "RunOfWorkflow": {
+      "description": "The run of a workflow that an agent was started for.",
+      "properties": {
+        "name": {
+          "description": "What the workflow is started by.",
+          "type": "string"
+        },
+        "number": {
+          "description": "Which run of the session it is, counted from 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "number"
+      ],
+      "type": "object"
+    },
     "RunState": {
       "description": "Whether a running session is at work.",
       "oneOf": [
@@ -21270,6 +21498,15 @@
       },
       "reply": {
         "$ref": "#/$defs/AgentWritten"
+      }
+    },
+    "automations.create": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/CreateAutomation"
+      },
+      "reply": {
+        "$ref": "#/$defs/AutomationCreated"
       }
     },
     "automations.list": {

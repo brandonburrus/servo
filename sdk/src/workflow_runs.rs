@@ -138,6 +138,9 @@ pub struct WorkflowRun {
     pub number: u32,
     /// What the workflow is started by.
     pub workflow: String,
+    /// What the workflow is for, in one line.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
     pub state: WorkflowState,
     /// Why it stands or ended, when there is something to say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -175,6 +178,7 @@ impl WorkflowRun {
         Self {
             number,
             workflow: workflow.into(),
+            about: String::new(),
             state,
             reason: None,
             started_at_ms,
@@ -191,6 +195,7 @@ impl WorkflowRun {
     }
 
     with_fields!(
+        with_about => about: String,
         with_reason => reason: Option<String>,
         with_ended_at_ms => ended_at_ms: Option<u64>,
         with_cost_micros => cost_micros: Option<u64>,
@@ -212,6 +217,7 @@ impl WorkflowRun {
         });
         self.reason
             .iter_mut()
+            .chain([&mut self.about])
             .chain(inputs)
             .chain(plan)
             .chain(steps)

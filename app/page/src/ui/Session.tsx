@@ -93,8 +93,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
               <path d="M8 3v10M3.600 8.700 8 13l4.400-4.300" />
             </svg>
           </button>
-          <div className="pills"><FlowButton at={home} place={place} /></div>
-          <AgentsButton at={home} place={place} />
+          <div className="pills"><FlowButton at={home} place={place} /><AgentsButton at={home} place={place} /></div>
           {hasWidgets && <WidgetLines at={at} places={["above_field"]} side="up1" isQuiet={isQuiet} />}
           <Grow show={isQuiet || home.waitsLater.length > 0} className="card">
             {need ? <NeedCard at={home} need={need} />

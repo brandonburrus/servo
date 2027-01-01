@@ -7,13 +7,14 @@ use jiff::ZonedDateTime;
 use servo_agent_core::{ProjectConfigPolicy, RedactionBoundary, SessionStore, plugin_config};
 use servo_agent_plugin_automations::{self as automations, Automations};
 use servo_agent_sdk::protocol::rpc::{
-    AutomationDetail, AutomationOf, AutomationOffer, AutomationStart, AutomationTrial,
-    AutomationTurnedOn, ListAutomations, LookAtAutomation, OwnAutomations, ReadAutomation,
-    ReadAutomationOf, RemoveAutomation, RunAutomation, TestAutomation, TurnOffAutomation,
-    TurnOnAutomation,
+    AutomationCreated, AutomationDetail, AutomationOf, AutomationOffer, AutomationStart,
+    AutomationTrial, AutomationTurnedOn, CreateAutomation, ListAutomations, LookAtAutomation,
+    NewAutomationStart, OwnAutomations, ReadAutomation, ReadAutomationOf, RemoveAutomation,
+    RunAutomation, TestAutomation, TurnOffAutomation, TurnOnAutomation,
 };
 use servo_agent_sdk::{EmptyResult, Error, ErrorCode, RpcError};
 
+use super::pulling;
 use super::widgets::refused as in_its_words;
 use super::workspaces::{Result, beside};
 use super::{App, failure};
@@ -141,4 +142,15 @@ pub(super) async fn remove(app: Arc<App>, asked: RemoveAutomation) -> Result<Emp
     let (all, _) = app.automations_to_change().await?;
     all.remove(&asked.name).await.map_err(refused)?;
     Ok(EmptyResult::new())
+}
+
+pub(super) async fn create(app: Arc<App>, asked: CreateAutomation) -> Result<AutomationCreated> {
+    let (all, _) = app.automations_to_change().await?;
+    let repository = match &asked.start {
+        NewAutomationStart::Github { .. } => Some(pulling::on_github(&app, &asked.cwd).await?),
+        _ => None,
+    };
+    let now = ZonedDateTime::now();
+    let created = all.create_from(&asked, repository.as_ref(), &now);
+    created.await.map_err(refused)
 }

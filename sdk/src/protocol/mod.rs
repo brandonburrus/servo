@@ -54,7 +54,9 @@ mod widget;
 mod wire_name;
 mod workflow;
 
-pub use agent::{AgentDefinition, AgentState, AgentWorktree, ReportedAgent, SpendLimits};
+pub use agent::{
+    AgentDefinition, AgentState, AgentWorktree, ReportedAgent, RunOfWorkflow, SpendLimits,
+};
 pub use answer::{AnswerError, AnswerResult};
 pub use approval::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalRecord, Capabilities, Denial,

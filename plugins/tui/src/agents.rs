@@ -27,10 +27,11 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Clear;
 use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_sdk::protocol::workflow_title;
 use servo_agent_sdk::{
     AgentInfo, AgentSent, AgentState, BrowserSource as _, CommandLevel, Error, Event, EventPayload,
     HelpEntry, Machine, ModelNames, PageAct, PageAnswer, PageChoice, PageField, PagePart,
-    PageQuestion, Result, SessionId, StreamItem, TranscriptVerbosity, read_only_mark,
+    PageQuestion, Result, SessionId, StreamItem, TranscriptVerbosity, WorkflowRun, read_only_mark,
 };
 use tokio::sync::oneshot;
 
@@ -70,6 +71,8 @@ pub(crate) enum Ask {
         text: String,
     },
     Stop(String),
+    /// Stop the run of a workflow that the session has going, which is called this.
+    StopRun(String),
     /// Run `line`, which starts an agent of the ones called `name`.
     Start {
         name: String,
@@ -83,6 +86,8 @@ pub(crate) enum Outcome {
     Stay,
     Close,
     Ask(Ask),
+    /// Close, and show the run of a workflow on its own page.
+    ShowRun,
     /// Copy this from the conversation that is open.
     Copy(crate::app::Copying),
 }
@@ -91,6 +96,8 @@ pub(crate) enum Outcome {
 enum Asking {
     /// Whether to stop this agent.
     Stop(String),
+    /// Whether to stop the run of a workflow, which is called this.
+    StopRun(String),
     /// What one of the agents a person set up is to do.
     Start(Box<HelpEntry>),
 }
@@ -129,6 +136,8 @@ pub(crate) struct Screen {
     /// Every agent below the session, each one's own right after it. `None` until the
     /// session has said.
     agents: Option<Vec<AgentInfo>>,
+    /// The newest run of a workflow in the session.
+    run: Option<Box<WorkflowRun>>,
     /// The agents a person set up, which they can start here.
     starts: Vec<HelpEntry>,
     /// What each agent that has ended said last, for those the cursor was on.
@@ -181,6 +190,7 @@ impl Screen {
         let listed = rows::Listed::default();
         Self {
             agents: None,
+            run: None,
             starts,
             answers: HashMap::new(),
             list: Pager::new(listed.page(0), 0),
@@ -367,10 +377,20 @@ impl Screen {
         self.took(control)
     }
 
+    /// The run of a workflow that the cursor is on.
+    fn selected_run(&self) -> Option<&WorkflowRun> {
+        let row = self.list.browser()?.on()?;
+        let run = self.run.as_deref()?;
+        (row.id == rows::run_id(run.number)).then_some(run)
+    }
+
     /// Do what a key or a click on the list came to.
     fn took(&mut self, control: Control) -> Outcome {
         let asks = match control {
             Control::Close => return Outcome::Close,
+            Control::Act(act) if act.action == rows::OPEN && self.selected_run().is_some() => {
+                return Outcome::ShowRun;
+            }
             Control::Act(act) => {
                 self.act(&act);
                 Vec::new()
@@ -426,6 +446,21 @@ impl Screen {
     }
 
     fn ask_to_stop(&mut self) {
+        if let Some(run) = self.selected_run() {
+            let name = workflow_title(&run.workflow);
+            if run.state.is_over() {
+                return self.refuse(format!("{name} has already ended"));
+            }
+            let question = PageQuestion::new(format!("Stop {name}?"))
+                .with_text(vec![PagePart::note(
+                    "Everything that works for it stops too. What they have done so far is kept.",
+                )])
+                .with_choices(vec![
+                    PageChoice::new("Keep it running"),
+                    PageChoice::new("Stop"),
+                ]);
+            return self.ask(Asking::StopRun(name), question);
+        }
         let Some(agent) = self.selected() else {
             return;
         };
@@ -482,6 +517,10 @@ impl Screen {
                 self.say(format!("Stopping {}", self.name(&id)));
                 Some(Ask::Stop(id))
             }
+            (Asking::StopRun(name), PageAnswer::Chosen(1)) => {
+                self.say(format!("Stopping {name}"));
+                Some(Ask::StopRun(name))
+            }
             (Asking::Start(entry), PageAnswer::Typed(task)) => {
                 let task = task.trim();
                 if task.is_empty() {
@@ -520,7 +559,14 @@ impl Screen {
         let agents = self.agents.as_deref();
         let stop = self.keymap.first(KeyAction::AgentsStop);
         let stop = stop.and_then(crate::keymap::Key::page_key);
-        let listed = rows::Listed::of(agents, &self.starts, &self.answers, self.now_ms, stop);
+        let listed = rows::Listed::of(
+            agents,
+            self.run.as_deref(),
+            &self.starts,
+            &self.answers,
+            self.now_ms,
+            stop,
+        );
         // One that was started here is where the person wants to be.
         let mut start = match self.opening {
             0 => 0,
@@ -690,6 +736,34 @@ impl Screen {
             .map(|opened| (opened.id.as_str(), opened.seen, opened.behind))
     }
 
+    /// Take the newest run of a workflow as it is now. Says whether that changed anything.
+    fn ran(&mut self, mut run: Option<Box<WorkflowRun>>) -> bool {
+        // They are the words of a file, or of a model.
+        for text in run.iter_mut().flat_map(|run| run.texts_mut()) {
+            *text = plain(text);
+        }
+        if self.run == run {
+            return false;
+        }
+        self.run = run;
+        let over = |run: &WorkflowRun| run.state.is_over();
+        if matches!(self.asking, Some((Asking::StopRun(_), _)))
+            && self.run.as_deref().is_none_or(over)
+            && let Some((Asking::StopRun(name), answer)) = self.asking.take()
+        {
+            drop(answer);
+            self.list.drop_question();
+            self.list.done();
+            self.say(format!("{name} ended by itself"));
+        }
+        self.refresh()
+    }
+
+    /// Whether a run of a workflow has agents on the list.
+    fn has_runs(&self) -> bool {
+        self.agents().iter().any(|agent| agent.workflow.is_some())
+    }
+
     /// Take the agents as they are now. Says whether that changed anything.
     fn listed(&mut self, listed: Result<Vec<AgentInfo>>) -> bool {
         let mut agents = match listed {
@@ -704,8 +778,12 @@ impl Screen {
         for agent in &mut agents {
             agent.label = plain(&agent.label);
             agent.task = plain(&agent.task);
-            for text in [&mut agent.activity, &mut agent.reason, &mut agent.branch] {
+            let texts = [&mut agent.activity, &mut agent.reason, &mut agent.branch];
+            for text in texts.into_iter().chain([&mut agent.step]) {
                 *text = text.as_deref().map(plain);
+            }
+            if let Some(run) = &mut agent.workflow {
+                run.name = plain(&run.name);
             }
         }
         let state = |agents: &[AgentInfo], id: &str| {
@@ -853,6 +931,10 @@ impl Screen {
                     )),
                 }
             }
+            Told::StoppedRun { name, stopped } => match stopped {
+                Ok(()) => self.say(format!("{name} stopped")),
+                Err(error) => self.refuse(format!("{name} was not stopped: {}", why(&error))),
+            },
             Told::Stopped {
                 id,
                 stopped: Ok(state),

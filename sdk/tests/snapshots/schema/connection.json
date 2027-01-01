@@ -321,6 +321,13 @@
         "state": {
           "$ref": "#/$defs/AgentState"
         },
+        "step": {
+          "description": "That step, as `Test#3`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "task": {
           "description": "What it was last told to do.",
           "type": "string"
@@ -330,6 +337,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "workflow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunOfWorkflow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run of a workflow that it does a step of."
         }
       },
       "required": [
@@ -2857,6 +2875,17 @@
         "unenforced": {
           "description": "Whether nothing held it to `read_only`: the owner allowed that.",
           "type": "boolean"
+        },
+        "workflow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunOfWorkflow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run that the step is of. Absent in a log from before this was written."
         },
         "worktree": {
           "anyOf": [
@@ -15902,6 +15931,26 @@
       ],
       "type": "object"
     },
+    "RunOfWorkflow": {
+      "description": "The run of a workflow that an agent was started for.",
+      "properties": {
+        "name": {
+          "description": "What the workflow is started by.",
+          "type": "string"
+        },
+        "number": {
+          "description": "Which run of the session it is, counted from 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "number"
+      ],
+      "type": "object"
+    },
     "RunShell": {
       "description": "Run a command for the person, outside any turn.",
       "properties": {
@@ -19791,6 +19840,10 @@
     "WorkflowRun": {
       "description": "A run of a workflow, as it is now.",
       "properties": {
+        "about": {
+          "description": "What the workflow is for, in one line.",
+          "type": "string"
+        },
         "can_save": {
           "description": "Whether it was written in the session and is kept nowhere else yet.",
           "type": "boolean"

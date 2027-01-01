@@ -26,7 +26,7 @@ export function FlowDiagram({ parts, sizes, isSmall = false, chosen, pick }: { p
       {it.groups.map((one, n) => <div key={n} className="fl-g" style={one.at}><span className="cut"><b>{spelled(one.name)}</b> {spelled(one.note)}</span></div>)}
       {it.boxes.map(({ box, at }, n) => {
         const { sign, id } = box;
-        const isOn = !!id && id === chosen;
+        const isOn = !!chosen && (id === chosen || !!box.also?.includes(chosen));
         const inside = (
           <>
             {sign ? <Dot of={sign} /> : <span className="fl-dot"><KindIcon of={box.kind} /></span>}

@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/agents/tests.rs
+expression: "surface.frame(120, 24)"
+---
+ ~/src/servo ⤷ main
+ ╭ Agents ────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Agents › Convert                                                                                                   │
+ │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │ Running                                        │ Convert ───────────────────────────────────────────────────────── │
+ │ ❯ Convert                               3 of 6 │                                                                   │
+ │ ◆   Rewrite: export.rs                      5m │ Moves handlers to the new API                                     │
+ │ ◆     callers                               1h │                                                                   │
+ │ ✓   Find                                    5m │ State        Running                                              │
+ │ ◆ docs                                      1h │ Started      5m ago                                               │
+ │                                                │ Cost         $1.84 of $10.00                                      │
+ │                                                │                                                                   │
+ │                                                │ ✓ Find                                                            │
+ │                                                │ ◆ Convert  3 of 6                                                 │
+ │                                                │ ◇ Approve  asks you                                               │
+ │                                                │ ◇ Merge                                                           │
+ │                                                │                                                                   │
+ │                                                │                                                                   │
+ │                                                │                                                                   │
+ │                                                │                                                                   │
+ │                                                │                                                                   │
+ │                                                │                                                                   │
+ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────── 1 of 5 ╯
+ a/model                                                             ↑↓ Move  Enter Workflow  x Stop  / Find  Esc Close

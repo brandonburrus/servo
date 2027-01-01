@@ -129,6 +129,7 @@ fn seen(moment: &Moment, shelves: &Shelves) -> WorkflowRun {
         stored.started_ms,
         stored.lasted_ms(store::now_ms()),
     )
+    .with_about(show::brief(&workflow.description, GIVEN_MAX))
     .with_reason(run.reason().map(str::to_owned))
     .with_ended_at_ms(stored.ended_ms)
     .with_cost_micros(stored.cost_micros)

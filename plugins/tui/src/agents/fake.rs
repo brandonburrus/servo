@@ -246,6 +246,8 @@ pub(crate) struct FakeTree {
     opening: Mutex<Option<(String, Option<QueueId>)>>,
     /// The models it offers each time it is asked, and it reloads as often as it has some.
     pub(crate) offers: Mutex<Vec<servo_agent_sdk::ModelOffers>>,
+    /// The newest run of a workflow in it.
+    pub(crate) run: Mutex<Option<servo_agent_sdk::WorkflowRun>>,
 }
 
 type Slow = Mutex<Vec<(String, watch::Sender<Option<Result<()>>>)>>;
@@ -288,6 +290,7 @@ impl FakeTree {
             turn: watch::Sender::new(false),
             unlisted: Mutex::default(),
             offers: Mutex::default(),
+            run: Mutex::default(),
             took: Mutex::default(),
             named: Mutex::default(),
             files: Mutex::default(),
@@ -602,6 +605,16 @@ impl SessionOps for FakeTree {
 
 #[async_trait]
 impl SessionDriver for FakeTree {
+    async fn workflow(&self) -> Result<Option<servo_agent_sdk::WorkflowLook>> {
+        let run = lock(&self.run).clone();
+        Ok(Some(servo_agent_sdk::WorkflowLook::new(run)))
+    }
+
+    async fn stop_workflow(&self) -> Result<bool> {
+        lock(&self.heard).push("stop workflow".to_owned());
+        Ok(true)
+    }
+
     async fn change_views(&self) -> Result<Vec<ChangeView>> {
         Ok(lock(&self.changes)
             .iter()

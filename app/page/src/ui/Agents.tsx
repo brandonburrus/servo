@@ -2,11 +2,15 @@ import type * as Servo from "servo-protocol";
 import { useEffect, useRef } from "react";
 import { type Conversation, isLive } from "../model/conversation";
 import type { Place } from "../model/place";
+import { groupsOf } from "../model/agents";
+import { isLive as isAtWork, stateOf } from "../model/flow-run";
+import { flowTitle } from "../model/flows";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { cost } from "../model/words";
 import { ComingRows } from "./Coming";
 import { Icon, Line } from "./icons";
+import { FlowIcon } from "./OwnPages";
 
 const STATES: Partial<Record<Servo.AgentState, string>> = {
   queued: "Waiting to start", running: "Working", finished: "Finished", failed: "Failed", limited: "Reached its limit", stopped: "Stopped", interrupted: "Interrupted",
@@ -57,29 +61,63 @@ export function Agents({ at, place, isOpen, leaveWide }: { at: Conversation; pla
       </p>
     );
   }
+  const { flows, others } = groupsOf(at.agents);
+  const row = (it: Servo.AgentInfo, from: number) => (
+    <AgentRow
+      key={it.id} it={it} indent={Math.min(it.depth - from, 6)} isHere={it.id === entered}
+      open={() => {
+        leaveWide();
+        place.enter(it.id);
+      }}
+    />
+  );
   return (
-    <div className="scroll" role="group" aria-label="Agents" style={{ margin: "2px 0 8px", padding: "0 8px", display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflow: "auto" }}>
-      {at.agents.map((it) => (
-        <button
-          key={it.id} type="button" className={`row ${it.id === entered ? "cur" : ""}`} aria-current={it.id === entered || undefined}
-          title={spelled(it.task)}
-          onClick={() => {
-            leaveWide();
-            place.enter(it.id);
-          }}
-          style={{ display: "flex", flex: "none", gap: 10, padding: `9px 10px 9px ${10 + 24 * Math.min(it.depth - 1, 6)}px`, borderRadius: 10, width: "100%", boxSizing: "border-box" }}
-        >
-          <span style={{ height: 18, display: "flex", alignItems: "center" }}><Mark of={it} /></span>
-          <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-            <span className="cut" style={{ lineHeight: "18px", fontWeight: 600 }}>{spelled(it.label)}</span>
-            <span className="cut" style={{ fontSize: 12, lineHeight: "17px", color: "var(--dim)" }}>{spelled(doingOf(it))}</span>
-          </span>
-          <span style={{ fontSize: 12, lineHeight: "18px", color: "var(--dim)", fontVariantNumeric: "tabular-nums" }}>{agentCost(it)}</span>
-          <span style={{ color: "var(--dim)", paddingTop: 2 }}><Icon of="CHEV" /></span>
-        </button>
+    <div className="scroll fl-ags" role="group" aria-label="Agents">
+      {flows.map(({ of, all }) => (
+        <section key={of.number} className="fl-ag" aria-label={flowTitle(of.name)}>
+          <FlowHead of={of} all={all} at={at} place={place} isOpen={isOpen} />
+          <div>{all.map((it) => row(it, 1))}</div>
+        </section>
       ))}
+      {others.length > 0 && (
+        <section aria-label={flows.length ? "Other agents" : undefined}>
+          {flows.length > 0 && <h3 className="ph">Other agents</h3>}
+          {others.map((it) => row(it, 1))}
+        </section>
+      )}
     </div>
   );
+}
+
+function AgentRow({ it, indent, isHere, open }: { it: Servo.AgentInfo; indent: number; isHere: boolean; open: () => void }) {
+  return (
+    <button type="button" className={`row fl-ar ${isHere ? "cur" : ""}`} aria-current={isHere || undefined} title={spelled(it.task)} onClick={open} style={{ paddingLeft: 10 + 24 * indent }}>
+      <span {...(isLive(it) ? {} : { "data-over": "" })} style={{ display: "flex", width: 14, justifyContent: "center" }}><Mark of={it} /></span>
+      <span className="at-nm"><b className="cut">{spelled(it.label)}</b><small className="cut">{spelled(doingOf(it))}</small></span>
+      <span className="num">{agentCost(it)}</span><span style={{ display: "flex", color: "var(--dim)" }}><Icon of="CHEV" /></span>
+    </button>
+  );
+}
+
+/** The workflow that the agents under it work for, which goes to its steps. */
+function FlowHead({ of, all, at, place, isOpen }: { of: Servo.RunOfWorkflow; all: Servo.AgentInfo[]; at: Conversation; place: Place; isOpen: boolean }) {
+  const flow = useStore(at.flow);
+  useEffect(() => (isOpen ? flow.view() : undefined), [flow, isOpen]);
+  // Only the newest run is shown with its steps.
+  const run = flow.run?.number === of.number ? flow.run : null;
+  const far = run && isAtWork(run) ? run.steps.find((it) => it.state === "running" && it.entries)?.entries : null;
+  const says = far ? `${far.ended} of ${far.all}` : run ? stateOf(run).toLowerCase() : all.some(isLive) ? "working" : "ended";
+  const sum = run?.cost_micros ?? all.reduce((sum, it) => sum + (it.cost_micros ?? 0), 0);
+  const inside = (
+    <>
+      <FlowIcon size={16} /><b>{flowTitle(of.name)}</b><span className="cut">Workflow, {says}</span><span style={{ flex: 1 }} />
+      <span className="num">{sum > 0 && cost(sum * 1e6)}</span>
+    </>
+  );
+  const isNewest = !flow.run || flow.run.number === of.number;
+  return isNewest
+    ? <button type="button" className="row fl-agh" title="Show the workflow" onClick={() => place.toTab("Workflow")}>{inside}<span style={{ display: "flex", color: "var(--dim)" }}><Icon of="CHEV" /></span></button>
+    : <div className="fl-agh" style={{ paddingRight: 34 }}>{inside}</div>;
 }
 
 /** How many agents work, for the tab. */

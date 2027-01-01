@@ -3513,7 +3513,7 @@ async fn agents_with_nothing_after_it_opens_the_screen() {
     // without the key waiting for it.
     attended
         .agents
-        .follow(&attended.shared.app(), attended.session);
+        .follow(&attended.shared.app(), attended.session, None);
     let news = within(attended.agents.next()).await;
     assert!(attended.agents.heard(&mut attended.shared.app(), news));
     let ask = {

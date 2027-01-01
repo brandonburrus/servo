@@ -830,6 +830,8 @@ impl Agent {
                 .with_ended_at_ms(ended.and_then(|ended| ended.at_ms))
                 .with_read_only(cell.spec.read_only)
                 .with_enforced(!cell.spec.unenforced)
+                .with_workflow(cell.spec.workflow.clone())
+                .with_step(cell.spec.step.clone())
                 .with_branch(
                     cell.spec
                         .worktree

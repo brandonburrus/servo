@@ -14,7 +14,7 @@ use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use servo_agent_sdk::{
     AgentInfo, AgentSent, AgentState, ChildHandle, Error, Event, EventStream, Result,
-    SessionHandle, StreamItem,
+    SessionHandle, SessionSurfaces, SessionWorkflows, StreamItem, WorkflowRun,
 };
 
 use super::Ask;
@@ -37,6 +37,8 @@ pub(crate) enum Told {
         /// What it ended as, which is something else when it ended first.
         stopped: Result<AgentState>,
     },
+    /// The run of a workflow called `name` was to stop.
+    StoppedRun { name: String, stopped: Result<()> },
     Started {
         name: String,
         /// What the command that started it said.
@@ -47,6 +49,8 @@ pub(crate) enum Told {
 /// Something the loop waited for on the screen's behalf.
 pub(crate) enum News {
     Listed(Result<Vec<AgentInfo>>),
+    /// The newest run of a workflow in the session.
+    Ran(Option<Box<WorkflowRun>>),
     Read(Result<Log>),
     /// An event of the open agent's session, or `None` when it closed.
     Arrived(Option<StreamItem>),
@@ -68,6 +72,7 @@ pub(crate) struct Watch {
     listing: Option<BoxFuture<'static, Result<Vec<AgentInfo>>>>,
     /// Whether the list has been asked for since the screen opened.
     listed: bool,
+    running: Option<BoxFuture<'static, Option<Box<WorkflowRun>>>>,
     /// The agent the two below belong to.
     id: Option<String>,
     reading: Option<BoxFuture<'static, Result<Log>>>,
@@ -81,8 +86,14 @@ impl Watch {
     ///
     /// Asked of the app on every pass rather than told by whatever changed the screen,
     /// as a floated box's reply is.
-    pub(crate) fn follow(&mut self, app: &App, session: &Arc<dyn SessionHandle>) {
+    pub(crate) fn follow(
+        &mut self,
+        app: &App,
+        session: &Arc<dyn SessionHandle>,
+        surfaces: Option<&Arc<dyn SessionSurfaces>>,
+    ) {
         let Some(screen) = &app.agents else {
+            self.running = None;
             self.listing = None;
             self.listed = false;
             self.answering = None;
@@ -98,6 +109,22 @@ impl Watch {
             self.listing = Some(Box::pin(async move {
                 tokio::time::sleep(wait).await;
                 session.agents().await
+            }));
+        }
+        if self.running.is_none() && screen.has_runs() {
+            let wait = match screen.run.is_some() {
+                true => REFRESH,
+                false => Duration::ZERO,
+            };
+            let (session, here) = (Arc::clone(session), workflows(session, surfaces));
+            self.running = Some(Box::pin(async move {
+                tokio::time::sleep(wait).await;
+                // One that cannot be read leaves the agents under the name of their workflow.
+                let look = match session.workflow().await {
+                    Ok(None) => here?.run(session).await.ok(),
+                    look => look.ok().flatten(),
+                };
+                look?.run
             }));
         }
         if self.answering.is_none()
@@ -133,7 +160,13 @@ impl Watch {
     }
 
     /// Set about what a key asked for.
-    pub(crate) fn ask(&mut self, ask: Ask, session: &Arc<dyn SessionHandle>) {
+    pub(crate) fn ask(
+        &mut self,
+        ask: Ask,
+        session: &Arc<dyn SessionHandle>,
+        surfaces: Option<&Arc<dyn SessionSurfaces>>,
+    ) {
+        let here = workflows(session, surfaces);
         let session = Arc::clone(session);
         self.asked.push(match ask {
             Ask::Send { id, text } => Box::pin(async move {
@@ -149,6 +182,14 @@ impl Watch {
                     Err(error) => Err(error),
                 };
                 Told::Stopped { id, stopped }
+            }),
+            Ask::StopRun(name) => Box::pin(async move {
+                let stopped = match (session.stop_workflow().await, here) {
+                    (Ok(false), Some(here)) => here.stop(session).await.map_err(Error::from),
+                    (Ok(false), None) => Err(Error::Other("workflows are turned off".to_owned())),
+                    (stopped, _) => stopped.map(drop),
+                };
+                Told::StoppedRun { name, stopped }
             }),
             // It takes the command, which the surface has: see `starts`.
             Ask::Start { .. } => return,
@@ -171,6 +212,7 @@ impl Watch {
     pub(crate) async fn next(&mut self) -> News {
         tokio::select! {
             listed = due(&mut self.listing) => News::Listed(listed),
+            run = due(&mut self.running) => News::Ran(run),
             read = due(&mut self.reading) => News::Read(read),
             item = async {
                 match &mut self.stream {
@@ -208,6 +250,10 @@ impl Watch {
                     name,
                     started: Err(error),
                 } => (format!("the {name} was not started"), error),
+                Told::StoppedRun {
+                    name,
+                    stopped: Err(error),
+                } => (format!("{name} could not be stopped"), error),
                 _ => return false,
             };
             let hint = crate::error_hint::hint(&error, "open /agents to see how it stands");
@@ -216,6 +262,7 @@ impl Watch {
         };
         match news {
             News::Listed(listed) => return screen.listed(listed),
+            News::Ran(run) => return screen.ran(run),
             News::Read(Ok(log)) => {
                 screen.read(log.events, log.stream.is_some());
                 self.stream = log.stream;
@@ -239,6 +286,14 @@ impl Watch {
         }
         true
     }
+}
+
+/// What knows the runs of `session` when it is in this process.
+fn workflows(
+    session: &Arc<dyn SessionHandle>,
+    surfaces: Option<&Arc<dyn SessionSurfaces>>,
+) -> Option<Arc<dyn SessionWorkflows>> {
+    surfaces?.workflows(session)
 }
 
 /// `slot`'s answer once it has one, taken out of it.
