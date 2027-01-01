@@ -920,7 +920,7 @@ A [plan](plans.md) has a tab of its own, which comes with it. Asked for by the o
 - **Approving is one button with an arrow**, as for a pull request, which opens the other ways to approve.
 - **Its parts are tabs as those of files.** The first has at most 5 tasks over the text, and a button that says how many more there are, and how many of them are new or removed. It leads to the tab with all of them.
 - **A plan that was sent back stays to read** until the next one comes, with a line that says so.
-- **While Servo works, the tab is only read.** Its tasks follow the work, and the message field takes what the owner wants to change. A plan that is completed while it is in view stays until the owner closes it.
+- **While Servo works, the tab is only read.** Its tasks follow the work, those that are done are struck through, and the message field takes what the owner wants to change. A plan that is completed while it is in view stays until the owner closes it.
 - **A button beside those of the workflow and the agents** says how the plan stands: `Planning`, `Plan  Needs you`, or `Plan  4 of 7, 1 failed`. It opens the tab.
 - **A line in the conversation about a task** has the icon and the color that the task has in the plan.
 - **Notes in such a line are behind an arrow**, closed at first. What a line warns of is always shown.

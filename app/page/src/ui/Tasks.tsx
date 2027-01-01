@@ -38,7 +38,7 @@ function Task({ it }: { it: Servo.PlanTask }) {
       <div className="tk">
         <Mark state={state} />
         <span className={isPast ? "dn" : ""}>
-          {change === "removed" ? <del><Line text={words} /></del> : <Line text={words} />}
+          {change === "removed" || state === "done" ? <del><Line text={words} /></del> : <Line text={words} />}
           {change && <em className={change === "new" ? "is-new" : ""}>{change === "new" ? "New" : "Removed"}</em>}
           {why && <em>{spelled(why)}</em>}
         </span>

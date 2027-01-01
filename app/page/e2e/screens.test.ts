@@ -365,6 +365,7 @@ test("a plan is read, put aside, sent back, and followed", async () => {
   await until("the notes are shown", () => document.querySelector(".grow.on .plb")?.textContent === "Keep the old files for a month.");
   await click(".plan-chip");
   await until("the plan can be read", () => !!document.querySelector(".plan-text .md") && document.querySelectorAll(".plan-text .tk").length === 7 && !document.querySelector(".plan-foot"));
+  await until("only what is done is struck through", () => document.querySelectorAll(".plan-text .tk del").length === 5 && !document.querySelector(".plan-text .tkm.failed + span del"));
   await isLevel("a plan at work to read");
   await open("scene=plan-over");
   await until("it says so", () => document.querySelector(".plq:last-of-type")?.textContent?.startsWith("Plan completed") === true && !document.querySelector(".plan-chip[data-on=true]"));
