@@ -15,6 +15,7 @@ import "./design/widgets.css";
 import "./design/automate.css";
 import "./design/attention.css";
 import "./design/plan.css";
+import "./design/look.css";
 import type { WebHost } from "./host/web";
 import type { Host } from "./model/host";
 import { Looks } from "./model/look";
@@ -32,6 +33,7 @@ async function hostOf(): Promise<Host & { shellAnswered?: boolean }> {
  */
 const asked = new URLSearchParams(location.search);
 const page = asked.get("settings");
+document.documentElement.classList.toggle("filled", !asked.has("quick"));
 const settingsParts = () => Promise.all([import("./model/settings"), import("./ui/Settings")]);
 const early: Promise<unknown> = page !== null ? settingsParts() : asked.has("quick") ? import("./ui/Quick") : import("./app");
 // What it is needed for says so when it can't be loaded.

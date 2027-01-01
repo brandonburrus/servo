@@ -243,19 +243,17 @@ test("what is lit reaches as far to the right as to the left, and nothing shows 
     expect(rows.right).toBeLessThan(rows.left + letter + 1);
     await app.page.drag(await row(app, 1, 1), await row(app, 2, 60));
     await app.box(".selbar", "2 lines");
-    for (const isLight of [true, false])
-      for (const isSolid of [true, false]) {
-        const ground = await app.page.run((isLight, isSolid) => {
-          const root = document.querySelector(".sv")!;
-          const own = root.className;
-          root.classList.toggle("light", isLight);
-          root.classList.toggle("solid", isSolid);
-          const color = getComputedStyle(document.querySelector(".selbar")!).backgroundColor;
-          root.className = own;
-          return color;
-        }, isLight, isSolid);
-        expect(ground, `light ${isLight}, solid ${isSolid}`).toMatch(/^rgb\(/);
-      }
+    for (const isLight of [true, false]) {
+      const ground = await app.page.run((isLight) => {
+        const root = document.querySelector(".sv")!;
+        const own = root.className;
+        root.classList.toggle("light", isLight);
+        const color = getComputedStyle(document.querySelector(".selbar")!).backgroundColor;
+        root.className = own;
+        return color;
+      }, isLight);
+      expect(ground, `light ${isLight}`).toMatch(/^rgb\(/);
+    }
   });
 });
 

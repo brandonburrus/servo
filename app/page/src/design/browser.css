@@ -1,5 +1,4 @@
 /* What only a browser shows. The rest of the page is that of the Mac app. */
-.away{background:#222126}@media (prefers-color-scheme:light){.away{background:#fff8e8}}
 /* The room for the buttons of a window, which a browser draws outside of the page. */
 .away .tls{display:none}
 .layer{position:absolute!important;height:0!important}.layer .sheet{left:0}

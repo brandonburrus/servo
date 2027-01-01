@@ -3,7 +3,6 @@ import { Store } from "./store";
 
 /** What the owner chose for the app alone. A value that is not there is what it is by itself. */
 export interface Look {
-  glass: boolean;
   lights: "none" | "monotone" | "rainbow";
   theme: "system" | "light" | "dark";
   /** The families of text and of code. */
@@ -12,8 +11,6 @@ export interface Look {
   /** How large text and code are, beside what they are by themselves. */
   size?: number;
   codeSize?: number;
-  /** How solid the window is, in percent. At 0 there is nearly nothing before the desktop. */
-  solid?: number;
   /** How large everything in the windows is, beside what it is by itself. The shell zooms them. */
   zoom?: number;
   /** Where the files stand in the side panel, beside what is in them. A narrow panel has them above. */
@@ -60,15 +57,6 @@ export const SYSTEM_FONTS = { text: ["New York", "San Francisco"], code: ["SF Mo
 export const faceOf = (family: string, kind: "text" | "code") =>
   `${SYSTEM[family] ?? JSON.stringify(family)},${kind === "text" ? "system-ui,sans-serif" : "ui-monospace,monospace"}`;
 
-/** The settings stand over the main window, whose text must not show through, so they don't follow its slider. */
-export const SETTINGS_SOLID = 95;
-
-/** By itself the window shows only a little of the desktop, as the owner chose. */
-export const solidOf = (look: Look) => look.solid ?? 95;
-
-/** A window without any ground at all would let clicks through to what is behind it. */
-const LEAST = 0.03;
-
 /** What the root element of a window has. */
 export function rootOf(look: Look, isLight: boolean) {
   return {
@@ -77,7 +65,6 @@ export function rootOf(look: Look, isLight: boolean) {
       look.lights === "none" ? "lt-none" : look.lights === "rainbow" ? "lt-rain" : "",
     ].filter(Boolean).join(" "),
     style: {
-      "--ba": Math.max(solidOf(look) / 100, LEAST),
       "--ui": faceOf(look.font ?? OWN_FONT.text, "text"),
       "--code": faceOf(look.mono ?? OWN_FONT.code, "code"),
       "--tz": look.size ?? 1, "--cz": look.codeSize ?? 1,
@@ -98,7 +85,7 @@ function changed(look: Look, change: LookChange): Look {
 
 /** How the app looks, the same in all of its windows. */
 export class Looks extends Store {
-  now: Look = { glass: false, lights: "monotone", theme: "system" };
+  now: Look = { lights: "monotone", theme: "system" };
 
   /** What was changed here and isn't sent yet, and what is on its way or was a moment ago. */
   private waiting: LookChange = {};

@@ -7,41 +7,34 @@ import { useStore } from "../model/store";
 import { spelled } from "../model/seen";
 import { ago, opener, sentence } from "../model/words";
 import { useLight } from "./light";
-import { afterPaint } from "./drawn";
 import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { AskForKey } from "./KeyRecorder";
 import { MARKS } from "./Sidebar";
 
 /** How long the panel takes to go away, as in `quick.css`, in milliseconds. */
 const GOES = 130;
-/** The rounding of its corners, which the glass under it has too. */
-const CORNERS: Record<Shows, number> = { quick: 26, menu: 18 };
 
 /** The panel over other apps. Its page is there all the time, and shows nothing until the panel opens. */
 export function QuickPanel({ panel, host, looks }: { panel: PanelHost; host: Host; looks: Looks }) {
   const look = useStore(looks).now;
-  const root = rootOf({ ...look, solid: 100 }, useLight());
+  const root = rootOf(look, useLight());
   const [known, setKnown] = useState<Known>({ needs: [], works: [], fresh: [] });
   const [offer, setOffer] = useState<Offer | null>(null);
   const [shows, setShows] = useState<Shows | null>(null);
   const [isShut, setShut] = useState(true);
   const [opened, setOpened] = useState(0);
   const said = useRef<(it: Told) => void>(() => {});
-  const card = useRef<HTMLDivElement>(null);
   const going = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const close = useRef(() => {});
   close.current = () => {
     if (isShut) return;
-    panel.ground(null);
     setShut(true);
     going.current = setTimeout(() => {
       setShows(null);
       panel.hide();
     }, GOES);
   };
-  const isOpen = useRef(false);
-  isOpen.current = !isShut;
 
   useEffect(() => {
     panel.told((it) => {
@@ -68,41 +61,22 @@ export function QuickPanel({ panel, host, looks }: { panel: PanelHost; host: Hos
     return () => window.removeEventListener("blur", leaves);
   }, []);
 
-  useLayoutEffect(() => {
-    const it = card.current;
-    if (isShut || !shows || !it) return;
-    const lies = () => {
-      if (isOpen.current) panel.ground({ x: it.offsetLeft, y: it.offsetTop, width: it.offsetWidth, height: it.offsetHeight, corner: CORNERS[shows] });
-    };
-    let isPainted = false;
-    const watch = new ResizeObserver(() => isPainted && lies());
-    watch.observe(it);
-    // Glass with nothing on it would show for a moment.
-    afterPaint(() => {
-      isPainted = true;
-      lies();
-    });
-    return () => watch.disconnect();
-  }, [isShut, shows, opened]);
-
   const leave = () => close.current();
   return (
     <PlainSpaces.Provider value={look.icons === false}>
-      <div className={`${root.className} ${look.glass ? "clear" : ""}`} style={root.style as React.CSSProperties}>
+      <div className={root.className} style={root.style as React.CSSProperties}>
         <div className={`outer ${isShut ? "shut" : ""}`} inert={isShut} onPointerDown={(event) => event.target === event.currentTarget && leave()}>
-          {shows === "menu" && <BarMenu ref={card} key={opened} known={known} panel={panel} host={host} shortcut={look.quick} close={leave} />}
+          {shows === "menu" && <BarMenu key={opened} known={known} panel={panel} host={host} shortcut={look.quick} close={leave} />}
           {/* What was typed stays, also while the window is closed. */}
-          <QuickWindow ref={card} isShown={shows === "quick"} opened={opened} said={said} known={known} offer={offer} setOffer={setOffer} panel={panel} hasKey={!!look.quick} close={leave} />
+          <QuickWindow isShown={shows === "quick"} opened={opened} said={said} known={known} offer={offer} setOffer={setOffer} panel={panel} hasKey={!!look.quick} close={leave} />
         </div>
       </div>
     </PlainSpaces.Provider>
   );
 }
 
-type Of = React.RefObject<HTMLDivElement | null>;
-
-function QuickWindow({ ref, isShown, opened, said, known, offer, setOffer, panel, hasKey, close }: {
-  ref: Of; isShown: boolean; opened: number; said: React.RefObject<(it: Told) => void>; known: Known; panel: PanelHost; hasKey: boolean; close: () => void;
+function QuickWindow({ isShown, opened, said, known, offer, setOffer, panel, hasKey, close }: {
+  isShown: boolean; opened: number; said: React.RefObject<(it: Told) => void>; known: Known; panel: PanelHost; hasKey: boolean; close: () => void;
   /** What was brought from another app. */
   offer: Offer | null; setOffer: (it: Offer | null) => void;
 }) {
@@ -221,7 +195,7 @@ function QuickWindow({ ref, isShown, opened, said, known, offer, setOffer, panel
   const hint = !to ? "Open a folder in Servo first" : quote ? "What should Servo do with it?" : to.session ? "Message this session" : to === offer?.to ? "What should Servo do here?" : greeting;
   const fresh = offer?.to && !known.fresh.some((it) => it.root === offer.to!.root) ? [offer.to, ...known.fresh] : known.fresh;
   return (
-    <div ref={isShown ? ref : null} className="quick" role="dialog" aria-label="Quick window" hidden={!isShown} onKeyDown={keys}>
+    <div className="quick" role="dialog" aria-label="Quick window" hidden={!isShown} onKeyDown={keys}>
       {quote && (
         <div className="qtq">
           <Ui of="clipboard-paste" color="var(--dim)" />
@@ -282,10 +256,11 @@ function QuickWindow({ ref, isShown, opened, said, known, offer, setOffer, panel
   );
 }
 
-function BarMenu({ ref, known, panel, host, shortcut, close }: {
-  ref: Of; known: Known; panel: PanelHost; host: Host; shortcut?: string | undefined; close: () => void;
+function BarMenu({ known, panel, host, shortcut, close }: {
+  known: Known; panel: PanelHost; host: Host; shortcut?: string | undefined; close: () => void;
 }) {
-  useEffect(() => ref.current?.focus(), []);
+  const own = useRef<HTMLDivElement>(null);
+  useEffect(() => own.current?.focus(), []);
   const then = (act: () => void) => () => {
     close();
     act();
@@ -308,8 +283,8 @@ function BarMenu({ ref, known, panel, host, shortcut, close }: {
   );
   return (
     <div
-      ref={ref} className="bmenu" role="menu" aria-label="Servo" tabIndex={-1} style={{ outline: "none" }}
-      onKeyDown={(event) => (event.key === "Escape" ? close() : walk(event, ref.current))}
+      ref={own} className="bmenu" role="menu" aria-label="Servo" tabIndex={-1} style={{ outline: "none" }}
+      onKeyDown={(event) => (event.key === "Escape" ? close() : walk(event, own.current))}
     >
       {known.needs.length > 0 && <><h2>Needs you</h2>{known.needs.map(row)}<hr /></>}
       {known.works.length > 0 && <><h2>Working</h2>{known.works.map(row)}<hr /></>}

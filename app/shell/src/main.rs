@@ -25,7 +25,6 @@ fn main() {
     browser::set_up();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_liquid_glass::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _, event| {
@@ -82,7 +81,6 @@ fn main() {
             notices::withdraw,
             quick::pass_on,
             quick::menu_bar,
-            quick::quick_ground,
             quick::quick_open,
             quick::quick_hide,
             quick::quick_records,
@@ -108,7 +106,6 @@ fn main() {
             let window = look::window(app.handle())?;
             look::corners(app.handle())?;
             look.scale(&window);
-            look.show(&window)?;
             look.color(app.handle());
             app.manage(std::sync::Mutex::new(look.clone()));
             // The app is whole without it.

@@ -104,17 +104,6 @@ export function Changer({ control, label, isFixed }: { control: Control; label: 
           ))}
         </Segments>
       );
-    case "range":
-      return (
-        <span className="slide">
-          <input
-            type="range" min={control.from} max={control.to} value={control.at} aria-label={label} disabled={isFixed}
-            style={{ ["--at" as string]: (control.at - control.from) / (control.to - control.from) }}
-            onChange={(event) => control.set(Number(event.target.value))}
-          />
-          <span>{Math.round(control.at)}%</span>
-        </span>
-      );
     case "key": case "area": case "pair": return null;
     case "text":
       return (

@@ -24,7 +24,8 @@ export type Row = {
 /** Finished work next to each other, on one line until it is opened. */
 export interface Fold {
   line: string;
-  parts: Words.Part[];
+  /** What the line says first. */
+  kind: Words.Kind;
   tookMs: number | null;
   isOpen: boolean;
 }
@@ -185,7 +186,7 @@ export function rowsOf(
       revision: `${isOpen ? "o" : ""}${done.map((it) => it.revision).join()}`,
       kind: "fold",
       fold: {
-        line: Words.folded(counts) || first.block.text, parts: Words.parts(counts),
+        line: Words.folded(counts) || first.block.text, kind: Words.parts(counts)[0]?.kind ?? "command",
         tookMs: times.length ? times.reduce((a, b) => a + b, 0) : null, isOpen,
       },
     });

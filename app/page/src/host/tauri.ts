@@ -193,7 +193,6 @@ export class TauriHost implements Host {
     opens: async (heard) => void (await getCurrentWebviewWindow().listen<Shows | null>("opens", (it) => heard(it.payload))),
     brings: (heard) => void getCurrentWebviewWindow().listen("brought", () => heard()),
     brought: () => invoke<Brought | null>("brought"),
-    ground: (part) => void invoke("quick_ground", { part }),
     open: () => void invoke("quick_open"),
     hide: () => void invoke("quick_hide"),
     records: (isOn) => void invoke("quick_records", { isOn }),

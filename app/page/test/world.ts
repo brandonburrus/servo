@@ -69,7 +69,7 @@ export class NodeHost implements Host {
     return this.chosen;
   }
   async look() {
-    return { glass: false, lights: "monotone" as const, theme: "system" as const };
+    return { lights: "monotone" as const, theme: "system" as const };
   }
   async prefer() {}
   async fonts() {

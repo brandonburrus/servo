@@ -40,7 +40,7 @@ const HOLDS = 10_000;
 const SAYS = 10_000;
 /** The most that goes in one message. */
 const PART = 1024 * 1024;
-const LOOK: Look = { glass: false, lights: "monotone", theme: "system" };
+const LOOK: Look = { lights: "monotone", theme: "system" };
 
 /** Wait `ms`, or until the page is shown again. */
 function untilShown(ms: number): Promise<void> {
@@ -337,9 +337,9 @@ export class WebHost implements Host {
     } catch {
       // It is as it is by itself then.
     }
-    // There is no desktop behind the page, and the browser has its own zoom.
+    // The browser has its own zoom.
     const { zoom: _, ...look } = { ...LOOK, ...own };
-    return { ...look, solid: 100 };
+    return look;
   }
   async prefer(change: LookChange) {
     const next: Record<string, unknown> = { ...this.looks(), ...change };

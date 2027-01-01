@@ -35,7 +35,6 @@ fn main() {
             "notice_settings",
             "pass_on",
             "menu_bar",
-            "quick_ground",
             "quick_open",
             "quick_hide",
             "quick_records",

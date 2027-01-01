@@ -189,7 +189,7 @@ function File({ at, opensFormatted, change }: {
   const compared = useMemo(() => (comparing && comparing === edit.theirs ? edit.compared() : null), [comparing, edit, edit.theirs]);
   if (path !== null && content && files.contentPath === path) last.current = { path, content };
   if (path === null) last.current = null;
-  if (path === null) return <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", display: "flex" }}><p className="none" style={{ padding: 20 }}>Choose a file.</p></div>;
+  if (path === null) return <div className="paper" style={{ flex: 1, minHeight: 0, display: "flex" }}><p className="none" style={{ padding: 20 }}>Choose a file.</p></div>;
   const shown = last.current?.content ?? null;
   const shownPath = last.current?.path ?? path;
   const [folder, name] = split(path);
@@ -205,9 +205,9 @@ function File({ at, opensFormatted, change }: {
     />
   );
   return (
-    <div className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 6 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, height: 28, padding: "0 4px 0 8px", flex: "none" }}>
-        <span className="cut" title={isHeld(path) ? name : path} style={{ direction: "rtl", textAlign: "left", fontWeight: 500 }}><bdi><span style={{ color: "var(--dim)", fontWeight: 400 }}>{spelled(folder)}</span>{spelled(name)}</bdi></span>
+    <div className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
+      <div className="fhead">
+        <span className="cut" title={isHeld(path) ? name : path}><bdi><span style={{ color: "var(--dim)", fontWeight: 400 }}>{spelled(folder)}</span>{spelled(name)}</bdi></span>
         {!!change?.counts?.added && <span style={{ color: "var(--ok)", fontVariantNumeric: "tabular-nums" }}>+{change.counts.added.toLocaleString()}</span>}
         {!!change?.counts?.removed && <span style={{ color: "var(--bad)", fontVariantNumeric: "tabular-nums" }}>−{change.counts.removed.toLocaleString()}</span>}
         <span style={{ flex: 1 }} />
@@ -237,7 +237,7 @@ function File({ at, opensFormatted, change }: {
       {compared ? (
         <Lines diff={compared} columns={1} label={`How your text of ${shownPath} differs`} />
       ) : text && isDoc ? (
-        <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", position: "relative", overflow: "hidden" }}>
+        <div className="paper" style={{ flex: 1, minHeight: 0, position: "relative", overflow: "hidden" }}>
           <Scrolled key={shownPath} spot={files.spotOf(shownPath, true)} find={at.inFile} text={text.edit.text}>
             <Pictures.Provider value={pictures}><Doc
               text={text.edit.text} picked={picked}
@@ -258,7 +258,7 @@ function File({ at, opensFormatted, change }: {
       ) : shown?.is === "lines" ? (
         <Lines key={shownPath} diff={shown.diff} columns={1} find={at.inFile} label={`The text of ${shownPath}`} />
       ) : (
-        <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", display: "flex", overflow: "hidden" }}>
+        <div className="paper" style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
           {shown?.is === "picture" ? (
             <img src={shown.url} alt={spelled(shownPath.split("/").at(-1)!)} style={{ margin: "auto", maxWidth: "calc(100% - 32px)", maxHeight: "calc(100% - 32px)", objectFit: "contain" }} />
           ) : !shown ? <ComingText isCode label="Reading the file" /> : <p className="none" style={{ padding: 20 }}>{shown.is === "words" ? shown.text : shown.is === "failed" ? spelled(shown.problem.message) : ""}</p>}

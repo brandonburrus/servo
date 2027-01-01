@@ -55,8 +55,8 @@ export const Ui = ({ of, ...rest }: { of: IconName; size?: number; stroke?: numb
 
 /** The colors that a workspace can have, and where the design keeps each. */
 export const COLORS: Record<string, string> = {
-  gray: "--c0", red: "--c5", orange: "--c8", amber: "--c6", yellow: "--c9", lime: "--c10", green: "--c7",
-  teal: "--c1", cyan: "--c11", blue: "--c2", indigo: "--c12", violet: "--c3", magenta: "--c4", rose: "--c13",
+  gray: "--p0", red: "--p5", orange: "--p8", amber: "--p6", yellow: "--p9", lime: "--p10", green: "--p7",
+  teal: "--p1", cyan: "--p11", blue: "--p2", indigo: "--p12", violet: "--p3", magenta: "--p4", rose: "--p13",
 };
 /** An icon that a workspace can have: how it is drawn, other words for it, and how far under the middle of its box it is. */
 interface Drawn { d: string; says: string; low?: number }

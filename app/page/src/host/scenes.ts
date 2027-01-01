@@ -245,7 +245,7 @@ export class SceneHost implements Host {
     (window as { fill?: unknown }).fill = heard;
   }
   async look(heard: (look: Look) => void) {
-    let look: Look = { glass: false, lights: "monotone", theme: "system", ...(JSON.parse(localStorage.getItem("look") ?? "{}") as Partial<Look>) };
+    let look: Look = { lights: "monotone", theme: "system", ...(JSON.parse(localStorage.getItem("look") ?? "{}") as Partial<Look>) };
     this.looked = heard;
     addEventListener("storage", (it) => it.key === "look" && heard(JSON.parse(it.newValue!) as Look));
     this.prefer = async (change) => {
@@ -304,7 +304,6 @@ export class SceneHost implements Host {
     },
     brings: () => {},
     brought: async () => null,
-    ground: () => {},
     open: () => (window as never as { panel: (what: Shows) => void }).panel("quick"),
     hide: () => {},
     records: () => {},

@@ -17,9 +17,9 @@
 .stp:is(.hd,.cpt).rl::before{top:-9px;bottom:25px}.stp:is(.hd,.goes).rl::after{top:25px}
 .ipp{flex:8;min-width:0;border-radius:14px;display:flex;flex-direction:column;overflow:hidden}
 .iph{padding:16px 20px 12px;display:flex;flex-direction:column;gap:12px}.iph>div{display:flex;align-items:center;gap:10px}.iph>div+div{gap:8px}
-.iph h2{margin:0;font-size:17px;line-height:24px;font-weight:650;color:var(--blue)}.iph .num{font-size:12px}
+.iph h2{margin:0;font-size:17px;line-height:24px;font-weight:650}.iph .num{font-size:12px}
 .ipb{flex:1;min-height:0;overflow:auto;padding:4px 20px 20px;display:flex;flex-direction:column;gap:18px;-webkit-user-select:text;user-select:text;outline:none}
-.ipb section{display:flex;flex-direction:column;gap:7px}.ipb h3{margin:0;font-size:13px;line-height:18px;font-weight:650;color:var(--blue)}.ipb h3 span{margin-left:8px;font-weight:400;color:var(--dim)}
+.ipb section{display:flex;flex-direction:column;gap:7px}.ipb h3{margin:0;font-size:13px;line-height:18px;font-weight:650}.ipb h3 span{margin-left:8px;font-weight:400;color:var(--dim)}
 .ipb p{margin:0;font-size:14px;line-height:22px;white-space:pre-wrap;overflow-wrap:anywhere}.ipb p.dim{color:var(--dim)}
 .ipb pre{margin:0;padding:12px 14px;border-radius:10px;font-size:12px;line-height:19px;font-family:var(--code);white-space:pre-wrap;overflow-wrap:anywhere}
 .ifc{margin:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px 12px}.ifc dt{font-size:12px;line-height:16px;color:var(--dim)}.ifc dd{margin:2px 0 0;font-size:14px;line-height:20px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}

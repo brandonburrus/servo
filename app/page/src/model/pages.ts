@@ -1,6 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { CHROMIUM, daysOld, isOld } from "./browser/age";
-import { type Look, type LookChange, OWN_FONT, POINTS, SYSTEM_FONTS, faceOf, solidOf } from "./look";
+import { type Look, type LookChange, OWN_FONT, POINTS, SYSTEM_FONTS, faceOf } from "./look";
 import { type Listing, choicesOf, usable } from "./listing";
 import { type Rule, type RuleKind, Settings } from "./settings";
 import type { Browsers } from "./browsers";
@@ -29,8 +29,7 @@ export type Control =
   /** A text of several lines, which has the whole row. */
   | { is: "area"; at: string; hint?: string; isCode?: boolean; set: (text: string) => void }
   /** A name with its value, such as a header. `null` takes it out. */
-  | { is: "pair"; name: string; value: string; hint: string; isSecret: boolean; isKept: boolean; set: (to: { name?: string; value?: string; isSecret?: boolean } | null) => void }
-  | { is: "range"; at: number; from: number; to: number; set: (value: number) => void };
+  | { is: "pair"; name: string; value: string; hint: string; isSecret: boolean; isKept: boolean; set: (to: { name?: string; value?: string; isSecret?: boolean } | null) => void };
 /** A number that is typed. */
 export interface Numbered {
   is: "number";
@@ -341,12 +340,6 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
         font("code", "mono", "Code", "Lists fixed-width fonts only"), size("codeSize", "Code size", "In files, changes and commands"),
       ],
     },
-    ...(it.host.isAway ? [] : [{
-      name: "Window", rows: [{
-        id: "solid", label: "Background", help: "How solid the windows are. At 0 the desktop shows through",
-        control: { is: "range", at: solidOf(look), from: 0, to: 100, set: (solid) => prefer({ solid }) },
-      }],
-    } satisfies Group]),
     {
       name: "Message field", rows: [{
         id: "lights", label: "Lights on its edge", help: "They move while there is text, and faster while Servo works",

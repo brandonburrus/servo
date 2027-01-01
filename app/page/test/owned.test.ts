@@ -110,7 +110,7 @@ describe.skipIf(!SERVO)("what is the owner's own", { timeout: 60_000 }, () => {
         await settings.start();
         await until("they are read", () => settings.isRead && !!settings.agents.of(null) && !!settings.servers.of(null) && !!settings.packages.all);
         await run(settings, world, (id) =>
-          pagesOf(settings, { glass: true, lights: "none", theme: "system" }, () => {}).flatMap((it) => it.groups.flatMap((group) => group.rows)).find((it) => it.id === id)!);
+          pagesOf(settings, { lights: "none", theme: "system" }, () => {}).flatMap((it) => it.groups.flatMap((group) => group.rows)).find((it) => it.id === id)!);
       } finally {
         await settings.server.leave();
       }

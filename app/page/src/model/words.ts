@@ -119,12 +119,9 @@ export function parts(counts: Servo.Counts): Part[] {
   return out;
 }
 
-/** The line that stands for folded blocks: `Thought for 4.2s and ran 3 commands`. */
+/** The line that stands for folded blocks: `Thought for 4.2s, ran 3 commands`. */
 export function folded(counts: Servo.Counts): string {
-  const said = parts(counts).map((it, at) =>
-    at === 0 ? it.text : it.text.slice(0, 1).toLowerCase() + it.text.slice(1),
-  );
-  return said.join(said.length === 2 ? " and " : ", ");
+  return parts(counts).map((it, at) => (at === 0 ? it.text : it.text.slice(0, 1).toLowerCase() + it.text.slice(1))).join(", ");
 }
 
 /** How a turn ended: `Completed in 21s`. */
