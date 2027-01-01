@@ -224,7 +224,8 @@ test("the card beside a session has two lines of its latest reply", async () => 
 
 test("the list after an @ has files and agents, one heading for each, and one lit row", async () => {
   await open("scene=thought");
-  await click(".mdin");
+  // A click can miss the field, since the side panel opens by itself and makes it narrower.
+  await until("the field has the focus", () => !!document.activeElement?.matches(".mdin"));
   // Rows come and go, and none may stay behind.
   for (const typed of ["@", "s", "", "r", "e", ""]) {
     await (typed ? page.type(typed) : page.press("Backspace"));
