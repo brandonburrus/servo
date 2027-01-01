@@ -44,6 +44,9 @@ export class Changes extends Store {
   /** Whether it was read once. */
   isRead = false;
   path: string | null = null;
+  /** A file that was asked for and is as it was, or has another name by now. */
+  missing: string | null = null;
+  private sought: string | null = null;
   picked: Picked | null = null;
   /** Folders that are folded. */
   shut: ReadonlySet<string> = new Set();
@@ -80,7 +83,7 @@ export class Changes extends Store {
     this.isReading = this.isRead = this.wasChosen = false;
     this.view = SESSION;
     this.views = [];
-    this.set = this.problem = this.path = this.picked = null;
+    this.set = this.problem = this.path = this.missing = this.sought = this.picked = null;
     this.touch();
     this.changed();
   }
@@ -133,7 +136,14 @@ export class Changes extends Store {
     this.problem = null;
     this.set = set;
     const paths = set?.files.map((it) => it.path) ?? [];
-    if (!this.path || !paths.includes(this.path)) {
+    const { sought } = this;
+    this.sought = null;
+    if (sought || (this.missing && paths.includes(this.missing))) {
+      const path = (sought ?? this.missing)!;
+      this.missing = paths.includes(path) ? null : path;
+      this.path = this.missing ? null : path;
+      this.picked = null;
+    } else if (!this.missing && (!this.path || !paths.includes(this.path))) {
       this.path = firstOf(paths);
       this.picked = null;
     }
@@ -202,14 +212,24 @@ export class Changes extends Store {
   choose(path: string) {
     if (path === this.path) return;
     this.path = path;
+    this.missing = this.sought = null;
     this.picked = null;
     this.load();
     this.changed();
   }
 
+  /** Show a file among all that the session changed, which says so when it is not there any more. */
+  seek(path: string) {
+    this.look(SESSION);
+    if (this.set?.files.some((it) => it.path === path)) this.choose(path);
+    this.sought = path;
+    this.touch();
+  }
+
   look(view: Servo.ChangeView) {
     this.wasChosen = true;
     if (sameView(view, this.view)) return;
+    this.missing = null;
     this.view = view;
     this.picked = null;
     void this.read();

@@ -485,6 +485,8 @@ export const SCENES: Record<string, Scene> = {
       }, { state: "live" }),
     ],
   },
+  /** One at work, to which a test tells what comes. */
+  live: { session: "night", cost: 0.21e12, full: 9, isWorking: true, blocks: [] },
   thinking: {
     session: "rate", cost: 1.84e12, full: 38, isWorking: true,
     blocks: [...RATE, block("thought", { markdown: "**The tests**\n\nThe bucket has to be shared by all workers" }, { state: "live", at: ago(0.1) })],

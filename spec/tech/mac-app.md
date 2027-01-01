@@ -477,22 +477,29 @@ How these pages work:
 - **The scroller reaches from below the title to the bottom of the window**, whatever room there is past the end. Its knob is
   8 points wide, 11 under the pointer, and never shorter than 56. It shows while the owner scrolls and while the pointer is at
   the right edge, or always when the system's setting says so.
-- **Work is folded**: commands, thoughts, and skills next to each other are one line until a click
-  opens it, a command, or its full output. A setting shows everything. How long it took is at the
-  right under the pointer. The time of what runs now is always there. One folded command shows its description, and
-  one folded thought opens to its text, without a second line that says how long it took.
+- **Work is folded**: commands, thoughts, skills, and answered questions next to each other are one line until a click
+  opens it. A command that failed or was stopped folds and counts like any other, and is red only in the open fold. The line says how many were refused, since those did not run. A setting shows everything. How long it took is at the right under the pointer.
+- **Each step in an open fold has a row of its own** (`S1151`): its icon, what it was, and in quieter letters the command. A row opens in place to the thought, or to the
+  command and its output. Its icon turns into an arrow under the pointer and while it is open, and a thin line down the side says what belongs to it. A thought is in italics.
+- **Finished work says what changed in files** (`S1148`): the line ends with `Changed 5 files +29 −6`, or `Created` or `Deleted` when that is all of them. A file counts
+  once, and the lines are those of each command added up. A command that changed one file has the name of the file beside its description, and one that changed more has their number, each
+  with its lines and an icon for a new, a changed, or a deleted file. What changed [comes from the checkpoints](visibility.md#sdk-additions), so a command that they no longer keep
+  shows as any other, and so does one of an agent or a chat, and one whose call has the same id as another, since a provider may use an id again.
+- **Such a row opens to the diff**, in a box at most 420 points high with [unchanged lines folded](#the-panel), or to a row for each file that opens the same way. The last row in it
+  has the command and its output. A button on the row of a file shows it in Changes, which says so when the file is not different any more. Looking at a stored session reads all of this without starting it.
 - **Each kind of work has the icon that the docs have for it**: a dashed bubble for thoughts, a prompt for commands, and those of jobs, questions, skills,
-  memories, MCP, agents, and hooks. A folded line has one before each of its parts.
+  memories, MCP, agents, and hooks. A folded line has one before each of its parts, and its arrow after the last.
 - **A thought is at most 240 points high**, and a longer one scrolls in that room, fading out where there is more. One that goes
   on follows its newest line until the owner scrolls away from it.
 - **How much shows is a setting**: [`app.bash_verbosity` and `app.transcript_verbosity`](config.md), with the values that the terminal's have.
-  By default a command that is not folded has its first line below its description. With `output` its output is open from the
+  By default a command has its first line beside its description. With `output` its output is open from the
   start, in as much room as a thought has. With `full` nothing folds. The app reads them again when the owner comes back to it.
-- **Quick work can be read before it folds.** A command that comes stays for 900 ms with its description and first line, even if
-  it is finished sooner. Then the newest one that came meanwhile takes its place and the others fold. When a reply or
-  anything else to read comes, all of them fold at once.
-- **A thought that goes on is one line**: `Thinking` and the start of its newest line, as in the terminal. Each line stays for at least a
-  second. A click shows the thought.
+- **What goes on now is one line that stays** (`S1151`), from the first step until there is something to read or to answer. It always has the same height, and only its
+  words change, which fade into each other. A step shows for at least 1.2 seconds, and then the newest takes its place. One that is over stays until another comes. Its time
+  shows after two seconds.
+- **What is short or not ready does not show there**: a thought of less than 0.8 seconds between two commands, and a command while the model writes it, which is
+  `Writing a command` once that takes longer than 1.2 seconds.
+- **A thought that goes on** is `Thinking` and its newest line, once that is whole or fills the row. Each line stays for at least 2.4 seconds. A click shows the thought.
 - **The text of a reply comes evenly**, at most 132 ms late, and each part fades in over 250 ms. `Reduce motion` turns this off.
 - **`New since 14:02`**, in the accent with a line at each side, stands above the first block that came while the owner was in another
   window. It goes with the next message, and is not there when nothing came. It stays at its place while new work folds.

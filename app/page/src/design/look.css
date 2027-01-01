@@ -32,7 +32,7 @@
 .sv :is(svg[viewBox$=" 16 16"][width="16"],svg[viewBox$=" 16 16"][width="16"] *):not(.fbox *,.tabs *){stroke-width:1.5}
 .sv :is(svg[viewBox$=" 16 16"][width="17"],svg[viewBox$=" 16 16"][width="17"] *):not(.fbox *,.tabs *){stroke-width:1.41}
 .sv :is(svg[viewBox$=" 16 16"][width="18"],svg[viewBox$=" 16 16"][width="18"] *):not(.fbox *,.tabs *){stroke-width:1.33}
-.sv :is(.wk,.kid,.kidb)>svg{width:16px;height:16px;stroke-width:1.5}
+.sv .sig>svg{width:16px;height:16px;stroke-width:1.5}
 /* Those of the projects in the sidebar have color and many details, so their line is thinner. */
 .sv .wsh:not(.chh) .wfo .a :is(svg,svg *){stroke-width:1.25}
 
@@ -43,8 +43,23 @@
 /* The conversation: 16 inside of a turn, 12 before the line that ends it, and 40 between two turns. Words start at the edge, or at 24 behind an icon. */
 .read>.col{gap:16px!important}.read>.col>.mew:not(:first-child){margin-top:24px}.fin{margin-top:-4px}.fin .fi{width:16px;justify-content:center}
 .me{padding-inline:16px;line-height:calc(26px*var(--tz,1));border-radius:18px}
-.wk{position:relative;display:block;padding-left:24px;text-align:left;white-space:normal;overflow-wrap:anywhere}.wk>svg{position:absolute;left:0;top:2px}.now>.cut:nth-child(2){font-size:14px;color:var(--ink)}
-.wk>.chev{display:inline-flex;height:20px;align-items:center;margin-left:6px;vertical-align:top}.kids{padding-left:0}.kidb svg,.kid>svg{margin-top:2px}.cmd,.more{padding-left:24px}.line1{margin-left:24px}.shots{padding-left:24px}
+.step{display:flex;flex-direction:column}.fold{display:flex;align-items:flex-start;gap:8px;width:100%;text-align:left;font-size:13px!important;line-height:20px!important;color:var(--dim)!important}
+.wk{min-width:0;overflow-wrap:anywhere}.wks{display:flex;flex-wrap:wrap;gap:4px 16px;flex:0 1 auto;min-width:0}.wp{display:flex;gap:8px;min-width:0}.wks:has(+.cmd){flex:none;max-width:100%}.fold>.cmd,.now .cmd{flex:0 1000 auto;min-width:0;line-height:20px;opacity:.86}.fold.bad .wp{color:var(--bad)}
+.fold .chev{display:inline-flex;height:20px;align-items:center;vertical-align:top}.wk>.chev{margin-left:6px}.fold>.chev{margin-left:-2px}.fold .t{margin-left:auto;padding-left:16px}
+.sig{position:relative;flex:none;width:16px;height:20px}.sig>svg{position:absolute;top:2px;left:0;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
+/* Finished work that is open: a line comes down from its icon, and each step has a row whose icon turns into its arrow. */
+.sin{position:relative;padding:6px 0 2px 24px}.sin::before{content:"";position:absolute;left:7.5px;top:4px;bottom:0;width:1px;background:color-mix(in srgb,var(--ink) 15%,transparent)}.sin.kids{padding-block:4px 0}.in1+.grow .sin{padding-block:2px 0;margin-bottom:8px}
+.in1{padding-block:5px!important}.in1[aria-expanded]:is(:hover,[aria-expanded=true]):not(.bad) .wk{color:var(--ink)}
+.in1 .sig>*{transition:opacity calc(var(--t)*110ms) linear,transform calc(var(--t)*160ms) var(--out)}.in1 .sig>.chev{position:absolute;top:0;left:2px;opacity:0}.in1[aria-expanded]:is(:hover,:focus-visible,[aria-expanded=true]) .sig>svg{opacity:0}.in1:is(:hover,:focus-visible,[aria-expanded=true]) .sig>.chev{opacity:1}
+.sin .out{background:none;border-radius:10px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 15%,transparent)}.sin>.shots{padding:0 0 6px}.step>.shots{padding-left:24px}
+/* A command that changed files: how many lines came and went, and its diff in a box of its own. */
+.lnc{flex:none;display:inline-flex;gap:6px;line-height:20px}.wk>.lnc{margin-left:8px}.cmd.txt{font-family:inherit;font-size:13px}.fold:has(>.lnc)>.cmd{flex-shrink:1}
+.fr{display:flex;align-items:center;gap:4px}.fr>.fold{flex:1;min-width:0}.tch{opacity:0;color:var(--dim)}.fr:is(:hover,:has([aria-expanded=true])) .tch,.tch:focus-visible{opacity:1}
+.sin.eds{padding-block:0!important}.sin.eds:not(:has(>.step+.step))::before{display:none}.dfb{margin:2px 0 8px;border-radius:10px;overflow:hidden;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 15%,transparent)}.step>.grow .dfb{margin-left:0}.step .step>.grow .dfb{margin-left:24px}.sin.eds>.grow .dfb{margin-left:0}.dfb .paper{background:none}.dfb>p{margin:0;padding:10px 14px;font-size:13px;line-height:20px;color:var(--dim)}
+/* What goes on now is one line, whatever it is. */
+.now{display:flex;align-items:center;gap:10px;width:100%;height:20px;text-align:left;font-size:13px!important;line-height:20px!important;color:var(--dim)!important}.now>.t{flex:none;margin-left:auto;padding-left:16px;animation:in calc(var(--t)*250ms) linear}
+.now b{flex:none;max-width:100%;font-size:14px;font-weight:400;color:var(--ink)}.fades{position:relative;display:block;flex:0 1 auto;min-width:0;height:20px}.fades>span{display:flex;align-items:center;gap:8px;min-width:0}.came{animation:in calc(var(--t)*220ms) linear calc(var(--t)*60ms) backwards}
+.went{position:absolute;inset:0 auto auto 0;width:max-content;max-width:100%;animation:went calc(var(--t)*120ms) linear forwards}.went .came{animation:none}@keyframes went{to{opacity:0}}@media (prefers-reduced-motion:reduce){.went{display:none}}
 
 /* The sidebar. Every row is as high as the others, and every name starts at 32. */
 .nfind{padding:0 9px!important;gap:9px}.nfind:hover{background:var(--on1)!important}

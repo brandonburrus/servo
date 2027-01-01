@@ -141,7 +141,9 @@ export function Changes({ at, place, host, isWide, isOpen }: { at: Conversation;
             }}
             choose={(path) => it.choose(path)} fold={(folder) => it.fold(folder)} markOf={markOf}
           />}
-          <File at={at} place={place} isWide={isWide} hasTree={hasTree} pull={pull} />
+          {it.missing
+            ? <p className="none">{`${spelled(it.missing)} is not different any more. Something later undid the change or gave the file another name.`}</p>
+            : <File at={at} place={place} isWide={isWide} hasTree={hasTree} pull={pull} />}
         </div>
       ) : words ? <p className="none">{words}</p>
       : <ComingFiles label="Reading what changed" side={side} hasTree={hasTree} />}

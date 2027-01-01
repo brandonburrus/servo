@@ -2746,6 +2746,23 @@
           "type": "object"
         },
         {
+          "description": "What one command changed, by the id of its call. A source keeps it for as long as the\ncommand can be undone, and offers it in no list.",
+          "properties": {
+            "call": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "call"
+          ],
+          "type": "object"
+        },
+        {
           "description": "From before the session's first turn until now.",
           "properties": {
             "kind": {
@@ -3338,6 +3355,22 @@
       "required": [
         "command",
         "ran"
+      ],
+      "type": "object"
+    },
+    "CommandChanges": {
+      "description": "What commands changed.",
+      "properties": {
+        "sets": {
+          "description": "One with the view [`ChangeView::Command`] for each command that changed a file, as far\nas it is still kept. [`ReadFileChanges`] takes them.",
+          "items": {
+            "$ref": "#/$defs/ChangeSet"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sets"
       ],
       "type": "object"
     },
@@ -16093,6 +16126,22 @@
       ],
       "type": "object"
     },
+    "ReadCommandChanges": {
+      "description": "Read what each of some commands changed, for a surface that shows it beside them.",
+      "properties": {
+        "calls": {
+          "description": "The ids of their calls.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "calls"
+      ],
+      "type": "object"
+    },
     "ReadContextUse": {
       "description": "Read how full the session's context is.",
       "type": "object"
@@ -22292,6 +22341,15 @@
         "$ref": "#/$defs/ChangeSet"
       }
     },
+    "changes.commands": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadCommandChanges"
+      },
+      "reply": {
+        "$ref": "#/$defs/CommandChanges"
+      }
+    },
     "changes.file": {
       "from": "client",
       "params": {
@@ -23081,5 +23139,5 @@
       }
     }
   },
-  "protocol": 8
+  "protocol": 9
 }

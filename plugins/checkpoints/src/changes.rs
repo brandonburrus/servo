@@ -1,15 +1,17 @@
 //! What the last turn and the whole session changed, for a screen that shows it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use servo_agent_plugin_sdk::{
-    ChangeCause, ChangeSet, ChangeSource, ChangeView, Error, FileDiff, Result, SessionOps,
+    ChangeCause, ChangeSet, ChangeSource, ChangeView, ChangedFile, Error, FileDiff, Result,
+    SessionOps,
 };
 
 use crate::ID;
 use crate::git::Refusal;
 use crate::hooks::{LABEL_CHARS, checkout_root, ended};
+use crate::shadow::compared::{self, ByCommand};
 use crate::shadow::{Compared, Shadow, Since, history_was_removed};
 
 /// What both views hold beside the commands' work.
@@ -57,6 +59,57 @@ async fn on_shadow<T: Send + 'static>(
     .map_err(|refusal: Refusal| Error::Other(refusal.to_string()))
 }
 
+/// A set for each command that changed a file of the checkout at `root`.
+fn sets_of(commands: impl IntoIterator<Item = ByCommand>, root: &Path) -> Vec<ChangeSet> {
+    let set = |(call, files)| {
+        ChangeSet::new(
+            ChangeView::command(call),
+            "What this command changed.",
+            files,
+        )
+        .with_root(Some(root.to_owned()))
+    };
+    commands.into_iter().map(set).collect()
+}
+
+/// What the commands of `calls` changed in a session that need not be open, as far as it is
+/// kept. `plugin_dir` is this plugin's directory of the session, and `folder` the one the
+/// session is in. Nothing is written.
+///
+/// # Errors
+///
+/// git could not read what is kept.
+pub fn commands_of(
+    plugin_dir: &Path,
+    folder: &Path,
+    calls: &[String],
+) -> std::result::Result<Vec<ChangeSet>, String> {
+    let root = checkout_root(folder);
+    match compared::kept(plugin_dir, &root) {
+        Some(repo) => compared::commands(&repo, calls)
+            .map(|found| sets_of(found, &root))
+            .map_err(|refusal| refusal.to_string()),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// How one file that [`commands_of`] found differs, with up to `around` unchanged lines before
+/// and after each change.
+///
+/// # Errors
+///
+/// It is not kept any more, or git could not read it.
+pub fn file_of(
+    plugin_dir: &Path,
+    folder: &Path,
+    file: &ChangedFile,
+    around: u32,
+) -> std::result::Result<FileDiff, String> {
+    let repo = compared::kept(plugin_dir, &checkout_root(folder))
+        .ok_or("what this command changed is not kept any more")?;
+    compared::hunks(&repo, file, around).map_err(|refusal| refusal.to_string())
+}
+
 /// What the last turn was asked, as the start of a sentence.
 fn asked(prompt: Option<&str>) -> String {
     match prompt.map(str::trim).filter(|prompt| !prompt.is_empty()) {
@@ -81,7 +134,10 @@ impl ChangeSource for Turns {
     async fn has(&self, session: &dyn SessionOps, view: &ChangeView) -> bool {
         let of_turns = matches!(
             view,
-            ChangeView::Turn | ChangeView::OneTurn { .. } | ChangeView::Session
+            ChangeView::Turn
+                | ChangeView::OneTurn { .. }
+                | ChangeView::Command { .. }
+                | ChangeView::Session
         );
         of_turns && place(session).is_some()
     }
@@ -98,6 +154,14 @@ impl ChangeSource for Turns {
             ChangeView::Turn => Since::Turn,
             ChangeView::OneTurn { turn_id } => Since::OneTurn(turn_id.clone()),
             ChangeView::Session => Since::Session,
+            ChangeView::Command { call } => {
+                let sets = self.commands(session, std::slice::from_ref(call)).await?;
+                return Ok(sets.into_iter().next().unwrap_or_else(|| {
+                    let why =
+                        "This command changed no file, or what it changed is not kept any more.";
+                    ChangeSet::new(view.clone(), why, Vec::new())
+                }));
+            }
             _ => return Err(Error::Invalid("checkpoints has no such view".to_owned())),
         };
         let removed = session
@@ -166,6 +230,26 @@ impl ChangeSource for Turns {
             .await
             .ok()
             .flatten()
+    }
+
+    async fn commands(&self, session: &dyn SessionOps, calls: &[String]) -> Result<Vec<ChangeSet>> {
+        let Some((_, root)) = place(session) else {
+            return Ok(Vec::new());
+        };
+        if calls.is_empty() {
+            return Ok(Vec::new());
+        }
+        let calls = calls.to_vec();
+        let found = on_shadow(session, move |shadow| shadow.commands(&calls)).await?;
+        let sets = found.into_iter().flatten().map(|(call, files)| {
+            ChangeSet::new(
+                ChangeView::command(call),
+                "What this command changed.",
+                files,
+            )
+            .with_root(Some(root.clone()))
+        });
+        Ok(sets.collect())
     }
 }
 
