@@ -3,12 +3,16 @@ use std::task::{Context, Poll};
 
 use async_trait::async_trait;
 use futures::stream;
-use servo_agent_plugin_sdk::protocol::connection::{AGENT_CALLS, CALLS};
+use servo_agent_plugin_sdk::protocol::connection::{
+    AGENT_CALLS, CALLS, CanvasCalled, CanvasData, CanvasFacts, CanvasPage, Canvases, DrawCanvas,
+    LookAtCanvas,
+};
 use servo_agent_plugin_sdk::testing::{FakeManager, FakeSession};
 use servo_agent_plugin_sdk::{
-    CallId, ChildSpec, ConfigApplied, CreateOpts, Event, ModelInfo, QueueId, ReloadReport,
-    SessionDriver, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions, Spawned,
-    TransientPayload, TurnId, TurnOutcome,
+    CallId, CanvasLink, ChildSpec, ConfigApplied, CreateOpts, Event, ModelInfo, QueueId,
+    ReloadReport, SessionCanvases, SessionCtx, SessionDriver, SessionOps, SessionRef,
+    SessionSnapshot, SessionState, SessionSurfaces, Sessions, Spawned, TransientPayload, TurnId,
+    TurnOutcome,
 };
 use tokio::io::{AsyncReadExt as _, ReadBuf};
 
@@ -380,6 +384,7 @@ async fn every_call_of_the_protocol_is_answered() {
 struct Noted {
     id: &'static str,
     asked: Arc<Mutex<Vec<&'static str>>>,
+    ctx: Option<SessionCtx>,
 }
 
 impl Noted {
@@ -402,6 +407,9 @@ impl SessionRef for Noted {
 
 #[async_trait]
 impl SessionOps for Noted {
+    fn plugin_ctx(&self, _: &str) -> Option<SessionCtx> {
+        self.ctx.clone()
+    }
     async fn spawn(&self, _: ChildSpec) -> Result<Spawned> {
         self.note()
     }
@@ -551,6 +559,7 @@ async fn whatever_changes_a_session_that_moved_is_done_to_the_other() {
             let session = Arc::new(Noted {
                 id,
                 asked: Arc::clone(&asked),
+                ctx: None,
             });
             let sessions = Arc::new(FakeManager::new(crate::fold)) as Arc<dyn Sessions>;
             let frontend =
@@ -578,6 +587,193 @@ async fn whatever_changes_a_session_that_moved_is_done_to_the_other() {
             assert!(asked.contains(&"new"), "{method}");
         }
     }
+}
+
+/// Keeps one canvas, and writes down what it is asked.
+#[derive(Default)]
+struct Board(Mutex<Vec<String>>);
+
+impl Board {
+    fn hears(&self, name: &str, what: impl std::fmt::Display) -> Result<()> {
+        locked(&self.0).push(format!("{name} {what}"));
+        match name {
+            "board" => Ok(()),
+            _ => Err(Error::Invalid(format!("there is no canvas {name}"))),
+        }
+    }
+}
+
+#[async_trait]
+impl SessionCanvases for Board {
+    fn list(&self, ctx: &SessionCtx) -> Result<Canvases> {
+        let mut facts = CanvasFacts::default();
+        facts.name = "board".to_owned();
+        facts.title = ctx.session_id().to_string();
+        Ok(Canvases::new(vec![facts]))
+    }
+    async fn read(&self, _: &SessionCtx, asked: ReadCanvas) -> Result<CanvasPage> {
+        self.hears(&asked.name, "read")?;
+        let mut page = CanvasPage::default();
+        page.html = "<p>one</p>".to_owned();
+        Ok(page)
+    }
+    fn keep(&self, _: &SessionCtx, kept: KeepForCanvas) -> Result<()> {
+        self.hears(&kept.name, format!("keeps {:?}", kept.saved))
+    }
+    async fn call(&self, _: &SessionCtx, call: CallCanvas) -> Result<CanvasCalled> {
+        self.hears(&call.name, &call.action)?;
+        Ok(CanvasCalled::new(call.input))
+    }
+    async fn open(&self, _: &SessionCtx, name: &str, input: serde_json::Value) -> Result<()> {
+        self.hears(name, format!("opens with {input}"))
+    }
+    fn close(&self, _: &SessionCtx, name: &str) -> Result<()> {
+        self.hears(name, "closes")
+    }
+    fn update(&self, _: &SessionCtx, name: &str, _: serde_json::Value) -> Result<()> {
+        self.hears(name, "updates")
+    }
+}
+
+struct HasBoard(Arc<Board>);
+
+impl SessionSurfaces for HasBoard {
+    fn canvases(&self, _: &Arc<dyn SessionHandle>) -> Option<Arc<dyn SessionCanvases>> {
+        Some(Arc::clone(&self.0) as Arc<dyn SessionCanvases>)
+    }
+}
+
+/// A client of a session that has a [`Board`] when `has` says so.
+fn beside_canvases(link: Option<&CanvasLink>, has: bool) -> (Served, Arc<Board>) {
+    let board = Arc::new(Board::default());
+    let ctx = SessionState::default().ctx(&"one".into(), std::path::Path::new("/w"), "canvas");
+    let session = Arc::new(Noted {
+        id: "one",
+        asked: Arc::default(),
+        ctx: has.then_some(ctx),
+    });
+    let sessions = Arc::new(FakeManager::new(crate::fold)) as Arc<dyn Sessions>;
+    let mut frontend =
+        FrontendHost::new(sessions).with_surfaces(Arc::new(HasBoard(Arc::clone(&board))));
+    if let Some(link) = link {
+        frontend = frontend.with_canvases(link.clone());
+    }
+    (
+        served(Server::new(session, frontend, "1.2.3").shared),
+        board,
+    )
+}
+
+/// What `served` answers to one call: the result, or the words of the refusal.
+async fn answer(
+    served: &mut Served,
+    method: &str,
+    params: serde_json::Value,
+) -> std::result::Result<serde_json::Value, String> {
+    let done = match served.call(1, method, &as_raw(&params)) {
+        Some(done) => done,
+        None => served.calls.next().await.expect("it is answered"),
+    };
+    match done.answer {
+        Ok(reply) => {
+            let reply: serde_json::Value = serde_json::from_str(&reply).expect("JSON");
+            Ok(reply["result"].clone())
+        }
+        Err(error) => Err(error.message),
+    }
+}
+
+#[tokio::test]
+async fn an_app_uses_the_canvases_of_its_session() {
+    use serde_json::json;
+    let (mut app, board) = beside_canvases(None, true);
+    let listed = answer(&mut app, "canvas.list", json!({})).await.unwrap();
+    assert_eq!(listed["canvases"][0]["title"], "one", "{listed}");
+    let page = answer(&mut app, "canvas.get", json!({"name": "board"})).await;
+    assert_eq!(page.unwrap()["html"], "<p>one</p>");
+    let saved = json!({"name": "board", "saved": 3});
+    answer(&mut app, "canvas.keep", saved).await.unwrap();
+    let call = json!({"name": "board", "action": "add", "input": {"by": 2}});
+    let called = answer(&mut app, "canvas.call", call).await.unwrap();
+    assert_eq!(called["result"], json!({"by": 2}));
+    for method in ["canvas.open", "canvas.close"] {
+        let done = answer(&mut app, method, json!({"name": "board"})).await;
+        done.unwrap();
+        let none = answer(&mut app, method, json!({"name": "other"})).await;
+        assert!(none.unwrap_err().contains("there is no canvas other"));
+    }
+    assert_eq!(
+        *locked(&board.0),
+        [
+            "board read",
+            "board keeps Some(Number(3))",
+            "board add",
+            "board opens with {}",
+            "other opens with {}",
+            "board closes",
+            "other closes",
+        ]
+    );
+
+    let (mut app, _) = beside_canvases(None, false);
+    let none = answer(&mut app, "canvas.list", json!({})).await;
+    assert!(none.unwrap_err().contains("has no canvases"));
+    let none = answer(&mut app, "canvas.offer", json!({})).await;
+    assert!(none.unwrap_err().contains("shows no canvases"));
+}
+
+#[tokio::test]
+async fn an_app_that_shows_canvases_is_asked_until_it_takes_that_back() {
+    use serde_json::json;
+    let link = CanvasLink::default();
+    let (mut app, _) = beside_canvases(Some(&link), true);
+    for _ in 0..2 {
+        answer(&mut app, "canvas.offer", json!({})).await.unwrap();
+        assert_eq!(link.surfaces().len(), 1, "one client is one app");
+    }
+    let shown = link.surfaces().remove(0);
+    shown.changed(&Canvases::default());
+    shown.data(&CanvasData::new("board", json!(7)));
+
+    let answers = [
+        Ok(as_raw(&json!({"is_shown": true}))),
+        Err(RpcError::new(
+            servo_agent_plugin_sdk::protocol::Refusal::Failed,
+            "not now",
+        )),
+    ];
+    for (id, answer) in (1..).zip(answers) {
+        let (drawn, ()) = tokio::join!(shown.draw(DrawCanvas::new("board", 1)), async {
+            app.link.answered(id, answer);
+        });
+        match id {
+            1 => assert!(drawn.unwrap().is_shown),
+            _ => assert!(drawn.unwrap_err().to_string().contains("not now")),
+        }
+    }
+    let seen = as_raw(&json!({"text": "Seven"}));
+    let (seen, ()) = tokio::join!(shown.look(LookAtCanvas::new("board")), async {
+        app.link.answered(3, Ok(seen));
+    });
+    assert_eq!(seen.unwrap().text.as_deref(), Some("Seven"));
+    app.link.close();
+    let gone = shown.look(LookAtCanvas::new("board")).await;
+    assert!(gone.unwrap_err().to_string().contains("was closed"));
+
+    let withdrawn = json!({"is_withdrawn": true});
+    answer(&mut app, "canvas.offer", withdrawn).await.unwrap();
+    assert!(!link.is_offered());
+    let told: Vec<String> = told(&app).await.into_iter().map(|(it, _)| it).collect();
+    assert_eq!(
+        told,
+        [
+            "canvas.changed",
+            "canvas.data",
+            "canvas.draw",
+            "canvas.draw",
+            "canvas.look"
+        ]
+    );
 }
 
 /// A preview that leaves is none of those who would keep the session, so one terminal does.
