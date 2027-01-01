@@ -390,7 +390,7 @@ opens the session there, with the field of `⌘F` open on the longest word that 
 - **Code has the terminal's own colors**, the same values in dark and in light, unlike the rest of the app, whose colors are softened. The same part of it has the same color in both, and words of the language lean. That
   holds in messages, files, the editor, and changes. Words in Markdown and HTML have the color of text. The terminal writes `app/page/test/code-colors/`, samples in 21 languages with the color of each character, and a test holds each of the two to them.
 - **Each line that Servo says of the session has an icon** for its subject, such as the model, the name, or what was allowed, and it is the one that the subject has elsewhere in the app.
-- **Text has two tones**, and only headings, titles, and buttons are heavier. Icons have lines of 1.5 points at any size, and those of the projects in the sidebar 1.25, by owner decision.
+- **Text has two tones**, and only headings, titles, and buttons are heavier. Icons have lines of 1.5 points at any size, and those of the projects in the sidebar and of the work in the conversation 1.25, by owner decision.
 - **Finished work is one sentence with one icon**, such as `Thought for 4.2s, ran 3 commands`, with its arrow after the words.
 - **The icons of workspaces have strong colors of their own.** Those that tell states and code apart are softer in dark.
 - **Color says something.** It is on a workspace's icon, a state, code, and the button to press next.
