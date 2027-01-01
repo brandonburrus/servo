@@ -88,7 +88,7 @@ export function CreateFrom({ root, x, y, above, desk, place, close }: { root: st
     >
       {!what ? (
         <>
-          <MenuItem name="New Session" icon="message-square-plus" keys="Double-click" pick={go(() => place.new(root))} />
+          <MenuItem name="New Session" icon="message-square-plus" pick={go(() => place.new(root))} />
           <div className="sepl" />
           <h3 className="mh">Or start from</h3>
           {kind("branch", "git-branch")}

@@ -177,11 +177,11 @@ main.gone{visibility:hidden;opacity:0;transition:opacity calc(var(--t)*90ms) lin
 @container (max-width:820px){.hrw{grid-template-columns:16px 14px minmax(120px,2fr) minmax(90px,1fr) 84px 56px}.hrw .hb,.hrw .hc2{display:none}.hbar>.ch{display:none!important}}@container (max-width:560px){.hrw{grid-template-columns:16px 14px 1fr 56px}.hrw .hw,.hrw .hd2{display:none}.hin{padding:6px 14px 90px}.hbar{flex-wrap:wrap}.hbar>label{width:100%}}
 .hct .ckb{width:0;margin-left:-7px;overflow:hidden}.hct .ckb.any,.hcd:hover .ckb,.hct .ckb:focus-visible{width:16px;margin-left:0}
 .sv.light .ask .paper{background:var(--well)}
-.sv{--btn:#1e6d66;--btnh:#22746c;--bo:#f2fbf9;--bs1:rgba(255,255,255,.13);--bs2:rgba(255,255,255,.015);--bs3:rgba(0,0,0,.09);--be:rgba(110,205,195,.32);--bt:rgba(166,232,224,.55);--bd:rgba(0,0,0,.34)}.sv.light{--btn:#06736a;--btnh:#07796e;--bo:#fff;--bs1:rgba(255,255,255,.15);--bs2:rgba(255,255,255,.02);--bs3:rgba(0,0,0,.07);--be:rgba(0,70,62,.5);--bt:rgba(255,255,255,.42);--bd:rgba(20,80,72,.28)}
-.send:not(.quiet):not(.stop){background:linear-gradient(180deg,var(--bs1),var(--bs2) 55%,var(--bs3)),var(--btn)!important;color:var(--bo)!important;box-shadow:inset 0 0 0 .75px var(--be),inset 0 1px 0 var(--bt),0 1px 2px var(--bd)}
-.send:not(.quiet):not(.stop):hover{background:linear-gradient(180deg,var(--bs1),var(--bs2) 55%,var(--bs3)),var(--btnh)!important}
+.sv{--btn:#1e6d66;--btnh:#22746c;--bo:#f2fbf9;--steer:#24adff;--queue:#ff8c00;--steerb:#0f639c;--queueb:#b05600}.sv.light{--btn:#06736a;--btnh:#07796e;--bo:#fff;--steer:#0a6db3;--queue:#b85000;--steerb:#0a6db3;--queueb:#c75a00}
+/* Steering is blue and queueing is orange, as in the terminal. */
+.send{--go:var(--btn)}.send.steer{--go:var(--steerb)}.send.queue{--go:var(--queueb)}
+.send:not(.quiet):not(.stop){background:var(--go)!important;color:#fff!important}.send:not(.quiet):not(.stop):hover{background:color-mix(in srgb,var(--go) 90%,#fff)!important}
 .ch.go{background:var(--btn)!important;color:var(--bo)!important}.ch.go:hover{background:var(--btnh)!important}
-.send:not(.quiet):not(.stop):active{background:linear-gradient(180deg,var(--bs3),transparent 60%),var(--btn)!important;box-shadow:inset 0 0 0 .75px var(--be),inset 0 1px 2px var(--bd)}
 .fin .cpy{width:26px;height:26px;margin:-3px 0 -3px 2px;color:var(--dim);opacity:0}.fin:hover .cpy,.fin .cpy:focus-visible,*:hover+.fin .cpy,.fin:last-child .cpy{opacity:1}.fin .cpy:hover{color:var(--ink)}
 pre,code,.ln,.cmd,.mcode{font-variant-ligatures:none!important}
 .sv{--ui:"Geist",system-ui,sans-serif;--code:"JetBrains Mono",ui-monospace,monospace;--lt:#d9fff8;--l2:var(--blue);--l3:#a078e1;--l4:#de5dba}.sv.light{--lt:#0fb5a3;--l3:#9747ff;--l4:#f20dbd}
