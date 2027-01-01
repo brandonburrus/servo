@@ -3303,6 +3303,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-single-instance",
+ "webkit2gtk",
 ]
 
 [[package]]

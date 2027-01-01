@@ -20,10 +20,16 @@ const NOT: [&str; 4] = [
     "WEBKIT_INSPECTOR_HTTP_SERVER",
 ];
 
+/// Says to the app that it was started before, and its page had no sandbox.
+const LACKS: &str = "SERVO_APP_LACKS_SANDBOX";
+
 /// A process can't change its own environment safely once it runs, so the app starts itself once more with it.
 pub fn begin() -> Result<(), String> {
     if fs::metadata("/proc/self").is_ok_and(|it| std::os::unix::fs::MetadataExt::uid(&it) == 0) {
         return Err("Servo's app does not run as root. Start it as yourself".into());
+    }
+    if std::env::var_os(LACKS).is_some() {
+        return Err(MISSING.into());
     }
     let is_on = std::env::var_os(ON).is_some_and(|it| it == "1");
     if is_on && NOT.iter().all(|it| std::env::var_os(it).is_none()) {
@@ -50,6 +56,10 @@ fn can() -> Result<(), String> {
             "--ro-bind",
             "/",
             "/",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
             "true",
         ])
         .output();
@@ -80,6 +90,14 @@ pub fn holds() -> bool {
         }
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Take the place of the app, whose page and `servo rpc` end with that at once, and say what is missing.
+pub fn replace() -> ! {
+    let program = std::env::current_exe().unwrap_or_default();
+    let error = Command::new(program).env(LACKS, "1").exec();
+    eprintln!("{MISSING}\n\n{error}");
+    std::process::exit(2);
 }
 
 /// The namespace of users that a process is in. Who may not read it is not in a sandbox of this app's.

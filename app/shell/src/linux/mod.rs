@@ -13,7 +13,7 @@ use crate::{
 };
 use gtk::prelude::*;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Builder, Emitter, Url, Window, WindowEvent, Wry};
+use tauri::{AppHandle, Builder, Manager, Url, Window, WindowEvent, Wry};
 
 /// Before anything else of the app. It ends here when it may not go on.
 pub fn begin(app: Builder<Wry>) -> Builder<Wry> {
@@ -52,7 +52,16 @@ fn refuse(problem: &str) -> ! {
 fn folder(arguments: Vec<PathBuf>) -> Result<Option<PathBuf>, String> {
     match arguments.as_slice() {
         [] => Ok(None),
-        [one] if !one.as_os_str().as_encoded_bytes().starts_with(b"-") => Ok(Some(one.clone())),
+        [one] if !one.as_os_str().as_encoded_bytes().starts_with(b"-") => {
+            // Another start of the app is told its name as text.
+            if one.is_dir() && one.to_str().is_some() {
+                return Ok(Some(one.clone()));
+            }
+            Err(format!(
+                "{} is not a folder that Servo can open",
+                one.display()
+            ))
+        }
         _ => Err("servo-app takes one folder to open, and nothing else".into()),
     }
 }
@@ -73,12 +82,14 @@ pub fn before_window(app: &AppHandle, _: &Look) -> tauri::Result<()> {
 }
 
 pub fn after_window(app: &AppHandle, _: &Look) -> tauri::Result<()> {
-    let app = app.clone();
-    std::thread::spawn(move || {
+    std::thread::spawn(|| {
         if !sandbox::holds() {
-            let _ = app.run_on_main_thread(|| refuse(sandbox::MISSING));
+            sandbox::replace();
         }
     });
+    if let Some(window) = app.get_webview_window(look::MAIN) {
+        window::comes_back(&window)?;
+    }
     Ok(())
 }
 
@@ -94,14 +105,16 @@ pub fn hears(window: &Window, event: &WindowEvent) {
         // The page lets its `servo rpc` go and then quits. It asks first when something runs in a terminal.
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            let _ = window.emit_to(look::MAIN, "picked", "close");
+            window::asks_to_close(window);
         }
         WindowEvent::Resized(_) => window::sized(window),
         _ => {}
     }
 }
 
-pub fn leaves() {}
+pub fn leaves() {
+    window::keep_size();
+}
 
 pub fn end() {}
 
@@ -113,8 +126,14 @@ mod tests {
     fn it_takes_one_folder_and_no_switch() {
         let of = |all: &[&str]| folder(all.iter().map(PathBuf::from).collect());
         assert_eq!(of(&[]), Ok(None));
-        assert_eq!(of(&["a b"]), Ok(Some("a b".into())));
-        for wrong in [&["--inspect"][..], &["-"], &["a", "b"]] {
+        assert_eq!(of(&["src"]), Ok(Some("src".into())));
+        for wrong in [
+            &["--inspect"][..],
+            &["-"],
+            &["src", "src"],
+            &["Cargo.toml"],
+            &["nowhere"],
+        ] {
             assert!(of(wrong).is_err(), "{wrong:?}");
         }
     }

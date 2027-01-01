@@ -44,6 +44,17 @@ pub fn read() -> Read {
     }
 }
 
+/// An interactive shell takes the terminal that the app was started from, or stops the app when it may not. So on Linux,
+/// where that is usual, it gets a session of its own, which has no terminal.
+fn interactive(program: &str) -> Command {
+    if cfg!(target_os = "macos") {
+        return Command::new(program);
+    }
+    let mut apart = Command::new("setsid");
+    apart.arg(program);
+    apart
+}
+
 fn ask(program: &str, limit: Duration) -> Option<Vec<(String, String)>> {
     let mark = format!("servo-{}-{:?}", std::process::id(), Instant::now())
         .replace(|c: char| !c.is_alphanumeric(), "-");
@@ -51,7 +62,7 @@ fn ask(program: &str, limit: Duration) -> Option<Vec<(String, String)>> {
     // have the last word of the line before in its environment, as `_`.
     let (first, last) = (format!("{mark}-first"), format!("{mark}-last"));
     let line = format!("printf '%s\\0' {first}; /usr/bin/env -0; printf '%s\\0' {last}");
-    let mut shell = Command::new(program)
+    let mut shell = interactive(program)
         .args(["-l", "-i", "-c", &line])
         .current_dir(std::env::home_dir()?)
         .stdin(Stdio::null())

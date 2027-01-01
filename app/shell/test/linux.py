@@ -6,11 +6,15 @@ It needs `xvfb`, `dbus`, `openbox`, `xdotool`, and `bubblewrap`, and does not ru
 doesn't either. The app gets a home folder and an environment of its own.
 """
 
+import fcntl
 import os
+import pty
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 from pathlib import Path
 
@@ -43,6 +47,11 @@ def below(process):
                 continue
             found |= below(child)
     return found
+
+
+def named(process, name):
+    """The processes below one that are the program `name`, or a `servo` that was told to be `name`."""
+    return [it for it, line in below(process).items() if line and (Path(line[0]).name == name or line[1:] == [name])]
 
 
 def users(process):
@@ -87,6 +96,9 @@ def on_screen(app, home):
     try:
         refuses("one folder", "--inspect")
         refuses("one folder", "a", "b")
+        refuses("not a folder", "nowhere")
+        # So it starts itself again when its page has none.
+        refuses("sandbox", SERVO_APP_LACKS_SANDBOX="1")
         without = Path(home, "without")
         without.mkdir()
         (without / "bwrap").write_text("#!/bin/sh\necho no namespaces >&2\nexit 1\n")
@@ -100,8 +112,8 @@ def on_screen(app, home):
         one = start(str(project), WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS="1", WEBKIT_INSPECTOR_SERVER="127.0.0.1:1")
         until("the window is in front", lambda: in_front() == "Servo")
         # The page asks for it, so the page runs and reaches the shell.
-        until("the page has its `servo rpc`", lambda: any(it[1:] == ["rpc"] for it in below(one.pid).values()))
-        pages = [process for process, it in below(one.pid).items() if it and it[0].endswith("WebKitWebProcess")]
+        until("the page has its `servo rpc`", lambda: named(one.pid, "rpc"))
+        pages = named(one.pid, "WebKitWebProcess")
         assert pages and all(users(it) != users(one.pid) for it in pages), "the page is not in a sandbox"
         environment = Path(f"/proc/{one.pid}/environ").read_bytes()
         assert b"DANGEROUS" not in environment and b"INSPECTOR" not in environment
@@ -116,13 +128,35 @@ def on_screen(app, home):
         assert one.poll() is None
         print("a second start goes to the first")
 
-        rpc = [process for process, it in below(one.pid).items() if it[1:] == ["rpc"]]
+        rpc = named(one.pid, "rpc")
+        for page in named(one.pid, "WebKitWebProcess"):
+            os.kill(page, signal.SIGKILL)
+        until("the page is loaded again", lambda: set(named(one.pid, "rpc")) - set(rpc))
+        print("a page that crashed is loaded again")
+
+        rpc = named(one.pid, "rpc")
         xdotool("key", "ctrl+w")
         assert one.wait(LIMIT) == 0
         until("`servo rpc` ends with the app", lambda: not any(Path(f"/proc/{it}").exists() for it in rpc))
         size = Path(home, ".local/share/dev.getservo.app/window.json")
         assert size.is_file() and size.stat().st_mode & 0o077 == 0, "the size is kept for the owner alone"
         print("closing the window ends the app")
+
+        # As an owner starts it from a terminal, which its login shell must not take.
+        terminal, its = pty.openpty()
+        shell = subprocess.Popen(["bash", "--norc", "-i"], stdin=its, stdout=its, stderr=its, start_new_session=True, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+        started.append(shell)
+        os.write(terminal, f"{app} &\n".encode())
+        two = until("the app has its `servo rpc`", lambda: [it for it in named(shell.pid, "servo-app") if named(it, "rpc")])[0]
+        until("the window is in front", lambda: in_front() == "Servo")
+        assert Path(f"/proc/{two}/stat").read_text().rsplit(")")[-1].split()[0] != "T", "the app is stopped"
+        print("it can be started from a terminal, in the background")
+
+        for page in named(two, "WebKitWebProcess"):
+            os.kill(page, signal.SIGSTOP)
+        xdotool("key", "alt+F4")
+        until("the app ends, though its page hangs", lambda: not named(shell.pid, "servo-app"))
+        print("a page that hangs does not hold the window open")
     finally:
         for it in started:
             if it.poll() is None:

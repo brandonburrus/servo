@@ -178,6 +178,7 @@ can place such a view inside the window on Wayland has to be tried.
 | WebKit's sandbox can't start | A window of the system says so, names the AppArmor rule, and says to install the package again. The app ends |
 | `servo rpc` ends or does not answer | As in the [Mac app](mac-app.md#failure-modes) |
 | The page crashes | It is loaded again. What was in the field is there |
+| The page hangs | The window closes after 3 seconds without an answer, and the app ends |
 | No notification service | The app works and says in the settings that there are none |
 | The password is refused, `apt` is busy, or the checksum differs | The old version stays, and the reason is shown |
 | No keyring | Keys for models come from variables, as in [provider setup](provider-setup.md) |

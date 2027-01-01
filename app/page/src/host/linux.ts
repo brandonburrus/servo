@@ -21,11 +21,15 @@ export class LinuxHost extends TauriHost {
     grows: (heard) => void getCurrentWebviewWindow().listen<boolean>("maximized", (it) => heard(it.payload)),
   };
 
-  private press(press: Press | "fill" | "quit") {
+  private press(press: Press | "fill" | "quit" | "heard") {
     void invoke("window_press", { press });
   }
   override picks(heard: (name: string) => void) {
-    super.picks(heard);
+    super.picks((name) => {
+      // A page that says nothing is taken for one that hangs.
+      if (name === "close") this.press("heard");
+      heard(name);
+    });
     window.addEventListener("keydown", (it) => {
       if (it.key === "F11") {
         it.preventDefault();
