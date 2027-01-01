@@ -340,7 +340,9 @@ impl Layout {
                     }
                     path.pop();
                 }
-                PagePart::Note { text } => self.prose(text, width, ink(Role::Faint)),
+                PagePart::Note { text } | PagePart::KeyHint { text } => {
+                    self.prose(text, width, ink(Role::Faint));
+                }
                 PagePart::Markdown { text } => self.markdown(text, width, way.chrome),
                 PagePart::Spans { spans } => {
                     let strip = spans.iter().map(|span| {
@@ -964,6 +966,7 @@ fn spelled(part: PagePart) -> PagePart {
             language,
         },
         PagePart::Note { text } => PagePart::Note { text: said(&text) },
+        PagePart::KeyHint { text } => PagePart::KeyHint { text: said(&text) },
         PagePart::Markdown { text } => PagePart::Markdown { text: said(&text) },
         PagePart::Heading {
             text,

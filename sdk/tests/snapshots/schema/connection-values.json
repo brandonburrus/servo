@@ -369,6 +369,7 @@
       "file",
       "fold",
       "heading",
+      "key_hint",
       "link",
       "markdown",
       "note",

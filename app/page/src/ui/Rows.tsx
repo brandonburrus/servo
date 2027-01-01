@@ -80,7 +80,10 @@ function Work({ parts, time, isOpen, isBad, press }: {
 const nameOf = (it: Servo.Block): string =>
   it.kind === "thought" ? (it.took_ms != null ? `Thought for ${took(it.took_ms)}` : "Thought")
   : (it.kind === "command" || it.kind === "shell") && it.description ? spelled(it.description)
+  : it.kind === "outside" && it.from === LAST_RUN ? spelled(it.text).replace(`From ${LAST_RUN}`, "Its last run said")
   : spelled(it.text);
+/** Who the answer of an automation's last run is from, in what Servo writes down. */
+const LAST_RUN = "last-run";
 const isBad = (it: Servo.Block) =>
   (it.kind === "command" || it.kind === "shell") && (it.ran === "failed" || it.ran === "refused");
 
