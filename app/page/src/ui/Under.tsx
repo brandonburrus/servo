@@ -312,10 +312,7 @@ function Room({ at, desk, place, part, isOpen, bar, close }: {
   useEffect(() => {
     if (isOpen) own.current!.focus({ preventScroll: true });
   }, [isOpen]);
-  const { used, window: all, parts: fixed = [] } = at.context!;
-  // The provider counts all of it at once. What each request begins with is known by its size, and the rest is what was said and done.
-  const said = { name: "Conversation", tokens: Math.max(0, used! - fixed.reduce((sum, it) => sum + it.tokens, 0)) };
-  const parts = fixed.length ? [...fixed, said] : [];
+  const { used, window: all, parts = [] } = at.context!;
   return (
     <>
       {isOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={close} />}

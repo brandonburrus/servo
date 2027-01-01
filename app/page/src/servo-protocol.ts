@@ -2481,9 +2481,9 @@ export type ContextOp =
   | "unpin"
   | NewerWord;
 
-/** One kind of thing that every request begins with. */
+/** One kind of thing that the context holds. */
 export interface ContextPart {
-  /** What a person calls it, such as `System prompt`, `Tools`, or `Skills`. */
+  /** What a person calls it, such as `System prompt`, `Skills`, or `Messages`. */
   name: string;
   /** The estimated tokens it takes. */
   tokens: number;
@@ -2492,8 +2492,8 @@ export interface ContextPart {
 /** How full a session's context is. */
 export interface ContextUse {
   /**
-   * What every request begins with. Empty when it is not known. The rest of
-   * `used` is the conversation.
+   * What the context is made of: what every request begins with, then `Messages` and
+   * `Command output` when `used` is known. Empty when the prompt is not.
    */
   parts?: ContextPart[];
   /**

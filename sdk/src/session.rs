@@ -1865,10 +1865,11 @@ pub trait SessionDriver: SessionOps {
         Ok(report.map(|report| report.totals()))
     }
 
-    /// How full the context is, and what every request begins with: [`SessionOps::context`]
+    /// How full the context is, and what takes the space: [`SessionOps::context`]
     /// without the messages, for what is shown all the time. It answers while a turn runs.
     async fn context_use(&self) -> Result<ContextUse> {
-        let used = self.context().await?.in_use();
+        let context = self.context().await?;
+        let used = context.in_use();
         // How full it is can be said without the prompt.
         let Ok(prompt) = self.system_prompt().await else {
             return Ok(used);
@@ -1882,6 +1883,17 @@ pub trait SessionDriver: SessionOps {
         let tools = prompt.tools.iter().map(|tool| tool.tokens).sum();
         if tools > 0 {
             parts.insert(parts.len().min(1), ContextPart::new("Tools", tools));
+        }
+        // The provider counts everything at once. What has a size of its own is estimated, and
+        // the rest is what was said.
+        if let Some(all) = used.used {
+            let begins: u64 = parts.iter().map(|part| part.tokens).sum();
+            let conversation = all.saturating_sub(begins);
+            let output = context.output_tokens().min(conversation);
+            parts.push(ContextPart::new("Messages", conversation - output));
+            if output > 0 {
+                parts.push(ContextPart::new("Command output", output));
+            }
         }
         Ok(used.with_parts(parts))
     }

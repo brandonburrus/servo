@@ -22,6 +22,9 @@ pub struct ContextEntry {
     /// reasoning that goes back with it on an endpoint that takes it, and the
     /// results of its tool calls. It is what dropping it would take out.
     pub bytes: usize,
+    /// How many of [`bytes`](Self::bytes) are the results of its tool calls.
+    #[serde(default)]
+    pub output_bytes: usize,
     /// A user message delivered into a turn that was already running. It sits
     /// inside that turn rather than opening one, so a caller that looks for where
     /// the last turn began must not stop at it.
@@ -40,12 +43,14 @@ impl ContextEntry {
             id: id.into(),
             role: role.into(),
             bytes,
+            output_bytes: 0,
             steered: false,
             tool_calls: false,
         }
     }
 
     with_fields!(
+        with_output_bytes => output_bytes: usize,
         with_steered => steered: bool,
         with_tool_calls => tool_calls: bool,
     );
@@ -101,6 +106,13 @@ impl ContextInfo {
         with_measured_edits => measured_edits: usize,
     );
 
+    /// The estimated tokens of what commands printed, without what the edits took out.
+    pub(crate) fn output_tokens(&self) -> u64 {
+        let removed = crate::context::removed_ids(&self.edits);
+        let held = self.entries.iter().filter(|it| !removed.contains(&it.id));
+        crate::estimate_tokens(held.map(|it| it.output_bytes).sum())
+    }
+
     /// How full the context is, without what it holds. An edit since the last request
     /// makes its count one of another context, so there is none until the next reply.
     #[must_use]
@@ -127,8 +139,8 @@ pub struct ContextUse {
     /// The model's context window in tokens, when anything states it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<u64>,
-    /// What every request begins with. Empty when it is not known. The rest of
-    /// [`used`](Self::used) is the conversation.
+    /// What the context is made of: what every request begins with, then `Messages` and
+    /// `Command output` when [`used`](Self::used) is known. Empty when the prompt is not.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<ContextPart>,
 }
@@ -141,12 +153,12 @@ impl ContextUse {
     );
 }
 
-/// One kind of thing that every request begins with.
+/// One kind of thing that the context holds.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ContextPart {
-    /// What a person calls it, such as `System prompt`, `Tools`, or `Skills`.
+    /// What a person calls it, such as `System prompt`, `Skills`, or `Messages`.
     pub name: String,
     /// The estimated tokens it takes.
     pub tokens: u64,

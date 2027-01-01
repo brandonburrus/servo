@@ -106,7 +106,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **Each permission mode says what it does** in its menu. `Auto` also has a button that opens [its
   settings](#settings), where the reviewer is chosen.
 - **The context is a ring** that fills. Its color goes from green, up to 30%, over yellow at 50% and orange at 70% to
-  red from 90%. A click shows what takes the space: the system prompt, the tools, the commands, the skills, the agents, the workflows, the context files, and the conversation, with `Compact` and `Open inspector`. What another
+  red from 90%. A click shows what takes the space: the system prompt, the tools, the commands, the skills, the agents, the workflows, the context files, the messages, and the output of commands, with `Compact` and `Open inspector`. What another
   plugin adds to the prompt has that plugin's name, and what takes nothing is left out. The
   [session's budget](#cost-and-budget) is planned below them.
 - **Windows and tabs** are the system's own. A session can be open in several windows. The app opens

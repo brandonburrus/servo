@@ -3793,10 +3793,10 @@
       ]
     },
     "ContextPart": {
-      "description": "One kind of thing that every request begins with.",
+      "description": "One kind of thing that the context holds.",
       "properties": {
         "name": {
-          "description": "What a person calls it, such as `System prompt`, `Tools`, or `Skills`.",
+          "description": "What a person calls it, such as `System prompt`, `Skills`, or `Messages`.",
           "type": "string"
         },
         "tokens": {
@@ -3816,7 +3816,7 @@
       "description": "How full a session's context is.",
       "properties": {
         "parts": {
-          "description": "What every request begins with. Empty when it is not known. The rest of\n[`used`](Self::used) is the conversation.",
+          "description": "What the context is made of: what every request begins with, then `Messages` and\n`Command output` when [`used`](Self::used) is known. Empty when the prompt is not.",
           "items": {
             "$ref": "#/$defs/ContextPart"
           },

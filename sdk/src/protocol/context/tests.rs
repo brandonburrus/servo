@@ -8,6 +8,7 @@ fn a_full_context_report_round_trips() {
             id: MsgId::new("m1"),
             role: String::from("assistant").into(),
             bytes: 12,
+            output_bytes: 5,
             steered: false,
             tool_calls: true,
         }],
@@ -29,7 +30,7 @@ fn a_full_context_report_round_trips() {
 
     assert_eq!(
         wire["entries"][0],
-        serde_json::json!({"id": "m1", "role": "assistant", "bytes": 12, "steered": false, "tool_calls": true})
+        serde_json::json!({"id": "m1", "role": "assistant", "bytes": 12, "output_bytes": 5, "steered": false, "tool_calls": true})
     );
     assert_eq!(serde_json::from_value::<ContextInfo>(wire).unwrap(), info);
 }
@@ -85,6 +86,16 @@ fn a_prompt_is_split_by_who_wrote_each_part() {
         ]
     );
     assert!(prompt_shares([]).is_empty());
+}
+
+#[test]
+fn what_commands_printed_is_counted_while_it_is_held() {
+    let printed =
+        |id: &str, bytes| ContextEntry::new(id, "assistant", 900).with_output_bytes(bytes);
+    let info = ContextInfo::default().with_entries(vec![printed("m1", 400), printed("m2", 80)]);
+    assert_eq!(info.output_tokens(), 120);
+    let dropped = ContextEdit::new(ContextOp::Drop, vec![MsgId::new("m1")], None);
+    assert_eq!(info.with_edits(vec![dropped]).output_tokens(), 20);
 }
 
 #[test]
