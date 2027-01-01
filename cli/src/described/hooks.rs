@@ -8,25 +8,29 @@ use async_trait::async_trait;
 use servo_agent_plugin_sdk::protocol::connection::{HookAnswer, HookAt};
 use servo_agent_plugin_sdk::protocol::rpc::DescribedHook;
 use servo_agent_plugin_sdk::{
-    CallId, Error, GivenAgent, HookPhase, ModelRequestAnswer, ModelRequestHook, ModelRequestInput,
-    ProgramLink, Registry, Result, SessionCtx, ToolAfterAnswer, ToolAfterHook, ToolAfterInput,
-    ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput,
+    CallId, Error, HookPhase, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, ProgramLink,
+    Registry, Result, SessionCtx, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolBeforeAnswer,
+    ToolBeforeHook, ToolBeforeInput,
 };
 
 /// How long the program has for one answer. It may look something up, or ask a service.
-pub(super) const TIMEOUT_S: u64 = 60;
+pub(crate) const TIMEOUT_S: u64 = 60;
 
 /// How many lines that run are kept for the hook after them.
 const LINES_MOST: usize = 256;
 
-/// What the model reads when the hook could not say whether it may read the rest.
-const LEFT_OUT: &str = "[The output was left out, because the hook of this program that checks it \
-                        failed.]";
+/// What the model reads when the hook of `whose` could not say whether it may read the rest.
+fn left_out(whose: &str) -> String {
+    format!("[The output was left out, because the hook of {whose} that checks it failed.]")
+}
 
-/// Have the program of `agent` asked where it wants to be.
-pub(super) fn register(registry: &mut Registry, agent: &GivenAgent) {
-    let wanted = &agent.described().hooks;
-    let program = agent.program().clone();
+/// Have `program`, which the model knows as `whose`, asked where it `wanted` to be.
+pub(crate) fn register(
+    registry: &mut Registry,
+    wanted: &[DescribedHook],
+    program: &ProgramLink,
+    whose: &str,
+) {
     if wanted.contains(&DescribedHook::ModelBefore) {
         registry.hook_model_request(Arc::new(BeforeModel(program.clone())));
     }
@@ -36,7 +40,11 @@ pub(super) fn register(registry: &mut Registry, agent: &GivenAgent) {
     if wanted.contains(&DescribedHook::ToolAfter) {
         let lines = Arc::new(Lines::default());
         registry.hook_tool_before(Arc::new(Noting(Arc::clone(&lines))));
-        registry.hook_tool_after(Arc::new(AfterTool { program, lines }));
+        registry.hook_tool_after(Arc::new(AfterTool {
+            program: program.clone(),
+            lines,
+            left_out: left_out(whose),
+        }));
     }
 }
 
@@ -129,6 +137,7 @@ impl ToolBeforeHook for Noting {
 struct AfterTool {
     program: ProgramLink,
     lines: Arc<Lines>,
+    left_out: String,
 }
 
 #[async_trait]
@@ -146,7 +155,7 @@ impl ToolAfterHook for AfterTool {
         Ok(match tokio::time::timeout(limit, asked).await {
             Ok(Ok(HookAnswer::Continue)) => ToolAfterAnswer::unchanged(),
             Ok(Ok(HookAnswer::Change { text })) => ToolAfterAnswer::changed(text),
-            _ => ToolAfterAnswer::changed(LEFT_OUT),
+            _ => ToolAfterAnswer::changed(&self.left_out),
         })
     }
 }

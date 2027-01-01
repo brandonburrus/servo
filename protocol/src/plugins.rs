@@ -1,0 +1,417 @@
+//! What Servo and a plugin that is a program of its own say to each other.
+//!
+//! Servo starts the program, and both send JSON-RPC 2.0 messages, one on each line, over its
+//! standard input and output. The program says first what it adds, with [`JoinSession`]. Its
+//! tools and hooks are asked with the messages that the program of an
+//! [agent in code](crate::rpc::DescribedAgent) gets.
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::rpc::{DescribedHook, DescribedTool};
+use crate::{PickItem, SessionId};
+
+/// The version of this protocol, which the SDK that Servo puts beside a plugin always has.
+pub const PROTOCOL: u32 = 1;
+
+/// The variable that holds [`PROTOCOL`] for a program that Servo started as a plugin.
+pub const PROTOCOL_ENV: &str = "SERVO_PLUGIN_PROTOCOL";
+
+/// A request with its name on the wire and what it is answered with.
+pub trait Ask: Serialize + DeserializeOwned + Send + 'static {
+    const METHOD: &'static str;
+    type Reply: Serialize + DeserializeOwned + Send + 'static;
+}
+
+macro_rules! asks {
+    ($($side:literal { $($ask:ty => $method:literal -> $reply:ty,)+ })+) => {
+        $($(impl Ask for $ask {
+            const METHOD: &'static str = $method;
+            type Reply = $reply;
+        })+)+
+
+        /// Every request with the JSON Schema of what it carries and which side sends it, for
+        /// the committed contract snapshot.
+        #[cfg(feature = "schema")]
+        #[must_use]
+        pub fn schemas() -> Value {
+            let mut generator = schemars::SchemaGenerator::default();
+            let mut methods = serde_json::Map::new();
+            $($(methods.insert($method.to_owned(), serde_json::json!({
+                "from": $side,
+                "params": generator.subschema_for::<$ask>(),
+                "reply": generator.subschema_for::<$reply>(),
+            }));)+)+
+            methods.insert(HAPPENED.to_owned(), serde_json::json!({
+                "from": "servo",
+                "params": generator.subschema_for::<Happened>(),
+            }));
+            serde_json::json!({
+                "protocol": PROTOCOL,
+                "methods": methods,
+                "$defs": generator.take_definitions(true),
+            })
+        }
+    };
+}
+
+asks! {
+    "plugin" {
+        JoinSession => "join" -> Joined,
+        StartTurn => "session.send" -> Done,
+        TellModel => "session.tell" -> Done,
+        ReadContext => "session.context" -> ContextRead,
+        Rename => "session.rename" -> Done,
+        Log => "session.log" -> Done,
+        SetStatus => "status.set" -> Done,
+        AskOwner => "ui.ask" -> OwnerSaid,
+        ShowText => "ui.print" -> Done,
+        FillPrompt => "ui.fill" -> Done,
+        Pick => "ui.pick" -> Picked,
+        ShowPage => "ui.page" -> Done,
+        AskModel => "models.ask" -> ModelSaid,
+        RunLine => "shell.run" -> LineRan,
+        StartAgent => "agents.start" -> AgentStarted,
+        WaitForAgent => "agents.wait" -> AgentEnded,
+        TellAgent => "agents.send" -> Done,
+        StopAgent => "agents.stop" -> Done,
+        ReadStore => "store.get" -> Stored,
+        WriteStore => "store.set" -> Done,
+    }
+    "servo" {
+        crate::connection::RunCommand => "tool.run" -> crate::connection::CommandDone,
+        crate::connection::RunHook => "hook.run" -> crate::connection::HookAnswer,
+        RunSlashCommand => "command.run" -> Done,
+    }
+}
+
+/// The name of [`Happened`] on the wire. It is not answered.
+pub const HAPPENED: &str = "event";
+
+/// The name of [`CancelCommand`](crate::connection::CancelCommand) here.
+pub const CANCEL: &str = "cancel";
+
+macro_rules! message {
+    ($($(#[$meta:meta])* $name:ident { $($(#[$field_meta:meta])* $field:ident: $ty:ty,)* })+) => {$(
+        $(#[$meta])*
+        #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+        #[serde(default, deny_unknown_fields)]
+        #[non_exhaustive]
+        pub struct $name {
+            $($(#[$field_meta])* pub $field: $ty,)*
+        }
+    )+};
+}
+
+message! {
+    /// It was done.
+    Done {}
+
+    /// What a plugin adds. It is the first message of its program.
+    JoinSession {
+        protocol: u32,
+        /// One line on what the plugin is for.
+        about: String,
+        /// Commands in the model's shell.
+        tools: Vec<DescribedTool>,
+        /// Where it wants to be asked.
+        hooks: Vec<DescribedHook>,
+        /// Slash commands of the owner.
+        commands: Vec<OfferedCommand>,
+        /// What the model reads about it at the start of each session.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        prompt: Option<String>,
+    }
+
+    /// A slash command of the owner.
+    OfferedCommand {
+        name: String,
+        /// One line on what it does.
+        about: String,
+        /// The arguments that it takes, as `[branch]`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        usage: Option<String>,
+    }
+
+    /// The session is open.
+    Joined {
+        session: JoinedSession,
+        /// The version of Servo.
+        servo: String,
+    }
+
+    /// The session that a plugin is in.
+    JoinedSession {
+        id: String,
+        /// The folder it works in.
+        cwd: String,
+        /// Its model at the start, as `provider/model`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    }
+
+    /// Have the session take a turn, once what it does now is done. The model reads the text as
+    /// the plugin's, never as the owner's.
+    StartTurn {
+        text: String,
+        /// What it is about, for the owner, as `a failed check`.
+        cause: String,
+    }
+
+    /// Have the model read this with the next turn, or before the next request of one that runs.
+    TellModel { text: String, }
+
+    /// Read the conversation.
+    ReadContext {}
+
+    ContextRead {
+        messages: Vec<ContextMessage>,
+        /// The tokens of the last request.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tokens: Option<u64>,
+        /// The most that the model takes.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit: Option<u64>,
+    }
+
+    /// One message of the conversation.
+    ContextMessage {
+        id: String,
+        /// `user`, `assistant`, or `outside` for text that came from somewhere else.
+        role: String,
+        text: String,
+    }
+
+    Rename { title: String, }
+
+    /// Keep a line in the session that the owner reads.
+    Log {
+        message: String,
+        /// How to go on, for something that went wrong. It is a warning then.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hint: Option<String>,
+    }
+
+    /// Show this while the session has nothing else to say, or nothing.
+    SetStatus {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    }
+
+    /// Ask the owner, and wait for as long as they take.
+    AskOwner {
+        question: String,
+        /// What there is to choose from. Without any, the owner writes the answer.
+        choices: Vec<String>,
+        /// Whether several can be chosen.
+        multiple: bool,
+    }
+
+    OwnerSaid {
+        /// Whether there is an answer. The owner can decline, and nobody may be there.
+        answered: bool,
+        /// What was chosen.
+        choices: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    }
+
+    /// Say something in answer to the slash command that runs, in Markdown.
+    ShowText {
+        call: u64,
+        text: String,
+    }
+
+    /// Put text into the message field, for the owner to send.
+    FillPrompt {
+        call: u64,
+        text: String,
+    }
+
+    /// Have the owner choose one of a list.
+    Pick {
+        call: u64,
+        title: String,
+        items: Vec<PickRow>,
+    }
+
+    PickRow {
+        label: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+    }
+
+    Picked {
+        /// Which one, counted from 0. Absent when the owner went back.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        index: Option<usize>,
+    }
+
+    /// Show a page of text until the owner closes it.
+    ShowPage {
+        call: u64,
+        title: String,
+        text: String,
+    }
+
+    /// Ask a model beside the conversation.
+    AskModel {
+        instructions: String,
+        input: String,
+        /// The JSON Schema of the answer.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        schema: Option<Value>,
+        /// As `provider/model`. Without it, it is the small model that Servo uses for its own work.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        max_output_tokens: Option<u64>,
+    }
+
+    ModelSaid {
+        text: String,
+        /// Whether `text` is the whole answer.
+        complete: bool,
+        model: String,
+        /// In millionths of a US dollar, when that is known.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cost_micros: Option<u64>,
+    }
+
+    /// Run a line for `bash` in the sandbox of the session, under the rules of the owner.
+    RunLine {
+        line: String,
+        /// What it is for, which the owner reads when they are asked about it.
+        about: String,
+        /// How long it may take. Without it, two minutes.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        timeout_s: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        input: Option<String>,
+    }
+
+    LineRan {
+        /// Absent for one that was stopped.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
+        stdout: String,
+        stderr: String,
+        /// Whether it printed more than what is here.
+        cut: bool,
+        /// Why it was stopped, or why it did not run.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
+    }
+
+    /// Start an agent, and go on while it works.
+    StartAgent {
+        task: String,
+        /// What lists call it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        instructions: Option<String>,
+        read_only: bool,
+    }
+
+    AgentStarted { id: String, }
+    WaitForAgent { id: String, }
+
+    AgentEnded {
+        state: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        answer: Option<String>,
+    }
+
+    TellAgent {
+        id: String,
+        text: String,
+    }
+
+    StopAgent { id: String, }
+
+    /// Read what the plugin kept under `key`.
+    ReadStore {
+        scope: StoreScope,
+        key: String,
+    }
+
+    Stored {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        value: Option<Value>,
+    }
+
+    /// Keep `value` under `key`, or drop what is there.
+    WriteStore {
+        scope: StoreScope,
+        key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        value: Option<Value>,
+    }
+
+    /// The owner ran a slash command.
+    RunSlashCommand {
+        /// What the requests of `ui` that answer it name it by.
+        call: u64,
+        name: String,
+        /// What was typed after the name.
+        args: String,
+    }
+}
+
+/// Who shares what a plugin keeps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum StoreScope {
+    #[default]
+    Session,
+    /// The sessions in the same project.
+    Project,
+    /// All sessions of the owner.
+    User,
+}
+
+/// Something that happened in the session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "event")]
+#[non_exhaustive]
+pub enum Happened {
+    #[serde(rename = "turn.started")]
+    TurnStarted {},
+    #[serde(rename = "turn.ended")]
+    TurnEnded {
+        /// `completed`, or why it did not get to its end.
+        reason: String,
+    },
+    /// The owner or somebody else sent a message.
+    #[serde(rename = "message")]
+    Message { text: String },
+    #[serde(rename = "session.ended")]
+    SessionEnded {},
+}
+
+impl JoinedSession {
+    #[must_use]
+    pub fn new(id: &SessionId, cwd: impl Into<String>, model: Option<String>) -> Self {
+        Self {
+            id: id.to_string(),
+            cwd: cwd.into(),
+            model,
+        }
+    }
+}
+
+impl From<PickRow> for PickItem {
+    fn from(row: PickRow) -> Self {
+        let mut item = Self::new(row.label);
+        item.detail = row.detail;
+        item
+    }
+}

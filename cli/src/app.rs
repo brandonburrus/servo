@@ -3,6 +3,7 @@
 //! Both the headless run and `inspect` start here, so the prompt a person
 //! prints is the prompt a session sends.
 
+use crate::outside::GivenPlugins;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -60,6 +61,9 @@ pub(crate) struct Given {
     /// The agent that a program described, which is then all the config there is.
     #[serde(default)]
     pub(crate) agent: Option<GivenAgent>,
+    /// `--plugin`: the plugins that are programs of their own.
+    #[serde(default)]
+    pub(crate) plugins: GivenPlugins,
 }
 
 impl From<Vec<ConfigOverride>> for Given {
@@ -72,6 +76,7 @@ impl From<Vec<ConfigOverride>> for Given {
             servers: GivenServers::default(),
             browser: BrowserLink::default(),
             agent: None,
+            plugins: GivenPlugins::default(),
         }
     }
 }
@@ -506,8 +511,13 @@ pub(crate) fn prepare_from(
     let mut config = loaded.config(selected).map_err(fail_from)?;
     let plugins = match reused_plugins {
         Some(plugins) => plugins,
-        None => plugins::register(&config.plugins, &config.price_table(), sources, Load::Full)
-            .map_err(fail_plugin)?,
+        None => {
+            let mut all = plugins::installed(sources);
+            given.plugins.add_to(&mut all)?;
+            let prices = config.price_table();
+            plugins::register_from(&all, &config.plugins, &prices, sources, Load::Full)
+                .map_err(fail_plugin)?
+        }
     }
     .with_session_messages(config.session.messages);
     plugins.validate_config(&config).map_err(fail_plugin)?;

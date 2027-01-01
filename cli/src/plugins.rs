@@ -583,12 +583,17 @@ pub(crate) fn register(
     sources: &Sources,
     load: Load,
 ) -> Result<PluginSet, PluginError> {
+    register_from(&installed(sources), settings, pricing, sources, load)
+}
+
+/// The plugins of this build, with what a program said of its agent.
+pub(crate) fn installed(sources: &Sources) -> Vec<Arc<dyn Plugin>> {
     let mut plugins = builtins();
     // First, so that the program's own commands lead the list.
     if let Some(agent) = &sources.agent {
         plugins.insert(0, crate::described::plugin(agent));
     }
-    register_from(&plugins, settings, pricing, sources, load)
+    plugins
 }
 
 /// Check plugin settings a config edit would produce: every plugin's own

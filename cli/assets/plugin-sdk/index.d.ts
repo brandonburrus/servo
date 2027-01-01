@@ -1,0 +1,220 @@
+// The SDK for plugins of Servo. Servo puts this beside a plugin and replaces it when the version
+// changes, so edits here do not last.
+
+/** What a tool, a hook, or a slash command may throw to have only its message shown. */
+export class PluginError extends Error {}
+
+/** What a plugin adds to a session. */
+export interface Plugin {
+  /** One line on what the plugin is for. */
+  about?: string;
+  /** Commands in the model's shell. */
+  tools?: Tool[];
+  hooks?: Hooks;
+  /** Slash commands, by their names. */
+  commands?: Record<string, SlashCommand>;
+  /** What the model reads about the plugin at the start of each session. */
+  prompt?: string;
+}
+
+/**
+ * Add `plugin` to the session that started this program. It resolves once the session is open,
+ * so write to the session after it, and call it within 20 seconds.
+ */
+export function joinSession(plugin?: Plugin): Promise<Session>;
+
+/** A command in the model's shell. */
+export interface Tool {
+  /** Lower-case letters, digits, and hyphens. */
+  name: string;
+  /** What it is for: one line for the list of commands, and the rest for `--help`. */
+  about: string;
+  /** The JSON Schema of the arguments, which is an object. Each property is a flag. */
+  input?: Record<string, unknown>;
+  /** It changes nothing, so nobody is asked about it and a read-only session has it too. */
+  reads?: boolean;
+  /** Ask the person before each call, whatever the permissions say. */
+  asks?: boolean;
+  /** Subcommands. A tool with any takes nothing itself. */
+  tools?: Tool[];
+  /** What the model reads. Anything but a string is written as JSON. */
+  run?(args: any, context: ToolContext): unknown;
+}
+
+export interface ToolContext {
+  session: Session;
+  /** Aborted when the call is stopped. */
+  signal: AbortSignal;
+}
+
+/** Define a tool, with `Args` as the type of its arguments. */
+export function defineTool<Args = Record<string, any>>(
+  name: string,
+  tool: Omit<Tool, "name" | "run"> & {
+    run?(args: Args, context: ToolContext): unknown;
+  },
+): Tool;
+
+export interface HookContext extends ToolContext {
+  /** Whether it is about an agent that the session started. */
+  subagent: boolean;
+}
+
+type Answer<T> = T | undefined | void | Promise<T | undefined | void>;
+
+/** Each can look at what happens and say nothing, which lets it through. */
+export interface Hooks {
+  /** Before a line of the shell runs. When this throws, the line does not run. */
+  toolBefore?(
+    input: { line: string; about?: string },
+    context: HookContext,
+  ): Answer<{ refuse: string } | { line: string }>;
+  /** Before the model reads what a line printed. When this throws, the model reads none of it. */
+  toolAfter?(
+    output: { line: string; text: string; exitCode?: number },
+    context: HookContext,
+  ): Answer<{ text: string }>;
+  /** Before each request to the model. */
+  modelBefore?(
+    request: { model: string; messages: number },
+    context: HookContext,
+  ): Answer<{ refuse: string }>;
+}
+
+export interface SlashCommand {
+  /** One line on what it does. */
+  about: string;
+  /** The arguments that it takes, such as `[branch]`. */
+  usage?: string;
+  /** `args` is what was typed after the name. A string that it returns is printed. */
+  run(args: string, context: CommandContext): unknown;
+}
+
+export interface CommandContext extends ToolContext {
+  ui: CommandUi;
+}
+
+/** Ways to ask the person. An answer is `undefined` when there is none. */
+export interface Ui {
+  ask(question: string): Promise<string | undefined>;
+  confirm(question: string): Promise<boolean>;
+  choose(question: string, choices: string[]): Promise<string | undefined>;
+  chooseSeveral(question: string, choices: string[]): Promise<string[]>;
+}
+
+/** What a slash command can also do, where it was typed. */
+export interface CommandUi extends Ui {
+  /** Print Markdown below the command. */
+  print(text: string): Promise<void>;
+  /** Put text into the message field. */
+  fill(text: string): Promise<void>;
+  /** Have the person choose one of a list. */
+  pick<Item extends string | { label: string; detail?: string }>(
+    title: string,
+    items: Item[],
+  ): Promise<Item | undefined>;
+  /** Show a page of text until the person closes it. */
+  page(title: string, text: string): Promise<void>;
+}
+
+export interface Events {
+  "turn.started": {};
+  /** `reason` is `completed`, or why the turn did not get to its end. */
+  "turn.ended": { reason: string };
+  /** A message to the model. */
+  message: { text: string };
+  "session.ended": {};
+}
+
+/** The session that the plugin is in. */
+export interface Session {
+  readonly id: string;
+  /** The folder that the session works in. */
+  readonly cwd: string;
+  /** The model at the start, as `provider/model`. */
+  readonly model?: string;
+  /** The version of Servo. */
+  readonly servo: string;
+  /** Start a turn with this message. `cause` says what it is about, for the person. */
+  send(text: string, options?: { cause?: string }): Promise<void>;
+  /** Have the model read this with the next request, without a turn of its own. */
+  tell(text: string): Promise<void>;
+  /** Read the conversation. */
+  context(): Promise<Context>;
+  rename(title: string): Promise<void>;
+  /** Keep a line in the session for the person. With `hint`, it is a warning. */
+  log(message: string, options?: { hint?: string }): Promise<void>;
+  /** Call `listener` each time this happens. Call what it returns to stop that. */
+  on<Name extends keyof Events>(
+    event: Name,
+    listener: (details: Events[Name]) => unknown,
+  ): () => void;
+  status: {
+    /** Show this beside the message field, or nothing. */
+    set(text?: string): Promise<void>;
+  };
+  ui: Ui;
+  models: {
+    /** Ask a model beside the conversation. Without `model`, it is a small one. */
+    ask(question: {
+      instructions?: string;
+      input: string;
+      /** The JSON Schema of the answer. */
+      schema?: Record<string, unknown>;
+      /** As `provider/model`. */
+      model?: string;
+      maxOutputTokens?: number;
+    }): Promise<{ text: string; complete: boolean; model: string; costMicros?: number }>;
+  };
+  shell: {
+    /** Run a line of `bash` in the sandbox of the session, under its permissions. */
+    run(
+      line: string,
+      options?: {
+        /** What it is for, when the person is asked about it. */
+        about?: string;
+        /** In seconds. */
+        timeout?: number;
+        input?: string;
+      },
+    ): Promise<{
+      exitCode?: number;
+      stdout: string;
+      stderr: string;
+      /** Whether it printed more than what is here. */
+      cut: boolean;
+      /** Why it was stopped, or why it did not run. */
+      problem?: string;
+    }>;
+  };
+  agents: {
+    /** Start an agent. It works on its own until it is done or stopped. */
+    start(
+      task: string,
+      options?: { label?: string; model?: string; instructions?: string; readOnly?: boolean },
+    ): Promise<Agent>;
+  };
+  /** What the plugin keeps, as JSON: for the session, the project, or all sessions. */
+  store: { session: Store; project: Store; user: Store };
+}
+
+export interface Agent {
+  readonly id: string;
+  wait(): Promise<{ state: string; answer?: string }>;
+  send(text: string): Promise<void>;
+  stop(): Promise<void>;
+}
+
+export interface Store {
+  get<Value = any>(key: string): Promise<Value | undefined>;
+  set(key: string, value: unknown): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+export interface Context {
+  messages: { id: string; role: "user" | "assistant" | "outside"; text: string }[];
+  /** The tokens of the last request. */
+  tokens?: number;
+  /** The most tokens that the model takes. */
+  limit?: number;
+}

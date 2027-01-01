@@ -11,21 +11,25 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e05-plugins.md](../delivered/e05-plugins.md)
 
-- [ ] **F53 — External subprocess host (deferred)** (after `F37`, `F81`)
-  - [ ] **S142** — Initialize external plugins over JSON-RPC stdio and validate manifests, commands, prompts, and hooks.
-  - [ ] **S143** — Route command execution through `command.invoke` and stream `command.output` with bounded I/O.
-  - [ ] **S144** — Keep provider, executor, and frontend implementations in-process.
-  - [ ] **S145** — Send `shutdown` on teardown, report initialization timeouts and plugin exit, and fail affected invocations without taking down the session.
-  - [ ] **S242** — Use `prompt.render` to request an external prompt contribution when composing the session prompt.
-  - [ ] **S243** — Use `hook.call` to invoke a registered hook; validate its outcome and reject mutations not allowed at that point.
-  - [ ] **S244** — Use `slash.run` to route a registered slash command and `ui.print` to receive its frontend output.
-  - [ ] **S214** — Demonstrate a minimal Rust external plugin using the published contracts.
-  - [ ] **S210** — Verify version negotiation and explicit refusal of incompatible external clients.
-- [ ] **F85 — External plugin session operations (deferred)** (after `F53`)
-  - [ ] **S245** — Map `session.spawn_child` to the existing child API with a scoped handle; don't expose unrelated sessions.
-  - [ ] **S246** — Add `session.fork` when the referenced fork behavior is available; enforce the invoking session's scope.
-  - [ ] **S247** — Restrict `session.send`, `session.wait_idle`, `session.snapshot`, and `session.interrupt` to children the plugin created.
-  - [ ] **S248** — Route `session.request_approval` through the normal approval mechanism without granting approval to the plugin (after `F36`).
+- [ ] **F53 — Plugins that are programs of their own** (M20) (P3) (after `F37`, `F81`) ([ADR-0181](../../adr/0181-a-plugin-from-outside-is-a-program-beside-its-session.md), [spec](../../tech/plugin-system.md#plugins-that-are-programs))
+  - [x] **S142** — Start the program in a folder that `--plugin` names, for `servo`, `servo run`, and a resume, and have it say what it adds. Refuse the flag from a command of the model.
+  - [x] **S143** — Run its tools as commands in the model's shell, with flags from their schemas.
+  - [x] **S242** — Put its text into the prompt.
+  - [x] **S243** — Ask its hooks before and after each line and before each request. A fault in one that guards lets nothing through.
+  - [x] **S244** — Run its slash commands, which can print, pick, show a page, and fill the message field.
+  - [x] **S145** — Say so when the program ends, and start it again when its files are as they were.
+  - [x] **S210** — Refuse a program that speaks another version of the protocol.
+  - [x] **S144** — Put the TypeScript SDK beside a plugin, and describe it in a guide that the tests follow. ([E2E](../../../testing/e2e/tests/outside_plugins.rs))
+  - [ ] **S1139** — Let a plugin define canvases, tabs of the side panel with a page of its own (after `F68`).
+  - [ ] **S1140** — Install a plugin from a folder or a repository, after one question that shows what it is, and load it in every session.
+  - [ ] **S214** — Write one in Rust with `servo-agent-plugin-sdk`, and have it run as a program of its own.
+  - [ ] **S1141** — Write one in Python.
+  - [ ] **S1142** — Give Servo a provider, a context policy, or a sandbox from outside.
+- [ ] **F85 — What a plugin from outside can do in its session** (M20) (P3) (after `F53`)
+  - [x] **S245** — Start a turn, tell the model something, read the conversation, name the session, leave a line in it, and show a status.
+  - [x] **S246** — Ask the owner, and ask a model beside the conversation.
+  - [x] **S247** — Run a line in the sandbox under the owner's permissions, start agents and talk to them, and keep values for the session, the project, or the owner.
+  - [ ] **S248** — Use what the built-in features for jobs, sessions, memory, GitHub, usage, workflows, automations, and the web do. Keys, permission answers in the owner's name, and a looser sandbox stay out.
 - [ ] **F57 — Language-server integration (deferred)**
   - [ ] **S153** — Connect one supported language server to a trusted workspace.
   - [ ] **S154** — Expose read-only diagnostics and definition lookup as discoverable commands.

@@ -91,6 +91,7 @@ mod permission;
 mod pick;
 mod plan;
 mod plugin_host;
+pub mod plugins;
 mod program;
 mod prompt;
 mod question;
@@ -199,11 +200,8 @@ pub use permission::{
 pub use pick::PickItem;
 pub use plan::{PlanAnswered, PlanFacts, PlanItem, PlanState, PlanTask, TaskChange, TaskState};
 pub use plugin_host::{
-    AskParams, AskResult, ContextResult, ContextTextParams, ContextTextResult, EditContextParams,
-    EmptyResult, HookCallParams, METHOD_HOOK_CALL, METHOD_SESSION_CONTEXT,
-    METHOD_SESSION_CONTEXT_TEXT, METHOD_SESSION_EDIT_CONTEXT, METHOD_SESSION_WARN, METHOD_UI_ASK,
-    METHOD_UI_PICK, METHOD_UI_SUBMIT, METHOD_UI_WARN, PickParams, PickResult, SessionContextParams,
-    SubmitParams, WarnParams,
+    AskParams, AskResult, EmptyResult, METHOD_SESSION_WARN, METHOD_UI_ASK, METHOD_UI_PICK,
+    METHOD_UI_SUBMIT, METHOD_UI_WARN, PickParams, PickResult, SubmitParams, WarnParams,
 };
 pub use program::{AgentProgram, ProgramInfo, ProgramVersion};
 pub use prompt::PromptEnv;

@@ -301,6 +301,7 @@ These options also work with `servo -r`:
 | `--on <machine>` | Resume a session of another machine, reached over ssh. |
 | `-i`, `--attach <path>` | [Put a file in the prompt field](/reference/commands/#open-with-files-attached). |
 | `-S`, `--simple` | Open it [without your setup](/reference/commands/#start-without-your-setup), this time only. |
+| `--plugin <folder>` | Add the plugin in this folder, this time only. See [Harness Plugins in TypeScript](/reference/harness-plugins/). Repeatable. |
 | `-p`, `--prompt <text>` | Send `<text>` once the session is open, [as if typed there](/reference/commands/#open-with-a-first-message). |
 
 ```sh
@@ -311,7 +312,7 @@ A session that is working takes the permission mode at once. It takes the model 
 effort when it is done, and a warning says so. `-c` sets config for the start of a session,
 so it changes nothing in one that is running, and a warning says that too.
 
-`--read-only`, `--agent`, and `--simple` need a session that is not running yet, and exit 2
+`--read-only`, `--agent`, `--simple`, and `--plugin` need a session that is not running yet, and exit 2
 otherwise:
 
 ```text

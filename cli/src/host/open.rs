@@ -626,6 +626,8 @@ fn patience(start: &Start) -> Duration {
             worktree: WorktreeChoice::New(_),
             ..
         } => PATIENCE_WITH_GIT,
+        // Each of them has a while of its own to start.
+        _ if !start.given.plugins.is_empty() => PATIENCE_WITH_GIT,
         // The definition can ask for a worktree as well.
         Asked::New { .. } if start.agent.is_some() => PATIENCE_WITH_GIT,
         _ => PATIENCE,
@@ -639,6 +641,7 @@ fn whole(start: &Start) -> Option<&'static str> {
         (start.read_only, "--read-only"),
         (start.agent.is_some(), "--agent"),
         (start.given.simple, "--simple"),
+        (!start.given.plugins.is_empty(), "--plugin"),
     ];
     asked
         .into_iter()

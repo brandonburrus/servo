@@ -37,6 +37,7 @@ mod mcp;
 mod memory;
 mod memory_cmd;
 mod out;
+mod outside;
 mod packages;
 mod permissions_cmd;
 mod plan;
@@ -291,7 +292,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         }
         Command::Tui(terminal) => surface(
             "tui",
-            terminal,
+            *terminal,
             Fail::new(
                 "the terminal frontend is not in this build",
                 "use servo run <task> for a headless run",
@@ -328,7 +329,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         }
         Command::Session(SessionArgs::Resume(terminal)) => surface(
             "tui",
-            terminal,
+            *terminal,
             Fail::new(
                 "session resume needs the terminal frontend",
                 "use servo run --resume to continue a session headlessly",
@@ -483,6 +484,7 @@ fn run_settings(args: &RunArgs, mut overrides: Vec<ConfigOverride>) -> Given {
     Given {
         entries: entries.into(),
         simple: args.simple,
+        plugins: args.plugins.clone().into(),
         ..Given::from(overrides)
     }
 }
@@ -793,6 +795,7 @@ fn surface(
     }
     let overrides = Given {
         simple: terminal.simple,
+        plugins: terminal.plugins.clone().into(),
         ..Given::from(overrides)
     };
     let found = runtime(needs).and_then(|runtime| {

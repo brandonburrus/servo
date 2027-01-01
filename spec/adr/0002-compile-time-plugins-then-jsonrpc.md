@@ -12,7 +12,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 **Status**: Accepted
 **Date**: 2026-12-08
 **Deciders**: @brandonburrus
-**Amended by**: [ADR-0103](0103-packages-in-the-formats-of-other-agents.md)
+**Amended by**: [ADR-0103](0103-packages-in-the-formats-of-other-agents.md) · [ADR-0181](0181-a-plugin-from-outside-is-a-program-beside-its-session.md)
 
 ## Context
 

@@ -20,8 +20,8 @@ use crate::args::{
 use crate::completions;
 use crate::takes::{
     self, AGENT, APIS, ATTACH, BASE, CWD, EFFORT, FORK, FROM, IMPORT_FROM, JSON, LISTS_SESSIONS,
-    MODEL, NAME, NO_WORDS, NO_WORKTREE, ONLY_JSON, PERMISSION_MODE, PERMISSIONS, PROMPT, READ_ONLY,
-    RESUME, SCOPE, SESSIONS, SIMPLE, Takes, Value, always, switch, takes,
+    MODEL, NAME, NO_WORDS, NO_WORKTREE, ONLY_JSON, PERMISSION_MODE, PERMISSIONS, PLUGIN, PROMPT,
+    READ_ONLY, RESUME, SCOPE, SESSIONS, SIMPLE, Takes, Value, always, switch, takes,
 };
 
 /// Whether a verb is available to a bash tool call.
@@ -536,7 +536,7 @@ pub(crate) static BARE: Verb = Verb {
     aliases: &[],
     topic: HelpTopic::Root,
     access: denied(Denial::Interactive),
-    parse: |_| Ok(Command::Tui(args::TerminalArgs::default())),
+    parse: |_| Ok(Command::Tui(Box::default())),
     help: args::ROOT_HELP,
     needs: SURFACE,
     plugin: None,
@@ -561,6 +561,7 @@ pub(crate) static BARE: Verb = Verb {
             NAME,
             READ_ONLY,
             SIMPLE,
+            PLUGIN,
             switch(&["--version", "-V"]),
         ],
     ),
@@ -608,6 +609,7 @@ pub(crate) const VERBS: &[Verb] = &[
                 FORK,
                 READ_ONLY,
                 SIMPLE,
+                PLUGIN,
                 switch(&["--trust"]),
                 always(&["--allow"], Value::Text),
                 always(&["--deny"], Value::Text),
@@ -1357,6 +1359,7 @@ pub(crate) const VERBS: &[Verb] = &[
                 ATTACH,
                 READ_ONLY,
                 SIMPLE,
+                PLUGIN,
                 BASE,
                 always(&["--on"], Value::Text),
             ],

@@ -5073,6 +5073,10 @@
           "description": "Its name in `bash`: `^[a-z][a-z0-9-]{1,31}$`.",
           "type": "string"
         },
+        "reads": {
+          "description": "Whether it changes nothing, so that nobody has to be asked about it and a read-only\nsession has it too.",
+          "type": "boolean"
+        },
         "subtools": {
           "description": "Its subcommands. With any, it takes nothing itself.",
           "items": {

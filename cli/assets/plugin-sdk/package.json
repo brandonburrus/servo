@@ -1,0 +1,10 @@
+{
+  "name": "servo-agent-plugin-sdk",
+  "version": "0.0.0-servo",
+  "description": "Write plugins for Servo in TypeScript",
+  "license": "MIT",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "suppliedBy": "servo"
+}

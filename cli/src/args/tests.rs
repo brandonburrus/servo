@@ -8,10 +8,7 @@ fn parse_args(args: &[&str]) -> Result<Command, Fail> {
 
 #[test]
 fn no_arguments_is_the_interactive_session() {
-    assert_eq!(
-        parse_args(&[]).unwrap(),
-        Command::Tui(TerminalArgs::default())
-    );
+    assert_eq!(parse_args(&[]).unwrap(), Command::Tui(Box::default()));
 }
 
 #[test]
@@ -217,7 +214,7 @@ fn overrides_come_before_the_command_in_order() {
         .collect();
     assert_eq!(keys, vec!["a=1".to_owned(), "b.c=\"two\"".to_owned()]);
     let bare = invoke(&["-c", "tui.bash_verbosity=output"]).unwrap();
-    assert_eq!(bare.command, Command::Tui(TerminalArgs::default()));
+    assert_eq!(bare.command, Command::Tui(Box::default()));
     assert_eq!(bare.overrides.len(), 1);
     let glued = invoke(&["-ctui.bash_verbosity=output", "session"]).unwrap();
     assert_eq!(glued.overrides.len(), 1);
@@ -1009,10 +1006,10 @@ fn every_trust_help_topic_is_reachable() {
 fn permissions_names_a_mode_for_a_session_or_a_run() {
     assert_eq!(
         parse_args(&["--permissions", "manual"]).unwrap(),
-        Command::Tui(TerminalArgs {
+        Command::Tui(Box::new(TerminalArgs {
             permissions: Some(PermissionMode::Manual),
             ..TerminalArgs::default()
-        })
+        }))
     );
     let Command::Run(args) = parse_args(&["run", "x", "--permissions=all"]).unwrap() else {
         panic!("a run");
@@ -1021,10 +1018,10 @@ fn permissions_names_a_mode_for_a_session_or_a_run() {
 
     assert_eq!(
         parse_args(&["--permissions", "auto"]).unwrap(),
-        Command::Tui(TerminalArgs {
+        Command::Tui(Box::new(TerminalArgs {
             permissions: Some(PermissionMode::Auto),
             ..TerminalArgs::default()
-        })
+        }))
     );
 
     for bad in [
@@ -1156,6 +1153,7 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             fork: false,
             read_only: false,
             simple: false,
+            plugins: Vec::new(),
             trust: false,
             allow: Vec::new(),
             deny: Vec::new(),
@@ -1707,7 +1705,7 @@ fn a_run_follows_one_agent_definition() {
 /// What a command line that opens the terminal says about its session.
 fn terminal_of(argv: &[&str]) -> TerminalArgs {
     match parse_args(argv).unwrap() {
-        Command::Tui(args) | Command::Session(SessionArgs::Resume(args)) => args,
+        Command::Tui(args) | Command::Session(SessionArgs::Resume(args)) => *args,
         other => panic!("{argv:?} opens no terminal session: {other:?}"),
     }
 }
@@ -3639,6 +3637,9 @@ fn a_run_reads_the_further_start_options() {
         "--read-only",
         "--simple",
         "--trust",
+        "--plugin",
+        "one",
+        "--plugin=two",
         "--allow",
         "git  push",
         "--allow=npm test",
@@ -3647,6 +3648,7 @@ fn a_run_reads_the_further_start_options() {
         "do it",
     ]);
     assert!(args.read_only && args.simple && args.trust);
+    assert_eq!(args.plugins, [PathBuf::from("one"), "two".into()]);
     assert_eq!(args.allow, ["git push", "npm test"]);
     assert_eq!(args.deny, ["rm *"]);
 
@@ -3669,6 +3671,8 @@ fn the_terminal_reads_the_further_start_options() {
         "Login page",
         "--read-only",
         "--simple",
+        "--plugin",
+        "deploys",
     ]);
     assert_eq!(
         started,
@@ -3678,6 +3682,7 @@ fn the_terminal_reads_the_further_start_options() {
             name: Some("Login page".to_owned()),
             read_only: true,
             simple: true,
+            plugins: vec!["deploys".into()],
             ..TerminalArgs::default()
         }
     );
@@ -3775,6 +3780,7 @@ fn a_terminal_start_option_in_front_of_a_command_is_refused() {
         &["--attach", "a.png", "run", "go"][..],
         &["--read-only", "run", "go"][..],
         &["--simple", "run", "go"][..],
+        &["--plugin", "deploys", "run", "go"][..],
         &["--fork", "session", "resume"][..],
         &["--base", "main", "run", "go"][..],
     ] {
@@ -3791,6 +3797,7 @@ fn a_bash_call_may_narrow_a_run_and_not_widen_it() {
     for (flag, argv) in [
         ("--fork", &["run", "-r", "01ABC", "--fork", "go"][..]),
         ("--simple", &["run", "--simple", "go"][..]),
+        ("--plugin", &["run", "--plugin", "deploys", "go"][..]),
         ("--trust", &["run", "--trust", "go"][..]),
         ("--allow", &["run", "--allow", "git push", "go"][..]),
     ] {
@@ -3898,10 +3905,10 @@ fn a_bare_session_is_a_list_to_look_at_or_to_print() {
         invocation.browses(browse);
         invocation.command
     };
-    let list = Command::Tui(TerminalArgs {
+    let list = Command::Tui(Box::new(TerminalArgs {
         sessions: true,
         ..TerminalArgs::default()
-    });
+    }));
     let printed = parse_args(&["session", "ls"]).unwrap();
     assert_eq!(read(&["session"], true), list);
     assert_eq!(read(&["session"], false), printed);
@@ -4279,6 +4286,10 @@ fn on_says_what_it_cannot_do() {
             "--simple cannot be used with --on",
         ),
         (
+            &["--on", "mini", "--plugin", "deploys", "-r"][..],
+            "--plugin cannot be used with --on",
+        ),
+        (
             &["--on", "mini", "--cwd", "app", "--sessions"][..],
             "--sessions opens the list of sessions, and only --cwd goes with it",
         ),
@@ -4320,6 +4331,7 @@ fn the_agents_page_of_run_names_no_option_that_it_is_refused() {
         "--workflow",
         "--input",
         "--simple",
+        "--plugin",
         "--trust",
         "--allow",
     ] {

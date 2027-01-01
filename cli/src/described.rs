@@ -4,9 +4,9 @@
 //! is on a list of its description, so that a plugin or a command that a later version brings is
 //! not in it by itself.
 
-mod hooks;
+pub(crate) mod hooks;
 pub(crate) mod shell;
-mod tools;
+pub(crate) mod tools;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

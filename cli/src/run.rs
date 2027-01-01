@@ -108,6 +108,7 @@ pub(crate) async fn run(
         simple,
         trust,
         // Settings of this run, which `given` has.
+        plugins: _,
         allow: _,
         deny: _,
     } = args;

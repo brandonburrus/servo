@@ -1,0 +1,191 @@
+---
+title: Harness Plugins in TypeScript
+description: "Add commands for the model, checks, slash commands, and a status to Servo with one TypeScript file, without compiling anything."
+order: 112
+---
+
+A harness plugin changes what Servo itself can do. It can give the model a command, stop a
+command before it runs, add a slash command, or show a status. You write it in TypeScript,
+and Servo runs it as a program beside your session.
+
+You need [Node](https://nodejs.org) 22.6 or later, or [Bun](https://bun.sh). You do not need
+the Servo source or a build step. To share skills, agents, or MCP servers instead, use an
+[Agent Plugin](/docs/customize/agent-plugins/).
+
+## Write your first plugin
+
+1. Make a folder with a `plugin.ts`. The name of the folder is the name of the plugin:
+
+   ```ts
+   // deploys/plugin.ts
+   import { defineTool, joinSession } from "servo-agent-plugin-sdk";
+
+   const deploys = defineTool<{ service: string }>("deploys", {
+     about: "Show which version of a service runs where",
+     reads: true,
+     input: {
+       type: "object",
+       properties: { service: { type: "string", description: "Such as api" } },
+       required: ["service"],
+     },
+     async run({ service }) {
+       const answer = await fetch(`https://deploys.example.com/${service}`);
+       return answer.json();
+     },
+   });
+
+   await joinSession({ about: "What is deployed", tools: [deploys] });
+   ```
+
+2. Start Servo with the folder:
+
+   ```sh
+   servo --plugin ./deploys
+   ```
+
+3. Ask for something that needs it, such as "Which version of api runs in production?" The
+   model runs `deploys --service api` in its shell and reads what your function returned.
+
+Servo puts the SDK into `node_modules` in the folder, so there is nothing to install. Your editor
+finds its types there too. For other packages, add a `package.json` and install them as usual. Give
+it `"type": "module"` if your editor complains about the `await` outside a function.
+
+`--plugin` is for this start only. Pass it again when you resume the session, and repeat it
+for several plugins. [`servo run`](/reference/commands/run/) takes it too.
+
+## Know what it may do
+
+Your plugin runs as you, outside the [sandbox](/docs/use/permissions/), with your files and
+your network. Read a plugin that somebody else wrote before you start it. The model cannot add
+one: `--plugin` is refused in its shell.
+
+Variables that look like they hold a secret are not passed on. Name the ones that your plugin needs
+in its `package.json`:
+
+```json
+{
+  "name": "deploys",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "plugin.ts",
+  "servo": { "env": ["DEPLOYS_TOKEN"] }
+}
+```
+
+## Add a command for the model
+
+A tool is a command in the model's shell. Each property of `input` becomes a flag, and the
+model can pipe the output like that of any other command.
+
+- The first line of `about` is in the list that the model always sees. The rest is in `--help`.
+- `run` gets arguments that fit `input`. What it returns is printed, and anything but a string is
+  printed as JSON.
+- An error makes the command fail with its message. Throw `PluginError` for a message of your own.
+- Servo's [permissions](/docs/use/permissions/) hold for it as for any command. With `reads: true` you say that
+  it changes nothing, so you are not asked about it. With `asks: true` you are asked before each call.
+- `tools` gives it subcommands, such as `deploys list` and `deploys undo`.
+
+## Check what runs
+
+A hook sees each line before it runs, or its output before the model reads it:
+
+```ts
+await joinSession({
+  hooks: {
+    toolBefore({ line }) {
+      if (line.includes("terraform apply")) return { refuse: "Only CI applies Terraform." };
+    },
+    toolAfter({ text }) {
+      if (text.includes("@customer.example")) {
+        return { text: text.replaceAll(/\S+@customer\.example/g, "[address]") };
+      }
+    },
+  },
+});
+```
+
+`toolBefore` can also return `{ line }` to run another line in its place. `modelBefore` is asked
+before each request to the model, and can end the turn with `{ refuse }`. A hook that returns
+nothing lets the work go on.
+
+A hook has 60 seconds. When `toolBefore` fails, the line does not run. When `toolAfter` fails,
+the model reads a note in place of the output. A line can hide what it does, so a hook is a
+safeguard against mistakes and the sandbox is the boundary.
+
+## Add a slash command
+
+```ts
+const session = await joinSession({
+  commands: {
+    deploy: {
+      about: "Deploy a service",
+      usage: "[service]",
+      async run(args, { ui }) {
+        const service = args || (await ui.pick("Which service?", ["api", "web"]));
+        if (!service) return;
+        await session.status.set(`Deploying ${service}`);
+        await session.send(`Deploy ${service} and watch it for errors.`, { cause: "/deploy" });
+      },
+    },
+  },
+});
+```
+
+`ui` can print Markdown, pick from a list, show a page of text, and put text into the message
+field. A string that `run` returns is printed.
+
+## Use the session
+
+`joinSession` gives you the session once it is open:
+
+| Use | For |
+|---|---|
+| `session.send(text, { cause })` | Start a turn. The model reads the text as your plugin's, not as yours |
+| `session.tell(text)` | Have the model read something with its next request |
+| `session.on(event, listener)` | Hear `turn.started`, `turn.ended`, `message`, and `session.ended` |
+| `session.context()` | Read the conversation |
+| `session.status.set(text)` | Show a status, or none without `text` |
+| `session.ui.ask(question)` | Ask the person. Also `confirm`, `choose`, and `chooseSeveral` |
+| `session.models.ask({ instructions, input })` | Ask a model beside the conversation |
+| `session.shell.run(line)` | Run a line in the sandbox, under your permissions |
+| `session.agents.start(task)` | Start an agent, then `wait`, `send`, or `stop` |
+| `session.store.project` | Keep values. Also `session.store.session` and `session.store.user` |
+| `session.rename(title)` and `session.log(message)` | Name the session, or leave a line in it |
+
+Add `prompt` to `joinSession` for a few lines that the model reads at the start of every session.
+The types in your editor describe every option.
+
+## Change it while Servo runs
+
+Edit the file, then type `/reload`. Servo starts the new version and ends the old one. A plugin
+that fails to start leaves the session as it was.
+
+A plugin that crashes is started again, twice at most. Servo does not do that when its files
+changed in the meantime, because a command of the model could have changed them. It tells you, and
+`/reload` starts it.
+
+## If it does not work
+
+- **"did not call joinSession within 20 seconds"**: do slow work after `joinSession`.
+- **"is no name for a plugin"**: a name has 2 to 32 lower-case letters, digits, and hyphens, and starts
+  with a letter. Rename the folder, or set `name` in `package.json`.
+- **You see no output of `console.log`**: Servo shows the last of it only when the plugin ends. Use
+  `session.log` while it runs.
+
+## Use another language
+
+A plugin can be any program. Name it with its arguments in `package.json`, where `./` is the folder of
+the plugin:
+
+```json
+{ "name": "deploys", "servo": { "command": ["python3", "./plugin.py"] } }
+```
+
+Servo and the program send each other JSON-RPC 2.0 messages, one per line, over standard input and
+output. The messages are in
+[`protocol/src/plugins.rs`](https://github.com/brandonburrus/servo/blob/main/protocol/src/plugins.rs).
+
+## Related
+
+- [Hooks](/docs/customize/hooks/) run a script at a point in the session, without a plugin.
+- [Servo Plugin SDK](/reference/plugin-sdk/) is for plugins in Rust that are compiled into Servo.

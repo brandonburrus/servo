@@ -9,8 +9,8 @@ use servo_agent_plugin_sdk::helpers::flags::{self, Misuse, Part};
 use servo_agent_plugin_sdk::helpers::words::line;
 use servo_agent_plugin_sdk::protocol::rpc::DescribedTool;
 use servo_agent_plugin_sdk::{
-    Command, CommandIo, CommandPreview, CommandSpec, Error, GivenAgent, Invocation, Manifest,
-    Plugin, PluginConfig, ProgramLink, Registry, Result,
+    Command, CommandEffect, CommandIo, CommandPreview, CommandSpec, Error, GivenAgent, Invocation,
+    Manifest, Plugin, PluginConfig, ProgramLink, Registry, Result,
 };
 use tokio::io::AsyncWriteExt as _;
 
@@ -42,7 +42,7 @@ impl Plugin for Tools {
             let command = ToolCommand::new(tool, self.0.program().clone())?;
             registry.command(Arc::new(command));
         }
-        hooks::register(registry, &self.0);
+        hooks::register(registry, &agent.hooks, self.0.program(), "this program");
         Ok(())
     }
 }
@@ -93,11 +93,12 @@ impl Input {
 struct Leaf {
     input: Input,
     asks: bool,
+    reads: bool,
     help: String,
 }
 
 impl Leaf {
-    fn of(tool: &DescribedTool, called: &str, asks: bool) -> Result<Self> {
+    fn of(tool: &DescribedTool, called: &str, asks: bool, reads: bool) -> Result<Self> {
         let input = Input::of(&tool.input)
             .map_err(|why| Error::Invalid(format!("the input of the tool {called} {why}")))?;
         let mut help = format!("{called}\n\n{}\n", tool.about.trim());
@@ -105,7 +106,12 @@ impl Leaf {
             Part::About => line(text, ABOUT_MOST),
             _ => text.to_owned(),
         }));
-        Ok(Self { input, asks, help })
+        Ok(Self {
+            input,
+            asks,
+            reads,
+            help,
+        })
     }
 }
 
@@ -114,14 +120,27 @@ enum Shape {
     Group(Vec<(String, Leaf)>),
 }
 
-struct ToolCommand {
+pub(crate) struct ToolCommand {
     spec: CommandSpec,
     shape: Shape,
     program: ProgramLink,
+    /// Whether a read-only session is without it.
+    needs_writing: bool,
 }
 
 impl ToolCommand {
-    fn new(tool: &DescribedTool, program: ProgramLink) -> Result<Self> {
+    /// The tool of a plugin in somebody's project, which a read-only session has only when all
+    /// of it reads.
+    pub(crate) fn of_a_plugin(tool: &DescribedTool, program: ProgramLink) -> Result<Self> {
+        let mut command = Self::new(tool, program)?;
+        command.needs_writing = !match &command.shape {
+            Shape::Leaf(leaf) => leaf.reads,
+            Shape::Group(below) => below.iter().all(|(_, leaf)| leaf.reads),
+        };
+        Ok(command)
+    }
+
+    pub(crate) fn new(tool: &DescribedTool, program: ProgramLink) -> Result<Self> {
         let summary = tool
             .about
             .lines()
@@ -129,18 +148,24 @@ impl ToolCommand {
             .find(|text| !text.is_empty());
         let summary = summary.unwrap_or_default();
         if tool.subtools.is_empty() {
-            let leaf = Leaf::of(tool, &tool.name, tool.asks)?;
+            let leaf = Leaf::of(tool, &tool.name, tool.asks, tool.reads)?;
             return Ok(Self {
                 spec: CommandSpec::new(&tool.name, summary, &leaf.help),
                 shape: Shape::Leaf(leaf),
                 program,
+                needs_writing: false,
             });
         }
         let below = tool.subtools.iter().map(|subtool| {
             let called = format!("{} {}", tool.name, subtool.name);
             Ok((
                 subtool.name.clone(),
-                Leaf::of(subtool, &called, tool.asks || subtool.asks)?,
+                Leaf::of(
+                    subtool,
+                    &called,
+                    tool.asks || subtool.asks,
+                    tool.reads || subtool.reads,
+                )?,
             ))
         });
         let below = below.collect::<Result<Vec<_>>>()?;
@@ -165,6 +190,7 @@ impl ToolCommand {
             spec,
             shape: Shape::Group(below),
             program,
+            needs_writing: false,
         })
     }
 
@@ -224,6 +250,13 @@ impl Command for ToolCommand {
         true
     }
 
+    async fn effect(&self, argv: &[String]) -> CommandEffect {
+        match self.find(argv) {
+            Some((leaf, ..)) if leaf.reads => CommandEffect::Session,
+            _ => CommandEffect::Acts,
+        }
+    }
+
     fn always_asks(&self, argv: &[String]) -> bool {
         // The host answers these two itself, with the help.
         let asks_help = argv.len() == 1 && (argv[0] == "--help" || argv[0] == "-h")
@@ -252,9 +285,10 @@ impl Command for ToolCommand {
         )))
     }
 
-    /// What it does is the program's to say, and nothing of the workspace is Servo's then.
+    /// What a tool of an agent in code does is its program's to say, and nothing of the
+    /// workspace is Servo's then.
     fn honors_read_only(&self) -> bool {
-        true
+        !self.needs_writing
     }
 
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {

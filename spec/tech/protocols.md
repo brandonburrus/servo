@@ -391,9 +391,9 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `command.run`, `command.cancel` | asked, told | `call`, `command`, `subcommand?`, `arguments`: a [tool of the program](agent-sdk.md#what-servo-rpc-gains) that offered them. Answered with `text` and `is_error` |
 | `ui.print` | told | `text`, `notice?` |
 | `ui.progress` | told | `notice`, `text`: what the client's slash command is busy with. It stands until a `ui.print` with the same `notice` or a `ui.warn`, and at the latest until the answer to `slash.run` |
-| `ui.warn`, `ui.submit` | told | as in the [external plugin protocol](#external-plugin-protocol). A `ui.warn` right before the `state` that says `ended` is what was wrong with how the session ended |
+| `ui.warn`, `ui.submit` | told | `WarnParams` and `SubmitParams` in `protocol/src/plugin_host.rs`. A `ui.warn` right before the `state` that says `ended` is what was wrong with how the session ended |
 | `ui.aside` | told | `aside_id`, `title`, and later the same with `text` or `error` |
-| `ui.ask`, `ui.pick` | asked | as in the external plugin protocol |
+| `ui.ask`, `ui.pick` | asked | `AskParams` and `PickParams` there |
 | `ui.form` | asked | `form`: `kind`, `title`, and `inputs`, each with `name`, `about?`, what it `takes`, `optional?`, `default?`, `values?`, and `wrong?`. Answered with `sent` and the `values` by name |
 | `ui.agent` | asked | `agent`: the one whose conversation the surface opens over the page that is up. Answered with nothing when the person goes back |
 | `ui.model` | asked | `offers`, as `session.models` answers them, with `role` when the model is not for the conversation. Answered with `pick?` {`model`, `effort?`, `save_default?`}, and with nothing when the person backed out |
@@ -527,43 +527,35 @@ Planned calls for canvases (`F68`) are listed in [canvases](canvases.md#between-
 
 ## External plugin protocol
 
-This protocol is [deferred](../ROADMAP.md#deferred) (`F53`), and this section keeps its draft. The host spawns each configured external plugin
-as a subprocess. The transport is JSON-RPC 2.0 NDJSON over the plugin's
-stdin/stdout. The plugin's stderr goes to `~/.servo/logs`.
+What Servo and a [plugin that is a program](plugin-system.md#plugins-that-are-programs) say to each other (`F53`): JSON-RPC 2.0 messages, one on each
+line, over the program's standard input and output. Its standard error is kept for the message when it ends, 4 KiB of it. `SERVO_PLUGIN_PROTOCOL`
+in its environment has the version of the protocol, which is `1`. Every message is in `protocol/src/plugins.rs`, and `protocol/tests/snapshots/schema/plugins.json`
+has their JSON Schemas.
 
-**Host → plugin**
+**Servo → plugin**
 
-| Method | Params | Result |
+| Method | Carries | Answered with |
 |---|---|---|
-| `initialize` | `{api_version, config}` | `{manifest, commands: [CommandSpec], hooks: [{point, priority}], prompt: [{order}], slash_commands: [{name, summary}]}` |
-| `prompt.render` | `{id, env}` | `{block?}`, a `PromptBlock` (`{text, instructions?, entries?}`) |
-| `command.invoke` | `{invocation_id, session_id, argv, cwd, env, stdin_b64?}` | `{exit_code}`. Output arrives as `command.output` notifications from the plugin, same shape as the dispatcher. |
-| `hook.call` | `{session_id, point, event, view: SessionView}` | `{outcome: "continue"\|"stop"\|"deny"\|"allow"\|"ask"\|"block", reason?, mutated?}`. Most points allow only `continue`, `stop`, or `deny`; `block` is accepted on block-capable points and `allow`/`ask` only at permission requests. `mutated` replaces the mutable part of the event. |
-| `slash.run` | `{session_id, name, args}` | `{}` |
-| `shutdown` | `{}` | `{}` |
+| `tool.run` | `call`, `command`, `subcommand?`, and the `arguments` that fit the tool's schema | `text`, `is_error?` |
+| `hook.run` | `call`, `subagent?`, and `at`: a `point` with what it is about | `answer`: `continue`, `change` with `text`, or `refuse` with a `reason` |
+| `command.run` | `call`, `name`, `args` as they were typed | `{}` |
+| `event` (told) | `event`: `turn.started`, `turn.ended` with a `reason`, `message` with its `text`, `session.ended` | |
+| `cancel` (told) | The `call` that nobody waits for any more | |
 
-**Plugin → host** (scoped to a `session_id` the plugin received)
+**Plugin → Servo**
 
-| Method | Maps to |
+| Method | Does |
 |---|---|
-| `session.spawn_child` | `SessionHandle::spawn` → `{child_id}` |
-| `session.fork` | Pending `S246`; no `SessionHandle::fork` method exists yet |
-| `session.send` / `session.wait_idle` / `session.snapshot` / `session.interrupt` | Same-named handle methods, on children the plugin created |
-| `session.request_approval` | Pending `S248`; `SessionHandle` reports the policy and resolves a pending request but has no method that makes one |
-| `ui.print` | `FrontendServices::print` during `slash.run` |
-| `session.context` | `SessionHandle::context` → `{context}` |
-| `session.context_text` (`msg_ids`) | `SessionHandle::context_text` → `{text}` |
-| `session.edit_context` (`edit`) | `SessionHandle::edit_context` → `{}` |
-| `session.warn` (`message`, `hint`) | `SessionCtx::warn(message, hint)` → `{}` |
-| `ui.warn` (`message`, `hint`) | `FrontendServices::warn(&Warning)` → `{}` |
-| `ui.submit` (`text`, `line?`) | `FrontendServices::submit`, or `submit_as` with a `line` → `{}` |
-| `ui.ask` (`question`) | `FrontendServices::ask` → `{answer}` |
-| `ui.pick` (`title`, `items`) | `FrontendServices::pick` → `{index?}`, absent when the person backed out |
+| `join` | Says what the plugin adds: `protocol`, `about`, `tools`, `hooks`, `commands`, `prompt?`. It is the first message, and is answered with the `session` once that is open |
+| `session.send`, `session.tell` | Starts a turn with a text, or has the model read it with its next request. The model reads both as the plugin's |
+| `session.context`, `session.rename`, `session.log` | Reads the conversation, names the session, and leaves a line or a warning in it |
+| `status.set` | The plugin's status, which Servo keeps, so that drawing waits for no plugin |
+| `ui.ask` | Asks the owner. `answered` is `false` when they declined or nobody is there |
+| `ui.print`, `ui.fill`, `ui.pick`, `ui.page` | Only while the slash command with the same `call` runs, on the surface where it was typed |
+| `models.ask` | Asks a model beside the conversation, a small one without `model`. The cost counts for the session |
+| `shell.run` | Runs a line in the session's sandbox under the owner's permissions. `problem` says why it did not run to its end |
+| `agents.start`, `agents.wait`, `agents.send`, `agents.stop` | Agents of the session |
+| `store.get`, `store.set` | A JSON value under a key, for the `session`, the `project`, or the `user` |
 
-The parameters of `hook.call`, and the parameters and results of the last eight
-methods, exist as data types with their method-name constants in
-`protocol/src/plugin_host.rs`; each of the eight takes a `session_id` beside
-what is listed. The session connection carries the four `ui.*` ones, and no transport
-carries the rest.
-
-Timeouts: `hook.call` 5s, `initialize` 10s. Other calls have no host timeout because commands carry the model's bash timeout. If the plugin crashes, the host disables its contributions for the process lifetime. In-flight command invocations get exit 1 with `servo: plugin <id> exited`.
+A refused request has an error with a `message` for whoever reads it. A line that is no message ends the program, and so does one above 64 MiB.
+A hook has 60 seconds, and nothing else has a limit here.

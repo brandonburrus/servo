@@ -82,6 +82,12 @@ fn the_methods_of_servo_rpc_match_their_committed_snapshot() {
     check_rendered("rpc", &sorted(servo_agent_protocol::rpc::schemas()));
 }
 
+/// What Servo and a plugin that is a program of its own say to each other.
+#[test]
+fn the_plugin_schema_matches_the_committed_snapshot() {
+    check_rendered("plugins", &sorted(servo_agent_protocol::plugins::schemas()));
+}
+
 /// Every fixed value that something in `schema` can have, by the type it is in. A list with
 /// one for what a reader does not know is left out: it can grow.
 fn values(schema: &serde_json::Value) -> std::collections::BTreeMap<String, Vec<String>> {
