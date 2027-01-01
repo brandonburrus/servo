@@ -6,7 +6,7 @@
 //! frontend drives (a child, which the call that started it already covers) takes
 //! none.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
@@ -396,9 +396,11 @@ pub(crate) fn all(shared: &Arc<Shared>) -> Vec<RegisteredHook> {
     ]
 }
 
-/// The sessions, by the plugin's directory in each, whose last turn is over and its end
-/// not kept yet. Whoever reads or moves the files of that turn waits for it.
-static ENDING: LazyLock<watch::Sender<HashSet<PathBuf>>> = LazyLock::new(watch::Sender::default);
+/// The sessions, by the plugin's directory in each, where a call or the last turn is over and
+/// how it left the files is not kept yet, with how many such ends there are. Whoever reads or
+/// moves the files waits for it.
+static ENDING: LazyLock<watch::Sender<HashMap<PathBuf, usize>>> =
+    LazyLock::new(watch::Sender::default);
 
 /// One entry of [`ENDING`], which goes however the work ends.
 struct Ending(PathBuf);
@@ -406,7 +408,7 @@ struct Ending(PathBuf);
 impl Ending {
     fn of(dir: PathBuf) -> Self {
         ENDING.send_modify(|ending| {
-            ending.insert(dir.clone());
+            *ending.entry(dir.clone()).or_default() += 1;
         });
         Self(dir)
     }
@@ -415,17 +417,22 @@ impl Ending {
 impl Drop for Ending {
     fn drop(&mut self) {
         ENDING.send_modify(|ending| {
-            ending.remove(&self.0);
+            if let Some(left) = ending.get_mut(&self.0) {
+                *left -= 1;
+                if *left == 0 {
+                    ending.remove(&self.0);
+                }
+            }
         });
     }
 }
 
-/// Wait until the end of the last turn is kept, for the session whose plugin directory is
+/// Wait until the ends of the last call and the last turn are kept, for the session whose plugin directory is
 /// `dir`.
 pub(crate) async fn ended(dir: &Path) {
     let _ = ENDING
         .subscribe()
-        .wait_for(|ending| !ending.contains(dir))
+        .wait_for(|ending| !ending.contains_key(dir))
         .await;
 }
 
@@ -666,9 +673,12 @@ impl ToolAfterHook for After {
         });
         let label = label.unwrap_or_else(|| "bash call".to_owned());
         let (shared, own) = (Arc::clone(&self.0), ctx.clone());
+        // Who is told that the call is over can ask at once what it changed.
+        let ending = ctx.plugin_dir().map(Ending::of);
         // The model reads the output meanwhile. The next call, the end of the turn, and the
         // end of the session wait for it.
         keep(ctx, async move {
+            let _ending = ending;
             shared
                 .snapshot(
                     &own,

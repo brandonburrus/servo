@@ -343,7 +343,7 @@ pub(crate) struct Project {
     pub(crate) warnings: Arc<Mutex<Vec<Warning>>>,
     state: SessionState,
     hooks: Vec<RegisteredHook>,
-    calls: Mutex<u32>,
+    pub(crate) calls: Mutex<u32>,
 }
 
 impl Project {

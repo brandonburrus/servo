@@ -2,7 +2,9 @@ import type * as Servo from "servo-protocol";
 import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type Attached, FROM_GITHUB, type Remark, isTerminal } from "../model/attach";
+import type { Shown } from "../model/changes";
 import type { Conversation } from "../model/conversation";
+import { type Edited, editOf } from "../model/command-edits";
 import { beganBy, leadOf } from "../model/began";
 import { type Remedy, remedyName } from "../model/failed";
 import { type Mention, type Said, saidIn } from "../model/mention";
@@ -22,6 +24,9 @@ import { PlanNote } from "./PlanCard";
 import { FlowNote } from "./FlowRun";
 import { noteIcon } from "../model/commands";
 import { Icon, Line, Ui, WorkIcon } from "./icons";
+import { Counts } from "./Changes";
+import { Lines } from "./Lines";
+import { filesOf } from "../model/undo";
 import { SaidText } from "./Mention";
 import { Grow, Pane, useCopy } from "./Parts";
 import { Rich } from "./Rich";
@@ -59,26 +64,28 @@ export const Clock = ({ since }: { since: string | null | undefined }) => {
 
 const Arrow = ({ isOn = false }) => <span className={`chev ${isOn ? "on" : ""}`}><Icon of="CHEV" /></span>;
 
+const LineCounts = ({ of }: { of: Servo.LineCounts }) => (of.added || of.removed ? <span className="lnc"><Counts of={of} /></span> : null);
+
 /**
  * One line for finished work: each kind of it with its icon, the command itself, and how long it took. The arrow stands after the
  * words, or, in one of the lines inside of another, in place of the icon.
  */
-function Work({ parts, command, time, isOpen, isInside = false, isBad, press }: {
-  parts: { kind: Kind | null; text: string }[]; command?: string | null; time: number | null; isOpen: boolean | null; isInside?: boolean; isBad?: boolean; press: () => void;
+function Work({ parts, command, lines, time, isOpen, isInside = false, isBad, press }: {
+  parts: { kind: Kind | null; text: string; lines?: Servo.LineCounts | undefined }[]; command?: ReactNode; lines?: Servo.LineCounts | null; time: number | null; isOpen: boolean | null; isInside?: boolean; isBad?: boolean; press: () => void;
 }) {
   const can = isOpen !== null;
   const after = can && !isInside && <Arrow isOn={isOpen} />;
   const inside = (
     <>
       <span className="wks">
-        {parts.map(({ kind, text }, at) => (
-          <span key={kind ?? at} className="wp">
+        {parts.map(({ kind, text, lines }, at) => (
+          <span key={at} className="wp">
             <span className="sig">{kind && <WorkIcon kind={kind} />}{can && isInside && <Arrow isOn={isOpen} />}</span>
-            <span className={`wk ${command ? "cut" : ""}`}>{text}{at === parts.length - 1 && !command && after}</span>
+            <span className={`wk ${command ? "cut" : ""}`}>{text}{lines && <LineCounts of={lines} />}{at === parts.length - 1 && !command && after}</span>
           </span>
         ))}
       </span>
-      {command && <><code className="cmd cut">{command}</code>{after}</>}
+      {command && <>{typeof command === "string" ? <code className="cmd cut">{command}</code> : command}{lines && <LineCounts of={lines} />}{after}</>}
       {time !== null && <span className="t">{took(time)}</span>}
     </>
   );
@@ -172,6 +179,89 @@ const failedAs = (it: Servo.CommandBlock) =>
 const firstLine = (it: Servo.Block) =>
   it.kind === "command" || it.kind === "shell" ? spelled(it.command.trim().split("\n")[0]!) : null;
 
+const iconOf = (it: Servo.ChangedFile): Kind => (it.status === "added" ? "new" : it.status === "deleted" ? "gone" : "edit");
+const shortOf = (path: string) => spelled(path.split("/").at(-1)!);
+
+/** The lines of a file that a command changed, once they are read. */
+function FileLines({ set, file, at, isOpen }: { set: Edited; file: Servo.ChangedFile; at: Conversation; isOpen: boolean }) {
+  const [shown, setShown] = useState<Shown | null>(null);
+  useEffect(() => {
+    if (!isOpen || shown?.is === "lines") return;
+    let isHere = true;
+    void at.commandEdits.linesOf(set, file).then((it) => isHere && setShown(it));
+    return () => {
+      isHere = false;
+    };
+  }, [isOpen, set, file]);
+  return (
+    <Grow show={isOpen && !!shown}>
+      <div className="dfb">
+        {shown?.is === "lines" ? <Lines diff={shown.diff} columns={1} most={420} label={`What changed in ${spelled(file.path)}`} />
+        : shown && <p>{shown.is === "words" ? shown.text : spelled(shown.problem.message)}</p>}
+      </div>
+    </Grow>
+  );
+}
+
+/** A way from a file's row to the side panel, with all that the session changed. */
+const ToChanges = ({ file, at }: { file: Servo.ChangedFile; at: Conversation }) => {
+  const name = `Open ${shortOf(file.path)} in Changes`;
+  return <button type="button" className="ib sm tch" aria-label={name} title={name} onClick={() => at.showChanged(file.path)}><Ui of="arrow-up-right" size={14} /></button>;
+};
+
+/** One file of several that a command changed. */
+function FileRow({ set, file, at }: { set: Edited; file: Servo.ChangedFile; at: Conversation }) {
+  const [isOpen, setOpen] = useState(false);
+  return (
+    <div className="step">
+      <div className="fr">
+        <Work parts={[{ kind: iconOf(file), text: spelled(file.path), lines: file.counts ?? undefined }]} time={null} isOpen={isOpen} isInside press={() => setOpen(!isOpen)} />
+        <ToChanges file={file} at={at} />
+      </div>
+      <FileLines set={set} file={file} at={at} isOpen={isOpen} />
+    </div>
+  );
+}
+
+/** What was run to change files, and what it printed. The files say more, so it is closed. */
+function Run({ block, level, at }: { block: Servo.Block; level: Servo.CommandLevel; at: Conversation }) {
+  const [isOpen, setOpen] = useState(level === "output");
+  return (
+    <div className="step">
+      <Work parts={[{ kind: "command", text: "Command" }]} command={isOpen ? null : firstLine(block)} time={null} isOpen={isOpen} isInside press={() => setOpen(!isOpen)} />
+      <Grow show={isOpen}><div className="sin"><Inside block={block} level={level} at={at} /></div></Grow>
+    </div>
+  );
+}
+
+/** A command that changed files. It opens to their lines. */
+function EditRow({ row, block, set, at }: { row: Blocked; block: Servo.Block; set: Edited; at: Conversation }) {
+  const edit = editOf([set])!;
+  const one = set.files.length === 1 ? set.files[0]! : null;
+  const level = at.transcript.detail.commands;
+  return (
+    <div data-b={block.order} className="step">
+      <div className="fr">
+        <Work
+          parts={[{ kind: one ? iconOf(one) : "files", text: nameOf(block) }]} time={tookOf(block)} lines={edit.counts}
+          command={one ? shortOf(one.path) : <span className="cmd cut txt">{filesOf(edit.files)}</span>}
+          isOpen={row.isOpen} isInside={row.isInside} isBad={isBad(block)} press={() => at.transcript.toggle(row.id)}
+        />
+        {one && <ToChanges file={one} at={at} />}
+      </div>
+      <Taken block={block} at={at} />
+      <Grow show={row.isOpen}>
+        {row.isOpen && (
+          <div className="sin eds">
+            {one ? <FileLines set={set} file={one} at={at} isOpen /> : set.files.map((it) => <FileRow key={it.path} set={set} file={it} at={at} />)}
+            <Run block={block} level={level} at={at} />
+          </div>
+        )}
+      </Grow>
+    </div>
+  );
+}
+
 /** A piece of work on its line, which opens in place under it. */
 function StepRow({ row, at, text, isQuiet = false }: {
   row: Blocked; at: Conversation;
@@ -180,9 +270,10 @@ function StepRow({ row, at, text, isQuiet = false }: {
   /** Without the command beside what it is for. */
   isQuiet?: boolean;
 }) {
-  const { block } = row;
+  const { block, edited } = row;
   const level = at.transcript.detail.commands;
   const can = opens(block);
+  if (edited && block.kind === "command") return <EditRow row={row} block={block} set={edited} at={at} />;
   return (
     <div data-b={block.order} className="step">
       <Work

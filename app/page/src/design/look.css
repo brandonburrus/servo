@@ -50,6 +50,10 @@
 .in1{padding-block:5px!important}.in1[aria-expanded]:is(:hover,[aria-expanded=true]):not(.bad) .wk{color:var(--ink)}
 .in1 .sig>*{transition:opacity calc(var(--t)*110ms) linear,transform calc(var(--t)*160ms) var(--out)}.in1 .sig>.chev{position:absolute;top:0;left:2px;opacity:0}.in1[aria-expanded]:is(:hover,:focus-visible,[aria-expanded=true]) .sig>svg{opacity:0}.in1:is(:hover,:focus-visible,[aria-expanded=true]) .sig>.chev{opacity:1}
 .sin .out{background:none;border-radius:10px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 15%,transparent)}.sin>.shots{padding:0 0 6px}.step>.shots{padding-left:24px}
+/* A command that changed files: how many lines came and went, and its diff in a box of its own. */
+.lnc{flex:none;display:inline-flex;gap:6px;line-height:20px}.wk>.lnc{margin-left:8px}.cmd.txt{font-family:inherit;font-size:13px}.fold:has(>.lnc)>.cmd{flex-shrink:1}
+.fr{display:flex;align-items:center;gap:4px}.fr>.fold{flex:1;min-width:0}.tch{opacity:0;color:var(--dim)}.fr:is(:hover,:has([aria-expanded=true])) .tch,.tch:focus-visible{opacity:1}
+.sin.eds{padding-block:0!important}.sin.eds:not(:has(>.step+.step))::before{display:none}.dfb{margin:2px 0 8px;border-radius:10px;overflow:hidden;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 15%,transparent)}.step>.grow .dfb{margin-left:0}.step .step>.grow .dfb{margin-left:24px}.sin.eds>.grow .dfb{margin-left:0}.dfb .paper{background:none}.dfb>p{margin:0;padding:10px 14px;font-size:13px;line-height:20px;color:var(--dim)}
 /* What goes on now is one line, whatever it is. */
 .now{display:flex;align-items:center;gap:10px;width:100%;height:20px;text-align:left;font-size:13px!important;line-height:20px!important;color:var(--dim)!important}.now>.t{flex:none;margin-left:auto;padding-left:16px;animation:in calc(var(--t)*250ms) linear}
 .now b{flex:none;max-width:100%;font-size:14px;font-weight:400;color:var(--ink)}.fades{position:relative;display:block;flex:0 1 auto;min-width:0;height:20px}.fades>span{display:flex;align-items:center;gap:8px;min-width:0}.came{animation:in calc(var(--t)*220ms) linear calc(var(--t)*60ms) backwards}

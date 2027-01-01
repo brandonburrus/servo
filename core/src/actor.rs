@@ -1687,6 +1687,10 @@ impl SessionDriver for Driven {
         blocking(move || stored_attachment(blobs.as_ref(), &blob)).await
     }
 
+    async fn command_changes(&self, calls: &[String]) -> Result<Vec<ChangeSet>> {
+        self.changes.commands(self, calls).await
+    }
+
     async fn file_changes(&self, set: &ChangeSet, file: usize, around: u32) -> Result<FileDiff> {
         self.changes.hunks(self, set, file, around).await
     }

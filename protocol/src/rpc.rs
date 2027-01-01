@@ -11,12 +11,13 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "schema")]
 use super::connection::Piece;
 use super::connection::{
-    BlobPart, Call, DetailText, FoundRows, GivenServer, OnLost, ReadBlob, Running, Tell,
+    BlobPart, Call, CommandChanges, DetailText, FoundRows, GivenServer, OnLost, ReadBlob, Running,
+    Tell,
 };
 use crate::Completions;
 use crate::HistoryPage;
 use crate::admin::ConfigChange;
-use crate::changes::{ChangeSet, FileDiff};
+use crate::changes::{ChangeSet, ChangedFile, FileDiff};
 use crate::library::{Deleted, Deletion, UsageReport};
 use crate::offers::ModelOffers;
 use crate::presentation::{ForkChanges, WorktreeChoice};
@@ -214,6 +215,8 @@ methods! {
         ReadSession => "sessions.read" -> BlockPage,
         ReadEvents => "sessions.events" -> HistoryPage,
         ReadSessionBlob => "sessions.blob" -> BlobPart,
+        ReadSessionChanges => "sessions.changes" -> CommandChanges,
+        ReadSessionFile => "sessions.file_changes" -> FileDiff,
         OpenSession => "sessions.open" holds_a_key = true -> Opening,
         PresentSession => "sessions.present" -> EmptyResult,
         TellOwner => "sessions.tell" -> EmptyResult,
@@ -1283,6 +1286,51 @@ impl ReadSessionBlob {
     pub fn new(id: SessionId, part: ReadBlob) -> Self {
         Self { id, part }
     }
+}
+
+/// Read what commands of a session changed, without opening it, as
+/// [`ReadCommandChanges`](crate::connection::ReadCommandChanges) does in one that is open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadSessionChanges {
+    pub id: SessionId,
+    /// The ids of their calls.
+    pub calls: Vec<String>,
+}
+
+impl ReadSessionChanges {
+    #[must_use]
+    pub fn new(id: SessionId, calls: Vec<String>) -> Self {
+        Self { id, calls }
+    }
+}
+
+/// Read how one file differs, as it was when [`ReadSessionChanges`] was answered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadSessionFile {
+    pub id: SessionId,
+    /// One of the files of the command.
+    pub file: ChangedFile,
+    /// How many unchanged lines to have before and after each change, 3 when absent. A
+    /// number larger than any file gives all of its lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub around: Option<u32>,
+}
+
+impl ReadSessionFile {
+    #[must_use]
+    pub fn new(id: SessionId, file: ChangedFile) -> Self {
+        Self {
+            id,
+            file,
+            around: None,
+        }
+    }
+
+    with_fields!(with_around => around: Option<u32>);
 }
 
 /// End a session that runs, whether or not this app has it open.

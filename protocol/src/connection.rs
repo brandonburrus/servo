@@ -85,7 +85,7 @@ pub use surface_env::SurfaceEnv;
 /// not work together: a new method or field does not move it. A new value of an enum does,
 /// unless its type has a variant for what it does not know, since the other side would
 /// drop the whole message it is in.
-pub const PROTOCOL: u32 = 8;
+pub const PROTOCOL: u32 = 9;
 
 /// The most one line may hold, in bytes. A longer one ends the connection.
 pub const LINE_LIMIT: usize = 1024 * 1024;
@@ -311,6 +311,7 @@ methods! {
         ReadChangeViews => "changes.views" -> ChangeViews,
         ReadChanges => "changes" -> ChangeSet,
         ReadFileChanges => "changes.file" -> FileDiff,
+        ReadCommandChanges => "changes.commands" -> CommandChanges,
         ReadSpending => "spending" -> Spent,
         ReadSpendingTotals => "spending.totals" -> SpentTotals,
         ReadModels => "session.models" -> ModelOffers,
@@ -1913,6 +1914,39 @@ impl ReadFileChanges {
     pub fn with_around(mut self, around: u32) -> Self {
         self.around = Some(around);
         self
+    }
+}
+
+/// Read what each of some commands changed, for a surface that shows it beside them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadCommandChanges {
+    /// The ids of their calls.
+    pub calls: Vec<String>,
+}
+
+impl ReadCommandChanges {
+    #[must_use]
+    pub fn new(calls: Vec<String>) -> Self {
+        Self { calls }
+    }
+}
+
+/// What commands changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct CommandChanges {
+    /// One with the view [`ChangeView::Command`] for each command that changed a file, as far
+    /// as it is still kept. [`ReadFileChanges`] takes them.
+    pub sets: Vec<ChangeSet>,
+}
+
+impl CommandChanges {
+    #[must_use]
+    pub fn new(sets: Vec<ChangeSet>) -> Self {
+        Self { sets }
     }
 }
 

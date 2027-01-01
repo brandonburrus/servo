@@ -106,6 +106,32 @@ test("each step of finished work has a row, whose icon turns into its arrow whil
   expect((await rows())[1]).toMatchObject({ command: null, icon: "0", arrow: "1" });
 });
 
+test("a command that changed files says by how many lines, and opens to the diff", async () => {
+  await open("scene=live");
+  const edit = (call_id: string, description: string) => ({ ...MEASURE, description, call_id, ran: "ok" });
+  await page.run(tells, [[900, "command", "done", edit("9", "Look around")], [901, "command", "done", edit("2", "Edit the router")], [902, "command", "done", edit("many", "Rename it")], [903, "reply", "done", { markdown: "Done." }]] as never);
+  await until("the line says what changed", () => !!document.querySelector(".fold:not(.in1) .lnc"));
+  const line = () => page.run(() => [...document.querySelectorAll(".fold .wp")].map((it) => it.textContent));
+  expect(await line()).toEqual(["Ran 3 commands", "Changed 3 files+50−4"]);
+  await click("button.fold");
+  await until("its steps show", () => document.querySelectorAll(".grow.on .in1").length === 3);
+  const rows = () => page.run(() => [...document.querySelectorAll(".in1")].map((it) => [it.querySelector(".wk")!, it.querySelector(".cmd"), it.querySelector(".lnc")].map((one) => one?.textContent ?? "").join("|")));
+  expect(await rows()).toEqual(["Look around|cargo bench --bench import|", "Edit the router|router.rs|+5−2", "Rename it|3 files|+45−2"]);
+  await isLevel("files that changed");
+  await click("button.in1", "Edit the router");
+  await until("its diff shows, and the command under it", () => !!document.querySelector(".grow.on .dfb .ln.a") && [...document.querySelectorAll(".eds .in1")].length === 1);
+  const box = await page.run(() => document.querySelector<HTMLElement>(".dfb")!.offsetHeight);
+  expect(box).toBeGreaterThan(100);
+  expect(box).toBeLessThanOrEqual(420);
+  await click("button.in1", "Edit the router");
+  await click("button.in1", "Rename it");
+  await until("each file has a row", () => document.querySelectorAll(".eds .fr").length === 3);
+  await click(".eds button.in1", "tests/limits.rs");
+  await until("it opens to its own", () => !!document.querySelector(".eds .step .grow.on .dfb .ln.a"));
+  await click(".eds .fr:has([aria-expanded=true]) .tch");
+  await until("the panel shows it", () => !!document.querySelector('[aria-label="The lines of tests/limits.rs"]'));
+});
+
 test("what Servo says of the session has an icon for each subject", async () => {
   await open("scene=notes");
   const icons = await page.run(() => [...document.querySelectorAll(".plm")].map((it) => it.querySelector("path")?.getAttribute("d") ?? ""));

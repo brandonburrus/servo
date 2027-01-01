@@ -10,6 +10,7 @@ import { type Steps, answered, begun, inWords, wordsIn } from "./steps";
 import { Canvases } from "./canvases";
 import { Changes, withoutSession } from "./changes";
 import type { Desk, Handoff } from "./desk";
+import { CommandEdits, callsIn } from "./command-edits";
 import { FlowRun } from "./flow-run";
 import { Files, isElsewhere, plainPath } from "./files";
 import { Find } from "./find";
@@ -161,6 +162,21 @@ export class Conversation extends Store {
   readonly changes = new Changes({
     ask: (method, params) => (this.isNew ? withoutSession(this.server, this.cwd, method, params) as Promise<never> : this.inSession.ask(method, params)),
   });
+  /** What its commands changed. A session that is only looked at is not started for it. */
+  readonly commandEdits = new CommandEdits({
+    ask: async (method, params) => {
+      // Not by `open`, which would count as the owner doing something with the session.
+      if (this.handle) return this.server.askIn(this.handle, method, params);
+      const id = this.session!;
+      if (method === "changes.commands") return this.server.ask("sessions.changes", { id, ...(params as Servo.ReadCommandChanges) }) as Promise<never>;
+      const { set, around } = params as Servo.ReadFileChanges;
+      return this.server.ask("sessions.file_changes", { id, file: set.files[0]!, around }) as Promise<never>;
+    },
+  }, (sets) => this.transcript.learns(sets));
+  /** A chat has no files, and what an agent did belongs to the command that started it. */
+  private seesEdits(blocks: readonly Servo.Block[]) {
+    if (!this.isChat && !this.inside && this.session) this.commandEdits.look(callsIn(blocks));
+  }
   readonly branches = new Branches((method, params) => this.server.ask(method, params as Servo.ListBranches & Servo.SwitchBranch), () => (this.isChat ? null : this.cwd));
   readonly files: Files;
   /** What the model and the owner browse beside it, in an app that can. A chat has none. */
@@ -547,6 +563,7 @@ export class Conversation extends Store {
     blocks.forEach(this.arrives);
     this.plan = plan ?? null;
     this.transcript.show(blocks, older, waiting);
+    this.seesEdits(blocks);
     this.isLoaded = true;
     this.isComing = false;
     this.read();
@@ -662,6 +679,10 @@ export class Conversation extends Store {
     if (draft) this.write([draft, this.draft].filter(Boolean).join("\n\n"), "undone");
   }
 
+  private putOlder(blocks: Servo.Block[], hasMore: boolean) {
+    this.transcript.putOlder(blocks, hasMore);
+    this.seesEdits(blocks);
+  }
   /** Load the blocks before the first one. */
   loadOlder() {
     const first = this.transcript.oldest;
@@ -670,7 +691,7 @@ export class Conversation extends Store {
       this.isLoadingOlder = false;
       // Another page may have come instead, after the session was opened.
       if (!(it instanceof Problem) && this.transcript.oldest === first)
-        this.transcript.putOlder(it.blocks, !!it.older);
+        this.putOlder(it.blocks, !!it.older);
       this.changed();
     };
     this.isLoadingOlder = true;
@@ -701,7 +722,7 @@ export class Conversation extends Store {
             this.fail(it);
             return done();
           }
-          if (this.transcript.oldest === first) this.transcript.putOlder(it.blocks, !!it.older && it.blocks.length > 0);
+          if (this.transcript.oldest === first) this.putOlder(it.blocks, !!it.older && it.blocks.length > 0);
           next();
         }, PAGE);
       };
@@ -1069,6 +1090,7 @@ export class Conversation extends Store {
         const block = params as Servo.Block;
         this.arrives(block);
         this.transcript.put(block);
+        this.seesEdits([block]);
         this.read();
         if (block.state === "done" && ASKS_AFTER.has(block.kind)) this.refresh();
         if (block.state === "done" && WRITES.has(block.kind)) this.filesChanged();
@@ -1235,6 +1257,11 @@ export class Conversation extends Store {
     this.tab = tab ?? this.tab;
     if (is && tab === "Terminal") this.terminals?.opened();
     this.changed();
+  }
+  /** Show a file in the panel, among all that the session changed. */
+  showChanged(path: string) {
+    this.changes.seek(path);
+    this.showPanel(true, "Changes");
   }
   /** It has no side panel until there is a reason for one again. */
   shutPanel() {

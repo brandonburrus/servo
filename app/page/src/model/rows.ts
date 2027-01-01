@@ -1,5 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { BLOCK_PLACES } from "servo-protocol";
+import { type Edited, editOf } from "./command-edits";
 import { type Step, Steps } from "./pace";
 import * as Words from "./words";
 
@@ -19,7 +20,7 @@ export type Row = {
   /** What a thought that goes on is at. */
   line?: string | undefined;
 } & (
-  | { kind: "block"; block: Servo.Block; isOpen: boolean; isInside: boolean }
+  | { kind: "block"; block: Servo.Block; isOpen: boolean; isInside: boolean; edited?: Edited | undefined }
   | { kind: "fold"; fold: Fold }
 );
 
@@ -48,6 +49,8 @@ export interface Held {
   line?: string | undefined;
   /** Whether it came while the app looked on, so that it shows for a moment also when it is over already. */
   isFresh?: boolean;
+  /** What it changed in files, once that is known. */
+  edited?: Edited | undefined;
 }
 
 /** `<seq>.<place>` as one number. */
@@ -160,7 +163,7 @@ function single(held: Held, isOpen: boolean, isInside: boolean, isFold: boolean)
   return {
     id: idOf(held.order, isFold), order: held.order, last: held.order, isFold, isNow: false,
     revision: `${held.revision}${isOpen ? "o" : ""}${isInside ? "i" : ""}`,
-    kind: "block", block: shownOf(held), isOpen, isInside, line: held.line,
+    kind: "block", block: shownOf(held), isOpen, isInside, line: held.line, edited: held.edited,
   };
 }
 
@@ -219,13 +222,14 @@ export function rowsOf(
       return;
     }
     const counts = done.reduce<Servo.Counts>((all, it) => sum(all, it.block.counts ?? {}), {});
+    const edit = editOf(done.flatMap((it) => it.edited ?? []));
     const times = done.map((it) => tookOf(it.block)).filter((it) => it !== null);
     rows.push({
       id: idOf(first.order, true), order: first.order, last: done.at(-1)!.order, isFold: true, isNow: false,
       revision: `${isOpen ? "o" : ""}${done.map((it) => it.revision).join()}`,
       kind: "fold",
       fold: {
-        line: Words.folded(counts) || first.block.text, parts: Words.parts(counts),
+        line: Words.folded(counts) || first.block.text, parts: [...Words.parts(counts), ...(edit ? [Words.edited(edit)] : [])],
         tookMs: times.length ? times.reduce((a, b) => a + b, 0) : null, isOpen,
       },
     });

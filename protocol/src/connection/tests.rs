@@ -39,7 +39,7 @@ fn the_greeting_is_pinned() {
     called(
         &Hello::new(ClientKind::Surface, "0.12.0"),
         "hello",
-        json!({"protocol": 8, "version": "0.12.0", "client": "surface"}),
+        json!({"protocol": 9, "version": "0.12.0", "client": "surface"}),
     );
     shaped(
         &Welcome::new(
@@ -53,7 +53,7 @@ fn the_greeting_is_pinned() {
                 .with_slash(1),
         ),
         json!({
-            "protocol": 8,
+            "protocol": 9,
             "version": "0.12.0",
             "session_id": "s",
             "running": {"turn": true, "queued": 2, "jobs": 1, "agents": 3, "slash": 1},
@@ -64,9 +64,9 @@ fn the_greeting_is_pinned() {
 
 #[test]
 fn a_greeting_from_a_later_version_is_still_read() {
-    let later = json!({"protocol": 9, "version": "9.0.0", "client": "surface", "env": {"A": "b"}});
+    let later = json!({"protocol": 10, "version": "9.0.0", "client": "surface", "env": {"A": "b"}});
     let hello: Hello = serde_json::from_value(later).unwrap();
-    assert_eq!((hello.protocol, hello.version.as_str()), (9, "9.0.0"));
+    assert_eq!((hello.protocol, hello.version.as_str()), (10, "9.0.0"));
 }
 
 #[test]

@@ -453,8 +453,9 @@ pub trait ChangeSource: Send + Sync {
     async fn hunks(&self, session: &dyn SessionOps, set: &ChangeSet, file: usize, around: u32) -> Result<FileDiff>;
     async fn causes(&self, session: &dyn SessionOps, paths: &[String])       // oldest first
         -> Option<Vec<Option<Vec<ChangeCause>>>>;                            // None: not known
+    async fn commands(&self, session: &dyn SessionOps, calls: &[String]) -> Result<Vec<ChangeSet>>; // a set for each that changed a file
 }
-pub enum ChangeView { Turn, OneTurn { turn_id: TurnId }, Session, Uncommitted, Branch, Agent { id: String } } // OneTurn: the last two turns, in no list
+pub enum ChangeView { Turn, OneTurn { turn_id: TurnId }, Command { call: String }, Session, Uncommitted, Branch, Agent { id: String } } // OneTurn: the last two turns. Neither it nor Command is in a list
 pub struct ChangeSet { pub view: ChangeView, pub about: String, pub files: Vec<ChangedFile>, pub notes: Vec<String> }
 pub struct ChangedFile {
     pub path: String, pub renamed_from: Option<String>,
@@ -491,6 +492,9 @@ pub struct SpendingMessage { pub id: MsgId, pub text: String }
 
 - `Registry::change_source` registers one, and each view is given by the first source that has it.
   `changes::git` compares two trees for a source that has them in a git repository.
+- **What each command changed** is what differs between its restore point and the state before it. `checkpoints` answers for the commands that `/undo` can
+  go back to (`max_history`, 50 by default), with two runs of git for all of them, and waits until the files are kept as the last one left them. A command whose files git has pruned is left out, and so are two calls with the same id. A surface reads it
+  with `command_changes`, or `changes.commands` over a connection.
 - A surface reads them with `change_views`, `changes`, and `file_changes` of `SessionDriver`, and over a
   [connection](detached-sessions.md) with `changes.views`, `changes`, and `changes.file`. All of them
   answer while a turn runs. A set that comes back from a surface is checked: a name in it that

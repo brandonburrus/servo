@@ -1,4 +1,5 @@
 import type * as Servo from "servo-protocol";
+import type { Edited } from "./command-edits";
 import * as Pace from "./pace";
 import {
   type Detail, type Held, type Row, idOf, opens, orderOf, rowsOf, stepOf, waits,
@@ -20,6 +21,12 @@ export class Transcript extends Store {
   /** The block that stands open while something in it is shown, such as what was found. */
   private peeked: number | null = null;
   private revision = 0;
+  /** What commands changed in files, by their calls. */
+  private edits = new Map<string, Edited>();
+  /** Which block each call belongs to. A provider may use an id again, and then nobody can tell whose files they are. */
+  private callers = new Map<string, number>();
+  private shared = new Set<string>();
+  private hasNewShared = false;
   private steps = new Pace.Steps();
   private thought: Pace.Thought | null = null;
   private text: Pace.Text | null = null;
@@ -120,6 +127,22 @@ export class Transcript extends Store {
     this.lay();
     this.wait();
   }
+
+  /** What commands changed in files, which is told after them. */
+  learns(sets: Edited[]) {
+    for (const it of sets) if (it.view.kind === "command") this.edits.set(it.view.call, it);
+    this.tellsEdits();
+    this.lay();
+  }
+  private tellsEdits() {
+    for (const held of this.blocks) {
+      const edited = this.editedBy(held.block);
+      if (edited === held.edited) continue;
+      held.edited = edited;
+      held.revision = this.revision += 1;
+    }
+  }
+  private editedBy = (it: Servo.Block) => (it.kind === "command" && it.call_id && !this.shared.has(it.call_id) ? this.edits.get(it.call_id) : undefined);
 
   grow(text: Servo.ViewText) {
     const order = orderOf(text.id);
@@ -267,7 +290,15 @@ export class Transcript extends Store {
     this.before.delete(block.order);
     if (waits(block)) this.asking.add(block.order);
     else this.asking.delete(block.order);
-    const held: Held = { block, order: block.order, revision: (this.revision += 1), behind: 0 };
+    if (block.kind === "command" && block.call_id) {
+      const caller = this.callers.get(block.call_id);
+      if (caller === undefined) this.callers.set(block.call_id, block.order);
+      else if (caller !== block.order && !this.shared.has(block.call_id)) {
+        this.shared.add(block.call_id);
+        this.hasNewShared = true;
+      }
+    }
+    const held: Held = { block, order: block.order, revision: (this.revision += 1), behind: 0, edited: this.editedBy(block) };
     if (block.state === "live" && block.kind === "thought") {
       this.think(held, block.markdown);
       if (this.thought?.line) held.line = this.thought.line.text;
@@ -278,6 +309,10 @@ export class Transcript extends Store {
   }
 
   private lay() {
+    if (this.hasNewShared) {
+      this.hasNewShared = false;
+      this.tellsEdits();
+    }
     // Where nothing folds, each step has a line of its own.
     const steps = this.isPaced && this._detail.folds ? this.steps : null;
     steps?.see(stepOf(this.blocks, steps), this.now());

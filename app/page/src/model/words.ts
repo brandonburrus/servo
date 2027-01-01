@@ -80,13 +80,25 @@ export function sized(bytes: number): string {
 
 export type Kind =
   | "thought" | "command" | "job" | "question" | "skill" | "memory" | "mcp" | "agent" | "hook"
-  | "browser" | "picture" | "download";
+  | "browser" | "picture" | "download" | "new" | "edit" | "gone" | "files";
 
 /** One part of the line that stands for folded blocks, such as `Ran 3 commands`. */
 export interface Part {
   kind: Kind;
   text: string;
+  /** The lines that came and went, for files that changed. */
+  lines?: Servo.LineCounts;
 }
+
+/** What commands changed in files: whether all of them are new or gone, how many there are, and their lines. */
+export interface Edit {
+  kind: "new" | "edit" | "gone";
+  files: number;
+  counts: Servo.LineCounts;
+}
+const filesOf = (n: number) => (n === 1 ? "1 file" : `${n.toLocaleString("en-US")} files`);
+export const edited = ({ kind, files, counts }: Edit): Part =>
+  ({ kind, text: `${kind === "new" ? "Created" : kind === "gone" ? "Deleted" : "Changed"} ${filesOf(files)}`, lines: counts });
 
 export function parts(counts: Servo.Counts): Part[] {
   const out: Part[] = [];

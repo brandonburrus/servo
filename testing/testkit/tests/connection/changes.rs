@@ -1,7 +1,9 @@
 //! Reading what changed in the files, over a connection.
 
 use servo_agent_core::ChangeSources;
-use servo_agent_plugin_sdk::protocol::connection::{ReadChangeViews, ReadChanges, ReadFileChanges};
+use servo_agent_plugin_sdk::protocol::connection::{
+    ReadChangeViews, ReadChanges, ReadCommandChanges, ReadFileChanges,
+};
 use servo_agent_plugin_sdk::{
     ChangeSet, ChangeSource, ChangeStatus, ChangeView, ChangedFile, FileDiff, Registry,
 };
@@ -38,6 +40,11 @@ impl ChangeSource for Two {
             _ => FileDiff::TooLarge,
         })
     }
+
+    async fn commands(&self, _: &dyn SessionOps, calls: &[String]) -> Result<Vec<ChangeSet>> {
+        let set = |call: &String| ChangeSet::new(ChangeView::command(call), "by it", Vec::new());
+        Ok(calls.iter().map(set).collect())
+    }
 }
 
 #[tokio::test]
@@ -63,6 +70,10 @@ async fn a_surface_reads_the_views_the_files_and_one_file_while_a_turn_runs() {
     let second = set.only(1).expect("two files");
     let read = surface.client.call(ReadFileChanges::new(second)).await;
     assert_eq!(read.expect("the file"), FileDiff::Binary);
+
+    let asked = ReadCommandChanges::new(vec!["call_1".to_owned()]);
+    let sets = surface.client.call(asked).await.expect("the commands").sets;
+    assert_eq!(sets[0].view, ChangeView::command("call_1"));
 
     let refused = surface
         .client
