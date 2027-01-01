@@ -144,7 +144,7 @@ export class SceneHost implements Host {
         if (waits) return waits;
         if (name === "slash.run" && given.name === "plan" && scene.plan?.state === "working") return void this.ask("ui.page", planPage);
         if (name === "slash.run") this.isUndoing = given.name === "undo";
-        return this.tree(method, given) ?? files(method, given) ?? (this.isUndoing || name.startsWith("changes") ? this.changes : this.commands)(name, given);
+        return this.tree(method, given) ?? files(method, given) ?? (this.isUndoing || /^(changes|workspaces\.(file_)?changes$)/.test(name) ? this.changes : this.commands)(name, given);
       }
     }
   }

@@ -83,6 +83,48 @@ fn a_trusted_project_switches_its_branch() {
 }
 
 #[test]
+fn what_is_not_committed_can_be_read_without_a_session() {
+    at_home(
+        "rpc::tests::branching::what_is_not_committed_can_be_read_without_a_session",
+        |root| async move {
+            let project = project(&root);
+            std::fs::write(project.join("README"), "changed\n").expect("written");
+            std::fs::write(project.join("docs/new.md"), "new\n").expect("written");
+            let before = git_in(&project, &["status", "--porcelain"]);
+            let mut other = Other::greeting(&app(&root)).await;
+            let ask = json!({"folder": project.join("docs")});
+            let code = refused(&mut other, "workspaces.changes", ask.clone()).await;
+            assert_eq!(code, "untrusted");
+            trust(&root, &project);
+
+            let read = other.call("workspaces.changes", ask).await;
+            let set = &read["result"];
+            assert_eq!(set["root"], json!(project), "{read}");
+            assert_eq!(set["view"]["kind"], "uncommitted", "{read}");
+            let files = set["files"].as_array().expect("files");
+            let paths: Vec<_> = files.iter().map(|file| &file["path"]).collect();
+            assert_eq!(paths, ["README", "docs/new.md"], "{read}");
+            let ask = json!({"folder": project, "file": files[0]});
+            let diff = other.call("workspaces.file_changes", ask).await;
+            let lines = diff["result"]["hunks"][0]["lines"].as_array();
+            let lines = lines.unwrap_or_else(|| panic!("{diff}"));
+            let new = json!({"side": "after", "text": "changed"});
+            assert!(lines.contains(&new), "{diff}");
+            assert_eq!(git_in(&project, &["status", "--porcelain"]), before);
+
+            let plain = root.canonicalize().expect("a folder").join("plain");
+            std::fs::create_dir(&plain).expect("a folder");
+            let ask = json!({"folder": plain});
+            let code = refused(&mut other, "workspaces.changes", ask.clone()).await;
+            assert_eq!(code, "denied", "the app did not open it");
+            other.call("folders.open", json!({"path": plain})).await;
+            let code = refused(&mut other, "workspaces.changes", ask).await;
+            assert_eq!(code, "invalid", "it has no repository");
+        },
+    );
+}
+
+#[test]
 fn only_folders_the_app_may_read_have_branches() {
     at_home(
         "rpc::tests::branching::only_folders_the_app_may_read_have_branches",
