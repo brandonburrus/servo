@@ -211,6 +211,8 @@ A workspace is such a `root` with what the owner calls it.
   is only `remote`. One that another worktree is on is left out, and `worktrees` has the `path` and `branch` of each such worktree that is there. With `changes` it also has how many files are `changed`, for a trusted project.
 - **`workspaces.switch`** takes `folder` and `branch`, and `new` to make it first. It answers what `workspaces.branches` does. A new branch keeps what is not committed, and a switch is refused
   when something is not. It is refused with `untrusted` for a project that is not trusted, since its hooks run, and with `busy` while a session is at work in that checkout.
+- **`workspaces.changes`** takes `folder`, and answers what is not committed there as `changes` does in a session for that [view](visibility.md#diff), so that an app can show it before a session begins. **`workspaces.file_changes`** takes
+  the `folder`, one `file` of that answer, and `around`, and answers what `changes.file` does. Both are refused with `untrusted` for a project that is not trusted, and with `invalid` outside of a repository.
 - **`workspaces.references`** takes `root` and the `typed` digits, and answers what `complete` does in a session for a `#`, for a message that starts one. It answers at once with
   what is known, and an app asks again while `reading` is there. A project that is not trusted has none.
 - **`workspaces.pulls`** takes `root` and answers `pulls`, the newest one of each branch: `branch`, `number`, `title`,

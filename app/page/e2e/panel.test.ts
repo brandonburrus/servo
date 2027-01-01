@@ -166,6 +166,47 @@ test("changes show the lines around them, and the others on one line", () =>
     await until("the shell has it", () => app.shell.asked.includes(`drag ${realpathSync(app.world.project)}/src/deep/inner.ts`));
   }));
 
+test("a new session shows what is not committed, and its first message starts with no changes", () =>
+  inApp({ files: FILES, size: [1500, 860], replies: [{ text: "Hello." }, { text: "Hello again." }] }, async (app) => {
+    const { project } = app.world;
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b.c", ...args], { cwd: project, stdio: "ignore" });
+    git("init", "--initial-branch=main");
+    git("add", ".");
+    git("commit", "-m", "first");
+    git("branch", "other");
+    writeFileSync(join(project, "src/main.ts"), "export const own = 1;\n");
+    const isEmpty = () => app.until("nothing stands here", () => document.body.innerText.includes("What this session changes stands here."));
+    app.shell.menu("changes");
+    // Git's own files can run commands, and nobody trusted the folder.
+    await isEmpty();
+    await app.send("Hi");
+    await app.click(".ask button", "Trust this folder");
+    await app.says("Hello.");
+    app.shell.menu("new");
+    await app.box("h2", "New session in work");
+    app.shell.menu("changes");
+    await app.box(".nd", "main.ts");
+    await app.box(".ln.a", "");
+    await app.box('button[aria-expanded="false"]', "Uncommitted");
+    // What keeps the owner from going to another branch is in view.
+    await app.click('button[aria-label^="Branch "]');
+    await app.click(".opt", "other");
+    await app.until("it is refused", () => document.body.innerText.includes("Uncommitted changes would be stranded: src/main.ts"));
+    expect(await app.isThere(".nd", "main.ts")).toBe(true);
+    // A new worktree starts from the commit.
+    await app.click('button[aria-label^="Branch "]');
+    await app.click(".opt", "Work in a new worktree");
+    await app.page.press("Escape");
+    await isEmpty();
+    await app.click('button[aria-label^="Branch "]');
+    await app.click(".opt", "Work in a new worktree");
+    await app.page.press("Escape");
+    await app.box(".nd", "main.ts");
+    await app.send("Hi again");
+    await app.says("Hello again.");
+    await app.until("the session changed nothing", () => document.body.innerText.includes("No file is different."));
+  }));
+
 test("a git pull is no change of the session, and an edit beside it is", () =>
   inApp({ files: FILES, replies: [{ text: "Hello." }] }, async (app) => {
     const { project } = app.world;

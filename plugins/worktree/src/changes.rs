@@ -1,12 +1,12 @@
 //! What is not committed, what a branch changed, and what an agent changed in its own
 //! worktree, for a screen that shows it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    ChangeSet, ChangeSource, ChangeView, Error, FileDiff, Result, SessionCtx, SessionEndAnswer,
-    SessionEndHook, SessionEndInput, SessionOps,
+    ChangeSet, ChangeSource, ChangeView, ChangedFile, Error, FileDiff, Result, SessionCtx,
+    SessionEndAnswer, SessionEndHook, SessionEndInput, SessionOps,
 };
 
 use crate::ID;
@@ -49,6 +49,37 @@ fn about(from: &From, agent: &str) -> String {
             format!("Agent {agent}'s copy is gone. This is what it left on its branch.")
         }
     }
+}
+
+fn no_checkout() -> Refusal {
+    Refusal::new("this folder is not in a git checkout")
+}
+
+/// What is not committed in the checkout around `folder`, where no session has to be.
+/// `dir` is a private folder that keeps what the comparison needs, for one checkout alone.
+///
+/// # Errors
+///
+/// `folder` is in no checkout, or git refused.
+pub fn uncommitted(folder: &Path, dir: &Path) -> std::result::Result<ChangeSet, Refusal> {
+    let compared = Compared::at(folder, dir).ok_or_else(no_checkout)?;
+    let Difference { files, from, root } = compared.uncommitted()?;
+    Ok(ChangeSet::new(ChangeView::Uncommitted, about(&from, ""), files).with_root(root))
+}
+
+/// How one of the files that [`uncommitted`] found differs, with the same `folder` and `dir`.
+///
+/// # Errors
+///
+/// `folder` is in no checkout, or the file's content cannot be read any more.
+pub fn uncommitted_file(
+    folder: &Path,
+    dir: &Path,
+    file: &ChangedFile,
+    around: u32,
+) -> std::result::Result<FileDiff, Refusal> {
+    let compared = Compared::at(folder, dir).ok_or_else(no_checkout)?;
+    compared.hunks(file, around)
 }
 
 #[async_trait]
