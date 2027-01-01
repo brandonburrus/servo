@@ -102,6 +102,6 @@ export class Memories extends Store {
   }
   /** Bring back what reflection changed. */
   async undo(it: Servo.LearnedMemory) {
-    return this.does("Took the memory back", () => this.ask(it, { do: "undo" }), null, it);
+    return this.does("Took the memory back", () => this.ask(it, { do: "undo", learned: true }), null, it);
   }
 }

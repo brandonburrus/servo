@@ -45,7 +45,9 @@ fn here() -> Here {
     fs::write(root.join("AGENTS.md"), AGENTS).unwrap();
     repository(&root);
     Here {
-        repository: Repository::at(&root, &home.path().join("commits")).unwrap(),
+        repository: Repository::at(&root, &home.path().join("commits"))
+            .unwrap()
+            .unwrap(),
         root,
         _home: home,
     }
@@ -150,6 +152,48 @@ fn a_new_branch_starts_from_what_github_has() {
 }
 
 #[test]
+fn a_line_that_is_only_in_the_open_files_does_not_go_along() {
+    let here = here();
+    let own = format!("{AGENTS}- Mine alone\n");
+    for (place, new) in [
+        ("after it", format!("{own}- Use pnpm\n")),
+        ("before it", format!("{AGENTS}- Use pnpm\n- Mine alone\n")),
+    ] {
+        let edit = here.edit("AGENTS.md", Some(&own), &new);
+        let (branch, _) = here.repository.add(To::New, "a", &[edit], "m").unwrap();
+        let says = git(&here.root, &["show", &format!("{branch}:AGENTS.md")]);
+        assert_eq!(says, format!("{AGENTS}- Use pnpm"), "{place}");
+    }
+}
+
+#[test]
+fn another_name_for_a_branch_is_left_alone() {
+    let here = here();
+    let own = &here.repository;
+    let (branch, commit) = own.add(To::New, "a", &[here.adds("a")], "m").unwrap();
+    git(&here.root, &["update-ref", "refs/heads/mine", &commit]);
+    let named = format!("refs/heads/{branch}");
+    git(&here.root, &["symbolic-ref", &named, "refs/heads/mine"]);
+    assert!(!own.takes_more(&branch));
+    let why = own.take_back(&branch, &commit, true).unwrap_err();
+    assert_eq!(why, format!("{branch} is another branch now"));
+    assert_eq!(git(&here.root, &["rev-parse", "mine"]), commit);
+}
+
+#[test]
+fn a_default_branch_that_was_renamed_is_not_used() {
+    let here = here();
+    let head = ["symbolic-ref", "refs/remotes/origin/HEAD"];
+    git(&here.root, &[head[0], head[1], "refs/remotes/origin/gone"]);
+    assert_eq!(here.repository.default_branch(), None);
+    git(
+        &here.root,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    assert_eq!(here.repository.default_branch().as_deref(), Some("main"));
+}
+
+#[test]
 fn what_does_not_fit_the_branch_is_refused() {
     let here = here();
     let add = |edit: Edit| here.repository.add(To::New, "a", &[edit], "m").unwrap_err();
@@ -236,7 +280,7 @@ fn a_commit_is_read_as_it_is_made_again() {
     let edits = [here.adds("Use pnpm")];
     let (branch, commit) = own.add(To::New, "a", &edits, "Add it\n\nWhy\n").unwrap();
     assert_eq!(own.tip(&branch).unwrap(), commit);
-    let commits = own.to_push(&commit).unwrap();
+    let commits = own.to_push(&commit, std::slice::from_ref(&commit)).unwrap();
     let [read] = &commits[..] else {
         panic!("{commits:?}");
     };
@@ -266,7 +310,10 @@ fn a_commit_is_read_as_it_is_made_again() {
             "--date=2026-01-01T00:00:00+02:00",
         ],
     );
-    let why = own.to_push(&own.tip(&branch).unwrap()).unwrap_err();
+    let tip = own.tip(&branch).unwrap();
+    let why = own.to_push(&tip, &[commit.clone()]).unwrap_err();
+    assert!(why.contains("that you did not accept here"), "{why}");
+    let why = own.to_push(&tip, &[commit, tip.clone()]).unwrap_err();
     assert!(why.starts_with("Servo did not make the commit"), "{why}");
 }
 

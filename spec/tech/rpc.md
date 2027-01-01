@@ -403,7 +403,7 @@ What `/memory` and `/reflect` show and do, for all projects that an app has open
 | Call | It gets | It gives |
 |---|---|---|
 | `memories.list` | `cwds` | The `memories` of these projects and those for every project, each with its words, who saved it, when, whether it is `important`, and what it is now as `seen`. Beside them those that wait for the owner, as `waiting` |
-| `memories.change` | `name`, `cwd?` or `everywhere`, `to`, `seen?` | `{}`. `to` is to `approve`, `decline`, `edit`, `mark`, `move`, `remove`, or `undo` it, or to have it `ask` once more. When `seen` is not what is there, nothing changes |
+| `memories.change` | `name`, `cwd?` or `everywhere`, `to`, `seen?` | `{}`. `to` is to `approve`, `decline`, `edit`, `mark`, `move`, `remove`, or `undo` it, or to have it `ask` once more. When `seen` is not what is there, nothing changes. `undo` with `learned` only takes back what reflection changed. Text with a secret that Servo knows is not saved, and a memory that holds one is not edited this way, since the app has it without the secret |
 | `reflection.read` | `cwds` | The owner's settings, what today cost, the suggestions that wait and were accepted, how many come `later`, what changed in the memories, and the sessions that were read |
 | `reflection.suggestion` | `cwd`, `id` | One with its exact change for each file, its evidence, the steps of a workflow, the [places](reflection.md#where-an-accepted-change-goes) it can go to, and what it is now as `seen` |
 | `reflection.decide` | `cwd`, `id`, `decision`, `seen?` | Where it went, as `made`. `decision` is to `accept` it at a place, which needs `seen`, to `decline` or `edit` it, or to `take_back` what was decided |

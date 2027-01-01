@@ -19,7 +19,7 @@ const CWD: &str = "/work/shop";
 /// Ask for a change to the note `name` of the project, or for every project.
 fn ask(memories: &Memories, name: &str, seen: &str, to: MemoryTo) -> Result<(), String> {
     let asked = ChangeMemory::new(Some(CWD.into()), name, to);
-    memories.change(&asked.with_seen(Some(seen.to_owned())))
+    memories.change(&asked.with_seen(Some(seen.to_owned())), &str::to_owned)
 }
 
 fn project(memories: &Memories) -> OwnMemories {
@@ -70,14 +70,14 @@ fn the_owner_changes_what_they_have_in_front_of_them() {
     assert!(project(&memories).memories[0].important);
     ask(&memories, "a", &now.seen, MemoryTo::Remove).unwrap();
     assert!(project(&memories).memories.is_empty());
-    ask(&memories, "a", &now.seen, MemoryTo::Undo).unwrap();
+    ask(&memories, "a", &now.seen, MemoryTo::Undo { learned: false }).unwrap();
     assert_eq!(project(&memories).memories[0].about, "New");
 
     ask(&memories, "a", &now.seen, MemoryTo::Move).unwrap();
     assert!(project(&memories).memories.is_empty());
     let back = ChangeMemory::new(Some(CWD.into()), "a", MemoryTo::Move);
     let back = back.with_everywhere(true).with_seen(Some(now.seen));
-    memories.change(&back).unwrap();
+    memories.change(&back, &str::to_owned).unwrap();
     assert_eq!(project(&memories).memories.len(), 1);
 }
 
@@ -128,4 +128,45 @@ fn a_decision_can_be_taken_back() {
         }
         ask(&memories, name, "", MemoryTo::Ask).unwrap_err();
     }
+}
+
+#[test]
+fn a_memory_with_a_secret_is_not_written_back_without_it() {
+    let home = tempfile::tempdir().unwrap();
+    let memories = memories(home.path());
+    save(&memories, Scope::Project, "a", "The password is hunter2");
+    save(&memories, Scope::Project, "b", "Here");
+    let change = |name: &str, about: &str| {
+        let all = project(&memories).memories;
+        let there = all.iter().find(|one| one.name == name).unwrap();
+        let to = MemoryTo::Edit {
+            about: about.to_owned(),
+            details: String::new(),
+        };
+        let asked = ChangeMemory::new(Some(CWD.into()), name, to);
+        let asked = asked.with_seen(Some(there.seen.clone()));
+        memories.change(&asked, &|text| text.replace("hunter2", "[hidden]"))
+    };
+    let why = change("a", "The password is [hidden]!").unwrap_err();
+    assert!(why.contains("in this memory"), "{why}");
+    let why = change("b", "It is hunter2").unwrap_err();
+    assert!(why.ends_with("so it is not saved"), "{why}");
+    change("b", "There").unwrap();
+}
+
+#[test]
+fn what_was_learned_is_undone_only_while_nothing_came_after_it() {
+    let home = tempfile::tempdir().unwrap();
+    let memories = memories(home.path());
+    save(&memories, Scope::Project, "a", "Mine");
+    let now = project(&memories).memories.remove(0);
+    let why = ask(&memories, "a", &now.seen, MemoryTo::Undo { learned: true }).unwrap_err();
+    assert_eq!(why, "It changed meanwhile, so look at it again");
+    for to in [
+        MemoryTo::Undo { learned: false },
+        MemoryTo::Mark { important: true },
+    ] {
+        ask(&memories, "a", "other", to).unwrap_err();
+    }
+    assert_eq!(project(&memories).memories, [now]);
 }

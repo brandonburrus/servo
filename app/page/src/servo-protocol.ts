@@ -6238,6 +6238,8 @@ export interface MemoryToRemove {
 /** Bring back what the last change replaced. */
 export interface MemoryToUndo {
   do: "undo";
+  /** Only when reflection made that change. */
+  learned?: boolean;
 }
 
 export interface MemoryToMark {

@@ -409,6 +409,8 @@ impl Up {
                     .to_owned(),
             );
         }
+        // One that cannot be read is not the same as none.
+        self.reflection.look_for_repository()?;
         let to = match offer.branch {
             Some(_) => self.to,
             None => SuggestionPlace::OpenFiles,

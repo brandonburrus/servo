@@ -93,12 +93,16 @@ impl Memories {
         self.of_scope(Scope::Everywhere, None)
     }
 
-    /// Change one as the owner asks.
+    /// Change one as the owner asks. `redact` takes the secrets that Servo knows out of a text.
     ///
     /// # Errors
     ///
     /// Nothing was changed, for the reason that it gives.
-    pub fn change(&self, asked: &ChangeMemory) -> Result<(), String> {
+    pub fn change(
+        &self,
+        asked: &ChangeMemory,
+        redact: &dyn Fn(&str) -> String,
+    ) -> Result<(), String> {
         if !is_name(&asked.name) {
             return Err(trouble(&Problem::Unknown));
         }
@@ -109,6 +113,20 @@ impl Memories {
         let key = Key::new(scope, &asked.name);
         if let MemoryTo::Edit { about, details } = &asked.to {
             fits(about, details)?;
+            let has_secret = |text: &str| redact(text) != text;
+            if has_secret(about) || has_secret(details) {
+                return Err("There is a password or a key in it, so it is not saved".to_owned());
+            }
+            let there = self.0.find(&asked.name, Some(scope));
+            let there = there.map_err(|problem| trouble(&problem))?;
+            // What the app shows of such a note is not all of it.
+            if there.is_some_and(|it| has_secret(&it.note.about) || has_secret(&it.note.details)) {
+                return Err(
+                    "There is a password or a key in this memory. Edit it with /memory in a \
+                     terminal, or remove it"
+                        .to_owned(),
+                );
+            }
         }
         self.make(&key, asked).map_err(|problem| trouble(&problem))
     }
@@ -137,6 +155,11 @@ impl Memories {
                 false => Err(Problem::Changed(Some(Box::new(there)))),
             }
         };
+        // A removed one has nothing to be seen.
+        let as_seen = || match (&asked.seen, store.find(&key.name, Some(key.scope))?) {
+            (Some(_), Some(_)) => there().map(drop),
+            _ => Ok(()),
+        };
         match &asked.to {
             MemoryTo::Approve => settle(true),
             MemoryTo::Decline => settle(false),
@@ -155,8 +178,15 @@ impl Memories {
                     .map(drop)
             }
             MemoryTo::Remove => store.drop(key, &there()?.note.digest()),
-            MemoryTo::Undo => store.undo(key),
-            MemoryTo::Mark { important } => store.mark(key, *important),
+            MemoryTo::Undo { learned: true } => store.undo_reflected(key),
+            MemoryTo::Undo { .. } => {
+                as_seen()?;
+                store.undo(key)
+            }
+            MemoryTo::Mark { important } => {
+                as_seen()?;
+                store.mark(key, *important)
+            }
             MemoryTo::Move => {
                 there()?;
                 store.shift(key).map(drop)

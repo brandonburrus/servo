@@ -70,8 +70,9 @@ pub(super) async fn list(app: Arc<App>, asked: ListMemories) -> Result<OwnMemori
 pub(super) async fn change(app: Arc<App>, asked: ChangeMemory) -> Result<EmptyResult> {
     for_a_person("no memory is changed").map_err(refused)?;
     beside(move || {
-        let (memories, _) = app.memories(asked.cwd.as_deref())?;
-        memories.change(&asked).map_err(said)?;
+        let (memories, redact) = app.memories(asked.cwd.as_deref())?;
+        let redact = |text: &str| redact.redact_text(text);
+        memories.change(&asked, &redact).map_err(said)?;
         Ok(EmptyResult::new())
     })
     .await

@@ -224,7 +224,11 @@ pub enum MemoryTo {
     },
     Remove,
     /// Bring back what the last change replaced.
-    Undo,
+    Undo {
+        /// Only when reflection made that change.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        learned: bool,
+    },
     Mark {
         important: bool,
     },

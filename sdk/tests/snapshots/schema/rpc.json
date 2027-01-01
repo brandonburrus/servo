@@ -12076,6 +12076,10 @@
             "do": {
               "const": "undo",
               "type": "string"
+            },
+            "learned": {
+              "description": "Only when reflection made that change.",
+              "type": "boolean"
             }
           },
           "required": [

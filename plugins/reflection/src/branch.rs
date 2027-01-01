@@ -5,7 +5,7 @@
 //! out. It starts from the newest state of the default branch that this computer knows. Git
 //! never uses the network here.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -78,6 +78,8 @@ struct Base {
     /// What a person calls it, such as `main`.
     name: String,
     commit: String,
+    /// Whether it is the branch of an earlier suggestion.
+    is_last: bool,
 }
 
 /// A commit as it is made again on GitHub.
@@ -103,6 +105,16 @@ pub(crate) struct Person {
     pub(crate) email: String,
     /// In seconds since the epoch.
     pub(crate) at: i64,
+}
+
+impl Base {
+    fn start(name: String, commit: String) -> Self {
+        Self {
+            name,
+            commit,
+            is_last: false,
+        }
+    }
 }
 
 type Said<T> = Result<T, String>;
@@ -172,12 +184,14 @@ pub(crate) fn body(does: &Does) -> String {
 
 impl Repository {
     /// The one that `root` is the top of a checkout of. `None` without git.
-    pub(crate) fn at(root: &Path, scratch: &Path) -> Option<Self> {
-        Checkout::at(root).ok().flatten()?;
-        Some(Self {
+    pub(crate) fn at(root: &Path, scratch: &Path) -> Said<Option<Self>> {
+        let checkout = Checkout::at(root);
+        let checkout =
+            checkout.map_err(|error| format!("The project's .git cannot be read: {error}"))?;
+        Ok(checkout.map(|_| Self {
             root: root.to_path_buf(),
             scratch: scratch.to_path_buf(),
-        })
+        }))
     }
 
     /// The branch that is checked out.
@@ -240,38 +254,35 @@ impl Repository {
     /// What `origin` takes pull requests for, such as `main`.
     pub(crate) fn default_branch(&self) -> Option<String> {
         let head = self.text(&["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
-        let named = head.ok().and_then(|head| {
-            let name = head.strip_prefix("refs/remotes/origin/")?;
-            is_branch(name).then(|| name.to_owned())
-        });
-        named.or_else(|| {
-            let is_there = |name: &&str| {
-                self.commit(&format!("refs/remotes/origin/{name}"))
+        let head = head.ok();
+        let named = head.as_deref();
+        let named = named.and_then(|head| head.strip_prefix("refs/remotes/origin/"));
+        // The one it names can have been renamed since.
+        let is_there = |name: &&str| {
+            is_branch(name)
+                && self
+                    .commit(&format!("refs/remotes/origin/{name}"))
                     .is_some()
-            };
-            ["main", "master"]
-                .into_iter()
-                .find(is_there)
-                .map(str::to_owned)
-        })
+        };
+        let mut all = named.into_iter().chain(["main", "master"]);
+        all.find(is_there).map(str::to_owned)
     }
 
     fn base(&self) -> Said<Base> {
         if let Some(name) = self.default_branch()
             && let Some(commit) = self.commit(&format!("refs/remotes/origin/{name}"))
         {
-            return Ok(Base { name, commit });
+            return Ok(Base::start(name, commit));
         }
         for name in ["main", "master"] {
             if let Some(commit) = self.commit(&format!("refs/heads/{name}")) {
-                let name = name.to_owned();
-                return Ok(Base { name, commit });
+                return Ok(Base::start(name.to_owned(), commit));
             }
         }
         let commit = self.commit("HEAD");
         let commit = commit.ok_or("The project has no commit to start a branch from")?;
         let name = self.open().unwrap_or_else(|| "the last commit".to_owned());
-        Ok(Base { name, commit })
+        Ok(Base::start(name, commit))
     }
 
     fn is_taken(&self, branch: &str) -> bool {
@@ -295,6 +306,13 @@ impl Repository {
         is_branch(branch)
             && self.commit(&format!("refs/heads/{branch}")).is_some()
             && !self.is_checked_out(branch)
+            && !self.is_another(branch)
+    }
+
+    /// Whether `branch` is only another name for one that is not Servo's.
+    fn is_another(&self, branch: &str) -> bool {
+        let named = format!("refs/heads/{branch}");
+        self.text(&["symbolic-ref", "--quiet", &named]).is_ok()
     }
 
     fn is_checked_out(&self, branch: &str) -> bool {
@@ -330,13 +348,13 @@ impl Repository {
     fn merged(
         &self,
         scratch: &Path,
-        on: &str,
+        on: &Base,
         path: &str,
         edit: &Edit,
         there: Option<&str>,
-        is_last: bool,
     ) -> Said<String> {
-        let other = match is_last {
+        let (on, other) = (&on.name, on.is_last);
+        let other = match other {
             true => "Use a new branch instead.",
             false => "Accept it into your open files instead.",
         };
@@ -346,15 +364,19 @@ impl Repository {
             (Some(_), None) => Err(format!("{on} has no file {path}. {other}")),
             (None, None) => Ok(edit.new.clone()),
             (Some(old), Some(there)) => {
-                let sides = [("there", there), ("old", old), ("new", &*edit.new)];
+                // Two lines that are only added in one place both stay.
+                let adds = path.ends_with(".md") && !removes(edit);
+                let (was, new) = match adds {
+                    true => without_own(old, &edit.new, there),
+                    false => (old.clone(), edit.new.clone()),
+                };
+                let sides = [("there", there), ("old", &*was), ("new", &*new)];
                 let mut paths = Vec::new();
                 for (name, text) in sides {
                     let file = scratch.join(name);
                     fs::write(&file, text).map_err(|error| error.to_string())?;
                     paths.push(file.to_string_lossy().into_owned());
                 }
-                // Two lines that are only added in one place both stay.
-                let adds = path.ends_with(".md") && !removes(edit);
                 let args = [
                     "merge-file",
                     if adds { "--union" } else { "--diff3" },
@@ -367,7 +389,10 @@ impl Repository {
                 ];
                 let ran = self.ran(&args, b"", None)?;
                 match (ran.success(), String::from_utf8(ran.stdout)) {
-                    (true, Ok(text)) => Ok(text),
+                    // Nothing goes along that the owner did not read as a part of this change.
+                    (true, Ok(text)) if changes(there, &text) == changes(old, &edit.new) => {
+                        Ok(text)
+                    }
                     _ => Err(format!("{path} says something else there on {on}. {other}")),
                 }
             }
@@ -392,10 +417,14 @@ impl Repository {
                     format!("{branch} is gone, or it is open somewhere. Use a new branch")
                 })?;
                 let (name, commit) = (branch.to_owned(), tip.clone());
-                (branch.to_owned(), Base { name, commit }, tip)
+                let base = Base {
+                    name,
+                    commit,
+                    is_last: true,
+                };
+                (branch.to_owned(), base, tip)
             }
         };
-        let is_last = matches!(to, To::Last(_));
         let scratch = Scratch::new(&self.scratch).map_err(|error| error.to_string())?;
         let index = scratch.0.join("index");
         self.run(&["read-tree", &base.commit], b"", Some(&index))?;
@@ -409,14 +438,7 @@ impl Repository {
                 Some((mode, text)) => (mode, Some(text)),
                 None => ("100644".to_owned(), None),
             };
-            let text = self.merged(
-                &scratch.0,
-                &base.name,
-                path,
-                edit,
-                there.as_deref(),
-                is_last,
-            )?;
+            let text = self.merged(&scratch.0, &base, path, edit, there.as_deref())?;
             let id = self.run(&["hash-object", "-w", "--stdin"], text.as_bytes(), None)?;
             let id = String::from_utf8_lossy(&id).trim().to_owned();
             let entry = format!("{mode},{id},{path}");
@@ -435,6 +457,7 @@ impl Repository {
         let why = "-m";
         let args = [
             "update-ref",
+            "--no-deref",
             why,
             "Accepted in Servo",
             &named,
@@ -450,6 +473,7 @@ impl Repository {
         match tip.flatten() {
             None => Some(format!("The branch {branch} is gone")),
             Some(tip) if tip != commit => Some(format!("{branch} has later commits")),
+            Some(_) if self.is_another(branch) => Some(format!("{branch} is another branch now")),
             Some(_) if self.is_checked_out(branch) => Some(format!("{branch} is open somewhere")),
             Some(_)
                 if self
@@ -469,11 +493,19 @@ impl Repository {
         }
         let named = format!("refs/heads/{branch}");
         match is_last {
-            true => self.run(&["update-ref", "-d", &named, commit], b"", None)?,
+            true => self.run(
+                &["update-ref", "--no-deref", "-d", &named, commit],
+                b"",
+                None,
+            )?,
             false => {
                 let parent = self.commit(&format!("{commit}^"));
                 let parent = parent.ok_or("The commit has nothing before it")?;
-                self.run(&["update-ref", &named, &parent, commit], b"", None)?
+                self.run(
+                    &["update-ref", "--no-deref", &named, &parent, commit],
+                    b"",
+                    None,
+                )?
             }
         };
         Ok(())
@@ -486,22 +518,24 @@ impl Repository {
             .ok_or_else(|| format!("The branch {branch} is gone"))
     }
 
-    /// The commits up to `tip` that `origin` has none of, the first first.
-    pub(crate) fn to_push(&self, tip: &str) -> Said<Vec<Commit>> {
+    /// The commits up to `tip` that `origin` has none of, the first first. Each has to be one
+    /// of `accepted`, or something that the owner did not accept would go along.
+    pub(crate) fn to_push(&self, tip: &str, accepted: &[String]) -> Said<Vec<Commit>> {
+        let most = format!("--max-count={}", accepted.len() + 1);
         let args = [
             "rev-list",
             "--reverse",
-            "--max-count=51",
+            &most,
             tip,
             "--not",
             "--remotes=origin",
         ];
         let ids = self.text(&args)?;
         let ids: Vec<&str> = ids.lines().collect();
-        if ids.len() > 50 {
+        if !ids.iter().all(|id| accepted.iter().any(|one| one == id)) {
             return Err(
-                "The branch starts from commits that are not on GitHub. Push it yourself, and \
-                 then create the pull request"
+                "The branch has commits that are not on GitHub and that you did not accept here. \
+                 Push it yourself, and then create the pull request"
                     .to_owned(),
             );
         }
@@ -581,8 +615,38 @@ impl Repository {
     pub(crate) fn is_pushed(&self, branch: &str, commit: &str) {
         let named = format!("refs/remotes/origin/{branch}");
         // The next fetch says it as well.
-        let _ = self.run(&["update-ref", &named, commit], b"", None);
+        let _ = self.run(&["update-ref", "--no-deref", &named, commit], b"", None);
     }
+}
+
+/// `old` and `new`, which only has more lines, without the lines of `old` that `there` does not
+/// have.
+fn without_own(old: &str, new: &str, there: &str) -> (String, String) {
+    let known: BTreeSet<&str> = there.lines().collect();
+    let mut left = old.lines().peekable();
+    let (mut was, mut now) = (String::new(), String::new());
+    for line in new.lines() {
+        let is_old = left.next_if_eq(&line).is_some();
+        for (text, has) in [(&mut was, is_old), (&mut now, true)] {
+            if has && (!is_old || known.contains(line)) {
+                text.push_str(line);
+                text.push('\n');
+            }
+        }
+    }
+    (was, now)
+}
+
+/// How many more or fewer times `new` has each line than `old`.
+fn changes<'a>(old: &'a str, new: &'a str) -> BTreeMap<&'a str, i64> {
+    let mut lines = BTreeMap::new();
+    for (text, count) in [(old, -1), (new, 1)] {
+        for line in text.lines() {
+            *lines.entry(line).or_default() += count;
+        }
+    }
+    lines.retain(|_, count| *count != 0);
+    lines
 }
 
 /// Whether `edit` takes a line away or changes one.

@@ -393,7 +393,7 @@ impl Desk {
                     own.note(&suggestion, State::Accepted, None).await?;
                     return Ok(SuggestionDecided::default());
                 }
-                let to = match own.repository() {
+                let to = match own.look_for_repository()? {
                     Some(_) => *to,
                     None => SuggestionPlace::OpenFiles,
                 };

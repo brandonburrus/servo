@@ -8,7 +8,7 @@ use crate::branch::{self, Made, Opened, Repository, To};
 use crate::kept::now;
 use crate::page::Redact;
 use crate::pass::Reflection;
-use crate::pull::{self, Words};
+use crate::pull::{self, Accepted, Words};
 use crate::suggest::{Does, Draft, Maker, State, Suggestion, says};
 
 /// What is said when what was shown is not what is there.
@@ -40,8 +40,16 @@ impl Suggestion {
 impl Reflection {
     /// The git repository of the project, when it has one.
     pub(crate) fn repository(&self) -> Option<Repository> {
+        self.look_for_repository().ok().flatten()
+    }
+
+    /// The same, where it matters whether there is none or it cannot be read.
+    pub(crate) fn look_for_repository(&self) -> Said<Option<Repository>> {
         let scratch = self.kept.folder().join(SCRATCH);
-        Repository::at(self.root.as_deref()?, &scratch)
+        match &self.root {
+            Some(root) => Repository::at(root, &scratch),
+            None => Ok(None),
+        }
     }
 
     /// What a new branch with what `does` does is called. `None` for what is in no file of the
@@ -99,7 +107,12 @@ impl Reflection {
             }
         };
         let noted = self.note(suggestion, State::Accepted, Some(made.clone()));
-        noted.await.map(|()| made)
+        if let Err(why) = noted.await {
+            // Somebody decided on it meanwhile, so nothing of this one stays.
+            self.unmake(maker, suggestion, &made).await?;
+            return Err(why);
+        }
+        Ok(made)
     }
 
     fn commit(
@@ -133,6 +146,14 @@ impl Reflection {
         made: Option<Made>,
     ) -> Said<()> {
         let kept = self.kept.change_suggestions(&self.project, |there| {
+            let as_it_was = |one: &Suggestion| {
+                one.id == suggestion.id
+                    && one.does == suggestion.does
+                    && one.state == suggestion.state
+            };
+            let Some(at) = there.iter().position(as_it_was) else {
+                return false;
+            };
             if made.is_some() {
                 // What files said before is long, and only the last change can be undone.
                 for one in there.iter_mut() {
@@ -141,14 +162,19 @@ impl Reflection {
                     }
                 }
             }
-            if let Some(one) = there.iter_mut().find(|one| one.id == suggestion.id) {
-                one.state = state;
-                one.decided = (state == State::Accepted).then(now);
-                one.made = made;
-            }
+            let one = &mut there[at];
+            one.state = state;
+            one.decided = (state == State::Accepted).then(now);
+            one.made = made;
+            true
         });
-        let failed = |error| format!("What you decided could not be written down: {error}");
-        kept.await.map_err(failed)
+        match kept.await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(CHANGED.to_owned()),
+            Err(error) => Err(format!(
+                "What you decided could not be written down: {error}"
+            )),
+        }
     }
 
     /// Take back what the owner decided about `suggestion`, with the change that it made.
@@ -162,7 +188,25 @@ impl Reflection {
             (State::Accepted, Some(Made::Branch { pull: Some(_), .. })) => {
                 return Err("It is in a pull request already. Close that one instead".to_owned());
             }
-            (State::Accepted, Some(Made::Branch { name, commit, .. })) => {
+            (State::Accepted, Some(made)) if suggestion.can_undo() => {
+                self.unmake(maker, suggestion, made).await?;
+            }
+            (State::Accepted, _) => {
+                return Err("Servo does not know any more what was there before".to_owned());
+            }
+        }
+        self.note(suggestion, State::Waits, None).await
+    }
+
+    /// Take away what accepting `suggestion` made.
+    async fn unmake(
+        self: &Arc<Self>,
+        maker: &Maker,
+        suggestion: &Suggestion,
+        made: &Made,
+    ) -> Said<()> {
+        match made {
+            Made::Branch { name, commit, .. } => {
                 let others = self.suggestions().into_iter();
                 let mut others = others.filter(|one| one.id != suggestion.id);
                 let is_last = !others.any(|one| one.branch().is_some_and(|(it, _)| it == name));
@@ -172,18 +216,13 @@ impl Reflection {
                     None => Err("The project is not in git any more".to_owned()),
                 };
                 let done = tokio::task::spawn_blocking(back).await;
-                done.map_err(|error| error.to_string())??;
+                done.map_err(|error| error.to_string())?
             }
-            (State::Accepted, Some(Made::Files { edits })) if !edits.is_empty() => {
-                if !maker.restore(&suggestion.does, edits).await? {
-                    return Err("The file was changed since, so it stays as it is".to_owned());
-                }
-            }
-            (State::Accepted, _) => {
-                return Err("Servo does not know any more what was there before".to_owned());
-            }
+            Made::Files { edits } => match maker.restore(&suggestion.does, edits).await? {
+                true => Ok(()),
+                false => Err("The file was changed since, so it stays as it is".to_owned()),
+            },
         }
-        self.note(suggestion, State::Waits, None).await
     }
 
     /// Push the branch `name` and open a pull request for what was accepted there.
@@ -201,7 +240,15 @@ impl Reflection {
         let github = github.ok_or("The github plugin is off, so Servo cannot open one")?;
         let repository = self.repository();
         let repository = repository.ok_or("The project is not in git any more")?;
-        let opened = pull::open(&*github, &repository, name, &words(&on_it), redact).await?;
+        let commits = on_it.iter().filter_map(|one| match &one.made {
+            Some(Made::Branch { commit, .. }) => Some(commit.clone()),
+            _ => None,
+        });
+        let accepted = Accepted {
+            words: words(&on_it),
+            commits: commits.collect(),
+        };
+        let opened = pull::open(&*github, &repository, name, &accepted, redact).await?;
         let kept = self.kept.change_suggestions(&self.project, |there| {
             for one in there.iter_mut() {
                 if let Some(Made::Branch { name: it, pull, .. }) = &mut one.made

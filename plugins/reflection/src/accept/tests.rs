@@ -144,3 +144,19 @@ async fn nothing_is_written_when_the_change_is_another() {
     }
     assert_eq!(here.one(0).state, State::Waits);
 }
+
+#[tokio::test]
+async fn of_two_decisions_at_once_the_first_one_counts() {
+    let here = here();
+    let one = here.one(0);
+    let draft = here.maker.draft(&one.does).await;
+    here.own.note(&one, State::Declined, None).await.unwrap();
+    for to in [SuggestionPlace::NewBranch, SuggestionPlace::OpenFiles] {
+        let why = here.own.accept(&here.maker, &one, &draft, to).await;
+        assert_eq!(why.unwrap_err(), CHANGED);
+    }
+    assert_eq!(here.one(0).state, State::Declined);
+    assert_eq!(here.open_file(), "- Be kind\n");
+    let root = here.world.reflection.root.clone().unwrap();
+    assert_eq!(git(&root, &["branch", "--format=%(refname:short)"]), "main");
+}

@@ -169,7 +169,9 @@ fn start(has_origin: bool) -> (tempfile::TempDir, Repository, Hub, String) {
     if has_origin {
         git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     }
-    let own = Repository::at(&root, &home.path().join("commits")).unwrap();
+    let own = Repository::at(&root, &home.path().join("commits"))
+        .unwrap()
+        .unwrap();
     let edit = Edit {
         file: root.join("AGENTS.md"),
         old: Some("- Be kind\n".to_owned()),
@@ -180,10 +182,13 @@ fn start(has_origin: bool) -> (tempfile::TempDir, Repository, Hub, String) {
     (home, own, hub, branch)
 }
 
-fn words() -> Words {
-    Words {
-        title: "Add it".to_owned(),
-        body: "Why".to_owned(),
+fn accepted(own: &Repository, branch: &str) -> Accepted {
+    Accepted {
+        words: Words {
+            title: "Add it".to_owned(),
+            body: "Why".to_owned(),
+        },
+        commits: vec![own.tip(branch).unwrap()],
     }
 }
 
@@ -194,7 +199,9 @@ fn plain(text: &str) -> String {
 #[tokio::test]
 async fn the_same_commits_are_made_on_github_before_the_branch() {
     let (_home, own, hub, branch) = start(true);
-    let opened = open(&hub, &own, &branch, &words(), &plain).await.unwrap();
+    let opened = open(&hub, &own, &branch, &accepted(&own, &branch), &plain)
+        .await
+        .unwrap();
     assert_eq!(opened.number, 431);
     assert_eq!(opened.url, "https://github.com/ada/shop/pull/431");
     assert_eq!(
@@ -219,12 +226,14 @@ async fn the_same_commits_are_made_on_github_before_the_branch() {
 async fn a_branch_that_github_has_is_not_pushed_again() {
     let (_home, own, hub, branch) = start(false);
     *hub.head.lock().unwrap() = Some(git(&hub.root, &["rev-parse", &branch]));
-    open(&hub, &own, &branch, &words(), &plain).await.unwrap();
+    open(&hub, &own, &branch, &accepted(&own, &branch), &plain)
+        .await
+        .unwrap();
     assert_eq!(hub.paths(), ["pulls"]);
     assert_eq!(hub.sent.lock().unwrap()[0].1["base"], "trunk");
 
     *hub.head.lock().unwrap() = Some("1".repeat(40));
-    let why = open(&hub, &own, &branch, &words(), &plain)
+    let why = open(&hub, &own, &branch, &accepted(&own, &branch), &plain)
         .await
         .unwrap_err();
     assert!(why.starts_with("GitHub has another branch called"), "{why}");
@@ -234,21 +243,21 @@ async fn a_branch_that_github_has_is_not_pushed_again() {
 async fn nothing_reaches_a_branch_when_something_is_wrong() {
     let (_home, own, mut hub, branch) = start(true);
     let hides = |text: &str| text.replace("hunter2", "[hidden]");
-    let why = open(&hub, &own, &branch, &words(), &hides)
+    let why = open(&hub, &own, &branch, &accepted(&own, &branch), &hides)
         .await
         .unwrap_err();
     assert!(why.starts_with("There is something like a secret"), "{why}");
     assert!(hub.paths().is_empty());
 
     hub.makes = Some("2".repeat(40));
-    let why = open(&hub, &own, &branch, &words(), &plain)
+    let why = open(&hub, &own, &branch, &accepted(&own, &branch), &plain)
         .await
         .unwrap_err();
     assert!(why.starts_with("GitHub made another commit"), "{why}");
     assert!(!hub.paths().contains(&"git/refs".to_owned()));
 
     hub.refuses = true;
-    let why = open(&hub, &own, &branch, &words(), &plain)
+    let why = open(&hub, &own, &branch, &accepted(&own, &branch), &plain)
         .await
         .unwrap_err();
     assert_eq!(why, "GitHub refused it: No commits between them");

@@ -18,6 +18,13 @@ pub(crate) struct Words {
     pub(crate) body: String,
 }
 
+/// What the owner accepted on a branch.
+#[derive(Clone, Debug)]
+pub(crate) struct Accepted {
+    pub(crate) words: Words,
+    pub(crate) commits: Vec<String>,
+}
+
 type Said<T> = Result<T, String>;
 
 const DEFAULT: &str = "query($owner: String!, $name: String!) \
@@ -85,7 +92,7 @@ pub(crate) async fn open(
     reader: &dyn GitHubReader,
     repository: &Repository,
     branch: &str,
-    words: &Words,
+    accepted: &Accepted,
     redact: &Redact,
 ) -> Said<Opened> {
     let there = reader.repository().await;
@@ -122,7 +129,8 @@ pub(crate) async fn open(
         }
         None => {
             let (own, last) = (repository.clone(), tip.clone());
-            let read = tokio::task::spawn_blocking(move || own.to_push(&last));
+            let known = accepted.commits.clone();
+            let read = tokio::task::spawn_blocking(move || own.to_push(&last, &known));
             let commits = read.await.map_err(|error| error.to_string())??;
             for text in commits.iter().flat_map(|it| [&it.added, &it.message]) {
                 if redact(text) != *text {
@@ -144,8 +152,8 @@ pub(crate) async fn open(
     let wanted = json!({
         "head": branch,
         "base": into,
-        "title": words.title,
-        "body": words.body,
+        "title": accepted.words.title,
+        "body": accepted.words.body,
     });
     let made = post(&*writer, "pulls", wanted).await?;
     let number = made.get("number").and_then(Value::as_u64);
