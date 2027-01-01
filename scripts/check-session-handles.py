@@ -50,13 +50,15 @@ UNANSWERED: dict[str, dict[str, str]] = {
             "watch history set_in_view view take_queued drop_queued send_unsent retry_turn "
             "models reload apply_config run_shell system_prompt inspect change_views "
             "changes spending_report spending_totals context_use read_output read_blob "
-            "widgets press_widget file_changes interrupt_run"
+            "widgets press_widget file_changes interrupt_run workflow stop_workflow"
         ),
     },
     "core/src/actor.rs::Driven": {
         "SessionRef": "",
         "SessionOps": "",
-        "SessionDriver": "set_in_view spending_totals context_use widgets press_widget",
+        "SessionDriver": (
+            "set_in_view spending_totals context_use widgets press_widget workflow stop_workflow"
+        ),
     },
     "core/src/connection/remote.rs::RemoteSession": {
         "SessionRef": (
