@@ -141,6 +141,20 @@ pub(crate) struct Lane {
     pub(crate) tree: Tree,
 }
 
+impl Lane {
+    /// Whether the run is done with it. It is not with one that waits for a repair, nor with
+    /// one that never came to run or to its end.
+    pub(crate) fn is_done(&self) -> bool {
+        match self.state {
+            Progress::Finished | Progress::Skipped => true,
+            Progress::Failed => self.passed_over,
+            Progress::Waiting | Progress::Running | Progress::Interrupted | Progress::LeftOut => {
+                false
+            }
+        }
+    }
+}
+
 /// How far the worktree of a lane is.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

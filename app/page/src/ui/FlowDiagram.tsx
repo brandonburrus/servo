@@ -8,9 +8,12 @@ import { Icon, Line, Ui } from "./icons";
 const KINDS: Record<string, React.ComponentProps<typeof Ui>["of"]> = { agent: "diamond", command: "terminal", ask: "message-circle-question-mark" };
 export const KindIcon = ({ of, size = 14 }: { of: Servo.WorkflowStepKind; size?: number }) => <Ui of={KINDS[of] ?? "layers"} size={size} />;
 
+/** The class of a sign. `off` is taken: it hides what has it. */
+export const signClass = (of: Sign | undefined) => (of === "off" ? "unrun" : of ?? "");
+
 /** How a step stands. */
 export const Dot = ({ of }: { of: Sign }) => (
-  <span className={`fl-dot ${of}`}>
+  <span className={`fl-dot ${signClass(of)}`}>
     {of === "live" ? <Icon of="SPIN" /> : of === "ok" ? <Icon of="CHECK" /> : of === "bad" ? <Icon of="CROSS" /> : of === "need" ? <i className="dot" /> : of === "off" ? <Line d="M4 8h8" size={14} /> : <i className="fl-o" />}
   </span>
 );
@@ -33,7 +36,7 @@ export function FlowDiagram({ parts, sizes, isSmall = false, chosen, pick }: { p
             <span className="at-nm"><b className="cut">{spelled(box.name)}</b>{!isSmall && box.note && <small className="cut">{spelled(box.note)}</small>}</span>
           </>
         );
-        const name = `fl-nd ${sign ?? ""} ${isOn ? "on" : ""}`;
+        const name = `fl-nd ${signClass(sign)} ${isOn ? "on" : ""}`;
         const title = spelled([box.name, box.note].filter(Boolean).join(", "));
         return pick && id
           ? <button key={n} type="button" className={name} style={at} title={title} aria-pressed={isOn} onClick={() => pick(id)}>{inside}</button>

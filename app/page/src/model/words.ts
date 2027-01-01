@@ -226,3 +226,7 @@ export function coming(iso: string, now = new Date()): string {
   const day = days === 0 ? "today" : days === 1 ? "tomorrow" : days > 1 && days < 7 ? at.toLocaleDateString("en-US", { weekday: "long" }) : dated(at, now);
   return `${day} at ${hours(at)}`;
 }
+
+/** Text that has one thing on each line, as Markdown that keeps its lines. A line with only a check box is one of a list. */
+export const lined = (text: string) =>
+  text.replace(/^\[([ xX])\] (?=\S)/gmu, "- [$1] ").replace(/(?<!\n)\n(?!\n|- )/gu, "  \n");

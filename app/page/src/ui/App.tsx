@@ -516,7 +516,7 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
     { name: session, go: () => place.enter(null) },
     ...(isAgent ? [{ name: "Inspector", go: () => place.inspectAgent("") }] : []),
     ...way.slice(0, -1).map((it) => ({ name: spelled(it.name), isAgent: true, go: () => place.inspectAgent(inspector.keyOf(it.at)) })),
-  ] : agent ? [{ name: session, go: () => place.enter(null) }, ...(flow ? [{ name: flowTitle(flow.name), isShort: true, go: () => place.toTab("Workflow") }] : []), ...agent.above.map((it) => ({ name: spelled(it.label), isAgent: true, go: () => place.enter(it.id) }))] : [];
+  ] : agent ? [{ name: session, go: () => place.enter(null) }, ...(flow && !session.startsWith(flowTitle(flow.name)) ? [{ name: flowTitle(flow.name), isShort: true, go: () => place.toTab("Workflow") }] : []), ...agent.above.map((it) => ({ name: spelled(it.label), isAgent: true, go: () => place.enter(it.id) }))] : [];
   const middle = over.length > 1 ? "hide-m" : "";
   return (
     <>
@@ -528,7 +528,7 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
         <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
         {over.map((it, n) => (
           <Fragment key={n}>
-            <button type="button" className={`crumb cut ${it.isShort ? "fixed" : ""} ${middle}`} title={it.name} onClick={it.go}>{it.isAgent && <Diamond />}{it.name}</button>
+            <button type="button" className={`crumb cut ${it.isShort ? "fixed" : ""} ${middle}`} title={it.name} onClick={it.go}>{it.isAgent && <Diamond />}<span className="cut">{it.name}</span></button>
             <span className={middle} style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
           </Fragment>
         ))}

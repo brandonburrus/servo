@@ -119,6 +119,11 @@ const PLANS: Record<string, Servo.PlannedStep[]> = {
   "build-and-review": [step(0, "Build", "agent", { text: "{{task}}" }), step(0, "Test", "command", { text: "make test" }), step(0, "Review", "agent", { notes: ["Read only"], text: "Review it." }), step(0, "Fix", "agent", { text: "Fix what it found." })],
   "fix-until-green": [step(0, "Plan", "agent", { text: "{{goal}}" }), step(0, "Until it is green", "group", { repeats: true, notes: ["Up to 5 times"] }), step(1, "Test", "command", { text: "make test" }), step(1, "Fix", "agent", { text: "Fix it." })],
 };
+/** The one that asks at each milestone, which its owner ends early. */
+PLANS["roadmap-drift"] = [
+  step(0, "Find", "agent", { notes: ["Gives milestones"], text: "List the open milestones." }), step(0, "Walk", "group", { each: "milestone" }),
+  step(1, "Report", "agent", { notes: ["Gives open", "Gives gates"], text: "Report on {{milestone}}." }), step(1, "Confirm", "ask", { text: "Which exit gates are done?" }), step(1, "Update", "agent", { text: "Update the roadmap." }),
+];
 const FILE = `---
 name: convert
 description: Change many files the same way, each one tested by itself
@@ -172,7 +177,49 @@ const FLOWS = (): Servo.OwnWorkflow[] => [
 const FILES = ["cleanup.rs", "digest.rs", "webhook.rs", "mail.rs", "export.rs", "report.rs"];
 /** How far each file is: 0 waits, 1 is rewritten, 2 is tested, 3 is done, 4 failed. */
 const FAR: Record<string, number[]> = { works: [3, 3, 3, 2, 1, 0], fails: [3, 3, 3, 3, 4, 1], asks: [3, 3, 3, 3, 3, 3], done: [3, 3, 3, 3, 3, 3] };
+/** The walk while it asks at the first of eight milestones, and once its owner said stop there. */
+function walkOf(isOver: boolean): Servo.WorkflowRun {
+  const now = Date.now();
+  const of = (depth: number, name: string, kind: Servo.WorkflowStepKind, state: Servo.WorkflowStepState, more: Partial<Servo.RunStep> = {}): Servo.RunStep => ({ depth, name, kind, state, ...more });
+  const ran = { started_at_ms: now - 3 * MINUTE, ended_at_ms: now - MINUTE };
+  const rest = (n: number): Servo.RunStep[] => {
+    const input = `M${13 + n}`;
+    const group = of(1, "Walk", "group", isOver ? "left_out" : "waiting", { input });
+    return isOver && n === 1 ? [{ ...group, id: "walk2" }, ...(["Report", "Confirm", "Update"].map((name) => of(2, name, name === "Confirm" ? "ask" : "agent", "left_out", { id: `${name}2`, input })))] : [group];
+  };
+  return {
+    workflow: "roadmap-drift", number: 1, state: isOver ? "finished" : "blocked", can_save: false, plan: PLANS["roadmap-drift"]!, tokens: 212_000, cost_micros: usd(0.94), limits: { cost_micros: usd(10) },
+    started_at_ms: now - 5 * MINUTE, ended_at_ms: isOver ? now : null, lasted_ms: 300_000, inputs: [],
+    steps: [
+      of(0, "Find", "agent", "finished", { id: "find", ...ran }), of(0, "Walk", "group", isOver ? "finished" : "running", { entries: { all: 8, ended: isOver ? 1 : 0 } }),
+      of(1, "Walk", "group", isOver ? "finished" : "running", { id: "walk1", input: "M13", ...ran }), of(2, "Report", "agent", "finished", { id: "report1", input: "M13", agent: "1", ...ran }),
+      of(2, "Confirm", "ask", isOver ? "finished" : "running", { id: "confirm1", input: "M13", ...(isOver ? { ...ran, says: "Stop" } : { started_at_ms: ran.started_at_ms }) }),
+      of(2, "Update", "agent", isOver ? "skipped" : "waiting", { input: "M13", ...(isOver ? { id: "update1" } : {}) }),
+      ...[1, 2, 3, 4, 5, 6, 7].flatMap(rest),
+    ],
+  };
+}
+const ASKS = "Which exit gates has the owner confirmed done?";
+const LONG = `For M13, Hardening and release, the open features are
+
+F214, Feature evals: S1024 delivered, S1025 open (record the first results)
+F133, Permission reviewer measurement: S521 open (measure auto on a labelled set)
+
+The exit gates are
+
+[x] Manage configuration through the documented CLI and slash surfaces
+[x] Publish the versioned documentation site
+[ ] Record performance evidence against the targets
+[ ] Close every finding of the security review
+[ ] Record the first benchmark baseline
+[x] Install a release binary, complete first run, and update it
+
+All features that it requires (F61, F62, F64, F75) are marked delivered in \`spec/roadmap/delivered/\`. Three open gates also conflict with F62, because \`quality/RESULTS.md\` has the first series.
+
+${ASKS} Choose all when every gate is done, some when only some are (name them in the comment), none when none are done yet, or stop to stop walking milestones.`;
+
 function runOf(at: string): Servo.WorkflowRun {
+  if (at === "long" || at === "stopped") return walkOf(at === "stopped");
   const far = FAR[at] ?? FAR.works!;
   const isDone = at === "done";
   const now = Date.now();
@@ -213,6 +260,7 @@ function lookAt(id: string, at: string): Servo.WorkflowStepDetail {
     return { line: `cargo test --lib ${file}`, branch: `convert-${file.replace(".rs", "")}`, tail: at === "fails" && file === "export.rs" ? TAIL : "running 9 tests\n.........\ntest result: ok. 9 passed", ...(at === "fails" && file === "export.rs" ? { why: "1 of 9 tests failed" } : {}) };
   if (id.startsWith("rewrite")) return { task: `Change ${file}: callbacks to async functions. Keep what it does. Commit it.`, ...((FAR[at] ?? [])[Number(id.slice(7))] === 1 ? { tail: "Reading how the queue calls it back." } : { tail: "**Done.** It waits for the queue now, and `run` returns a future.", gave: "summary: It waits for the queue now" }), branch: `convert-${file.replace(".rs", "")}` };
   if (id === "find") return { task: "List the files in src/jobs that still need this: callbacks to async functions", gave: `files: ${FILES.join(", ")}` };
+  if (id === "confirm1") return { task: LONG, ...(at === "stopped" ? { gave: "answer: stop" } : {}) };
   if (id === "ask") return { task: "Merge the 6 converted files into main?" };
   return { task: "Merge these branches: 6 branches, one for each file" };
 }
@@ -271,13 +319,15 @@ Object.assign(SCENES, {
     reply("The code is right. The test still waits for the old callback, so I'm changing the test and running that step again."),
   ], { cost: 2.1e12 }),
   flowasks: scene("hooks", [...MOVE, START, SAYS, asks({ question: "Merge the 6 converted files into main?", choices: ["Go ahead", "Stop here"], own_words: true, workflow: "convert" })], { cost: 2.86e12 }),
+  flowlong: scene("hooks", [user("/roadmap-drift"), note("Roadmap Drift workflow started", { name: "Roadmap Drift", run: 1, is_start: true }), asks({ question: LONG, asks: ASKS, title: "Roadmap Drift workflow", choices: ["all", "some", "none", "stop"], workflow: "Roadmap Drift" })]),
+  flowstopped: scene("hooks", [user("/roadmap-drift"), note("Roadmap Drift workflow started", { name: "Roadmap Drift", run: 1, is_start: true }), note("Roadmap Drift workflow finished in 5m, $0.94", { name: "Roadmap Drift", run: 1 })]),
   flowdone: scene("hooks", [
     ...MOVE, START, SAYS, note("Convert workflow asks: Merge the 6 converted files into main?\nGo ahead", { name: "Convert", run: 1 }), note("Convert workflow finished in 14m, $3.12", { name: "Convert", run: 1 }),
     reply("All 6 jobs are async now, and they are merged into main. The tests pass."),
   ], { cost: 3.12e12 }),
 } satisfies Record<string, Scene>);
 
-const FLOW_AT: Record<string, string> = { flowworks: "works", flowfails: "fails", flowasks: "asks", flowdone: "done" };
+const FLOW_AT: Record<string, string> = { flowworks: "works", flowfails: "fails", flowasks: "asks", flowdone: "done", flowlong: "long", flowstopped: "stopped" };
 const ORIGINS: Record<string, Servo.AutomationOf> = {
   fixing: { run: { name: "fix-ci", trigger: "a failed check on GitHub" }, item: "#407 Read the settings once a minute" },
   sorting: { run: { name: "sort-bugs", trigger: "a label on GitHub" }, item: "#421 Totals are off by a cent" },

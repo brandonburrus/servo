@@ -396,6 +396,11 @@ pub struct QuestionLook {
     /// The workflow that the title begins with, as it is written there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow: Option<String>,
+    /// The sentence of the question that asks, word for word, when more stands around it than
+    /// a person reads at once. Only what wrote the question says it, so that no text from
+    /// elsewhere in it can pass for what is asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<String>,
     /// Whether it waits on when the turn that runs beside it ends, because no call of that
     /// turn asked it. The host says so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -409,7 +414,8 @@ impl QuestionLook {
         let texts = self.about.iter_mut().chain(&mut self.details);
         let texts = texts.chain(&mut self.previews);
         let lines = self.lines.iter_mut().flat_map(QuestionLine::texts_mut);
-        texts.chain(&mut self.groups).chain(lines)
+        let texts = texts.chain(&mut self.groups).chain(&mut self.asks);
+        texts.chain(lines)
     }
 
     /// Every text it has.
@@ -434,6 +440,7 @@ impl QuestionLook {
             previews,
             lines,
             workflow,
+            asks,
             is_beside: _,
         } = self;
         warning
@@ -446,6 +453,7 @@ impl QuestionLook {
             .chain(previews)
             .chain(lines.iter_mut().flat_map(QuestionLine::texts_mut))
             .chain(workflow)
+            .chain(asks)
     }
 }
 
@@ -848,6 +856,13 @@ impl QuestionRequest {
     pub fn about_workflow(mut self, workflow: &str) -> Self {
         self.look.workflow = Some(workflow.to_owned());
         self.with_title(format!("{workflow} workflow"))
+    }
+
+    /// Say which sentence of it asks, word for word.
+    #[must_use]
+    pub fn with_asks(mut self, asks: Option<String>) -> Self {
+        self.look.asks = asks;
+        self
     }
 
     /// Show `page` first. The question needs choices, of which the owner takes one.

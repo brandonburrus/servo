@@ -329,6 +329,14 @@ The row below opens the [workflows](workflows.md), by the folder that they are i
 
 While one runs, its line in the conversation is a card with a bar for each step. The tab `Workflow` of the [panel](#the-panel) has the diagram over every step, with the chosen one in full. In the narrow panel the steps that run for each entry are drawn once, and a click on a step chooses the entry that is there now. In the whole window the diagram has a row for each entry. Lines, frames, and finished steps are gray, and a step at work has a border in the accent color. A step that failed can run again or be skipped there, and the run can be stopped, continued, and saved. `Save` asks whether it is for this project or only for the owner. In a chat, which has no project, it is for the owner.
 
+A step at work shows the last things that its agent did and what it does now, a line for each, from the agent's own conversation. Over the message field a chip has the name of the workflow and how far it is, beside the one for the agents. Both look alike, stay for as long as something runs, and end with a spinner, or begin with a dot when one needs the owner.
+
+When a group [ends early](workflows.md#choosing-among-many), the entries that it left out are one box in the diagram, and none of them counts as done.
+
+**A question of a step** that is long has the sentence that asks as its title, with what the file says after it. All that stands before it is below, as Markdown in normal weight, and scrolls. Servo names that sentence (`asks`) and takes it only from the file, so no step can write what the owner is asked. A field takes the comment that goes with the choice.
+
+**The task of a step** opens the conversation of its agent as a card of the workflow, not as a message of the owner. What earlier steps gave stands below it by name, and opens. The lines that hold it apart are only for the model, which gets the same text as before.
+
 While it works, a button with its name and how far it is stands over the message field, left of `Agents`. What an agent said is drawn as the Markdown that it is. A question of a step is a card over the message field, as every question is.
 
 ### Memory, reflection, and usage
