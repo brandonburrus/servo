@@ -200,7 +200,7 @@ export function Sidebar({ desk, place, hide, search }: {
     <nav
       className="side1" aria-label="Sessions"
       style={{
-        position: "absolute", top: 8, bottom: 8, left: 8, width: 264, boxSizing: "border-box",
+        position: "absolute", top: 8, bottom: 8, left: 8, width: "calc(var(--sw) - 8px)", boxSizing: "border-box",
         borderRadius: "var(--corner)", padding: "0 8px 12px", display: "flex", flexDirection: "column", gap: 14,
       }}
     >

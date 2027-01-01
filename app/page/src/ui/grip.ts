@@ -5,6 +5,8 @@ export function dragEdge(event: Press, from: number, set: (to: number) => number
   const it = event.currentTarget;
   const start = event.clientX;
   it.setPointerCapture(event.pointerId);
+  // The column is where the pointer is, and does not come after it.
+  document.documentElement.classList.add("drag");
   let last: number | null = null;
   const move = (to: PointerEvent) => {
     last = set(from + (isEnd ? to.clientX - start : start - to.clientX));
@@ -12,6 +14,7 @@ export function dragEdge(event: Press, from: number, set: (to: number) => number
   it.addEventListener("pointermove", move as EventListener);
   it.addEventListener("lostpointercapture", () => {
     it.removeEventListener("pointermove", move as EventListener);
+    document.documentElement.classList.remove("drag");
     if (last !== null) end(last);
   }, { once: true });
 }
