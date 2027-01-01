@@ -19,18 +19,18 @@ expression: "drawn_at(&view(&blocks, &Status::Idle), 64, 44)"
     files
    mind the docs
 
- ✓ Write the schema in schema.sql  1 of 7
+ ✓ Task: Write the schema in schema.sql  1 of 7
 
- ✗ Report when the two differ  12 of 2,000 sessions differ
+ ✗ Task: Report when the two differ  12 of 2,000 sessions
+   differ
 
- … Read from SQLite  waits for your word
+ … Task: Read from SQLite  waits for your word
 
  ◇ Plan completed  7 tasks, 1 failed
 
  ◇ Plan canceled Keep sessions in SQLite
 
  ◇ Plan mode is off
-
 
 
 

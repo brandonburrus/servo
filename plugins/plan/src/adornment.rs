@@ -66,7 +66,7 @@ impl PromptAdornment for Line {
                     spans.push(PromptAdornmentSpan::new(failed, Role::Alert));
                 }
             }
-            _ => spans.push(PromptAdornmentSpan::new("Planning", Role::Accent)),
+            _ => spans = vec![PromptAdornmentSpan::new("Planning", Role::Accent)],
         }
         Some(spans)
     }

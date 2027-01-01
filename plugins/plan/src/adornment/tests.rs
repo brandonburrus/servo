@@ -13,7 +13,7 @@ async fn it_says_how_the_plan_stands() {
     let world = World::new();
     assert_eq!(shows(&world), None);
     world.starts().await;
-    assert_eq!(shows(&world).unwrap(), "Plan: Planning");
+    assert_eq!(shows(&world).unwrap(), "Planning");
     world.proposes(&["One", "Two"], "", Owner::Later("")).await;
     assert_eq!(shows(&world).unwrap(), "Plan: Needs you");
     let world = World::works_on(&["One", "Two"]).await;
