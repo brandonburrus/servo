@@ -540,7 +540,7 @@ const OWN: &str = r#"{"name":"@acme/deploys","version":"1.2.0","servo":{"env":["
   "hooks":["tool_before"],"prompt":"Ask deploys \u001b[2J first."}}}"#;
 
 /// A plugin for Servo itself in `deploys`.
-fn own() -> World {
+pub(super) fn own() -> World {
     let mut world = World::new(&[]);
     world.env = vec![("DEPLOYS_TOKEN", "t")];
     world.write("deploys/package.json", OWN);
