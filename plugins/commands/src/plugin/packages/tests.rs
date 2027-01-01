@@ -7,6 +7,8 @@ use servo_agent_plugin_sdk::packages::{
     PackageNews, PackageOffer, PackageSetting, PackageShelf, PackageSkipped, PackageUpdate,
 };
 use servo_agent_plugin_sdk::packages::{PackageFile, PackageRun};
+use servo_agent_plugin_sdk::protocol::plugins::{Adds, Uses};
+use servo_agent_plugin_sdk::protocol::rpc::DescribedHook;
 use servo_agent_plugin_sdk::{
     ChangeStatus, ChangedFile, Error, Page, PageAnswer, PageContent, PriceTable, Result,
 };
@@ -505,4 +507,58 @@ async fn the_words_after_the_command_do_the_same() {
         "{said}"
     );
     assert!(said.contains("off, its files changed"), "{said}");
+}
+
+/// What a plugin for Servo itself brings.
+fn harness(hooks: &[DescribedHook], uses: &[Uses]) -> PackageHarness {
+    let mut adds = Adds::default();
+    adds.tools = vec!["deploys".to_owned()];
+    adds.commands = vec!["deploy".to_owned()];
+    adds.canvases = vec!["Deployments".to_owned()];
+    adds.hooks = hooks.to_vec();
+    adds.prompt = Some("Deploy on Fridays.".to_owned());
+    PackageHarness::new("node plugin.ts", adds, uses)
+}
+
+fn page_text(parts: &[PagePart]) -> String {
+    let lines: Vec<String> = parts.iter().map(crate::testing::line).collect();
+    lines.join("\n")
+}
+
+#[test]
+fn a_plugin_for_servo_itself_says_what_it_can_do_before_it_is_added() {
+    let harness = harness(&[DescribedHook::ToolBefore], &[Uses::Turns]);
+    let can: Vec<&str> = harness.can.iter().map(|it| it.as_str()).collect();
+    assert_eq!(can.len(), 2, "{can:?}");
+    let about = PackageAbout::new("deploys").with_harness(Some(harness.clone()));
+    let page = page_text(&inside(&about));
+    let powers = format!("What it can do in your sessions\n{}", can.join("\n"));
+    for says in [
+        "Runs outside the sandbox\nnode plugin.ts\nA plugin for Servo itself",
+        "It runs as you",
+        powers.as_str(),
+        "Commands for the model\ndeploys",
+        "Slash commands\n/deploy",
+        "Canvases\nDeployments",
+        "Deploy on Fridays.",
+    ] {
+        assert!(page.contains(says), "{says}: {page}");
+    }
+    assert!(says(&about, "deployments"));
+}
+
+#[tokio::test]
+async fn an_update_that_can_do_more_says_so() {
+    let before = PackageAbout::new("deploys").with_harness(Some(harness(&[], &[Uses::Turns])));
+    let more = harness(&[DescribedHook::ToolBefore], &[Uses::Turns]);
+    let after = PackageAbout::new("deploys").with_harness(Some(more));
+    let page = page_text(&update::differs(
+        &after,
+        &PackageDifference::new(before, Vec::new()),
+    ));
+    assert!(
+        page.contains("What it can do in your sessions changes\n+: "),
+        "{page}"
+    );
+    assert!(!page.contains("It runs as you"), "it ran before: {page}");
 }

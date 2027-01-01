@@ -8,8 +8,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use servo_agent_plugin_sdk::Manifest;
 use servo_agent_plugin_sdk::protocol::plugins::{Adds, Uses};
+use servo_agent_plugin_sdk::{Manifest, display_safe};
 
 use super::{contents, files};
 use crate::config::is_reserved_root;
@@ -162,7 +162,17 @@ pub(super) fn of_package(
         ));
     }
     let harness = Harness::read(root, Some(manifest))?;
-    if harness.adds.is_none() {
+    if let Some(adds) = &harness.adds {
+        // The owner reads them one beside the other, so none may look like something else.
+        let mut names = [&adds.tools, &adds.commands, &adds.canvases]
+            .into_iter()
+            .flatten();
+        if let Some(odd) = names.find(|name| display_safe(name) != **name || name.contains('\n')) {
+            return Err(format!(
+                "it adds {odd:?}, which is no name that can be shown"
+            ));
+        }
+    } else {
         return Err(
             "its package.json does not say what it adds, which servo plugin check --write does \
              for whoever makes it"

@@ -130,6 +130,10 @@ fn one_that_cannot_be_held_to_anything_is_left_out() {
         (r#"{}"#, "does not say what it adds"),
         (r#"{"adds": {"tool": ["a"]}}"#, "unknown field"),
         (
+            r#"{"adds": {"canvases": ["A\nRuns nothing"]}}"#,
+            "no name that can be shown",
+        ),
+        (
             r#"{"adds": {}, "command": ["../run"]}"#,
             "not in the package",
         ),

@@ -268,10 +268,7 @@ fn an_installed_plugin_is_in_every_session_and_held_to_what_was_shown() {
     std::fs::write(&about, package.to_string()).expect("the package is written");
 
     let mock = Mock::start(vec![says("without it")]);
-    let wrong = work
-        .run(&mock, &["plugin", "check", &folder])
-        .output()
-        .expect("servo starts");
+    let wrong = work.servo(&mock, &["plugin", "check", &folder]);
     assert_eq!(wrong.status.code(), Some(1), "{}", stderr(&wrong));
     work.succeeds(&mock, &["plugin", "add", &folder, "--yes"]);
     // It adds more than its `package.json` said, so the session goes on without it.
@@ -284,7 +281,7 @@ fn an_installed_plugin_is_in_every_session_and_held_to_what_was_shown() {
     work.succeeds(&mock, &["plugin", "check", &folder, "--write"]);
     work.succeeds(&mock, &["plugin", "check", &folder]);
     let shown = work.succeeds(&mock, &["plugin", "add", &folder, "--yes"]);
-    let shown = format!("{}{}", printed(&shown), stderr(&shown));
+    let shown = String::from_utf8_lossy(&shown.stdout).into_owned() + &stderr(&shown);
     assert!(shown.contains("It runs as you"), "{shown}");
     let mock = Mock::start(vec![runs("deploys --service api"), says("done")]);
     work.succeeds(&mock, &["run", "look"]);

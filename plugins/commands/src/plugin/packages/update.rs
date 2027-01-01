@@ -118,7 +118,7 @@ fn page(title: &str, offer: &dyn PackageOffer, difference: &PackageDifference) -
 }
 
 /// What another version changes, with what runs outside the sandbox first.
-fn differs(after: &PackageAbout, difference: &PackageDifference) -> Vec<PagePart> {
+pub(super) fn differs(after: &PackageAbout, difference: &PackageDifference) -> Vec<PagePart> {
     let before = &difference.before;
     let was = before.version.as_deref().map(plain);
     let is = after.version.as_deref().map(plain);
