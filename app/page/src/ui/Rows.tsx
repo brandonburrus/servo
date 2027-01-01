@@ -245,7 +245,7 @@ function EditRow({ row, block, set, at }: { row: Blocked; block: Servo.Block; se
         <Work
           parts={[{ kind: one ? iconOf(one) : "files", text: nameOf(block) }]} time={tookOf(block)} lines={edit.counts}
           command={one ? shortOf(one.path) : <span className="cmd cut txt">{filesOf(edit.files)}</span>}
-          isOpen={row.isOpen} isInside={row.isInside} isBad={isBad(block)} press={() => at.transcript.toggle(row.id)}
+          isOpen={row.isOpen} isInside={row.isInside} isBad={row.isInside && isBad(block)} press={() => at.transcript.toggle(row.id)}
         />
         {one && <ToChanges file={one} at={at} />}
       </div>
@@ -279,7 +279,7 @@ function StepRow({ row, at, text, isQuiet = false }: {
       <Work
         parts={[{ kind: kindOf(block) ?? (row.isInside ? null : "agent"), text: text ?? nameOf(block) }]} time={tookOf(block)}
         command={row.isOpen || isQuiet || level === "description" || !hasName(block) ? null : firstLine(block)}
-        isOpen={can ? row.isOpen : null} isInside={row.isInside} isBad={isBad(block)} press={() => at.transcript.toggle(row.id)}
+        isOpen={can ? row.isOpen : null} isInside={row.isInside} isBad={row.isInside && isBad(block)} press={() => at.transcript.toggle(row.id)}
       />
       {(row.isInside || !can) && <Taken block={block} at={at} />}
       {can && <Grow show={row.isOpen}><div className="sin">{!row.isInside && <Taken block={block} at={at} />}<Inside block={block} level={level} at={at} /></div></Grow>}

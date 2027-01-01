@@ -97,6 +97,8 @@ export interface Edit {
   counts: Servo.LineCounts;
 }
 const filesOf = (n: number) => (n === 1 ? "1 file" : `${n.toLocaleString("en-US")} files`);
+/** Commands that were not allowed to run. */
+export const refused = (n: number): Part => ({ kind: "command", text: n === 1 ? "1 command refused" : `${n} commands refused` });
 export const edited = ({ kind, files, counts }: Edit): Part =>
   ({ kind, text: `${kind === "new" ? "Created" : kind === "gone" ? "Deleted" : "Changed"} ${filesOf(files)}`, lines: counts });
 

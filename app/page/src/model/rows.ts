@@ -87,6 +87,9 @@ export function isShown(block: Servo.Block): boolean {
   return true;
 }
 
+/** Whether it is a step of the work, also one that failed, which Servo leaves out of a fold in the terminal. */
+const isStep = (block: Servo.Block): boolean => block.kind === "command" || (block.kind !== "shell" && (block.folds ?? false));
+
 /** Whether it goes into the line of the work around it. */
 export function isFolded(block: Servo.Block): boolean {
   if (block.state === "live") return false;
@@ -94,7 +97,7 @@ export function isFolded(block: Servo.Block): boolean {
   if (block.kind === "permission" || block.kind === "sandbox" || block.kind === "grant")
     return block.answer != null && block.answer !== "deny";
   // What the owner ran themselves is part of the conversation.
-  return block.kind !== "shell" && (block.folds ?? false);
+  return block.kind === "question" || isStep(block);
 }
 
 export const tookOf = (block: Servo.Block): number | null =>
@@ -129,6 +132,13 @@ export function opens(block: Servo.Block): boolean {
     case "agent": return !blank(block.markdown);
     default: return false;
   }
+}
+
+/** What it adds to the line of its fold. Servo counts no command that failed, since the terminal shows it beside the fold. */
+function countsOf(block: Servo.Block): Servo.Counts {
+  const counts = block.counts ?? {};
+  const isCounted = block.kind !== "command" || (block.ran !== "failed" && block.ran !== "stopped") || Words.parts(counts).length > 0;
+  return isCounted ? counts : { ...counts, commands: 1 };
 }
 
 function sum(one: Servo.Counts, other: Servo.Counts): Servo.Counts {
@@ -183,11 +193,11 @@ export function stepOf(blocks: readonly Held[], { shown, last }: Steps): { step:
   for (let at = blocks.length - 1; at >= Math.max(0, blocks.length - BACK); at -= 1) {
     const { block, order, isFresh } = blocks[at]!;
     if (block.kind === "turn_end") break;
-    if (waits(block) || (isShown(block) && !block.folds && !isFolded(block))) {
+    if (waits(block) || (isShown(block) && !isStep(block) && !isFolded(block))) {
       isRead = true;
       continue;
     }
-    if (!block.folds || !isShown(block)) continue;
+    if (!isStep(block) || !isShown(block)) continue;
     const isLive = block.state === "live";
     if (isRead && !isLive) continue;
     if (order === shown) stays = true;
@@ -221,7 +231,11 @@ export function rowsOf(
       rows.push(single(first, isOpen, false, true));
       return;
     }
-    const counts = done.reduce<Servo.Counts>((all, it) => sum(all, it.block.counts ?? {}), {});
+    const counts = done.reduce<Servo.Counts>((all, it) => sum(all, countsOf(it.block)), {});
+    const refused = done.filter(({ block }) => block.kind === "command" && block.ran === "refused").length;
+    // A question that no command asked is in no count.
+    const asked = done.filter((it) => it.block.kind === "question").length;
+    if (asked > (counts.questions ?? 0)) counts.questions = asked;
     const edit = editOf(done.flatMap((it) => it.edited ?? []));
     const times = done.map((it) => tookOf(it.block)).filter((it) => it !== null);
     rows.push({
@@ -229,7 +243,7 @@ export function rowsOf(
       revision: `${isOpen ? "o" : ""}${done.map((it) => it.revision).join()}`,
       kind: "fold",
       fold: {
-        line: Words.folded(counts) || first.block.text, parts: [...Words.parts(counts), ...(edit ? [Words.edited(edit)] : [])],
+        line: Words.folded(counts) || first.block.text, parts: [...Words.parts(counts), ...(refused ? [Words.refused(refused)] : []), ...(edit ? [Words.edited(edit)] : [])],
         tookMs: times.length ? times.reduce((a, b) => a + b, 0) : null, isOpen,
       },
     });
@@ -246,9 +260,10 @@ export function rowsOf(
     if (held.block.kind === "command" && held.block.ran === "waiting") continue;
     const folded = isFolded(held.block);
     // It takes its turn in the line for what goes on.
-    if (steps && held.block.folds && (held.block.state === "live" || (now !== null && held.order > now && folded))) continue;
+    if (steps && ((held.block.state === "live" && isStep(held.block)) || (now !== null && held.order > now && folded))) continue;
     if (folded && !detail.folds) {
-      if (held.block.folds) rows.push(rowOf(held, open, detail, false));
+      // What was allowed is there as its command.
+      if (!("answer" in held.block)) rows.push(rowOf(held, open, detail, false));
     } else if (folded) {
       run.push(held);
     } else {
@@ -267,7 +282,7 @@ export function rowsOf(
 export function firstNewer(rows: Row[], newest: number): number {
   const at = rows.findIndex((it) => it.last > newest);
   const row = rows[at];
-  const joins = !!row && (row.isFold || (row.kind === "block" && !!row.block.folds));
+  const joins = !!row && (row.isFold || (row.kind === "block" && (isStep(row.block) || isFolded(row.block))));
   return joins && rows[at - 1]?.isFold ? at - 1 : at;
 }
 

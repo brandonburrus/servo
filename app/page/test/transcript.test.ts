@@ -45,6 +45,35 @@ test("finished work is on one line until it is opened", () => {
   expect(said(it)).toEqual(["1", "> Ran 3 commands", "6"]);
 });
 
+test("a command that failed and a question that was answered fold like any other work", () => {
+  const ran = (order: number, as: string) => block(order, { kind: "command", command: "make", ran: as });
+  const asked = (order: number, state = "done") =>
+    block(order, { kind: "question", question: "Which?", choices: [], ...(state === "done" ? { outcome: "answered" } : {}) }, { state });
+  const parts = (it: Transcript) => it.rows.map((row) => (row.kind === "fold" ? row.fold.parts.map((one) => one.text).join(", ") : row.block.kind));
+  const it = new Transcript(false);
+  it.show([thought(1, "Hm", "done"), command(2), ran(3, "failed"), thought(4, "So", "done"), ran(5, "stopped"), command(6)], false);
+  expect(parts(it)).toEqual(["Thought for 18ms, Ran 4 commands"]);
+  it.put(ran(7, "refused"));
+  it.put(asked(8));
+  it.put(asked(9));
+  it.put(command(10));
+  it.put(reply(11));
+  expect(parts(it)).toEqual(["Thought for 18ms, Ran 5 commands, Asked 2 questions, 1 command refused", "reply"]);
+  it.toggle(it.rows[0]!.id);
+  expect(it.rows).toHaveLength(12);
+  it.detail = { folds: false, commands: "command" };
+  expect(it.rows.filter((row) => row.isFold)).toEqual([]);
+  expect(it.rows).toHaveLength(11);
+  // While work goes on, neither of them stands under its line.
+  const { it: live } = paced();
+  live.show([reply(1)], false);
+  live.put(command(2, "live"));
+  live.put(asked(3, "live"));
+  live.put(asked(3));
+  live.put(ran(4, "failed"));
+  expect(live.rows.map((row) => [row.order, row.isNow])).toEqual([[1, false], [2, true]]);
+});
+
 test("the owner says how much shows", () => {
   const it = new Transcript(false);
   it.show([reply(1), command(2), command(3), reply(4), command(5)], false);

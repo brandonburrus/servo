@@ -457,8 +457,8 @@ How these pages work:
 - **The scroller reaches from below the title to the bottom of the window**, whatever room there is past the end. Its knob is
   8 points wide, 11 under the pointer, and never shorter than 56. It shows while the owner scrolls and while the pointer is at
   the right edge, or always when the system's setting says so.
-- **Work is folded**: commands, thoughts, and skills next to each other are one line until a click
-  opens it. A setting shows everything. How long it took is at the right under the pointer.
+- **Work is folded**: commands, thoughts, skills, and answered questions next to each other are one line until a click
+  opens it. A command that failed or was stopped folds and counts like any other, and is red only in the open fold. The line says how many were refused, since those did not run. A setting shows everything. How long it took is at the right under the pointer.
 - **Each step in an open fold has a row of its own** (`S1151`): its icon, what it was, and in quieter letters the command. A row opens in place to the thought, or to the
   command and its output. Its icon turns into an arrow under the pointer and while it is open, and a thin line down the side says what belongs to it. A thought is in italics.
 - **Finished work says what changed in files** (`S1148`): the line ends with `Changed 5 files +29 −6`, or `Created` or `Deleted` when that is all of them. A file counts
