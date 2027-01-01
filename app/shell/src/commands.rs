@@ -21,7 +21,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, ipc::Channel};
 use tauri_plugin_dialog::DialogExt;
@@ -344,7 +344,13 @@ impl Fonts {
 /// Open the settings on `page`, or bring their window to the front.
 #[tauri::command]
 pub async fn open_settings(app: AppHandle, page: Option<String>) -> Answer<()> {
-    look::settings(&app, page.as_deref()).map_err(|error| error.to_string())
+    look::settings(&app, page).map_err(|error| error.to_string())
+}
+
+/// What the settings were opened on, for their page to ask once it can hear of the next time.
+#[tauri::command]
+pub async fn settings_opened(app: AppHandle) -> Option<String> {
+    app.state::<look::Opened>().page()
 }
 
 /// Tell the main window that Servo's settings are not what they were.
@@ -371,11 +377,21 @@ pub async fn show(app: AppHandle) {
     look::front(&app);
 }
 
+/// The settings are made ready so long after the main window is there, since that one has the first moment for itself.
+const READY_AFTER: Duration = Duration::from_secs(1);
+
 /// The page has something to show, and later that it is painted, so its window can be seen.
 #[tauri::command]
 pub async fn drawn(window: WebviewWindow, is_painted: bool) -> Answer<()> {
     let opens = if is_painted { look::reveal } else { look::open };
-    opens(&window).map_err(|error| error.to_string())
+    opens(&window).map_err(|error| error.to_string())?;
+    if is_painted {
+        std::thread::spawn(move || {
+            std::thread::sleep(READY_AFTER);
+            look::prepare(window.app_handle())
+        });
+    }
+    Ok(())
 }
 
 /// Open the place where macOS keeps whether the app may show notices.

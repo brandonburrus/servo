@@ -5,6 +5,7 @@ import { type Edit, Edits } from "./edits";
 import { bytesOf } from "./pictures";
 import { destination } from "./rich";
 import { Problem, type Server } from "./server";
+import { soonOr } from "./soon";
 import { Store } from "./store";
 import { Named } from "./named";
 import { type Node, inOrder } from "./tree";
@@ -433,6 +434,7 @@ export class Files extends Store {
     const isShown = (path: string) => named !== null && (path === named || path.startsWith(`${named}/`) || named.startsWith(`${path}/`));
     const walk = (folder: string, depth: number) => {
       const own = this.folders.get(folder);
+      if (!own && folder) rows.push({ kind: "coming", path: join(folder, "…"), name: "Reading the folder", depth, isDim: true });
       const all = inOrder(own?.entries ?? []);
       const entries = withIgnored ? all : all.filter((it) => !it.ignored || isShown(join(folder, it.name)));
       for (const it of entries) {
@@ -460,13 +462,17 @@ export class Files extends Store {
       this.changed();
       return this.hear();
     }
+    const listed = this.list(folder);
+    // It opens with what is in it, so that no row comes later than the others, or else with a sign that it is read.
+    await soonOr(listed.then(() => {}));
+    this.open.add(folder);
+    if (!this.folders.has(folder)) this.changed();
     try {
-      // It opens with what is in it, so that no row comes later than the others.
-      const own = await this.list(folder);
+      const own = await listed;
       // Only now, because all of them can have been read again since.
       this.folders.set(folder, own);
-      this.open.add(folder);
     } catch (error) {
+      this.open.delete(folder);
       this.content = { is: "failed", problem: Problem.of(error) };
       this.contentPath = this.path;
     }

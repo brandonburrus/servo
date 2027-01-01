@@ -30,6 +30,29 @@ test("each page of the settings", async () => {
   await isLevel("clearing the browser of a project", true);
 });
 
+test("what is the owner's own, in the settings", async () => {
+  const api = encodeURIComponent(ROOTS.find((root) => root.endsWith("api"))!);
+  for (const name of [
+    "agents", "plugins", "mcp", "storage", "agent//", "agent//fixer", "server//github", "server//linear", "server-edit//", "server-edit//github", "server-edit//errors",
+    "plugin//release-helper", "plugin-review//", "plugin-review//pdf-tools", "plugin-review//team-style", `agent/${api}/test-writer`, `server/${api}/payments`,
+  ]) {
+    await open(`settings=${encodeURIComponent(name)}`);
+    await isLevel(name);
+  }
+  await open("settings=storage");
+  await click("button", "Free up now…");
+  await isLevel("freeing up space", true);
+  await open(`settings=${encodeURIComponent("server//github")}`);
+  await click(".srow .ch", "Check");
+  await isLevel("what a server offers");
+  await click(".srow .ch", "Remove…");
+  await isLevel("removing a server");
+  await open(`settings=${encodeURIComponent("server-edit//")}`);
+  await click('[aria-label="Header"] .ch');
+  await click(".srow .ch", "Paste");
+  await isLevel("a header, and pasting");
+});
+
 test("signing in to GitHub, in the settings and at the first start", async () => {
   const signIn = (failed?: string) => page.run((failed) => (window as never as { signIn: (failed?: string) => void }).signIn(failed), failed);
   await open("settings=github&github=out");
@@ -138,7 +161,7 @@ test("what loads has the shape of what comes, and no spinner", async () => {
   const stands = (name: string) => {
     const it = [...document.querySelectorAll<HTMLElement>(".soon")].find((one) => one.getAttribute("aria-label") === name);
     const bars = [...(it?.querySelectorAll("i") ?? [])].map((one) => one.getBoundingClientRect());
-    return !!it && bars.length > 0 && bars.every((one) => one.width > 0 && one.right <= innerWidth) && getComputedStyle(it.firstElementChild!).animationName.includes("skel");
+    return !!it && bars.length > 0 && bars.every((one) => one.width > 0 && one.right <= innerWidth) && getComputedStyle(it.firstElementChild!).animationName.split(", ").includes("sk");
   };
   for (const [query, name, go] of all) {
     await open(query);

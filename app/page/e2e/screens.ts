@@ -60,8 +60,8 @@ export async function click(css: string, text: string | null = null, count = 1) 
     await wait(20);
   }
 }
-/** Not texts of Servo's: what somebody wrote into a memory, and the names of who attached something. */
-const OF_OTHERS = new Set(["mara reviews everything in src/webhook", "github-actions, 2m ago", "servo, 2m ago"]);
+/** Not texts of Servo's: what somebody wrote into a memory, the names of who attached something, and those of Agent Plugins with their versions. */
+const OF_OTHERS = new Set(["mara reviews everything in src/webhook", "github-actions, 2m ago", "servo, 2m ago", "release-helper 1.4.0", "pdf-tools 0.9.2", "team-style 2.0.1", "release-notes, changelog, version-bump", "fill-form, join-pages"]);
 
 export async function isLevel(name: string, isOpen = false) {
   await wait(250);

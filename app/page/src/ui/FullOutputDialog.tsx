@@ -7,7 +7,7 @@ import { FindBar } from "./FindBar";
 import { lightOff, lightUp, rangesIn } from "./found";
 import { Icon } from "./icons";
 import { useCopy } from "./Parts";
-import { Told } from "./Rows";
+import { Told } from "./Told";
 
 const LINE = 20;
 const Piece = memo(({ text, at }: { text: string; at: number }) => (

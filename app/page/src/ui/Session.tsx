@@ -37,7 +37,8 @@ import { Offered } from "./Offered";
 import { Grow } from "./Parts";
 import { type Reader, reader } from "./reader";
 import { FixKey } from "./Start";
-import { Message, RowView, Told, wholes } from "./Rows";
+import { Message, RowView, wholes } from "./Rows";
+import { Told } from "./Told";
 import { Sheets } from "./Sheets";
 import { Under } from "./Under";
 import { WidgetLines } from "./Widgets";
@@ -303,7 +304,7 @@ function FirstPage({ at }: { at: Conversation }) {
 }
 
 /** The shape of a conversation: what was asked, and an answer. */
-const ComingTalk = () => (
+export const ComingTalk = () => (
   <Coming label="Reading the conversation" className="skv">
     <Bar w="46%" h={44} r={18} />
     <div><Bar w="94%" /><Bar w="88%" /><Bar w="61%" /></div>

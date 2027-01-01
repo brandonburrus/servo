@@ -33,8 +33,8 @@ const DAY = 24 * 60;
 
 const root = (name: string) => `/Users/sam/${name}`;
 export const SPACES: Servo.Workspace[] = [
-  { name: "Public API", root: root("api"), icon: "zap", color: "teal" },
-  { name: "Billing", root: root("billing"), icon: "credit-card", color: "amber" },
+  { name: "Public API", root: root("api"), icon: "zap", color: "teal", trusted: true },
+  { name: "Billing", root: root("billing"), icon: "credit-card", color: "amber", trusted: true },
   { name: "Website", root: root("web"), icon: "folder", color: "blue" },
   { name: "Docs", root: root("docs"), icon: "folder", color: "magenta" },
   { name: "Dotfiles", root: root("dots"), icon: "folder", color: "gray" },

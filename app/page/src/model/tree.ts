@@ -4,7 +4,9 @@ export type Node =
   /** `shut` says why one can't be opened. */
   | { kind: "file"; path: string; name: string; depth: number; isDim?: boolean; shut?: string }
   /** Says something of the folder that it stands in. */
-  | { kind: "note"; path: string; name: string; depth: number; isDim: true };
+  | { kind: "note"; path: string; name: string; depth: number; isDim: true }
+  /** Stands in a folder that is being read. */
+  | { kind: "coming"; path: string; name: string; depth: number; isDim: true };
 
 interface Folder {
   folders: Map<string, Folder>;
