@@ -240,19 +240,7 @@ impl View {
                 view.set(&folder, Kind::Shown);
             }
         }
-        for path in &layout.write_denied {
-            view.set(path, Kind::Fixed);
-        }
-        // A folder that holds one of these keeps its place, or another could be put there. A
-        // file or a link that is named is what it is about.
-        for path in &layout.write_denied_entries {
-            let open = view.nearest(path).is_some_and(|kind| kind == Kind::Open);
-            if open && path.is_dir() {
-                view.set(path, Kind::Open);
-            } else if open {
-                view.set(path, Kind::Fixed);
-            }
-        }
+        view.keep(layout);
         // The session's own worktree, inside of a home that is closed for writing.
         if let Some(path) = &layout.own_folder {
             view.set(path, Kind::Open);
@@ -274,11 +262,33 @@ impl View {
         if let Some(own) = own_state {
             view.pass(own, Kind::Open);
         }
+        view.pass_socket(spec);
+        view
+    }
+
+    /// Keep what no command writes as it is, inside of what was opened.
+    fn keep(&mut self, layout: &Layout) {
+        for path in &layout.write_denied {
+            self.set(path, Kind::Fixed);
+        }
+        // A folder that holds one of these keeps its place, or another could be put there. A
+        // file or a link that is named is what it is about.
+        for path in &layout.write_denied_entries {
+            let open = self.nearest(path).is_some_and(|kind| kind == Kind::Open);
+            if open && path.is_dir() {
+                self.set(path, Kind::Open);
+            } else if open {
+                self.set(path, Kind::Fixed);
+            }
+        }
+    }
+
+    /// Let the commands of the session be reached.
+    fn pass_socket(&mut self, spec: &SpawnSpec) {
         let socket = spec.env.iter().find(|(name, _)| name == "SERVO_SOCKET");
         if let Some((_, socket)) = socket {
-            view.pass(&normalized(Path::new(socket)), Kind::Fixed);
+            self.pass(&normalized(Path::new(socket)), Kind::Fixed);
         }
-        view
     }
 
     /// Keep the writable folders above `path` where they are. A rule goes by the path, so a
@@ -307,13 +317,14 @@ impl View {
         }
     }
 
-    /// The view of a command that can read `only` that, and write only its temporary files.
-    /// Nothing is granted to one.
-    pub(super) fn closed(layout: &Layout, only: &Only) -> Self {
+    /// The view of a command that can read `only` that, and write its temporary files and, when
+    /// that is where it works, the workspace. Nothing is granted to one.
+    pub(super) fn closed(layout: &Layout, only: &Only, spec: &SpawnSpec) -> Self {
+        let tmp = layout.scratch.first().filter(|_| only.in_workspace);
         let mut view = Self {
             places: BTreeMap::new(),
             through: BTreeMap::new(),
-            tmp: None,
+            tmp: tmp.filter(|folder| folder.is_dir()).cloned(),
             scratch: layout.scratch.clone(),
             links: Some(only.links.clone()),
         };
@@ -328,13 +339,23 @@ impl View {
                 view.set(path, Kind::Shown);
             }
         }
-        for path in kept {
-            if view.has(path) {
-                view.set(path, Kind::Closed);
+        if only.in_workspace {
+            for path in &layout.writable {
+                view.set(path, Kind::Open);
             }
+            view.keep(layout);
         }
-        if let Some(path) = &layout.own_session {
+        for path in kept {
+            view.set(path, Kind::Closed);
+        }
+        for path in &only.of_session {
             view.pass(path, Kind::Fixed);
+        }
+        if only.in_workspace {
+            if let Some(path) = &layout.own_folder {
+                view.pass(path, Kind::Open);
+            }
+            view.pass_socket(spec);
         }
         for path in &layout.scratch {
             view.pass(path, Kind::Open);
@@ -353,6 +374,10 @@ impl View {
     pub(super) fn set(&mut self, path: &Path, kind: Kind) {
         // A mount would go where a link leads.
         if path.parent().is_none() || !is_there(path) || path.is_symlink() {
+            return;
+        }
+        // One of what the view does not have would bring it in.
+        if kind > Kind::Open && !self.has(path) {
             return;
         }
         let place = self.places.entry(path.to_path_buf()).or_insert(kind);

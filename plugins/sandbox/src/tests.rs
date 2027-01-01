@@ -1768,6 +1768,79 @@ async fn a_closed_command_reads_and_writes_only_what_is_its_own() {
     }
 }
 
+/// The shell of an agent that a program built works in its workspace, and sees nothing beside it.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_command_held_to_its_workspace_sees_that_and_what_its_session_put_out() {
+    let root = home_scratch("servo-agent-shell");
+    let base = std::fs::canonicalize(root.path()).expect("canonical");
+    let session = base.join("home/.servo/sessions/s");
+    let chats = base.join("home/.servo/app/chats");
+    let work = base.join("work");
+    for file in [
+        work.join("file"),
+        work.join(".git/config"),
+        base.join("other"),
+        base.join("given/file"),
+        session.join("tmp/notes"),
+        session.join("outputs/bash-1.txt"),
+        session.join("events.jsonl"),
+        chats.join("s/file"),
+        chats.join("other/file"),
+    ] {
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("a folder");
+        std::fs::write(file, "held").expect("written");
+    }
+    std::os::unix::fs::symlink(base.join("other"), work.join("out")).expect("a link");
+    let system = ["/bin", "/usr/bin", "/usr/lib", "/System"].map(PathBuf::from);
+    let reads = [&system[..], &[base.join("given")]].concat();
+    let context = |workspace: &Path| {
+        context_in(&base, workspace)
+            .with_session_dir(Some(session.clone()))
+            .with_reads(ReadScope::Workspace(reads.clone()))
+    };
+    let at = base.display().to_string();
+    let passes = async |context: ExecutorContext, lines: &[&str]| {
+        let executor = MacosExecutorFactory.create(&context).expect("executor");
+        let mut passed = Vec::new();
+        for line in lines {
+            let line = line.replace('~', &at);
+            if shell(&executor, &context.workspace, &line).await.0 {
+                passed.push(line.replace(&at, "~"));
+            }
+        }
+        passed
+    };
+    let lines = [
+        "cat file ~/given/file | sort && echo x > new",
+        "cat ~/home/.servo/sessions/s/outputs/bash-1.txt",
+        "echo x > ~/home/.servo/sessions/s/tmp/kept",
+        "cat out",
+        "cat ~/other",
+        "cat /private/etc/passwd",
+        "cat ~/home/.servo/sessions/s/events.jsonl",
+        "cat ~/home/.servo/app/chats/s/file",
+        "echo x > ~/given/file",
+        "echo x > ~/home/.servo/sessions/s/outputs/bash-1.txt",
+        "echo x > .servo.json",
+        "echo x >> .git/config",
+        "echo x > ~/new",
+    ];
+    assert_eq!(passes(context(&work), &lines).await, lines[..3]);
+
+    let lines = ["cat file", "cat new", "echo x > file", "rm new"];
+    let read_only = context(&work).with_read_only(true);
+    assert_eq!(passes(read_only, &lines).await, lines[..2]);
+
+    let lines = [
+        "cat file && echo x > new",
+        "cat ../other/file",
+        "cat ~/work/file",
+        "echo x > ../new",
+    ];
+    assert_eq!(passes(context(&chats.join("s")), &lines).await, lines[..1]);
+}
+
 /// A session records where its directory resolves to, so a link found there later
 /// was put there by someone else, here by a command in a session above it.
 #[cfg(target_os = "macos")]

@@ -87,6 +87,7 @@ fn fetch(served: Option<Served>) -> Fetch {
     Fetch {
         known: Arc::default(),
         service: Some(Arc::new(Stand(served))),
+        place: Place::OfOwner,
         reach: Reach::this_computer(),
     }
 }

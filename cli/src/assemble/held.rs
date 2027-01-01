@@ -6,12 +6,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Map, Value};
 use servo_agent_core::{
-    AnswerCheck, HeldRun, LastReply, Permissions, ProjectConfigPolicy, load_permissions_config,
+    AnswerCheck, AnswerForm, HeldRun, LastReply, Permissions, ProjectConfigPolicy, ResolvedModel,
+    ResponseFormat, load_permissions_config,
 };
 use servo_agent_sdk::protocol::{AnswerError, AnswerResult, OnAsk};
-use servo_agent_sdk::{ApprovalPolicy, Event, PermissionVerdict, SpendLimits};
+use servo_agent_sdk::{ApprovalPolicy, Error, Event, PermissionVerdict, SpendLimits};
 
-use super::{Installed, effective_approval};
+use super::{Installed, SCHEMA_NAME, effective_approval};
 use crate::answer::AnswerSchema;
 use crate::app::{self, Given};
 use crate::child::HeadlessPolicy;
@@ -133,6 +134,40 @@ pub(super) fn wired(
         let mut headless = headless.lock().unwrap_or_else(PoisonError::into_inner);
         headless.clone_from(&report);
         report
+    })
+}
+
+/// The `response_format` that asks for an answer in `schema`.
+pub(super) fn format(schema: Map<String, Value>) -> Value {
+    let format = ResponseFormat::JsonSchema {
+        name: SCHEMA_NAME.to_owned(),
+        schema,
+        strict: Some(true),
+    };
+    format.wire()
+}
+
+/// How a run that begins in a session that is open answers in a schema.
+pub(super) fn form(installed: &Arc<Mutex<Installed>>) -> AnswerForm {
+    let installed = Arc::clone(installed);
+    Arc::new(move |model, schema| {
+        let refused = |why: String| Error::Invalid(format!("output_schema cannot be used: {why}"));
+        AnswerSchema::of(schema.clone()).map_err(|fail| refused(fail.to_string()))?;
+        let model = ResolvedModel {
+            provider: model.provider.clone(),
+            id: model.model.clone(),
+        };
+        let takes = {
+            let installed = installed.lock().unwrap_or_else(PoisonError::into_inner);
+            installed.config.structured_output(&model)
+        };
+        if takes != Some(true) {
+            let (provider, id) = (&model.provider, &model.id);
+            return Err(refused(format!(
+                "{provider}/{id} is not known to support structured output"
+            )));
+        }
+        Ok((format(schema.clone()), check(schema)))
     })
 }
 

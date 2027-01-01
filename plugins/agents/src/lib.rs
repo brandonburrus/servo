@@ -32,8 +32,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    AgentProgram, ChildSpec, HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry,
-    Result, SlashCommandOptions, StepAgent, grouped, joined,
+    AgentProgram, ChildSpec, GivenAgent, HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig,
+    Registry, Result, SlashCommandOptions, StepAgent, grouped, joined,
 };
 
 use crate::catalog::{Catalog, in_folder};
@@ -171,6 +171,15 @@ impl Plugin for AgentsPlugin {
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+        if let Some(agent) = config.host().extension::<GivenAgent>() {
+            let defined = &agent.described().subagents;
+            let agents = Arc::new(Agents::defined_in_code(config, defined)?);
+            if let Some(index) = DefinitionIndex::new(&agents) {
+                registry.prompt(Arc::new(index));
+                registry.command(Arc::new(AgentCommand::new(agents)));
+            }
+            return Ok(());
+        }
         let agents = Arc::new(Agents::load(config)?);
         registry.service::<dyn servo_agent_sdk::AgentSources>(Arc::new(sources::Sources(
             agents.settings.dirs.clone(),

@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result, SessionCtx, SessionEndAnswer,
-    SessionEndHook, SessionEndInput,
+    GivenAgent, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result, SessionCtx,
+    SessionEndAnswer, SessionEndHook, SessionEndInput,
 };
 
 use crate::command::SearchCommand;
@@ -22,6 +22,7 @@ use crate::settings::Settings;
 mod arguments;
 mod command;
 mod fetch;
+mod given;
 mod http;
 mod services;
 mod settings;
@@ -29,6 +30,8 @@ mod setup;
 mod state;
 mod text;
 mod trial;
+
+pub use given::check;
 
 /// The plugin id, which is also the config entry it is switched off under.
 pub const ID: &str = "search";
@@ -65,6 +68,13 @@ impl Plugin for Search {
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+        if let Some(agent) = config.host().extension::<GivenAgent>() {
+            let agent = agent.described();
+            return match &agent.web {
+                Some(web) => given::add(registry, config, web),
+                None => Ok(()),
+            };
+        }
         let settings = Settings::read(config)?;
         for name in settings.variables() {
             registry.secret_env(name);
@@ -76,6 +86,7 @@ impl Plugin for Search {
             secrets: config.host().secrets(),
             web: Web::default(),
             variable: |name| std::env::var(name).ok(),
+            given: None,
         });
         registry.command(Arc::clone(&search) as _);
         registry.command(Arc::new(Fetch::new(

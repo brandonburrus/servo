@@ -220,6 +220,10 @@ impl Hosts {
         loop {
             let mut unreached = None;
             if let Some(host) = self.host_of(id).await? {
+                // The commands of a program's agent run in one program, which is another then.
+                if start.given.agent.is_some() {
+                    return Err(self.held(id).await?);
+                }
                 match self.join(&host, start, first).await? {
                     Ok(joined) => return Ok(joined),
                     Err(error) => unreached = Some(error),
@@ -322,6 +326,10 @@ impl Hosts {
 
     /// Start a host, and wait up to `limit` for what it answers.
     async fn start(&self, start: &Start, limit: Duration) -> std::result::Result<Launched, Fail> {
+        if start.given.agent.is_some() {
+            // No update puts another program in the place of what a program has with it.
+            return launch(command(&self.program)?, start, limit).await;
+        }
         if !start.speaks()
             && let Some((early, runs)) = early::take(&self.home, &self.program).await
         {

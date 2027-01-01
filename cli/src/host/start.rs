@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use servo_agent_core::{ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
-    PermissionMode, ReasoningEffort, SessionId, SessionSource, Warning, WorktreeChoice,
+    GivenAgent, PermissionMode, ReasoningEffort, SessionId, SessionSource, Warning, WorktreeChoice,
 };
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
@@ -202,10 +202,22 @@ fn told(start: &Start, key: Option<&str>) -> serde_json::Result<Vec<u8>> {
 pub(super) fn heard(told: &[u8]) -> serde_json::Result<Start> {
     let mut told: serde_json::Value = serde_json::from_slice(told)?;
     let key = told.as_object_mut().and_then(|fields| fields.remove(KEY));
-    if let Some(key) = key.as_ref().and_then(serde_json::Value::as_str) {
-        servo_agent_core::keep_key(key);
+    let start: Start = serde_json::from_value(told)?;
+    let described = start.given.agent.as_ref().map(GivenAgent::described);
+    match described {
+        // The agent has no other, not even one that `servo rpc` was started with.
+        Some(agent) => {
+            if let Some(key) = &agent.key {
+                servo_agent_core::keep_key(key.reveal());
+            }
+        }
+        None => {
+            if let Some(key) = key.as_ref().and_then(serde_json::Value::as_str) {
+                servo_agent_core::keep_key(key);
+            }
+        }
     }
-    serde_json::from_value(told)
+    Ok(start)
 }
 
 /// The line a host says first, before it does anything else.

@@ -28,7 +28,7 @@ fn why(entries: &[Entry], uses: &Uses, name: &str) -> Why {
 
 #[test]
 fn all_of_them_are_listed_when_they_fit() {
-    assert!(opening(&[], &Uses::new(), NOW).is_none());
+    assert!(opening(&[], &Uses::new(), NOW, false).is_none());
     let mut global = entry("wide", 1);
     global.key.scope = Scope::Everywhere;
     global.note = Note {
@@ -38,7 +38,7 @@ fn all_of_them_are_listed_when_they_fit() {
     let mut near = entry("near", 1);
     near.note.about = "Staging is on port 8443".into();
     let entries = [near, global];
-    let (text, listed) = opening(&entries, &Uses::new(), NOW).unwrap();
+    let (text, listed) = opening(&entries, &Uses::new(), NOW, false).unwrap();
     assert_eq!(listed.len(), 2);
     let list = text.strip_prefix(INTRO).unwrap();
     assert_eq!(
@@ -52,14 +52,14 @@ fn all_of_them_are_listed_when_they_fit() {
 #[test]
 fn the_text_keeps_to_its_room_and_says_what_is_left_out() {
     let entries = many(200);
-    let (text, listed) = opening(&entries, &Uses::new(), NOW).unwrap();
+    let (text, listed) = opening(&entries, &Uses::new(), NOW, false).unwrap();
     assert!(text.len() <= ROOM, "{}", text.len());
     assert!(text.len() > ROOM - 400, "{}", text.len());
     let left = 200 - listed.len();
     assert!(text.ends_with(&format!(
         "\n{left} more are not listed: memory search <text>\n"
     )));
-    assert_eq!(opening(&entries, &Uses::new(), NOW).unwrap().0, text);
+    assert_eq!(opening(&entries, &Uses::new(), NOW, false).unwrap().0, text);
 }
 
 #[test]

@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::helpers::files::FileLock;
+use servo_agent_sdk::protocol::rpc::DescribedMemory;
 use servo_agent_sdk::{
     MemoryMade, MemoryNeed, MemoryProblem, PLUGIN_STATE_DIR, SESSIONS_DIR, SessionId,
 };
@@ -240,6 +241,8 @@ pub(crate) struct Store {
     root: PathBuf,
     /// The canonical path that names the project, when one is open.
     project: Option<PathBuf>,
+    /// Whether there is nothing but the project's, which is then the scope of an agent.
+    is_alone: bool,
 }
 
 pub(crate) fn now() -> i64 {
@@ -281,7 +284,27 @@ impl Store {
             home: servo_home.to_path_buf(),
             root: servo_home.join(PLUGIN_STATE_DIR).join(crate::ID),
             project: project.map(Path::to_path_buf),
+            is_alone: false,
         }
+    }
+
+    /// The notes of an agent that a program built, which are those of one user of it, or the
+    /// ones that its sessions share.
+    pub(crate) fn of_agent(servo_home: &Path, memory: &DescribedMemory) -> Self {
+        // No path of a project, which begins with a slash.
+        let scope = match &memory.user {
+            Some(user) => format!("user:{user}"),
+            None => "shared".to_owned(),
+        };
+        Self {
+            is_alone: true,
+            ..Self::new(servo_home, Some(Path::new(&scope)))
+        }
+    }
+
+    /// Whether every note is in the one scope that the session has.
+    pub(crate) fn is_alone(&self) -> bool {
+        self.is_alone
     }
 
     /// The name of the open project.
@@ -292,7 +315,8 @@ impl Store {
     /// The scopes there are here.
     pub(crate) fn scopes(&self) -> Vec<Scope> {
         let project = self.project.is_some().then_some(Scope::Project);
-        project.into_iter().chain([Scope::Everywhere]).collect()
+        let everywhere = (!self.is_alone).then_some(Scope::Everywhere);
+        project.into_iter().chain(everywhere).collect()
     }
 
     fn folder(&self, scope: Scope) -> Result<PathBuf, Problem> {

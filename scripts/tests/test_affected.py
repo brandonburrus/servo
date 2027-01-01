@@ -149,6 +149,9 @@ class SelectTest(unittest.TestCase):
             with self.subTest(page=page):
                 path = f"docs/content/latest/reference/configuration/{page}.mdx"
                 self.assertEqual(self.plan(path)["unit"], ["core", "cli"])
+        # Its examples are run.
+        guide = self.plan("docs/content/latest/reference/programmatic-agents.mdx")
+        self.assertTrue(guide["e2e"])
         self.assertEqual(self.plan("docs/src/lib/nav.ts")["unit"], [])
 
     def test_what_can_change_any_test_runs_everything(self) -> None:

@@ -306,6 +306,7 @@ impl Desk {
             secrets: slot.handle(),
             web: self.stand.web(),
             known: Arc::default(),
+            given: None,
             variable: |name| (name == "GOOD_KEY").then(|| "good".to_owned()),
         }
     }

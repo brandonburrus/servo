@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::{BrowserLink, GivenServers, SiteRule};
+use servo_agent_sdk::{BrowserLink, GivenAgent, GivenServers, SiteRule};
 
 use super::*;
 use crate::store::is_in_chats;
@@ -2227,6 +2227,8 @@ pub struct Sources {
     pub given_servers: GivenServers,
     /// The browser that a client offered them, which is no config either.
     pub browser: BrowserLink,
+    /// The agent that a program described, when these are for a session of one.
+    pub agent: Option<GivenAgent>,
     /// The trust review one operation shares (see [`Sources::review`]).
     pub(super) held: Option<Arc<Held>>,
     /// What the process that began this start found (see [`Sources::with_walk`]).
@@ -2321,6 +2323,7 @@ impl Sources {
             run_trust: None,
             given_servers: GivenServers::default(),
             browser: BrowserLink::default(),
+            agent: None,
             held: None,
             walk: ProjectWalk::default(),
             start: Start::default(),
@@ -2357,6 +2360,7 @@ impl Sources {
             run_trust: None,
             given_servers: GivenServers::default(),
             browser: BrowserLink::default(),
+            agent: None,
             held: None,
             walk: ProjectWalk::default(),
             start: Start::default(),
@@ -2514,6 +2518,13 @@ impl Sources {
         self
     }
 
+    #[must_use]
+    pub fn with_agent(mut self, agent: Option<GivenAgent>) -> Self {
+        self.agent = agent;
+        self
+    }
+
+    /// Have `browser` be the one that is offered.
     #[must_use]
     pub fn with_browser(mut self, browser: BrowserLink) -> Self {
         self.browser = browser;

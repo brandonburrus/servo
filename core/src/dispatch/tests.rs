@@ -202,7 +202,7 @@ impl SessionOps for Scoped {
     }
 }
 
-fn registered(commands: Vec<Arc<dyn Command>>) -> Vec<RegisteredCommand> {
+pub(crate) fn registered(commands: Vec<Arc<dyn Command>>) -> Vec<RegisteredCommand> {
     let mut registry = Registry::new("test_plugin");
     for command in commands {
         registry.command(command);
@@ -3277,7 +3277,7 @@ async fn ask_user_without_a_live_model_call_refuses_and_records_nothing() {
     let dispatcher = Dispatcher::start(
         Some(SessionId::from("01J0000000000000000000000B")),
         Some(home.path().join("bin")),
-        &registered(vec![Arc::new(crate::ask_user::AskUser)]),
+        &registered(vec![Arc::new(crate::ask_user::AskUser::default())]),
         Emitter::new(Arc::new(log.clone())),
         None,
     )
@@ -3462,7 +3462,7 @@ async fn a_model_call_that_asks_records_the_question_and_fails_it_when_cancelled
         Dispatcher::start(
             Some(SessionId::from("01J0000000000000000000000C")),
             Some(home.path().join("bin")),
-            &registered(vec![Arc::new(crate::ask_user::AskUser)]),
+            &registered(vec![Arc::new(crate::ask_user::AskUser::default())]),
             Emitter::new(Arc::new(log.clone())),
             None,
         )

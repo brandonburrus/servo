@@ -125,6 +125,7 @@ export const pageIcons: Record<string, IconName> = {
   'reference/built-in-plugins/auto-merge': 'git-merge',
   'reference/built-in-plugins/goals': 'goal',
   'reference/built-in-plugins/mcp': 'brand-mcp',
+  'reference/programmatic-agents': 'square-code',
   'reference/plugin-sdk': 'toy-brick',
   'reference/plugin-sdk/registration': 'layers',
   'reference/plugin-sdk/commands': 'square-code',

@@ -19,13 +19,13 @@ use servo_agent_sdk::protocol::connection::{
     AttachmentId, Call, CancelSlash, ChangeViews, CheckGlob, CheckPermissions, ClientKind,
     CloseAside, Complete, Data, DeliveryKind, Departed, DropQueued, FindInPage, ForAgent,
     GiveServers, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, MessageBody,
-    NOT_GREETED, OfferBrowser, Open, PARSE_ERROR, PROTOCOL, Phase, Place, Present, PreviewAnswer,
-    ReadBlob, ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadDetail, ReadFileChanges,
-    ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn,
-    RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, SetBudget, ShellStarted,
-    SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop,
-    StopHandoff, StoredRequest, SurfaceEnv, TakeQueued, Taken, UNKNOWN_METHOD, ViewClose, ViewOpen,
-    Welcome, WriteHandoff,
+    NOT_GREETED, OfferBrowser, OfferCommands, Open, PARSE_ERROR, PROTOCOL, Phase, Place, Present,
+    PreviewAnswer, ReadBlob, ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadDetail,
+    ReadFileChanges, ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment,
+    Reload, RetryTurn, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, SetBudget,
+    ShellStarted, SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput,
+    Steered, Stop, StopHandoff, StoredRequest, SurfaceEnv, TakeQueued, Taken, UNKNOWN_METHOD,
+    ViewClose, ViewOpen, Welcome, WriteHandoff,
 };
 use servo_agent_sdk::protocol::connection::{
     BLOB_PART_MOST, BlobPart, PressWidget, ReadWidgetPage,
@@ -50,6 +50,7 @@ use tokio_util::sync::CancellationToken;
 use super::agents::{self, About, AgentView, Followed, Listed};
 use super::attendance::{Attendance, Counted, Door, Left, Register, Screen, Shut};
 use super::browsing::Offer;
+use super::commanding;
 use super::completing::complete;
 use super::giving::Giver;
 use super::link::Link;
@@ -548,6 +549,7 @@ struct Served {
     typed_in: Option<SessionId>,
     giver: Arc<Giver>,
     browser: Arc<Offer>,
+    commands: Arc<commanding::Running>,
     /// Whether it was told that another session took the place of this one.
     sent_along: bool,
     /// What it knows of the session's pull requests, once it has read them.
@@ -651,6 +653,7 @@ impl Served {
             typed_in: None,
             giver: Arc::default(),
             browser: Arc::default(),
+            commands: Arc::default(),
             sent_along: false,
             pulls_told: None,
         }
@@ -1213,7 +1216,10 @@ impl Served {
                     // Another client can have had the session moved meanwhile.
                     session = shared.running().await;
                 }
-                session.interrupt().await?;
+                match asked.run {
+                    true => session.interrupt_run().await?,
+                    false => session.interrupt().await?,
+                }
                 if asked.jobs
                     && let Some(background) = session.background()
                 {
@@ -1283,6 +1289,12 @@ impl Served {
                 let (browser, link) = (Arc::clone(&self.browser), Arc::clone(&self.link));
                 self.run(id, params, |offer: OfferBrowser| async move {
                     browser.make(&offer, &shared.frontend, link)
+                })
+            }
+            OfferCommands::METHOD => {
+                let (commands, link) = (Arc::clone(&self.commands), Arc::clone(&self.link));
+                self.run(id, params, |_: OfferCommands| async move {
+                    commands.offer(&shared.frontend, link)
                 })
             }
             AskForBrowser::METHOD => {

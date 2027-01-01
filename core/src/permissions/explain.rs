@@ -95,6 +95,7 @@ pub async fn explain_permissions(
     }
     let checkout = checkout_of(&place.dir, &place.dir);
     let around = Surroundings {
+        offered: false,
         dir: place.dir,
         checkout: checkout.clone(),
         workspace: checkout,
