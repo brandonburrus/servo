@@ -3,8 +3,8 @@
 
 use servo_agent_sdk::testing::FakeManager;
 use servo_agent_sdk::{
-    Command as _, CommandIo, FrontendHost, Input, Invocation, PermissionMode, RunTerms, SessionEnd,
-    WakeTrigger,
+    Command as _, CommandEffect, CommandIo, FrontendHost, Input, Invocation, LineName,
+    NameSource as _, NamedLine, PermissionMode, RunTerms, SessionEnd, WakeTrigger,
 };
 use tokio::io::AsyncReadExt as _;
 
@@ -499,4 +499,55 @@ async fn a_session_that_cannot_hold_the_limits_gets_no_message() {
     assert!(why.contains("its limits can't be held here"), "{why}");
     assert!(!b.is_held());
     assert!(b.top.world.was_asked().is_empty());
+}
+
+#[tokio::test]
+async fn the_box_that_asks_shows_the_session_and_the_whole_message() {
+    let home = Home::new();
+    home.keep(B, &home.folder("api"), "Rate limiter", json!({}));
+    let command = Sessions::new(Some(home.0.path().to_owned()));
+    let argv = |words: &[&str]| -> Vec<String> { words.iter().map(|&it| it.to_owned()).collect() };
+    let shown = async |words: &[&str]| {
+        let preview = command.preview(&argv(words), &[]).await.expect("read");
+        preview.map(|it| (it.question, it.about))
+    };
+    let about = |heading: &str, lines: &[&str]| Some((heading.to_owned(), argv(lines)));
+    assert_eq!(
+        shown(&["send", B, "one\ntwo"]).await,
+        about(
+            "Send this message to another session?",
+            &[&format!("Session: Rate limiter ({B})"), "one", "two"]
+        )
+    );
+    assert_eq!(
+        shown(&["ask", "01Z", "why?"]).await,
+        about("Ask another session?", &["Session: 01Z", "why?"])
+    );
+    assert_eq!(shown(&["ls"]).await, None);
+
+    for (words, effect) in [
+        (["send", B, "one"].as_slice(), CommandEffect::Acts),
+        (&["ask", B, "why?"], CommandEffect::Acts),
+        (&["ls"], CommandEffect::Session),
+        (&["send", "--help"], CommandEffect::Session),
+    ] {
+        assert_eq!(command.effect(&argv(words)).await, effect, "{words:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_session_that_a_line_names_is_told_to_its_model() {
+    let home = Home::new();
+    let a = Open::new(&home, A, Set::default()).await;
+    home.keep(B, &a.top.world.cwd(), "Rate limiter", json!({}));
+    let source = naming::Named;
+    assert!(source.holds("anything", false));
+    assert!(source.resolve("01K000").await.expect("read").is_none());
+    let line = NamedLine::new("look at &01K000", vec![LineName::new("01K000", 8..15)]);
+    let note = source.note(&line, Arc::clone(&a.top.model)).await;
+    let note = note.expect("a note").text;
+    assert!(
+        note.contains("&01K000 is session 01K000, which is saved"),
+        "{note}"
+    );
 }

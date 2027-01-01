@@ -51,7 +51,7 @@ pub(crate) struct Remembered {
     /// The run that is at work and has terms for these.
     run: Option<RunHold>,
     /// What other sessions that wrote hold it to, until the owner writes.
-    written: Written,
+    pub(super) written: Written,
 }
 
 /// What the owner granted the session outside its sandbox.

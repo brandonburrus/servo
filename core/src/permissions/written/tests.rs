@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
+use serde_json::json;
 use servo_agent_sdk::{HostPort, PermissionPattern};
 
+use super::super::state::Remembered;
 use super::*;
 
 fn limits(mode: PermissionMode) -> SessionLimits {
@@ -176,4 +178,49 @@ fn a_wider_network_is_taken_away() {
     let mut connects = open();
     connects.connect = vec![5432];
     assert!(goes_offline(connects, open()));
+}
+
+/// A session that is opened again is held as it was, and has lost what its owner allowed
+/// before the message came.
+#[test]
+fn a_log_gives_back_what_holds_and_what_the_owner_allowed_since() {
+    let granted = |id: &str, port: u16| {
+        [
+            json!({"type": "grant.requested", "grant_id": id, "call_id": "c",
+                   "request": {"type": "listen", "ports": [port], "command": "serve"}}),
+            json!({"type": "grant.resolved", "grant_id": id, "decision": "session",
+                   "by": "user"}),
+        ]
+    };
+    let held =
+        json!({"type": "session.held", "from": "s", "limits": limits(PermissionMode::Manual)});
+    let read = |events: &[serde_json::Value]| -> Remembered {
+        let events = events.iter().zip(1..).map(|(event, seq)| {
+            let mut event = event.clone();
+            event["seq"] = json!(seq);
+            event["ts"] = json!("2026-12-09T10:00:00.000Z");
+            serde_json::from_value(event).expect("an event")
+        });
+        Remembered::from_events(&events.collect::<Vec<_>>())
+    };
+
+    let [asked, allowed] = granted("g1", 3000);
+    let [asks, allows] = granted("g2", 4000);
+    let mut events = vec![asked, allowed];
+    assert_eq!(read(&events).granted.listen, [3000]);
+    events.push(held);
+    let after = read(&events);
+    assert!(!after.written.is_empty());
+    assert!(after.granted.listen.is_empty());
+
+    events.extend([
+        json!({"type": "session.released", "mode": "auto"}),
+        asks,
+        allows,
+    ]);
+    let after = read(&events);
+    assert!(after.written.is_empty());
+    assert_eq!(after.granted.listen, [4000]);
+    events.push(json!({"type": "grant.forgotten", "port": 4000}));
+    assert!(read(&events).granted.listen.is_empty());
 }
