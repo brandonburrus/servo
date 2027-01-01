@@ -81,7 +81,7 @@ for (const half of [ALL.slice(0, 2), ALL.slice(2)]) {
 }
 
 test("an automation that is filled in is a file that Servo reads back", () =>
-  inApp({ mode: "auto", replies: [] }, async (app) => {
+  inApp({ mode: "auto", replies: [], config: { providers: { mock: { pricing: { input_per_mtok: 1, output_per_mtok: 5 } } } } }, async (app) => {
     await app.click(".at-foot button", "Automations");
     await app.click(".at button, .at-top button, .at-none button", "New automation");
     await app.page.run(() => document.querySelector<HTMLTextAreaElement>("dialog textarea")!.focus());
