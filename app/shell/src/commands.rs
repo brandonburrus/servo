@@ -244,10 +244,6 @@ pub async fn drag(window: WebviewWindow, path: String) -> Answer<()> {
     let label = window.label().to_owned();
     window
         .run_on_main_thread(move || {
-            eprintln!(
-                "TRY drag {path} {}",
-                objc2_app_kit::NSEvent::pressedMouseButtons()
-            );
             if let (Some(main), Some(window)) = (MainThreadMarker::new(), look::native(&label)) {
                 servo_agent_app_object::drag(main, &window, &path);
             }
