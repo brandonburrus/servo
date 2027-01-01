@@ -76,14 +76,14 @@ use servo_agent_sdk::protocol::rpc::{
     ReadAutomationOf, ReadBrowserProjects, ReadBrowserTabs, ReadCard, ReadChangelog, ReadCheckLog,
     ReadDeletion, ReadEvents, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull,
     ReadRecords, ReadReflection, ReadSession, ReadSessionBlob, ReadStorage, ReadSuggestion,
-    ReadUsage, ReadVoice, ReadWorkflow, RemoveAutomation, RemoveMcpServer, RemovePackage,
-    RemoveProvider, RemoveVoice, RemoveWidget, RenameSession, RerunCheck, ReviewSuggestion,
-    RunAutomation, RunDoctor, SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel,
-    SetProviderKey, SetSetting, SetWidget, SetWorkspace, SignInToGitHub, SignInToMcp,
-    SignOutOfGitHub, SignOutOfMcp, StartFromPull, StartVoice, StopSession, StopVoice, SwitchBranch,
-    TakeDownload, TakeFork, TellOwner, TestAutomation, TestProvider, TrustFolder,
-    TurnOffAutomation, TurnOnAutomation, TurnOnWidget, UnsetSetting, UntakeFork, WatchFiles,
-    WatchSessions, Welcome, WriteAgent, WriteFile,
+    ReadUncommitted, ReadUncommittedFile, ReadUsage, ReadVoice, ReadWorkflow, RemoveAutomation,
+    RemoveMcpServer, RemovePackage, RemoveProvider, RemoveVoice, RemoveWidget, RenameSession,
+    RerunCheck, ReviewSuggestion, RunAutomation, RunDoctor, SaveMcpServer, SearchSessions,
+    SeeSession, SetDefaultModel, SetProviderKey, SetSetting, SetWidget, SetWorkspace,
+    SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StartFromPull, StartVoice,
+    StopSession, StopVoice, SwitchBranch, TakeDownload, TakeFork, TellOwner, TestAutomation,
+    TestProvider, TrustFolder, TurnOffAutomation, TurnOnAutomation, TurnOnWidget, UnsetSetting,
+    UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent, WriteFile,
 };
 use servo_agent_sdk::{EmptyResult, Error, ErrorCode, RpcError, TrimRequest};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -95,6 +95,7 @@ use crate::host::{self, Hosts, Library};
 use crate::projects::Projects;
 use crate::sessions::{self, stopping};
 use crate::version::VERSION as SERVO_VERSION;
+use branching::Comparing;
 use browsing::Browsing;
 use files::Watching;
 use inspecting::Inspecting;
@@ -234,6 +235,7 @@ struct App {
     signing_in: SigningIn,
     packing: Packing,
     watching: Watching,
+    comparing: Comparing,
     reading: Reading,
     inspecting: Inspecting,
     searching: Searching,
@@ -299,6 +301,7 @@ impl App {
             signing_in: SigningIn::default(),
             packing: Packing::default(),
             watching: Watching::default(),
+            comparing: Comparing::default(),
             reading: Reading::new(&home),
             inspecting: Inspecting::default(),
             searching: Searching::default(),
@@ -526,6 +529,8 @@ impl App {
                 SignOutOfGitHub => signing::sign_out,
                 ListBranches => branching::list,
                 SwitchBranch => branching::switch,
+                ReadUncommitted => branching::changes,
+                ReadUncommittedFile => branching::file_changes,
                 ListFolders => workspaces::folders,
                 OpenFolder => workspaces::open,
                 TrustFolder => opening::trust,

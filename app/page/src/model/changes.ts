@@ -1,7 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { Diff, type Picked, languageOf } from "./diff";
 import { spelled } from "./seen";
-import { Problem } from "./server";
+import { Problem, type Server } from "./server";
 import { Store } from "./store";
 import { firstOf } from "./tree";
 import type { Asks } from "./undo";
@@ -72,6 +72,17 @@ export class Changes extends Store {
     return () => {
       this.isWatched = false;
     };
+  }
+
+  /** It compares something else now, such as the files of a session that just began. */
+  starts() {
+    this.reading += 1;
+    this.isReading = this.isRead = this.wasChosen = false;
+    this.view = SESSION;
+    this.views = [];
+    this.set = this.problem = this.path = this.picked = null;
+    this.touch();
+    this.changed();
   }
 
   /** Files may be others now. */
@@ -225,6 +236,27 @@ export class Changes extends Store {
     } catch {
       // Without checkpoints nobody can tell.
       return false;
+    }
+  }
+}
+
+const UNCOMMITTED: Servo.ChangeView = { kind: "uncommitted" };
+
+/** Answers for `Changes` where no session has begun: what is not committed in `folder`. Reading it starts none. */
+export async function withoutSession(server: Pick<Server, "ask">, folder: string, method: string, params: object): Promise<unknown> {
+  switch (method) {
+    case "changes.views": return { views: [UNCOMMITTED] } satisfies Servo.ChangeViews;
+    case "changes":
+      try {
+        return await server.ask("workspaces.changes", { folder });
+      } catch (error) {
+        // Without a repository or trust there is nothing to show yet, and nothing went wrong.
+        if (["invalid", "untrusted"].includes(Problem.of(error).code ?? "")) return { about: "", files: [], view: UNCOMMITTED } satisfies Servo.ChangeSet;
+        throw error;
+      }
+    default: {
+      const { set, around } = params as Servo.ReadFileChanges;
+      return server.ask("workspaces.file_changes", { folder, file: set.files[0]!, around });
     }
   }
 }

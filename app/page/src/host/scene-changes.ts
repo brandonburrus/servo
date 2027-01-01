@@ -129,7 +129,7 @@ const row = (it: object) => ({ kind: "row", mark: { tone: "plain" }, sheets: [],
 /** Answers for the calls of the side panel and of the Undo dialog. `ask` asks the app, as `servo rpc` does. */
 export function changes(ask: (method: string, params: object) => void) {
   let point = 0;
-  return (method: string, params: { view?: Servo.ChangeView; set?: Servo.ChangeSet; page_id?: number; row?: number; action?: string; around?: number }): unknown => {
+  return (method: string, params: { view?: Servo.ChangeView; set?: Servo.ChangeSet; page_id?: number; row?: number; action?: string; around?: number; file?: Servo.ChangedFile }): unknown => {
     switch (method) {
       case "changes.views": return { views: VIEWS };
       case "changes":
@@ -137,6 +137,13 @@ export function changes(ask: (method: string, params: object) => void) {
           about: "What this session changed.", root: "/Users/sam/api", view: params.view!,
           files: new URLSearchParams(location.search).has("unchanged") ? [] : FILES.map(({ hunks: _, ...it }) => it),
         } satisfies Servo.ChangeSet;
+      case "workspaces.changes":
+        return {
+          about: "Since the last commit, “Read the key once”.", root: "/Users/sam/api", view: { kind: "uncommitted" },
+          files: new URLSearchParams(location.search).has("unchanged") ? [] : FILES.slice(1, 2).map(({ hunks: _, causes: __, ...it }) => it),
+        } satisfies Servo.ChangeSet;
+      case "workspaces.file_changes":
+        return { kind: "hunks", hunks: params.around ? [WHOLE] : FILES.find((it) => it.path === params.file!.path)!.hunks };
       case "changes.file":
         if (params.around && params.set!.files[0]!.path === "src/router.rs") return { kind: "hunks", hunks: params.set!.files[0]!.status === "modified" && params.set!.about === "" ? back([WHOLE]) : [WHOLE] };
         return { kind: "hunks", hunks: FILES.find((it) => it.path === params.set!.files[0]!.path)!.hunks };
