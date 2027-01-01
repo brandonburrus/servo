@@ -60,7 +60,8 @@ const PROGRAMS = new Set(["cargo", "gh", "git", "node", "npm", "npx", "servo", "
  */
 export function sentence(text: string): string {
   const [word = ""] = /^\S+/.exec(text) ?? [];
-  const isName = PROGRAMS.has(word) || !/^[a-z]+(['’-][a-z]+)*[.,:;!?)…]*$/.test(word);
+  // `cd, pwd, ls` are commands.
+  const isName = PROGRAMS.has(word) || /^[a-z]+, [a-z]+, /u.test(text) || !/^[a-z]+(['’-][a-z]+)*[.,:;!?)…]*$/.test(word);
   return isName ? text : capital(text);
 }
 

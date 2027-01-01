@@ -359,7 +359,7 @@ impl Book {
         let mut parts = vec![PagePart::heading_with(state, after, tone)];
         parts.extend(problem(log));
         if !log.steps.is_empty() {
-            parts.push(PagePart::note("Enter opens everything it did"));
+            parts.push(PagePart::key_hint("Enter opens everything it did"));
         }
         for event in &step.events {
             if let EventPayload::AgentQueued { spec, .. } = &event.payload {

@@ -7246,6 +7246,15 @@ export interface PagePartNote {
   text: string;
 }
 
+/**
+ * A key of the terminal and what it does here, drawn as a note. A surface with buttons
+ * leaves it out.
+ */
+export interface PagePartKeyHint {
+  type: "key_hint";
+  text: string;
+}
+
 /** Markdown, drawn as a reply is. */
 export interface PagePartMarkdown {
   type: "markdown";
@@ -7404,6 +7413,7 @@ export type PagePart =
   | PagePartText
   | PagePartSource
   | PagePartNote
+  | PagePartKeyHint
   | PagePartMarkdown
   | PagePartSpans
   | PagePartRule

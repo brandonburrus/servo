@@ -17,6 +17,10 @@ test("the automations, before the first one and after", async () => {
   await open("scene=thought&none");
   await foot("Automations");
   await isLevel("no automations");
+  await click(".at-none .choice");
+  await until("a message to Servo begins", () => !!document.querySelector(".mdin"));
+  // Servo refuses /automation with words after it.
+  expect((await texts(".mdin"))[0]).toMatch(/^Make an automation: \S/u);
   await open("scene=thought");
   await foot("Automations");
   await until("they are there", () => document.querySelectorAll(".at-row").length === 7);
@@ -64,6 +68,12 @@ test("what an automation asks and starts, in the conversation", async () => {
   for (const scene of ["fixing", "sorting"]) {
     await open(`scene=${scene}`);
     await until("it says who started it", () => !!document.querySelector(".at-from"));
+    expect(await texts(".me"), "what the automation asks for is not the owner's").toEqual([]);
+    expect((await texts(".at-task"))[0]).toMatch(/^(CI failed|Read the bug)/u);
+    expect(await page.run(() => {
+      const end = document.querySelector(".at-from")!.getBoundingClientRect().right;
+      return [...document.querySelectorAll(".fold")].filter((it) => [it, ...it.querySelectorAll("*")].some((one) => one.getBoundingClientRect().right > end + 1)).length;
+    }), "a row ends with the column").toBe(0);
     await isLevel(`a session of an automation, ${scene}`);
   }
   await click(".at-fh");
@@ -92,6 +102,7 @@ test("a workflow while it asks to start, runs, fails, waits, and is done", async
     await click(".fl-card");
     await until("its steps are there", () => document.querySelectorAll(".fl-tree .fl-r").length > 5);
     await isLevel(`${scene} beside the conversation`);
+    expect((await texts(".fl-tree .paper")).filter((it) => it.includes("**")), "what a step says is Markdown").toEqual([]);
     await click("[data-wide]");
     await until("they are drawn", () => !!document.querySelector(".fl-run.wide .fl-dia"));
     await isLevel(`${scene} in the whole window`);
