@@ -1,0 +1,20 @@
+# Settings
+c cccccccc
+[package]
+.vvvvvvv.
+name = "servo"
+vvvv . sssssss
+version = "1.0"
+vvvvvvv . sssss
+count = 3
+vvvvv . n
+ok = true
+vv . nnnn
+tags = ["a", "b"]
+vvvv . .sss. sss.
+
+
+[dependencies]
+.vvvvvvvvvvvv.
+serde = { version = "1", features = ["derive"] }
+vvvvv . . vvvvvvv . sss. vvvvvvvv . .ssssssss. .

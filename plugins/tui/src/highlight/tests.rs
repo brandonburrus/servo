@@ -568,3 +568,62 @@ fn a_bare_diff_colours_its_lines() {
     assert_group("diff", "unchanged words", "unchanged words", Group::Normal);
     assert!(tokens("diff", "\n").is_empty());
 }
+
+/// The samples that the Mac app's own highlighter is held to, in
+/// `app/page/test/code-colors/`: under each line of code, one letter for the
+/// group of each character. With `UPDATE_CODE_COLORS=1` they are written anew.
+#[test]
+fn the_samples_of_the_app_have_these_colours() {
+    let folder =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/page/test/code-colors/");
+    let samples: Vec<_> = std::fs::read_dir(&folder)
+        .expect("the samples are there")
+        .map(|entry| entry.expect("a sample").path())
+        .collect();
+    assert!(samples.len() > 20, "{samples:?}");
+    let update = std::env::var_os("UPDATE_CODE_COLORS").is_some();
+    // Each grammar is made ready on first use, which takes most of the time.
+    std::thread::scope(|scope| {
+        for path in &samples {
+            scope.spawn(move || {
+                let kept = std::fs::read_to_string(path).expect("a sample is text");
+                let language = path.file_stem().and_then(|stem| stem.to_str());
+                let source: Vec<String> = kept.lines().step_by(2).map(str::to_owned).collect();
+                let marked = lines(syntaxes(), language.expect("a name"), &source);
+                let mut seen = String::new();
+                for (line, runs) in source.iter().zip(marked) {
+                    let letters = runs.expect("the grammar parses every line");
+                    let letters: String = letters.iter().flat_map(letters_of).collect();
+                    seen.push_str(&format!("{line}\n{}\n", letters.trim_end()));
+                }
+                if update {
+                    std::fs::write(path, seen).expect("the sample is written");
+                } else {
+                    assert_eq!(kept, seen, "{}", path.display());
+                }
+            });
+        }
+    });
+}
+
+fn letters_of(run: &Styled) -> impl Iterator<Item = char> + '_ {
+    let letter = match run.group {
+        Group::Keyword => 'k',
+        Group::String => 's',
+        Group::Function => 'f',
+        Group::Variable => 'v',
+        Group::Comment => 'c',
+        Group::Delimiter => '.',
+        // Both have the same tone.
+        Group::Type | Group::Regex => 't',
+        Group::Constant => 'n',
+        Group::Special => 'x',
+        Group::PreProc => 'q',
+        Group::Error => 'e',
+        Group::Title => 'h',
+        Group::Normal => '-',
+    };
+    run.text
+        .chars()
+        .map(move |ch| if ch.is_whitespace() { ch } else { letter })
+}

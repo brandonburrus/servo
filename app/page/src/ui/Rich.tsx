@@ -1,6 +1,6 @@
 import type { List, ListItem, Nodes, PhrasingContent, RootContent, Table } from "mdast";
 import { Fragment, type ReactNode, createContext, createElement, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type Colored, colored } from "../model/colors";
+import { type Colored, colored, inked } from "../model/colors";
 import { isClosed } from "../model/diagram";
 import { Growing } from "../model/growing";
 import { type Named, type Tag, isPhrase, namedIn, paragraphs } from "../model/html";
@@ -335,7 +335,7 @@ function Grid({ table }: { table: Table }) {
 const CodeLine = memo(
   ({ line, number }: { line: Colored[]; number?: number }) => (
     <div {...(number ? { "data-l": `${number}-${number}` } : {})} style={{ minHeight: 20 }}>
-      {line.map((it, n) => <span key={n} style={it.color ? { color: `var(${it.color})` } : {}}>{it.text}</span>)}
+      {line.map((it, n) => <span key={n} style={inked(it.color)}>{it.text}</span>)}
     </div>
   ),
   (one, other) => one.number === other.number && one.line.length === other.line.length

@@ -1,0 +1,52 @@
+#include <stdio.h>
+kkkkkkkk sssssssss
+#define LIMIT 10
+kkkkkkk ttttt nn
+
+
+/* Adds */
+cc cccc cc
+struct point { int x; double y; };
+kkkkkk ttttt . kkk v. kkkkkk v. ..
+
+
+static int add(const int *a, size_t n) {
+kkkkkk kkk fff.kkkkk kkk .v. tttttt v. .
+    int total = 0;
+    kkk vvvvv . n.
+    for (size_t i = 0; i < n; i++) {
+    kkk .tttttt v . n. v . v. v... .
+        if (a[i] % 2 == 0) total += a[i];
+        kk .v.v. . n .. n. vvvvv .. v.v..
+    }
+    .
+    return total;
+    kkkkkk vvvvv.
+}
+.
+
+
+typedef struct { int a; } Node;
+kkkkkkk kkkkkk . kkk v. . tttt.
+
+
+int main(void) {
+kkk ffff.kkkk. .
+    int nums[] = {1, 2, 3};
+    kkk vvvv.. . .n. n. n..
+    char *name = "x";
+    kkkk .vvvv . sss.
+    printf("Sum: %d\n", add(nums, 3));
+    ffffff.sssss sssss. fff.vvvv. n...
+    Point p = { .x = 1 }; p.x = 2; q->y = 3;
+    ttttt v . . .v . n .. v.v . n. v..v . n.
+    if (a && b || !c) { while (1) break; }
+    kk .v .. v .. .v. . kkkkk .n. kkkkk. .
+    unsigned long long big = 0xFF; const char c = 'x';
+    kkkkkkkk kkkk kkkk vvv . nnnn. kkkkk kkkk v . sss.
+    size_t k = sizeof(int); Node *node = malloc(sizeof(Node));
+    tttttt v . .......kkk.. tttt .vvvv . ffffff........tttt...
+    return NULL == name ? 1 : 0; // done
+    kkkkkk nnnn .. vvvv . n . n. cc cccc
+}
+.

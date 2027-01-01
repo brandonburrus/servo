@@ -1,0 +1,40 @@
+using System;
+kkkkk tttttt.
+using System.Linq;
+kkkkk tttttt.tttt.
+
+
+namespace App;
+kkkkkkkkk ttt.
+
+
+public sealed class Priority : IComparable
+kkkkkk kkkkkk kkkkk tttttttt . ttttttttttt
+{
+.
+    public string Name { get; set; }
+    kkkkkk tttttt vvvv . kkk. kkk. .
+    public static async Task<int> RunAsync(int count)
+    kkkkkk kkkkkk kkkkk tttt.ttt. ffffffff.ttt vvvvv.
+    {
+    .
+        var nums = Load();
+        ttt vvvv . ffff...
+        var total = nums.Where(n => n % 2 == 0).Sum();
+        ttt vvvvv . vvvv.fffff.v kk v . n .. n..fff...
+        Console.WriteLine("Sum");
+        vvvvvvv.fffffffff.sssss..
+        foreach (var n in nums) { Console.WriteLine(n); }
+        kkkkkkk .ttt v kk vvvv. . vvvvvvv.fffffffff.v.. .
+        if (count > 1 && total != null) return 1;
+        kk .vvvvv . n .. vvvvv .. nnnn. kkkkkk n.
+        if (a || !b) throw new Exception("no");
+        kk .v .. .v. kkkkk ... ttttttttt.ssss..
+        List<string> all = new List<string>(); bool ok = true; this.Name = "x";
+        tttt.tttttt. vvv . ... tttt.tttttt.... tttt vv . nnnn. vvvv.vvvv . sss.
+        return await Load("x"); // done
+        kkkkkk kkkkk ffff.sss.. cc cccc
+    }
+    .
+}
+.

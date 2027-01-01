@@ -1,0 +1,84 @@
+import fs, { readFile as read } from "node:fs";
+kkkkkk vv. . vvvvvvvv kk vvvv . kkkk sssssssss.
+// Adds them up
+cc cccc cccc cc
+const nums = [1, 2, 3];
+kkkkk vvvv . .n. n. n..
+const total = nums.filter(n => n % 2 === 0).reduce((a, b) => a + b, 0);
+kkkkk vvvvv . vvvv.ffffff.v .. v . n ... n..ffffff..v. v. .. v . v. n..
+console.log(`Sum: ${total} of ${nums.length}`);
+ttttttt.fff.sssss ttvvvvvt ss ttvvvv.vvvvvvts..
+for (let i = 0; i < 3; i++) {
+kkk .kkk v . n. v . n. v... .
+  console.log(i);
+  ttttttt.fff.v..
+}
+.
+/* Two
+cc ccc
+   lines */
+   ccccc cc
+class Cart extends Base {
+kkkkk tttt kkkkkkk tttt .
+  #items = [];
+  .vvvvv . ...
+  static size = 2;
+  kkkkkk vvvv . n.
+  constructor(name) {
+  fffffffffff.vvvv. .
+    super(name);
+    vvvvv.vvvv..
+    this.name = name;
+    tttt.vvvv . vvvv.
+  }
+  .
+  async add(item, count = 1) {
+  kkkkk fff.vvvv. vvvvv . n. .
+    if (!item || typeof item !== "object") throw new Error("No item");
+    kk ..vvvv .. ...... vvvv ... ssssssss. kkkkk kkk ttttt.sss sssss..
+    const { id, price } = item;
+    kkkkk . vv. vvvvv . . vvvv.
+    return await this.save({ id, price, ok: true, left: null, go: undefined });
+    kkkkkk kkkkk tttt.ffff.. vv. vvvvv. vv. nnnn. vvvv. tttt. vv. ttttttttt ...
+  }
+  .
+  get total() { return Math.round(this.sum * 1.5); }
+  kkk fffff.. . kkkkkk tttt.fffff.tttt.vvv . nnn.. .
+}
+.
+function greet(name) {
+kkkkkkkk fffff.vvvv. .
+  return name ? 'hi\n' : "";
+  kkkkkk vvvv k ssssss k ss.
+}
+.
+const re = /^[a-z]+$/gi;
+kkkkk vv . .tttttttt.tt.
+document.querySelector("#a").addEventListener("click", () => greet("x"));
+tttttttt.fffffffffffff.ssss..ffffffffffffffff.sssssss. .. .. fffff.sss...
+export default greet;
+kkkkkk kkkkkkk vvvvv.
+module.exports = { greet };
+vvvvvv.vvvvvvv . . vvvvv ..
+let a, b = a && b || !c, d = a ?? b;
+kkk v. v . v .. v .. .v. v . v .. v.
+if (x instanceof foo) delete x.y;
+kk .v .......... vvv. ...... v.v.
+for (const [key, it] of Object.entries(all)) { continue; }
+kkk .kkkkk .vvv. vv. kk tttttt.fffffff.vvv.. . kkkkkkkk. .
+const MOST = 3, ITEMS = [MOST, b > MOST];
+kkkkk vvvv . n. vvvvv . .vvvv. v . vvvv..
+const later = async () => { await sleep(10); };
+kkkkk fffff . kkkkk .. .. . kkkkk fffff.nn.. ..
+const ok = a ? b : c;
+kkkkk vv . v k v k v.
+try { JSON.parse(text); } catch (error) { throw error; } finally { stop(); }
+kkk . tttt.fffff.vvvv.. . kkkkk .vvvvv. . kkkkk vvvvv. . kkkkkkk . ffff... .
+switch (a) { case 1: break; default: break; }
+kkkkkk .v. . kkkk n. kkkkk. kkkkkkk. kkkkk. .
+window.location.href = it.url;
+tttttt.vvvvvvvv.vvvv . vv.vvv.
+const more = { ...rest, on() { return 1; }, "x-y": 2 };
+kkkkk vvvv . . ...vvvv. ff.. . kkkkkk n. .. sssss. n ..
+var list = Array.from(new Set());
+kkk vvvv . ttttt.ffff.kkk ttt....

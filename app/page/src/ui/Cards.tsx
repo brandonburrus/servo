@@ -1,7 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type Ask, type Question, type Rule, covers, lead, lookName } from "../model/ask";
-import { colored } from "../model/colors";
+import { colored, inked } from "../model/colors";
 import type { Conversation } from "../model/conversation";
 import { SIZES, commandsOf, linesOf } from "../model/flow-drawing";
 import { type Range, short, spelled } from "../model/seen";
@@ -316,7 +316,7 @@ function Preview({ text }: { text: string }) {
       <small>Preview</small>
       <pre tabIndex={0} aria-label="Preview">
         {lines.map((line, n) => (
-          <div key={n}>{line.map((it, m) => <span key={m} style={it.color ? { color: `var(${it.color})` } : {}}>{it.text}</span>)}</div>
+          <div key={n}>{line.map((it, m) => <span key={m} style={inked(it.color)}>{it.text}</span>)}</div>
         ))}
       </pre>
     </div>

@@ -1,0 +1,24 @@
+interface Props { title: string; active?: boolean }
+kkkkkkkkk ttttt . vvvvv. tttttt. vvvvvvx. ttttttt .
+export function Card({ title, active }: Props) {
+kkkkkk kkkkkkkk ffff.. vvvvv. vvvvvv .. ttttt. .
+  const [count, setCount] = useState<number>(0);
+  kkkkk .vvvvv. vvvvvvvv. . ffffffff.tttttt..n..
+  useEffect(() => void 0, []);
+  fffffffff... .. kkkk n. ....
+  return (
+  kkkkkk .
+    <p>
+    -f-
+      <div className="card" data-id={title} onClick={() => setCount(count + 1)} />
+      -fff vvvvvvvvv.ssssss vvvvvvv..vvvvv. vvvvvvv.... .. ffffffff.vvvvv . n.. --
+      <Title size={2}>{active ? 1 : 0}</Title>
+      -fffff vvvv..n.-.vvvvvv k n k n.--fffff-
+      <b key="x" />
+      -f vvv.sss --
+    </p>
+    --f-
+  );
+  ..
+}
+.

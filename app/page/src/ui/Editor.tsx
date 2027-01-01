@@ -22,7 +22,7 @@ const SETTLED = 350;
 const inks = new Map<string, Decoration>();
 const ink = (color: string) => {
   let it = inks.get(color);
-  if (!it) inks.set(color, (it = Decoration.mark({ attributes: { style: `color:var(${color})` } })));
+  if (!it) inks.set(color, (it = Decoration.mark({ attributes: { style: `color:var(${color})${color === "--kk" ? ";font-style:italic" : ""}` } })));
   return it;
 };
 const again = StateEffect.define<null>();

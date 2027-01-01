@@ -1,6 +1,6 @@
 import { type ReactNode, useMemo, useState } from "react";
 import guides from "../design/guides.json";
-import { colored } from "../model/colors";
+import { colored, inked } from "../model/colors";
 import { spelled } from "../model/seen";
 import type { Problem } from "../model/server";
 import { told } from "../model/words";
@@ -55,7 +55,7 @@ export function Numbered({ text, language, isWrapped = false }: { text: string; 
         <div key={at} className="ln wrap">
           <span className="n">{at + 1}</span>
           <span style={{ whiteSpace: isWrapped ? "pre-wrap" : "pre", paddingLeft: 12 }}>
-            {parts.map((it, n) => <span key={n} style={it.color ? { color: `var(${it.color})` } : {}}>{spelled(it.text)}</span>)}
+            {parts.map((it, n) => <span key={n} style={inked(it.color)}>{spelled(it.text)}</span>)}
           </span>
         </div>
       ))}

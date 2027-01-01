@@ -1,0 +1,32 @@
+<?php
+.....
+// One
+cc ccc
+namespace App;
+kkkkkkkkk ttt.
+use App\Models\User;
+kkk ttt.tttttt.tttt.
+class Cart extends Base {
+kkkkk tttt kkkkkkk tttt .
+    private $total = 0;
+    kkkkkkk vvvvvv . n.
+    public function add(string $name, $count = 1): bool {
+    kkkkkk kkkkkkkk fff.kkkkkk vvvvv. vvvvvv . n.. kkkk .
+        $this->total += $count;
+        vvvvv..vvvvv .. vvvvvv.
+        foreach ($this->items as $key => $it) {
+        kkkkkkk .vvvvv..vvvvv kk vvvv .. vvv. .
+            echo "Sum: $it" . strlen($name);
+            ffff sssss ssss . ffffff.vvvvv..
+        }
+        .
+        return true;
+        kkkkkk nnnn.
+    }
+    .
+}
+.
+$cart = new Cart();
+vvvvv . kkk tttt...
+$cart->add('x', null);
+vvvvv..fff.sss. nnnn..
