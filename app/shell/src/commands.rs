@@ -6,6 +6,7 @@ use crate::{
 };
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSFontManager, NSFontTraitMask, NSPasteboard};
+use objc2_foundation::{NSArray, NSString};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::{
@@ -192,7 +193,11 @@ pub async fn choose_files(app: AppHandle) -> Vec<String> {
 /// The files that the owner copied, such as in the Finder. Servo reads them, not the page.
 #[tauri::command]
 pub async fn copied_files() -> Vec<String> {
-    let items = NSPasteboard::generalPasteboard().pasteboardItems();
+    files_on(&NSPasteboard::generalPasteboard())
+}
+
+pub fn files_on(pasteboard: &NSPasteboard) -> Vec<String> {
+    let items = pasteboard.pasteboardItems();
     let items = items.iter().flat_map(|items| items.iter());
     let urls = items.filter_map(|item| {
         let kind = item
@@ -201,7 +206,21 @@ pub async fn copied_files() -> Vec<String> {
             .find(|kind| kind.to_string() == "public.file-url")?;
         Some(item.stringForType(&kind)?.to_string())
     });
-    urls.filter_map(|url| path_of(&url)).collect()
+    let paths: Vec<String> = urls.filter_map(|url| path_of(&url)).collect();
+    if paths.is_empty() {
+        return named_on(pasteboard);
+    }
+    paths
+}
+
+/// The paths as the Finder gives them to a service, in the older way: one list for all.
+fn named_on(pasteboard: &NSPasteboard) -> Vec<String> {
+    let all = pasteboard.propertyListForType(&NSString::from_str("NSFilenamesPboardType"));
+    let all = all.and_then(|it| it.downcast::<NSArray>().ok());
+    let names = all.iter().flat_map(|it| it.iter());
+    names
+        .filter_map(|it| Some(it.downcast::<NSString>().ok()?.to_string()))
+        .collect()
 }
 
 /// The path in the address of a file. The Finder names files by a number, which leads to the same file.
@@ -212,6 +231,24 @@ fn path_of(url: &str) -> Option<String> {
         false => path,
     };
     path.into_os_string().into_string().ok()
+}
+
+/// The owner began to drag the file at `path`, which other apps then get.
+#[tauri::command]
+pub async fn drag(window: WebviewWindow, path: String) -> Answer<()> {
+    // A link can lead out of the project, and a command of Servo's could have made it.
+    let is_file = fs::symlink_metadata(&path).is_ok_and(|it| it.is_file());
+    if !Path::new(&path).is_absolute() || !is_file {
+        return Err("There is no such file".into());
+    }
+    let label = window.label().to_owned();
+    window
+        .run_on_main_thread(move || {
+            if let (Some(main), Some(window)) = (MainThreadMarker::new(), look::native(&label)) {
+                servo_agent_app_object::drag(main, &window, &path);
+            }
+        })
+        .map_err(|error| error.to_string())
 }
 
 /// Open a link in the browser. The page checks it too, but what it shows is not trusted.

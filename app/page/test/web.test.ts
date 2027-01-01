@@ -280,7 +280,8 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
   test("shows changes, agents, and jobs beside the conversation, and an agent has its own address", () =>
     World.with([
       { run: ["sed -i.old 's/two/TWO/' a.txt && rm a.txt.old", "agent start --name Look 'Look around'", "job start --name Server -- sh -c 'echo up; sleep 60'"] }, { text: "Started." },
-      { to: "Look around", text: "Looked." }, { to: "Look around", run: ["sleep 60"] }, { text: "I see." }, { text: "Because." },
+      // Slow enough that the turn which started it is over, so that its end begins another one.
+      { to: "Look around", text: "Looked.", pause: 2 }, { to: "Look around", run: ["sleep 60"] }, { text: "I see." }, { text: "Because." },
     ], "all", async (world) => {
       const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b.c", ...args], { cwd: world.project, env: world.env });
       git("init", "-q");
