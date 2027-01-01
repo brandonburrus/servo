@@ -9734,28 +9734,6 @@ export interface ReadUncommittedFile {
 }
 
 /**
- * Read what is not committed in the checkout around `folder`, where no session has to be.
- *
- * It is refused with `untrusted` in a project that is not trusted, and with `invalid` outside
- * of a repository.
- */
-export interface ReadUncommitted {
-  folder: string;
-}
-
-/** Read how one file differs, as it was when `ReadUncommitted` was answered. */
-export interface ReadUncommittedFile {
-  /**
-   * How many unchanged lines to have before and after each change, 3 when absent. A
-   * number larger than any file gives all of its lines.
-   */
-  around?: number | null;
-  /** One of the files that `ReadUncommitted` answered with. */
-  file: ChangedFile;
-  folder: string;
-}
-
-/**
  * Add up what the stored sessions used, by day and model. It reads every log, which can
  * take seconds.
  */
