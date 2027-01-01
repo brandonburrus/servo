@@ -55,7 +55,7 @@ Every entry needs `title` and `description` frontmatter and may set `order`
 
 ## Authoring
 
-- Follow `PROSE.md` (the `docs-prose` skill in `.claude/skills/docs-prose/`).
+- Follow `PROSE.md` (the `docs-prose` skill in `.servo/skills/docs-prose/`).
   Pages under `start/`, `use/`, `customize/`, and `understand/` are gradual
   guides that stay out of internals; `reference/` pages are manual-like and
   keep exact commands, defaults, limits, and fields.
@@ -104,7 +104,7 @@ A release candidate is listed in `releases` and never becomes `current`.
 shows it as upcoming until its release is out, and then as a chip on that release.
 
 Releases run through the repository `release` skill at
-`.claude/skills/release/SKILL.md`: its release PR performs the archive,
+`.servo/skills/release/SKILL.md`: its release PR performs the archive,
 changelog, metadata, and manifest steps below. After that PR merges, workflows tag the
 release commit, build the binaries into a draft GitHub Release, publish the crates
 once the owner approves, publish the release, and deploy the docs. The manual
