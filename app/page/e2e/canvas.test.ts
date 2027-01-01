@@ -293,7 +293,7 @@ test("the page of a plugin's own server is live, and reaches that server and not
       await app.send("Close it");
       await app.says("Four.");
       await app.says("The canvas was closed");
-      await app.click('aside button[aria-label="Open a canvas"]');
+      await app.click('aside button[aria-label="Open a tab"]');
       await app.click('aside .pop [role="menuitem"]', "Live web");
       await app.box(".cv.on iframe");
       expect(came).toEqual([]);
