@@ -106,4 +106,31 @@ describe.skipIf(!SERVO)("a plan", { timeout: 40_000 }, () => {
       await until("it has the plan", () => next!.plan?.state === "working");
       expect(it.plan).toBeNull();
     }));
+
+  test("is read once, doesn't open a hidden panel, and leaves nothing of itself to the next one", () =>
+    World.with([...PLANS, { run: ["sleep 2; plan done 1 2"] }, { text: "It greets." }, { text: "What else?" }], "all", async (world) => {
+      const { it } = await begun(world);
+      // Approved within the turn, the model would read of it with the reply that ends the turn, and have nothing more to say.
+      await until("the model has asked to read it", () => !it.isWorking);
+      it.settlesPlan(it.review!.answers[0]!);
+      await until("it is worked on", () => it.plan?.state === "working");
+      const { slash } = it;
+      const [really, ran] = [slash.run, [] as string[]];
+      slash.run = (name, args) => (ran.push(name), Promise.resolve());
+      it.readsPlan();
+      await Promise.resolve();
+      it.readsPlan();
+      expect(ran).toEqual(["plan"]);
+      slash.run = really;
+      it.opensPlan();
+      await until("its text is there", () => !!it.planRead);
+      it.showPanel(false);
+      await until("it is completed", () => !it.plan);
+      expect([it.isPanelOpen, it.hasTab("Plan")]).toEqual([false, false]);
+      it.write("typed meanwhile");
+      await until("the turn is over", () => !it.isWorking && !it.slash.running);
+      it.run("plan", "Something else");
+      await until("the next one begins", () => it.plan?.state === "planning");
+      expect([it.planRead, it.isPanelOpen]).toEqual([null, false]);
+    }));
 });

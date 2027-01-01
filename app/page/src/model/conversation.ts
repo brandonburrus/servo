@@ -139,8 +139,14 @@ export class Conversation extends Store {
   review: Review | null = null;
   /** The plan that is worked on, to read. How its tasks stand is in `plan`. */
   planRead: Review | null = null;
+  /** The plan that `planRead` is the text of, or was asked for. It is asked for once, also when that fails. */
+  private readOf: string | null = null;
+  /** Whether the app itself asks for that text now. */
+  private isGettingPlan = false;
   /** The side panel as it was before the plan. */
   private beforePlan: { panel: boolean | null; tab: Tab | null } | null = null;
+  /** The plan that there was last, which can be over. */
+  private lastPlan: Pick<Servo.PlanFacts, "id" | "title"> | null = null;
   /** Whether the owner asked for the next one, which then opens also while they type. */
   private wantsReview = false;
   queue: Servo.QueuedInput[] = [];
@@ -248,7 +254,9 @@ export class Conversation extends Store {
     showsPage: (command, { title, content }) => {
       if (content.type === "review") {
         this.planRead = new Review(title, content.review, null);
-        this.toPlan();
+        // The owner can have gone elsewhere while the app read it by itself.
+        if (!this.isGettingPlan) this.toPlan();
+        this.changed();
         return true;
       }
       const name = this.widgets.openedBy(command);
@@ -558,7 +566,7 @@ export class Conversation extends Store {
 
   private show(blocks: Servo.Block[], older: boolean, waiting?: Servo.Block[], plan?: Servo.PlanFacts | null) {
     blocks.forEach(this.arrives);
-    this.plan = plan ?? null;
+    this.plans(plan ?? null);
     this.transcript.show(blocks, older, waiting);
     this.isLoaded = true;
     this.isComing = false;
@@ -594,7 +602,7 @@ export class Conversation extends Store {
     if (was?.question === block?.question_id) return;
     this.review = block ? new Review(block.page!.about, block.page!.review!, block.question_id) : null;
     if (block) {
-      this.planRead = null;
+      this.forgetsPlan();
       this.chosenTabs.delete("Plan");
       if (this.wantsReview || !this.draft.trim()) this.toPlan();
       this.wantsReview = false;
@@ -604,15 +612,22 @@ export class Conversation extends Store {
     if (!this.hasTab("Plan")) this.leavesPlanTab();
   }
   /** Take how the plan stands by now. */
-  private plans(plan: Servo.PlanFacts) {
-    const { state = "" } = plan;
-    const before = this.plan;
+  private plans(plan: Servo.PlanFacts | null) {
+    const state = plan?.state ?? "";
     const isSeen = this.isPlanInFront;
+    const last = this.lastPlan;
+    if (plan) {
+      this.lastPlan = { id: plan.id, title: plan.title };
+      if (last && last.id !== plan.id) this.chosenTabs.delete("Plan");
+      if (last && (last.id !== plan.id || last.title !== plan.title)) this.forgetsPlan();
+    }
     this.plan = ["planning", "waiting", "working"].includes(state) ? plan : null;
     this.planOver = state === "completed" && isSeen ? plan : null;
-    if (before && before.id !== plan.id) this.chosenTabs.delete("Plan");
-    if (before && (before.id !== plan.id || before.title !== plan.title)) this.planRead = null;
     if (!this.hasTab("Plan")) this.leavesPlanTab();
+  }
+  private forgetsPlan() {
+    this.planRead = null;
+    this.readOf = null;
   }
   /** Whether the side panel shows the plan, or would if it had room. */
   get isPlanInFront() {
@@ -630,9 +645,10 @@ export class Conversation extends Store {
   private leavesPlanTab() {
     const before = this.beforePlan;
     this.beforePlan = null;
-    if (this.tab !== "Plan" || !before) return;
-    this.tab = before.tab;
-    this.panel = before.panel;
+    if (this.tab !== "Plan") return;
+    this.tab = before?.tab ?? null;
+    // One that the owner hid meanwhile stays hidden.
+    if (before && this.panel !== false) this.panel = before.panel;
   }
   /** Show the plan. One that was put aside is asked about again. */
   opensPlan() {
@@ -641,11 +657,21 @@ export class Conversation extends Store {
     if (this.plan?.state === "waiting") {
       this.wantsReview = true;
       void this.slash.run("plan");
-    } else this.readsPlan();
+    } else {
+      // One that couldn't be read is asked for again when the owner opens it.
+      if (!this.planRead) this.readOf = null;
+      this.readsPlan();
+    }
   }
   /** Get the text of the plan that is worked on. */
   readsPlan() {
-    if (this.plan?.state === "working" && !this.planRead && !this.slash.running) void this.slash.run("plan");
+    const { plan } = this;
+    if (plan?.state !== "working" || this.planRead || this.isGettingPlan || this.slash.running) return;
+    const of = `${plan.id} ${plan.title}`;
+    if (this.readOf === of) return;
+    this.readOf = of;
+    this.isGettingPlan = true;
+    void this.slash.run("plan").finally(() => (this.isGettingPlan = false));
   }
   /** Close the tab of the plan. One that waits for an answer is put aside with the notes that there are. */
   closesPlan() {
