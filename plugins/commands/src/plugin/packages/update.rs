@@ -141,11 +141,23 @@ fn differs(after: &PackageAbout, difference: &PackageDifference) -> Vec<PagePart
             "The installed files are not the ones you agreed to, so this is all of it.",
         ));
     }
-    let runs = changed(&before.runs, &after.runs, |run: &PackageRun| {
+    let own = |about: &PackageAbout| {
+        let harness = about.harness.iter();
+        harness.map(|it| it.line.clone()).collect::<Vec<_>>()
+    };
+    let mut runs = changed(&own(before), &own(after), |line: &String| {
+        let note = "A plugin for Servo itself, beside each session.";
+        (line.clone(), vec![note.to_owned()])
+    });
+    if before.harness.is_none() && after.harness.is_some() {
+        runs.push(super::runs_as_you());
+    }
+    let others = changed(&before.runs, &after.runs, |run: &PackageRun| {
         let calls = run.command.iter().map(|command| format!("as {command}"));
         let notes: Vec<String> = run.notes.iter().cloned().chain(calls).collect();
         (run.line.clone(), notes)
     });
+    runs.extend(others);
     if !runs.is_empty() && !difference.restores {
         parts.push(heading(
             "What it runs outside the sandbox changes",
@@ -158,6 +170,20 @@ fn differs(after: &PackageAbout, difference: &PackageDifference) -> Vec<PagePart
             Role::Dim,
         ));
     }
+    let can = |about: &PackageAbout| {
+        let can = about.harness.iter().flat_map(|it| &it.can);
+        can.map(|it| it.as_str()).collect::<Vec<_>>()
+    };
+    let can = changed(&can(before), &can(after), |it| {
+        (str::to_owned(it), Vec::new())
+    });
+    if !can.is_empty() && !difference.restores {
+        parts.push(heading(
+            "What it can do in your sessions changes",
+            Role::Warn,
+        ));
+        parts.extend(can);
+    }
     if !difference.restores {
         let has = |about: &PackageAbout| {
             let named = |kind: &str, before: &str, parts: &[PackagePart]| {
@@ -167,7 +193,19 @@ fn differs(after: &PackageAbout, difference: &PackageDifference) -> Vec<PagePart
                 names.collect::<Vec<_>>()
             };
             let programs = about.programs.iter().map(|name| format!("program {name}"));
-            let mut all = named("command", "/", &about.commands);
+            let own = about.harness.clone().unwrap_or_default();
+            let tools = own
+                .tools
+                .iter()
+                .map(|it| format!("command {it} for the model"));
+            let mut all: Vec<String> = tools.collect();
+            all.extend(own.commands.iter().map(|it| format!("command /{it}")));
+            all.extend(own.canvases.iter().map(|it| format!("canvas {it}")));
+            let prompt = own.prompt.iter();
+            all.extend(
+                prompt.map(|it| format!("a text that the model reads: {}", plain(it.trim()))),
+            );
+            all.extend(named("command", "/", &about.commands));
             all.extend(named("skill", "/", &about.skills));
             all.extend(named("agent", "", &about.agents));
             all.extend(programs);

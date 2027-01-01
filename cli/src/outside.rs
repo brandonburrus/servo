@@ -1,9 +1,10 @@
 //! Plugins that are programs of their own.
 //!
-//! The person names the folder of one with `--plugin`, or installs one in an Agent Plugin. Servo starts its program once for a
-//! session and its agents, and makes of what the program says the registrations that a
-//! built-in plugin makes. It runs with the rights of the person, outside the sandbox.
+//! The person names the folder of one with `--plugin`, or installs one in an Agent Plugin.
+//! Servo starts its program once for a session and its agents, and makes of what the program
+//! says the registrations that a built-in plugin makes. It runs with the rights of the person, outside the sandbox.
 
+pub(crate) mod author;
 mod calls;
 mod canvases;
 mod folder;

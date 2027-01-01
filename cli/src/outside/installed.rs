@@ -89,7 +89,7 @@ impl Installed {
         let (Some(home), Ok(config)) = (home, load_packages_config(sources)) else {
             return Vec::new();
         };
-        let others = ids_of(others);
+        let mut others = ids_of(others);
         let mut secrets = Secrets {
             reading,
             store: None,
@@ -98,7 +98,7 @@ impl Installed {
         for loaded in harnesses(&home, &config) {
             // One that the person named with `--plugin` is most likely the same, as they work
             // on it.
-            let id = plugin_id(&loaded.name).filter(|id| !others.contains(id));
+            let id = plugin_id(&loaded.name).filter(|id| others.insert(id.clone()));
             let Some(id) = id else { continue };
             self.ids.insert(id.clone());
             let made = match granted(&loaded, sources, &mut secrets) {

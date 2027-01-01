@@ -50,7 +50,7 @@ const SDK_FILES: [(&str, &str); 5] = [
 const FILES_MOST: usize = 5_000;
 const BYTES_MOST: u64 = 128 * 1024 * 1024;
 
-const PACKAGE_MOST: u64 = 1024 * 1024;
+pub(super) const PACKAGE_MOST: u64 = 1024 * 1024;
 
 /// A plugin in a folder of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,6 +119,11 @@ impl Folder {
             installed: None,
             path,
         })
+    }
+
+    /// The same, held to nothing, to find out what it adds.
+    pub(super) fn unheld(self) -> Self {
+        Self { said: None, ..self }
     }
 
     /// The installed plugin `loaded`, which gets `granted`.
@@ -263,7 +268,7 @@ impl Folder {
 
     /// Put the SDK of this Servo where the plugin and an editor look for it. One that somebody
     /// installed there is theirs. Returns its folder.
-    fn supply_sdk(&self) -> io::Result<PathBuf> {
+    pub(super) fn supply_sdk(&self) -> io::Result<PathBuf> {
         // An installed one stays as it was approved, and Node looks further up too.
         let beside = match self.is_installed() {
             true => self.path.parent().and_then(Path::parent),

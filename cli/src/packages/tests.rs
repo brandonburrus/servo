@@ -534,3 +534,76 @@ fn the_daily_look_is_once_a_day_and_only_when_it_may() {
         assert_eq!(tried(), Some(last.to_string()));
     }
 }
+
+const OWN: &str = r#"{"name":"@acme/deploys","version":"1.2.0","servo":{"env":["DEPLOYS_TOKEN"],
+  "uses":["turns"],"adds":{"tools":["deploys"],"commands":["deploy"],"canvases":["Releases"],
+  "hooks":["tool_before"],"prompt":"Ask deploys \u001b[2J first."}}}"#;
+
+/// A plugin for Servo itself in `deploys`.
+fn own() -> World {
+    let mut world = World::new(&[]);
+    world.env = vec![("DEPLOYS_TOKEN", "t")];
+    world.write("deploys/package.json", OWN);
+    world.write("deploys/plugin.ts", "");
+    world.write("deploys/skills/roll-back/SKILL.md", "a");
+    world
+}
+
+#[test]
+fn a_plugin_for_servo_itself_says_what_it_can_do_and_adds() {
+    let world = own();
+    let (done, said, asked) = world.answering(&["y", "y"], |context, ask, out| {
+        add_in(context, &request("./deploys"), ask, out)
+    });
+    assert_eq!(done.unwrap(), 0, "{said}");
+    assert_eq!(
+        asked,
+        [
+            "Install it? [y/N] ",
+            "Give it DEPLOYS_TOKEN from your environment? [y/N] "
+        ]
+    );
+    for part in [
+        "deploys 1.2.0\n",
+        "A plugin for Servo itself, which is not in the sandbox:\n  node plugin.ts\n  It runs as \
+         you beside each session",
+        "What it can do in your sessions:\n  See each command before it runs, and stop or change \
+         it\n  Start turns, and ask models at your cost\n\n",
+        "What it adds:\n  For the model: deploys\n  Slash commands: /deploy\n  Canvases: \
+         Releases\n  Skills: deploys:roll-back\n  A text that the model reads in every session:\n    \
+         Ask deploys \\u{1b}[2J first.\n\n",
+        "Variables that it names:\n  DEPLOYS_TOKEN: your environment has it",
+    ] {
+        assert!(said.contains(part), "{part:?} is not in:\n{said}");
+    }
+
+    world.write(
+        "deploys/package.json",
+        &OWN.replace("\"tool_before\"", "\"tool_after\"")
+            .replace("\"deploys\"]", "\"ship\"]"),
+    );
+    let (done, said, _) = world.answering(&["n"], |context, ask, out| {
+        update_in(context, &updates(None, false), ask, out)
+    });
+    assert_eq!(done.unwrap(), 0);
+    for part in [
+        "What it can do in your sessions, + from now on and - no longer:\n  + Read what commands",
+        "- See each command before it runs",
+        "+ command for the model ship",
+        "- command for the model deploys",
+    ] {
+        assert!(said.contains(part), "{part:?} is not in:\n{said}");
+    }
+    assert!(!said.contains("It runs as you"), "it did so before: {said}");
+}
+
+#[test]
+fn a_plugin_for_servo_itself_cannot_be_called_as_a_part_of_servo() {
+    let world = own();
+    world.write(
+        "deploys/package.json",
+        &OWN.replace("@acme/deploys", "auto-merge"),
+    );
+    let (done, said) = world.unasked(&request("./deploys"));
+    assert_eq!((done.unwrap(), said.as_str()), (1, ""));
+}

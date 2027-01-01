@@ -5600,6 +5600,24 @@ export type HandoffTo =
   | HandoffToAgent
   | HandoffToWorkflow;
 
+/** Something that a `PackageHarness` can do in sessions. */
+export type HarnessPower =
+  /** Something that a `PackageHarness` can do in sessions. */
+  | "commands_before"
+  /** Something that a `PackageHarness` can do in sessions. */
+  | "commands_after"
+  /** Something that a `PackageHarness` can do in sessions. */
+  | "requests_before"
+  /** Something that a `PackageHarness` can do in sessions. */
+  | "turns"
+  /** Something that a `PackageHarness` can do in sessions. */
+  | "conversation"
+  /** Something that a `PackageHarness` can do in sessions. */
+  | "agents"
+  /** Something that a `PackageHarness` can do in sessions. */
+  | "shell"
+  | NewerWord;
+
 /** The first call of an app. Nothing else is answered before it. */
 export interface Hello {
   client: App;
@@ -7460,12 +7478,14 @@ export interface PackageAbout {
   description?: string | null;
   /** The repository or the folder that it is from. */
   from: string;
+  /** The plugin for Servo itself that is in it. */
+  harness?: PackageHarness | null;
   name: string;
   /** The npm packages that it needs and does not have. */
   npm?: string[];
   /** The programs that commands in the sandbox find by name. */
   programs?: string[];
-  /** What it runs or connects to outside the sandbox. */
+  /** What else it runs or connects to outside the sandbox. */
   runs?: PackageRun[];
   skills?: PackagePart[];
   /** What of it is not loaded. */
@@ -7523,6 +7543,21 @@ export type PackageGrant =
   | PackageGrantEnvironment
   | PackageGrantSecret
   | "settings";
+
+/** A plugin for Servo itself: a program beside each session, outside the sandbox. */
+export interface PackageHarness {
+  /** What it can do in sessions, besides what it adds. */
+  can?: HarnessPower[];
+  canvases?: string[];
+  /** The slash commands, without the slash. */
+  commands?: string[];
+  /** The command line that starts it. */
+  line: string;
+  /** What the model reads in every session. */
+  prompt?: string | null;
+  /** The commands in the model's shell. */
+  tools?: string[];
+}
 
 /** It cannot be installed, and why. */
 export interface PackageInsideRefused {

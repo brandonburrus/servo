@@ -1,3 +1,5 @@
+use servo_agent_core::{PluginSettings, Sources};
+use servo_agent_plugin_sdk::PriceTable;
 use std::fs;
 
 use servo_agent_plugin_sdk::protocol::connection;
@@ -358,16 +360,23 @@ fn two_plugins_cannot_have_one_name() {
     assert!(!given.is_empty() && given == GivenPlugins::from(vec![path.clone()]));
     let text = serde_json::to_string(&given).unwrap();
     assert_eq!(serde_json::from_str::<GivenPlugins>(&text).unwrap(), given);
+    let (sources, settings) = (Sources::new(temp.path()), PluginSettings::default());
+    let prices = PriceTable::default();
+    let reading = Reading {
+        sources: &sources,
+        settings: &settings,
+        prices: &prices,
+    };
     let mut all = Vec::new();
-    given.add_to(&mut all).unwrap();
+    given.add_to(&mut all, &reading).unwrap();
     // The same one for an agent, and not another program.
     let mut agents = Vec::new();
-    given.add_to(&mut agents).unwrap();
+    given.add_to(&mut agents, &reading).unwrap();
     assert!(Arc::ptr_eq(&all[0], &agents[0]));
     let about = all[0].manifest().description.into_owned();
     assert!(about.starts_with("A plugin of yours, in "), "{about}");
     let twice = GivenPlugins::from(vec![path.clone(), path]);
-    let refused = twice.add_to(&mut Vec::new()).unwrap_err();
+    let refused = twice.add_to(&mut Vec::new(), &reading).unwrap_err();
     assert!(refused.message().contains("a plugin named ship_it already"));
 }
 

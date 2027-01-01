@@ -285,6 +285,31 @@ test("the page of a plugin's own server is live, and reaches that server and not
   }
 });
 
+test("a plugin that is added in the settings says what it can do, and its live canvas is in the next session", { timeout: 60_000 }, () => {
+  const servo = { adds: { canvases: ["Live"] }, uses: ["turns"] };
+  return inApp({
+    files: { "live/plugin.ts": LIVE, "live/package.json": JSON.stringify({ name: "live", version: "1.0.0", type: "module", servo }) },
+    replies: [{ run: ["canvas open live; sleep 0.5; canvas read live"] }, { text: "One." }],
+  }, async (app) => {
+    const settings = await app.settings();
+    await settings.click('[aria-label="Settings pages"] button', "Plugins");
+    await settings.click("button", "Add");
+    await settings.box("h1,h2", "Add a plugin");
+    await settings.click('input[aria-label="Source"]');
+    await settings.page.type(join(app.world.project, "live"));
+    await settings.click("button", "Look at it");
+    await settings.box("span, div", "node plugin.ts");
+    for (const it of ["A plugin for Servo itself, beside each session", "Start turns, and ask models at your cost", "1 canvas"]) await settings.box("span, div", it);
+    await settings.click("button", "Approve and add");
+    await settings.box("span, div", "A plugin for Servo itself");
+    // Nobody named it for this session, as for one of the command line.
+    await app.send("Show it");
+    await app.says("One.");
+    expect(heard(app)).toContain("count is 0 for all");
+    await app.box(".cv.on iframe");
+  });
+});
+
 /** As one of Copilot's examples is written: its SDK is not installed, and each canvas starts a server. */
 const OF_COPILOT = `
 import { createServer } from "node:http";

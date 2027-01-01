@@ -10843,6 +10843,19 @@
         }
       ]
     },
+    "HarnessPower": {
+      "description": "Something that a [`PackageHarness`] can do in sessions.",
+      "enum": [
+        "commands_before",
+        "commands_after",
+        "requests_before",
+        "turns",
+        "conversation",
+        "agents",
+        "shell"
+      ],
+      "type": "string"
+    },
     "Hello": {
       "description": "The first call of an app. Nothing else is answered before it.",
       "properties": {
@@ -14144,6 +14157,17 @@
           "description": "The repository or the folder that it is from.",
           "type": "string"
         },
+        "harness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PackageHarness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The plugin for Servo itself that is in it."
+        },
         "name": {
           "type": "string"
         },
@@ -14162,7 +14186,7 @@
           "type": "array"
         },
         "runs": {
-          "description": "What it runs or connects to outside the sandbox.",
+          "description": "What else it runs or connects to outside the sandbox.",
           "items": {
             "$ref": "#/$defs/PackageRun"
           },
@@ -14328,6 +14352,53 @@
           "type": "string"
         }
       ]
+    },
+    "PackageHarness": {
+      "description": "A plugin for Servo itself: a program beside each session, outside the sandbox.",
+      "properties": {
+        "can": {
+          "description": "What it can do in sessions, besides what it adds.",
+          "items": {
+            "$ref": "#/$defs/HarnessPower"
+          },
+          "type": "array"
+        },
+        "canvases": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "commands": {
+          "description": "The slash commands, without the slash.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "line": {
+          "description": "The command line that starts it.",
+          "type": "string"
+        },
+        "prompt": {
+          "description": "What the model reads in every session.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tools": {
+          "description": "The commands in the model's shell.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "line"
+      ],
+      "type": "object"
     },
     "PackageInside": {
       "description": "How much of a [`ListedPackage`] is known.",

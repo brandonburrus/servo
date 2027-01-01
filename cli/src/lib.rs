@@ -382,6 +382,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         Command::Plugin(PluginArgs::Add(asked)) => ended(packages::add(&asked)),
         Command::Plugin(PluginArgs::Update(asked)) => ended(packages::update::run(&asked)),
         Command::Plugin(PluginArgs::Rm { name, yes }) => ended(packages::rm(&name, yes)),
+        Command::Plugin(PluginArgs::New { name }) => ended(outside::author::new(&name)),
+        Command::Plugin(PluginArgs::Check { folder, write }) => {
+            ended(outside::author::check(&folder, write))
+        }
         Command::Config(config_args) => ended(config::run(config_args, needs, &overrides)),
         // Settled above, before anything was refused.
         Command::Session(SessionArgs::Browse) => ExitCode::SUCCESS,
