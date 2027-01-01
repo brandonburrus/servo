@@ -46,6 +46,19 @@ test("the model shows a page, hears how it went, replaces it, and reads what it 
     await app.box(".cv.on iframe");
   }));
 
+test("a chat whose last canvas was closed has no strip of tabs", () =>
+  inApp({ replies: [{ run: ["echo '<title>Costs</title><h1>Costs</h1>' > costs.html && canvas show costs.html"] }, { text: "Here it is." }] }, async (app) => {
+    await app.hover(".wsh.chh");
+    await app.click('button[aria-label="New chat"]');
+    await app.page.type("Show the costs");
+    await app.page.press("Enter");
+    await app.says("Here it is.");
+    await app.box("aside .tabs .sg.on", "Costs");
+    await app.click('aside button[aria-label="Close Costs"]');
+    await app.gone("aside .cv.on iframe");
+    await expect.poll(() => app.page.run(() => document.querySelectorAll("aside .ptop .tabs").length)).toBe(0);
+  }));
+
 test("a page reaches nothing, whatever it tries", { timeout: 60_000 }, async () => {
   const came: string[] = [];
   const outside = createServer((request, response) => {

@@ -201,9 +201,12 @@ span.tx.why:hover{background:none}
    and what is beside them starts at 90. So the strip that they are in is 60 points high at any zoom,
    and what else is in it grows with the zoom only as far as it has room there. */
 .sv{--strip:calc(60px/var(--zoom));--clear:max(90px/var(--zoom) - 8px,12px)}
-.strip>:is(.ib,.cap,.segs,.tx,nav,.br,h2){zoom:min(1,1.125/var(--zoom),(60/var(--zoom) - 16)/32)}
+.sv{--fit:min(1,1.125/var(--zoom),(60/var(--zoom) - 16)/32)}
+.strip>:is(.ib,.cap,.segs,.tx,nav,.br,h2){zoom:var(--fit)}
 /* macOS takes the buttons away in full screen, and the shell says so. */
 .full .tls{display:none}.full .sv{--clear:12px}
+/* Then the sidebar's button is over the icon of the search below it, 32 from the window's edge, and stays there when the sidebar is hidden. */
+.full .side1>.strip{padding-left:calc(16px - 16px*var(--fit))!important}.full header>.strip:first-child>:first-child{margin-left:calc(10px - 16px*var(--fit))!important}
 .tls{display:flex;flex:none;width:max(90px/var(--zoom) - 38px,0px);height:0;align-items:center;gap:calc(8px/var(--zoom))}
 .tls .tl{flex:none;width:calc(12px/var(--zoom));height:calc(12px/var(--zoom));position:relative;left:calc(26px/var(--zoom) - 26px)}
 /* How many agents work, over the message field */

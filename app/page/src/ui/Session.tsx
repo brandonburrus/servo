@@ -212,7 +212,7 @@ function SaidLine({ at }: { at: Conversation }) {
 
 const Waiting = ({ at, what, text, names = [], request, act, press }: { at: Conversation; what: string; text: string; names?: Said[]; request?: Request | null; act?: string; press?: () => void }) => (
   <div className="waits" style={{ display: "flex", alignItems: "center", gap: 9, margin: "0 0 8px", padding: "4px 8px 4px 14px", borderRadius: 14, fontSize: 13, lineHeight: "26px" }}>
-    <span style={{ color: "var(--need)", fontWeight: 600 }}>{what}</span>
+    <span style={{ color: `var(${{ Now: "--steer", Next: "--queue" }[what] ?? "--need"})`, fontWeight: 600 }}>{what}</span>
     {request ? <FixWaits request={request} /> : <span className="cut" style={{ flex: 1 }} title={text}><SaidText text={text} names={names} open={(it) => at.opens(it)} lead={leadOf(text, at.knownCommands)} size={14} /></span>}
     {act && <button type="button" className="tx" onClick={press}>{act}</button>}
   </div>
@@ -463,6 +463,9 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
     }
     at.send(way);
   };
+  const isHeld = useCommandKey();
+  /** What the message does while a turn runs, which the button shows by its color. */
+  const way = !isWorking || isEmpty || isBang || answers || at.inside ? null : isHeld ? otherWay(at.usualWay) : at.usualWay;
   const help =
     stops ? (at.inside ? "Stop this agent  ⌘." : "Stop  ⌘.")
     : isBang ? "Run  ⏎"
@@ -516,8 +519,8 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
             }}
           />
           <button
-            type="button" className={`send ${stops ? "stop" : isEmpty ? "quiet" : ""}`} aria-label={stops ? (at.inside ? "Stop this agent" : "Stop the turn") : "Send"}
-            title={help} aria-disabled={isEmpty && !stops} onClick={() => (stops ? at.stop() : send())}
+            type="button" className={`send ${stops ? "stop" : isEmpty ? "quiet" : (way ?? "")}`} aria-label={stops ? (at.inside ? "Stop this agent" : "Stop the turn") : "Send"}
+            title={help} aria-disabled={isEmpty && !stops} onClick={(event) => (stops ? at.stop() : send(event.metaKey ? otherWay(at.usualWay) : undefined))}
           >
             <span className="i1"><Icon of="UP" /></span><span className="i2"><Icon of="STOP" /></span>
           </button>
@@ -525,6 +528,21 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
       </div>
     </div>
   );
+}
+
+/** Whether Command is held. */
+function useCommandKey(): boolean {
+  const [isHeld, setHeld] = useState(false);
+  useEffect(() => {
+    // The key can also go up while another app is in front.
+    const look = (event: Event) => {
+      if (event instanceof KeyboardEvent || event.target === window) setHeld(event instanceof KeyboardEvent && event.metaKey);
+    };
+    const all = ["keydown", "keyup", "blur"];
+    for (const it of all) window.addEventListener(it, look, true);
+    return () => all.forEach((it) => window.removeEventListener(it, look, true));
+  }, []);
+  return isHeld;
 }
 
 /** Attach the files that were copied. Text that comes with a picture, such as its address, is not what was meant. */
