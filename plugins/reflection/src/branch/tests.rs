@@ -311,7 +311,9 @@ fn a_commit_is_read_as_it_is_made_again() {
         ],
     );
     let tip = own.tip(&branch).unwrap();
-    let why = own.to_push(&tip, &[commit.clone()]).unwrap_err();
+    let why = own
+        .to_push(&tip, std::slice::from_ref(&commit))
+        .unwrap_err();
     assert!(why.contains("that you did not accept here"), "{why}");
     let why = own.to_push(&tip, &[commit, tip.clone()]).unwrap_err();
     assert!(why.starts_with("Servo did not make the commit"), "{why}");
