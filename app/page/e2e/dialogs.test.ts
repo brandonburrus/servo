@@ -10,7 +10,7 @@ const FILES = {
 };
 /** The commands that open a dialog, with the buttons in it that open another one. */
 const ALL: [command: string, ...buttons: string[]][] = [
-  ["permissions", "Add rule", "Check"], ["plugin"], ["automation"], ["goal"], ["memory"], ["usage"], ["mcp", "Add the first one"], ["workflows"], ["reflect"], ["github"], ["storage"],
+  ["permissions", "Add rule", "Check"], ["plugin"], ["automation"], ["goal"], ["mcp", "Add the first one"], ["workflows"], ["github"], ["storage"],
 ];
 /** Where to put a picture of each, to look at. */
 const PICTURES = process.env.DIALOG_PICTURES;

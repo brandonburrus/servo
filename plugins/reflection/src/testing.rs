@@ -11,6 +11,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use jiff::Timestamp;
 use serde_json::Value;
+use servo_agent_sdk::GitHubReader;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     AgentDraft, AgentSources, ChildSpec, CommandDoc, CommandHook, ConfigAdmin, ConfigApplied,
@@ -545,6 +546,7 @@ impl World {
             skills,
             hooks: ServiceHandle::of(Arc::new(Hooks)),
             servers: ServiceHandle::of(servers.clone()),
+            github: ServiceHandle::default(),
             hub: Arc::<Hub>::default(),
         });
         let state = SessionState::new();
@@ -582,8 +584,16 @@ impl World {
             skills: self.reflection.skills.clone(),
             hooks: self.reflection.hooks.clone(),
             servers: self.reflection.servers.clone(),
+            github: self.reflection.github.clone(),
             hub: Arc::clone(&self.reflection.hub),
         })
+    }
+
+    /// The same where `github` can be asked.
+    pub(crate) fn with_github(&self, github: ServiceHandle<dyn GitHubReader>) -> Reflection {
+        let mut own = Arc::into_inner(self.set(self.reflection.settings.clone())).unwrap();
+        own.github = github;
+        own
     }
 
     pub(crate) fn ctx(&self) -> SessionCtx {
@@ -823,9 +833,17 @@ pub(crate) struct Set {
     pub(crate) refuses: AtomicBool,
     pub(crate) rules: Mutex<Vec<StricterRule>>,
     pub(crate) hooks: Mutex<Vec<CommandHook>>,
+    /// Where the project is, when that matters.
+    pub(crate) root: Mutex<Option<PathBuf>>,
 }
 
 impl Set {
+    fn file(&self) -> PathBuf {
+        let root = self.root.lock().unwrap().clone();
+        root.unwrap_or_else(|| "/work/shop".into())
+            .join(".servo.json")
+    }
+
     fn put(&self, key: &str, value: Option<&str>) -> Result<ConfigChange> {
         if self.refuses.load(Ordering::SeqCst) {
             return Err(Error::Other("the disk is full".to_owned()));
@@ -887,7 +905,7 @@ impl ConfigAdmin for Set {
         _: &Arc<dyn SessionHandle>,
         rule: &StricterRule,
     ) -> Result<Option<ConfigDraft>> {
-        let file = "/work/shop/.servo.json";
+        let file = self.file();
         let is_there = !self.rules.lock().unwrap().is_empty();
         let draft = ConfigDraft::new(file, None, format!("{}\n", rule.pattern));
         Ok((!is_there).then(|| draft.with_is_first(true)))
@@ -913,7 +931,7 @@ impl ConfigAdmin for Set {
     ) -> Result<Option<ConfigDraft>> {
         let is_there = self.hooks.lock().unwrap().contains(hook);
         let line = format!("{} {} {}\n", hook.event, hook.command, hook.args.join(" "));
-        Ok((!is_there).then(|| ConfigDraft::new("/work/shop/.servo.json", None, line)))
+        Ok((!is_there).then(|| ConfigDraft::new(self.file(), None, line)))
     }
 
     async fn add_project_hook(

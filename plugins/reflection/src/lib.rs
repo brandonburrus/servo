@@ -19,8 +19,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use servo_agent_sdk::helpers::words::line;
 use servo_agent_sdk::{
-    HelpTopic, Manifest, Memories, MemoryWhat, NarrowRule, Plugin, PluginConfig, Registry, Result,
-    SlashCommandOptions,
+    HelpTopic, HostContext, Manifest, Memories, MemoryWhat, NarrowRule, Plugin, PluginConfig,
+    Registry, Result, SlashCommandOptions,
 };
 
 use crate::kept::Kept;
@@ -31,9 +31,13 @@ use crate::settings::{Has, Settings};
 use crate::slash::ReflectSlash;
 use crate::suggest::State;
 
+mod accept;
 mod again;
 mod always;
+mod app;
+mod branch;
 mod by_hand;
+mod config;
 mod entries;
 mod files;
 mod helpers;
@@ -44,6 +48,7 @@ mod observe;
 mod outside;
 mod page;
 mod pass;
+mod pull;
 mod review;
 mod rounds;
 mod settings;
@@ -54,6 +59,9 @@ mod text;
 mod upkeep;
 mod weaken;
 mod write;
+
+pub use crate::app::{Desk, Redact, standing};
+pub use crate::config::ProjectConfig;
 
 /// The plugin id, which is also the config entry it is switched off under.
 pub const ID: &str = "reflection";
@@ -104,6 +112,30 @@ pub fn waiting(config: &PluginConfig, is_on: impl Fn(&str) -> bool) -> Result<us
     Ok(waits.count())
 }
 
+/// Reflection for the project of `host`, when it is in one.
+fn of_project(
+    host: &HostContext,
+    home: &Path,
+    settings: Settings,
+    hub: Arc<Hub>,
+) -> Option<Reflection> {
+    Some(Reflection {
+        kept: Kept::new(home),
+        project: host.project_identity()?.to_string_lossy().into_owned(),
+        settings,
+        memories: host.service(),
+        root: host.project_root().or(host.cwd()).map(Path::to_path_buf),
+        context: host.service(),
+        workflows: host.service(),
+        agents: host.service(),
+        skills: host.service(),
+        hooks: host.service(),
+        servers: host.service(),
+        github: host.service(),
+        hub,
+    })
+}
+
 #[derive(Default)]
 struct ReflectionPlugin {
     /// Kept over a reload, which must not lose a pass that runs.
@@ -132,23 +164,11 @@ impl Plugin for ReflectionPlugin {
         let slash = match host.project_refused() {
             true => ReflectSlash::Refused,
             false => {
-                let Some(project) = host.project_identity() else {
+                let hub = Arc::clone(&self.hub);
+                let Some(reflection) = of_project(host, home, settings, hub) else {
                     return Ok(());
                 };
-                let reflection = Arc::new(Reflection {
-                    kept: Kept::new(home),
-                    project: project.to_string_lossy().into_owned(),
-                    settings,
-                    memories: host.service(),
-                    root: host.project_root().or(host.cwd()).map(Path::to_path_buf),
-                    context: host.service(),
-                    workflows: host.service(),
-                    agents: host.service(),
-                    skills: host.service(),
-                    hooks: host.service(),
-                    servers: host.service(),
-                    hub: Arc::clone(&self.hub),
-                });
+                let reflection = Arc::new(reflection);
                 self.hub.lock().latest = Some(Arc::clone(&reflection));
                 if reflection.settings.auto {
                     let rounds = Arc::new(Rounds(Arc::clone(&reflection)));

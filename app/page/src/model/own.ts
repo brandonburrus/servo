@@ -72,7 +72,13 @@ export function runsHere(place: Place, at: Conversation, name: string, args: str
       else at.slash.showSide();
       return true;
     case "usage":
-      at.slash.open({ is: "usage" });
+      place.toPage({ is: "usage" });
+      return true;
+    case "memory":
+      place.toPage({ is: "memory" });
+      return true;
+    case "reflect":
+      place.toPage({ is: "reflection" });
       return true;
     case "cost":
       place.inspect(true);

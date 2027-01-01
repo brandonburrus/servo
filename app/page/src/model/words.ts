@@ -201,8 +201,10 @@ const hours = (at: Date) => at.toLocaleTimeString("en-US", { hour: "numeric", mi
 const dayOf = (at: Date) => new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
 /** How many days `at` is after today, by the calendar. */
 const daysTo = (at: Date, now: Date) => Math.round((dayOf(at) - dayOf(now)) / 86_400_000);
+/** The year of a day is said once the day alone could be taken for another. */
+export const needsYear = (days: number) => Math.abs(days) > 300;
 const dated = (at: Date, now: Date) =>
-  at.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(at.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+  at.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(needsYear(daysTo(at, now)) ? { year: "numeric" } : {}) });
 
 /** When something was: `9:02 AM`, `Yesterday`, or `Dec 26`. */
 export function moment(iso: string, now = new Date()): string {

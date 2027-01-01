@@ -138,7 +138,7 @@ function Row({ it, all, desk, place }: { it: Servo.OwnAutomation; all: Model; de
     </div>
   );
 }
-const Where = ({ root, desk }: { root: string | null; desk: Desk }) => {
+export const Where = ({ root, desk }: { root: string | null; desk: Desk }) => {
   const space = root ? desk.space(root) : null;
   return <span className="hw at-ws">{space && <><SpaceIcon icon={space.icon ?? null} color={space.color ?? null} size={14} /><span className="cut">{space.name}</span></>}</span>;
 };

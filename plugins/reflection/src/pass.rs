@@ -6,10 +6,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
-    AgentSources, ContextSources, HookSources, KnownServer, KnownWorkflow, McpSources, Memories,
-    MemoryEdit, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore, ModelRef, NoDraft, OwnChoice,
-    OwnModel, OwnRequest, PastPart, PastSession, PastSessions, PastWhat, ReplyEnd, ServiceHandle,
-    SessionCtx, SessionId, SessionMemory, SessionOps, SkillSources, WorkflowSources,
+    AgentSources, ContextSources, GitHubReader, HookSources, KnownServer, KnownWorkflow,
+    McpSources, Memories, MemoryEdit, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore, ModelRef,
+    NoDraft, OwnChoice, OwnModel, OwnRequest, PastPart, PastSession, PastSessions, PastWhat,
+    ReplyEnd, ServiceHandle, SessionCtx, SessionId, SessionMemory, SessionOps, SkillSources,
+    WorkflowSources,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -175,6 +176,7 @@ pub(crate) struct Reflection {
     pub(crate) skills: ServiceHandle<dyn SkillSources>,
     pub(crate) hooks: ServiceHandle<dyn HookSources>,
     pub(crate) servers: ServiceHandle<dyn McpSources>,
+    pub(crate) github: ServiceHandle<dyn GitHubReader>,
     pub(crate) hub: Arc<Hub>,
 }
 

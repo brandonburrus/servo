@@ -2,6 +2,7 @@ use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::sync::atomic::Ordering;
 
 use super::*;
+use crate::config::OfSession;
 use crate::settings::Change;
 use crate::testing::{HOUR, Screen, World, ran, settings, typed};
 
@@ -37,13 +38,15 @@ fn agents(world: &World) -> String {
     fs::read_to_string(root(world).join("AGENTS.md")).unwrap()
 }
 
-fn maker(world: &World, screen: &Screen) -> Maker {
+pub(crate) fn maker(world: &World, screen: &Screen) -> Maker {
     Maker {
         root: world.reflection.root.clone(),
         project: world.reflection.project(),
-        config: Some(screen.set.clone()),
+        config: Some(Arc::new(OfSession {
+            config: screen.set.clone(),
+            session: world.handle(),
+        })),
         servers: world.reflection.servers.get(),
-        session: world.handle(),
     }
 }
 

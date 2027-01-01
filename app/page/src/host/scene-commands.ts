@@ -1,38 +1,6 @@
 import type * as Servo from "servo-protocol";
 
 /** The pages of commands as the design draws them, and one for each kind of page there is. */
-const dim = (text: string): Servo.BrowserCell => ({ text, tone: "dim" });
-const letter = (id: string, key: string, label: string): Servo.PageAction => ({ id, key: { letter: key }, label });
-const label = (text: string): Servo.BrowserRow => ({ kind: "label", text, mark: { tone: "faint" }, views: [0], sheets: [] });
-const item = (text: string, more: Partial<Servo.BrowserRow> = {}): Servo.BrowserRow =>
-  ({ id: text, text, mark: { tone: "faint" }, views: [0], sheets: ["details"], ...more });
-const said = (about: string, why: string, ...fields: [string, string][]): Servo.PagePart[] => [
-  { type: "text", text: why || about }, ...fields.map(([name, value]): Servo.PagePart => ({ type: "field", name, value })),
-];
-
-const kept = (scope: string, isImportant = false) => [
-  letter("edit", "e", "Edit"), letter("remove", "d", "Remove"), letter("mark", "i", isImportant ? "Not important" : "Important"), letter("move", "m", scope),
-];
-const MEMORIES: [Servo.BrowserRow, Servo.PagePart[]][] = [
-  [label("To approve"), []],
-  [
-    item("Limits are counted per API key, never per address", {
-      under: 0, cells: [dim("new")],
-      actions: [{ id: "approve", key: "enter", label: "Approve", read_first: true }, letter("decline", "d", "Decline"), letter("edit", "e", "Edit")],
-    }),
-    said("", "Customers behind one office share an address, so a limit per address would stop all of them.", ["Asked by", "Servo"], ["From", "Rate limiter"]),
-  ],
-  [label("This project"), []],
-  [
-    item("Run the integration tests with a real server", { under: 2, cells: [dim("important")], actions: kept("To every project", true) }),
-    said("", "The stand-in server once hid a bug in how connections close. cargo test --test limits starts a real one.", ["Listed", "important"], ["Saved", "by you on Dec 19"]),
-  ],
-  [item("Times in the database are in UTC", { under: 2, cells: [dim("")], actions: kept("To every project") }), said("", "The page turns them into local time.", ["Saved", "by Servo on Dec 11"])],
-  [item("mara reviews everything in src/webhook", { under: 2, cells: [dim("")], actions: kept("To every project") }), said("", "mara wrote most of it.", ["Saved", "by you on Dec 4"])],
-  [label("In every project"), []],
-  [item("Write commit messages in the present tense", { under: 6, cells: [dim("")], actions: kept("To this project") }), said("", "Add, not added.", ["Saved", "by you on Nov 28"])],
-];
-
 const browser = (rows: Servo.BrowserRow[], more: Partial<Servo.Browser> = {}): Servo.ShownContent =>
   ({ type: "browser", browser: { rows, views: [{ name: "", columns: [0] }], start: 0, view: 0, ...more } });
 
@@ -57,9 +25,6 @@ export function commands(tell: (method: string, params: object) => void, ask: (m
       case "usage": return usage();
       case "slash.run":
         switch (params.name) {
-          case "memory":
-            ask("ui.page", { page_id: 9, title: "Memory · 5 memories · api", open: true, content: browser(MEMORIES.map(([row]) => row)) });
-            return undefined;
           case "goal":
             ask("ui.page", { page_id: 9, title: "Goal", open: true, content: browser([]) });
             ask("ui.page.ask", {
@@ -84,7 +49,6 @@ export function commands(tell: (method: string, params: object) => void, ask: (m
             return { outcome: "done", done: true };
           default: return undefined;
         }
-      case "page.detail": return { parts: MEMORIES[params.row!]?.[1] ?? [] };
       case "page.find": return { rows: [] };
       default: return {};
     }

@@ -10,6 +10,7 @@ import { useStore } from "../model/store";
 import { titleOf } from "../model/automations";
 import { flowOf } from "../model/agents";
 import { flowTitle } from "../model/flows";
+import { suggestionTitle } from "../model/reflection";
 import { useDrawn } from "./drawn";
 import { useLight } from "./light";
 import { TopGroup } from "./TopGroup";
@@ -44,6 +45,10 @@ import { UndoDialog } from "./UndoDialog";
 import { FlowIcon } from "./OwnPages";
 import { NewAutomation } from "./NewAutomation";
 import { StartForm, Workflows } from "./Workflows";
+import { Memories } from "./Memories";
+import { pageNamed } from "./PagesMenu";
+import { Reflection } from "./Reflection";
+import { Usage } from "./Usage";
 
 /** What the app opens with again. */
 const LAST = "session";
@@ -354,7 +359,7 @@ function findText(place: Place, search: () => void) {
   const dialog = [...document.querySelectorAll("dialog[open]")].at(-1);
   if (dialog) return void toSearch(dialog.querySelector("[data-find]"));
   if (isOver(".side1")) return search();
-  if (place.hall) return void toSearch(document.querySelector(".hall [data-find]"));
+  if (place.hall || place.page) return void toSearch(document.querySelector(".hall [data-find]"));
   if (isOver(".flc") && toSearch(document.querySelector(".slot.panel:not(.shut) .pane:not(.hid) .flc [data-find]"))) return;
   if (place.inspector) return void toSearch(document.querySelector(".itb [data-find]"));
   const inPanel = place.conversation;
@@ -399,8 +404,7 @@ function Main({ desk, place, hasSide, isGone, show, showPanel }: {
     <main className={isGone ? "gone" : ""} style={{ flex: 1, minWidth: 0, position: "relative" }}>
       {state.is === "failed" ? (
         <Page title={state.problem.message} text={state.problem.hint} {...(state.isOther ? {} : { act: "Try again", press: () => void desk.server.start() })} />
-      ) : page ? (page.is === "automations" ? <Automations key="automations" desk={desk} place={place} name={page.name ?? null} />
-        : <Workflows key="workflows" desk={desk} place={place} of={page.name ? { name: page.name, cwd: page.cwd ?? null } : null} />)
+      ) : page ? <OwnPage key={page.is} {...{ desk, place, page }} />
       : hall ? <Hall key={keyOf(hall)} hall={hall} desk={desk} place={place} />
       : view && (
         <>
@@ -415,6 +419,16 @@ function Main({ desk, place, hasSide, isGone, show, showPanel }: {
       {at && <JobList key={`jobs ${keyOf(at)}`} at={at} place={place} />}
     </main>
   );
+}
+
+function OwnPage({ desk, place, page }: { desk: Desk; place: Place; page: NonNullable<Place["page"]> }) {
+  switch (page.is) {
+    case "automations": return <Automations desk={desk} place={place} name={page.name ?? null} />;
+    case "workflows": return <Workflows desk={desk} place={place} of={page.name ? { name: page.name, cwd: page.cwd ?? null } : null} />;
+    case "reflection": return <Reflection desk={desk} place={place} one={page.one ?? null} />;
+    case "memory": return <Memories desk={desk} place={place} />;
+    case "usage": return <Usage desk={desk} />;
+  }
 }
 
 const keys = new WeakMap<object, number>();
@@ -586,21 +600,29 @@ function HallTrail({ desk, hall }: { desk: Desk; hall: NonNullable<Place["hall"]
 
 function PageTrail({ desk, place, page }: { desk: Desk; place: Place; page: NonNullable<Place["page"]> }) {
   useStore(desk.automations);
-  const isFlow = page.is === "workflows";
-  const section = isFlow ? "Workflows" : "Automations";
-  const { name } = page;
-  const it = !isFlow && name ? desk.automations.find(name) : null;
-  const title = !name ? section : isFlow ? flowTitle(name) : it ? titleOf(it) : spelled(name);
+  useStore(desk.reflection);
+  const own = pageNamed(page.is);
+  const section = own?.name ?? (page.is === "workflows" ? "Workflows" : "Automations");
+  const title = ((): string | null => {
+    if (page.is === "reflection" && page.one) {
+      const it = desk.reflection.find(page.one);
+      return it ? suggestionTitle(it) : "Suggestion";
+    }
+    if (page.is === "workflows" && page.name) return flowTitle(page.name);
+    if (page.is !== "automations" || !page.name) return null;
+    const it = desk.automations.find(page.name);
+    return it ? titleOf(it) : spelled(page.name);
+  })();
   return (
     <nav aria-label="Breadcrumb" data-tauri-drag-region style={{ marginLeft: 4, display: "flex", alignItems: "center", gap: 7, minWidth: 0, fontSize: 14, lineHeight: "20px" }}>
-      {isFlow ? <FlowIcon /> : <Ui of="alarm-clock" color="var(--accent)" />}
-      {name && (
+      {own ? <Ui of={own.icon} color="var(--dim)" /> : page.is === "workflows" ? <FlowIcon /> : <Ui of="alarm-clock" color="var(--accent)" />}
+      {title && (
         <>
-          <button type="button" className="crumb hide-s" title={`See every ${isFlow ? "workflow" : "automation"}`} onClick={() => place.toPage({ is: page.is })}>{section}</button>
+          <button type="button" className="crumb hide-s" title={own ? `Back to ${section}` : `See every ${page.is === "workflows" ? "workflow" : "automation"}`} onClick={() => place.toPage({ is: page.is })}>{section}</button>
           <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
         </>
       )}
-      <h1 className="cut" title={title} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}>{title}</h1>
+      <h1 className="cut" title={title ?? section} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}>{title ?? section}</h1>
     </nav>
   );
 }

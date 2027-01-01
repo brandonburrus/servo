@@ -48,6 +48,7 @@ const KNOWN: [group: string, commands: Known[]][] = [
   ]],
   ["Set up", [
     { name: "memory", icon: "brain", note: "See what Servo remembers" },
+    { name: "reflect", icon: "sprout", note: "See what Servo learned from your sessions" },
     { name: "permissions", icon: "check-check", note: "Change what may run" },
     { name: "sandbox", icon: "scan-box", note: "See what commands can reach" },
     { name: "mcp", icon: "brand-mcp", note: "MCP servers and what they offer" },

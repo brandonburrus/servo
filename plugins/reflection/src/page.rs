@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use servo_agent_sdk::helpers::headings::{self, Grouped};
+use servo_agent_sdk::protocol::rpc::SuggestionPlace;
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserView, Memories, MemoryBy, Page, PageAction, PageKey,
     PagePart, PastSession, PromptAdornmentSpan, Role, SessionId, display_safe,
@@ -27,11 +28,22 @@ pub(crate) const EDIT: &str = "edit";
 pub(crate) const DECLINE: &str = "decline";
 pub(crate) const REVIEW: &str = "review";
 pub(crate) const TAKE_BACK: &str = "take-back";
+pub(crate) const PLACE: &str = "place";
+pub(crate) const PULL: &str = "pull";
 
 /// The most accepted and declined suggestions that are listed, the latest.
 const DECIDED: usize = 20;
 
-pub(crate) type Redact = dyn Fn(&str) -> String + Send + Sync;
+/// What takes the secrets out of a text.
+pub type Redact = dyn Fn(&str) -> String + Send + Sync;
+
+pub(crate) const HOOK_RUNS: &str = "The command runs once when the model is done, also when no file \
+     changed, in the session's sandbox and for at most 30 seconds. What the model committed in that \
+     turn is not changed by it.";
+pub(crate) const HOOK_MAY_CHANGE: &str = "The project decides what the command does. A later change \
+     to the project can change that, and Servo does not ask again.";
+pub(crate) const FIRST_RULE: &str = "This is the first rule for commands here. Servo then also asks \
+     about a command line that it cannot read.";
 
 /// How a lesson stands now, which the owner can have changed in `/memory`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +63,74 @@ pub(crate) struct Offer {
     pub(crate) suggestion: Suggestion,
     /// What it would write now. `None` for one that was decided.
     pub(crate) draft: Option<Draft>,
+    /// What a new branch for it would be called, when it can go to one.
+    pub(crate) branch: Option<String>,
+}
+
+/// Where an accepted suggestion goes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Goes {
+    pub(crate) to: SuggestionPlace,
+    /// The branch of the last accepted one, when it takes more.
+    pub(crate) last: Option<String>,
+    /// The branch that is checked out.
+    pub(crate) open: Option<String>,
+}
+
+impl Goes {
+    /// Where the next one that the owner can choose is.
+    pub(crate) fn next(&self) -> SuggestionPlace {
+        match (self.to, &self.last) {
+            (SuggestionPlace::NewBranch, Some(_)) => SuggestionPlace::LastBranch,
+            (SuggestionPlace::NewBranch | SuggestionPlace::LastBranch, _) => {
+                SuggestionPlace::OpenFiles
+            }
+            _ => SuggestionPlace::NewBranch,
+        }
+    }
+
+    /// What `Enter` does to `offer`.
+    fn accepts(&self, offer: &Offer) -> &'static str {
+        match (&offer.branch, self.to) {
+            (None, _) => "Accept",
+            (_, SuggestionPlace::NewBranch) => "Accept in a new branch",
+            (_, SuggestionPlace::LastBranch) => "Accept in your last branch",
+            _ => "Accept in your open files",
+        }
+    }
+
+    /// Each place on a line, with a sign before the one that is chosen.
+    fn parts(&self, branch: &str) -> Vec<PagePart> {
+        let open = match &self.open {
+            Some(open) => format!("On {open}, without a commit"),
+            None => "Without a commit".to_owned(),
+        };
+        let places = [
+            (SuggestionPlace::NewBranch, "A new branch", Some(branch)),
+            (
+                SuggestionPlace::LastBranch,
+                "Your last branch",
+                self.last.as_deref(),
+            ),
+            (SuggestionPlace::OpenFiles, "Your open files", Some(&*open)),
+        ];
+        let mut parts = vec![PagePart::heading("Where it goes")];
+        parts.extend(places.into_iter().filter_map(|(to, name, more)| {
+            let (sign, role, place) = match to == self.to {
+                true => ("\u{203a} ", Role::Prose, Role::Accent),
+                false => ("  ", Role::Dim, Role::Dim),
+            };
+            let more = display_safe(more?).into_owned();
+            let spans = vec![
+                PromptAdornmentSpan::new(sign, place),
+                PromptAdornmentSpan::new(format!("{name:<18}"), role),
+                PromptAdornmentSpan::new(more, place),
+            ];
+            Some(PagePart::Spans { spans })
+        }));
+        parts.push(PagePart::text(""));
+        parts
+    }
 }
 
 /// What a row is about.
@@ -79,6 +159,7 @@ pub(crate) struct Look {
     root: Option<PathBuf>,
     /// What the project keeps its instructions in.
     files: Option<String>,
+    goes: Goes,
     redact: Arc<Redact>,
 }
 
@@ -89,7 +170,9 @@ const DRAFTS_LAST: Duration = Duration::from_secs(30);
 /// The changes that suggestions would make, as they were last made.
 pub(crate) struct Drafts {
     since: Instant,
-    all: Vec<(Does, Draft)>,
+    all: Vec<(Does, Draft, Option<String>)>,
+    /// The last branch and the one that is open.
+    places: Option<(Option<String>, Option<String>)>,
 }
 
 impl Default for Drafts {
@@ -97,6 +180,7 @@ impl Default for Drafts {
         Self {
             since: Instant::now(),
             all: Vec::new(),
+            places: None,
         }
     }
 }
@@ -109,13 +193,32 @@ impl Drafts {
         }
     }
 
-    async fn of(&mut self, maker: &Maker, does: &Does) -> Draft {
-        if let Some((_, draft)) = self.all.iter().find(|(known, _)| known == does) {
-            return draft.clone();
+    /// The change that `does` leads to, and the new branch that it could go to.
+    async fn of(
+        &mut self,
+        reflection: &Arc<Reflection>,
+        maker: &Maker,
+        does: &Does,
+    ) -> (Draft, Option<String>) {
+        if let Some((_, draft, branch)) = self.all.iter().find(|(known, ..)| known == does) {
+            return (draft.clone(), branch.clone());
         }
         let draft = maker.draft(does).await;
-        self.all.push((does.clone(), draft.clone()));
-        draft
+        let (own, wanted) = (Arc::clone(reflection), does.clone());
+        let branch = tokio::task::spawn_blocking(move || own.new_branch(&wanted));
+        let branch = branch.await.ok().flatten();
+        self.all.push((does.clone(), draft.clone(), branch.clone()));
+        (draft, branch)
+    }
+
+    /// The branch that takes more, and the one that is open.
+    async fn places(&mut self, reflection: &Arc<Reflection>) -> (Option<String>, Option<String>) {
+        if self.places.is_none() {
+            let own = Arc::clone(reflection);
+            let look = move || (own.last_branch(), own.repository().and_then(|it| it.open()));
+            self.places = tokio::task::spawn_blocking(look).await.ok();
+        }
+        self.places.clone().unwrap_or_default()
     }
 }
 
@@ -125,11 +228,17 @@ pub(crate) struct Offers {
     pub(crate) shown: Vec<Offer>,
     pub(crate) later: usize,
     pub(crate) files: Option<String>,
+    pub(crate) goes: Goes,
 }
 
 impl Offers {
     /// What there is now, with the change that each would make.
-    pub(crate) async fn read(reflection: &Reflection, maker: &Maker, drafts: &mut Drafts) -> Self {
+    pub(crate) async fn read(
+        reflection: &Arc<Reflection>,
+        maker: &Maker,
+        drafts: &mut Drafts,
+        to: SuggestionPlace,
+    ) -> Self {
         let (mut waits, decided): (Vec<_>, Vec<_>) = reflection
             .suggestions()
             .into_iter()
@@ -141,12 +250,27 @@ impl Offers {
                 offers.later += 1;
                 continue;
             }
-            let draft = drafts.of(maker, &suggestion.does).await;
+            let (draft, branch) = drafts.of(reflection, maker, &suggestion.does).await;
             // Somebody did it already, or it holds on this branch.
             if draft != Draft::There {
                 let draft = Some(draft);
-                offers.shown.push(Offer { suggestion, draft });
+                offers.shown.push(Offer {
+                    suggestion,
+                    draft,
+                    branch,
+                });
             }
+        }
+        if offers.shown.iter().any(|offer| offer.branch.is_some()) {
+            let (last, open) = drafts.places(reflection).await;
+            // The last branch can have been merged since it was chosen.
+            let is_gone = to == SuggestionPlace::LastBranch && last.is_none();
+            let to = if is_gone {
+                SuggestionPlace::NewBranch
+            } else {
+                to
+            };
+            offers.goes = Goes { to, last, open };
         }
         if let Some(project) = maker.project.clone().filter(|_| !offers.shown.is_empty()) {
             let find = move || suggest::in_words(&project.sources.find(&project.root));
@@ -157,6 +281,7 @@ impl Offers {
             offers.shown.extend(some.take(DECIDED).map(|one| Offer {
                 suggestion: one.clone(),
                 draft: None,
+                branch: None,
             }));
         }
         offers
@@ -164,7 +289,7 @@ impl Offers {
 }
 
 /// How `outcome` stands, by what the notes say now.
-fn stands(outcome: &Outcome, memories: &Memories) -> Stands {
+pub(crate) fn stands(outcome: &Outcome, memories: &Memories) -> Stands {
     let note = memories
         .notes
         .iter()
@@ -265,6 +390,7 @@ impl Look {
             later: offers.later,
             root: reflection.root.clone(),
             files: offers.files,
+            goes: offers.goes,
             redact,
         }
     }
@@ -274,11 +400,17 @@ impl Look {
             && self.spent == other.spent
             && self.held == other.held
             && self.files == other.files
+            && self.goes == other.goes
             && self.later == other.later
     }
 
     fn says(&self, text: &str) -> String {
         (self.redact)(text)
+    }
+
+    /// Where an accepted suggestion goes.
+    pub(crate) fn goes(&self) -> &Goes {
+        &self.goes
     }
 
     /// The session that the row `id` is of.
@@ -366,8 +498,12 @@ impl Look {
                 match offer.suggestion.state {
                     State::Waits => {
                         if !matches!(offer.draft, Some(Draft::Not(_)) | None) {
-                            let accept = PageAction::new(ACCEPT, Some(PageKey::Enter), "Accept");
+                            let accepts = self.goes.accepts(offer);
+                            let accept = PageAction::new(ACCEPT, Some(PageKey::Enter), accepts);
                             actions.push(accept.with_read_first(true));
+                            if offer.branch.is_some() {
+                                actions.push(letter(PLACE, 'b', "Put it elsewhere"));
+                            }
                         }
                         actions.push(letter(REVIEW, 'r', "Review together with Servo"));
                         let kind = offer.suggestion.kind();
@@ -377,7 +513,14 @@ impl Look {
                         actions.push(letter(DECLINE, 'd', "Decline"));
                     }
                     State::Declined => actions.push(letter(TAKE_BACK, 'u', "Take it back")),
-                    State::Accepted => {}
+                    State::Accepted => {
+                        if matches!(offer.suggestion.branch(), Some((_, None))) {
+                            actions.push(letter(PULL, 'p', "Create pull request"));
+                        }
+                        if offer.suggestion.can_undo() {
+                            actions.push(letter(TAKE_BACK, 'u', "Undo"));
+                        }
+                    }
                 }
                 actions.extend(from.is_some().then_some(open));
                 (offer.suggestion.says(), says, Role::Dim, actions)
@@ -551,8 +694,16 @@ impl Look {
             parts.push(PagePart::text(self.says(&suggestion.says())));
             parts.push(PagePart::text(""));
         }
+        if suggestion.state == State::Accepted {
+            accepted(parts, suggestion);
+        }
+        let mut places = match &offer.branch {
+            Some(branch) => self.goes.parts(branch),
+            None => Vec::new(),
+        };
         if let Does::Workflow(flow) = &suggestion.does {
             parts.push(PagePart::text(self.says(&flow.about)));
+            parts.append(&mut places);
             parts.push(PagePart::heading("Its steps"));
             parts.push(PagePart::text(self.says(&flow.outline.join("\n"))));
             parts.push(PagePart::note(
@@ -569,6 +720,7 @@ impl Look {
         if let Does::Skill(skill) = &suggestion.does {
             parts.push(PagePart::text(self.says(&skill.about)));
         }
+        parts.append(&mut places);
         for edit in offer.draft.iter().flat_map(Draft::edits) {
             let inside = self.root.as_ref().map(|root| edit.file.strip_prefix(root));
             let path = match inside {
@@ -592,22 +744,12 @@ impl Look {
                 parts.push(PagePart::text(""));
                 parts.push(warn(why));
             }
-            Some(Draft::Config(rule)) if rule.is_first => parts.push(warn(
-                "This is the first rule for commands here. Servo then also asks about a command \
-                 line that it cannot read.",
-            )),
+            Some(Draft::Config(rule)) if rule.is_first => parts.push(warn(FIRST_RULE)),
             _ => {}
         }
         if let Does::Hook { .. } = &suggestion.does {
-            parts.push(PagePart::text(
-                "The command runs once when the model is done, also when no file changed, in the \
-                 session's sandbox and for at most 30 seconds. What the model committed in that \
-                 turn is not changed by it.",
-            ));
-            parts.push(PagePart::note(
-                "The project decides what the command does. A later change to the project can \
-                 change that, and Servo does not ask again.",
-            ));
+            parts.push(PagePart::text(HOOK_RUNS));
+            parts.push(PagePart::note(HOOK_MAY_CHANGE));
         }
         if let Some(before) = &suggestion.before {
             parts.push(PagePart::note("Written by the model in a review."));
@@ -657,8 +799,12 @@ impl Look {
                 "It asks you once more, with the exact change, before anything is sent.",
             ));
         } else if waits {
-            parts.push(PagePart::note(match suggestion.kind() {
-                Change::Workflows => {
+            let is_open = offer.branch.is_none() || self.goes.to == SuggestionPlace::OpenFiles;
+            parts.push(PagePart::note(match (is_open, suggestion.kind()) {
+                (false, _) => {
+                    "It works once the branch is merged. Your open files stay as they are."
+                }
+                (true, Change::Workflows) => {
                     "You start it in /workflows. Nothing starts and nothing is committed when you \
                       accept it."
                 }
@@ -847,6 +993,29 @@ impl Look {
             parts.push(PagePart::note(dropped));
         }
     }
+}
+
+/// Where an accepted suggestion went, and what is next.
+fn accepted(parts: &mut Vec<PagePart>, suggestion: &Suggestion) {
+    let Some((branch, pull)) = suggestion.branch() else {
+        return;
+    };
+    parts.push(PagePart::field("Branch", branch));
+    parts.push(PagePart::field(
+        "Pull request",
+        match pull {
+            Some(pull) => pull.url.clone(),
+            None => "None yet".to_owned(),
+        },
+    ));
+    parts.push(PagePart::field("Works", "Once the branch is merged"));
+    if pull.is_none() {
+        parts.push(PagePart::text(""));
+        parts.push(PagePart::note(
+            "Press p and Servo pushes the branch and writes the text of the pull request.",
+        ));
+    }
+    parts.push(PagePart::text(""));
 }
 
 /// Why less was read than there is, when that is known.

@@ -23,6 +23,7 @@ mod inspecting;
 mod keeping;
 mod listing;
 mod mcp;
+mod memories;
 mod opening;
 mod packing;
 mod passing;
@@ -30,6 +31,7 @@ mod projecting;
 mod providing;
 mod pulling;
 mod reading;
+mod reflection;
 mod settings;
 mod signing;
 #[cfg(not(feature = "voice"))]
@@ -60,24 +62,26 @@ use servo_agent_sdk::protocol::connection::{
 };
 use servo_agent_sdk::protocol::rpc::{
     AddPrompt, AddProvider, AdmitBrowser, ApprovePackage, ArchiveSession, AttachFile, Bye,
-    CancelGitHubSignIn, CancelMcpSignIn, CancelVoice, ChangePackage, ChangePull, CheckMcpServer,
-    CheckProvider, ClearBrowser, CloseRecords, CloseSession, CreateAutomation, CreateWorkspace,
-    DeleteAgent, DeleteSession, ExportSession, FindFiles, FindPackage, FindPackageUpdate,
-    FindRecords, FindReferences, ForgetBrowserSite, ForkSession, Hello, IN_SESSION, InSession,
-    InstallVoice, KeepBrowserTabs, KeepSession, ListAgents, ListAutomations, ListBranches,
-    ListChoices, ListFiles, ListFolders, ListMcpServers, ListModels, ListOpenPulls, ListPackages,
-    ListPrompts, ListProviders, ListPullChoices, ListPulls, ListReviewers, ListSessions,
-    ListSettings, ListWidgets, ListWorkflows, ListWorkspaces, LookAtAutomation, LookAtWidget,
-    MakeProject, MoveToWorktree, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession,
-    PresentSession, ReadAgent, ReadAppSettings, ReadAttention, ReadAutomation, ReadAutomationNews,
+    CancelGitHubSignIn, CancelMcpSignIn, CancelVoice, ChangeMemory, ChangePackage, ChangePull,
+    CheckMcpServer, CheckProvider, ClearBrowser, CloseRecords, CloseSession, CreateAutomation,
+    CreateWorkspace, DecideSuggestion, DeleteAgent, DeleteSession, ExportSession, FindFiles,
+    FindPackage, FindPackageUpdate, FindRecords, FindReferences, ForgetBrowserSite, ForkSession,
+    Hello, IN_SESSION, InSession, InstallVoice, KeepBrowserTabs, KeepSession, ListAgents,
+    ListAutomations, ListBranches, ListChoices, ListFiles, ListFolders, ListMcpServers,
+    ListMemories, ListModels, ListOpenPulls, ListPackages, ListPrompts, ListProviders,
+    ListPullChoices, ListPulls, ListReviewers, ListSessions, ListSettings, ListWidgets,
+    ListWorkflows, ListWorkspaces, LookAtAutomation, LookAtWidget, MakeProject, MoveToWorktree,
+    OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession, PresentSession, PullSuggestions,
+    ReadAgent, ReadAppSettings, ReadAttention, ReadAutomation, ReadAutomationNews,
     ReadAutomationOf, ReadBrowserProjects, ReadBrowserTabs, ReadCard, ReadChangelog, ReadCheckLog,
     ReadDeletion, ReadEvents, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull,
-    ReadRecords, ReadSession, ReadSessionBlob, ReadStorage, ReadUsage, ReadVoice, ReadWorkflow,
-    RemoveAutomation, RemoveMcpServer, RemovePackage, RemoveProvider, RemoveVoice, RemoveWidget,
-    RenameSession, RerunCheck, RunAutomation, RunDoctor, SaveMcpServer, SearchSessions, SeeSession,
-    SetDefaultModel, SetProviderKey, SetSetting, SetWidget, SetWorkspace, SignInToGitHub,
-    SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StartFromPull, StartVoice, StopSession, StopVoice,
-    SwitchBranch, TakeDownload, TakeFork, TellOwner, TestAutomation, TestProvider, TrustFolder,
+    ReadRecords, ReadReflection, ReadSession, ReadSessionBlob, ReadStorage, ReadSuggestion,
+    ReadUsage, ReadVoice, ReadWorkflow, RemoveAutomation, RemoveMcpServer, RemovePackage,
+    RemoveProvider, RemoveVoice, RemoveWidget, RenameSession, RerunCheck, ReviewSuggestion,
+    RunAutomation, RunDoctor, SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel,
+    SetProviderKey, SetSetting, SetWidget, SetWorkspace, SignInToGitHub, SignInToMcp,
+    SignOutOfGitHub, SignOutOfMcp, StartFromPull, StartVoice, StopSession, StopVoice, SwitchBranch,
+    TakeDownload, TakeFork, TellOwner, TestAutomation, TestProvider, TrustFolder,
     TurnOffAutomation, TurnOnAutomation, TurnOnWidget, UnsetSetting, UntakeFork, WatchFiles,
     WatchSessions, Welcome, WriteAgent, WriteFile,
 };
@@ -577,6 +581,13 @@ impl App {
                 CancelMcpSignIn => mcp::cancel,
                 SignOutOfMcp => mcp::sign_out,
                 ReadAttention => attention::read,
+                ListMemories => memories::list,
+                ChangeMemory => memories::change,
+                ReadReflection => reflection::read,
+                ReadSuggestion => reflection::suggestion,
+                DecideSuggestion => reflection::decide,
+                PullSuggestions => reflection::pull,
+                ReviewSuggestion => reflection::review,
                 ReadAutomationNews => automations::news,
                 ListAutomations => automations::list,
                 ReadAutomation => automations::read,

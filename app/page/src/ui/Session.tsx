@@ -146,7 +146,7 @@ export function Session({ at, desk, place, hasSide }: { at: Conversation; desk: 
       </div>
       {home.fixes && <FixKey at={home} server={desk.server} />}
       <Tip />
-      <Sheets at={home} desk={desk} offers={offers} />
+      <Sheets at={home} />
     </>
   );
 }

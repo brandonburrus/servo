@@ -1,4 +1,5 @@
 import type * as Servo from "servo-protocol";
+import { needsYear } from "./words";
 
 /** What one model used, or all of them. */
 export interface Used {
@@ -65,6 +66,6 @@ export function dayName(day: string, now = Date.now()): string {
   if (day === dayOf(now)) return "Today";
   if (day === dayOf(now - 86_400_000)) return "Yesterday";
   return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", {
-    month: "short", day: "numeric", timeZone: "UTC", ...(day.slice(0, 4) === dayOf(now).slice(0, 4) ? {} : { year: "numeric" }),
+    month: "short", day: "numeric", timeZone: "UTC", ...(needsYear((now - Date.parse(day)) / 86_400_000) ? { year: "numeric" } : {}),
   });
 }

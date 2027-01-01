@@ -2680,6 +2680,40 @@
       ],
       "type": "object"
     },
+    "ChangeMemory": {
+      "description": "Change a memory for the owner.",
+      "properties": {
+        "cwd": {
+          "description": "The project that it is of, or for one that is for every project none. To move one from\nthere to a project, it is that project, with `everywhere`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "everywhere": {
+          "description": "Whether it is for every project, also when a project is named.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "seen": {
+          "description": "The [`OwnMemory::seen`] that the owner had in front of them. When it is another by now,\nnothing is changed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "$ref": "#/$defs/MemoryTo"
+        }
+      },
+      "required": [
+        "name",
+        "to"
+      ],
+      "type": "object"
+    },
     "ChangePackage": {
       "description": "Change one setting of an installed Agent Plugin.",
       "properties": {
@@ -4339,6 +4373,34 @@
       "required": [
         "model",
         "agent"
+      ],
+      "type": "object"
+    },
+    "DecideSuggestion": {
+      "description": "Say what the owner makes of a suggestion.",
+      "properties": {
+        "cwd": {
+          "description": "The [`Suggested::cwd`].",
+          "type": "string"
+        },
+        "decision": {
+          "$ref": "#/$defs/SuggestionDecision"
+        },
+        "id": {
+          "type": "string"
+        },
+        "seen": {
+          "description": "The [`SuggestionDetail::seen`] that they had in front of them. To accept needs it, and\nwhen the change is another by now, nothing is written.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "cwd",
+        "id",
+        "decision"
       ],
       "type": "object"
     },
@@ -11026,6 +11088,50 @@
       ],
       "type": "object"
     },
+    "LearnedChange": {
+      "description": "What reflection did to a memory.",
+      "enum": [
+        "added",
+        "corrected",
+        "removed"
+      ],
+      "type": "string"
+    },
+    "LearnedMemory": {
+      "description": "A change that reflection made to a memory, which still stands.",
+      "properties": {
+        "about": {
+          "type": "string"
+        },
+        "at": {
+          "description": "When, in seconds since 1970.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "did": {
+          "$ref": "#/$defs/LearnedChange"
+        },
+        "name": {
+          "description": "The memory, for [`ChangeMemory`](super::ChangeMemory).",
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "cwd",
+        "name",
+        "about",
+        "did",
+        "session",
+        "at"
+      ],
+      "type": "object"
+    },
     "LineCounts": {
       "description": "How many lines a file gained and lost.",
       "properties": {
@@ -11182,6 +11288,19 @@
             "string",
             "null"
           ]
+        }
+      },
+      "type": "object"
+    },
+    "ListMemories": {
+      "description": "Ask for the memories of the owner and of their projects.",
+      "properties": {
+        "cwds": {
+          "description": "Folders in the projects to look in, besides those for every project. One that is not\ntrusted is passed over.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -11795,6 +11914,28 @@
       ],
       "type": "object"
     },
+    "MemoryAuthor": {
+      "description": "Who wrote a memory.",
+      "oneOf": [
+        {
+          "enum": [
+            "owner",
+            "model"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "reflection",
+          "description": "The plugin that learns from finished sessions.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
+    },
     "MemoryCounts": {
       "description": "How many memories were loaded, saved, changed, and removed. What is left out is 0.",
       "properties": {
@@ -11852,6 +11993,124 @@
           "const": "loaded",
           "description": "The model read it.",
           "type": "string"
+        }
+      ]
+    },
+    "MemoryTo": {
+      "description": "What becomes of a memory.",
+      "oneOf": [
+        {
+          "description": "Make the change that waits.",
+          "properties": {
+            "do": {
+              "const": "approve",
+              "type": "string"
+            }
+          },
+          "required": [
+            "do"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Drop the change that waits. Nothing suggests it again.",
+          "properties": {
+            "do": {
+              "const": "decline",
+              "type": "string"
+            }
+          },
+          "required": [
+            "do"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Take the last approval or refusal back, so that the change waits again.",
+          "properties": {
+            "do": {
+              "const": "ask",
+              "type": "string"
+            }
+          },
+          "required": [
+            "do"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Save other words in its place, which are the owner's then.",
+          "properties": {
+            "about": {
+              "type": "string"
+            },
+            "details": {
+              "type": "string"
+            },
+            "do": {
+              "const": "edit",
+              "type": "string"
+            }
+          },
+          "required": [
+            "do",
+            "about"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "do": {
+              "const": "remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "do"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Bring back what the last change replaced.",
+          "properties": {
+            "do": {
+              "const": "undo",
+              "type": "string"
+            }
+          },
+          "required": [
+            "do"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "do": {
+              "const": "mark",
+              "type": "string"
+            },
+            "important": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "do",
+            "important"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "From the project to every project, or the other way.",
+          "properties": {
+            "do": {
+              "const": "move",
+              "type": "string"
+            }
+          },
+          "required": [
+            "do"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -13378,6 +13637,83 @@
         "automations",
         "today",
         "day_cost_micros"
+      ],
+      "type": "object"
+    },
+    "OwnMemories": {
+      "description": "The memories, those of each project in the order that was asked, and then those for every\nproject.",
+      "properties": {
+        "memories": {
+          "items": {
+            "$ref": "#/$defs/OwnMemory"
+          },
+          "type": "array"
+        },
+        "waiting": {
+          "description": "Changes that the owner has to approve.",
+          "items": {
+            "$ref": "#/$defs/WaitingMemory"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "waiting",
+        "memories"
+      ],
+      "type": "object"
+    },
+    "OwnMemory": {
+      "description": "One memory.",
+      "properties": {
+        "about": {
+          "description": "The one line that says the fact.",
+          "type": "string"
+        },
+        "by": {
+          "$ref": "#/$defs/MemoryAuthor"
+        },
+        "cwd": {
+          "description": "The folder that was asked about, for one of a project. Without one it is for every\nproject.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "details": {
+          "description": "What there is to say beyond that.",
+          "type": "string"
+        },
+        "important": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "saved": {
+          "description": "The day it was saved, such as `2026-12-31`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seen": {
+          "description": "What tells this text from another, for [`ChangeMemory::seen`].",
+          "type": "string"
+        },
+        "session": {
+          "description": "The session it came from, which can be deleted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "about",
+        "by",
+        "seen"
       ],
       "type": "object"
     },
@@ -16636,6 +16972,24 @@
         }
       ]
     },
+    "PullSuggestions": {
+      "description": "Push a branch that has accepted suggestions, and open a pull request for it.",
+      "properties": {
+        "branch": {
+          "description": "The [`SuggestionMade::branch`].",
+          "type": "string"
+        },
+        "cwd": {
+          "description": "The [`Suggested::cwd`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "branch"
+      ],
+      "type": "object"
+    },
     "PullText": {
       "description": "A text of somebody on GitHub.",
       "properties": {
@@ -17627,6 +17981,19 @@
       ],
       "type": "object"
     },
+    "ReadReflection": {
+      "description": "Ask what reflection made of the finished sessions.",
+      "properties": {
+        "cwds": {
+          "description": "Folders in the projects to look in. One that is not trusted is passed over.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "ReadSession": {
       "description": "Read the conversation of a session from its log, as [blocks](crate::view). Nothing is started\nor run for it, so the folder of the session needs no trust.",
       "properties": {
@@ -17704,6 +18071,23 @@
     },
     "ReadStorage": {
       "description": "What the stored sessions take on the disk.",
+      "type": "object"
+    },
+    "ReadSuggestion": {
+      "description": "Read one suggestion whole, with what it would change now.",
+      "properties": {
+        "cwd": {
+          "description": "The [`Suggested::cwd`].",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "id"
+      ],
       "type": "object"
     },
     "ReadUsage": {
@@ -17843,6 +18227,93 @@
       "required": [
         "inspect",
         "browser"
+      ],
+      "type": "object"
+    },
+    "ReflectionReport": {
+      "description": "What reflection made of the sessions in some projects.",
+      "properties": {
+        "later": {
+          "default": 0,
+          "description": "How many more follow once some are decided.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "memories": {
+          "description": "What it changed in the memories by itself, the latest first.",
+          "items": {
+            "$ref": "#/$defs/LearnedMemory"
+          },
+          "type": "array"
+        },
+        "read": {
+          "description": "The sessions that it read, the latest first.",
+          "items": {
+            "$ref": "#/$defs/SessionRead"
+          },
+          "type": "array"
+        },
+        "settings": {
+          "$ref": "#/$defs/ReflectionSettings"
+        },
+        "spent_micros": {
+          "description": "What today cost, over all projects, in millionths of a US dollar.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "suggestions": {
+          "description": "Those that wait first, and then those that the owner accepted, the latest first.",
+          "items": {
+            "$ref": "#/$defs/Suggested"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "settings",
+        "spent_micros",
+        "suggestions"
+      ],
+      "type": "object"
+    },
+    "ReflectionSettings": {
+      "description": "The settings of reflection that the owner sets on its page, all from their own config.",
+      "properties": {
+        "auto": {
+          "description": "Whether Servo reads finished sessions by itself.",
+          "type": "boolean"
+        },
+        "day_micros": {
+          "description": "The most that it costs in a day, in millionths of a US dollar.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "every_minutes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "idle_hours": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model": {
+          "description": "Without one it is a small model of the provider that the session ran on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "auto",
+        "every_minutes",
+        "idle_hours",
+        "day_micros"
       ],
       "type": "object"
     },
@@ -18477,6 +18948,27 @@
           "type": "string"
         }
       ]
+    },
+    "ReviewSuggestion": {
+      "description": "Say that a session, which was opened for that, is there to talk a suggestion over.",
+      "properties": {
+        "cwd": {
+          "description": "The [`Suggested::cwd`].",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "cwd",
+        "id",
+        "session"
+      ],
+      "type": "object"
     },
     "ReviewTab": {
       "description": "One part of a [`QuestionReview`], which keeps its place while another is shown.",
@@ -19467,6 +19959,48 @@
       ],
       "type": "object"
     },
+    "SessionRead": {
+      "description": "A session that reflection read, the last time that it did.",
+      "properties": {
+        "at": {
+          "description": "When, in seconds since 1970.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "cost_micros": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "memories": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "suggestions": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "session",
+        "cwd",
+        "at",
+        "suggestions",
+        "memories"
+      ],
+      "type": "object"
+    },
     "SessionRenamed": {
       "properties": {
         "title": {
@@ -20392,6 +20926,491 @@
         "last_used"
       ],
       "type": "object"
+    },
+    "Suggested": {
+      "description": "A suggestion as a list has it.",
+      "properties": {
+        "about": {
+          "description": "What it does, where the title is only a name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "description": "When it was made, in seconds since 1970.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "by_hand": {
+          "description": "Whether they did by hand what it is for.",
+          "type": "boolean"
+        },
+        "changes": {
+          "description": "Whether it changes one that is there, where the kind is a file of its own.",
+          "type": "boolean"
+        },
+        "cwd": {
+          "description": "The folder that was asked about.",
+          "type": "string"
+        },
+        "decided_at": {
+          "description": "When it was accepted.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/SuggestionKind"
+        },
+        "made": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SuggestionMade"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where an accepted one went, when that was noted."
+        },
+        "place": {
+          "description": "The file it is for, or the service that has the ticket.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "read_since": {
+          "default": 0,
+          "description": "How many sessions were read after it was accepted.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repeated_at": {
+          "description": "When the owner had to say it again after that.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "said": {
+          "description": "The first thing that the owner said about it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session that showed it, while it is there."
+        },
+        "state": {
+          "$ref": "#/$defs/SuggestionState"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "cwd",
+        "kind",
+        "title",
+        "state",
+        "at"
+      ],
+      "type": "object"
+    },
+    "SuggestionDecided": {
+      "description": "What became of it.",
+      "properties": {
+        "made": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SuggestionMade"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where an accepted one went."
+        }
+      },
+      "type": "object"
+    },
+    "SuggestionDecision": {
+      "description": "What the owner decides.",
+      "oneOf": [
+        {
+          "description": "Make the change.",
+          "properties": {
+            "do": {
+              "const": "accept",
+              "type": "string"
+            },
+            "to": {
+              "$ref": "#/$defs/SuggestionPlace"
+            }
+          },
+          "required": [
+            "do",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It is not suggested again.",
+          "properties": {
+            "do": {
+              "const": "decline",
+              "type": "string"
+            }
+          },
+          "required": [
+            "do"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Take the last decision back, with the change that it made.",
+          "properties": {
+            "do": {
+              "const": "take_back",
+              "type": "string"
+            }
+          },
+          "required": [
+            "do"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Change its words. It still waits then.",
+          "properties": {
+            "do": {
+              "const": "edit",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "do",
+            "text"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SuggestionDetail": {
+      "description": "One suggestion whole.",
+      "properties": {
+        "cannot": {
+          "description": "Why it cannot be accepted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "edits": {
+          "description": "What it changes, one entry for each file.",
+          "items": {
+            "$ref": "#/$defs/SuggestionEdit"
+          },
+          "type": "array"
+        },
+        "evidence": {
+          "description": "What speaks for it.",
+          "items": {
+            "$ref": "#/$defs/SuggestionEvidence"
+          },
+          "type": "array"
+        },
+        "limits": {
+          "description": "What one run of a workflow may use, in words.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "description": "The model that wrote it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "description": "What there is to know before it is accepted.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "places": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SuggestionPlaces"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it can go. Absent for what is no file of a project in git."
+        },
+        "plan": {
+          "description": "The steps of a workflow.",
+          "items": {
+            "$ref": "#/$defs/PlannedStep"
+          },
+          "type": "array"
+        },
+        "seen": {
+          "description": "What tells this change from another, for [`DecideSuggestion::seen`].",
+          "type": "string"
+        },
+        "suggestion": {
+          "$ref": "#/$defs/Suggested"
+        },
+        "text": {
+          "description": "The words of it that the owner can change, when there are some.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "suggestion",
+        "seen"
+      ],
+      "type": "object"
+    },
+    "SuggestionEdit": {
+      "description": "How a suggestion changes one file.",
+      "properties": {
+        "diff": {
+          "$ref": "#/$defs/FileDiff"
+        },
+        "is_new": {
+          "type": "boolean"
+        },
+        "path": {
+          "description": "From the top of the project, or what the ticket is called.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "diff"
+      ],
+      "type": "object"
+    },
+    "SuggestionEvidence": {
+      "description": "One thing that speaks for a suggestion.",
+      "properties": {
+        "at": {
+          "description": "When the quotes are from, in seconds since 1970.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "commands": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "note": {
+          "description": "What there is to say about it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "quotes": {
+          "description": "What somebody typed.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "description": "What the part is called, such as `You said`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "type": "object"
+    },
+    "SuggestionKind": {
+      "description": "What a suggestion is for.",
+      "oneOf": [
+        {
+          "enum": [
+            "workflow",
+            "agent",
+            "skill"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "instructions",
+          "description": "A line in the files that tell agents how to work in the project.",
+          "type": "string"
+        },
+        {
+          "const": "old_instructions",
+          "description": "To take one out of them.",
+          "type": "string"
+        },
+        {
+          "const": "permission",
+          "description": "A command that is denied, or that the owner is asked about.",
+          "type": "string"
+        },
+        {
+          "const": "hook",
+          "description": "A command at the end of each turn.",
+          "type": "string"
+        },
+        {
+          "const": "outside",
+          "description": "A correction of something outside the project, such as a ticket.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
+    },
+    "SuggestionMade": {
+      "description": "Where an accepted suggestion went.",
+      "properties": {
+        "branch": {
+          "description": "The branch that has it as a commit. Without one it is in the files that are open.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "can_undo": {
+          "description": "Whether it can be taken back.",
+          "type": "boolean"
+        },
+        "pull": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SuggestionPull"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The pull request that Servo opened for the branch."
+        }
+      },
+      "type": "object"
+    },
+    "SuggestionPlace": {
+      "description": "Where an accepted suggestion goes.",
+      "oneOf": [
+        {
+          "const": "new_branch",
+          "description": "A commit on a new branch, beside the files that are open.",
+          "type": "string"
+        },
+        {
+          "const": "last_branch",
+          "description": "A commit on [`SuggestionPlaces::last`].",
+          "type": "string"
+        },
+        {
+          "const": "open_files",
+          "description": "The files that are open, without a commit. What is outside the project goes here too.",
+          "type": "string"
+        }
+      ]
+    },
+    "SuggestionPlaces": {
+      "description": "The branches that an accepted suggestion can go to.",
+      "properties": {
+        "branch": {
+          "description": "What a new branch would be called.",
+          "type": "string"
+        },
+        "can_pull": {
+          "description": "Whether Servo can ask GitHub for a pull request.",
+          "type": "boolean"
+        },
+        "last": {
+          "description": "The branch that the last accepted one went to, while it has no pull request.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "open": {
+          "description": "The branch that is checked out.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "branch"
+      ],
+      "type": "object"
+    },
+    "SuggestionPull": {
+      "description": "The pull request of a branch with suggestions.",
+      "properties": {
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "url"
+      ],
+      "type": "object"
+    },
+    "SuggestionState": {
+      "description": "What the owner made of a suggestion.",
+      "enum": [
+        "waits",
+        "accepted",
+        "declined"
+      ],
+      "type": "string"
     },
     "SwitchBranch": {
       "description": "Switch the checkout around `folder` to another branch, where it is.\n\nIt is refused while a session works in that checkout, while files that git knows have\nchanges, and in a project that is not trusted, since its hooks run.",
@@ -21571,6 +22590,43 @@
       },
       "required": [
         "warning"
+      ],
+      "type": "object"
+    },
+    "WaitingMemory": {
+      "description": "A change to a memory that waits for the owner.",
+      "properties": {
+        "at": {
+          "description": "When it was asked, in seconds since 1970.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "memory": {
+          "$ref": "#/$defs/OwnMemory",
+          "description": "What it would be, or for a removal what is there now."
+        },
+        "removes": {
+          "description": "Whether the change removes it.",
+          "type": "boolean"
+        },
+        "replaces": {
+          "description": "What the memory that it replaces says.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "description": "Why the owner is asked, when no setting of theirs is the reason.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "memory",
+        "at"
       ],
       "type": "object"
     },
@@ -23086,6 +24142,24 @@
         "$ref": "#/$defs/McpSignedIn"
       }
     },
+    "memories.change": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ChangeMemory"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "memories.list": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ListMemories"
+      },
+      "reply": {
+        "$ref": "#/$defs/OwnMemories"
+      }
+    },
     "models.list": {
       "from": "app",
       "params": {
@@ -23306,6 +24380,51 @@
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "reflection.decide": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/DecideSuggestion"
+      },
+      "reply": {
+        "$ref": "#/$defs/SuggestionDecided"
+      }
+    },
+    "reflection.pull": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/PullSuggestions"
+      },
+      "reply": {
+        "$ref": "#/$defs/SuggestionPull"
+      }
+    },
+    "reflection.read": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadReflection"
+      },
+      "reply": {
+        "$ref": "#/$defs/ReflectionReport"
+      }
+    },
+    "reflection.review": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReviewSuggestion"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "reflection.suggestion": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadSuggestion"
+      },
+      "reply": {
+        "$ref": "#/$defs/SuggestionDetail"
       }
     },
     "session.*": {

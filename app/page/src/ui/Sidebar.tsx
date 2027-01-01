@@ -18,6 +18,7 @@ import { MenuItem, RowMenu } from "./RowMenu";
 import { PullIcon } from "./PullParts";
 import { measure, slide, unslide } from "./slide";
 import { NewMenu } from "./NewMenu";
+import { PagesMenu, pageNamed } from "./PagesMenu";
 import { ViewMenu } from "./ViewMenu";
 
 export const MARKS: Record<Mark, [icon: ReactNode, words: string]> = {
@@ -142,7 +143,7 @@ export function Sidebar({ desk, place, hide, search }: {
   const manage = useStore(desk.manage);
   const { needing } = useStore(desk.automations);
   const { view } = desk;
-  const [menu, setMenu] = useState<Menu | "view" | "new" | null>(null);
+  const [menu, setMenu] = useState<Menu | "view" | "new" | "pages" | null>(null);
   const plus = useRef<HTMLButtonElement>(null);
   const filter = useRef<HTMLButtonElement>(null);
   const [row] = useState(rowHeight);
@@ -168,6 +169,11 @@ export function Sidebar({ desk, place, hide, search }: {
   const chosen = rows.find((it) => it.item.id === now?.session);
   const hover = useHover();
   const closeMenu = () => setMenu(null);
+  /** How much waits on them, before their menu opens. */
+  const countPages = () => {
+    void desk.memories.read();
+    void desk.reflection.read();
+  };
   const pill = chosen && !chosen.isOff ? chosen : null;
   const last = useRef({ y: 0, h: row });
   if (pill) last.current = pill;
@@ -288,6 +294,12 @@ export function Sidebar({ desk, place, hide, search }: {
         </div>
       </div>
       <div className="at-foot">
+        {manage.toast && (
+          <div key={manage.toast.text} className="toast in" role="status">
+            <span className="cut" style={{ flex: 1 }} title={manage.toast.text}>{manage.toast.text}</span>
+            {manage.toast.act && <button type="button" className="tx tink" onClick={manage.toast.act.does}>{manage.toast.act.name}</button>}
+          </div>
+        )}
         <button type="button" className={`tx t13 at-nav ${place.page?.is === "automations" ? "on" : ""}`} aria-current={place.page?.is === "automations" ? "page" : undefined} onClick={() => place.toPage({ is: "automations" })}>
           <Ui of="alarm-clock" stroke={1.4} /><span style={{ flex: 1, textAlign: "left" }}>Automations</span>
           {needing > 0 && <b className="num at-n" title="Needs you" aria-label={`${needing} ${needing === 1 ? "needs" : "need"} you`}>{needing}</b>}
@@ -295,19 +307,22 @@ export function Sidebar({ desk, place, hide, search }: {
         <button type="button" className={`tx t13 at-nav ${place.page?.is === "workflows" ? "on" : ""}`} aria-current={place.page?.is === "workflows" ? "page" : undefined} onClick={() => place.toPage({ is: "workflows" })}>
           <Line d={guides.workflow} stroke={1.4} /><span style={{ flex: 1, textAlign: "left" }}>Workflows</span>
         </button>
-        <button type="button" className="tx t13 at-nav" onClick={() => desk.host.openSettings()}>
-          <Ui of="settings" stroke={1.4} /><span style={{ flex: 1, textAlign: "left" }}>Settings</span>
-        </button>
+        <span style={{ display: "flex", alignItems: "center", gap: 2 }}>
+          <button type="button" className="tx t13 at-nav" onClick={() => desk.host.openSettings()}>
+            <Ui of="settings" stroke={1.4} /><span style={{ flex: 1, textAlign: "left" }}>Settings</span>
+          </button>
+          <button
+            type="button" className={`ib rf-grid ${menu === "pages" || pageNamed(place.page?.is ?? "automations") ? "on" : ""}`} aria-label="Memory, Reflection, Usage" title="Memory, Reflection, Usage"
+            aria-haspopup="menu" aria-expanded={menu === "pages"} onPointerEnter={countPages} onFocus={countPages} onClick={() => { hover.hide(); setMenu("pages"); }}
+          >
+            <Ui of="layout-grid-circles" />
+          </button>
+        </span>
       </div>
-      {manage.toast && (
-        <div key={manage.toast.text} className="toast in" role="status">
-          <span className="cut" style={{ flex: 1 }} title={manage.toast.text}>{manage.toast.text}</span>
-          {manage.toast.act && <button type="button" className="tx tink" onClick={manage.toast.act.does}>{manage.toast.act.name}</button>}
-        </div>
-      )}
     </nav>
     {menu && <button type="button" className="veil" aria-label="Close" onClick={closeMenu} onContextMenu={(e) => { e.preventDefault(); closeMenu(); }} />}
     <NewMenu place={place} isOpen={menu === "new"} close={closeMenu} button={() => plus.current} side="right" />
+    <PagesMenu desk={desk} place={place} isOpen={menu === "pages"} close={closeMenu} />
     <ViewMenu desk={desk} isOpen={menu === "view"} button={() => filter.current} close={closeMenu} />
     {menu && typeof menu !== "string" && ("item" in menu
       ? <RowMenu desk={desk} place={place} item={menu.item} x={menu.x} y={menu.y} at="sidebar" close={closeMenu} />

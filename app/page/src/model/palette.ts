@@ -155,8 +155,10 @@ export class Palette extends Store {
         ...(item && desk.manage.canGo(item) && !item.isArchived
           ? [does("archive", "Archive this session", "Hides it from the list", "", () => void desk.manage.archive([id]))] : []),
       ] : []),
-      does("usage", "See what everything cost", "By day and model", "", () => at && desk.runs(at, "usage", "")),
-    ].filter((it) => it.id !== "do usage" || at);
+      does("memory", "Memory", "What Servo remembers", "", () => place.toPage({ is: "memory" })),
+      does("reflection", "Reflection", "What Servo learned from your sessions", "", () => place.toPage({ is: "reflection" })),
+      does("usage", "Usage", "See what everything cost, by day and model", "", () => place.toPage({ is: "usage" })),
+    ];
   }
 
   /** The one that Return takes. The first, until the owner chose another that is still there. */

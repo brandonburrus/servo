@@ -4,6 +4,8 @@
 //! [`WorkflowSources`]. The others reach it through [`ServiceHandle`](crate::ServiceHandle), which is empty
 //! when that plugin is off. The contract is `spec/tech/reflection.md`.
 
+use crate::PlannedStep;
+
 /// A workflow that a session here could start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -39,6 +41,8 @@ pub struct WorkflowDraft {
     pub limits: String,
     /// The lines that it runs without a model.
     pub commands: Vec<String>,
+    /// Its steps, for a surface that draws them.
+    pub plan: Vec<PlannedStep>,
 }
 
 impl WorkflowDraft {
@@ -55,6 +59,7 @@ impl WorkflowDraft {
         with_outline => outline: Vec<String>,
         with_limits => limits: String,
         with_commands => commands: Vec<String>,
+        with_plan => plan: Vec<PlannedStep>,
     );
 }
 

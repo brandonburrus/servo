@@ -178,7 +178,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 What the context menu does:
 
 - **`Inspect` opens the [inspector](#the-inspector) of that session**, whichever is in view. Back leads to what was.
-- **`Archive` hides a session at once**, with a line at the bottom of the sidebar that can undo it for 6 seconds. The
+- **`Archive` hides a session at once**, with a line above the rows at the bottom of the sidebar that can undo it for 6 seconds. The
   menu's `Show` has `Archived`, which lists them dimmed, and [using one brings it back](session-library.md#archiving). A
   session that runs has no `Archive` and no `Delete…`.
 - **`Export…` asks for the form**, [Markdown or JSON](session-library.md#exporting), and for Markdown whether to include
@@ -329,6 +329,22 @@ The row below opens the [workflows](workflows.md), by the folder that they are i
 While one runs, its line in the conversation is a card with a bar for each step. The tab `Workflow` of the [panel](#the-panel) has the diagram over every step, with the chosen one in full. In the narrow panel the steps that run for each entry are drawn once, and a click on a step chooses the entry that is there now. In the whole window the diagram has a row for each entry. Lines, frames, and finished steps are gray, and a step at work has a border in the accent color. A step that failed can run again or be skipped there, and the run can be stopped, continued, and saved. `Save` asks whether it is for this project or only for the owner. In a chat, which has no project, it is for the owner.
 
 While it works, a button with its name and how far it is stands over the message field, left of `Agents`. What an agent said is drawn as the Markdown that it is. A question of a step is a card over the message field, as every question is.
+
+### Memory, reflection, and usage
+
+A button across from `Settings` opens a menu with three pages that are needed less often, each with the number of what waits for the owner. `/memory`, `/reflect`, and `/usage`, `⌘K`, and the line over the message field open them too. Each is about all projects in the sidebar.
+
+- **Memory** has what waits for the owner's yes, then the [memories](memory.md) of each project and those for every project. One opens in its place, to edit, mark, move, or remove it. A search looks in all their words.
+- **Usage** has the cost by model and by day, for one project or all, and for a span of days.
+
+#### Reflection
+
+- **The list** has what [reflection](reflection.md) cost today, the suggestions to decide on, the accepted ones with what became of them, the memories that it changed with `Undo`, and behind one line the sessions that it read. While it is off and has nothing to show, the page says what it does, with `Turn on`.
+- **One suggestion** is a page of its own: what it changes, or for a workflow its diagram with its steps or its file, and beside it what the owner said, what happens on a yes, and which model wrote it. The same words said several times are one line with their number.
+- **It can be accepted once its end was on the screen**, and the buttons stay at the top. The button names the place, `Accept in a new branch`, and the arrow beside it has the [others](reflection.md#where-an-accepted-change-goes) and `Create PR right away`, which is off at first. `Accept` and `Decline` can be undone from the sidebar for 6 seconds.
+- **`Create PR`** is on the first accepted row of a branch that has none, and then its number is there.
+- **`Review with Servo`** starts a read-only [review](reflection.md#reviewing-with-a-model) with a first message begun. Nothing is sent before the owner does.
+- **`Set up`** has the settings of `/reflect setup`.
 
 ### Search everything
 
