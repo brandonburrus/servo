@@ -115,6 +115,8 @@ export async function ask() {
 
 /** Show a part of the side panel, by its tab or with the `+`. */
 export async function tab(name: string) {
+  // The panel can still be on its way.
+  await until("the side panel has tabs", () => !!document.querySelector("aside .tabs .sg"));
   const isThere = (name: string) => [...document.querySelectorAll<HTMLElement>("aside .tabs .sg")].some((it) => it.title === name);
   if (await page.run(isThere, name)) return click("aside .tabs .sg", name);
   await click('aside button[aria-label="Open a tab"]');

@@ -70,6 +70,20 @@ describe("the pull requests of a project", () => {
     expect(all.page(7).pull?.summary.number).toBe(7);
   });
 
+  test("are left alone for a while where GitHub did not answer, until somebody asks", () => {
+    const { calls, server } = asked();
+    const all = new Pulls(() => server, "/api", () => {});
+    all.readBranches();
+    calls.pop()!.answer({ pulls: [] });
+    all.ahead(7);
+    calls[0]!.answer({ pulls: [], why: "failed" });
+    calls[1]!.answer({ why: "failed" });
+    all.ahead(7);
+    expect(calls.length).toBe(2);
+    all.read(7);
+    expect(calls.length).toBe(3);
+  });
+
   test("are read again after a turn, also when the list was the first to see that it is over", async () => {
     const desk = new Desk(new NodeHost("/bin/sh", {}, "/tmp"));
     const at = "2026-12-01T00:00:00Z";

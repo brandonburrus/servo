@@ -509,6 +509,18 @@ export const SCENES: Record<string, Scene> = {
     session: "hooks", cost: 0.46e12, full: 12,
     blocks: [user("Show me everything."), reply(GFM), end(3000)],
   },
+  /** Each kind of line that Servo says of the session. */
+  notes: {
+    session: "hooks", cost: 0.46e12, full: 12,
+    blocks: [
+      user("Which of these does the queue need?"), reply("Both. The table comes first:\n\n```sql\ncreate table orders (\n  id integer primary key,\n  placed_at text not null\n);\n```\n\nThen start it with `make queue`."), end(3000),
+      ...([
+        ["name", "Renamed to Workflow Testing"], ["model", "Model: anthropic/claude-opus-5"], ["effort", "Effort: high"], ["mode", "Permission mode: auto"],
+        ["budget", "Budget: $5.00"], ["compaction", "Compacted 42 messages into a summary"], ["permission", "Allowed for this session: cargo test"],
+        ["goal", "The goal is reached"], ["job", "1 background job completed"], ["session", "Started session 01k2"], ["other", "Nothing to undo"],
+      ] as const).map(([about, text]) => block("note", { about }, { text })),
+    ],
+  },
   trust: {
     session: "login", blocks: [],
     needs: { kind: "trust", root: root("api"), digest: "d", files: [".servo/config.json"], keys: ["hooks"] } as unknown as Servo.Need,

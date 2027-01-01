@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { look, wait } from "./app";
-import { click, isLevel, open, page, pulls, texts, tab } from "./screens";
+import { click, isLevel, open, page, pulls, texts, tab, until } from "./screens";
 
 /** The pull requests in the side panel. */
 
@@ -306,4 +306,22 @@ test("the line over the pull requests starts where the list does, also in the wh
     }));
     expect(Math.abs(words! - button!), width).toBeLessThan(1);
   }
+});
+
+test("the menu of a project low in the window stands above its button, where a second click goes", async () => {
+  await open("scene=reading&github=servo");
+  const button = 'button[aria-label="New session in Public API"]';
+  const at = () => page.run((css: string) => {
+    const { top, bottom } = document.querySelector(css)!.getBoundingClientRect();
+    const menu = document.querySelector('[role="menu"][aria-label="New session"]')?.getBoundingClientRect();
+    return { top, bottom, menu: menu ? { top: menu.top, bottom: menu.bottom } : null };
+  }, button);
+  await page.size(1280, Math.round((await at()).bottom) + 160);
+  await page.move((await page.run(look, ".wsh .wsn", "Public API", false))!);
+  await click(button);
+  await until("the menu is there", () => !!document.querySelector('[role="menu"][aria-label="New session"]'));
+  await wait(300);
+  const { top, menu } = await at();
+  await page.size(1440, 900);
+  expect(Math.round(top - menu!.bottom)).toBe(6);
 });

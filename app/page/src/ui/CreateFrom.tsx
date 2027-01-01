@@ -28,7 +28,7 @@ interface Choice {
 }
 
 /** A new session in a project: a plain one, or one that goes on from something, first what kind of thing and then which one. */
-export function CreateFrom({ root, x, y, desk, place, close }: { root: string; x: number; y: number; desk: Desk; place: Place; close: () => void }) {
+export function CreateFrom({ root, x, y, above, desk, place, close }: { root: string; x: number; y: number; above: number; desk: Desk; place: Place; close: () => void }) {
   useStore(desk);
   const pulls = useStore(desk.pullsOf(root));
   const [what, setWhat] = useState<What | null>(null);
@@ -45,6 +45,8 @@ export function CreateFrom({ root, x, y, desk, place, close }: { root: string; x
     const timer = setTimeout(() => pulls.ahead(null), STAYS);
     return () => clearTimeout(timer);
   }, [pulls, pulls.isShown]);
+  // It never lies over its button, where the second click of two goes. Without room below it is above.
+  const isAbove = y > innerHeight - 196;
   const signedOut = desk.github?.via === "none";
 
   const go = (does: () => void) => () => {
@@ -71,7 +73,7 @@ export function CreateFrom({ root, x, y, desk, place, close }: { root: string; x
       type="button" className="opt" role="menuitem" onClick={() => {
         setTyped("");
         setWhat(it);
-        if (it === "pull") pulls.ahead(null);
+        if (it === "pull") pulls.openAt ? pulls.ahead(null) : pulls.readOpen();
         keys.ref.current?.focus();
       }}
     >
@@ -82,7 +84,7 @@ export function CreateFrom({ root, x, y, desk, place, close }: { root: string; x
   return (
     <div
       {...keys} className="glass pop tl2 on" role="menu" aria-label="New session"
-      style={{ position: "absolute", left: x, top: Math.max(8, Math.min(y, innerHeight - (what ? 360 : 196))), width: what ? 272 : 226, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
+      style={{ position: "absolute", left: x, ...(isAbove ? { bottom: innerHeight - above } : { top: Math.max(8, Math.min(y, innerHeight - (what ? 360 : 196))) }), width: what ? 272 : 226, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
     >
       {!what ? (
         <>
