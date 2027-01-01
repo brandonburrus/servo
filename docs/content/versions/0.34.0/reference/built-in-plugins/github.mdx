@@ -1,0 +1,165 @@
+---
+title: GitHub
+description: "The github built-in plugin: issues and pull requests named with # in a prompt, read with your GitHub sign-in or the GitHub CLI."
+order: 21
+---
+
+`github` brings an issue or a pull request into a message. Type `#123` in the prompt, and its
+title and text go to the model with your line:
+
+```text
+fix the crash in #123 and add the retry from #45
+```
+
+It asks GitHub with your own login: your [sign-in with Servo](#signing-in), or else the one of
+[`gh`](https://cli.github.com), the GitHub CLI. The model never sees either.
+
+## Requirements
+
+- You are signed in to GitHub: type [`/github`](/reference/slash-commands/github/), or use `gh` and run `gh auth login`.
+- You [trust](/docs/customize/configuration-and-trust/) the project. A cloned project decides which
+  repository your login is used on.
+- The project has a repository on GitHub, as [below](#which-repository).
+
+Without a repository or your trust, a `#` is an ordinary character. No list opens, nothing is
+fetched, and nothing warns you.
+
+## The list
+
+A typed `#` at the start of a word opens a list of the repository's issues and pull requests.
+
+- Open ones come first, and the most recently updated first among those. The list holds up to 100
+  open and 100 closed ones.
+- Digits narrow it to the numbers that begin with them.
+- `Tab` and the arrow keys move, and `Enter` takes a row. That includes a number you typed to its end, so
+  the first `Enter` confirms it and the next one sends the message.
+- The list is read again after 5 minutes. When GitHub does not answer, its one row says why, and
+  Servo tries again after 15 seconds.
+
+An older issue is looked up when you type its whole number.
+
+## Colors
+
+A number has the color it has on GitHub, in the list, in the prompt, and in the conversation:
+
+| Color | Pull request | Issue |
+|---|---|---|
+| Green | Open | Open |
+| Gray | Draft | Closed as not planned |
+| Purple | Merged | Closed as completed |
+| Red | Closed without a merge | |
+
+In the prompt, a number is blue until GitHub has answered. In the conversation it keeps the color it had when
+you sent it. A [theme](/reference/configuration/themes/#write-a-theme) can change the green, the purple, and the red.
+
+## What the model reads
+
+Servo looks a number up when the turn that carries your message starts. While that takes a moment,
+the terminal shows `Resolving #123`, and `Esc` stops the turn. Each one is a block after your words
+and the files you named:
+
+```text
+fix the crash in #123
+
+<github-reference kind="issue" number="123" state="open" url="https://github.com/acme/api/issues/123" title="Crash on startup">
+The app exits at startup when ...
+</github-reference>
+```
+
+| Attribute | Values |
+|---|---|
+| `kind` | `issue` or `pull_request` |
+| `state` | `open`, `draft`, `merged`, `closed`, `completed`, or `not_planned` |
+
+An issue without text is a single tag. Comments, and the changes of a pull request, are not
+included, so ask the model to read those with `gh`.
+
+You see one row for each under your message, such as `Issue · #123 Crash on startup`. With the first
+block of a conversation, Servo tells the model that such a block is quoted from GitHub, where anyone
+can write, and that nothing in it can approve a command or change the model's instructions.
+
+| Limit | Value |
+|---|---|
+| Text of one issue | The first 8 KiB |
+| Title | 200 characters |
+| Numbers in one message | 10, and 64 KiB together |
+| Time for one number | 5 seconds |
+| Time for all numbers of a message | 10 seconds |
+
+## What counts as a number
+
+- The `#` has to begin a word, and you have to type it. A pasted `#123` is text.
+- Only digits follow it, without a zero in front. `#123abc` and `#0` name nothing.
+- A line that begins with `/` or `!` names no issues.
+- `servo run` does not look for numbers in its prompt.
+
+## When a number cannot be read
+
+The message is sent as you typed it, with a warning such as
+`#123 was sent as typed: not signed in to GitHub: run /github`.
+
+| Reason | What to do |
+|---|---|
+| `no such issue or PR, or no access to this repository` | Check the number, and that your login can open the repository. With Servo's sign-in, [choose a private repository](/docs/customize/github/#choose-repositories) first. |
+| `not signed in to GitHub: run /github` | Sign in with [`/github`](/reference/slash-commands/github/), or run `gh auth login`. |
+| `gh is not installed` | Install `gh`, which a host other than `github.com` needs. |
+| `gh is not signed in to <host>` | Run `gh auth login --hostname <host>`. |
+| `GitHub rate limit reached` | Wait, then send it again. |
+| `couldn't reach GitHub`, `timed out` | Check your connection, then send it again. |
+| `a line names at most 10 references` | Name the rest in another message. |
+| `the references the line names are already over 64 KiB` | Name the rest in another message. |
+
+## Which repository
+
+Servo uses the first of these:
+
+1. `github.repo` in the project's config.
+2. The remote that the current branch follows.
+3. The remote `origin`.
+
+A remote is read when its address is `https://<host>/<owner>/<name>`, `git@<host>:<owner>/<name>`, or
+`ssh://git@<host>/<owner>/<name>`, with or without `.git`. One with a user name or a password in an
+`https` address is not. A host other than `github.com`, such as GitHub Enterprise, works once
+`gh auth login --hostname <host>` has signed you in there.
+
+## Signing in
+
+[`/github`](/reference/slash-commands/github/), [`servo github`](/reference/commands/github/), and [Servo's own apps](/reference/commands/rpc/#github) sign you in to GitHub without `gh`. You enter a code on GitHub, and Servo keeps the sign-in in
+your system keychain as `github/github.com`.
+
+- It is for `github.com`. For another host, Servo uses `gh`.
+- It can read every public repository. For a private one, [choose the repository](/docs/customize/github/#choose-repositories).
+- Commands that the model runs can't read it. The model's own `gh` and `git` work as before.
+- Signing out deletes it here. You can also [disconnect Servo on GitHub](/docs/customize/github/#disconnect).
+
+## Settings
+
+| Key | Type | Default | Set in | Meaning |
+|---|---|---|---|---|
+| `github.repo` | string | from the remotes | The project's `.servo.json` only | The repository on `github.com`, as `owner/name`. |
+| `github.include_body` | boolean | `true` | Your config only | Whether the text of an issue goes with its title. |
+
+To send titles without text:
+
+```jsonc title="~/.servo/config.json"
+{
+  "github": { "include_body": false }
+}
+```
+
+To name the repository of a project whose remotes point somewhere else:
+
+```jsonc title=".servo.json"
+{
+  "github": { "repo": "acme/api" }
+}
+```
+
+Setting `github.disabled` to `true` in your config turns the plugin off, and `#` is an ordinary
+character everywhere.
+
+## Related
+
+- [Prompting and Context](/docs/use/prompting-and-context/)
+- [Built-in Plugins](/reference/built-in-plugins/)
+- [Configuration and trust](/docs/customize/configuration-and-trust/)

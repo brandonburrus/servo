@@ -1,0 +1,200 @@
+---
+title: Core
+description: "The core built-in plugin: the agent loop, bash tool, provider and executor factories, context policy, and system prompt blocks."
+order: 10
+---
+
+`core` is the plugin that runs the agent loop. It is required and cannot be
+disabled.
+
+## Contributions
+
+- The agent loop that turns user input into model requests, tool calls, and
+  event log entries.
+- The built-in `bash` tool and its system prompt guidance.
+- The [permission check](/docs/use/permissions/#ask-before-a-command-runs)
+  on every `bash` call, after `tool_before` hooks and before anything starts. In
+  `auto` mode it picks the reviewing model, gathers what the
+  [reviewer](/reference/built-in-plugins/reviewer/) sees, and acts on the result.
+- The [`wake`](/reference/built-in-plugins/jobs/#wakes) command, which waits for
+  background jobs and agents. It is listed only in a session that has `job` or
+  `agent`.
+- The `session` command, which lists your other sessions and
+  [asks one of them](/docs/use/sessions/#let-one-session-ask-another) what it knows. It is absent
+  from headless sessions, agents, and the runs of automations.
+- The `view-image` command, with which the model looks at picture files:
+
+  ```text
+  view-image <path>...
+  view-image --region X,Y,WIDTH,HEIGHT <path>
+  ```
+
+  It shows up to four PNG, JPEG, GIF, or WebP files in one `bash` call and prints
+  the size of each. `--region` shows a part of one file, counted in its pixels from the
+  top left corner. The [pictures](#pictures-from-commands) come with the command's
+  result.
+
+  The command is not in the prompt's command list. Servo tells the model about it the first time
+  a picture file is named in a message, a command, or its output.
+
+  It opens only what `cat` could open in the same call, so the
+  [sandbox](/docs/use/sandbox/) and your file rules hold for it, also through a
+  link. It runs without a question in the `manual` permission mode. In a background job, and
+  for a model that takes no images, it fails and says why.
+
+  It exits with 0 when every picture is shown, 1 when one or more are not, and 2 when it
+  is used wrongly.
+- The owner-only `ask-user` command, which asks the person at the session one or more questions and
+  prints the answer as ordinary output:
+
+  ```text
+  ask-user [--later] <question> [--and <question>]...
+  ask-user --take-back <id>
+  <question>: [-t <title>] [-m] [-c|-s|-r <choice> [-d <detail>] [-p <preview>]]... [--] <words>...
+  ```
+
+  | Option | What it does |
+  |---|---|
+  | `-t`, `--title <title>`, `--title=<title>` | Sets the box title instead of `Question`. |
+  | `-c`, `--choice <choice>`, `--choice=<choice>` | Offers a one-line choice. May repeat. |
+  | `-s`, `--selected <choice>`, `--selected=<choice>` | Offers a choice that starts selected. Requires `--multiple`. |
+  | `-d`, `--detail <text>`, `--detail=<text>` | Says more about the choice before it. The person sees it while they are on that choice. |
+  | `-r`, `--recommend <choice>`, `--recommend=<choice>` | Offers a choice that is marked as recommended, where the selection starts. One for each question, and not with `--multiple`. |
+  | `-p`, `--preview <text>`, `--preview=<text>` | Shows what the choice before it looks like, up to 100 lines and 8 KiB. When it is one fenced block of Markdown, its language colors the text. |
+  | `-m`, `--multiple` | Makes the question multi-select. Requires at least one choice. |
+  | `--and` | Starts another question with options of its own. Up to 4 in one call, and each needs a title that no other has. |
+  | `--later` | Prints an ID and returns at once. See [Questions that wait](#questions-that-wait). Goes before the first question. |
+  | `--take-back <id>` | Withdraws a question that waits. Stands alone. |
+
+  Titles and choices are trimmed, must be non-blank and single-line, and choices
+  must be distinct. Options come before the first positional argument. A
+  free-form question accepts only a non-blank free-form answer; a choice
+  question accepts exactly one offered choice for single-select, or one or more
+  distinct offered choices for multi-select, plus optional non-blank additional
+  context.
+
+  The TUI submits multi-select choices in offered order. `ask-user` prints
+  choices joined by newlines and appends a blank line, `Additional context:`,
+  and the raw context when non-blank context is supplied. The answer and context
+  are information, never permission or approval; any action they suggest still
+  needs ordinary approval. `ask-user` itself runs without a question in the
+  `manual` permission mode.
+
+  Question arguments are joined with spaces, or used verbatim after `--`; a
+  missing question or invalid option value prints usage and exits 2, and a
+  declined, empty, or unavailable answer writes to stderr and exits 1 with empty
+  stdout. An answered question prints to stdout with a final newline when one is
+  missing.
+
+  Several questions print as one answer, with each title in brackets above its own answer
+  and `(not answered)` where the person left one out:
+
+  ```text
+  [Storage]
+  SQLite
+
+  [Naming]
+  (not answered)
+  ```
+
+  `ask-user` is absent from headless and child sessions, which have no owner,
+  and a direct invocation there is refused. Its question events and snapshot
+  records carry the redacted questions, titles, choices, previews, multi-select
+  flags, and outcome. They never carry the answer or context, except for a question that waits.
+
+- The `chat_completions`, `messages`, `responses`, `generate_content`, and
+  `interactions` provider factories registered for `providers.*.api`, and the `none` executor factory registered for `sandbox.mode`.
+- The `identity` context policy registered for the host's transcript view; it
+  sends the folded messages unchanged and is selected internally with no config
+  key.
+- The core system prompt blocks and their budget accounting.
+
+## Questions that wait
+
+`ask-user --later` prints an ID and returns, so the model goes on with what doesn't depend on
+the answer:
+
+```text
+q_7 is waiting for the user. Go on with what does not depend on it. The answer comes as a message.
+```
+
+- The answer comes as a message before the model's next request. In an idle session it starts
+  a turn. A refusal is told with the next request and starts none.
+- The question stays open when its call, its turn, or the session ends, and after an
+  interrupt. A resumed session still has it. A fork doesn't.
+- At most 3 can wait. Withdrawn ones count until you send a message or answer one.
+- `--take-back <id>` exits 0 when the question is withdrawn. It exits 1 when the question was
+  answered or declined already, or is unknown.
+- The answer is written to the session's log, with known secrets redacted. It approves nothing.
+
+## Pictures from commands
+
+`view-image`, a tool of an [MCP server](/reference/built-in-plugins/mcp/), and a plugin's
+command can show the model a picture. Servo prepares each one first:
+
+- A side over 1,568 pixels is scaled down to that. Smaller pictures keep their size.
+- The picture is saved again without its Exif data, such as where a photo was taken.
+  A JPEG stays a JPEG, and other kinds become a PNG. A PNG over 3.75 MB becomes a JPEG.
+- A file can be at most 32 MiB and 64 million pixels. An animated file shows its first frame.
+- One `bash` call can show four pictures. The output says when one is left out.
+
+Servo cannot redact what a picture shows. It goes to your model provider as it is.
+
+## Chat Completions encoding
+
+The `chat_completions` factory encodes an image attachment as an `image_url` part
+and a PDF attachment as a `file` part, each as a base64 data URL. A WAV or MP3
+recording goes as an `input_audio` part with its base64 bytes and a `wav` or
+`mp3` format. Attachments come ahead of the task text.
+
+## Messages encoding
+
+The `messages` factory speaks the Anthropic Messages API, version `2026-10-21`. It
+encodes an image as an `image` block and a PDF as a `document` block, and refuses
+audio. See [The Messages API](/reference/configuration/provider-apis/#the-messages-api)
+for the settings that behave differently on it.
+
+## Responses encoding
+
+The `responses` factory speaks the OpenAI Responses API. It encodes an image as an
+`input_image` part and a PDF as an `input_file` part, each as a base64 data URL, and
+refuses audio. See
+[The Responses API](/reference/configuration/provider-apis/#the-responses-api) for the
+settings that behave differently on it.
+
+## Generate Content encoding
+
+The `generate_content` factory speaks Google's Generate Content API. It encodes images,
+PDFs, and audio as `inlineData` parts, and names the model in the URL. See
+[The Generate Content API](/reference/configuration/provider-apis/#the-generate-content-api)
+for the settings that behave differently on it.
+
+## Interactions encoding
+
+The `interactions` factory speaks the Google Interactions API. It encodes an image as
+an `image` part, a PDF as a `document` part, and a recording as an `audio` part, each
+in base64. See [The Interactions API](/reference/configuration/provider-apis/#the-interactions-api)
+for the settings that behave differently on it.
+
+## Prompt blocks
+
+| Block | Order | Purpose |
+|---|---|---|
+| `core.base` | `0` | Base operating instructions and tool usage guidance |
+| `core.index` | `100` | Command index assembled from the commands registered by enabled plugins |
+| `core.environment` | Last | The operating system and the working folder. Everything before it is the same in every worktree of a project, so they share the provider's prompt cache |
+
+A block's budget attribution in `servo session inspect --system-prompt` uses
+`<plugin id>.<block id>`, which is why these appear as `core.base` and
+`core.index`.
+
+## Configuration
+
+`core` accepts no plugin settings. Its top-level config keys are documented
+under [Configuration](/reference/configuration/), including `bash`, `budgets`,
+`permissions`, and `providers`. Setting `core.disabled` is an error.
+
+## Related
+
+- [Harness Built-ins](/reference/built-in-plugins/)
+- [Architecture overview](/reference/architecture/agent-loop/)
