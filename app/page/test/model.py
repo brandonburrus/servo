@@ -52,7 +52,7 @@ def chunks(reply: dict) -> list[dict]:
     reason = "tool_calls" if commands else "stop"
     said = [{"choices": [{"index": 0, "delta": delta}]} for delta in deltas]
     said.append({"choices": [{"index": 0, "delta": {}, "finish_reason": reason}]})
-    said.append({"choices": [], "usage": {"prompt_tokens": 1200, "completion_tokens": 30}})
+    said.append({"choices": [], "usage": {"prompt_tokens": reply.get("used", 1200), "completion_tokens": 30}})
     return said
 
 

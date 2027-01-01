@@ -13,6 +13,8 @@ export interface Reply {
   thought?: string;
   run?: string[];
   pause?: number;
+  /** The input tokens it reports, which are 1,200 otherwise. */
+  used?: number;
   /** The status of an answer that refuses, such as 401. */
   refuse?: number;
   /** Words of the first message of the session that it is for, such as an agent's task. */

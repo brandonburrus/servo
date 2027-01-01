@@ -132,7 +132,7 @@ pub struct ContextUse {
     /// The model's context window in tokens, when anything states it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<u64>,
-    /// What the context is made of: what every request begins with, then `Messages` and
+    /// What the context is made of: what every request begins with, then `Conversation` and
     /// `Command output` when [`used`](Self::used) is known. Empty when the prompt is not.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<ContextPart>,
@@ -151,7 +151,7 @@ impl ContextUse {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ContextPart {
-    /// What a person calls it, such as `System prompt`, `Skills`, or `Messages`.
+    /// What a person calls it, such as `System prompt`, `Skills`, or `Conversation`.
     pub name: String,
     /// The estimated tokens it takes.
     pub tokens: u64,
@@ -168,19 +168,32 @@ impl ContextPart {
     }
 }
 
-/// The bytes of a system prompt by what a person calls each part, from the id and the bytes of
-/// its contributions. The system prompt itself comes first and the others in their order.
-/// Those of one plugin are one part, which has the plugin's name.
+/// The bytes of a system prompt by what a person calls each part, from the id, the bytes, and
+/// the text of its contributions. The system prompt itself comes first and the others in their
+/// order. Those of one plugin are one part, which has the plugin's name. The lines of MCP
+/// servers in the command index are told from the other commands by the text, which may be
+/// empty where it is not known.
 #[must_use]
 pub fn prompt_shares<'a>(
-    contributions: impl IntoIterator<Item = (&'a str, usize)>,
+    contributions: impl IntoIterator<Item = (&'a str, usize, &'a str)>,
 ) -> Vec<(String, usize)> {
     let mut shares = vec![(SYSTEM_PROMPT.to_owned(), 0)];
-    for (id, bytes) in contributions {
-        let name = prompt_part(id);
-        match shares.iter_mut().find(|(known, _)| *known == name) {
+    let mut add =
+        |name: String, bytes: usize| match shares.iter_mut().find(|(known, _)| *known == name) {
             Some((_, sum)) => *sum += bytes,
             None => shares.push((name, bytes)),
+        };
+    for (id, bytes, text) in contributions {
+        let index = if id == COMMAND_INDEX { text } else { "" };
+        let lines = index.split_inclusive('\n');
+        let servers: usize = lines
+            .filter(|line| line.starts_with("- mcp-"))
+            .map(str::len)
+            .sum();
+        let servers = servers.min(bytes);
+        add(prompt_part(id), bytes - servers);
+        if servers > 0 {
+            add("MCP servers".to_owned(), servers);
         }
     }
     shares.retain(|(_, bytes)| *bytes > 0);
@@ -190,11 +203,14 @@ pub fn prompt_shares<'a>(
 /// What a person calls the part of the prompt that Servo wrote, or an agent was started with.
 const SYSTEM_PROMPT: &str = "System prompt";
 
+/// The contribution that lists the commands, a line for each.
+const COMMAND_INDEX: &str = "core.index";
+
 /// What a person calls the contribution `id`, which begins with who made it.
 fn prompt_part(id: &str) -> String {
     let owner = id.split_once('.').map_or(id, |(owner, _)| owner);
     match (owner, id) {
-        (_, "core.index") => "Commands".to_owned(),
+        (_, COMMAND_INDEX) => "Commands".to_owned(),
         // The skills that an agent was started with.
         (_, "agent.skills") => "Skills".to_owned(),
         ("core" | "agent" | "", _) => SYSTEM_PROMPT.to_owned(),
