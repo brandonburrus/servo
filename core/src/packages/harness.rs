@@ -4,6 +4,8 @@
 //! It says what it adds, so that the owner can be shown that before any of it runs. Whoever
 //! starts the program holds it to what was approved.
 
+use std::fs::File;
+use std::io::Read as _;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -26,13 +28,14 @@ pub fn plugin_id(name: &str) -> Option<String> {
 
 /// The files that are the plugin when its `package.json` names none, in the order they are
 /// looked for.
-const ENTRIES: [&str; 6] = [
+const ENTRIES: [&str; 7] = [
     "plugin.ts",
     "plugin.mts",
     "plugin.js",
     "plugin.mjs",
     "index.ts",
     "index.js",
+    "plugin.py",
 ];
 
 /// The files that are an extension for GitHub Copilot, which is such a plugin as well.
@@ -43,6 +46,42 @@ const OF_COPILOT: [&str; 3] = ["extension.mjs", "extension.js", "extension.cjs"]
 pub fn harness_of_copilot(script: &str) -> bool {
     let name = script.rsplit('/').next().unwrap_or_default();
     OF_COPILOT.contains(&name)
+}
+
+/// Whether `script` is for Python.
+#[must_use]
+pub fn harness_of_python(script: &str) -> bool {
+    script.ends_with(".py")
+}
+
+/// Where Cargo builds.
+const BUILT: &str = "target";
+
+/// The folder of the plugin at `root` with what Cargo only needs to build it, which can have
+/// gigabytes. `None` when there is none, and when the plugin could run something in there, as
+/// a script could.
+#[must_use]
+pub fn builds_in(root: &Path) -> Option<&'static str> {
+    // Cargo writes this file into it.
+    let is_built = root.join(BUILT).join("CACHEDIR.TAG").is_file();
+    let manifest = is_built.then(|| manifest(root).ok().flatten()).flatten()?;
+    let harness = Harness::read(root, Some(&manifest)).ok()?;
+    let HarnessProgram::Command(command) = harness.program else {
+        return None;
+    };
+    let [program] = command.as_slice() else {
+        return None;
+    };
+    // Without it, a program of that name on the computer runs.
+    let program = program
+        .starts_with("./")
+        .then(|| files::path_named(program));
+    let program = program?.ok()?;
+    let mut first = [0; 2];
+    let mut file = File::open(root.join(&program)).ok()?;
+    file.read_exact(&mut first).ok()?;
+    let is_its_own = !Path::new(&program).starts_with(BUILT) && first != *b"#!";
+    is_its_own.then_some(BUILT)
 }
 
 /// A plugin for Servo itself.
@@ -60,7 +99,7 @@ pub struct Harness {
 /// What runs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HarnessProgram {
-    /// A file for Node or Bun, below the root of the package.
+    /// A file for Node, Bun, or Python, below the root of the package.
     Script(String),
     /// A program with its arguments. What starts with `./` is in the package.
     Command(Vec<String>),
@@ -105,7 +144,13 @@ impl Harness {
     #[must_use]
     pub fn line(&self) -> Vec<String> {
         match &self.program {
-            HarnessProgram::Script(script) => vec!["node".to_owned(), script.clone()],
+            HarnessProgram::Script(script) => {
+                let program = match harness_of_python(script) {
+                    true => "python3",
+                    false => "node",
+                };
+                vec![program.to_owned(), script.clone()]
+            }
             HarnessProgram::Command(command) => command.clone(),
         }
     }
@@ -139,7 +184,7 @@ fn script(root: &Path, main: Option<&Value>) -> Result<String, String> {
             .chain(OF_COPILOT)
             .find(|entry| root.join(entry).is_file())
             .map(str::to_owned)
-            .ok_or_else(|| "it has no plugin.ts".to_owned()),
+            .ok_or_else(|| "it has no plugin.ts and no plugin.py".to_owned()),
     }
 }
 

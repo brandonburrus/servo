@@ -901,17 +901,43 @@ pub(crate) enum ProviderKey {
     Stdin,
 }
 
+/// What a new plugin is written in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PluginLanguage {
+    #[default]
+    TypeScript,
+    Python,
+    Rust,
+}
+
 /// `servo plugin`: what to ask about the plugins this build installs.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PluginArgs {
-    Ls { json: bool },
-    Enable { name: String, json: bool },
-    Disable { name: String, json: bool },
+    Ls {
+        json: bool,
+    },
+    Enable {
+        name: String,
+        json: bool,
+    },
+    Disable {
+        name: String,
+        json: bool,
+    },
     Add(AddPackage),
     Update(UpdatePackages),
-    Rm { name: String, yes: bool },
-    New { name: String },
-    Check { folder: PathBuf, write: bool },
+    Rm {
+        name: String,
+        yes: bool,
+    },
+    New {
+        name: String,
+        language: PluginLanguage,
+    },
+    Check {
+        folder: PathBuf,
+        write: bool,
+    },
 }
 
 /// `servo plugin update [<name>]`: Agent Plugins to bring to another version.
@@ -4525,10 +4551,12 @@ pub(crate) fn plugin_add(line: &mut Line<'_>) -> Result<Command, Fail> {
 
 /// `servo plugin new <name>`.
 pub(crate) fn plugin_new(line: &mut Line<'_>) -> Result<Command, Fail> {
-    let mut name = None;
+    let (mut name, mut language) = (None, None);
     while let Some(arg) = line.parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("python") if language.is_none() => language = Some(PluginLanguage::Python),
+            Long("rust") if language.is_none() => language = Some(PluginLanguage::Rust),
             Value(value) if name.is_none() => name = Some(value.to_string_lossy().into_owned()),
             other => return Err(other.unexpected().into()),
         }
@@ -4539,7 +4567,8 @@ pub(crate) fn plugin_new(line: &mut Line<'_>) -> Result<Command, Fail> {
             "such as servo plugin new deploys",
         )
     })?;
-    Ok(Command::Plugin(PluginArgs::New { name }))
+    let language = language.unwrap_or_default();
+    Ok(Command::Plugin(PluginArgs::New { name, language }))
 }
 
 /// `servo plugin check <folder>`.
@@ -6590,10 +6619,14 @@ Options:
 ";
 
 pub(crate) const PLUGIN_NEW_HELP: &str = "\
-Usage: servo plugin new <name>
+Usage: servo plugin new <name> [options]
 
 Make a folder with a harness plugin in TypeScript, which gives the model one command.
 Start Servo with it: servo --plugin ./<name>
+
+Options:
+  --python    Write it in Python
+  --rust      Write it in Rust
 ";
 
 pub(crate) const PLUGIN_CHECK_HELP: &str = "\

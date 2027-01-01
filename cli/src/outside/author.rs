@@ -14,20 +14,29 @@ use servo_agent_plugin_sdk::protocol::plugins::Adds;
 
 use super::Held;
 use super::folder::{Folder, PACKAGE_MOST};
-use crate::args::Fail;
+use crate::args::{Fail, PluginLanguage};
 use crate::out::{Out, unwritten};
 use crate::{packages, plugins};
 
 const PLUGIN: &str = include_str!("../../assets/plugin-new/plugin.ts");
+const PYTHON_PLUGIN: &str = include_str!("../../assets/plugin-new/plugin.py");
+const RUST_PLUGIN: &str = include_str!("../../assets/plugin-new/main.rs");
+/// Cargo takes a folder with a `Cargo.toml` out of the package of this crate.
+const RUST_PACKAGE: &str = include_str!("../../assets/plugin-new/Cargo.toml.txt");
 
 /// `servo plugin new <name>`.
-pub(crate) fn new(name: &str) -> Result<u8, Fail> {
+pub(crate) fn new(name: &str, language: PluginLanguage) -> Result<u8, Fail> {
     let cwd = std::env::current_dir();
     let cwd = cwd.map_err(|error| Fail::new(error.to_string(), "run it in another folder"))?;
-    new_in(&cwd, name, &mut Out::stdout())
+    new_in(&cwd, name, language, &mut Out::stdout())
 }
 
-fn new_in(cwd: &Path, name: &str, out: &mut dyn Write) -> Result<u8, Fail> {
+fn new_in(
+    cwd: &Path,
+    name: &str,
+    language: PluginLanguage,
+    out: &mut dyn Write,
+) -> Result<u8, Fail> {
     let is_name = name
         .bytes()
         .all(|it| it.is_ascii_lowercase() || it.is_ascii_digit() || it == b'-');
@@ -52,31 +61,62 @@ fn new_in(cwd: &Path, name: &str, out: &mut dyn Write) -> Result<u8, Fail> {
     };
     // One that is there is somebody's work.
     fs::create_dir(&folder).map_err(fails)?;
-    let package = json!({
+    let mut package = json!({
         "name": name,
         "version": "0.1.0",
         "description": "Counts words",
         "type": "module",
-        "main": "plugin.ts",
         "servo": {
             "adds": { "tools": [name] },
             "uses": [],
         },
     });
-    for (file, text) in [
-        ("package.json", pretty(&package)),
-        ("plugin.ts", PLUGIN.replace("count-words", name)),
-        (".gitignore", "node_modules/\n".to_owned()),
-    ] {
-        files::replace(&folder.join(file), text.as_bytes()).map_err(fails)?;
+    let (all, ignored): (&[_], _) = match language {
+        PluginLanguage::TypeScript => (&[("plugin.ts", PLUGIN)], "node_modules/\n"),
+        PluginLanguage::Python => (
+            &[("plugin.py", PYTHON_PLUGIN)],
+            "servo_agent_plugin_sdk/\n__pycache__/\n",
+        ),
+        PluginLanguage::Rust => (
+            &[("Cargo.toml", RUST_PACKAGE), ("src/main.rs", RUST_PLUGIN)],
+            "target/\n.crates.toml\n.crates2.json\n",
+        ),
+    };
+    let is_rust = language == PluginLanguage::Rust;
+    match is_rust {
+        // Not in `target`, which is not installed with it.
+        true => package["servo"]["command"] = json!([format!("./bin/{name}")]),
+        false => package["main"] = json!(all[0].0),
     }
-    // So that an editor knows its types at once.
-    Folder::read(&folder)?.supply_sdk().map_err(fails)?;
-    writeln!(
-        out,
-        "Made ./{name}. Start Servo with it: servo --plugin ./{name}"
-    )
-    .map_err(unwritten)?;
+    if language != PluginLanguage::TypeScript {
+        package.as_object_mut().expect("an object").remove("type");
+    }
+    let written = all.iter().map(|(file, text)| {
+        let text = text.replace("count-words", name);
+        (
+            *file,
+            text.replace("0.0.0-servo", env!("CARGO_PKG_VERSION")),
+        )
+    });
+    for (file, text) in written.chain([
+        ("package.json", pretty(&package)),
+        (".gitignore", ignored.to_owned()),
+    ]) {
+        let file = folder.join(file);
+        fs::create_dir_all(file.parent().unwrap_or(&folder)).map_err(fails)?;
+        files::replace(&file, text.as_bytes()).map_err(fails)?;
+    }
+    let said = if is_rust {
+        format!(
+            "Made ./{name}. Build it: cargo install --path ./{name} --root ./{name}\n\
+             Then start Servo with it: servo --plugin ./{name}"
+        )
+    } else {
+        // So that an editor knows its types at once.
+        Folder::read(&folder)?.supply_sdk().map_err(fails)?;
+        format!("Made ./{name}. Start Servo with it: servo --plugin ./{name}")
+    };
+    writeln!(out, "{said}").map_err(unwritten)?;
     Ok(0)
 }
 
@@ -163,10 +203,58 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_new_plugin_in_python_has_what_it_imports_beside_it() {
+        let temp = tempfile::tempdir().unwrap();
+        new_in(
+            temp.path(),
+            "word-tools",
+            PluginLanguage::Python,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let folder = temp.path().join("word-tools");
+        let sdk = folder.join("servo_agent_plugin_sdk/__init__.py");
+        let sdk = fs::read_to_string(sdk).unwrap();
+        assert!(sdk.contains(env!("CARGO_PKG_VERSION")));
+        let code = fs::read_to_string(folder.join("plugin.py")).unwrap();
+        assert!(code.contains("@tool(name=\"word-tools\""), "{code}");
+        assert!(!folder.join("node_modules").exists());
+    }
+
+    #[test]
+    fn a_new_plugin_in_rust_is_a_crate_with_what_it_needs() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut out = Vec::new();
+        new_in(temp.path(), "word-tools", PluginLanguage::Rust, &mut out).unwrap();
+        let said = String::from_utf8(out).unwrap();
+        assert!(
+            said.contains("--path ./word-tools --root ./word-tools\n"),
+            "{said}"
+        );
+        let folder = temp.path().join("word-tools");
+        let read = |file| fs::read_to_string(folder.join(file)).unwrap();
+        assert!(read("package.json").contains("./bin/word-tools"));
+        assert!(read("src/main.rs").contains("Tool::new(\"word-tools\""));
+        let package = read("Cargo.toml");
+        assert!(package.contains("name = \"word-tools\""), "{package}");
+        assert!(package.contains(env!("CARGO_PKG_VERSION")), "{package}");
+        assert!(!folder.join("node_modules").exists());
+    }
+
+    #[test]
     fn a_new_plugin_says_what_it_adds() {
         let temp = tempfile::tempdir().unwrap();
         let mut out = Vec::new();
-        assert_eq!(new_in(temp.path(), "word-tools", &mut out).unwrap(), 0);
+        assert_eq!(
+            new_in(
+                temp.path(),
+                "word-tools",
+                PluginLanguage::TypeScript,
+                &mut out
+            )
+            .unwrap(),
+            0
+        );
         let folder = temp.path().join("word-tools");
         let said = String::from_utf8(out).unwrap();
         assert!(said.ends_with("servo --plugin ./word-tools\n"), "{said}");
@@ -182,7 +270,13 @@ mod tests {
         );
         for taken in ["word-tools", "auto-merge", "Word", "x"] {
             assert!(
-                new_in(temp.path(), taken, &mut Vec::new()).is_err(),
+                new_in(
+                    temp.path(),
+                    taken,
+                    PluginLanguage::TypeScript,
+                    &mut Vec::new()
+                )
+                .is_err(),
                 "{taken}"
             );
         }

@@ -10,7 +10,8 @@ use std::process::Command;
 
 use serde_json::{Map, Value};
 use servo_agent_core::packages::{
-    Harness, HarnessProgram, LoadedHarness, harness_of_copilot, plugin_id,
+    Harness, HarnessProgram, LoadedHarness, builds_in, harness_of_copilot, harness_of_python,
+    plugin_id,
 };
 use servo_agent_core::{is_secret_env_name, sha256_hex};
 use servo_agent_plugin_sdk::Sha256Hex;
@@ -24,8 +25,7 @@ use crate::args::Fail;
 /// from the SDK here, and its tools and canvases work as they are.
 const COPILOT_LOADER: &str = "copilot-loader.js";
 
-/// The package that Servo puts beside a plugin.
-const SDK: &str = "servo-agent-plugin-sdk";
+/// The package that Servo puts beside a plugin in TypeScript.
 const SDK_FILES: [(&str, &str); 5] = [
     (
         "package.json",
@@ -45,6 +45,42 @@ const SDK_FILES: [(&str, &str); 5] = [
         include_str!("../../assets/plugin-sdk/copilot-loader.js"),
     ),
 ];
+
+/// The one for a plugin in Python, which is a package that it imports.
+const PYTHON_SDK: &str = "servo_agent_plugin_sdk";
+const PYTHON_SDK_FILES: [(&str, &str); 2] = [
+    (
+        "__init__.py",
+        include_str!("../../assets/plugin-sdk/python/servo_agent_plugin_sdk/__init__.py"),
+    ),
+    // Its types are for editors too.
+    ("py.typed", ""),
+];
+
+/// An SDK that Servo puts where a plugin and an editor look for it.
+struct Sdk {
+    /// Its folder, below that of the plugin.
+    beside: &'static str,
+    /// Its folder, below that of all that are installed. No package can have such a name.
+    of_all: &'static str,
+    files: &'static [(&'static str, &'static str)],
+    /// What its first file has when Servo wrote it.
+    mark: &'static str,
+}
+
+const OF_NODE: Sdk = Sdk {
+    beside: "node_modules/servo-agent-plugin-sdk",
+    of_all: "node_modules/servo-agent-plugin-sdk",
+    files: &SDK_FILES,
+    mark: "\"suppliedBy\": \"servo\"",
+};
+
+const OF_PYTHON: Sdk = Sdk {
+    beside: PYTHON_SDK,
+    of_all: "python_modules/servo_agent_plugin_sdk",
+    files: &PYTHON_SDK_FILES,
+    mark: "Supplied by servo",
+};
 
 /// The most files and bytes that a plugin is compared by.
 const FILES_MOST: usize = 5_000;
@@ -80,7 +116,7 @@ impl std::fmt::Debug for Granted {
 fn refused(path: &Path, why: impl std::fmt::Display) -> Fail {
     Fail::new(
         format!("the plugin {} cannot be loaded: {why}", path.display()),
-        "servo --plugin takes the folder of a plugin, with a plugin.ts or a package.json in it",
+        "servo --plugin takes the folder of a plugin, with a plugin.ts, a plugin.py, or a package.json in it",
     )
 }
 
@@ -197,14 +233,26 @@ impl Folder {
             .env_clear()
             .envs(self.env(std::env::vars_os()))
             .env(PROTOCOL_ENV, PROTOCOL.to_string());
+        if self.is_python() {
+            // In place of one of the person's, which could name a folder of the project.
+            let sdk = self.sdk_for(&OF_PYTHON)?;
+            command
+                .env("PYTHONPATH", sdk.parent().unwrap_or(&sdk))
+                // What it would write beside the plugin is code, which a restart has to trust.
+                .env("PYTHONDONTWRITEBYTECODE", "1");
+        }
         Ok(command)
     }
 
     fn script(&self, script: &str, cwd: &Path) -> Result<Command, Fail> {
+        if harness_of_python(script) {
+            let python = program::find("python3", cwd).map_err(|missing| self.refused(missing))?;
+            let mut command = Command::new(python);
+            command.arg(self.path.join(script));
+            return Ok(command);
+        }
         let is_of_copilot = harness_of_copilot(script);
-        let sdk = self
-            .supply_sdk()
-            .map_err(|error| self.refused(format!("its SDK: {error}")))?;
+        let sdk = self.sdk_for(&OF_NODE)?;
         let (name, arguments): (_, &[&str]) = match program::find("node", cwd) {
             Ok(node) => (
                 node,
@@ -234,7 +282,11 @@ impl Folder {
     fn command_line(&self, program: &[String], cwd: &Path) -> Result<Command, Fail> {
         let (name, arguments) = program.split_first().expect("it has a program");
         let name = match name.strip_prefix("./") {
-            Some(inside) => self.path.join(inside),
+            Some(inside) => Some(self.path.join(inside))
+                .filter(|file| file.is_file())
+                .ok_or_else(|| {
+                    self.refused(format!("{name} is not there, so build the plugin first"))
+                })?,
             None if Path::new(name).is_absolute() => PathBuf::from(name),
             None => program::find(name, cwd).map_err(|missing| self.refused(missing))?,
         };
@@ -266,24 +318,47 @@ impl Folder {
         .collect()
     }
 
-    /// Put the SDK of this Servo where the plugin and an editor look for it. One that somebody
-    /// installed there is theirs. Returns its folder.
-    pub(super) fn supply_sdk(&self) -> io::Result<PathBuf> {
+    /// Whether it is in Python, be it started by another program such as `uv`.
+    fn is_python(&self) -> bool {
+        match &self.program {
+            HarnessProgram::Script(script) => harness_of_python(script),
+            HarnessProgram::Command(line) => line.iter().any(|it| harness_of_python(it)),
+        }
+    }
+
+    /// Put the SDK of this Servo where the plugin and an editor look for it.
+    pub(super) fn supply_sdk(&self) -> io::Result<()> {
+        let sdk = match self.is_python() {
+            true => OF_PYTHON,
+            false => OF_NODE,
+        };
+        self.supply(&sdk).map(|_| ())
+    }
+
+    fn sdk_for(&self, sdk: &Sdk) -> Result<PathBuf, Fail> {
+        self.supply(sdk)
+            .map_err(|error| self.refused(format!("its SDK: {error}")))
+    }
+
+    /// One that somebody installed there is theirs. Returns its folder.
+    fn supply(&self, sdk: &Sdk) -> io::Result<PathBuf> {
         // An installed one stays as it was approved, and Node looks further up too.
-        let beside = match self.is_installed() {
+        let folder = match self.is_installed() {
             true => self.path.parent().and_then(Path::parent),
             false => Some(&*self.path),
         };
-        let beside = beside.ok_or_else(|| io::Error::other("it is in no folder"))?;
-        let folder = beside.join("node_modules").join(SDK);
-        let package = files::read_text(&folder.join("package.json"), PACKAGE_MOST)?;
-        if let Some(package) = package
-            && !package.contains("\"suppliedBy\": \"servo\"")
-        {
+        let folder = folder.ok_or_else(|| io::Error::other("it is in no folder"))?;
+        let folder = folder.join(match self.is_installed() {
+            true => sdk.of_all,
+            false => sdk.beside,
+        });
+        let (first, _) = sdk.files[0];
+        let first = files::read_text(&folder.join(first), PACKAGE_MOST)?;
+        if first.is_some_and(|first| !first.contains(sdk.mark)) {
             return Ok(folder);
         }
         fs::create_dir_all(&folder)?;
-        for (name, text) in SDK_FILES {
+        for (name, text) in sdk.files {
             let text = text.replace("0.0.0-servo", env!("CARGO_PKG_VERSION"));
             let file = folder.join(name);
             if files::read_text(&file, PACKAGE_MOST)?.as_deref() != Some(&text) {
@@ -297,12 +372,13 @@ impl Folder {
     pub(super) fn digest(&self) -> Option<Sha256Hex> {
         let mut found = Vec::new();
         let mut folders = vec![self.path.clone()];
+        let built = builds_in(&self.path).map(|name| self.path.join(name));
         while let Some(folder) = folders.pop() {
             for entry in fs::read_dir(folder).ok()? {
                 let entry = entry.ok()?;
                 let kind = entry.file_type().ok()?;
                 if kind.is_dir() {
-                    if entry.file_name() != ".git" {
+                    if entry.file_name() != ".git" && Some(entry.path()) != built {
                         folders.push(entry.path());
                     }
                 } else if kind.is_file() || kind.is_symlink() {

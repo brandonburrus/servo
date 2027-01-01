@@ -36,6 +36,8 @@ macro_rules! with_fields {
 
 mod admin;
 mod agents;
+#[cfg(feature = "schema")]
+pub mod arguments;
 pub mod attachment;
 mod attention;
 pub mod auto_merge;

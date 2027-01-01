@@ -592,6 +592,68 @@ pub enum Happened {
     SessionEnded {},
 }
 
+impl AskModel {
+    /// Ask the small model about `input`.
+    #[must_use]
+    pub fn new(input: impl Into<String>) -> Self {
+        Self {
+            input: input.into(),
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_instructions => instructions: String,
+        with_schema => schema: Option<Value>,
+        with_model => model: Option<String>,
+        with_max_output_tokens => max_output_tokens: Option<u64>,
+    );
+}
+
+impl RunLine {
+    /// Run `line`, which is for what `about` says.
+    #[must_use]
+    pub fn new(line: impl Into<String>, about: impl Into<String>) -> Self {
+        Self {
+            line: line.into(),
+            about: about.into(),
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_timeout_s => timeout_s: Option<u64>,
+        with_input => input: Option<String>,
+    );
+}
+
+impl StartAgent {
+    #[must_use]
+    pub fn new(task: impl Into<String>) -> Self {
+        Self {
+            task: task.into(),
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_label => label: Option<String>,
+        with_model => model: Option<String>,
+        with_instructions => instructions: Option<String>,
+        with_read_only => read_only: bool,
+    );
+}
+
+impl PickRow {
+    #[must_use]
+    pub fn new(label: impl Into<String>, detail: Option<String>) -> Self {
+        Self {
+            label: label.into(),
+            detail,
+        }
+    }
+}
+
 impl JoinedSession {
     #[must_use]
     pub fn new(id: &SessionId, cwd: impl Into<String>, model: Option<String>) -> Self {
