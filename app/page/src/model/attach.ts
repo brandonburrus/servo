@@ -1,5 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { type How, type Mark, type Name, moved, namesOf, tagOf } from "./names";
+import { FROM as FROM_BROWSER } from "./browser/marks";
 import { type Said, mentionOf } from "./mention";
 import { Problem, type Server } from "./server";
 
@@ -101,6 +102,8 @@ export class Attachments {
   private held = new Map<string, Attached>();
   /** The names that were looked up and are none. */
   private none = new Set<string>();
+  /** What goes along without a name in the text: words of others, which were picked in another app. */
+  quotes: Servo.OutsideText[] = [];
   private asking = new Map<string, Promise<void>>();
   private marks: Mark[] = [];
   /** The marks that a text had, for when undoing brings it back. */
@@ -359,6 +362,7 @@ export class Attachments {
     // One line of JSON for each, so that nothing in a comment can look like another one.
     const said = all.flatMap(({ tag, remark }) => (remark ? JSON.stringify({ tag, ...remark }) : []));
     const beside = all.flatMap((it) => (it.shown === undefined ? [] : { from: it.tag.slice(1), text: it.shown }));
+    beside.push(...this.quotes);
     if (said.length) beside.push({ from: FROM_GITHUB, text: said.join("\n") });
     return { files: all.filter((it) => it.data || it.staged), excerpts: lines, expand, beside };
   }
@@ -381,6 +385,12 @@ export class Attachments {
       const next = text.slice(0, name.from) + tag + text.slice(name.from + it.tag.length);
       marks = moved(marks, text, next, "typed");
       text = next;
+    }
+    // The field has no other place for these, and names in them are not the owner's.
+    for (const { from, text: words } of own.quotes) {
+      const was = text;
+      text = `${text}\n\nFrom ${from}:\n\n${words.trim().replace(/^/gm, "> ")}`;
+      marks = moved(marks, was, text, "pasted");
     }
     const start = now && text ? `${text}\n\n` : text;
     this.keep(now);
@@ -417,7 +427,10 @@ export class Attachments {
       if (at) this.holds(text.slice(at.from, at.to), own);
       else lost.push(this.holds(this.freeTag(own), own));
     }
-    for (const { from, text: shown } of beside) if (isTerminal(from)) this.holds(`@${from}`, { name: TERMINAL, path: null, is: "terminal", shown });
+    for (const it of beside) {
+      if (isTerminal(it.from)) this.holds(`@${it.from}`, { name: TERMINAL, path: null, is: "terminal", shown: it.text });
+      else if (it.from !== FROM_GITHUB && it.from !== FROM_BROWSER) this.quotes.push(it);
+    }
     this.marks = names.filter((it) => !isTyped(it) && !this.at(text, it)).map((it) => ({ from: it.from, to: it.end, is: "pasted" }));
     return [text, ...lost].filter(Boolean).join(" ");
   }

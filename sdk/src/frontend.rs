@@ -1620,7 +1620,7 @@ impl PageRow {
 #[non_exhaustive]
 pub struct Completion {
     /// What replaces what was typed: everything after the command's name, or everything
-    /// after the `@` of a file or the `#` of a number.
+    /// after the `@` of a file, the `#` of a number, or the `&` of a session.
     pub value: String,
     /// What the row shows, when the value is not what a person reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1648,6 +1648,8 @@ pub enum CompletionKind {
     Input,
     /// A file that is the value of an input. The row shows it with an `@`.
     File,
+    /// Not a name, but that sessions of other projects match too. Its detail says how many.
+    Elsewhere,
 }
 
 impl Completion {

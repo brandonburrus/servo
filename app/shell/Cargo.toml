@@ -37,7 +37,7 @@ servo-agent-app-terminals = { path = "terminals" }
 # Tauri has both already. They reach the strength of a blur and a window's corner, which Tauri has no setting for.
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSString"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSButton", "NSColor", "NSControl", "NSEvent", "NSFont", "NSFontManager", "NSGlassEffectView", "NSGraphics", "NSPanel", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSToolbar", "NSView", "NSVisualEffectView", "NSWindow", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSButton", "NSColor", "NSControl", "NSEvent", "NSFont", "NSFontManager", "NSGlassEffectView", "NSGraphics", "NSPanel", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSToolbar", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace", "objc2-core-foundation"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "=2.13.1", features = ["macos-private-api", "tray-icon"] }

@@ -3421,6 +3421,28 @@
           "type": "object"
         },
         {
+          "description": "Another session: see\n[`SessionOps::complete_session`](crate::SessionOps::complete_session).",
+          "properties": {
+            "all": {
+              "description": "Whether those of other projects count too.",
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "session",
+              "type": "string"
+            },
+            "typed": {
+              "description": "What was typed after the `&`, with the quote that opens a title.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "typed"
+          ],
+          "type": "object"
+        },
+        {
           "description": "The arguments of a slash command, as the command offers them.",
           "properties": {
             "command": {
@@ -3482,7 +3504,7 @@
           "description": "How the issue or the pull request it names stands, for the color of its number."
         },
         "value": {
-          "description": "What replaces what was typed: everything after the command's name, or everything\nafter the `@` of a file or the `#` of a number.",
+          "description": "What replaces what was typed: everything after the command's name, or everything\nafter the `@` of a file, the `#` of a number, or the `&` of a session.",
           "type": "string"
         }
       },
@@ -3507,6 +3529,11 @@
         {
           "const": "file",
           "description": "A file that is the value of an input. The row shows it with an `@`.",
+          "type": "string"
+        },
+        {
+          "const": "elsewhere",
+          "description": "Not a name, but that sessions of other projects match too. Its detail says how many.",
           "type": "string"
         }
       ]

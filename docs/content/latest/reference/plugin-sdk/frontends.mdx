@@ -378,7 +378,7 @@ pub trait SlashCommandSource: Send + Sync + 'static {
   same `Arc` for a command that did not change.
 
 `Registry::name_source` installs a `NameSource`, for what a message can
-name after `@` besides a file, or after `#`:
+name after `@` besides a file, or after `#` or `&`:
 
 ```rust
 #[async_trait]
@@ -393,7 +393,8 @@ pub trait NameSource: Send + Sync + 'static {
 ```
 
 - `sign` (default `NameSign::At`) is what its names begin with. A source of `NameSign::Hash` is asked
-  about whole numbers, such as the `123` of `#123`, and has a list of its own.
+  about whole numbers, such as the `123` of `#123`, and has a list of its own. `NameSign::And` is for the names of
+  [other sessions](/docs/use/sessions/#name-the-session-you-mean), which Servo answers itself.
 - `holds` says from its spelling whether a name is the source's, and `quoted` whether the person typed
   quotes around it. The first source that holds a name has it, and a name no source holds is a file's.
 - `complete` gives rows for the list that opens after `@`. It runs with every key, so answer from memory, and set
@@ -833,6 +834,7 @@ pub trait SessionOps: SessionRef {
     fn past_sessions(&self) -> Result<Arc<dyn PastSessions>>;
     async fn complete(&self, typed: &str) -> Result<Completions>;
     async fn complete_reference(&self, typed: &str) -> Result<Completions>;
+    async fn complete_session(&self, typed: &str, all: bool) -> Result<Completions>;
     fn plugin_ctx(&self, plugin: &str) -> Option<SessionCtx>;
     async fn start_turn(&self, turn: OwnTurn) -> Result<TurnId>;
     async fn ask_owner(&self, question: QuestionRequest) -> Result<Option<QuestionReply>>;
@@ -939,6 +941,10 @@ finish a slash command's arguments, call its `completions`.
 
 `complete_reference(typed)` does the same for the issues of the project, where `typed` is the digits after a `#`,
 or nothing. With `absent` set a `#` names nothing in this session, and `problem` says why there are no rows.
+
+`complete_session(typed, all)` does it for the names after an `&`: the other sessions of the project, or of every
+project with `all`. Each `value` is a title in quotes, or an ID where the title doesn't name one session alone. A last
+row of the kind `CompletionKind::Elsewhere` is no name. Its `detail` says how many sessions of other projects match.
 
 `models(refresh)` answers a `ModelOffers`: the model in use, the default one, about how
 many tokens the conversation holds, and one `ProviderOffers` for each configured

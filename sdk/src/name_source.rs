@@ -1,5 +1,5 @@
-//! What a message can name besides a file: with `@`, such as an agent, and with `#`, such as
-//! an issue.
+//! What a message can name besides a file: with `@`, such as an agent, with `#`, such as an
+//! issue, and with `&`, another session.
 //!
 //! The session reads such a name where it reads the files a message names: when the turn
 //! that carries it starts. What it holds goes after the words of the message, so
@@ -24,7 +24,12 @@ pub enum NameSign {
     At,
     /// `#` and a whole number, such as `#123`.
     Hash,
+    /// `&` and the title of a session in quotes, or a start of its ID: `&"Docs"`, `&01K3TA`.
+    And,
 }
+
+/// The fewest and the most characters of a session's ID that name it.
+const ID_CHARS: std::ops::RangeInclusive<usize> = 4..=26;
 
 impl NameSign {
     /// The number that `written` names after its `#`: digits without a zero in front that
@@ -34,6 +39,22 @@ impl NameSign {
         let digits = written.strip_prefix('#')?;
         let plain = digits.bytes().all(|byte| byte.is_ascii_digit()) && !digits.starts_with('0');
         digits.parse().ok().filter(|_| plain)
+    }
+
+    /// How much of `text`, which begins with an `&`, names a session: a title in quotes on one
+    /// line, or an ID, which begins with a `0`. An `&` before anything else is only a character.
+    #[must_use]
+    pub fn session(text: &str) -> Option<usize> {
+        let rest = text.strip_prefix('&')?;
+        if let Some(title) = rest.strip_prefix('"') {
+            let closes = title.find(['"', '\n'])?;
+            let whole = title[closes..].starts_with('"') && !title[..closes].trim().is_empty();
+            return whole.then_some(closes + 3);
+        }
+        let id = rest.bytes().take_while(u8::is_ascii_alphanumeric).count();
+        let goes_on = |ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '-');
+        let whole = rest.starts_with('0') && !rest[id..].starts_with(goes_on);
+        (whole && ID_CHARS.contains(&id)).then_some(id + 1)
     }
 }
 

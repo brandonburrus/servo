@@ -12,6 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-30
 **Deciders**: @brandonburrus
+**Amended by**: [ADR-0178](0178-two-more-classes-in-the-crate-with-unsafe-code.md)
 **Amends**: [ADR-0112](0112-the-browser-is-a-part-of-the-mac-app.md)
 
 ## Context

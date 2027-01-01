@@ -3642,7 +3642,7 @@
           "description": "How the issue or the pull request it names stands, for the color of its number."
         },
         "value": {
-          "description": "What replaces what was typed: everything after the command's name, or everything\nafter the `@` of a file or the `#` of a number.",
+          "description": "What replaces what was typed: everything after the command's name, or everything\nafter the `@` of a file, the `#` of a number, or the `&` of a session.",
           "type": "string"
         }
       },
@@ -3667,6 +3667,11 @@
         {
           "const": "file",
           "description": "A file that is the value of an input. The row shows it with an `@`.",
+          "type": "string"
+        },
+        {
+          "const": "elsewhere",
+          "description": "Not a name, but that sessions of other projects match too. Its detail says how many.",
           "type": "string"
         }
       ]

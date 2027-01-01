@@ -1,8 +1,9 @@
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Host } from "../model/host";
 import { type Looks, rootOf } from "../model/look";
-import { type Known, type PanelHost, type QuickRow, type Refusal, type Shows, type Target, type Told, WAITS, drawnKey } from "../model/quick";
+import { type Known, type Offer, type PanelHost, type QuickRow, type Refusal, type Shows, type Target, type Told, WAITS, drawnKey } from "../model/quick";
 import { useStore } from "../model/store";
+import { spelled } from "../model/seen";
 import { ago, opener, sentence } from "../model/words";
 import { useLight } from "./App";
 import { afterPaint } from "./drawn";
@@ -20,6 +21,7 @@ export function QuickPanel({ panel, host, looks }: { panel: PanelHost; host: Hos
   const look = useStore(looks).now;
   const root = rootOf({ ...look, solid: 100 }, useLight());
   const [known, setKnown] = useState<Known>({ needs: [], works: [], fresh: [] });
+  const [offer, setOffer] = useState<Offer | null>(null);
   const [shows, setShows] = useState<Shows | null>(null);
   const [isShut, setShut] = useState(true);
   const [opened, setOpened] = useState(0);
@@ -44,6 +46,7 @@ export function QuickPanel({ panel, host, looks }: { panel: PanelHost; host: Hos
     panel.told((it) => {
       const told = it as Told;
       if (told.is === "known") setKnown(told.known);
+      else if (told.is === "offers") setOffer(told.offer);
       else if (told.is === "sent" || told.is === "refused") said.current(told);
     });
     panel.tell({ is: "asks" });
@@ -88,7 +91,7 @@ export function QuickPanel({ panel, host, looks }: { panel: PanelHost; host: Hos
         <div className={`outer ${isShut ? "shut" : ""}`} inert={isShut} onPointerDown={(event) => event.target === event.currentTarget && leave()}>
           {shows === "menu" && <BarMenu ref={card} key={opened} known={known} panel={panel} host={host} shortcut={look.quick} close={leave} />}
           {/* What was typed stays, also while the window is closed. */}
-          <QuickWindow ref={card} isShown={shows === "quick"} opened={opened} said={said} known={known} panel={panel} hasKey={!!look.quick} close={leave} />
+          <QuickWindow ref={card} isShown={shows === "quick"} opened={opened} said={said} known={known} offer={offer} setOffer={setOffer} panel={panel} hasKey={!!look.quick} close={leave} />
         </div>
       </div>
     </PlainSpaces.Provider>
@@ -97,8 +100,10 @@ export function QuickPanel({ panel, host, looks }: { panel: PanelHost; host: Hos
 
 type Of = React.RefObject<HTMLDivElement | null>;
 
-function QuickWindow({ ref, isShown, opened, said, known, panel, hasKey, close }: {
+function QuickWindow({ ref, isShown, opened, said, known, offer, setOffer, panel, hasKey, close }: {
   ref: Of; isShown: boolean; opened: number; said: React.RefObject<(it: Told) => void>; known: Known; panel: PanelHost; hasKey: boolean; close: () => void;
+  /** What was brought from another app. */
+  offer: Offer | null; setOffer: (it: Offer | null) => void;
 }) {
   const [text, setText] = useState("");
   const [picked, setPicked] = useState<Target | null>(null);
@@ -110,14 +115,24 @@ function QuickWindow({ ref, isShown, opened, said, known, panel, hasKey, close }
   const list = useRef<HTMLDivElement>(null);
   const [greeting, setGreeting] = useState("");
   // One that has ended or a workspace that was taken away is still where the owner wanted it to go, as long as there is text.
-  const to = picked ?? known.fresh[0] ?? null;
+  const to = picked ?? offer?.to ?? known.fresh[0] ?? null;
+  const quote = offer?.quote;
+  const isNew = !!offer?.asksFor && to === offer.to;
+  /** The one that it opened with last. */
+  const last = useRef<Offer | null>(null);
+  /** The one that went with the last message, and where that went. */
+  const sent = useRef<{ offer: Offer | null; to: Target } | null>(null);
 
   useLayoutEffect(() => {
     if (!isShown) return;
     const now = new Date();
     setGreeting(opener(now.getHours(), now.getDay() % 6 === 0, now.getMinutes()));
     setListed(false);
-    if (!text) setPicked(null);
+    if (!text || offer !== last.current) setPicked(null);
+    // Like the text, it stays only with something typed about it.
+    if (!text && offer === last.current) setOffer(null);
+    if (offer !== last.current) changes();
+    last.current = offer;
     field.current?.focus();
     field.current?.select();
   }, [isShown, opened]);
@@ -129,11 +144,20 @@ function QuickWindow({ ref, isShown, opened, said, known, panel, hasKey, close }
   }, [isListed]);
 
   said.current = (it) => {
-    if (it.is === "known" || it.n !== count.current) return;
+    if (it.is === "known" || it.is === "offers" || it.n !== count.current) return;
     setSending(false);
-    if (it.is === "refused") return setWhy(it.why);
+    const went = sent.current?.offer ?? null;
+    if (it.is === "refused") {
+      // What it was about comes back with it, also when something else was brought meanwhile.
+      last.current = went;
+      setOffer(went);
+      setPicked(sent.current!.to);
+      return setWhy(it.why);
+    }
     setText("");
     setPicked(null);
+    if (offer !== went) return;
+    setOffer(null);
     close();
   };
   const changes = () => {
@@ -145,7 +169,8 @@ function QuickWindow({ ref, isShown, opened, said, known, panel, hasKey, close }
     setWhy(null);
     setListed(false);
     setSending(true);
-    panel.tell({ is: "send", n: (count.current += 1), text: text.trim(), to, opens });
+    sent.current = { offer, to };
+    panel.tell({ is: "send", n: (count.current += 1), text: text.trim(), to, opens, ...(quote ? { quote } : {}) });
   };
   const pick = (it: Target) => {
     changes();
@@ -156,7 +181,10 @@ function QuickWindow({ ref, isShown, opened, said, known, panel, hasKey, close }
   };
   const toWindow = () => {
     panel.tell({ is: "open", session: to?.session ?? null, n: count.current });
-    if (why?.goes) setText("");
+    if (why?.goes) {
+      setText("");
+      setOffer(null);
+    }
     setWhy(null);
     close();
   };
@@ -189,9 +217,18 @@ function QuickWindow({ ref, isShown, opened, said, known, panel, hasKey, close }
     );
   };
   const there = [...known.needs, ...known.works];
-  const hint = !to ? "Open a folder in Servo first" : to.session ? "Message this session" : greeting;
+  const hint = !to ? "Open a folder in Servo first" : quote ? "What should Servo do with it?" : to.session ? "Message this session" : to === offer?.to ? "What should Servo do here?" : greeting;
+  const fresh = offer?.to && !known.fresh.some((it) => it.root === offer.to!.root) ? [offer.to, ...known.fresh] : known.fresh;
   return (
     <div ref={isShown ? ref : null} className="quick" role="dialog" aria-label="Quick window" hidden={!isShown} onKeyDown={keys}>
+      {quote && (
+        <div className="qtq">
+          <Ui of="clipboard-paste" color="var(--dim)" />
+          <span className="cut" title={quote.text.slice(0, 2000)}>{spelled(quote.text.slice(0, 300).replace(/\s+/g, " ").trim())}</span>
+          <small>{quote.from ? `Text from ${spelled(quote.from)}` : "Text from another app"}</small>
+          <button type="button" className="ib sm" aria-label="Remove the text" title="Remove" onClick={() => { changes(); setOffer(null); field.current?.focus(); }}><Icon of="X" /></button>
+        </div>
+      )}
       <div className="qhead">
         <textarea
           ref={field} rows={1} aria-label="Message" placeholder={hint} value={text} readOnly={isSending} spellCheck
@@ -215,6 +252,14 @@ function QuickWindow({ ref, isShown, opened, said, known, panel, hasKey, close }
         <span style={{ flex: 1 }} />
         <span className="qkeys"><span className="kbd">⌘↩</span>&nbsp; also opens it</span>
       </div>
+      {isNew && !why && (
+        <div className="say">
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <span className="cut" style={{ display: "block", fontWeight: 600 }}>{spelled(offer.asksFor!)} is new to Servo</span>
+            <span style={{ color: "var(--dim)" }}>Servo asks whether you trust it before it reads anything there.</span>
+          </span>
+        </div>
+      )}
       {why && (
         <div className="say" role="alert">
           <Ui of="triangle-alert" size={15} color="var(--need)" /><span style={{ flex: 1 }}>{sentence(why.text)}</span>
@@ -227,7 +272,7 @@ function QuickWindow({ ref, isShown, opened, said, known, panel, hasKey, close }
             {there.length > 0 && <h2>A session that is there</h2>}
             {there.map((it) => row(it, it.state, it.line ?? ""))}
             <h2>A new session in</h2>
-            {known.fresh.map((it) => row(it))}
+            {fresh.map((it) => row(it))}
           </div>
         </div>
       </div>

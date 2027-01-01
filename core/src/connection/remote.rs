@@ -904,6 +904,11 @@ impl SessionOps for RemoteSession {
         self.typed_in().take();
         self.call(Complete::reference(typed)).await
     }
+
+    async fn complete_session(&self, typed: &str, all: bool) -> Result<Completions> {
+        self.typed_in().take();
+        self.call(Complete::session(typed, all)).await
+    }
 }
 
 /// A handoff that the host is writing. Whoever stops waiting for it wants it stopped, which

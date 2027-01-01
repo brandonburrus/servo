@@ -569,6 +569,21 @@ pub fn noted_agents(note: &str) -> impl Iterator<Item = &str> {
     lines.filter_map(|line| Some(line.split_once(": ")?.0))
 }
 
+/// The line that says which session `written` means, a name as it was typed after an `&`.
+///
+/// The model reads it, and [`noted_sessions`] reads the names back from it.
+#[must_use]
+pub fn session_note_line(written: &str, id: &str, state: &str) -> String {
+    format!("- {written} is session {id}, which {state}.")
+}
+
+/// The names that `note` has a line of [`session_note_line`] for, as they were typed.
+pub fn noted_sessions(note: &str) -> impl Iterator<Item = &str> {
+    let lines = note.lines().filter_map(|line| line.strip_prefix("- "));
+    let names = lines.filter(|line| line.starts_with('&'));
+    names.filter_map(|line| Some(line.rsplit_once(" is session ")?.0))
+}
+
 /// The next step for a request the model's endpoint failed, from what the log
 /// says of it: the error itself does not cross the event.
 #[must_use]
