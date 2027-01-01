@@ -31,8 +31,8 @@ export const MARKS: Record<Mark, [icon: ReactNode, words: string]> = {
 const SECOND = 17;
 /** What the card of a session that waits is high until it was measured, and the gap below it. */
 const CARD = { height: 101, gap: 6 };
-/** Above the name of a section and from there to its first row, and below a project whose sessions are shown. */
-const SECTION = { above: 13, name: 27, between: 6 };
+/** Above the name of a section, and from there to its first row. */
+const SECTION = { above: 16, name: 32 };
 
 const rowHeight = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row"));
 const at = (y: number, more?: CSSProperties): CSSProperties => ({
@@ -112,8 +112,6 @@ function layOut(desk: Desk, row: number, tall: Map<string, number>) {
     texts.push({ key: "none", y, text: isFiltered(view) ? "No session matches" : "No sessions yet" });
     y += row;
   }
-  /** Whether the sessions of the project above are shown. Folded ones follow each other like any rows. */
-  let isAfterRows = false;
   const isFolded = !desk.isOpen(PROJECTS);
   for (const group of view.group === "workspace" ? groups.filter((it) => !it.isOff) : []) {
     const isOpen = desk.isOpen(group.root);
@@ -124,13 +122,11 @@ function layOut(desk: Desk, row: number, tall: Map<string, number>) {
       for (const item of group.items) put(item, group, false, top);
       continue;
     }
-    if (isAfterRows) y += SECTION.between;
     const top = y;
     spaces.push({ group, y, isOpen, isOff: false });
     y += row;
     for (const item of group.items) put(item, group, false, isOpen ? undefined : top);
     if (isOpen) rest(group.root, group.more, group.items.length, SHOWN);
-    isAfterRows = isOpen && y > top + row;
   }
   return { heads, rows, cards, spaces, texts, arranged, height: y };
 }
@@ -233,7 +229,7 @@ export function Sidebar({ desk, place, hide, search }: {
           <div style={{ height }} />
           <div
             className={`glide pill ${pill ? "" : "off"}`} aria-hidden
-            style={at(last.current.y, { left: 0, right: 0, borderRadius: 8, height: last.current.h })}
+            style={at(last.current.y, { left: 0, right: 0, borderRadius: 10, height: last.current.h })}
           />
           <button
             ref={filter} type="button" className={`glide ib sm ${menu === "view" || isFiltered(view) ? "on" : ""}`} aria-label="Group, sort and filter"
@@ -242,7 +238,7 @@ export function Sidebar({ desk, place, hide, search }: {
               hover.hide();
               setMenu(menu === "view" ? null : "view");
             }}
-            style={at(arranged, { right: 1, zIndex: 2 })}
+            style={at(arranged + 3, { right: 1, zIndex: 2 })}
           >
             <Icon of="FILTER" />
           </button>
@@ -535,7 +531,7 @@ function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime
   };
   if (rename)
     return (
-      <div className={`glide rw ${isOff ? "off" : ""}`} style={at(y, { left: 0, right: 0, height: h, display: "flex", padding: "1px 4px 0 25px", boxSizing: "border-box" })}>
+      <div className={`glide rw ${isOff ? "off" : ""}`} style={at(y, { left: 0, right: 0, height: h, display: "flex", padding: "3px 4px 0 25px", boxSizing: "border-box" })}>
         <NameField name={item.name} label="Name of the session" done={rename} />
       </div>
     );
@@ -555,7 +551,7 @@ function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime
         }}
         aria-label={[item.name, isApart && group && `in ${group.name}`, item.mark && MARKS[item.mark][1], item.pull && `Pull request ${item.pull.number}, ${lookOf(item.pull.state, item.pull.isMerging).name}`].filter(Boolean).join(", ")}
         style={{
-          width: "100%", height: "100%", boxSizing: "border-box", borderRadius: 8, padding: "calc((var(--row) - 18px) / 2) 7px 0 32px",
+          width: "100%", height: "100%", boxSizing: "border-box", borderRadius: 10, padding: "calc((var(--row) - 18px) / 2) 9px 0 32px",
           display: "flex", gap: 8, alignItems: "flex-start",
         }}
       >

@@ -1,6 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { colored } from "../model/colors";
+import { colored, inked } from "../model/colors";
 import type { Desk } from "../model/desk";
 import { languageOf } from "../model/diff";
 import { SIZES, planOf } from "../model/flow-drawing";
@@ -214,7 +214,7 @@ function Changed({ edit }: { edit: Servo.SuggestionEdit }) {
           {lines.map(({ n, side, parts }, at) => (
             <div key={at} className={`ln wrap ${side === "after" ? "a" : side === "before" ? "d" : ""}`}>
               <span className="n">{n}</span><span className="k">{side === "after" ? "+" : side === "before" ? "−" : ""}</span>
-              <span style={{ whiteSpace: "pre-wrap" }}>{parts.map((it, n) => <span key={n} style={it.color ? { color: `var(${it.color})` } : {}}>{spelled(it.text)}</span>)}{!parts.length && " "}</span>
+              <span style={{ whiteSpace: "pre-wrap" }}>{parts.map((it, n) => <span key={n} style={inked(it.color)}>{spelled(it.text)}</span>)}{!parts.length && " "}</span>
             </div>
           ))}
         </div>

@@ -1,0 +1,75 @@
+/* The look of the whole app, over what the parts say of themselves: two grounds, two tones of text, few corners, and nothing that
+   shines or lets something through. It is read last. The message field (.fbox) and the tabs of the side panel keep a look of their own. */
+
+/* The colors of the projects' own icons. The others tell states and code apart, and are softer in dark. */
+.sv{--p0:#96999d;--p1:#5cb2aa;--p2:#0589e9;--p3:#8853e9;--p4:#d534a8;--p5:#e4312f;--p6:#e68d07;--p7:#46a124;--p8:#f05c04;--p9:#dbb801;--p10:#8bb705;--p11:#00adce;--p12:#626df5;--p13:#e52c71}
+.sv.light{--p0:var(--c0);--p1:var(--c1);--p2:var(--c2);--p3:var(--c3);--p4:var(--c4);--p5:var(--c5);--p6:var(--c6);--p7:var(--c7);--p8:var(--c8);--p9:var(--c9);--p10:var(--c10);--p11:var(--c11);--p12:var(--c12);--p13:var(--c13)}
+
+/* Grounds. What stands on a side or a card is one step up, and what is chosen one more. */
+.sv.light{--card:#f8f2e4}.sv.light .setw{--card:#f8f2e4}
+.sv :is(.nfind,.me,.cap,.agents,.segs:not(.tabs),.well:not(.segs,.pvw)){background:var(--up);box-shadow:none}
+.sv header :is(.cap,.br,.pbn).glass{background:var(--up);box-shadow:none}
+.sv :is(.wsh.sel,.row[aria-current=true],.side .pill.glide,.nd.on,.pg.on,.at-nav.on){background:var(--on1)}
+.sv:not(.light) .setw:not(.whole) .card2 .well:not(.segs),.sv:not(.light) .sheet .card2 .well:not(.segs){background:var(--on1)}
+.setw.whole>nav{background:var(--side);box-shadow:inset 0 0 0 1px var(--hair)}
+.selbar{box-shadow:0 8px 24px -6px rgba(0,0,0,.7)}.light .selbar{background:var(--sheet);box-shadow:inset 0 0 0 1px var(--hair),0 8px 24px -6px rgba(90,62,16,.35)}
+
+/* The message field has the colors that it had. */
+.sv .fbox{--ink:#e6e4ea;--dim:#aaa6b2;--ka:#aaa6b2;color:var(--ink)}
+.sv.light .fbox{--ink:#241f2e;--dim:#655f66;--ka:#655f66;--fill:rgba(4,154,139,.15);--hov:rgba(4,154,139,.075)}.sv.light .fbox .lsp{--fill:rgba(74,55,20,.1);--hov:rgba(74,55,20,.05)}
+
+/* Buttons are flat, and only Send has a gloss. */
+.sv .ch.go{background:var(--btn)!important;box-shadow:none!important}.sv .ch.go:hover{background:var(--btnh)!important}
+.sv :is(.ch,.br),.sv .segs:not(.tabs)>.sg{font-weight:600!important}
+.sv :is(.ch.lt,.ch.sml,.ch.go,.agents,.needs .ch),.sv .segs:not(.tabs)>.sg{font-size:13px!important}.sv :is(.agents,.agents b){font-weight:400!important}.agents svg{position:relative;top:-1px}.atl-r>.ch{padding-top:1px!important}
+
+/* One line of 1.5 points for every icon, whatever its size. */
+.sv :is(svg[viewBox$=" 16 16"][width="11"],svg[viewBox$=" 16 16"][width="11"] *):not(.fbox *,.tabs *){stroke-width:2.18}
+.sv :is(svg[viewBox$=" 16 16"][width="12"],svg[viewBox$=" 16 16"][width="12"] *):not(.fbox *,.tabs *){stroke-width:2}
+.sv :is(svg[viewBox$=" 16 16"][width="13"],svg[viewBox$=" 16 16"][width="13"] *):not(.fbox *,.tabs *){stroke-width:1.85}
+.sv :is(svg[viewBox$=" 16 16"][width="14"],svg[viewBox$=" 16 16"][width="14"] *):not(.fbox *,.tabs *){stroke-width:1.71}
+.sv :is(svg[viewBox$=" 16 16"][width="15"],svg[viewBox$=" 16 16"][width="15"] *):not(.fbox *,.tabs *){stroke-width:1.6}
+.sv :is(svg[viewBox$=" 16 16"][width="16"],svg[viewBox$=" 16 16"][width="16"] *):not(.fbox *,.tabs *){stroke-width:1.5}
+.sv :is(svg[viewBox$=" 16 16"][width="17"],svg[viewBox$=" 16 16"][width="17"] *):not(.fbox *,.tabs *){stroke-width:1.41}
+.sv :is(svg[viewBox$=" 16 16"][width="18"],svg[viewBox$=" 16 16"][width="18"] *):not(.fbox *,.tabs *){stroke-width:1.33}
+.sv :is(.wk,.kid,.kidb)>svg{width:16px;height:16px;stroke-width:1.5}
+
+/* Corners: what is a row has 10. */
+.sv :is(.wsh,.row,.nd,.opt,.at-nav,.pg,.stp){border-radius:10px!important}
+.sv .pic{border-radius:18px!important}
+
+/* The conversation: 16 inside of a turn, 12 before the line that ends it, and 40 between two turns. Words start at the edge, or at 24 behind an icon. */
+.read>.col{gap:16px!important}.read>.col>.mew:not(:first-child){margin-top:24px}.fin{margin-top:-4px}.fin .fi{width:16px;justify-content:center}
+.me{padding-inline:16px;line-height:calc(26px*var(--tz,1));border-radius:18px}
+.wk{position:relative;display:block;padding-left:24px;text-align:left;white-space:normal;overflow-wrap:anywhere}.wk>svg{position:absolute;left:0;top:2px}.now>.cut:nth-child(2){font-size:14px;color:var(--ink)}
+.wk>.chev{display:inline-flex;height:20px;align-items:center;margin-left:6px;vertical-align:top}.kids{padding-left:0}.kidb svg,.kid>svg{margin-top:2px}.cmd,.more{padding-left:24px}.line1{margin-left:24px}.shots{padding-left:24px}
+
+/* The sidebar. Every row is as high as the others, and every name starts at 32. */
+.nfind{padding:0 9px!important;gap:9px}.nfind:hover{background:var(--on1)!important}
+.wfo{padding:0 5px 0 9px!important}.wsn{padding-left:2px!important;font-weight:400!important}.wsh .renm{margin-left:-5px}
+.sech{left:9px;height:var(--row);gap:7px}.sech,.chh .wsn{font-size:13px;line-height:20px;font-weight:600!important;color:var(--dim)}.sech .hgo{padding-top:1px!important}.wsh.chh,.chh .wfo,.chh .wsn{height:var(--row)}
+.wsh .acts,.wsh.chh .acts{top:5px;right:5px;gap:0}.side1 .row[aria-current=true] .ttl{font-weight:400}
+.sv .at-nav{height:32px!important;padding:0 9px!important;gap:7px!important}.at-foot{margin-bottom:-6px}.sv .rf-grid{width:32px;height:32px}
+.needs{padding:10px 8px 8px;border-radius:14px}.needs .wh{left:8px;top:10px}.needs .nm,.needs p{padding-left:24px}.needs .nmf{margin:0 -4px 0 20px}.needs .wr{margin-left:24px}.needs .nm:focus-visible::after{border-radius:14px}
+.needs .ch{border-radius:14px;background:color-mix(in srgb,var(--ink) 10%,transparent)!important}.needs .ch:hover{background:color-mix(in srgb,var(--ink) 15%,transparent)!important}
+
+/* The side panel. Code and terminals have the ground of the conversation, a step darker than the panel, set into it. The lines that did not change have no tint. */
+.panel .lh{height:36px;padding:0 10px 0 16px;box-sizing:border-box}.lh.trR>.tx{margin-left:-8px}.lhs{font-size:13px;font-weight:400;color:var(--dim)}.lh .ib.on{background:none}.lh .ib.on:hover{background:var(--hov)}
+.fhead{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px 0 16px;flex:none}.fhead>.cut:first-child{direction:rtl;text-align:left;font-size:14px;line-height:20px;font-weight:600}
+.prs .mh{padding-inline:8px}.prs .prw{padding-inline:8px!important}
+.why{margin:-2px 0 12px;padding:0 16px!important}
+
+.pane .ln.gap,.pane .ln.gap.more{background:none;color:var(--dim)}.pane .ln.gap.more:is(:hover,:focus-visible){background:none;color:var(--ink)}
+.rnote{left:64px;margin:8px 12px 8px 64px;width:min(336px,calc(100cqw - 84px));padding:12px;gap:10px;border-radius:14px;background:var(--up);box-shadow:none;line-height:20px}
+.edn{margin:4px 8px 8px;background:var(--up)}
+.flc.beside{width:min(var(--tree,clamp(130px,32%,216px)),calc(100% - 200px))}.flc .fl{padding:0 8px 8px}.flc .ffd{margin:0 8px 8px}
+.ndw,.nd{height:32px}.nd{gap:8px}.row.nd{padding:0 8px 0 calc(8px + var(--depth,0)*20px)!important}.nd>span:first-child:empty{display:none}.nd :is(svg,img){width:16px;height:16px}.nd .chev svg{width:12px;height:12px}.clp{top:5.500px;margin-right:2.500px}
+.ndw:has(>.ffr),.nd.ffr{height:auto}.nd.ffr{min-height:44px;gap:8px}
+.pane .codec>.paper{margin:0 8px 8px;border-radius:12px}.codec:has(+*)>.paper{margin-right:0}
+.pane .paper.term{padding-inline:8px}
+
+/* Code in a message: an outline and no ground, with the language in its top line, as in the terminal app. */
+.cb{position:relative;min-width:0;margin:0;padding:0;overflow:visible;background:none;border:1px solid color-mix(in srgb,var(--dim) 40%,transparent)}
+.cb:has(>legend){margin-top:4px}.cb>legend{margin-left:8px;padding:0 6px;font-size:12px;line-height:16px;color:var(--dim)}.cb pre{padding:8px 14px 13px}.cb>legend~pre{padding-top:5px}
+.cbc{position:absolute;top:5px;right:5px;opacity:0;background:var(--up)!important}.cb:hover>.cbc,.cbc:focus-visible,.cbc.on{opacity:1}
+.cbh{justify-content:flex-end;height:24px;padding:0 5px}

@@ -1,0 +1,42 @@
+#include <vector>
+kkkkkkkk ssssssss
+using namespace std;
+kkkkk kkkkkkkkk vvv.
+
+
+template <typename T>
+kkkkkkkk .kkkkkkkk t.
+class Box : public Base {
+kkkkk ttt . kkkkkk tttt .
+public:
+kkkkkk.
+    explicit Box(T it);
+    kkkkkkkk fff.t vv..
+    T get() const { return it_; }
+    t fff.. kkkkk . kkkkkk vvv. .
+private:
+kkkkkkk.
+    T it_;
+    t vvv.
+};
+..
+
+
+int main() {
+kkk ffff.. .
+    std::vector<int> nums = {1, 2, 3};
+    vvv..vvvvvv.kkk. vvvv . .n. n. n..
+    auto total = 0;
+    kkkk vvvvv . n.
+    for (const auto& n : nums) total += n;
+    kkk .kkkkk kkkk. v . vvvv. vvvvv .. v.
+    if (a && !b || c) delete p;
+    kk .v .. .v .. v. kkkkkk v.
+    std::string name = "x"; Box<int> box(3); box.get(); auto p = new Box<int>(1);
+    vvv..vvvvvv vvvv . sss. ttt.kkk. fff.n.. vvv.fff... kkkk v . kkk fff.kkk..n..
+    std::cout << "Sum: " << total << std::endl;
+    vvv..vvvv .. sssss s .. vvvvv .. vvv..vvvv.
+    return nullptr == nullptr ? 0 : 1;
+    kkkkkk nnnnnnn .. nnnnnnn . n . n.
+}
+.

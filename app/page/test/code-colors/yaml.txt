@@ -1,0 +1,20 @@
+# Settings
+c cccccccc
+name: servo
+vvvv. vvvvv
+count: 3
+vvvvv. n
+ok: true
+vv. nnnn
+left: null
+vvvv. nnnn
+with:
+vvvv.
+  push:
+  vvvv.
+    branches: [main, "dev"]
+    vvvvvvvv. .vvvv. sssss.
+steps:
+vvvvv.
+  - run: npm test
+  . vvv. vvv vvvv

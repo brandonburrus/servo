@@ -6915,6 +6915,14 @@ export type NoteAbout =
   | "wake"
   /** A plan of the model's. */
   | "plan"
+  /** Something that the owner allowed. */
+  | "permission"
+  /** The goal that the session works on. */
+  | "goal"
+  /** Work in the background, such as a job that ended while the model worked. */
+  | "job"
+  /** Another session, such as one that was started from here or that asked something. */
+  | "session"
   /** Anything else, and what this build does not know. */
   | "other"
   | NewerWord;
@@ -6932,7 +6940,8 @@ export interface NoteBlock {
    */
   plan?: PlanNote | null;
   /**
-   * What had the session go on by itself, when the line says that: the `kind` of the
+   * What had the session go on by itself, or what it was told of while it worked, when the
+   * line says that: the `kind` of the
    * `WakeTrigger`, or the id of the plugin that did it.
    */
   woken_by?: string | null;

@@ -1,0 +1,22 @@
+package app
+kkkkkkk vvv
+import java.util.Date
+kkkkkk vvvv.vvvv.tttt
+// One
+cc ccc
+data class User(val name: String, var age: Int = 3)
+kkkk kkkkk tttt.kkk vvvv. tttttt. kkk vvv. ttt . n.
+fun main(args: Array<String>) {
+kkk ffff.vvvv. ttttt.tttttt.. .
+    val nums = listOf(1, 2, 3)
+    kkk vvvv . ffffff.n. n. n.
+    val total = nums.filter { it % 2 == 0 }.sum()
+    kkk vvvvv . vvvv.ffffff . vv . n .. n ..fff..
+    println("Sum: $total")
+    fffffff.sssss sssssss.
+    for (n: Int) println(n)
+    kkk .v. ttt. fffffff.v.
+    when (total) { 1 -> return; else -> null }
+    kkkk .vvvvv. . n .. kkkkkk. kkkk .. nnnn .
+}
+.

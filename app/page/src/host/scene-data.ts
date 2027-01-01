@@ -536,6 +536,25 @@ export const SCENES: Record<string, Scene> = {
     session: "hooks", cost: 0.46e12, full: 12,
     blocks: [user("Show me everything."), reply(GFM), end(3000)],
   },
+  /** Each kind of line that Servo says of the session. */
+  /** Code in several languages, in the colors of the terminal. */
+  code: {
+    session: "hooks", cost: 0.46e12, full: 12,
+    blocks: [
+      user("The same small job in four languages, please"), reply("### Python\n\n```python\nnums = [1, 2, 3, 4, 5, 6]\ntotal = sum(n for n in nums if n % 2 == 0)\nprint(f\"Sum of evens: {total}\")\n```\n\n### JavaScript\n\n```javascript\nconst nums = [1, 2, 3, 4, 5, 6];\nconst total = nums.filter(n => n % 2 === 0).reduce((a, b) => a + b, 0);\nconsole.log(`Sum of evens: ${total}`);\n```\n\n### Java\n\n```java\npublic class Main {\n    public static void main(String[] args) {\n        for (int i = 0; i < 3; i++) {\n            System.out.println(\"Hello, world!\");\n        }\n    }\n}\n```\n\n### Rust\n\n```rust\nfn main() {\n    println!(\"Hello, world!\");\n    for i in 0..3 {\n        println!(\"{}\", i);\n    }\n}\n```"), end(3000),
+    ],
+  },
+  notes: {
+    session: "hooks", cost: 0.46e12, full: 12,
+    blocks: [
+      user("Which of these does the queue need?"), reply("Both. The table comes first:\n\n```sql\ncreate table orders (\n  id integer primary key,\n  placed_at text not null\n);\n```\n\nThen start it with `make queue`."), end(3000),
+      ...([
+        ["name", "Renamed to Workflow Testing"], ["model", "Model: anthropic/claude-opus-5"], ["effort", "Effort: high"], ["mode", "Permission mode: auto"],
+        ["budget", "Budget: $5.00"], ["compaction", "Compacted 42 messages into a summary"], ["permission", "Allowed for this session: cargo test"],
+        ["goal", "The goal is reached"], ["job", "1 background job completed"], ["session", "Started session 01k2"], ["other", "Nothing to undo"],
+      ] as const).map(([about, text]) => block("note", { about }, { text })),
+    ],
+  },
   trust: {
     session: "login", blocks: [],
     needs: { kind: "trust", root: root("api"), digest: "d", files: [".servo/config.json"], keys: ["hooks"] } as unknown as Servo.Need,

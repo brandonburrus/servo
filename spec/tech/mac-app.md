@@ -91,7 +91,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   menu](#the-branch-menu) to switch, to start a new one, and to move into a worktree.
 - **Buttons that stand together look alike.** Every button with words is a pill, and those of a dialog or the settings are 28 points high. Those at the top of the sidebar and in the toolbar have icons of one size and
   weight on one line, and no ground of their own until the pointer is on them. In the toolbar, those that belong together share one
-  piece of glass.
+  soft ground.
 - **Back and forward** stand before the way, also as `⌘[` and `⌘]`. They go through what this window showed: sessions, agents, the
   inspector, [all sessions](#all-sessions), and the page for a new session. A session that was deleted is passed over. Like the choice of a session, they stop nothing.
 - **Model, effort, and permission mode** are under the message field, at its left. Cost and how full
@@ -170,9 +170,9 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **A context menu** on a session pins, renames, inspects, stops, exports, marks as seen, archives, and
   deletes it, copies its ID, and opens its pull request. Pinning is only there, and not on the row. Keeping a session whole is on
   the page for [storage](#storage).
-- **6 points stand below a workspace whose sessions are shown**, and none between folded ones. The sections are 13 apart.
+- **No workspace has more room below it than its rows have.** The sections are 16 apart.
 - **Rows do not move** while the pointer is over the sidebar.
-- **Its rows are 28 points high with text of 13**, whatever icon size the system is set to, and a name fills the row from the
+- **Its rows are 32 points high with text of 13**, whatever icon size the system is set to, and a name fills the row from the
   same place. `↑` and `↓` go from session to session.
 
 What the context menu does:
@@ -364,11 +364,19 @@ opens the session there, with the field of `⌘F` open on the longest word that 
 
 ### How it looks and moves
 
-- **It follows Apple's Human Interface Guidelines** for macOS 26, but the sidebar is one plain color with
-  a thin outline, like the panel, and not Liquid Glass. The toolbar's buttons have a soft ground without a rim or a shadow, so that the message field stands out. The message field and Servo's menus are drawn by Servo to look like it, because glass over a solid page shows next to nothing. What is read is always on solid ground: the conversation,
-  the panel with its code and terminals, dialogs, settings, and the pages of the first start. Glass is never on glass.
-- **Only the message field has the rim and the lit edge of glass**, and `Send` in it. Every other button is one flat color. Menus, cards, and widgets have the thin plain outline of the sidebar.
-- **In dark the grounds are cool grays**, without the purple of the brand. The panel is a little lighter than the window, and code in it is darker. In light they are cream.
+- **It follows Apple's Human Interface Guidelines** for macOS 26, but without Liquid Glass.
+- **Nothing lets through what is behind it** ([ADR-0183](../adr/0183-nothing-in-the-mac-app-is-see-through.md)): no window, sidebar, menu, or dialog. Only around the quick window, which has a shape of its own, there is nothing.
+- **Only the message field has a gradient, a rim, and a lit edge.** Every button is one flat color, without a rim or a shadow. Menus, cards, and widgets have the thin plain outline of the sidebar.
+- **`Send` has the color of what it does:** teal to send, and while a turn runs blue to steer and orange to queue, as in the terminal. Holding `⌘` turns it to the other of the two. The messages that wait over the field are marked in the same colors.
+- **Two grounds carry everything**: that of the window, and one step beside it for the sidebar, the panel, and cards. A control on them is one step further, and what is chosen one more. In dark they are cool grays, without the purple of the brand, and in light they are cream and sand.
+- **Code stands out from the side panel.** Code, changes, files, and terminals have the ground of the conversation, set into the panel with a small edge. In dark mode that is a step darker. The browser's first page stands on the panel itself. Lines that did not change have no tint.
+- **Code in a message has an outline** and no ground of its own, with its language in the top line, as in the terminal. The button that copies it shows under the pointer and with the keyboard.
+- **Code has the terminal's own colors**, the same values in dark and in light, unlike the rest of the app, whose colors are softened. The same part of it has the same color in both, and words of the language lean. That
+  holds in messages, files, the editor, and changes. Words in Markdown and HTML have the color of text. The terminal writes `app/page/test/code-colors/`, samples in 21 languages with the color of each character, and a test holds each of the two to them.
+- **Each line that Servo says of the session has an icon** for its subject, such as the model, the name, or what was allowed, and it is the one that the subject has elsewhere in the app.
+- **Text has two tones**, and only headings, titles, and buttons are heavier. Icons have lines of 1.5 points at any size.
+- **Finished work is one sentence with one icon**, such as `Thought for 4.2s, ran 3 commands`, with its arrow after the words.
+- **The icons of workspaces have strong colors of their own.** Those that tell states and code apart are softer in dark.
 - **Color says something.** It is on a workspace's icon, a state, code, and the button to press next.
   Buttons that are on, folders, what the owner wrote, and the settings have none, and the settings look like
   those of macOS. In dark, a chosen row and every button that is not the one to press next are gray.
@@ -394,10 +402,8 @@ opens the session there, with the field of `⌘F` open on the longest word that 
 - **Text is as heavy as its font**: the app turns off the smoothing with which macOS makes text heavier, by about a third in dark mode.
 - **The colors have the terminal's hues** ([DESIGN](../DESIGN.md)), adjusted for a window, which has large areas and small icons that a terminal has not. In dark they are
   a little calmer, and in light a little stronger, on a paler page. Text has a contrast of at least 4.5 to 1, and an icon of 3 to 1. The main
-  button, a switch that is on, and a ticked box are a deeper teal than the accent, with light text. A switch is flat, on and off. The button has a soft gradient
-  and a lit top edge, like the docs' `Get Started` but quieter. Over the button it gets a little lighter, and pressed it sinks in. The theme is
-  light, dark, or the system's. How solid the sidebar and menus are can be set, and `Reduce transparency` makes
-  them solid.
+  button, a switch that is on, and a ticked box are a deeper teal than the accent, with light text. A switch is flat, on and off, and so is the button. Under the pointer it gets a little lighter, and pressed it sinks in. The theme is
+  light, dark, or the system's.
 - **Nothing waits for an animation.** A click or key takes effect in the first frame, each movement
   can be interrupted, and none is longer than 280 ms, except for the logo while the app starts, the light on what was copied, and the
   [light of the message field](#the-light-of-the-message-field). With `Reduce motion` nothing travels.
@@ -941,8 +947,6 @@ refuses goes back to what it was, with the reason below it.
 
 What is on the pages below comes with the part of the app that it is about, so a setting without an effect is never shown.
 
-- **How solid the main window is** starts at 95 and goes from 0, where the desktop shows through nearly unchanged, to 100. Its tint stays the same over
-  the whole range, and the blur goes away together with the ground. The settings have the same ground, and a sidebar of glass, but stay at 95 with their blur, since the text of the main window would show through them.
 - **Amounts and sizes are typed**, as in `$25`, `2.5m`, or 16 points. An empty limit means none.
 - **Every menu of models has all that a provider offers**, the newest first, with a line that opens the rest and a
   search over all of them. The themes are shown as small windows in the app's own colors.
@@ -954,7 +958,7 @@ The pages:
 | Page | Holds | For one workspace |
 |---|---|---|
 | General | What opens at the start, whether the terminal's sessions are listed, login, the menu bar, what `Return` does during a turn, whether work is folded, tips, the shortcut of the quick window, the version with [what is new](#what-is-new) in it, updates, and the `servo` link | No |
-| Appearance | Theme, fonts and their sizes, how solid the window is, the lights of the message field, where the file tree is, workspace icons and colors, color behind changed lines, and how Markdown files open | No |
+| Appearance | Theme, fonts and their sizes, the lights of the message field, where the file tree is, workspace icons and colors, color behind changed lines, and how Markdown files open | No |
 | Notifications | Which events tell the owner, what a notification shows, and approving from one | No |
 | Widgets | The owner's [widgets](widgets.md#in-the-mac-app): on or off, where their lines stand, looking at one, removing one, and making one | No |
 | Voice | On or off, toggle or hold, language, and the installed model | No |

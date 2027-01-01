@@ -1,0 +1,52 @@
+import java.util.Arrays;
+kkkkkk tttt.tttt.tttttt.
+
+
+public class Main {
+kkkkkk kkkkk tttt .
+    private final int size = 3;
+    kkkkkkk kkkkk kkk vvvv . n.
+    // The start
+    cc ccc ccccc
+    public static void main(String[] args) {
+    kkkkkk kkkkkk kkkk ffff.ttttttkk vvvv. .
+        int[] nums = {1, 2, 3, 4, 5, 6};
+        kkkkk vvvv . .n. n. n. n. n. n..
+        int total = Arrays.stream(nums).filter(n -> n % 2 == 0).sum();
+        kkk vvvvv . tttttt.ffffff.vvvv..ffffff.v kk v . n .. n..fff...
+        System.out.println("Sum of evens: " + total);
+        tttttt.vvv.fffffff.ssss ss ssssss s . vvvvv..
+        for (int i = 0; i < 3; i++) {
+        kkk .kkk v . n. v . n. v... .
+            System.out.println(i);
+            tttttt.vvv.fffffff.v..
+        }
+        .
+        List<String> names = new ArrayList<>();
+        tttt.tttttt. vvvvv . kkk ttttttttt.....
+        if (names.isEmpty() && total != 0) return;
+        kk .vvvvv.fffffff.. kk vvvvv .. n. kkkkkk.
+    }
+    .
+    @Override
+    .vvvvvvvv
+    public String toString() { return this.name == null ? "" : name; }
+    kkkkkk tttttt ffffffff.. . kkkkkk vvvv.vvvv .. nnnn . ss . vvvv. .
+    static int pick(List<T> all, boolean isLast) throws IOException {
+    kkkkkk kkk ffff.tttt.t. vvv. kkkkkkk vvvvvv. kkkkkk ttttttttttt .
+        char c = 'x'; double d = 1.5f; var it = all.get(0);
+        kkkk v . sss. kkkkkk v . nnnn. kkk vv . vvv.fff.n..
+        try { it.go(); } catch (Exception e) { throw new RuntimeException("no", e); }
+        kkk . vv.ff... . kkkkk .ttttttttt v. . kkkkk kkk tttttttttttttttt.ssss. v.. .
+        if (a || b && c) { while (true) break; }
+        kk .v kk v kk v. . kkkkk .nnnn. kkkkk. .
+        return Color.RED == null ? MAX : it;
+        kkkkkk ttttt.nnn .. nnnn . nnn . vv.
+    }
+    .
+}
+.
+interface Shape { double area(); }
+kkkkkkkkk ttttt . kkkkkk ffff... .
+enum Color { Red, Green }
+kkkk ttttt . ttt. ttttt .

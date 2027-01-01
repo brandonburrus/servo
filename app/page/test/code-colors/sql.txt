@@ -1,0 +1,16 @@
+-- Adds them
+cc cccc cccc
+SELECT u.name, COUNT(u.id) total
+kkkkkk n.nnnn. fffff.n.nn. vvvvv
+FROM users u
+kkkk vvvvv v
+WHERE u.age > 18 AND u.name = 'Ada'
+kkkkk n.nnn . nn kkk n.nnnn . sssss
+GROUP BY u.name
+kkkkk kk n.nnnn
+ORDER BY total DESC LIMIT 10;
+kkkkk kk vvvvv kkkk kkkkk nn.
+CREATE TABLE users (id INTEGER PRIMARY KEY, name VARCHAR(20));
+kkkkkk kkkkk fffff .vv kkkkkkk kkkkkkk kkk. vvvv kkkkkkk.nn...
+INSERT INTO users VALUES (1, 'Ada');
+kkkkkk kkkk vvvvv kkkkkk .n. sssss..

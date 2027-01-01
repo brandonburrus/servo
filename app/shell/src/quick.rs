@@ -11,12 +11,12 @@ use crate::{
 };
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
-    NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSEvent,
-    NSGlassEffectView, NSPanel, NSScreen, NSView, NSWindow, NSWindowAnimationBehavior,
-    NSWindowButton, NSWindowCollectionBehavior, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSEvent, NSPanel,
+    NSScreen, NSView, NSWindow, NSWindowAnimationBehavior, NSWindowButton,
+    NSWindowCollectionBehavior, NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Map, Value};
 use std::{
     cell::OnceCell,
@@ -67,7 +67,6 @@ static RECORDS: Mutex<Option<String>> = Mutex::new(None);
 
 struct Panel {
     panel: Retained<NSPanel>,
-    glass: Retained<NSGlassEffectView>,
     page: Retained<NSView>,
 }
 
@@ -296,9 +295,6 @@ impl Panel {
                 | NSWindowCollectionBehavior::IgnoresCycle,
         );
         let all = NSView::new(main);
-        let glass = NSGlassEffectView::new(main);
-        glass.setHidden(true);
-        all.addSubview(&glass);
         all.addSubview(&page);
         panel.setContentView(Some(&all));
         page.setFrame(all.bounds());
@@ -306,11 +302,10 @@ impl Panel {
             NSAutoresizingMaskOptions::ViewWidthSizable
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
-        Some(Self { panel, glass, page })
+        Some(Self { panel, page })
     }
 
     fn show(&self, frame: NSRect) {
-        self.glass.setHidden(true);
         self.panel.setFrame_display(frame, true);
         self.panel.orderFrontRegardless();
         self.panel.makeKeyWindow();
@@ -363,44 +358,6 @@ pub async fn menu_bar(app: AppHandle, needs: u32, is_working: bool) -> Result<()
         .map_err(|error| error.to_string())
 }
 
-/// A part of the page, in its own points from the top left.
-#[derive(Deserialize)]
-pub struct Part {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-    corner: f64,
-}
-
-/// Put glass under a part of the page, or take it away.
-#[tauri::command]
-pub async fn quick_ground(app: AppHandle, part: Option<Part>) -> Result<(), String> {
-    let (zoom, has_glass) = app
-        .state::<Mutex<Look>>()
-        .lock()
-        .map(|look| (look.zoom(), look.glass))
-        .map_err(|error| error.to_string())?;
-    app.run_on_main_thread(move || {
-        PANEL.with(|it| {
-            let Some(it) = it.get() else {
-                return;
-            };
-            let part = part.filter(|_| has_glass);
-            it.glass.setHidden(part.is_none());
-            if let Some(part) = part {
-                let height = it.panel.frame().size.height;
-                it.glass.setCornerRadius(part.corner * zoom);
-                it.glass.setFrame(NSRect::new(
-                    NSPoint::new(part.x * zoom, height - (part.y + part.height) * zoom),
-                    NSSize::new(part.width * zoom, part.height * zoom),
-                ));
-            }
-        });
-    })
-    .map_err(|error| error.to_string())
-}
-
 /// Open the quick window, as from the menu of the item.
 #[tauri::command]
 pub async fn quick_open(app: AppHandle) {
@@ -423,7 +380,6 @@ pub async fn quick_hide(app: AppHandle) -> Result<(), String> {
         *SHOWS.lock().unwrap_or_else(PoisonError::into_inner) = None;
         PANEL.with(|it| {
             if let Some(it) = it.get() {
-                it.glass.setHidden(true);
                 it.panel.orderOut(None);
             }
         });

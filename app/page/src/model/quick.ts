@@ -85,8 +85,6 @@ export interface PanelHost {
   /** Hear that something was brought from another app, which `brought` then gives once. */
   brings(heard: () => void): void;
   brought(): Promise<Brought | null>;
-  /** Glass under a part of the page, or none. */
-  ground(part: { x: number; y: number; width: number; height: number; corner: number } | null): void;
   /** Open the quick window. */
   open(): void;
   /** The page shows nothing any more, or nothing yet. Before it said so once, the panel doesn't open. */

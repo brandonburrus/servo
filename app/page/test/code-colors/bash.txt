@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+cccccccccccccc cccc
+set -e
+fff vv
+NAME="world"
+vvvv.sssssss
+# Adds them
+c cccc cccc
+total=0
+vvvvv.-
+for n in a b; do
+kkk v kk v vk kk
+  if test -f x; then
+  kk ffff vv vk kkkk
+    total=$((total + n))
+    vvvvv....vvvvv . v..
+  fi
+  kk
+done
+kkkk
+echo "Sum: $total ${NAME}" > out.txt
+ffff sssss ssssss ssssssss . vvv.vvv
+greet() {
+fffff.. .
+  local who="$1"
+  kkkkk vvv.ssss
+  echo 'hi' "$who" | grep -v x && exit 1
+  ffff ssss ssssss k ffff vv v kk ffff -
+}
+.
+greet "$NAME"
+fffff sssssss
+npm install --save-dev vite
+fff vvvvvvv vvvvvvvvvv vvvv
+git commit -m "x"
+fff vvvvvv vv sss

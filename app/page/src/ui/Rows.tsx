@@ -11,7 +11,7 @@ import { FROM, readBeside, split, tagsIn } from "../model/browser/marks";
 import { type Row, kindOf, opens, tookOf, typedIn } from "../model/rows";
 import { endedAs, printed } from "../model/said";
 import { output, spelled } from "../model/seen";
-import { clock, ended, type Part, sentence, took } from "../model/words";
+import { clock, ended, type Kind, sentence, took } from "../model/words";
 import { BeganCard } from "./Began";
 import { TaskCard } from "./TaskCard";
 import { Picture, Shots, StoredPicture } from "./Attached";
@@ -20,7 +20,7 @@ import { FixCard } from "./FixCard";
 import { CanvasCard } from "./Canvas";
 import { PlanNote } from "./PlanCard";
 import { FlowNote } from "./FlowRun";
-import { wakeIcon } from "../model/commands";
+import { noteIcon } from "../model/commands";
 import { Icon, Line, Ui, WorkIcon } from "./icons";
 import { SaidText } from "./Mention";
 import { Grow, Pane, useCopy } from "./Parts";
@@ -57,25 +57,18 @@ export const Clock = ({ since }: { since: string | null | undefined }) => {
   return Number.isNaN(from) ? null : <span className="t">{clock((Date.now() - from) / 1000)}</span>;
 };
 
-/** One line that stands for finished work. */
-function Work({ parts, time, isOpen, isBad, press }: {
-  parts: Part[]; time: number | null; isOpen: boolean | null; isBad?: boolean; press: () => void;
+/** One sentence that stands for finished work, with the icon of what it says first. */
+function Work({ kind, text, time, isOpen, isBad, press }: {
+  kind: Kind; text: string; time: number | null; isOpen: boolean | null; isBad?: boolean; press: () => void;
 }) {
   const inside = (
     <>
-      {isOpen !== null && <span className={`chev ${isOpen ? "on" : ""}`}><Icon of="CHEV" /></span>}
-      <span className="wks">
-        {parts.map((it, at) => (
-          <span key={at} className="wk" style={isBad ? { color: "var(--bad)" } : {}}>
-            <WorkIcon kind={it.kind} /><span className="cut">{it.text}</span>
-          </span>
-        ))}
-      </span>
+      <span className="wk" style={isBad ? { color: "var(--bad)" } : {}}><WorkIcon kind={kind} />{text}{isOpen !== null && <span className={`chev ${isOpen ? "on" : ""}`}><Icon of="CHEV" /></span>}</span>
       {time !== null && <span className="t">{took(time)}</span>}
     </>
   );
   return isOpen === null ? (
-    <div className="fold" style={{ paddingLeft: 20 }}>{inside}</div>
+    <div className="fold">{inside}</div>
   ) : (
     <button type="button" className="fold" aria-expanded={isOpen} onClick={press} style={{ width: "100%" }}>{inside}</button>
   );
@@ -173,7 +166,7 @@ function FoldRow({ row, inside, at }: { row: Folded; inside: Blocked[]; at: Conv
   return (
     <div style={{ display: "flex", flexDirection: "column" }}>
       <Work
-        parts={fold.parts.length ? fold.parts : [{ kind: "command", text: spelled(fold.line) }]}
+        kind={fold.kind} text={spelled(fold.line)}
         time={fold.tookMs} isOpen={fold.isOpen} press={() => at.transcript.toggle(row.id)}
       />
       <Grow show={fold.isOpen}>
@@ -420,7 +413,7 @@ export const RowView = memo(
         return (
           <div data-b={block.order} style={{ display: "flex", flexDirection: "column" }}>
             <Work
-              parts={[{ kind: kindOf(block) ?? "agent", text: isRemark(block) ? "From GitHub, with your message" : nameOf(block) }]} time={tookOf(block)}
+              kind={kindOf(block) ?? "agent"} text={isRemark(block) ? "From GitHub, with your message" : nameOf(block)} time={tookOf(block)}
               isOpen={can ? row.isOpen : null} isBad={isBad(block)} press={() => at.transcript.toggle(row.id)}
             />
             {line && !row.isOpen && !row.isFold && level !== "description" && <code className="cmd cut line1">{line}</code>}
@@ -432,7 +425,7 @@ export const RowView = memo(
         if (block.workflow) return <FlowNote at={at} block={block} />;
         if (block.canvas) return <CanvasCard at={at} block={block} />;
         if (block.plan) return <PlanNote at={at} block={block} />;
-        return <Note text={block.text} order={block.order} icon={block.about === "wake" ? wakeIcon(block.woken_by) : undefined} />;
+        return <Note text={block.text} order={block.order} icon={noteIcon(block)} />;
       default: return <Note text={block.text} order={block.order} />;
     }
   },

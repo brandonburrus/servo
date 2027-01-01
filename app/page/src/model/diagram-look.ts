@@ -2,8 +2,8 @@ import type { InitializeConfig } from "mermaid";
 import widths from "../design/geist-widths.json";
 
 /** The colors that tell things apart, in the order of the terminal, as `--s0` to `--s5` of `reading.css` have them. */
-const DARK = { ink: "#e6e4ea", paper: "#0d0f12", line: "#aaa6b2", tones: ["#46a3e3", "#84bd5e", "#eab053", "#a078e1", "#5cb2aa", "#e57c54"] };
-const LIGHT = { ink: "#241f2e", paper: "#fffdf6", line: "#655f66", tones: ["#006dc7", "#2b7c0e", "#a35200", "#6d3be8", "#037d71", "#c23c00"] };
+const DARK = { ink: "#e6e8ea", paper: "#121315", line: "#a2a5a9", tones: ["#46a3e3", "#84bd5e", "#eab053", "#a078e1", "#5cb2aa", "#e57c54"] };
+const LIGHT = { ink: "#26221b", paper: "#fffcf4", line: "#655e52", tones: ["#006dc7", "#2b7c0e", "#a35200", "#6d3be8", "#037d71", "#c23c00"] };
 
 /**
  * How mermaid draws. The colors of lines, boxes, and texts are the variables that `reading.css` sets on `.dia`, so they

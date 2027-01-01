@@ -613,10 +613,10 @@ function PullFiles({ at, pull, me, isOwn, fix, isWide }: Shown & { isWide: boole
       </div>
       <div style={layAt(side)}>
         {hasTree && <Tree isAbove={isAbove} nodes={nodes} chosen={file?.path ?? null} attach={() => null} edit={() => null} choose={(path) => view.choose(path)} fold={(folder) => view.fold(folder)} markOf={markOf} />}
-        <div ref={box} className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+        <div ref={box} className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
           {file && (
-            <div style={{ display: "flex", alignItems: "center", gap: 8, height: 28, padding: "0 4px 0 8px", flex: "none" }}>
-              <span className="cut" title={file.from ? `${file.path}, before ${file.from}` : file.path} style={{ direction: "rtl", textAlign: "left", fontWeight: 500 }}><bdi>{spelled(hasTree ? file.path.split("/").at(-1)! : file.path)}</bdi></span>
+            <div className="fhead">
+              <span className="cut" title={file.from ? `${file.path}, before ${file.from}` : file.path}><bdi>{spelled(hasTree ? file.path.split("/").at(-1)! : file.path)}</bdi></span>
               <Counts of={file} />
               {mine.length > 0 && <span className="sm2">{plural(mine.length, "open comment")}</span>}
             </div>
@@ -640,7 +640,7 @@ function PullFiles({ at, pull, me, isOwn, fix, isWide }: Shown & { isWide: boole
               )}
             </Lines>
           ) : (
-            <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", display: "flex" }}>
+            <div className="paper" style={{ flex: 1, minHeight: 0, display: "flex" }}>
               <p className="none" style={{ padding: 20 }}>{!file ? "It changes no file." : file.state === "renamed" && !file.added && !file.removed ? `Only its name is another. It was ${spelled(file.from ?? "")}.` : "GitHub has no lines for this file. It is large, or not a text."}</p>
             </div>
           )}

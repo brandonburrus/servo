@@ -172,7 +172,7 @@ test("projects fold: one alone, and all of them with their heading", async () =>
   await isLevel("folded projects");
   // Without sessions between them they stand like any rows.
   const folded = await tops();
-  expect(folded.slice(1).map((it, n) => Math.round(it - folded[n]!))).toEqual(folded.slice(1).map(() => 28));
+  expect(folded.slice(1).map((it, n) => Math.round(it - folded[n]!))).toEqual(folded.slice(1).map(() => 32));
   await click('button[aria-label="Show the projects"]');
   await isLevel("all projects folded");
   expect(await tops()).toEqual([]);

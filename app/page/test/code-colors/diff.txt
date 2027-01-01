@@ -1,0 +1,14 @@
+diff --git a/x b/x
+qqqq qqqqq qqq qqq
+--- a/x
+qqq qqq
++++ b/x
+qqq qqq
+@@ -1,2 +1,2 @@
+tt tttt tttt tt
+ fn keep() {}
+ -- ------ --
+-old
+eeee
++new
+vvvv

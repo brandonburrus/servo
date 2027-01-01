@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-29T00:00:00Z" }
 **Date**: 2026-12-29
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0082](0082-native-mac-app-over-servo-rpc.md) · [ADR-0112](0112-the-browser-is-a-part-of-the-mac-app.md)
+**Amended by**: [ADR-0183](0183-nothing-in-the-mac-app-is-see-through.md)
 
 ## Context
 

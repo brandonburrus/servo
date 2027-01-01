@@ -34,7 +34,7 @@ const lists = (
 ): Lists => listsOf(rows, spaces, { seen: new Map(), inView: new Set(), whole: new Set(), ...more });
 const names = (all: { name: string }[]) => all.map((it) => it.name);
 
-const LOOK: Look = { glass: false, lights: "monotone", theme: "system" };
+const LOOK: Look = { lights: "monotone", theme: "system" };
 
 describe("the sidebar", () => {
   test("has the latest workspace and session first, and no agents", () => {
@@ -245,10 +245,10 @@ describe("words", () => {
   });
 
   test("folded work", () => {
-    expect(Words.folded({ commands: 3, thought_ms: 4200 })).toBe("Thought for 4.2s and ran 3 commands");
+    expect(Words.folded({ commands: 3, thought_ms: 4200 })).toBe("Thought for 4.2s, ran 3 commands");
     expect(Words.folded({ agents_started: 2, commands: 1, skills: 1 }))
       .toBe("Ran 1 command, loaded 1 skill, started 2 agents");
-    expect(Words.folded({ commands: 1, web_pages: 1 })).toBe("Ran 1 command and read 1 web page");
+    expect(Words.folded({ commands: 1, web_pages: 1 })).toBe("Ran 1 command, read 1 web page");
     expect(Words.folded({ web_pages: 2 })).toBe("Read 2 web pages");
     expect(Words.folded({})).toBe("");
   });

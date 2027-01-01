@@ -120,7 +120,7 @@ describe("a change", () => {
     });
     test("has the colors of long files, a piece at a time", () => {
       const long = new Diff([{ before: 1, after: 1, lines: Array.from({ length: 9000 }, () => line("both", "let a = 1;")) }], "rust");
-      expect(long.colorsOf(long.lines[8999]!)[0]).toEqual({ text: "let", color: "--kk" });
+      expect(long.colorsOf(long.lines[8999]!)[0]).toEqual({ text: "let ", color: "--kk" });
     });
   });
   test("says why there are no lines", () => {

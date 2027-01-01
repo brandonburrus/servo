@@ -11724,6 +11724,26 @@
           "type": "string"
         },
         {
+          "const": "permission",
+          "description": "Something that the owner allowed.",
+          "type": "string"
+        },
+        {
+          "const": "goal",
+          "description": "The goal that the session works on.",
+          "type": "string"
+        },
+        {
+          "const": "job",
+          "description": "Work in the background, such as a job that ended while the model worked.",
+          "type": "string"
+        },
+        {
+          "const": "session",
+          "description": "Another session, such as one that was started from here or that asked something.",
+          "type": "string"
+        },
+        {
           "const": "other",
           "description": "Anything else, and what this build does not know.",
           "type": "string"
@@ -11766,7 +11786,7 @@
           "description": "What became of a plan, when the line says that. What it is called and what there is to\nsay about it stand apart by two spaces."
         },
         "woken_by": {
-          "description": "What had the session go on by itself, when the line says that: the `kind` of the\n[`WakeTrigger`](crate::protocol::WakeTrigger), or the id of the plugin that did it.",
+          "description": "What had the session go on by itself, or what it was told of while it worked, when the\nline says that: the `kind` of the\n[`WakeTrigger`](crate::protocol::WakeTrigger), or the id of the plugin that did it.",
           "type": [
             "string",
             "null"
