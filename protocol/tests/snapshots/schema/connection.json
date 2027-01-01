@@ -3796,7 +3796,7 @@
       "description": "One kind of thing that the context holds.",
       "properties": {
         "name": {
-          "description": "What a person calls it, such as `System prompt`, `Skills`, or `Messages`.",
+          "description": "What a person calls it, such as `System prompt`, `Skills`, or `Conversation`.",
           "type": "string"
         },
         "tokens": {
@@ -3816,7 +3816,7 @@
       "description": "How full a session's context is.",
       "properties": {
         "parts": {
-          "description": "What the context is made of: what every request begins with, then `Messages` and\n`Command output` when [`used`](Self::used) is known. Empty when the prompt is not.",
+          "description": "What the context is made of: what every request begins with, then `Conversation` and\n`Command output` when [`used`](Self::used) is known. Empty when the prompt is not.",
           "items": {
             "$ref": "#/$defs/ContextPart"
           },
@@ -10146,6 +10146,140 @@
         "more"
       ],
       "type": "object"
+    },
+    "HookAnswer": {
+      "description": "What a hook of a program says.",
+      "oneOf": [
+        {
+          "description": "Go on as it is.",
+          "properties": {
+            "answer": {
+              "const": "continue",
+              "type": "string"
+            }
+          },
+          "required": [
+            "answer"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Go on with this line, or have the model read this text.",
+          "properties": {
+            "answer": {
+              "const": "change",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "answer",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Do not run the line, or end the run before the request.",
+          "properties": {
+            "answer": {
+              "const": "refuse",
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "answer",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "HookAt": {
+      "description": "Where a hook of a program is asked, and about what.",
+      "oneOf": [
+        {
+          "description": "Before a line of `bash` runs, and before anybody is asked about it.",
+          "properties": {
+            "about": {
+              "description": "What it does, in the model's words.",
+              "type": "string"
+            },
+            "line": {
+              "type": "string"
+            },
+            "point": {
+              "const": "tool_before",
+              "type": "string"
+            }
+          },
+          "required": [
+            "point",
+            "line",
+            "about"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "After it ran, and before the model reads what it printed.",
+          "properties": {
+            "exit_code": {
+              "description": "Absent for one that was stopped.",
+              "format": "int32",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "line": {
+              "description": "Empty when it is not known.",
+              "type": "string"
+            },
+            "point": {
+              "const": "tool_after",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "point",
+            "line",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Before a request goes to the model.",
+          "properties": {
+            "messages": {
+              "description": "How many messages the request has.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "description": "As `provider/model`.",
+              "type": "string"
+            },
+            "point": {
+              "const": "model_before",
+              "type": "string"
+            }
+          },
+          "required": [
+            "point",
+            "model",
+            "messages"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "HookBlock": {
       "description": "The text of a [`BlockKind::Hook`].",
@@ -16909,6 +17043,29 @@
       ],
       "type": "object"
     },
+    "RunHook": {
+      "description": "Ask the program of this client, where its agent has a hook.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/HookAt"
+        },
+        "call": {
+          "description": "What a [`CancelCommand`] names it by. Commands and hooks are counted together.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "subagent": {
+          "description": "Whether it is about an agent that the session started, and not about the session.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "call",
+        "at"
+      ],
+      "type": "object"
+    },
     "RunOfWorkflow": {
       "description": "The run of a workflow that an agent was started for.",
       "properties": {
@@ -21782,6 +21939,15 @@
       },
       "reply": {
         "$ref": "#/$defs/HistoryPage"
+      }
+    },
+    "hook.run": {
+      "from": "host",
+      "params": {
+        "$ref": "#/$defs/RunHook"
+      },
+      "reply": {
+        "$ref": "#/$defs/HookAnswer"
       }
     },
     "interrupt": {

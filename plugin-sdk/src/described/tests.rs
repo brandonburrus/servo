@@ -17,6 +17,15 @@ impl CommandProgram for Echo {
         )))
     }
 
+    async fn hook(&self, run: RunHook) -> Result<HookAnswer> {
+        match run.at {
+            HookAt::ToolBefore { line, .. } if line == "wait" => std::future::pending().await,
+            _ => Ok(HookAnswer::Refuse {
+                reason: run.subagent.to_string(),
+            }),
+        }
+    }
+
     fn cancel(&self, call: u64) {
         let _ = self.0.send(call);
     }
@@ -45,6 +54,26 @@ async fn a_command_runs_in_the_program_that_is_there() {
     drop(attached);
     let cancel = CancellationToken::new();
     assert!(link.run("find", None, Map::new(), &cancel).await.is_err());
+}
+
+#[tokio::test]
+async fn a_hook_is_asked_in_the_program_and_one_that_is_given_up_is_cancelled() {
+    let link = ProgramLink::default();
+    let before = |line: &str| HookAt::ToolBefore {
+        line: line.to_owned(),
+        about: String::new(),
+    };
+    assert!(link.hook(false, before("ls")).await.is_err(), "nobody");
+    let (cancelled, mut heard) = mpsc::unbounded_channel();
+    let _attached = link.attach(Arc::new(Echo(cancelled)));
+    let said = link.hook(true, before("ls")).await;
+    let reason = "true".to_owned();
+    assert_eq!(said.expect("an answer"), HookAnswer::Refuse { reason });
+    assert!(heard.try_recv().is_err(), "nothing was given up");
+    let limit = std::time::Duration::from_millis(10);
+    let late = tokio::time::timeout(limit, link.hook(true, before("wait"))).await;
+    assert!(late.is_err());
+    assert!(heard.try_recv().is_ok(), "the program hears of it");
 }
 
 #[test]

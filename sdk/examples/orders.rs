@@ -63,7 +63,8 @@ fn support(shop: Arc<Shop>) -> Agent {
             Ok::<_, &str>(format!("{} is canceled", order.id))
         }
     };
-    Agent::new("openai/gpt-6.2-sol")
+    Agent::new("support")
+        .model("openai/gpt-6.2-sol")
         .instructions("You help the customers of a bike shop with their orders. Be brief.")
         .tool(Tool::new(
             "find-order",
@@ -90,8 +91,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let agent = support(Arc::new(shop));
     // Take the customer from your own sign-in.
-    let session = agent.session_with(Customer { id: 7 }).await?;
-    let answer = session.ask("Where is order A-1001?").await?;
-    println!("{answer}");
+    let session = agent.session().context(Customer { id: 7 }).await?;
+    let result = session.run("Where is order A-1001?").await?;
+    println!("{}", result.output);
     Ok(())
 }

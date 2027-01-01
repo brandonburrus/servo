@@ -74,8 +74,8 @@ pub use browser::{
     TakeDownload, TakenDownload,
 };
 pub use described::{
-    DescribedAgent, DescribedMemory, DescribedSearch, DescribedShell, DescribedSubagent,
-    DescribedTool, DescribedWeb, SecretKey,
+    DescribedAgent, DescribedHook, DescribedMemory, DescribedSearch, DescribedShell,
+    DescribedSubagent, DescribedTool, DescribedWeb, SecretKey,
 };
 pub use github::{
     CancelGitHubSignIn, GitHubCode, GitHubSignInProblem, GitHubSignedIn, GitHubStanding, GitHubVia,

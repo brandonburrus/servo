@@ -3,51 +3,58 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use super::options::Limits;
+use super::tool::Tool;
 use servo_agent_protocol::connection::{GivenServer, ServerReached};
 use servo_agent_protocol::rpc::{
-    DescribedAgent, DescribedMemory, DescribedSearch, DescribedSubagent, DescribedWeb, SecretKey,
+    DescribedAgent, DescribedMemory, DescribedSearch, DescribedWeb, SecretKey,
 };
 
 /// The command that keeps programs running.
-const JOB: &str = "job";
+pub(super) const JOB: &str = "job";
 
-/// A part of Servo that an agent has once it is given to [`Agent::with`](super::Agent::with):
-/// [`Memory`], [`Subagents`], [`Jobs`], [`Web`], [`Mcp`], and [`ContextFiles`].
-pub trait BuiltIn: Into<Part> {}
-
-impl BuiltIn for Part {}
-
-/// Any [`BuiltIn`].
+/// What [`tool`](super::Agent::tool) takes: a [`Tool`] of your own, or one that is part of Servo,
+/// which are [`Web`], [`Memory`], [`Jobs`], [`Mcp`], and [`ContextFiles`].
 #[derive(Clone, Debug)]
-pub struct Part(pub(super) Kind);
+pub struct AnyTool(pub(super) Either);
+
+#[derive(Clone, Debug)]
+pub(super) enum Either {
+    Own(Tool),
+    BuiltIn(Part),
+}
+
+/// One that is part of Servo.
+#[derive(Clone, Debug)]
+pub(super) struct Part(pub(super) Kind);
 
 #[derive(Clone, Debug)]
 pub(super) enum Kind {
     Memory(Memory),
-    Subagents(Subagents),
     Jobs,
     Web(Web),
     Mcp(Mcp),
     ContextFiles,
 }
 
+impl From<Tool> for AnyTool {
+    fn from(it: Tool) -> Self {
+        Self(Either::Own(it))
+    }
+}
+
 macro_rules! built_in {
     ($($name:ident => $kind:expr,)*) => {$(
-        impl From<$name> for Part {
+        impl From<$name> for AnyTool {
             fn from(it: $name) -> Self {
                 let kind: fn($name) -> Kind = $kind;
-                Self(kind(it))
+                Self(Either::BuiltIn(Part(kind(it))))
             }
         }
-
-        impl BuiltIn for $name {}
     )*};
 }
 
 built_in! {
     Memory => Kind::Memory,
-    Subagents => Kind::Subagents,
     Jobs => |_| Kind::Jobs,
     Web => Kind::Web,
     Mcp => Kind::Mcp,
@@ -62,11 +69,6 @@ impl Part {
                 agent.memory = Some(DescribedMemory::new(memory.user.clone()));
                 let remind = memory.remind.into();
                 agent.settings.insert("memory.remind".to_owned(), remind);
-            }
-            Kind::Subagents(subagents) => {
-                let defined = subagents.0.iter();
-                let defined = defined.map(|one| one.0.clone());
-                agent.subagents.extend(defined);
             }
             Kind::Jobs => agent.commands.push(JOB.to_owned()),
             Kind::Web(web) => agent.web = Some(web.0.clone()),
@@ -85,7 +87,7 @@ impl Part {
 /// Nobody approves a note before it is kept. What one user has the model write down is text of
 /// theirs, so give a scope to each and use [`shared`](Self::shared) only where all of them
 /// trust each other.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Memory {
     user: Option<String>,
     remind: bool,
@@ -119,78 +121,6 @@ impl Memory {
     }
 }
 
-/// Agents that the model can start with its `agent` command. Each works on one task in a
-/// conversation of its own, and its answer comes back to the session.
-///
-/// The model can start those that you define here, as you define them, and no other.
-#[derive(Clone, Debug, Default)]
-pub struct Subagents(Vec<Subagent>);
-
-impl Subagents {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Add one.
-    #[must_use]
-    pub fn define(mut self, agent: Subagent) -> Self {
-        self.0.push(agent);
-        self
-    }
-}
-
-/// One of the [`Subagents`].
-///
-/// It has the tools and the shell of the agent that starts it, and cannot start others. The
-/// [`Limits`] of a run hold for all agents of the run together.
-#[derive(Clone, Debug)]
-pub struct Subagent(DescribedSubagent);
-
-impl Subagent {
-    /// The one that the model starts as `name`, with 2 to 32 lower-case letters, digits, and
-    /// hyphens. `about` is what it is for, which the model reads to choose, and `instructions` is
-    /// what the agent itself reads first.
-    #[must_use]
-    pub fn new(
-        name: impl Into<String>,
-        about: impl Into<String>,
-        instructions: impl Into<String>,
-    ) -> Self {
-        Self(DescribedSubagent::new(name, about, instructions))
-    }
-
-    /// Run it on another model of the same provider, written `provider/model`.
-    #[must_use]
-    pub fn model(mut self, model: impl Into<String>) -> Self {
-        self.0.model = Some(model.into());
-        self
-    }
-
-    /// Give it only the commands with these names, of those that the agent above it has. A shell
-    /// is no command and stays.
-    #[must_use]
-    pub fn only<N: Into<String>>(mut self, commands: impl IntoIterator<Item = N>) -> Self {
-        self.0.commands = Some(commands.into_iter().map(Into::into).collect());
-        self
-    }
-
-    /// What each may use on one task. The time of a [`Limits`] does not count here, since the
-    /// run has one for all of them.
-    #[must_use]
-    pub fn limits(mut self, limits: Limits) -> Self {
-        self.0.limits = limits.spend();
-        self
-    }
-
-    /// Keep its shell from writing in the workspace.
-    #[must_use]
-    pub fn read_only(mut self) -> Self {
-        self.0.read_only = true;
-        self
-    }
-}
-
 /// Programs that go on running while the model does something else, with its `job` command.
 ///
 /// They run in the [`Shell`](super::Shell) of the agent, so it needs one. An answer waits for
@@ -214,7 +144,7 @@ impl Jobs {
 /// Whoever writes to the agent can have it open an address of theirs, with what it knows
 /// written into that. [`allow_hosts`](Self::allow_hosts) is what keeps them from it.
 #[derive(Clone, Debug, Default)]
-pub struct Web(DescribedWeb);
+pub struct Web(pub(super) DescribedWeb);
 
 impl Web {
     #[must_use]
@@ -277,7 +207,7 @@ impl SearchService {
 /// It runs outside every sandbox and can do what it can do, whatever the
 /// [`Shell`](super::Shell) of the agent is. Give the agent one for each server.
 #[derive(Clone)]
-pub struct Mcp(GivenServer);
+pub struct Mcp(pub(super) GivenServer);
 
 impl Mcp {
     /// A program that speaks on its standard input and output. `command` is its whole path or a

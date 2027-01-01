@@ -31,8 +31,9 @@ use crate::protocol::Standing;
 use crate::protocol::{
     AgentDefinition, AgentWorktree, ApprovalDecision, ApprovalId, ChildSpawnSpec, CommandFilter,
     ContextEdit, ContextInfo, ContextPart, ContextUse, DEFAULT_MAX_DEPTH, ForkTake, GrantDecision,
-    GrantId, ModelRole, PermissionId, PermissionMode, QuestionId, QuestionReply, QuestionRequest,
-    QueueId, ReasoningEffort, SessionId, SessionSnapshot, SpendLimits, TurnId, prompt_shares,
+    GrantId, ModelRole, PermissionId, PermissionMode, PromptSection, QuestionId, QuestionReply,
+    QuestionRequest, QueueId, ReasoningEffort, SessionId, SessionSnapshot, SpendLimits, TurnId,
+    prompt_shares,
 };
 use crate::protocol::{AgentInfo, AgentLoad};
 use crate::protocol::{SpendingReport, SpendingTotals};
@@ -1880,8 +1881,13 @@ pub trait SessionDriver: SessionOps {
         let Ok(prompt) = self.system_prompt().await else {
             return Ok(used);
         };
-        let contributions = prompt.contributions.iter();
-        let shares = prompt_shares(contributions.map(|it| (it.id.as_str(), it.bytes)));
+        let shares = if prompt.sections.is_empty() {
+            let contributions = prompt.contributions.iter();
+            prompt_shares(contributions.map(|it| (it.id.as_str(), it.bytes, "")))
+        } else {
+            let pieces = PromptSection::pieces(&prompt.text, &prompt.sections).into_iter();
+            prompt_shares(pieces.map(|(id, text)| (id.unwrap_or_default(), text.len(), text)))
+        };
         let mut parts: Vec<ContextPart> = shares
             .into_iter()
             .map(|(name, bytes)| ContextPart::new(name, estimate_tokens(bytes)))
@@ -1896,7 +1902,7 @@ pub trait SessionDriver: SessionOps {
             let begins: u64 = parts.iter().map(|part| part.tokens).sum();
             let conversation = all.saturating_sub(begins);
             let output = crate::context::output_tokens(&context).min(conversation);
-            parts.push(ContextPart::new("Messages", conversation - output));
+            parts.push(ContextPart::new("Conversation", conversation - output));
             if output > 0 {
                 parts.push(ContextPart::new("Command output", output));
             }

@@ -16,7 +16,8 @@
 //! }
 //!
 //! # async fn example() -> servo_agent_sdk::Result<()> {
-//! let agent = Agent::new("anthropic/claude-sonnet-5-6")
+//! let agent = Agent::new("support")
+//!     .model("anthropic/claude-sonnet-5-6")
 //!     .instructions("You help the customers of a bike shop with their orders.")
 //!     .tool(Tool::new(
 //!         "find-order",
@@ -24,12 +25,15 @@
 //!         |args: FindOrder| async move { Ok::<_, String>(format!("{} is on its way", args.id)) },
 //!     ));
 //!
-//! let session = agent.session().await?;
-//! let answer = session.ask("Where is order A-1001?").await?;
-//! println!("{answer}");
+//! let result = agent.run("Where is order A-1001?").await?;
+//! println!("{}", result.output);
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! [`stream`](Agent::stream) says what happens until the result is there, and
+//! [`run_as`](Agent::run_as) has an answer in the shape of a type. A [`session`](Agent::session)
+//! is a conversation of more than one message.
 //!
 //! The tools are commands in a real shell, so the model can pipe one into another. Servo's sandbox
 //! holds that shell: with nothing else set it has an empty folder, no other file of anybody's, and
@@ -37,7 +41,6 @@
 //!
 //! All of this needs a Tokio runtime with its time and I/O drivers on.
 
-use std::any::Any;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -46,24 +49,30 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use tokio::sync::Mutex;
 
+mod below;
 mod built_in;
 mod error;
 mod home;
+mod hooks;
 mod options;
 mod program;
+mod result;
 mod session;
 mod shell;
+mod start;
 mod tool;
 
-pub use built_in::{
-    BuiltIn, ContextFiles, Jobs, Mcp, Memory, Part, SearchService, Subagent, Subagents, Web,
-};
+pub use built_in::{AnyTool, ContextFiles, Jobs, Mcp, Memory, SearchService, Web};
 pub use error::{Error, Result};
+pub use hooks::{Before, Hooks, ModelBefore, RunEnd, ToolAfter, ToolBefore};
 pub use options::{Decision, Limits, Permission, Question, Reply};
-pub use session::{Answer, Event, Run, Session};
+pub use result::{RunResult, Usage};
+pub use session::{Event, RunStream, Session};
 pub use shell::Shell;
+pub use start::Start;
 pub use tool::{Call, Handler, Tool, WithArgs, WithCall};
 
+use self::built_in::{Either, Part};
 use self::home::Home;
 use self::options::Handlers;
 use self::program::Program;
@@ -91,15 +100,20 @@ enum Key {
 /// What both kinds of agent are made of.
 #[derive(Clone, Debug)]
 struct Parts {
+    name: String,
+    about: String,
+    /// Empty when nothing is said of it.
     model: String,
     instructions: String,
     tools: Vec<Tool>,
     built_in: Vec<Part>,
+    agents: Vec<Parts>,
+    hooks: Hooks,
     skills: Vec<PathBuf>,
     settings: Map<String, Value>,
-    shell: Shell,
+    shell: Option<Shell>,
     key: Key,
-    limits: Limits,
+    limits: Option<Limits>,
     handlers: Handlers,
     home: Option<PathBuf>,
     program: Option<PathBuf>,
@@ -114,10 +128,20 @@ macro_rules! agent {
         pub struct $name(Parts);
 
         impl $name {
-            /// An agent on `model`, which is written `provider/model`.
+            /// An agent that you call `name`, with lower-case letters, digits, and hyphens. An
+            /// agent that [has it](Self::agent) starts it by that.
             #[must_use]
-            pub fn new(model: impl Into<String>) -> Self {
-                Self(Parts::new(model.into()))
+            pub fn new(name: impl Into<String>) -> Self {
+                Self(Parts::new(name.into()))
+            }
+
+            /// The model it runs on, which is written `provider/model`. Each agent needs one, but
+            /// for one that another [has](Self::agent): it runs on the model of that one when
+            /// nothing is said here.
+            #[must_use]
+            pub fn model(mut self, model: impl Into<String>) -> Self {
+                self.0.model = model.into();
+                self
             }
 
             /// What the model reads first: what it is, whom it talks to, and what it is for.
@@ -127,25 +151,59 @@ macro_rules! agent {
                 self
             }
 
-            /// Add a command of your own.
+            /// Add a [`Tool`] of your own, or one of Servo: [`Web`], [`Memory`], [`Jobs`],
+            /// [`Mcp`], or [`ContextFiles`].
             #[must_use]
-            pub fn tool(mut self, tool: Tool) -> Self {
-                self.0.tools.push(tool);
+            pub fn tool(mut self, tool: impl Into<AnyTool>) -> Self {
+                match tool.into().0 {
+                    Either::Own(tool) => self.0.tools.push(tool),
+                    Either::BuiltIn(part) => self.0.built_in.push(part),
+                }
                 self
             }
 
-            /// Add a part of Servo: [`Memory`], [`Subagents`], [`Jobs`], [`Web`], [`Mcp`], or
-            /// [`ContextFiles`].
+            /// Add several, as [`tool`](Self::tool) adds one.
             #[must_use]
-            pub fn with(mut self, part: impl BuiltIn) -> Self {
-                self.0.built_in.push(part.into());
+            pub fn tools<T: Into<AnyTool>>(self, tools: impl IntoIterator<Item = T>) -> Self {
+                tools.into_iter().fold(self, |agent, tool| agent.tool(tool))
+            }
+
+            /// Add an agent that the model can start, with its `agent` command. It works on one
+            /// task in a conversation of its own, and its answer comes back to this one.
+            ///
+            /// The model chooses by what the agent is [for](Agent::about), so it needs that, and
+            /// [`instructions`](Self::instructions). It has its own tools and no others: give it
+            /// a clone of a tool that both are to have. This agent does not get what only that
+            /// one has.
+            ///
+            /// It works in the session and the shell of this one, so a [`shell`](Self::shell) of
+            /// its own can only be the same one without writing. The [`limits`](Self::limits) of
+            /// this one hold for both together, and its own, when it has some, for each task.
+            /// Handlers, [`hooks`](Self::hooks), keys, settings, and further agents belong to
+            /// this one. No session is opened when the other has such a thing of its own.
+            #[must_use]
+            pub fn agent(mut self, agent: Agent) -> Self {
+                self.0.agents.push(agent.0);
+                self
+            }
+
+            /// Add several, as [`agent`](Self::agent) adds one.
+            #[must_use]
+            pub fn agents(self, agents: impl IntoIterator<Item = Agent>) -> Self {
+                agents.into_iter().fold(self, Self::agent)
+            }
+
+            /// Run functions of yours at fixed points of each run.
+            #[must_use]
+            pub fn hooks(mut self, hooks: Hooks) -> Self {
+                self.0.hooks = hooks;
                 self
             }
 
             /// The shell that the model has. Without this it is [`Shell::scratch`].
             #[must_use]
             pub fn shell(mut self, shell: Shell) -> Self {
-                self.0.shell = shell;
+                self.0.shell = Some(shell);
                 self.0.running = Arc::default();
                 self
             }
@@ -166,7 +224,7 @@ macro_rules! agent {
             /// What each run may use. Without this it is [`Limits::default`].
             #[must_use]
             pub fn limits(mut self, limits: Limits) -> Self {
-                self.0.limits = limits;
+                self.0.limits = Some(limits);
                 self
             }
 
@@ -237,77 +295,43 @@ macro_rules! agent {
                 self
             }
 
-            /// Begin a conversation.
+            /// Say `text`, and wait for the result. The model does not know of any other run: a
+            /// [`session`](Self::session) is for more than one message.
             ///
-            /// # Errors
-            ///
-            /// When the agent cannot be built, or there is no `servo` to run it.
-            pub async fn session(&self) -> Result<Session> {
-                self.0.open(None, None).await
+            /// This begins once it is awaited, and a [context](Start::context) can be given
+            /// before that. It fails when the agent cannot be built, when there is no `servo` to
+            /// run it, and when there is no answer, with why.
+            pub fn run(&self, text: impl Into<String>) -> Start<RunResult> {
+                let text = text.into();
+                Start::new(&self.0, |session| async move { session.run(text).await })
             }
 
-            /// Begin a conversation with `context`, which the tools get with each
-            /// [`Call`] and the model does not see, such as who the user is.
-            ///
-            /// # Errors
-            ///
-            /// As for [`session`](Self::session).
-            pub async fn session_with<C: Any + Send + Sync>(&self, context: C) -> Result<Session> {
-                self.0.open(None, Some(Arc::new(context))).await
+            /// The same for an answer that has the shape of `T`, as
+            /// [`Session::run_as`] has it.
+            pub fn run_as<T>(&self, text: impl Into<String>) -> Start<RunResult<T>>
+            where
+                T: DeserializeOwned + JsonSchema + Send + 'static,
+            {
+                let text = text.into();
+                Start::new(&self.0, |session| async move { session.run_as(text).await })
+            }
+
+            /// The same, with what happens until the result is there.
+            pub fn stream(&self, text: impl Into<String>) -> Start<RunStream> {
+                let text = text.into();
+                Start::new(&self.0, |session| async move { session.stream(text).await })
+            }
+
+            /// Begin a conversation. It fails when the agent cannot be built, or there is no
+            /// `servo` to run it.
+            pub fn session(&self) -> Start<Session> {
+                Start::new(&self.0, |session| async move { Ok(session) })
             }
 
             /// Go on with the session `id`, which is in the [`home`](Self::home) of this agent.
-            ///
-            /// # Errors
-            ///
-            /// As for [`session`](Self::session), and when there is no such session.
-            pub async fn resume(&self, id: &SessionId) -> Result<Session> {
-                self.0.open(Some(id), None).await
-            }
-
-            /// [`resume`](Self::resume) with a `context`, as [`session_with`](Self::session_with)
-            /// takes one.
-            ///
-            /// # Errors
-            ///
-            /// As for [`resume`](Self::resume).
-            pub async fn resume_with<C: Any + Send + Sync>(
-                &self,
-                id: &SessionId,
-                context: C,
-            ) -> Result<Session> {
-                self.0.open(Some(id), Some(Arc::new(context))).await
-            }
-
-            /// Have a conversation of one message, and wait for the answer.
-            ///
-            /// # Errors
-            ///
-            /// When there is no answer, with why.
-            pub async fn ask(&self, text: impl Into<String>) -> Result<Answer> {
-                self.session().await?.ask(text).await
-            }
-
-            /// The same for an answer that has the shape of `T`.
-            ///
-            /// # Errors
-            ///
-            /// When there is no answer, or it does not fit.
-            pub async fn ask_for<T>(&self, text: impl Into<String>) -> Result<T>
-            where
-                T: DeserializeOwned + JsonSchema,
-            {
-                self.session().await?.ask_for(text).await
-            }
-
-            /// The same, with what happens until the answer is there. The conversation ends with
-            /// the [`Run`].
-            ///
-            /// # Errors
-            ///
-            /// When it cannot be started.
-            pub async fn start(&self, text: impl Into<String>) -> Result<Run> {
-                self.session().await?.start(text).await
+            /// It fails as [`session`](Self::session) does, and when there is no such session.
+            pub fn resume(&self, id: &SessionId) -> Start<Session> {
+                self.session().with_id(id)
             }
         }
     };
@@ -330,6 +354,14 @@ agent! {
 }
 
 impl Agent {
+    /// What it is for, in a sentence. The model of an agent that [has it](Self::agent) reads this
+    /// to choose.
+    #[must_use]
+    pub fn about(mut self, text: impl Into<String>) -> Self {
+        self.0.about = text.into();
+        self
+    }
+
     /// Add the skills in `folder`, which has a folder for each with a `SKILL.md`.
     #[must_use]
     pub fn skills(mut self, folder: impl Into<PathBuf>) -> Self {
@@ -356,17 +388,21 @@ impl Agent {
 }
 
 impl Parts {
-    fn new(model: String) -> Self {
+    fn new(name: String) -> Self {
         Self {
-            model,
+            name,
+            about: String::new(),
+            model: String::new(),
             instructions: String::new(),
             tools: Vec::new(),
             built_in: Vec::new(),
+            agents: Vec::new(),
+            hooks: Hooks::default(),
             skills: Vec::new(),
             settings: Map::new(),
-            shell: Shell::scratch(),
+            shell: None,
             key: Key::Usual,
-            limits: Limits::default(),
+            limits: None,
             handlers: Handlers::default(),
             home: None,
             program: None,
@@ -374,8 +410,30 @@ impl Parts {
         }
     }
 
+    fn shell(&self) -> Shell {
+        self.shell.clone().unwrap_or_else(Shell::scratch)
+    }
+
+    /// The tool `name` of the first agent below that has it.
+    fn tool_below(&self, name: &str) -> Option<&Tool> {
+        let mut tools = self.agents.iter().flat_map(|agent| &agent.tools);
+        tools.find(|tool| tool.told().name == name)
+    }
+
+    /// Every tool that a session can ask for.
+    fn all_tools(&self) -> Arc<[Tool]> {
+        let below = self.agents.iter().flat_map(|agent| &agent.tools);
+        self.tools.iter().chain(below).cloned().collect()
+    }
+
     /// What Servo is told of it.
     fn described(&self) -> Result<DescribedAgent> {
+        if self.model.is_empty() {
+            return Err(Error::Invalid(format!(
+                "the agent {} has no model",
+                self.name
+            )));
+        }
         let mut commands = Vec::new();
         if !self.skills.is_empty() {
             commands.push(SKILL.to_owned());
@@ -392,10 +450,14 @@ impl Parts {
             .with_commands(commands)
             .with_skills(skills)
             .with_settings(self.settings.clone())
-            .with_shell(self.shell.described()?)
+            .with_shell(self.shell().described()?)
+            .with_hooks(self.hooks.described())
             .with_key(self.key()?);
         for part in &self.built_in {
             part.describe(&mut agent);
+        }
+        for one in &self.agents {
+            below::describe(one, self, &mut agent)?;
         }
         Ok(agent)
     }
@@ -435,7 +497,7 @@ impl Parts {
         })?;
         let program = self.program.as_deref();
         // Without a sandbox its commands are those of whoever runs this.
-        let user_home = self.shell.unsandboxed.then(shell::user_home).flatten();
+        let user_home = self.shell().unsandboxed.then(shell::user_home).flatten();
         let program = Program::start(program, Arc::new(home), user_home).await?;
         *running = Some(Arc::clone(&program));
         Ok(program)
@@ -451,9 +513,11 @@ impl Parts {
         };
         let program = self.program().await?;
         let with = With {
-            limits: self.limits,
-            tools: self.tools.clone().into(),
+            limits: self.limits.unwrap_or_default(),
+            tools: self.all_tools(),
             handlers: self.handlers.clone(),
+            hooks: self.hooks.clone(),
+            is_resumed: id.is_some(),
             context,
         };
         // In a task, so that a session is closed that opens after nobody waits for it any more.

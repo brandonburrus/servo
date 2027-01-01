@@ -35,3 +35,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S1132** — `servo-agent-protocol` holds the wire types and the data that processes exchange. Its schema snapshots are those of the former crate, apart from names of crates in descriptions.
   - [x] **S1133** — `servo-agent-plugin-sdk` holds what a plugin is written against, and every built-in plugin depends on it. `task deps:rule` holds them to it.
   - [x] **S1134** — `servo-agent-sdk` holds the types for agents in code and nothing else. Tests: `testing/e2e/tests/built_agents.rs` and `testing/e2e/tests/agents_guide.rs`.
+- [x] **F237 — An API for agents like that of other SDKs** (M19) (after `F235`). [Building agents in code](../../tech/agent-sdk.md).
+  - [x] **S1135** — An agent has a name, one list of tools for its own and Servo's, `run`, `run_as`, `stream`, a context before any of them, and results with what they used. Tests: `testing/e2e/tests/built_agents.rs`.
+  - [x] **S1136** — An agent of an agent is an ordinary one with its own tools, which the agent above it is not offered. Test: `what_only_a_subagent_has_is_not_offered_to_the_agent_above_it`.
+  - [x] **S1137** — Hooks before and after a line, before a request, and at the end of a run, in the program. One that fails lets nothing through. Tests: `hooks_see_and_change_what_the_agent_and_those_below_it_do`, `a_hook_that_fails_lets_nothing_through`.
+  - [x] **S1138** — The guide shows each, and its examples run as tests in `testing/e2e/tests/agents_guide.rs`.

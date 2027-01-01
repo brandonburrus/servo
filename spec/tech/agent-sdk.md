@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Building agents in code
-description: "servo-agent-sdk, with which developers build their own agents, in Rust today and in TypeScript and Python later: Agent and AgentLoop, what bash can reach in each, opt-in memory, jobs, and subagents, the developer's own tools, and what servo rpc gains for it."
+description: "servo-agent-sdk, with which developers build their own agents, in Rust today and in TypeScript and Python later: Agent and AgentLoop, what bash can reach in each, opt-in memory and jobs, the developer's own tools, agents of agents, hooks, and what servo rpc gains for it."
 tags: [spec, tech, sdk, protocol, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
@@ -9,8 +9,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Building agents in code
 
-**Status**: Built for Rust (`F226`). TypeScript (`F227`) and Python (`F228`) are planned · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F226`, `F227`, `F228`) · **Decisions**: [ADR-0170](../adr/0170-agents-in-code-run-servo-over-rpc.md)
+**Status**: Built for Rust (`F226`, `F237`). TypeScript (`F227`) and Python (`F228`) are planned · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F226`, `F227`, `F228`, `F237`) · **Decisions**: [ADR-0170](../adr/0170-agents-in-code-run-servo-over-rpc.md)
 
 A developer builds an agent of their own as a part of their program: a support agent, a report writer, a bot. It has the developer's
 instructions and tools, and Servo's loop, providers, and sandbox. Its users never see Servo, and **may be strangers to the developer**.
@@ -41,11 +41,12 @@ description is in `cli/src/described.rs`.
 | Compaction of a long conversation | On | On |
 | What `bash` reaches with nothing set | [A scratch folder](#what-bash-can-reach) | [A scratch folder](#what-bash-can-reach) |
 
-Neither has memory, jobs, subagents, web access, MCP servers, or context files until the developer adds them. A command of Servo is offered because it is on the agent's list,
+Neither has memory, jobs, other agents, web access, MCP servers, or context files until the developer adds them. A command of Servo is offered because it is on the agent's list,
 and never because this version of Servo has it.
 
 ```rust
-let agent = Agent::new("anthropic/claude-sonnet-5-6")
+let agent = Agent::new("support")
+    .model("anthropic/claude-sonnet-5-6")
     .instructions("You help the customers of a bike shop with their orders.")
     .skills("./skills")
     .tool(Tool::new("find-order", "Find one order by its number.", |args: FindOrder| async move {
@@ -53,13 +54,16 @@ let agent = Agent::new("anthropic/claude-sonnet-5-6")
     }));
 
 let session = agent.session().await?;
-let answer = session.ask("Where is order A-1001?").await?;
+let result = session.run("Where is order A-1001?").await?;
+println!("{}", result.output);
 ```
 
-- **An agent is a description**, and a session is one conversation of it. Up to 64 can be open at once in one `servo`, and the next is refused
+- **An agent is a description** with a name, and a session is one conversation of it. Up to 64 can be open at once in one `servo`, and the next is refused
   with `ErrorCode::TooMany`.
-- **`ask` gives the final answer**, once the agents and jobs that the model waits for are done. `start` gives the events on the way. Both are on the agent too, for a conversation of one message.
-- **`ask_for::<T>`** gives an answer in the shape of a type, held to its JSON Schema.
+- **`run` gives the final answer**, once the agents and jobs that the model waits for are done. `stream` gives the events on the way. Both are on the agent too, for a conversation of one message.
+- **`run_as::<T>`** gives an answer in the shape of a type, held to its JSON Schema.
+- **A `RunResult`** has the `output`, the `usage` (requests, tokens, and the cost where prices are known, with the agents below), and the ID of the session. The usage is what `spending` of the session grew by since its last run ended.
+- **Nothing begins before it is awaited.** `run`, `run_as`, `stream`, `session`, and `resume` of an agent give a `Start`, which takes a `.context(value)` before that.
 - **`interrupt`** ends the run: its turn, the tool that runs, and the subagents and jobs that it started, also while only those are at work. A report of a subagent that the model has not read waits for the next message.
 - **What a type says about a number**, such as a range, goes into its description, and nothing checks it. Some providers refuse such a rule in a schema.
 
@@ -103,7 +107,7 @@ class Orders:
 - **It runs in the developer's program, outside any sandbox**, with everything that program can do. Two calls can run at once.
 - **Calling one needs no permission question.** The developer offered it. `.ask()` on a tool sends each call to the permission handler first, and on a group it holds for every subtool. A
   [rule](permissions.md) that denies the call still refuses it without a question.
-- **The user's identity belongs to the session, not to an argument.** `agent.session_with(context)` keeps a value that each tool receives and the model does not see. An `--id` of a customer that the model
+- **The user's identity belongs to the session, not to an argument.** `agent.session().context(value)`, and the same on a `run`, keeps a value that each tool, hook, and handler receives and the model does not see. An `--id` of a customer that the model
   fills in is chosen by whoever writes to it.
 
 ## What bash can reach
@@ -133,24 +137,48 @@ whose container is the boundary. Then `bash` can do all that the program's user 
 
 ## Built-ins
 
-Each is a value that the developer adds with `.with(...)`, to either type. Its options have types, and the settings of its plugin in [config](config.md) can be given with `.setting(key, value)`.
+Each is a value that the developer adds with `.tool(...)`, as a tool of their own, to either type. Its options have types, and the settings of its plugin in [config](config.md) can be given with `.setting(key, value)`.
 
 | Built-in | Adds | To know |
 |---|---|---|
 | `Memory` | `memory` | Needs a scope: `Memory::for_user(id)` or `Memory::shared()`. There is no default, because one user's notes would reach the next. A scope is a store of its own in the agent's home, and there is no `--everywhere`. Nobody approves a note before it is kept |
-| `Subagents` | `agent`, `wake` | The developer defines the agents in code, and the model can start only those. None is read from a folder. `--worktree`, `--fork`, `--read-only`, `--model`, and `--effort` are refused, and a limit on the command line can only lower the defined one. A defined agent has the commands, the shell, and the provider of the one above it, or fewer commands, and starts no others unless `agents.max_depth` is set. The limits of a run count for all together |
 | `Jobs` | `job`, `wake` | `job start` runs any program of its shell. A run waits for a job that the model waits for, and stops the others when it ends. Its command line is checked as one of `bash` |
 | `Web` | `fetch`, and `search` with a service | Only public addresses, [as in Servo](web-pages.md). It has a network rule of its own, `.allow_hosts([...])`, and leaves that of `bash` closed. Anybody who can write to the agent can have it open any address, and carry what the conversation holds away in one |
 | `Mcp` | `mcp-<server>` | The servers that the developer lists. They run outside the sandbox, with the few variables that every program needs and those that the developer sets. A file of the workspace has no say in which are used |
 | `ContextFiles` | Nothing | The `AGENTS.md` at the top of the workspace, and no other file. Its text can steer the model |
 
+A developer who wants another kind of memory writes a tool named `memory`. That is allowed while the built-in is not added.
+
+## Agents of an agent
+
+`.agent(other)` gives an agent another one, which its model starts with the `agent` command (and `wake`). It is an ordinary `Agent` with a name, `.about(...)` for the model to choose by, and instructions. The model can start only those, and none is read from a folder.
+
+- **It has its own tools and no others.** A tool that only it has is in the description of the session, and named in `only_below`. Then the agent above is not offered it, cannot run it, and can lend it. Two agents have the same tool when one has a clone of the other's. Two different tools of one name are an error.
+- **It works in the session of the one above it**, so it can have that one's shell, or the same without writing, and a model of the same provider. What holds for the whole session belongs to the agent above: handlers, hooks, keys, settings, skills, memory, a home, a limit of time, and further agents. One that has such a thing of its own, other than an equal one, is an error when a session opens. It is never left out in silence.
+- **Its limits hold for each task**, and the limits of a run for all together. `--worktree`, `--fork`, `--read-only`, `--model`, and `--effort` of `agent start` are refused, and a limit on the command line can only lower the defined one.
+
 ```rust
-AgentLoop::new(model)
-    .with(Memory::for_user(&customer.id))
-    .with(Subagents::new().define(researcher.limits(Limits::new().requests(10))))
+let researcher = Agent::new("researcher")
+    .about("Finds facts in the documentation.")
+    .instructions("Answer from the documentation only.")
+    .tool(Web::new())
+    .limits(Limits::new().requests(10));
+let agent = agent.agent(researcher);
 ```
 
-A developer who wants another kind of memory writes a tool named `memory`. That is allowed while the built-in is not added.
+## Hooks
+
+`.hooks(Hooks::new()...)` runs functions of the program at fixed points. Three of them are [hooks](plugin-system.md) of the plugin `described`, which asks the program over the connection, for the session and the agents below it alike. The last is the SDK's own.
+
+| Hook | When | Can |
+|---|---|---|
+| `tool_before` | Before a line of `bash` is decided on | Change or deny it. What comes of it still goes through the permissions |
+| `tool_after` | Before the model reads what a line printed | Put another text in its place |
+| `model_before` | Before a request | End the run |
+| `run_end` | When the run is over, before its result is given | Nothing |
+
+- **A hook that fails lets nothing through**: one that panics, that takes over a minute, or whose program is gone. The line is denied, the output left out, and the run ended.
+- **`tool_before` is no boundary.** One effect can be written as many lines. What an agent may not do is kept from it by its tools and its shell.
 
 ## What is kept apart from the owner's Servo
 
@@ -172,10 +200,11 @@ A stranger can spend the developer's money. One run ends after 50 model requests
 
 | Method | Direction | What it does |
 |---|---|---|
-| `sessions.open` with `agent` | To Servo | Opens a session from a description (`DescribedAgent`): `model`, `instructions`, `key?`, `tools` with their schemas, the `commands` of Servo by name, `skills`, `settings`, `memory?`, `subagents`, `web?`, `mcp_servers`, `context_files`, and `shell?`. With it, nothing of the owner's config is read, and the session ends when the program is gone. The home is `SERVO_HOME` of the process |
+| `sessions.open` with `agent` | To Servo | Opens a session from a description (`DescribedAgent`): `model`, `instructions`, `key?`, `tools` with their schemas, the `commands` of Servo by name, `skills`, `settings`, `memory?`, `subagents`, `only_below`, `hooks`, `web?`, `mcp_servers`, `context_files`, and `shell?`. With it, nothing of the owner's config is read, and the session ends when the program is gone. The home is `SERVO_HOME` of the process |
 | `session.commands.offer` | To Servo | This client runs the tools of the description, for as long as it is connected |
 | `session.command.run` | To the program | One call of a tool: `call`, `command`, `subcommand?`, `arguments`. Answered with `text` and `is_error` |
-| `session.command.cancel` | To the program | The turn was interrupted, or the call took too long |
+| `session.hook.run` | To the program | One question to a hook: `call`, `subagent`, and `at`, which is `tool_before`, `tool_after`, or `model_before`. Answered with `continue`, `change`, or `refuse` |
+| `session.command.cancel` | To the program | The turn was interrupted, or the call took too long. It goes for a hook too, whose calls are numbered with those of the tools |
 | `session.interrupt` with `run` | To Servo | Ends the run that a message with `terms` began, with its subagents and jobs. Without it only the turn stops |
 | `sessions.close` with `delete` | To Servo | Deletes the session once it has ended |
 | `session.send` with `terms` | To Servo | The limits of one run, whether somebody answers its questions, and `output_schema` for a typed answer |
@@ -207,6 +236,7 @@ The SDK is MIT, in all three languages, and so is what a developer writes with i
 | A tool panics or throws | The model reads that the command failed. The details go to the program's log |
 | A tool does not answer | The call ends after the time limit of a `bash` call. The function is told to stop |
 | The sandbox cannot run and the shell needs it, which the default one does | The session does not start |
+| A hook panics or takes too long | What it was asked about does not happen |
 | A limit is reached | The run ends and says which |
 
 ## Testing
@@ -216,6 +246,7 @@ The SDK is MIT, in all three languages, and so is what a developer writes with i
 | Built-ins | An agent that is not defined; each refused flag of `agent start`; `--everywhere`; a page on a host that is not allowed |
 | Shells | A file next to the workspace, the session's log, a symbolic link out of it, `~/.ssh`, the environment of the program, the network, on macOS and Linux; a missing sandbox; a tool in a pipe, a loop, a redirect, and a script, also one that asks |
 | Types | The commands that each type offers, held to a list, so that a new command of Servo cannot appear in an agent |
+| Agents and hooks | A tool, a page, and an MCP server that only the agent below has, run by both; each thing that it cannot have of its own; a hook that changes, denies, panics, and ends the run, above and below |
 | Tools | Each type of argument, a wrong one, an error, a panic, two at once, an interrupt, a name that is taken |
 | Apart | A home of the owner with skills, hooks, memory, and config, none of which is seen. Two users' memory |
 | The end | The program killed in the middle of a turn, with a job and a tool running |

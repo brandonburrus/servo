@@ -41,6 +41,14 @@ pub struct DescribedAgent {
     /// The agents that it can start with its `agent` command.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subagents: Vec<DescribedSubagent>,
+    /// The commands, its tools among them, that only its `subagents` have. It is not offered them
+    /// itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub only_below: Vec<String>,
+    /// Where the program wants to be asked, with
+    /// [`RunHook`](super::super::connection::RunHook). It holds for the `subagents` too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hooks: Vec<DescribedHook>,
     /// What it reads of the web with `fetch` and `search`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web: Option<DescribedWeb>,
@@ -87,12 +95,25 @@ impl DescribedAgent {
         with_settings => settings: Map<String, Value>,
         with_memory => memory: Option<DescribedMemory>,
         with_subagents => subagents: Vec<DescribedSubagent>,
+        with_only_below => only_below: Vec<String>,
+        with_hooks => hooks: Vec<DescribedHook>,
         with_web => web: Option<DescribedWeb>,
         with_mcp_servers => mcp_servers: Vec<GivenServer>,
         with_context_files => context_files: bool,
         with_shell => shell: DescribedShell,
         with_key => key: Option<SecretKey>,
     );
+}
+
+/// A place where the program of an agent is asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DescribedHook {
+    ToolBefore,
+    ToolAfter,
+    ModelBefore,
 }
 
 /// Which notes the `memory` command of an agent has: those of one user, or those that all its

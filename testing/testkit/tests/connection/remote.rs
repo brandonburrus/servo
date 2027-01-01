@@ -1052,10 +1052,10 @@ async fn the_rest_is_answered_by_the_session_itself() {
     // The parts add up to what the provider counted, with what commands printed on its own.
     let sum: u64 = context.parts.iter().map(|part| part.tokens).sum();
     assert_eq!(sum, 1234, "{:?}", context.parts);
-    let [.., messages, output] = context.parts.as_slice() else {
+    let [.., said, output] = context.parts.as_slice() else {
         panic!("{:?}", context.parts);
     };
-    assert_eq!(messages.name, "Messages");
+    assert_eq!(said.name, "Conversation");
     assert_eq!(
         (output.name.as_str(), output.tokens),
         ("Command output", 10)

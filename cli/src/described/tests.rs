@@ -236,6 +236,26 @@ fn what_cannot_be_built_says_why() {
 }
 
 #[test]
+fn what_only_an_agent_below_has_is_not_offered_above_it() {
+    let only = |names: &[&str]| {
+        let names = names.iter().map(|&name| name.to_owned()).collect();
+        let tools = ["find-order", "hours"].map(|name| DescribedTool::new(name, "Mine."));
+        let agent = agent().with_tools(tools.to_vec());
+        agent.with_only_below(names)
+    };
+    let told = only(&["find-order"]);
+    assert!(check(&told).is_ok());
+    let offered = Offered::of(&GivenAgent::new(told));
+    assert!(offered.has("hours") && !offered.has_below("hours"));
+    assert!(!offered.has("find-order") && offered.has_below("find-order"));
+    assert!(!offered.has_below("memory"));
+    for name in ["memory", "mcp-shop"] {
+        let refused = why(&only(&[name]));
+        assert!(refused.contains("no command"), "{refused}");
+    }
+}
+
+#[test]
 fn a_provider_that_servo_knows_needs_nothing_said_of_it() {
     let has_preset = |agent: &DescribedAgent| {
         let settings = settings(agent).expect("they can be read");
