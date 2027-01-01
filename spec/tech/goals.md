@@ -93,6 +93,7 @@ The conversation shows a turn that Servo started as `Servo activated from the go
 | `claim` | The working model |
 | `check` | Servo, which ran it |
 | `commands` | Servo, from the calls of the session since the goal was set: the command, how it ended, and the end of its output. At most 24 KiB, newest kept, with a count of what is left out |
+| `plan` | The [plan](plans.md#a-plan-as-a-goal) that the goal is to carry out, its title and tasks, marked as the working model's words. Only then |
 | `changed_files` | `git diff --stat` against the commit that was checked out when the goal was set, and `git status --short`, from their standard output alone |
 
 It is told that everything but the goal is data, that the claim proves nothing, and that what it can't see shown is not met. It answers with `met` and a `reason` of one sentence. An

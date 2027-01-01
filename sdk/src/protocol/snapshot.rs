@@ -107,16 +107,27 @@ impl ReapedRecord {
 pub struct ContextEdit {
     pub op: ContextOp,
     pub msg_ids: Vec<MsgId>,
-    /// The summary, for [`ContextOp::Summarize`] and for nothing else.
+    /// The summary, for [`ContextOp::Summarize`], or what a pin of a plugin is for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// The plugin whose pin it sets or withdraws. Only that plugin can withdraw one, and
+    /// `text` then says what the pinned messages have, for whoever tries to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
 }
 
 impl ContextEdit {
     #[must_use]
     pub fn new(op: ContextOp, msg_ids: Vec<MsgId>, text: Option<String>) -> Self {
-        Self { op, msg_ids, text }
+        Self {
+            op,
+            msg_ids,
+            text,
+            owner: None,
+        }
     }
+
+    with_fields!(with_owner => owner: Option<String>);
 }
 
 /// Everything the log says, in the shape a frontend or the next request needs.
@@ -230,11 +241,11 @@ impl SessionSnapshot {
                 true
             }
             EventPayload::ContextEdit { edit } => {
-                self.edits.push(ContextEdit::new(
-                    edit.op,
-                    edit.msg_ids.clone(),
-                    edit.text.clone().map(safe_string),
-                ));
+                let text = edit.text.clone().map(safe_string);
+                self.edits.push(
+                    ContextEdit::new(edit.op, edit.msg_ids.clone(), text)
+                        .with_owner(edit.owner.clone()),
+                );
                 true
             }
             EventPayload::ApprovalRequested {

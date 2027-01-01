@@ -139,7 +139,7 @@ It also gives:
 
 - `warn(message, hint)`, which commits a `session.warning` event whose `code` is the plugin's id.
 - `notice(kind, message)`, which commits a neutral `session.notice` for an outcome that needs no action. `NoticeKind` is
-  `Compaction`, `Feedback` for a short status, or `Goal` for the [goals plugin](/reference/built-in-plugins/goals/).
+  `Compaction`, `Feedback` for a short status, `Goal` for the [goals plugin](/reference/built-in-plugins/goals/), or `Plan` for the [plan plugin](/reference/built-in-plugins/plan/).
 - `progress(kind, message)`, which says what the plugin is busy with now. It broadcasts a `session.progress` that is never
   logged, and a surface shows it until a notice of the same kind or a warning says how it went.
 

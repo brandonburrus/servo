@@ -31,7 +31,7 @@ use crate::diagram::Diagram;
 use crate::error::ErrorEnvelope;
 use crate::frontend::{
     CommandActivity, CommandDoc, Completions, Page, PageContent, PagePart, PromptAdornmentSlot,
-    PromptAdornmentSpan, SwitchTo, Switched,
+    PromptAdornmentSpan, SwitchTo, Switched, Waiting,
 };
 use crate::inputs::{FilledInputs, InputForm};
 use crate::jobs::{JobList, JobLog, ReadJobLog, ReadJobs, StopJob};
@@ -43,9 +43,10 @@ use crate::protocol::Excerpt;
 use crate::protocol::{
     ApprovalDecision, ApprovalId, AskParams, AskResult, BlobRef, CacheTtl, CallId, ContextUse,
     EmptyResult, FinishReason, ForkTake, ModelRef, NoticeKind, OutsideText, PermissionId,
-    PermissionMode, PermissionVerdict, PickParams, PickResult, QuestionId, QuestionReply, QueueId,
-    RunTerms, RunningWorkflow, SessionId, ShownWidget, StoppedBy, SubmitParams, TurnId, TurnReason,
-    Usage, WarnParams, WidgetAnswer, WidgetPage, id_type,
+    PermissionMode, PermissionVerdict, PickParams, PickResult, PlanFacts, QuestionId,
+    QuestionReply, QuestionReview, QueueId, RunTerms, RunningWorkflow, SessionId, ShownWidget,
+    StoppedBy, SubmitParams, TurnId, TurnReason, Usage, WarnParams, WidgetAnswer, WidgetPage,
+    id_type,
 };
 use crate::sandbox::SandboxPosture;
 use crate::session::{
@@ -76,7 +77,7 @@ pub use surface_env::SurfaceEnv;
 /// not work together: a new method or field does not move it. A new value of an enum does,
 /// unless its type has a variant for what it does not know, since the other side would
 /// drop the whole message it is in.
-pub const PROTOCOL: u32 = 7;
+pub const PROTOCOL: u32 = 8;
 
 /// The most one line may hold, in bytes. A longer one ends the connection.
 pub const LINE_LIMIT: usize = 1024 * 1024;
@@ -347,6 +348,7 @@ methods! {
         ViewText => "view.text",
         ViewRemoved => "view.removed",
         ViewQueue => "view.queue",
+        PlanFacts => "view.plan",
         AgentViewed => "view.agent",
         Print => "ui.print",
         Progress => "ui.progress",
@@ -3035,6 +3037,9 @@ pub struct Adornment {
     pub slot: PromptAdornmentSlot,
     pub order: i32,
     pub spans: Vec<PromptAdornmentSpan>,
+    /// What waits for the owner until they open it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<Waiting>,
 }
 
 impl Adornment {
@@ -3050,8 +3055,11 @@ impl Adornment {
             slot,
             order,
             spans,
+            waits: None,
         }
     }
+
+    with_fields!(with_waits => waits: Option<Waiting>);
 }
 
 /// Show text in the conversation, for the slash command that is running.
@@ -3391,6 +3399,9 @@ pub enum ShownContent {
     Diagram {
         diagram: Diagram,
     },
+    Review {
+        review: Box<QuestionReview>,
+    },
 }
 
 impl ShownContent {
@@ -3415,6 +3426,9 @@ impl ShownContent {
             },
             PageContent::Diagram(diagram) => Self::Diagram {
                 diagram: diagram.clone(),
+            },
+            PageContent::Review(review) => Self::Review {
+                review: review.clone(),
             },
         }
     }

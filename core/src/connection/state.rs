@@ -195,12 +195,11 @@ impl Surfaces {
             .filter_map(|adornment| {
                 adornment.shown(&**session);
                 let spans = adornment.render(&env).filter(|spans| !spans.is_empty())?;
-                Some(Adornment::new(
-                    adornment.id(),
-                    adornment.slot(),
-                    adornment.order(),
-                    spans,
-                ))
+                let (id, slot) = (adornment.id(), adornment.slot());
+                Some(
+                    Adornment::new(id, slot, adornment.order(), spans)
+                        .with_waits(adornment.waits()),
+                )
             })
             .collect();
         State::default()
@@ -301,6 +300,9 @@ pub(super) fn redacted(mut state: State, clean: impl Fn(&str) -> String) -> Stat
         prompt.status = prompt.status.as_deref().map(clean);
         for span in prompt.adornments.iter_mut().flat_map(|it| &mut it.spans) {
             span.text = clean(&span.text);
+        }
+        for waits in prompt.adornments.iter_mut().flat_map(|it| &mut it.waits) {
+            waits.says = clean(&waits.says);
         }
     }
     let widgets = state.widgets.iter_mut().flatten();

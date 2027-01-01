@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use servo_agent_sdk::helpers::files;
 use servo_agent_sdk::protocol::{CommandFacts, CommandNews, GoalFacts};
 use servo_agent_sdk::{
-    GoalNote, NoticeKind, OwnTurn, OwnerNews, PriceTable, QuestionReply, QuestionRequest,
-    SessionCtx, SessionId, TurnId, TurnReason,
+    GoalNote, GoalPlans, NoticeKind, OwnTurn, OwnerNews, PlanProgress, PriceTable, QuestionReply,
+    QuestionRequest, ServiceHandle, SessionCtx, SessionId, TurnId, TurnReason,
 };
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
@@ -85,18 +85,28 @@ struct Keeping {
     says: Option<Vec<u8>>,
 }
 
+/// The way to the session's plans, which a reload replaces.
+type Plans = Arc<Mutex<ServiceHandle<dyn GoalPlans>>>;
+
 /// What does not depend on the session.
 #[derive(Default)]
 pub(crate) struct Hub {
     limits: Mutex<Limits>,
+    plans: Plans,
     prices: Mutex<Option<PriceTable>>,
     tracks: Mutex<HashMap<SessionId, Arc<Track>>>,
 }
 
 impl Hub {
     /// Go by what was just registered.
-    pub(crate) fn set_up(&self, limits: Limits, prices: Option<PriceTable>) {
+    pub(crate) fn set_up(
+        &self,
+        limits: Limits,
+        prices: Option<PriceTable>,
+        plans: ServiceHandle<dyn GoalPlans>,
+    ) {
         *lock(&self.limits) = limits;
+        *lock(&self.plans) = plans;
         *lock(&self.prices) = prices;
     }
 
@@ -116,13 +126,17 @@ impl Hub {
 
     /// What is known of the session of `ctx`, which was started by a person.
     pub(crate) fn track(&self, ctx: &SessionCtx) -> Arc<Track> {
-        Self::track_in(&mut lock(&self.tracks), ctx)
+        self.track_in(&mut lock(&self.tracks), ctx)
     }
 
-    fn track_in(tracks: &mut HashMap<SessionId, Arc<Track>>, ctx: &SessionCtx) -> Arc<Track> {
+    fn track_in(
+        &self,
+        tracks: &mut HashMap<SessionId, Arc<Track>>,
+        ctx: &SessionCtx,
+    ) -> Arc<Track> {
         let track = tracks
             .entry(ctx.session_id().clone())
-            .or_insert_with(|| Arc::new(Track::load(ctx.clone())));
+            .or_insert_with(|| Arc::new(Track::load(ctx.clone(), Arc::clone(&self.plans))));
         Arc::clone(track)
     }
 
@@ -131,7 +145,7 @@ impl Hub {
     pub(crate) fn shown(&self, ctx: &SessionCtx) -> Option<Arc<Track>> {
         // Looked at under the lock, so that a session is not let go of in between.
         let mut tracks = lock(&self.tracks);
-        (!ctx.session_ending()).then(|| Self::track_in(&mut tracks, ctx))
+        (!ctx.session_ending()).then(|| self.track_in(&mut tracks, ctx))
     }
 
     pub(crate) fn known(&self, id: &SessionId) -> Option<Arc<Track>> {
@@ -156,6 +170,7 @@ pub(crate) struct Track {
     keeping: Mutex<Keeping>,
     /// Held while a claim is looked at, which takes a while.
     pub(crate) judging: tokio::sync::Mutex<()>,
+    plans: Plans,
 }
 
 /// What the model is to know with a message of the owner.
@@ -173,7 +188,7 @@ pub(crate) type Said<T> = Result<T, String>;
 const NO_GOAL: &str = "This session has no goal. /goal sets one";
 
 impl Track {
-    fn load(ctx: SessionCtx) -> Self {
+    fn load(ctx: SessionCtx, plans: Plans) -> Self {
         let (kept, stuck) = match ctx.plugin_dir() {
             Some(home) => read_or_move(&ctx, &home.join(FILE)),
             None => (None, false),
@@ -212,6 +227,7 @@ impl Track {
             changed: watch::Sender::new(0),
             keeping: Mutex::new(Keeping { stuck, says }),
             judging: tokio::sync::Mutex::default(),
+            plans,
         }
     }
 
@@ -289,7 +305,9 @@ impl Track {
         for (note, says) in saying {
             self.say(note, &says);
             if note == GoalNote::Set {
-                self.show(true);
+                // No message of the owner began one that carries out a plan.
+                let is_plans = self.open().is_some_and(|goal| goal.plan.is_some());
+                self.show(!is_plans);
             }
         }
     }
@@ -354,7 +372,7 @@ impl Track {
             .take_if(|wish| wish.sent_as(message, typed));
         if let Some(wish) = wish {
             let cost = self.cost_now().await;
-            return Some(Told::Brief(self.set(wish, cost)));
+            return Some(Told::Brief(self.set(wish, cost, None)));
         }
         let goal = self.open()?;
         match goal.stands {
@@ -381,7 +399,30 @@ impl Track {
         }
     }
 
-    fn set(self: &Arc<Self>, wish: Wish, cost: Option<u64>) -> String {
+    /// Set `wish` as the goal for plan `id`, of which the model reads `says`.
+    pub(crate) async fn set_for_plan(self: &Arc<Self>, wish: Wish, id: u32, says: &str) -> String {
+        let cost = self.cost_now().await;
+        self.set(wish, cost, Some((id, says)))
+    }
+
+    /// The plan with this number is carried out no more.
+    pub(crate) fn plan_ended(&self, id: u32) {
+        if self.open().is_some_and(|goal| goal.plan == Some(id)) {
+            let says = "Goal ended, because its plan did";
+            self.stop(Stands::Ended, GoalNote::Ended, says);
+        }
+    }
+
+    fn plans(&self) -> Option<Arc<dyn GoalPlans>> {
+        lock(&self.plans).get()
+    }
+
+    /// How far the plan is that the goal is to carry out.
+    fn progress(&self, goal: &Goal) -> Option<PlanProgress> {
+        self.plans()?.progress(self.ctx.session_id(), goal.plan?)
+    }
+
+    fn set(self: &Arc<Self>, wish: Wish, cost: Option<u64>, plan: Option<(u32, &str)>) -> String {
         // The message of the one that it replaces no longer says that it goes on.
         let replaces = self.update(|state| {
             let open = state.goal.as_mut().filter(|goal| !goal.stands.is_over());
@@ -402,7 +443,11 @@ impl Track {
             if let Some(turn) = &state.turn {
                 goal.begin_turn(turn.id.to_string());
             }
-            let brief = words::brief(&goal);
+            goal.plan = plan.map(|(id, _)| id);
+            let brief = match plan {
+                Some((_, says)) => words::of_plan(&goal, says),
+                None => words::brief(&goal),
+            };
             goal.explained = true;
             state.saying.push((
                 GoalNote::Set,
@@ -440,6 +485,10 @@ impl Track {
             if goal.check != wish.check {
                 goal.checked = None;
                 goal.explained = false;
+            }
+            if goal.text != wish.text {
+                // It asks for something of its own now.
+                goal.plan = None;
             }
             goal.text = wish.text;
             goal.check = wish.check;
@@ -536,8 +585,12 @@ impl Track {
     pub(crate) async fn done(self: &Arc<Self>, claim: &str) -> Said<String> {
         let _one = self.judging.lock().await;
         let goal = self.live()?;
+        let plan = self.progress(&goal);
+        if let Some(open) = plan.as_ref().and_then(|plan| plan.open.clone()) {
+            return Err(open);
+        }
         let claim = self.ctx.redact(claim);
-        let (verdict, checked) = crate::judge::look(&self.ctx, &goal, &claim).await;
+        let (verdict, checked) = crate::judge::look(&self.ctx, &goal, &claim, plan.as_ref()).await;
         // It may have been paused, changed or replaced meanwhile.
         let now = self.live()?;
         if now.text != goal.text || now.check != goal.check {
@@ -778,8 +831,12 @@ impl Track {
         self.show(false);
     }
 
-    /// Whether something else will start the next turn.
+    /// Whether something else will start the next turn. In plan mode that is the owner's answer.
     fn waits(&self) -> bool {
+        let id = self.ctx.session_id();
+        if self.plans().is_some_and(|plans| plans.waits(id)) {
+            return true;
+        }
         self.ctx.session().is_some_and(|session| session.goes_on())
     }
 
@@ -806,11 +863,13 @@ impl Track {
         let Some(session) = self.ctx.session() else {
             return;
         };
+        let next = self.open().and_then(|goal| self.progress(&goal));
+        let next = next.and_then(|plan| plan.next);
         let text = {
             let state = self.state();
             let goal = state.goal.as_ref().filter(|goal| goal.stands.is_live());
             match goal {
-                Some(goal) if state.pending.is_none() => words::push(goal),
+                Some(goal) if state.pending.is_none() => words::push(goal, next.as_deref()),
                 _ => return,
             }
         };

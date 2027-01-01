@@ -13,6 +13,8 @@ pub(super) fn scan(
         return Err(StoreError::NotInitialized(id.clone()));
     }
     ensure_session_tmp(&dir).map_err(|error| StoreError::io(&dir.join(SESSION_TMP_DIR), error))?;
+    ensure_session_scratch(&dir)
+        .map_err(|error| StoreError::io(&dir.join(SESSION_SCRATCH_DIR), error))?;
     // The count outlives this process: a resume that died before it could
     // record the loss leaves the number here for the next one to report.
     let previous = read_dropped(&dir);

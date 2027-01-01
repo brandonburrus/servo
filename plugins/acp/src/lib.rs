@@ -13,6 +13,7 @@ mod draw;
 mod menus;
 mod peer;
 mod prompt;
+mod reviewing;
 mod servers;
 #[cfg(test)]
 mod tests;

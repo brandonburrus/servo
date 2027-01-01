@@ -63,6 +63,10 @@ asked and no more.";
 const SUMMARY: &str =
     " In your last message, say what changed and name anything you could not finish or check.";
 
+/// Where to keep what is neither the project's nor to be thrown away.
+const SCRATCH: &str = "$SESSION/scratch is a folder for notes and files that don't belong in the \
+project. It is kept with the session. $TMPDIR is emptied when the session ends.";
+
 const INDEX_INTRODUCTION: &str = "The commands below are installed on PATH for this session. Run them with the `bash` tool,\n\
 and run `<name> --help` before first use.";
 
@@ -545,7 +549,7 @@ impl PromptContribution for Base {
     async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
         let summary = if env.step { "" } else { SUMMARY };
         Some(PromptBlock::new(format!(
-            "{INTRODUCTION}\n\n{HABITS}{summary}"
+            "{INTRODUCTION}\n\n{HABITS}{summary}\n\n{SCRATCH}"
         )))
     }
 }

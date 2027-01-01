@@ -167,7 +167,7 @@ pub use config::{
 };
 pub use dispatch::{DispatchError, Dispatcher, read_path_ahead};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
-pub use exec::{LocalExecutor, Offline};
+pub use exec::{HeldExecutors, Hold, Holding, LocalExecutor, MakeHeld, Offline};
 pub use fold::{fold, tool_result_text};
 pub use hooks::{
     DEFAULT_HOOK_TIMEOUT, HandlerFault, HandlersRun, HookChain, HookFaults, Verdict, run_handlers,
@@ -196,7 +196,7 @@ pub use session::{
     AnswerCheck, AnswerForm, BackupSummarizer, BlobStore, HandedBackground, HeldRun, Identity, Ids,
     LastReply, ModelChoice, OffersAsked, Providers, RefreshedPermissions, ResumeFindings,
     SCHEMA_VERSION, Session, SessionRefresh, SessionRefresher, SessionSettings, Turn,
-    recorded_only_command, recorded_purpose, recorded_read_only,
+    recorded_hold, recorded_only_command, recorded_purpose, recorded_read_only,
 };
 pub use shell::{
     BASH_ENV, DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, SESSION_ENV, Shell, ShellCall,

@@ -376,6 +376,11 @@ pub struct ExecutorContext {
     /// history a linked worktree can otherwise write. Only an executor whose factory
     /// [`enforces_read_only`](ExecutorFactory::enforces_read_only) holds to it.
     pub read_only: bool,
+    /// The folders of the workspace that `read_only` leaves open, for a session that only
+    /// waits to be let at its project. It also keeps the caches of package managers, which an
+    /// ordinary read-only session cannot write. An executor leaves out each folder that a
+    /// command could otherwise not write either.
+    pub read_only_except: Option<Vec<PathBuf>>,
     /// Whether anything asks what commands were refused, which is so by default. When
     /// nothing does, an executor can leave out what it needs to know that. It refuses
     /// the same things either way.
@@ -421,6 +426,7 @@ impl fmt::Debug for ExecutorContext {
             .field("audit", &self.audit.as_ref().map(|_| "<sink>"))
             .field("redactor", &self.redactor.as_ref().map(|_| "<redactor>"))
             .field("read_only", &self.read_only)
+            .field("read_only_except", &self.read_only_except)
             .field("reads_denials", &self.reads_denials)
             .field("reads", &self.reads)
             .finish()
@@ -458,6 +464,7 @@ impl ExecutorContext {
             audit: None,
             redactor: None,
             read_only: false,
+            read_only_except: None,
             reads_denials: true,
             reads: ReadScope::Open,
         }
@@ -473,6 +480,7 @@ impl ExecutorContext {
         with_audit => audit: Option<Arc<dyn AuditSink>>,
         with_redactor => redactor: Option<Arc<dyn TextRedactor>>,
         with_read_only => read_only: bool,
+        with_read_only_except => read_only_except: Option<Vec<PathBuf>>,
         with_reads_denials => reads_denials: bool,
         with_reads => reads: ReadScope,
     );

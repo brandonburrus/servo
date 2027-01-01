@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::{CommandFacts, CommandNews, WorkflowFacts, WorkflowNews};
+use servo_agent_sdk::protocol::{
+    CommandFacts, CommandNews, PlanFacts, WorkflowFacts, WorkflowNews,
+};
 use servo_agent_sdk::view::{
     AgentBlock, AnswerBlock, AttachedFile, Block, BlockId, BlockKind, BlockPart, BlockState,
     CommandBlock, CommandOutput, CommandState, Counts, FailureBlock, GrantBlock, HookBlock,
@@ -45,6 +47,7 @@ pub(crate) enum Said {
         add: String,
     },
     Removed(BlockId),
+    Plan(Box<PlanFacts>),
 }
 
 /// What is kept of a block beside its events, because they are too many to go through again.
@@ -111,6 +114,8 @@ pub(crate) struct Fold {
     /// The owner's message that set the newest goal, and the line that started the newest workflow.
     goal: Option<u64>,
     workflow: Option<u64>,
+    /// The newest plan of the session, as it stands.
+    plan: Option<PlanFacts>,
     /// The newest question of a workflow, until it has an answer.
     workflow_asks: Option<WorkflowAsks>,
     /// The answers gone through, by `seq`. Only to make blocks again.
@@ -136,6 +141,7 @@ enum Change {
     Block(u64),
     Text(u64, BlockPart, String),
     Removed(u64),
+    Plan,
 }
 
 #[derive(Debug)]
@@ -225,6 +231,12 @@ impl Fold {
             .ok()
     }
 
+    /// The plan that is written, waits, or is worked on.
+    pub(super) fn plan(&self) -> Option<Box<PlanFacts>> {
+        let open = self.plan.as_ref().filter(|plan| plan.is_open());
+        open.cloned().map(Box::new)
+    }
+
     /// The `seq` of the last event of the log.
     pub(crate) fn position(&self) -> u64 {
         self.last
@@ -281,6 +293,10 @@ impl Fold {
                     add: add.clone(),
                 },
                 Change::Removed(order) => Said::Removed(BlockId::at(*order)),
+                Change::Plan => match &self.plan {
+                    Some(plan) => Said::Plan(Box::new(plan.clone())),
+                    None => continue,
+                },
             });
         }
         self.let_go();
@@ -297,11 +313,21 @@ impl Fold {
         under_way.iter().for_each(|event| self.go_through(event));
         let mut told = Vec::new();
         let mut seen = HashSet::new();
+        let mut is_planned = false;
         for change in std::mem::take(&mut self.said) {
-            let (Change::Block(order) | Change::Text(order, ..) | Change::Removed(order)) = change;
+            let order = match change {
+                Change::Block(order) | Change::Text(order, ..) | Change::Removed(order) => order,
+                Change::Plan => {
+                    is_planned = true;
+                    continue;
+                }
+            };
             if seen.insert(order) {
                 told.push(self.said_now(order));
             }
+        }
+        if is_planned && let Some(plan) = &self.plan {
+            told.push(Said::Plan(Box::new(plan.clone())));
         }
         self.let_go();
         told
@@ -1137,6 +1163,14 @@ impl Fold {
                 message,
                 ..
             } => self.note(NoteAbout::Other, safe(message)),
+            EventPayload::Notice {
+                kind: NoticeKind::Plan(plan),
+                message,
+                ..
+            } => {
+                let note = NoteBlock::new(NoteAbout::Plan).with_plan(Some(*plan));
+                self.add(BlockKind::Note(note), safe(message));
+            }
             _ => {}
         }
     }
@@ -1861,6 +1895,14 @@ impl Fold {
         match news {
             Some(CommandNews::Ran { line, facts, .. }) => {
                 self.ran(&line, facts);
+            }
+            // No message of the owner shows how a plan stands.
+            Some(CommandNews::Stands {
+                facts: CommandFacts::Plan(plan),
+                ..
+            }) => {
+                self.plan = Some(plan);
+                self.said.push(Change::Plan);
             }
             Some(CommandNews::Stands { begins, facts, .. }) => {
                 if begins {

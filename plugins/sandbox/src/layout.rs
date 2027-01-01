@@ -9,8 +9,8 @@ use servo_agent_sdk::{
     ExecutorContext, GIT_STEERS, HOME_PROTECTED, HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX,
     OUTPUTS_DIR, PLUGIN_STATE_DIR, PROJECT_FILES, ReadScope, Result, SERVO_HOME_DIR,
     SERVO_HOME_PROTECTED, SERVO_HOME_READABLE, SESSION_STATE_DIRS, SESSION_STATE_FILES,
-    SESSION_TMP_DIR, SESSIONS_DIR, SSH_DIR, SSH_READABLE, TURN_LOCK_FILE, WIDGET_STATE_DIR,
-    WORKTREES_DIR, follow_links, lock_beside,
+    SESSION_TMP_DIR, SESSION_WRITABLE_DIRS, SESSIONS_DIR, SSH_DIR, SSH_READABLE, TURN_LOCK_FILE,
+    WIDGET_STATE_DIR, WORKTREES_DIR, follow_links, lock_beside,
 };
 
 /// The paths one session's profiles name, resolved from its context.
@@ -36,6 +36,8 @@ pub(crate) struct Layout {
     pub(crate) redirected: Option<PathBuf>,
     /// The workspace, when a deny in `write_denied` that holds it must stop short of it.
     pub(crate) own_folder: Option<PathBuf>,
+    /// The folders of a read-only project that can be written all the same.
+    pub(crate) opened: Vec<PathBuf>,
     pub(crate) write_denied: Vec<PathBuf>,
     pub(crate) write_denied_entries: Vec<PathBuf>,
     pub(crate) write_denied_patterns: Vec<String>,
@@ -433,6 +435,39 @@ fn project_roots(workspace: &Path) -> Vec<PathBuf> {
     roots
 }
 
+/// The folders of a read-only project that `context` leaves open, without those that a command
+/// of an ordinary session could not write, or could reach something `closed` from.
+fn opened(
+    context: &ExecutorContext,
+    workspace: &Path,
+    servo_home: Option<&Path>,
+    closed: [&Vec<PathBuf>; 4],
+) -> Vec<PathBuf> {
+    let asked = context.read_only_except.iter().flatten();
+    // The Servo home is closed as a whole, but for the folder of a session that works in it.
+    let is_open = servo_home.is_none_or(|home| {
+        !workspace.starts_with(normalized(home)) || own_folder(workspace, home).is_some()
+    });
+    asked
+        .filter(|_| context.read_only && is_open)
+        .filter(|path| {
+            *path != workspace
+                && path.starts_with(workspace)
+                && path.is_dir()
+                // With no link on the way to it.
+                && normalized(path) == **path
+        })
+        .filter(|path| {
+            let mut closed = closed.into_iter().flatten();
+            !closed.any(|closed| {
+                closed.starts_with(path)
+                    || path.starts_with(closed) && !workspace.starts_with(closed)
+            })
+        })
+        .cloned()
+        .collect()
+}
+
 /// `path` and every folder above it, none of which may be renamed or removed: a
 /// rule names a path, so moving what holds it would take it out from under the
 /// rule. A grant can make any of those folders writable.
@@ -615,6 +650,15 @@ impl Layout {
             }
             push_entry_with_ancestors(&mut write_denied_entries, &path);
         }
+        let opened = opened(
+            context,
+            &workspace,
+            servo_home.as_deref(),
+            [&protected, &readable, &read_deny, &write_denied],
+        );
+        for path in &opened {
+            push_entry_with_ancestors(&mut write_denied_entries, path);
+        }
         // Denied and not only left out of the writable paths: these denies come after
         // any grant, and a grant is never offered inside one.
         for path in project {
@@ -648,14 +692,7 @@ impl Layout {
             .as_ref()
             .map(|home| normalized(&home.join(SESSIONS_DIR)));
         if let Some(session) = &own_session {
-            let candidate = normalized(&session.join(SESSION_TMP_DIR));
-            let expected = session.join(SESSION_TMP_DIR);
-            let state_conflict = SESSION_STATE_DIRS
-                .iter()
-                .chain(SESSION_STATE_FILES)
-                .map(|name| normalized(&session.join(name)))
-                .any(|path| overlaps(&candidate, &path));
-            // The only protected ancestor the scratch may sit under is the
+            // The only protected ancestor these may sit under is the
             // sessions directory in the servo home, or for the check of an automation
             // or a widget the one of those; a symlink elsewhere still cannot open another
             // protected directory.
@@ -670,11 +707,25 @@ impl Layout {
                 own_of(WIDGET_STATE_DIR),
                 closed_home,
             ];
-            let protected_conflict = protected
-                .iter()
-                .any(|path| overlaps(&candidate, path) && !may_hold.contains(&Some(path.clone())));
-            if candidate == expected && !state_conflict && !protected_conflict {
-                scratch.push(candidate);
+            // What can read only a list writes nothing but its temporary files.
+            let own = match context.reads {
+                ReadScope::Only(_) | ReadScope::Workspace(_) => &[SESSION_TMP_DIR],
+                _ => SESSION_WRITABLE_DIRS,
+            };
+            for name in own {
+                let expected = session.join(name);
+                let candidate = normalized(&expected);
+                let state_conflict = SESSION_STATE_DIRS
+                    .iter()
+                    .chain(SESSION_STATE_FILES)
+                    .map(|name| normalized(&session.join(name)))
+                    .any(|path| overlaps(&candidate, &path));
+                let protected_conflict = protected.iter().any(|path| {
+                    overlaps(&candidate, path) && !may_hold.contains(&Some(path.clone()))
+                });
+                if candidate == expected && !state_conflict && !protected_conflict {
+                    scratch.push(candidate);
+                }
             }
         }
         // The fallback temp directory is writable only if it is not shared
@@ -696,6 +747,7 @@ impl Layout {
         }
         writable.extend(scratch.iter().cloned());
         writable.extend(history.iter().cloned());
+        writable.extend(opened.iter().cloned());
         let caches = Caches::new(context, servo_home.as_deref());
         writable.extend(caches.own.clone());
         writable.dedup();
@@ -733,6 +785,7 @@ impl Layout {
             plugin_caches,
             redirected,
             own_folder,
+            opened,
             write_denied,
             write_denied_entries,
             write_denied_patterns,

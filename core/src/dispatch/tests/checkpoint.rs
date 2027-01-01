@@ -11,6 +11,7 @@ use crate::ask_user::AskUser;
 use crate::background::Passes as _;
 use crate::child::Reach;
 use crate::config::{CommandRule, PermissionsConfig};
+use crate::exec::ReadOnly;
 use crate::external_command::ExternalCommand;
 use crate::permissions::{LineInput, ModelOnlyPlace, Permissions, Surroundings};
 use crate::plugins::RedactionBoundary;
@@ -139,7 +140,7 @@ impl World {
                 home.path().to_path_buf(),
                 emitter,
             ),
-            read_only: false,
+            read_only: ReadOnly::default(),
             reviews: Reviews {
                 session: SessionId::from("01J0000000000000000000000D"),
                 tree: crate::tree::Tree::new(),
@@ -459,7 +460,7 @@ async fn an_entry_stops_a_command_that_always_asks_without_a_question() {
 async fn a_job_does_not_ask_twice_for_a_command_that_always_asks() {
     let world = World::new(&config(PermissionMode::All, &[]), true);
     let passes = JobPasses {
-        read_only: false,
+        read_only: ReadOnly::default(),
         permissions: Arc::clone(&world.permissions),
         dispatcher: Arc::downgrade(&world.dispatcher),
     };
@@ -655,7 +656,7 @@ async fn an_interrupted_call_takes_its_question_with_it() {
 async fn a_job_speaks_for_itself_until_it_ends() {
     let world = World::new(&config(PermissionMode::Manual, &[]), true);
     let passes = JobPasses {
-        read_only: false,
+        read_only: ReadOnly::default(),
         permissions: Arc::clone(&world.permissions),
         dispatcher: Arc::downgrade(&world.dispatcher),
     };
@@ -691,7 +692,7 @@ async fn a_job_is_not_asked_for_again_once_the_owner_refused_it() {
         true,
     );
     let passes = JobPasses {
-        read_only: false,
+        read_only: ReadOnly::default(),
         permissions: Arc::clone(&world.permissions),
         dispatcher: Arc::downgrade(&world.dispatcher),
     };
@@ -728,7 +729,7 @@ async fn a_job_is_asked_for_again_when_nobody_was_there() {
     let world = World::new(&config(PermissionMode::Manual, &[]), true);
     let there = nobody_at(&world.owner, OnAskDetached::Refuse);
     let passes = JobPasses {
-        read_only: false,
+        read_only: ReadOnly::default(),
         permissions: Arc::clone(&world.permissions),
         dispatcher: Arc::downgrade(&world.dispatcher),
     };
@@ -768,7 +769,7 @@ async fn a_job_is_asked_for_again_when_nobody_was_there() {
 async fn a_job_nobody_can_answer_for_leaves_every_question_on_record() {
     let world = World::new(&config(PermissionMode::Manual, &[]), false);
     let passes = JobPasses {
-        read_only: false,
+        read_only: ReadOnly::default(),
         permissions: Arc::clone(&world.permissions),
         dispatcher: Arc::downgrade(&world.dispatcher),
     };
@@ -785,7 +786,7 @@ async fn a_job_nobody_can_answer_for_leaves_every_question_on_record() {
 async fn a_job_is_given_the_files_its_line_was_allowed() {
     let world = World::new(&config(PermissionMode::Manual, &[]), true);
     let passes = JobPasses {
-        read_only: false,
+        read_only: ReadOnly::default(),
         permissions: Arc::clone(&world.permissions),
         dispatcher: Arc::downgrade(&world.dispatcher),
     };
@@ -946,4 +947,37 @@ async fn a_process_of_a_plugin_does_not_speak_for_the_call_that_runs() {
     let refused = world.invoke("tool act", &given).await.expect_err("refused");
     assert!(refused.contains("needs the user's permission"), "{refused}");
     assert_eq!(world.questions(), 0);
+}
+
+/// The list of commands stays as it is while a plugin holds the project, so what could change
+/// it is refused when it is called.
+#[tokio::test]
+async fn a_command_that_can_change_a_held_project_is_refused_but_not_for_the_owner() {
+    let world = World::new(&config(PermissionMode::All, &[]), true);
+    let hold = &world.gate.read_only.hold;
+    let request = servo_agent_sdk::HoldRequest::new("plan", "Plan mode is on.", Vec::new());
+    hold.restore(request);
+    let scope = world.model_call(&[]);
+    let ran = world.invoke("tool act", &token(scope.env())).await;
+    let refusal = ran.expect_err("refused");
+    assert!(
+        refusal.starts_with("`tool` can change the project. Plan mode is on."),
+        "{refusal}"
+    );
+    drop(scope);
+
+    let scope = CallScope::for_owner(
+        &world.dispatcher,
+        &CallId::from("shell_1"),
+        &CancellationToken::new(),
+    );
+    scope.root().started(None);
+    let ran = world.invoke("tool act", &token(scope.env())).await;
+    assert_eq!(ran.as_deref(), Ok("ran act for shell_1"));
+    drop(scope);
+
+    assert!(hold.end("plan"));
+    let scope = world.model_call(&[]);
+    let ran = world.invoke("tool act", &token(scope.env())).await;
+    assert_eq!(ran.as_deref(), Ok("ran act for call_1"));
 }

@@ -25,6 +25,7 @@ use crate::background::JobPass;
 use crate::child::Reach;
 use crate::dispatch::{Caller, Dispatcher, Origin};
 use crate::events::Emitter;
+use crate::exec::ReadOnly;
 use crate::hooks::{HookChain, Verdict};
 use crate::keyed;
 use crate::permissions::{
@@ -210,7 +211,7 @@ pub(crate) struct Gate {
     pub(crate) seat: Option<Seat>,
     pub(crate) hooks: HookChain,
     /// Whether the session has no write access to its project.
-    pub(crate) read_only: bool,
+    pub(crate) read_only: ReadOnly,
     /// The one command that the model can run, when the session was started like that.
     pub(crate) only: Option<Arc<str>>,
     /// Which commands need no question.
@@ -306,7 +307,7 @@ impl Gate {
             },
         };
         show_previews(&mut examined, line.as_deref(), &hosted).await;
-        if settle_hosted(&mut examined, &hosted, self.read_only, cancel).await {
+        if settle_hosted(&mut examined, &hosted, self.read_only.is_on(), cancel).await {
             examined.allow(read_only);
         }
         Some(examined)
@@ -817,6 +818,14 @@ impl Checkpoint {
                      stranger can have a say in it"
                 ));
             }
+            // The command list stays as it is while a plugin holds the project, so one that
+            // does not keep to that is refused here.
+            if !is_the_owners
+                && !command.honors_read_only()
+                && let Some(note) = self.gate.read_only.hold.note(&self.around.workspace)
+            {
+                return Err(format!("`{name}` can change the project. {note}"));
+            }
             let words: Vec<Option<String>> = argv[1..].iter().cloned().map(Some).collect();
             if command.model_only(&words) {
                 caller
@@ -1041,7 +1050,7 @@ fn is_only(line: &str, only: &str, around: &Surroundings) -> bool {
 pub(crate) struct JobPasses {
     pub(crate) permissions: Arc<Permissions>,
     /// Whether the session has no write access to its project.
-    pub(crate) read_only: bool,
+    pub(crate) read_only: ReadOnly,
     pub(crate) dispatcher: Weak<Dispatcher>,
 }
 
@@ -1095,7 +1104,7 @@ impl crate::background::Passes for JobPasses {
         } else {
             command_env(
                 &self.permissions,
-                self.read_only,
+                self.read_only.is_on(),
                 pass.as_ref().map_or(&[], |pass| &pass.env),
             )
         };

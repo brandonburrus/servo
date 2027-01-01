@@ -1241,6 +1241,17 @@ impl Driven {
 
 #[async_trait]
 impl SessionOps for Driven {
+    async fn models(&self, refresh: bool) -> Result<servo_agent_sdk::ModelOffers> {
+        reached_itself(&self.hosted.id())?;
+        let (reply, answer) = oneshot::channel();
+        if self.calls.send(Call::Offers { reply }).is_err() {
+            return Err(gone(&"the session"));
+        }
+        let (providers, asked) = answer.await.map_err(|_| gone(&"the session"))??;
+        // Asked here and not by the session, which can go on meanwhile.
+        providers.offers(OffersAsked { refresh, ..asked }).await
+    }
+
     async fn fire_hook(
         &self,
         payload: servo_agent_sdk::HookPayload,
@@ -1357,6 +1368,10 @@ impl SessionOps for Driven {
         self.hosted.stop_job(id, by_owner).await
     }
 
+    fn tell_model(&self, told: servo_agent_sdk::Told) -> Result<()> {
+        self.hosted.tell_model(told)
+    }
+
     fn leave_note(&self, line: &str) -> Result<()> {
         self.hosted.leave_note(line)
     }
@@ -1403,6 +1418,21 @@ impl SessionOps for Driven {
 
     fn read_only(&self) -> bool {
         self.hosted.read_only()
+    }
+
+    async fn hold_project(
+        &self,
+        request: servo_agent_sdk::HoldRequest,
+    ) -> Result<servo_agent_sdk::ProjectHold> {
+        self.hosted.hold_project(request).await
+    }
+
+    fn release_project(&self, plugin: &str) -> Result<()> {
+        self.hosted.release_project(plugin)
+    }
+
+    fn project_hold(&self) -> Option<servo_agent_sdk::ProjectHold> {
+        self.hosted.project_hold()
     }
 
     fn only_command(&self) -> Option<Arc<str>> {
@@ -1875,17 +1905,6 @@ impl SessionDriver for Driven {
             return Err(gone(&"the session"));
         }
         answer.await.map_err(|_| gone(&"the session"))?
-    }
-
-    async fn models(&self, refresh: bool) -> Result<servo_agent_sdk::ModelOffers> {
-        reached_itself(&self.hosted.id())?;
-        let (reply, answer) = oneshot::channel();
-        if self.calls.send(Call::Offers { reply }).is_err() {
-            return Err(gone(&"the session"));
-        }
-        let (providers, asked) = answer.await.map_err(|_| gone(&"the session"))??;
-        // Asked here and not by the session, which can go on meanwhile.
-        providers.offers(OffersAsked { refresh, ..asked }).await
     }
 
     async fn reload(&self) -> Result<servo_agent_sdk::ReloadReport> {

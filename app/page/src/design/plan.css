@@ -1,0 +1,34 @@
+/* A plan: the page that it is read on, its tasks, the card above the message field, and the lines in the conversation. */
+.plan-page{position:absolute;inset:60px 8px 8px;display:flex;flex-direction:column}.sv .plan-page:focus-visible{outline:none}.behind *{visibility:hidden!important}
+.plan-top{display:flex;align-items:center;gap:14px;padding:0 8px 10px}.plan-top .segs{min-width:0;overflow-x:auto;scrollbar-width:none}.plan-top .vn b{margin-left:4px;font-weight:600;color:var(--bad)}
+.plan-body{flex:1;min-height:0;overflow:auto;border-top:1px solid var(--hair);border-bottom:1px solid var(--hair)}
+.plan-text{box-sizing:border-box;max-width:808px;margin:0 auto;padding:26px 24px 40px;display:flex;flex-direction:column;gap:14px}.plan-text>.md+.md{margin-top:2px}
+.plan-text hr{width:100%;margin:10px 0 6px;border:0;border-top:1px solid color-mix(in srgb,var(--ink) 16%,transparent)}.plan-text del,.tk del{color:var(--dim)}
+.plan-label{margin:0;display:flex;gap:7px;font-size:13px;line-height:20px;color:var(--dim)}.plan-label .bad{color:var(--bad)}
+.plan-said{padding:11px 15px;border-radius:14px;background:var(--msg);font-size:14px;line-height:21px}.plan-said p{margin:3px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.plan-change{padding-left:13px;border-left:3px solid var(--blue)}.plan-change.gone{border-color:transparent}.plan-change.gone .md{color:var(--dim);text-decoration:line-through}
+.plan-picture{margin:0;display:flex;flex-direction:column;gap:8px}.plan-picture>div{width:100%}.plan-picture img{display:block;width:100%;height:auto;border-radius:12px}.plan-picture>div[style] img{height:100%;object-fit:contain}.plan-picture figcaption{font-size:13px;line-height:20px;color:var(--dim);white-space:pre-wrap;font-variant-numeric:tabular-nums}
+.sv .plan-text button.a{display:inline;color:var(--blue);cursor:pointer}.sv .plan-text button.a:hover{text-decoration:underline;text-underline-offset:3px}
+.plan-foot{flex:none;box-sizing:border-box;width:100%;max-width:808px;margin:0 auto;padding:12px 24px 10px;display:flex;flex-direction:column;gap:10px}
+.sv .plan-foot textarea{flex:none;width:100%;min-height:40px;max-height:190px;padding:9px 15px;border-radius:20px;border:0;background:var(--well);box-shadow:inset 0 0 0 .75px var(--rim);color:var(--ink);font-family:var(--ui)}
+.plan-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.plan-acts>span{flex:1}.sv .plan-acts .ch{height:32px;font-size:13px!important}.sv .plan-acts .ch.go{padding:0 18px!important}.plan-acts>.tx{margin-left:-8px}
+.plan-old{margin:0;display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px}.plan-foot .serr{margin:0}
+.plan-more{position:relative;display:flex}.sv .plan-arrow{width:36px;padding:0!important;display:flex;align-items:center;justify-content:center}
+.plan-ways{position:absolute;right:0;bottom:calc(100% + 8px);width:380px;max-width:calc(100vw - 40px);box-sizing:border-box;padding:4px 16px;border-radius:18px;transform-origin:100% 100%}
+.plan-way{display:flex;flex-direction:column;gap:8px;padding:13px 0 15px;font-size:14px;line-height:20px}.plan-way+.plan-way{border-top:1px solid var(--hair)}.plan-way b{font-weight:600}.plan-way p{margin:-5px 0 2px;font-size:13px;line-height:19px;color:var(--dim);text-wrap:pretty}
+.plan-way label{display:grid;grid-template-columns:76px minmax(0,1fr);align-items:center;gap:8px;font-size:13px}.plan-way label span{color:var(--dim)}.sv .plan-way :is(input,select){box-sizing:border-box;width:100%;height:30px;border-radius:10px;padding:0 10px;font-size:13px;color:var(--ink)}.sv .plan-way select{border:0;box-shadow:inset 0 0 0 .75px var(--rim)}.plan-way .ch{align-self:flex-end;margin-top:4px}
+
+/* A line leads from a task to what comes after it, and a frame is around those that need no order. */
+.tasks{--x:8px;--p:28px;--i:14px;--h:24px;--g:14px;--v:10px;--join:color-mix(in srgb,var(--ink) 24%,transparent);list-style:none;margin:0;padding:0;font-size:15px;line-height:24px}
+.tasks li{position:relative;padding-left:var(--p)}.tasks li:not(:last-child){padding-bottom:var(--g)}
+.tasks li:not(:last-child)::before{content:"";position:absolute;left:var(--x);top:var(--h);bottom:0;border-left:1px solid var(--join)}.tasks li.gr{padding-left:0}.tasks li.gr:not(:last-child)::before{top:auto;height:var(--g)}
+.tasks.under{position:relative;padding:8px 0 0 var(--i)}.under::before{content:"";position:absolute;left:calc(var(--x) - var(--p));top:0;height:calc(8px + var(--h)/2);width:calc(var(--p) - var(--x) + var(--i) - 3px);border:solid var(--join);border-width:0 0 1px 1px;border-bottom-left-radius:7px}.under.gf::before{height:calc(8px + var(--v)*2 + var(--h)/2);width:calc(var(--p) - var(--x))}
+.fr{border:1px solid var(--join);border-radius:12px;margin-left:calc(var(--i)*-1);padding:var(--v) 12px var(--v) calc(var(--i) - 1px)}.under>.gr:first-child{padding-top:var(--v)}.fr>.tasks>li:not(:last-child){padding-bottom:8px}.fr>.tasks>li::before{display:none}
+.tk{display:flex;gap:11px;margin-left:calc(var(--p)*-1)}.tk>span:last-child{min-width:0;overflow-wrap:anywhere;text-wrap:pretty}.tk .dn,.tk em{color:var(--dim)}.tk em{font-style:normal;font-size:13px;margin-left:10px}.tk em.is-new{color:var(--blue)}
+.tkm{flex:none;display:flex;align-items:center;justify-content:center;width:17px;height:24px;color:var(--dim)}.tkm.done{color:var(--accent)}.tkm.failed{color:var(--bad)}.tkm i{box-sizing:border-box;width:15px;height:15px;border:1.5px dashed var(--dim);border-radius:50%}.tkm.waiting i{border-style:solid;border-color:var(--need)}
+
+.plc{margin:0 0 8px;padding:0;border-radius:22px;overflow:hidden}.sv .plh{display:flex;align-items:center;gap:12px;width:100%;box-sizing:border-box;min-height:44px;padding:0 15px 0 17px;text-align:left}.plh strong{flex:1;min-width:0;font-size:14px;line-height:20px;font-weight:600}.plh .sm2{white-space:nowrap}.plh .sm2 b{font-weight:500;color:var(--bad)}
+.pll{max-height:min(320px,38vh);overflow:auto;padding:4px 17px 6px}.pll .tasks{font-size:14px;line-height:22px;--h:22px;--g:10px}.pll .tkm{height:22px}.plo{display:flex;padding:2px 9px 9px}
+div.cvl{display:flex;align-items:center;gap:10px;height:44px;max-width:100%;align-self:flex-start;min-width:260px;box-sizing:border-box;padding:0 16px 0 6px;border-radius:14px;background:var(--msg);font-size:14px}
+.plq{display:flex;gap:9px;font-size:13px;line-height:20px;color:var(--dim)}.plq b{font-weight:600;color:var(--ink)}.plq .sm2{white-space:pre-wrap;margin-left:6px}.plm{display:flex;height:19px;align-items:center}.plb,.plw{display:block;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}.plw{color:var(--need)}
+.tk .c,.plh .c,.plq .c{font-family:var(--code);font-size:.84em;padding:.14em .32em;border-radius:5px;background:color-mix(in srgb,var(--ink) 9%,transparent);-webkit-box-decoration-break:clone;box-decoration-break:clone}

@@ -75,11 +75,14 @@ pub(super) fn has_committed_event(dir: &Path) -> Result<bool, StoreError> {
     }
 }
 
-/// Ensure a session's private scratch directory is a real, owner-only directory.
+/// Ensure a session's private temporary directory is a real, owner-only directory.
 pub(crate) fn ensure_session_tmp(dir: &Path) -> io::Result<()> {
-    let path = dir.join(SESSION_TMP_DIR);
-    ensure_private_dir(&path)?;
-    Ok(())
+    ensure_private_dir(&dir.join(SESSION_TMP_DIR))
+}
+
+/// The same for the folder that the model keeps its notes in.
+pub(crate) fn ensure_session_scratch(dir: &Path) -> io::Result<()> {
+    ensure_private_dir(&dir.join(SESSION_SCRATCH_DIR))
 }
 
 /// Check an existing directory is not a symlink, is owned by this process's

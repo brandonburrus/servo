@@ -344,6 +344,7 @@ fn a_context_edit_is_a_flat_dotted_line() {
             op: ContextOp::Drop,
             msg_ids: vec![MsgId::from("msg_1"), MsgId::from("msg_3")],
             text: None,
+            owner: None,
         },
     };
     let json = serde_json::to_value(&drop).unwrap();
@@ -358,6 +359,7 @@ fn a_context_edit_is_a_flat_dotted_line() {
             op: ContextOp::Summarize,
             msg_ids: vec![MsgId::from("msg_1")],
             text: Some("the build was fixed".to_owned()),
+            owner: None,
         },
     };
     let json = serde_json::to_value(&summarize).unwrap();

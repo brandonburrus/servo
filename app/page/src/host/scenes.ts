@@ -14,6 +14,7 @@ import { inspected } from "./scene-inspect";
 import { manage } from "./scene-manage";
 import { pulls } from "./scene-pulls";
 import { commands } from "./scene-commands";
+import { PLANS, planPage } from "./scene-plan";
 import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TESTED, TRUST, type Scene, user } from "./scene-data";
 import { tree } from "./scene-tree";
 import { owned } from "./scene-owned";
@@ -44,7 +45,7 @@ export class SceneHost implements Host {
   constructor() {
     // A test can say anything that `servo rpc` could.
     Object.assign(window, { ask: this.ask, tell: (method: string, params: unknown) => this.tell(method, params) });
-    this.scene = SCENES[this.at.get("scene") ?? "thought"] ?? SCENES.thought!;
+    this.scene = { ...SCENES, ...PLANS }[this.at.get("scene") ?? "thought"] ?? SCENES.thought!;
     localStorage.setItem("session", this.scene.session);
   }
 
@@ -104,11 +105,11 @@ export class SceneHost implements Host {
       case "sessions.list": return { more: false, sessions: [...ROWS, ...[scene.handed, scene.own].filter((it) => !!it)] } satisfies Servo.SessionList;
       case "sessions.read":
         if (scene.handedFor && params.id === scene.handed?.id) return { blocks: [user("Finish the refund flow.", { handed_off: scene.handedFor })] } satisfies Servo.BlockPage;
-        return { blocks: this.blocks } satisfies Servo.BlockPage;
+        return { blocks: this.blocks, ...(scene.plan ? { plan: scene.plan } : {}) } satisfies Servo.BlockPage;
       case "sessions.open":
         return scene.needs ? { needs: scene.needs } : { opened: { handle: "h", id: params.id ?? "made" } };
       case "session.view.open":
-        return { blocks: this.blocks, position: 0, queue: scene.queue ?? [] } satisfies Servo.ViewMoment;
+        return { blocks: this.blocks, position: 0, queue: scene.queue ?? [], ...(scene.plan ? { plan: scene.plan } : {}) } satisfies Servo.ViewMoment;
       case "session.spending.totals": return { totals: { cost: scene.cost ?? 0, messages: {} } };
       case "session.context.use": return { used: (scene.full ?? 0) * 1e4, window: 1e6, system_prompt: 3900, tools: 1200 } satisfies Servo.ContextUse;
       case "models.list": if (scene.hasNoModel) return { conversation_tokens: 0, current: "", providers: [] } satisfies Servo.ModelOffers;
@@ -125,6 +126,9 @@ export class SceneHost implements Host {
       case "browser.proxy": return { address: "127.0.0.1:9", password: "p", profile: "scene" } satisfies Servo.BrowserAdmitted;
       case "browser.tabs": return { names: 0, opened: 0 } satisfies Servo.BrowserTabs;
       case "browser.take": return { path: "/Users/sam/.servo/downloads/invoices-2026.zip" } satisfies Servo.TakenDownload;
+      case "session.answer":
+        if (scene.plan) this.tell("view.removed", { id: this.blocks.at(-1)!.id });
+        return {};
       case "session.browser.ask": return { decision: "once" } satisfies Servo.BrowserAllowed;
       case "browser.keep": case "session.browser.offer": return {};
       case "session.permission.covers": return { covers: true };
@@ -138,6 +142,7 @@ export class SceneHost implements Host {
         const given = ((params as { params?: object }).params ?? params) as { name?: string; path?: string; branch?: string; send_id?: string; queue_id?: string; text?: string };
         const waits = scene.isWorking && this.waits(name, given);
         if (waits) return waits;
+        if (name === "slash.run" && given.name === "plan" && scene.plan?.state === "working") return void this.ask("ui.page", planPage);
         if (name === "slash.run") this.isUndoing = given.name === "undo";
         return this.tree(method, given) ?? files(method, given) ?? (this.isUndoing || name.startsWith("changes") ? this.changes : this.commands)(name, given);
       }

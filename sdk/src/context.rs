@@ -129,17 +129,55 @@ enum Fate {
     Summarized(usize),
 }
 
-fn fates(edits: &[ContextEdit]) -> BTreeMap<&MsgId, Fate> {
-    let mut fates = BTreeMap::new();
-    let mut pinned: BTreeSet<&MsgId> = BTreeSet::new();
-    for (index, edit) in edits.iter().enumerate() {
+/// The pins that the edits so far have set, each with the edit that set it. A plugin's stands
+/// beside one that the model or the owner set.
+#[derive(Default)]
+struct Pins<'a>(BTreeMap<(&'a MsgId, Option<&'a str>), &'a ContextEdit>);
+
+impl<'a> Pins<'a> {
+    fn apply(&mut self, edit: &'a ContextEdit) {
+        let owner = edit.owner.as_deref();
         match edit.op {
-            ContextOp::Pin => pinned.extend(&edit.msg_ids),
+            ContextOp::Pin => {
+                let pins = edit.msg_ids.iter().map(|id| ((id, owner), edit));
+                self.0.extend(pins);
+            }
+            // With no ids it withdraws all that the plugin has.
+            ContextOp::Unpin if edit.msg_ids.is_empty() => {
+                self.0.retain(|(_, of), _| owner.is_none() || *of != owner);
+            }
             ContextOp::Unpin => {
                 for id in &edit.msg_ids {
-                    pinned.remove(id);
+                    self.0.remove(&(id, owner));
                 }
             }
+            ContextOp::Drop | ContextOp::Summarize => {}
+        }
+    }
+
+    fn contains(&self, id: &MsgId) -> bool {
+        self.0.keys().any(|(pinned, _)| *pinned == id)
+    }
+}
+
+/// The pins that plugins hold now: the message, the plugin, and what it says of the message.
+#[must_use]
+pub fn plugin_pins(edits: &[ContextEdit]) -> Vec<(MsgId, String, String)> {
+    let mut pins = Pins::default();
+    edits.iter().for_each(|edit| pins.apply(edit));
+    let owned = pins.0.into_iter().filter_map(|((id, owner), edit)| {
+        let says = edit.text.clone().unwrap_or_default();
+        Some((id.clone(), owner?.to_owned(), says))
+    });
+    owned.collect()
+}
+
+fn fates(edits: &[ContextEdit]) -> BTreeMap<&MsgId, Fate> {
+    let mut fates = BTreeMap::new();
+    let mut pinned = Pins::default();
+    for (index, edit) in edits.iter().enumerate() {
+        match edit.op {
+            ContextOp::Pin | ContextOp::Unpin => pinned.apply(edit),
             ContextOp::Drop => {
                 for id in edit.msg_ids.iter().filter(|id| !pinned.contains(id)) {
                     fates.insert(id, Fate::Dropped);
@@ -164,6 +202,7 @@ impl ContextEdit {
             op: ContextOp::Drop,
             msg_ids: ids,
             text: None,
+            owner: None,
         }
     }
 
@@ -174,6 +213,7 @@ impl ContextEdit {
             op: ContextOp::Summarize,
             msg_ids: ids,
             text: Some(text.into()),
+            owner: None,
         }
     }
 
@@ -184,6 +224,7 @@ impl ContextEdit {
             op: ContextOp::Pin,
             msg_ids: ids,
             text: None,
+            owner: None,
         }
     }
 
@@ -194,6 +235,27 @@ impl ContextEdit {
             op: ContextOp::Unpin,
             msg_ids: ids,
             text: None,
+            owner: None,
+        }
+    }
+
+    /// Protect `ids` for `plugin`, which alone can withdraw it. `says` follows the id of a
+    /// message for whoever tries to, such as `has the plan that the user approved.`
+    #[must_use]
+    pub fn pin_for(plugin: impl Into<String>, ids: Vec<MsgId>, says: impl Into<String>) -> Self {
+        Self {
+            text: Some(says.into()),
+            owner: Some(plugin.into()),
+            ..Self::pin(ids)
+        }
+    }
+
+    /// Withdraw every pin of `plugin`.
+    #[must_use]
+    pub fn release_for(plugin: impl Into<String>) -> Self {
+        Self {
+            owner: Some(plugin.into()),
+            ..Self::unpin(Vec::new())
         }
     }
 
@@ -205,7 +267,8 @@ impl ContextEdit {
     /// [`Error::Invalid`] naming the first problem: no ids, an id the session
     /// does not hold, or a summary with no text.
     pub fn check(&self, known: &[MsgId]) -> Result<()> {
-        if self.msg_ids.is_empty() {
+        let is_release = self.op == ContextOp::Unpin && self.owner.is_some();
+        if self.msg_ids.is_empty() && !is_release {
             return Err(Error::Invalid("name at least one message id".to_owned()));
         }
         if let Some(unknown) = self.msg_ids.iter().find(|id| !known.contains(id)) {
@@ -286,19 +349,9 @@ pub fn removed_ids(edits: &[ContextEdit]) -> BTreeSet<MsgId> {
 /// The messages the edits leave pinned.
 #[must_use]
 pub fn pinned_ids(edits: &[ContextEdit]) -> BTreeSet<MsgId> {
-    let mut pinned = BTreeSet::new();
-    for edit in edits {
-        match edit.op {
-            ContextOp::Pin => pinned.extend(edit.msg_ids.iter().cloned()),
-            ContextOp::Unpin => {
-                for id in &edit.msg_ids {
-                    pinned.remove(id);
-                }
-            }
-            ContextOp::Drop | ContextOp::Summarize => {}
-        }
-    }
-    pinned
+    let mut pins = Pins::default();
+    edits.iter().for_each(|edit| pins.apply(edit));
+    pins.0.into_keys().map(|(id, _)| id.clone()).collect()
 }
 
 #[cfg(test)]

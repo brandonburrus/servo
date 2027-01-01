@@ -44,6 +44,8 @@ Next trim: 38 sessions unused for 30 days, about 700 MiB
 | `snapshots` | The files at the end of each turn, for [a fork that starts there](/reference/commands/session/#which-files-a-fork-starts-with). |
 | `outputs` | Command output that was too long to show the model whole. |
 | `jobs` | Logs of [background jobs](/docs/use/background-jobs/). |
+| `plan` | The files of [plans](/docs/use/plans/) that Servo wrote. |
+| `scratch` | Notes and files that the model keeps for a session. |
 | `conversations` | Everything you and the model said, with the output shown to the model. It goes only when a whole session does. |
 | `temporary` | What commands left in the [temporary folder](#temporary-folders) of a session. |
 | `other` | Files that belong to a session and are never trimmed, and the token counts of [deleted sessions](/reference/commands/usage/#deleted-sessions). |
@@ -144,7 +146,7 @@ happens whatever `session.storage` says, and a session that you keep is left
 alone.
 
 Have a command write anything you want back after the session ends into your
-project.
+project, or into the session's [scratch folder](/reference/session-files/).
 
 ## `servo storage trim`
 

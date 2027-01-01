@@ -273,6 +273,10 @@ mod picture;
 #[cfg(feature = "plugin")]
 pub use picture::*;
 #[cfg(feature = "plugin")]
+mod plan_goals;
+#[cfg(feature = "plugin")]
+pub use plan_goals::*;
+#[cfg(feature = "plugin")]
 mod plugin;
 #[cfg(feature = "plugin")]
 pub use plugin::*;

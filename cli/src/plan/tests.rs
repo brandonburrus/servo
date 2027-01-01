@@ -115,6 +115,7 @@ async fn a_reload_goes_on_asking_in_a_session_that_a_surface_has_open() {
             },
             read_only: false,
             offline: Arc::default(),
+            hold: Arc::default(),
         });
         wired.expect("it is wired again").approval.asks
     };

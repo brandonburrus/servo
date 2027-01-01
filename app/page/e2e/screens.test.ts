@@ -307,3 +307,49 @@ test("what waits for the owner, over the field and under the one of a new sessio
     await wait(200);
   }
 });
+
+test("a plan is read, put aside, sent back, and followed", async () => {
+  await open("scene=plan");
+  await until("its tasks are under the title", () => document.querySelectorAll(".plan-text .tasks .tk").length === 9);
+  await isLevel("a plan to review");
+  await page.run(() => document.querySelector(".plan-text button.a")!.scrollIntoView({ block: "center" }));
+  await wait(200);
+  await click(".plan-text button.a", "measurements");
+  await until("the link leads to the other part", () => document.querySelector(".segs .sg.on")?.textContent === "timings.md");
+  await isLevel("a file of a plan");
+  await click(".segs .sg", "startup.png");
+  await until("the picture is there", () => (document.querySelector<HTMLImageElement>(".plan-picture img")?.naturalWidth ?? 0) > 0);
+  await isLevel("a picture of a plan");
+  await click(".segs .sg", "Tasks");
+  await click(".plan-arrow");
+  await until("the other ways are open", () => document.querySelectorAll(".plan-ways.on .plan-way").length === 2);
+  await isLevel("the other ways to approve", true);
+  await click(".veil");
+  await click(".plan-acts .ch", "Send back with notes");
+  await until("it asks what to change", () => document.activeElement === document.querySelector(".plan-foot textarea") && document.querySelector<HTMLTextAreaElement>(".plan-foot textarea")!.placeholder === "What should Servo change?");
+  await page.type("Keep the old files for a month");
+  await until("the answer says that there are notes", () => document.querySelector(".plan-acts .ch.go")?.textContent === "Approve with notes");
+  await page.size(700, 860);
+  await isLevel("a plan in a narrow window");
+  await page.size(1440, 900);
+  await click(".plan-top .tx");
+  await until("it waits above the field", () => !document.querySelector(".plan-page") && document.querySelector(".qlater strong")?.textContent === "A plan is ready");
+  await isLevel("a plan that waits");
+
+  await open("scene=plan-changes");
+  await until("what changed is marked", () => document.querySelectorAll(".plan-change").length === 2 && document.querySelectorAll(".tk em.is-new").length === 1);
+  await isLevel("a changed plan");
+
+  await open("scene=plan-works");
+  await until("the next task is named", () => document.querySelector(".plh strong")?.textContent === "Next: Read from SQLite");
+  await isLevel("a plan at work");
+  await click(".plh");
+  await until("all tasks are there", () => document.querySelectorAll(".pll .tk").length === 9);
+  await isLevel("the tasks of a plan at work");
+  await click(".plo .tx");
+  await until("the plan can be read", () => !!document.querySelector(".plan-page") && !document.querySelector(".plan-arrow"));
+  await isLevel("a plan at work to read");
+  await open("scene=plan-over");
+  await until("it says so", () => document.querySelector(".plq:last-of-type")?.textContent?.startsWith("Plan completed") === true && !document.querySelector(".plc"));
+  await isLevel("a plan that is completed");
+});

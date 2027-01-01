@@ -1,0 +1,29 @@
+---
+source: plugins/tui/src/reviewing/tests.rs
+expression: "format!(\"{}\\n{}\", screen(&review, 80, 24), hints(&review))"
+---
+  Plan › Keep sessions in SQLite                                    2–17 of 48
+
+  Plan   Tasks 3 of 7, 1 failed   startup.png   timings.md
+
+
+  ────────────────────────────────────────────────────────────────────────────
+
+  Sessions are slow. See timings.md.
+
+  startup.png
+
+  • point 1
+  • point 2
+  • point 3
+  • point 4
+  • point 5
+  • point 6
+  • point 7
+  • point 8
+  • point 9
+
+╭─ Notes ──────────────────────────────────────────────────────────────────────╮
+│ keep the old files n█                                                        │
+╰──────────────────────────────────────────────────────────────────────────────╯
+↑↓ Scroll  Tab Next part  Enter Answer  Esc Later  Shift+Enter Newline

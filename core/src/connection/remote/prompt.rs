@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use servo_agent_sdk::protocol::connection::Adornment;
 use servo_agent_sdk::{
     PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan,
-    StatusContribution,
+    StatusContribution, Waiting,
 };
 
 use super::RemoteSession;
@@ -91,6 +91,14 @@ struct Drawing {
 }
 
 impl Drawing {
+    /// What `read` takes of what the host said last of this one.
+    fn told<T>(&self, read: impl FnOnce(&Adornment) -> Option<T>) -> Option<T> {
+        self.session.upgrade()?.told(|state| {
+            let told = state.prompt.as_ref()?.adornments.get(self.at)?;
+            self.is_of(told).then(|| read(told))?
+        })
+    }
+
     fn is_of(&self, told: &Adornment) -> bool {
         (self.id.as_str(), self.slot, self.order) == (told.id.as_str(), told.slot, told.order)
     }
@@ -111,9 +119,10 @@ impl PromptAdornment for Drawing {
 
     /// The host drew it, from what it knows of its session.
     fn render(&self, _: &PromptAdornmentEnv<'_>) -> Option<Vec<PromptAdornmentSpan>> {
-        self.session.upgrade()?.told(|state| {
-            let told = state.prompt.as_ref()?.adornments.get(self.at)?;
-            self.is_of(told).then(|| told.spans.clone())
-        })
+        self.told(|told| Some(told.spans.clone()))
+    }
+
+    fn waits(&self) -> Option<Waiting> {
+        self.told(|told| told.waits.clone())
     }
 }

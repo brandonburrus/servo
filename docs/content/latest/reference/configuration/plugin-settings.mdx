@@ -367,6 +367,21 @@ met. Only user config may set them, and unknown keys are refused.
 | `limits.cost` | number | `5` | What a goal may cost before Servo asks you, its agents included, in US dollars. Above 0. |
 | `limits.turns` | integer | `50` | How many turns Servo starts for it before it asks you. At least 1. |
 
+## `plan`
+
+Settings of the [`plan`](/reference/built-in-plugins/plan/) plugin, which plans with you before anything in the
+project changes. Only user config may set them, and unknown keys are refused.
+
+```jsonc
+{
+  "plan": { "model_starts": "ask" }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `model_starts` | string | `"allow"` | `"allow"` lets the model start plan mode by itself, `"ask"` asks you first, and `"never"` leaves it to `/plan`. |
+
 ## `hooks`
 
 Settings of the [`hooks`](/reference/built-in-plugins/hooks/) plugin. `handlers`

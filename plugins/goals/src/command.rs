@@ -67,6 +67,11 @@ impl Command for GoalCommand {
         true
     }
 
+    /// The check of the owner is held to what the session may write.
+    fn honors_read_only(&self) -> bool {
+        true
+    }
+
     /// The check that `done` runs is the owner's own, and it runs in the session's sandbox.
     async fn effect(&self, _argv: &[String]) -> CommandEffect {
         CommandEffect::Session

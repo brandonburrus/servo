@@ -15,6 +15,7 @@ mod goal;
 mod hooks;
 mod judge;
 mod page;
+mod plan;
 mod run;
 mod settings;
 mod slash;
@@ -26,7 +27,8 @@ mod words;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    HelpTopic, Manifest, Plugin, PluginConfig, PriceTable, Registry, Result, SlashCommandOptions,
+    HelpTopic, Manifest, PlanGoals, Plugin, PluginConfig, PriceTable, Registry, Result,
+    SlashCommandOptions,
 };
 
 pub use settings::ID;
@@ -60,13 +62,14 @@ impl Plugin for Goals {
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let limits = settings::Limits::read(config)?;
         let prices = config.host().extension::<PriceTable>().cloned();
-        self.hub.set_up(limits, prices);
+        self.hub.set_up(limits, prices, config.host().service());
         registry.command(Arc::new(command::GoalCommand(Arc::clone(&self.hub))));
         registry.slash_command_with(
             Arc::new(slash::GoalSlash(Arc::clone(&self.hub))),
             SlashCommandOptions::new().topic(HelpTopic::Background),
         );
         registry.prompt_adornment(Arc::new(adornment::Line::new(Arc::clone(&self.hub))));
+        registry.service::<dyn PlanGoals>(Arc::new(plan::ForPlans(Arc::clone(&self.hub))));
         hooks::register(registry, &self.hub);
         Ok(())
     }

@@ -569,7 +569,7 @@ fn an_app_says_hello_first_and_speaks_the_same_protocol() {
     let early = app.refused("sessions.list", json!({}));
     assert_eq!(early["code"], -32010, "{early}");
     let client = json!({"name": "test", "version": "0"});
-    let welcome = app.call("hello", json!({"protocol": 7, "client": client}));
+    let welcome = app.call("hello", json!({"protocol": 8, "client": client}));
     assert_eq!(welcome["protocol"], 1);
     assert_eq!(welcome["home"], json!(home.servo()));
     let late = app.refused("sessions.list", json!({}));

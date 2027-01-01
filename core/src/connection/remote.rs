@@ -863,6 +863,10 @@ impl SessionRef for RemoteSession {
 
 #[async_trait]
 impl SessionOps for RemoteSession {
+    async fn models(&self, refresh: bool) -> Result<ModelOffers> {
+        self.call(ReadModels::new(refresh)).await
+    }
+
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(cannot("start an agent"))
     }
@@ -1196,10 +1200,6 @@ impl SessionDriver for RemoteSession {
         let draft = self.call(WriteHandoff::new(next, to.clone())).await;
         writing.over = true;
         draft
-    }
-
-    async fn models(&self, refresh: bool) -> Result<ModelOffers> {
-        self.call(ReadModels::new(refresh)).await
     }
 
     async fn reload(&self) -> Result<ReloadReport> {

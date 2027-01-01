@@ -5206,6 +5206,96 @@ fn a_long_line_of_the_goal_wraps_at_every_width() {
     assert!(drawn.contains("`old_price`"), "as it was said: {drawn}");
 }
 
+#[test]
+fn what_becomes_of_a_plan_is_a_line_each() {
+    use servo_agent_sdk::protocol::PlanNote;
+    let said = [
+        (
+            PlanNote::Mode,
+            "Plan mode: Creating a plan with tasks for you to review before making any changes\n\
+             Still able to change files: job 2",
+        ),
+        (
+            PlanNote::NotEnforced,
+            "Not enforced, because the sandbox is off",
+        ),
+        (
+            PlanNote::Proposed,
+            "Plan Keep sessions in SQLite  7 tasks, 2 files",
+        ),
+        (PlanNote::Kept, "Plan sent back\nsmaller steps"),
+        (
+            PlanNote::Approved,
+            "Plan approved with notes Keep sessions in SQLite  7 tasks, 2 files\nmind the docs",
+        ),
+        (
+            PlanNote::TaskDone,
+            "Write the schema in `schema.sql`  1 of 7",
+        ),
+        (
+            PlanNote::TaskFailed,
+            "Report when the two differ  12 of 2,000 sessions differ",
+        ),
+        (PlanNote::TaskWaits, "Read from SQLite  waits for your word"),
+        (PlanNote::Completed, "Plan completed  7 tasks, 1 failed"),
+        (PlanNote::Off, "Plan canceled Keep sessions in SQLite"),
+        (PlanNote::Off, "Plan mode is off"),
+    ];
+    let blocks: Vec<Block> = said
+        .iter()
+        .map(|(note, text)| Block::Note {
+            kind: NoteKind::Plan(*note),
+            text: (*text).to_owned(),
+        })
+        .collect();
+    insta::assert_snapshot!(drawn_at(&view(&blocks, &Status::Idle), 64, 44));
+    let frame = probe_at(&view(&blocks, &Status::Idle), 100, 44);
+    let hue_of = |start: &str, at: usize| {
+        let y = (0..44)
+            .find(|y| frame.row(*y).contains(start))
+            .expect(start);
+        let x = frame.row(y).find(start).expect(start);
+        let x = frame.row(y)[..x].chars().count();
+        frame.hue(x + at, y)
+    };
+    assert_eq!(hue_of("Plan approved with", 0), hue(Role::User));
+    assert_eq!(hue_of("Keep sessions", 0), hue(Role::Prose));
+    assert_eq!(hue_of("7 tasks, 2", 0), hue(Role::Dim));
+}
+
+struct Waits;
+
+impl PromptAdornment for Waits {
+    fn id(&self) -> &str {
+        "waits"
+    }
+
+    fn slot(&self) -> PromptAdornmentSlot {
+        PromptAdornmentSlot::AboveRight
+    }
+
+    fn render(&self, _: &PromptAdornmentEnv<'_>) -> Option<Vec<PromptAdornmentSpan>> {
+        None
+    }
+
+    fn waits(&self) -> Option<servo_agent_sdk::Waiting> {
+        let says = "A plan waits for your answer";
+        Some(servo_agent_sdk::Waiting::new(says, "Review", "/plan"))
+    }
+}
+
+#[test]
+fn what_a_plugin_has_waiting_is_named_with_its_key() {
+    let list: Vec<Arc<dyn PromptAdornment>> = vec![Arc::new(Waits)];
+    let mut waiting = view(&[], &Status::Idle);
+    waiting.adornments = &list;
+    let drawn = drawn_at(&waiting, 80, 12);
+    assert!(
+        drawn.contains("A plan waits for your answer  Ctrl+Y Review"),
+        "{drawn}"
+    );
+}
+
 /// Right-edge adornments give way after the clock and from the front, then
 /// the left row clips rather than vanishing.
 #[test]

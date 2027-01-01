@@ -925,6 +925,18 @@ pub trait SessionOps: SessionRef {
         Ok(false)
     }
 
+    /// Have the model read `told`: before its next request while a turn runs, and otherwise in
+    /// a turn of its own or with the next one, as `told` says.
+    ///
+    /// # Errors
+    ///
+    /// This handle can't, or the session is over.
+    fn tell_model(&self, _told: Told) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot tell the model anything".to_owned(),
+        ))
+    }
+
     /// Leave a line for the next time the session asks the model. It starts no turn.
     fn leave_note(&self, _line: &str) -> Result<()> {
         Err(crate::Error::Invalid(
@@ -946,6 +958,31 @@ pub trait SessionOps: SessionRef {
     /// Whether this session has no write access to its project.
     fn read_only(&self) -> bool {
         false
+    }
+    /// Keep the session's commands from changing its project, until
+    /// [`release_project`](Self::release_project).
+    ///
+    /// The model's commands, its jobs, and the lines that a plugin runs for it can then
+    /// write only where git shows nothing, and [`read_only`](Self::read_only) is true. What
+    /// the owner types and what a plugin starts for itself is not held, and neither is what
+    /// runs already. It holds over a resume. Asking again looks up the open folders again.
+    ///
+    /// # Errors
+    ///
+    /// Another plugin holds the project, or the session's sandbox could not be made for it.
+    async fn hold_project(&self, _request: HoldRequest) -> Result<ProjectHold> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot hold a project".to_owned(),
+        ))
+    }
+    /// Let the commands change the project again. It does nothing when `plugin` does not
+    /// hold it.
+    fn release_project(&self, _plugin: &str) -> Result<()> {
+        Ok(())
+    }
+    /// How the project is held now.
+    fn project_hold(&self) -> Option<ProjectHold> {
+        None
     }
     /// The one command that the model of this session can run, when it was
     /// [started like that](crate::NewSession::only_command).
@@ -1151,6 +1188,19 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot ask another model".to_owned(),
         ))
     }
+    /// The models of every configured provider, for a person to choose from with
+    /// [`set_model`](SessionDriver::set_model).
+    ///
+    /// It answers from the lists that are kept, and only waits for a provider that was
+    /// never asked. With `refresh` every provider is asked again, which can unlock the
+    /// keychain. No provider that fails keeps the others from being offered.
+    async fn models(&self, refresh: bool) -> Result<crate::ModelOffers> {
+        let _ = refresh;
+        Err(crate::Error::Invalid(
+            "this session handle cannot list models".to_owned(),
+        ))
+    }
+
     /// The sessions of the project that this one is in, for a plugin that says with
     /// [`reads_sessions`](crate::Manifest::reads_sessions) that it reads them.
     ///
@@ -1211,6 +1261,58 @@ pub trait SessionOps: SessionRef {
     }
 }
 
+/// What a plugin holds a project for, with [`SessionOps::hold_project`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HoldRequest {
+    /// The plugin's id.
+    pub plugin: String,
+    /// What the model reads when a command could not write to the project, before the
+    /// places where it can: sentences with a full stop.
+    pub why: String,
+    /// Where it can write, as the model names it, such as `$SESSION/scratch`. The folders
+    /// that git ignores are added to these.
+    pub places: Vec<String>,
+}
+
+impl HoldRequest {
+    #[must_use]
+    pub fn new(plugin: impl Into<String>, why: impl Into<String>, places: Vec<String>) -> Self {
+        Self {
+            plugin: plugin.into(),
+            why: why.into(),
+            places,
+        }
+    }
+}
+
+/// How a project is held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ProjectHold {
+    /// The plugin that holds it.
+    pub plugin: String,
+    /// Whether a sandbox enforces it. Otherwise the model is only told.
+    pub enforced: bool,
+    /// Whether the session works in a git repository.
+    pub git: bool,
+    /// The folders that commands can still write to because git ignores them, each with a
+    /// slash at its end, relative to the session's folder. None when nothing is enforced.
+    pub folders: Vec<String>,
+}
+
+impl ProjectHold {
+    #[must_use]
+    pub fn new(plugin: String, enforced: bool, git: bool, folders: Vec<String>) -> Self {
+        Self {
+            plugin,
+            enforced,
+            git,
+            folders,
+        }
+    }
+}
+
 /// A turn that a plugin has a session take.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -1243,6 +1345,34 @@ impl OwnTurn {
     }
 
     with_fields!(with_outside => outside: Vec<(String, String)>);
+}
+
+/// What a plugin tells the model with [`SessionOps::tell_model`], in the plugin's words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Told {
+    /// The plugin's id.
+    pub plugin: String,
+    pub text: String,
+    /// Whether it is worth a turn when none runs.
+    pub starts_turn: bool,
+    /// Pin the message for the plugin, in place of those that it pinned before. The text is
+    /// what [`ContextEdit::pin_for`] takes.
+    pub pin: Option<String>,
+}
+
+impl Told {
+    #[must_use]
+    pub fn new(plugin: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            plugin: plugin.into(),
+            text: text.into(),
+            starts_turn: false,
+            pin: None,
+        }
+    }
+
+    with_fields!(with_starts_turn => starts_turn: bool, with_pin => pin: Option<String>);
 }
 
 /// Keeps a session from being empty until it is dropped. See [`SessionOps::stay_open`].
@@ -1621,18 +1751,6 @@ pub trait SessionDriver: SessionOps {
     /// config the session started with. A name that does not resolve leaves the
     /// session on the model it was using.
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
-    /// The models of every configured provider, for a person to choose from with
-    /// [`set_model`](Self::set_model).
-    ///
-    /// It answers from the lists that are kept, and only waits for a provider that was
-    /// never asked. With `refresh` every provider is asked again, which can unlock the
-    /// keychain. No provider that fails keeps the others from being offered.
-    async fn models(&self, refresh: bool) -> Result<crate::ModelOffers> {
-        let _ = refresh;
-        Err(crate::Error::Invalid(
-            "this session handle cannot list models".to_owned(),
-        ))
-    }
     /// Explicitly reload config, plugins, the prompt, and session wiring for
     /// later turns.
     ///

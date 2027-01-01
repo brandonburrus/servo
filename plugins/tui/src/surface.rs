@@ -895,6 +895,13 @@ impl Shared {
         self.app().apply(item)
     }
 
+    /// What waits for the person until they open it, as the first plugin with one says.
+    pub(crate) fn waiting(&self) -> Option<servo_agent_sdk::Waiting> {
+        let held = self.adornments.lock();
+        let held = held.unwrap_or_else(|poison| poison.into_inner()).clone();
+        held.iter().find_map(|adornment| adornment.waits())
+    }
+
     /// Whether a plugin contributed prompt adornments, which may draw from the
     /// tick and so need the idle tick to keep drawing.
     pub(crate) fn plugin_adornments(&self) -> bool {
@@ -1085,7 +1092,17 @@ impl Shared {
                 opts.read_only = new.read_only;
                 opts.only_command = new.only_command;
                 opts.handed_off_from = new.handed_off_from;
-                sessions.create(opts).await?
+                opts.model = new.model;
+                let effort = new.effort.map(servo_agent_sdk::ReasoningEffort::parse);
+                opts.open.effort = effort.transpose()?;
+                let opened = sessions.create(opts).await?;
+                if let Some(mode) = new.mode {
+                    self.in_mode(&opened.session, mode).await?;
+                }
+                if let Some(first) = new.first {
+                    self.hands(servo_agent_sdk::Input::new(first.text).typed_as(first.typed));
+                }
+                opened
             }
             SwitchTo::Aside(aside) => {
                 drop(opening);
@@ -1462,6 +1479,10 @@ impl FrontendServices for Shared {
             }
             NoticeKind::Goal(note) => {
                 self.app().by_command(|app| app.goal(note, message));
+            }
+            NoticeKind::Plan(note) => {
+                self.app()
+                    .by_command(|app| app.note(crate::app::NoteKind::Plan(note), message));
             }
             _ => return,
         }

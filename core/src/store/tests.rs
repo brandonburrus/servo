@@ -1463,7 +1463,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
         let text = error.to_string();
         assert!(text.contains("newer Servo"), "{text}");
         assert!(text.contains("9.9.9"), "{text}");
-        assert!(text.contains("version 17"), "{text}");
+        assert!(text.contains("version 18"), "{text}");
     };
     check(&store.committed(&id).expect_err("committed refuses newer"));
     check(&store.open(&id).expect_err("open refuses newer"));
@@ -4963,6 +4963,47 @@ fn a_copy_that_fails_takes_the_new_directory_with_it() {
         1,
         "the half-made fork is gone"
     );
+}
+
+#[test]
+fn a_fork_gets_a_copy_of_what_the_model_kept_when_it_is_small() {
+    let (_home, store) = store();
+    let (source, dir) = forkable(&store);
+    fs::create_dir_all(dir.join("scratch")).expect("a folder");
+    fs::write(dir.join("scratch/notes.md"), "notes").expect("notes");
+    fs::create_dir_all(dir.join("plan/1")).expect("a plan");
+    fs::write(dir.join("plan/1/big.sql"), vec![b'x'; 2 * 1024 * 1024]).expect("a large file");
+
+    let fork = store.fork(&source, None).expect("a fork").id;
+
+    let copy = store.dir(&fork).expect("its folder");
+    let read = |file: &str| fs::read_to_string(copy.join(file)).expect("a file");
+    assert_eq!(read("scratch/notes.md"), "notes");
+    let note = read("plan/NOT-COPIED.txt");
+    assert!(note.contains("too large to copy"), "{note}");
+    assert!(note.contains(&dir.join("plan").display().to_string()));
+    let plan = fs::read_dir(copy.join("plan/1")).expect("its number is taken");
+    assert_eq!(plan.count(), 0);
+
+    let agent = store.fork_below(&source, 1).expect("an agent").id;
+    let own = store.dir(&agent).expect("its folder").join("scratch");
+    assert_eq!(fs::read_dir(own).expect("its own").count(), 0);
+}
+
+/// It takes no space, and its copy would.
+#[test]
+fn a_fork_leaves_a_sparse_file_behind() {
+    let (_home, store) = store();
+    let (source, dir) = forkable(&store);
+    fs::create_dir_all(dir.join("scratch/deep")).expect("a folder");
+    let file = File::create(dir.join("scratch/deep/image")).expect("a file");
+    file.set_len(1 << 40).expect("a sparse file");
+
+    let fork = store.fork(&source, None).expect("a fork").id;
+
+    let copy = store.dir(&fork).expect("its folder").join("scratch");
+    assert!(copy.join("NOT-COPIED.txt").exists());
+    assert!(!copy.join("deep").exists());
 }
 
 #[test]

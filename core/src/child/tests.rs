@@ -2300,6 +2300,68 @@ async fn a_handle_inside_a_command_reports_its_context_and_the_edits_so_far() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// The model and the owner cannot take away what a plugin pinned, until the plugin is gone.
+#[tokio::test]
+async fn the_pin_of_a_plugin_is_its_own_while_it_is_loaded() {
+    use servo_agent_sdk::{ContextEdit, ElicitationOutcome, HookOutcome, HookRunner};
+
+    struct Loaded(bool);
+
+    #[async_trait]
+    impl HookRunner for Loaded {
+        async fn fire(&self, _: servo_agent_sdk::HookPayload) -> HookOutcome {
+            HookOutcome::Continue
+        }
+
+        async fn elicit(&self, _: servo_agent_sdk::ElicitationRequest) -> ElicitationOutcome {
+            ElicitationOutcome::declined("policy", None)
+        }
+
+        fn has_hooks_of(&self, plugin: &str) -> bool {
+            self.0 && plugin == "plan"
+        }
+    }
+
+    let dir = tempdir("child-context-pinned");
+    let shared = super::SharedContext::default();
+    shared.set(published_context());
+    let current = CurrentSession {
+        lineage: Lineage {
+            hosting: Hosting::new("sess_parent".into(), 0, &dir)
+                .with_identity(Identity::created())
+                .with_context(shared),
+            ..lineage(&dir)
+        },
+    };
+    let hooks = &current.lineage.hosting.hooks;
+    hooks.set(std::sync::Arc::new(Loaded(true)));
+    let pin = ContextEdit::pin_for("plan", vec!["msg_1".into()], "has the plan.");
+    current.edit_context(pin.clone()).await.expect("pinned");
+
+    for edit in [
+        ContextEdit::unpin(vec!["msg_1".into()]),
+        ContextEdit::drop_messages(vec!["msg_2".into(), "msg_1".into()]),
+        ContextEdit::summarize(vec!["msg_1".into()], "A plan."),
+    ] {
+        let refused = current.edit_context(edit).await.unwrap_err();
+        assert!(
+            refused.to_string().contains("msg_1 has the plan."),
+            "{refused}"
+        );
+    }
+    let held = current.context().await.expect("readable");
+    assert_eq!(held.edits, [pin], "nothing else was committed");
+    let other = ContextEdit::drop_messages(vec!["msg_2".into()]);
+    current.edit_context(other).await.expect("not pinned");
+
+    hooks.set(std::sync::Arc::new(Loaded(false)));
+    let unpin = ContextEdit::unpin(vec!["msg_1".into()]);
+    current.edit_context(unpin).await.expect("unpinned");
+    let held = current.context().await.expect("readable");
+    assert!(servo_agent_sdk::plugin_pins(&held.edits).is_empty());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// An edit is refused where it is made, so the log never holds one that could
 /// not do what it says, and a refusal commits nothing.
 #[tokio::test]
@@ -3055,4 +3117,20 @@ async fn a_driver_that_ended_is_let_go_of_and_its_failure_kept() {
     assert_eq!(watched, 1, "the one that ended is gone");
     let failure = children.shutdown().await.expect("it is still reported");
     assert!(failure.to_string().contains("not recorded"), "{failure}");
+}
+
+#[test]
+fn a_hold_that_never_got_into_the_log_ends() {
+    let hold = crate::exec::Hold::default();
+    hold.restore(servo_agent_sdk::HoldRequest::new(
+        "plan",
+        "Plan mode is on.",
+        Vec::new(),
+    ));
+    let mut said = super::Unsaid(Some((&hold, "plan")));
+    said.0 = None;
+    drop(said);
+    assert!(hold.is_on());
+    drop(super::Unsaid(Some((&hold, "plan"))));
+    assert!(!hold.is_on());
 }
