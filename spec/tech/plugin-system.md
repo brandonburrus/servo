@@ -1640,10 +1640,15 @@ resume take it too, and so do `servo web` and `servo rpc` for the sessions that 
 - **Its calls** go through the same `SessionOps` that a built-in plugin has, so a line runs in the sandbox under the owner's permissions, and a turn or
   a text is the plugin's and never the owner's. What it keeps for a project or for the owner is in `~/.servo/plugin-data/<plugin>/`, at most 16 MiB in
   one file, and for a session in the session's own folder.
+- **Servo's own commands** are on its lines, so what `job`, `agent`, `memory`, `workflow`, `automation`, `search`, and the others do needs no call of its own. A line
+  gets a token that is worth something while it runs. It is read and settled as one of the model's is, so the owner's permissions hold, and a command that
+  has to be written out on the model's line has to be written out on this one. It can ask the owner no question. A line of a built-in plugin has them only with `PluginLine::with_commands`. An installed plugin names `servo` in `servo.uses`.
+- **A context policy from outside** is a plugin that edits: it reads the conversation when a turn ends and drops, summarizes, or pins messages. The edits
+  are in the log as those of the model and of compaction are, so a resume and a replay build the same requests without the plugin.
 
 `servo plugin new` makes the folder of one, and `servo plugin check` starts one and compares what it adds with what its `package.json` says.
 
-Not there yet: providers, context policies, and sandboxes from outside (`F53`, `F85`).
+Not there yet: providers and sandboxes from outside (`F53`).
 
 ## Crate features
 

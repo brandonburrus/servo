@@ -17,7 +17,8 @@ pub type LineTap = Arc<dyn Fn(&str) + Send + Sync>;
 /// One line for `bash`, held to the owner's rules, hooks, and sandbox as a line of the
 /// model is.
 ///
-/// It has no way to call the session's own commands, and no named shell.
+/// Unless it is made [`with_commands`](Self::with_commands), it has no way to call the
+/// session's own commands. It has no named shell.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct PluginLine {
@@ -43,6 +44,9 @@ pub struct PluginLine {
     pub worktree: Option<AgentWorktree>,
     /// What it reads from standard input, which is empty otherwise.
     pub input: Option<String>,
+    /// Whether it may call the commands of the session, such as `memory` and `agent`, as a
+    /// line of the model may. It can ask the owner no question.
+    pub commands: bool,
 }
 
 /// A file that takes what a line prints.
@@ -89,6 +93,7 @@ impl PluginLine {
             file: None,
             worktree: None,
             input: None,
+            commands: false,
         }
     }
 
@@ -99,6 +104,7 @@ impl PluginLine {
         with_file => file: Option<LineFile>,
         with_worktree => worktree: Option<AgentWorktree>,
         with_input => input: Option<String>,
+        with_commands => commands: bool,
     );
 }
 

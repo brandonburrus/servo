@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use servo_agent_plugin_sdk::protocol::{ContextEntry, ContextInfo, ModelRef, MsgId, SessionId};
 use servo_agent_plugin_sdk::testing::FakeSession;
 use servo_agent_plugin_sdk::{
-    AgentState, ExitStatus, LineRan as Printed, OwnModel, OwnReply, SessionRef, SessionState,
-    SessionView, Spawned, TurnId,
+    AgentState, ContextEdit, ExitStatus, LineRan as Printed, OwnModel, OwnReply, SessionRef,
+    SessionState, SessionView, Spawned, TurnId,
 };
 
 use super::*;
@@ -100,6 +100,16 @@ impl SessionOps for Session {
         Ok(Arc::new(Small(ModelRef::new(provider, model))))
     }
 
+    async fn edit_context(&self, edit: ContextEdit) -> Result<()> {
+        self.hear(format!(
+            "{} {:?} {:?}",
+            edit.op.as_str(),
+            edit.msg_ids,
+            edit.text
+        ));
+        Ok(())
+    }
+
     async fn run_line(&self, line: PluginLine, _: &CancellationToken) -> Result<LineOutcome> {
         assert!(line.own.is_dir(), "its folder is there");
         self.hear(format!("{:?} within {:?}", line.line, line.limit));
@@ -159,6 +169,7 @@ fn world() -> World {
         ctx: state.ctx(&SessionId::from("ses_1"), temp.path(), "shop"),
         servo_home: Some(temp.path().join("home")),
         project: temp.path().join("project"),
+        commands: false,
     };
     World {
         calls,
@@ -222,6 +233,25 @@ async fn the_conversation_is_read_message_by_message() {
             {"id": "msg_2", "role": "assistant", "text": "text of msg_2"},
         ]})
     );
+}
+
+#[tokio::test]
+async fn what_the_model_still_reads_can_be_changed() {
+    let world = world();
+    let edit = |op: &str| json!({"op": op, "messages": ["msg_1"], "text": "short"});
+    for (op, text) in [
+        ("drop", "None"),
+        ("summarize", "Some(\"short\")"),
+        ("pin", "None"),
+    ] {
+        world.ask(EditContext::METHOD, edit(op)).await;
+        let heard = world.session.heard().pop().expect("it was asked");
+        assert!(heard.starts_with(op) && heard.contains("msg_1"), "{heard}");
+        assert!(heard.ends_with(text), "{heard}");
+    }
+    let nothing = json!({"messages": ["msg_1"]});
+    let refused = world.calls.answer(EditContext::METHOD, nothing).await;
+    assert!(refused.unwrap_err().to_string().contains("op is drop"));
 }
 
 #[tokio::test]
@@ -349,6 +379,7 @@ async fn what_is_kept_is_shared_as_far_as_it_was_said() {
         ctx: world.calls.ctx.clone(),
         servo_home: world.calls.servo_home.clone(),
         project: world.calls.project.join("other"),
+        commands: true,
     };
     let read = |scope: &str| json!({"scope": scope, "key": "n"});
     let there = other.answer(ReadStore::METHOD, read("user")).await;

@@ -146,6 +146,7 @@ field. A string that `run` returns is printed.
 | `session.tell(text)` | Have the model read something with its next request |
 | `session.on(event, listener)` | Hear `turn.started`, `turn.ended`, `message`, and `session.ended` |
 | `session.context()` | Read the conversation |
+| `session.dropMessages(ids)` | Change what the model still reads. Also `summarizeMessages`, `pinMessages`, and `unpinMessages` |
 | `session.status.set(text)` | Show a status, or none without `text` |
 | `session.ui.ask(question)` | Ask the person. Also `confirm`, `choose`, and `chooseSeveral` |
 | `session.models.ask({ instructions, input })` | Ask a model beside the conversation |
@@ -156,6 +157,50 @@ field. A string that `run` returns is printed.
 
 Add `prompt` to `joinSession` for a few lines that the model reads at the start of every session.
 The types in your editor describe every option.
+
+### Use what Servo already does
+
+Your plugin has the same commands as the model. Run them with `session.shell.run`:
+
+```ts
+import { joinSession } from "servo-agent-plugin-sdk";
+
+const session = await joinSession();
+const { stdout } = await session.shell.run("job list");
+await session.shell.run(`memory save staging-port 'Staging is on port 8443' <<'END'
+It is in the config of the proxy.
+END`);
+```
+
+`job`, `agent`, `memory`, `workflow`, `automation`, and `search` are all there when their feature
+is on, and so are the tools of your plugin. Each has `--help`. Your permissions hold for them as
+they do for the model. Write all of a `memory` command out on the line, with its text between
+`<<'END'` and `END`, because Servo refuses one that it cannot read before it runs.
+
+### Keep the conversation short
+
+Every message has an `id` in `session.context()`. This plugin replaces all but the last ten
+messages with a summary once the conversation fills half of what the model can read:
+
+```ts
+import { joinSession } from "servo-agent-plugin-sdk";
+
+const session = await joinSession();
+session.on("turn.ended", async () => {
+  const { messages, tokens = 0, limit = Infinity } = await session.context();
+  const old = messages.slice(0, -10);
+  if (tokens < limit / 2 || old.length === 0) return;
+  const { text } = await session.models.ask({
+    instructions: "Summarize this conversation. Keep names, paths, and decisions.",
+    input: old.map((it) => `${it.role}: ${it.text}`).join("\n\n"),
+  });
+  await session.summarizeMessages(old.map((it) => it.id), text);
+});
+```
+
+The model reads the change from its next request on. You still see every message, and the session
+keeps them. Turn Servo's own summaries off with `/compact auto off`, or both will work on the
+same conversation.
 
 ## Change it while Servo runs
 
@@ -215,6 +260,8 @@ You write `uses` yourself. It names what your plugin asks of a session:
 | `conversation` | Read the conversation, and hear each message |
 | `agents` | Start agents |
 | `shell` | Run commands in the sandbox |
+| `servo` | Use Servo's own commands on those lines, such as `memory` and `agent` |
+| `context` | Drop, summarize, and pin what the model reads |
 
 Servo holds a plugin with `adds` to both. One that adds more does not start, and a call that `uses`
 does not name fails with an error that names it. When a new version can do more, people are

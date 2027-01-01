@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::rpc::{DescribedHook, DescribedTool};
-use crate::{PickItem, SessionId};
+use crate::{ContextOp, PickItem, SessionId};
 
 /// The version of this protocol, which the SDK that Servo puts beside a plugin always has.
 pub const PROTOCOL: u32 = 1;
@@ -62,6 +62,7 @@ asks! {
         StartTurn => "session.send" -> Done,
         TellModel => "session.tell" -> Done,
         ReadContext => "session.context" -> ContextRead,
+        EditContext => "session.context.edit" -> Done,
         Rename => "session.rename" -> Done,
         Log => "session.log" -> Done,
         SetStatus => "status.set" -> Done,
@@ -217,6 +218,18 @@ message! {
         /// `user`, `assistant`, or `outside` for text that came from somewhere else.
         role: String,
         text: String,
+    }
+
+    /// Change what the model reads of the conversation from its next request on. What the
+    /// session keeps of it, and what the owner sees, stays as it is.
+    EditContext {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        op: Option<ContextOp>,
+        /// The `id` of each message.
+        messages: Vec<String>,
+        /// What is read in place of them, for `summarize`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
     }
 
     Rename { title: String, }
@@ -478,6 +491,10 @@ pub enum Uses {
     Agents,
     /// Run lines in the sandbox.
     Shell,
+    /// Change what the model reads of the conversation.
+    Context,
+    /// Have Servo's own commands, such as `memory` and `agent`, in those lines.
+    Servo,
 }
 
 impl Uses {
@@ -489,6 +506,8 @@ impl Uses {
             Self::Conversation => "conversation",
             Self::Agents => "agents",
             Self::Shell => "shell",
+            Self::Context => "context",
+            Self::Servo => "servo",
         }
     }
 
@@ -502,6 +521,7 @@ impl Uses {
                 Some(Self::Agents)
             }
             RunLine::METHOD => Some(Self::Shell),
+            EditContext::METHOD => Some(Self::Context),
             _ => None,
         }
     }
@@ -608,6 +628,20 @@ impl AskModel {
         with_model => model: Option<String>,
         with_max_output_tokens => max_output_tokens: Option<u64>,
     );
+}
+
+impl EditContext {
+    /// Do `op` with the messages that have the ids `messages`.
+    #[must_use]
+    pub fn new(op: ContextOp, messages: Vec<String>) -> Self {
+        Self {
+            op: Some(op),
+            messages,
+            ..Self::default()
+        }
+    }
+
+    with_fields!(with_text => text: Option<String>);
 }
 
 impl RunLine {

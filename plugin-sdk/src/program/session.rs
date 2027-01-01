@@ -10,10 +10,10 @@ use tokio::sync::mpsc;
 
 use super::connection::{Connection, locked};
 use crate::protocol::plugins::{
-    AgentEnded, AskModel, AskOwner, CloseCanvas, ContextRead, Happened, Joined, LineRan, Log,
-    ModelSaid, OpenCanvas, OwnerSaid, ReadContext, ReadStore, Rename, RunLine, SetStatus,
-    StartAgent, StartTurn, StopAgent, StoreScope, TellAgent, TellModel, UpdateCanvas, WaitForAgent,
-    WriteStore,
+    AgentEnded, AskModel, AskOwner, CloseCanvas, ContextRead, EditContext, Happened, Joined,
+    LineRan, Log, ModelSaid, OpenCanvas, OwnerSaid, ReadContext, ReadStore, Rename, RunLine,
+    SetStatus, StartAgent, StartTurn, StopAgent, StoreScope, TellAgent, TellModel, UpdateCanvas,
+    WaitForAgent, WriteStore,
 };
 use crate::{CancellationToken, Error, Result};
 
@@ -163,6 +163,16 @@ impl Session {
     /// As [`send`](Self::send).
     pub async fn context(&self) -> Result<ContextRead> {
         self.0.connection.ask(ReadContext::default()).await
+    }
+
+    /// Change what the model reads of the conversation from its next request on.
+    ///
+    /// # Errors
+    ///
+    /// As [`send`](Self::send), and for an id that no message has.
+    pub async fn edit_context(&self, edit: EditContext) -> Result<()> {
+        self.0.connection.ask(edit).await?;
+        Ok(())
     }
 
     /// # Errors

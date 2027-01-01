@@ -128,7 +128,8 @@ its own, the package is called, described, and versioned as its `package.json` s
 
 - **`servo.adds`** names its `tools`, `commands`, `canvases` (by title), `hooks`, and its `prompt`. Without it, this part is not installed.
   `servo plugin check --write` writes it.
-- **`servo.uses`** names what it asks of sessions: `turns`, `conversation`, `agents`, and `shell`.
+- **`servo.uses`** names what it asks of sessions: `turns`, `conversation`, `agents`, `shell`, `servo` (the session's commands on its lines),
+  and `context` (change what the model reads).
 - **The approval** shows the command line, that nothing holds the program back, what it can do in sessions, and all that it adds with the
   text for the model in full. All of it is one part of the record, so a version that differs in any of it waits for the owner.
 - **Servo holds it to that.** A program that adds something else does not start, and a call that `uses` does not name is refused. This keeps

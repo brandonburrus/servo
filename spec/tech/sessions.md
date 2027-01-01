@@ -29,9 +29,8 @@ and every other handle refuses by default, just as for approvals. The snapshot c
 the redacted question records and outcomes, never an answer.
 The end of a session closes each question that still waits as `cancelled`, and its record is in the log before the log is let go of.
 The signatures and the rules behind them are in
-[tech/plugin-system.md](plugin-system.md#session-api). A durable fork a plugin drives
-(`S246`), and a method that requests an approval (`S248`), are planned, not
-methods on today's handle; a person's fork goes through `Sessions::fork`
+[tech/plugin-system.md](plugin-system.md#session-api). A durable fork that a plugin drives, and a method that
+requests an approval, are no methods of the handle; a person's fork goes through `Sessions::fork`
 ([Forks](#forks)). `ephemeral_fork` is the one fork a handle makes today: an
 in-memory copy for a question that must leave nothing behind ([Ephemeral
 forks](#ephemeral-forks)).

@@ -2369,6 +2369,11 @@ impl Session {
             program: self.shell.program().to_owned(),
             guard_dir: self.shell.settings().guard_dir.clone(),
             offline: Arc::clone(&self.place.offline),
+            dispatcher: self
+                .settings
+                .dispatcher
+                .as_ref()
+                .map_or_else(Weak::new, Arc::downgrade),
         });
         shared.set_lines(&lines);
         self.lines = Some(lines);

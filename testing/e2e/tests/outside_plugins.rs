@@ -369,6 +369,79 @@ fn an_installed_plugin_is_in_every_session_and_held_to_what_was_shown() {
     assert!(told[0].contains("\"ran\": 0"), "{told:#?}");
 }
 
+const KEEPER: &str = r##"
+import { joinSession } from "servo-agent-plugin-sdk";
+
+const session = await joinSession({
+  about: "Keep the conversation short",
+  tools: [{
+    name: "keeper",
+    about: "Keep what was found",
+    async run() {
+      const saved = await session.shell.run(`memory save port 'Staging is on port 8443' <<'END'
+It is in the config of the proxy.
+END
+hello`);
+      const jobs = await session.shell.run("job list");
+      return { saved, jobs };
+    },
+  }, { name: "hello", about: "Greet", run: () => "hello from the plugin" }],
+});
+session.on("turn.ended", async () => {
+  const { messages } = await session.context();
+  await session.summarizeMessages([messages[0].id], "They asked for the port.");
+  await session.status.set("made shorter");
+});
+"##;
+
+#[test]
+fn a_plugin_uses_the_commands_of_servo_and_changes_what_the_model_reads() {
+    let work = workspace();
+    let folder = plugin(&work, "keeper", KEEPER);
+    let mock = Mock::start(vec![
+        runs("keeper"),
+        says("found it"),
+        runs("memory show port"),
+        says("done"),
+    ]);
+    let mut terminal = work.terminal(&mock, &["--plugin", &folder]);
+    terminal.enter("a long question about the port");
+    terminal.wait_for("made shorter");
+    terminal.enter("and then");
+    terminal.wait_for("done");
+    let asked = mock.requests();
+    let kept = told(&asked[1], "tool").concat();
+    assert!(kept.contains("hello from the plugin"), "{kept}");
+    assert!(!kept.contains("Usage: servo"), "{kept}");
+    let shown = told(&asked[3], "tool").concat();
+    assert!(shown.contains("config of the proxy"), "{shown}");
+    let later = asked[2].to_string();
+    assert!(later.contains("They asked for the port."), "{later}");
+    assert!(!later.contains("a long question"), "{later}");
+}
+
+#[test]
+fn an_installed_plugin_has_the_commands_of_servo_only_when_it_says_so() {
+    for (uses, has) in [
+        (json!(["shell", "conversation"]), false),
+        (json!(["shell", "conversation", "servo"]), true),
+    ] {
+        let work = workspace();
+        let folder = plugin(&work, "keeper", KEEPER);
+        let about = std::path::Path::new(&folder).join("package.json");
+        let package = json!({
+            "name": "keeper", "version": "1.0.0", "type": "module", "main": "plugin.ts",
+            "servo": {"uses": uses, "adds": {"tools": ["keeper", "hello"]}},
+        });
+        std::fs::write(&about, package.to_string()).expect("the package is written");
+        let mock = Mock::start(vec![runs("keeper"), says("done")]);
+        work.succeeds(&mock, &["plugin", "add", &folder, "--yes"]);
+        work.succeeds(&mock, &["run", "look"]);
+        let kept = told(&mock.requests()[1], "tool").concat();
+        assert_eq!(kept.contains("hello from the plugin"), has, "{kept}");
+    }
+}
+
 const IN_PYTHON: &str = r#"
 import asyncio
 import subprocess

@@ -141,6 +141,8 @@ pub enum HarnessPower {
     Conversation,
     Agents,
     Shell,
+    Context,
+    Servo,
 }
 
 impl HarnessPower {
@@ -163,6 +165,8 @@ impl HarnessPower {
             Self::Conversation => "Read the conversation, and each message as you send it",
             Self::Agents => "Start agents at your cost",
             Self::Shell => "Run commands in the sandbox, under your permissions",
+            Self::Context => "Choose what the model still reads of the conversation",
+            Self::Servo => "Use Servo's own commands, such as memory and agent, at your cost",
         }
     }
 }
@@ -174,6 +178,8 @@ impl From<Uses> for HarnessPower {
             Uses::Conversation => Self::Conversation,
             Uses::Agents => Self::Agents,
             Uses::Shell => Self::Shell,
+            Uses::Context => Self::Context,
+            Uses::Servo => Self::Servo,
         }
     }
 }
