@@ -59,6 +59,15 @@ describe("what a notice says", () => {
     expect([said.body, ...names(said)]).toEqual(["Stopped: the provider refused the key.", "Reply…", "Open"]);
   });
 
+  test("its picture says what the session wants, and there is none when the work is done", () => {
+    const limit = ask({ title: "Which limit?", question: question({ choices: ["a", "b"] }) });
+    const kind = (line: string, it: Ask | null) => saidOf(row(), { ...waits, line }, it, true).kind;
+    expect([kind("Needs you: permission", build), kind("Needs you: question", limit), kind("Needs you: a plan to approve", limit), kind("Needs you: keychain", null)])
+      .toEqual(["permission", "question", "plan", "permission"]);
+    const ended = (kind: "error" | "finished") => saidOf(row(), { at: "1", kind, line: "Over" }, null, true).kind;
+    expect([ended("error"), ended("finished")]).toEqual(["error", undefined]);
+  });
+
   test("hidden characters are spelled out", () => {
     const said = saidOf(row(null, "a\u202eb"), waits, { ...build, command: "rm\u202e x" }, true);
     expect(said.title + said.body).not.toContain("\u202e");

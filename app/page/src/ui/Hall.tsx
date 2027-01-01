@@ -4,6 +4,7 @@ import { BYS, type By, type Hall as Model } from "../model/hall";
 import { quickly } from "../model/manage";
 import type { Place } from "../model/place";
 import { spelled } from "../model/seen";
+import { callIn } from "../model/calls";
 import { CHATS, CHATS_SPACE, type Item, STATES, type State } from "../model/sidebar";
 import { useStore } from "../model/store";
 import { ago } from "../model/words";
@@ -15,6 +16,7 @@ import { Icon, SpaceIcon, Ui } from "./icons";
 import { NameField } from "./NameField";
 import { RowMenu, useMenuKeys } from "./RowMenu";
 import { PullIcon } from "./PullParts";
+import { CallIcon } from "./CallIcon";
 import { MARKS } from "./Sidebar";
 
 /** The page with all sessions, in the place of a conversation. */
@@ -207,6 +209,12 @@ const Where = ({ item, desk, size }: { item: Item; desk: Desk; size: number }) =
   return <><SpaceIcon icon={space.icon ?? null} color={space.color ?? null} size={size} /><span className="cut">{space.name}</span></>;
 };
 
+/** What `item` calls for, or how it stands. */
+function Marked({ item, desk }: Pick<RowProps, "item" | "desk">) {
+  const call = callIn(desk, item);
+  return call ? <CallIcon of={call.kind} /> : item.mark && MARKS[item.mark][0];
+}
+
 function Card(it: RowProps) {
   const { item, desk, open, rename } = it;
   const [own, about] = useAbout(desk, item);
@@ -231,7 +239,7 @@ function Card(it: RowProps) {
         : <h4 className="cut">{item.name}</h4>}
         {!it.showsSpace && <div className="hct">{end}</div>}
       </div>
-      <div className="hcs" style={{ color: needs ? "var(--need)" : "inherit" }}><span className="st">{item.mark && MARKS[item.mark][0]}</span><span className="cut" title={about.state}>{about.state}</span></div>
+      <div className="hcs"><span className="st"><Marked item={item} desk={desk} /></span><span className="cut" title={about.state}>{about.state}</span></div>
       {about.command && <code className={`cmd ${quick ? "all" : "clamp"}`}>{about.command}</code>}
       {about.text && <p className="hcp">{spelled(about.text)}</p>}
       <div className="hcf">
@@ -258,7 +266,7 @@ function Row(it: RowProps) {
     <div ref={own} className={`hrw ${it.isPicked ? "on" : ""}`} role="group" aria-label={item.name} style={item.isArchived ? { opacity: 0.6 } : {}}>
       <button type="button" className="hop" aria-label={`Open ${item.name}`} onClick={it.open} onContextMenu={it.menu} />
       <Check {...it} />
-      <span className="st">{item.mark && MARKS[item.mark][0]}</span>
+      <span className="st"><Marked item={item} desk={desk} /></span>
       {rename ? <span style={{ position: "relative", display: "flex" }}><NameField name={item.name} label="Name of the session" done={rename} /></span> : <span className="cut hn">{item.name}</span>}
       <span className="hw">{it.showsSpace && <Where item={item} desk={desk} size={14} />}</span>
       <span className="hb" style={{ display: "flex", alignItems: "center", gap: 6 }}>{item.pull && <PullIcon of={item.pull} isMerging={item.pull.isMerging} size={14} />}<span className="cut">{item.branch}</span></span>
