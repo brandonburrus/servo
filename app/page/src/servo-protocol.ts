@@ -2161,6 +2161,18 @@ export interface CompleteReference {
   typed: string;
 }
 
+/**
+ * Another session: see
+ * `SessionOps::complete_session`.
+ */
+export interface CompleteSession {
+  kind: "session";
+  /** Whether those of other projects count too. */
+  all?: boolean;
+  /** What was typed after the `&`, with the quote that opens a title. */
+  typed: string;
+}
+
 /** The arguments of a slash command, as the command offers them. */
 export interface CompleteArguments {
   kind: "arguments";
@@ -2179,6 +2191,7 @@ export interface CompleteArguments {
 export type Complete =
   | CompleteFile
   | CompleteReference
+  | CompleteSession
   | CompleteArguments;
 
 /**
@@ -2196,7 +2209,7 @@ export interface Completion {
   state?: GithubState | null;
   /**
    * What replaces what was typed: everything after the command's name, or everything
-   * after the `@` of a file or the `#` of a number.
+   * after the `@` of a file, the `#` of a number, or the `&` of a session.
    */
   value: string;
 }
@@ -2209,6 +2222,8 @@ export type CompletionKind =
   | "input"
   /** A file that is the value of an input. The row shows it with an `@`. */
   | "file"
+  /** Not a name, but that sessions of other projects match too. Its detail says how many. */
+  | "elsewhere"
   | NewerWord;
 
 /** The ways to finish what a person types, best first. */

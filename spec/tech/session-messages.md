@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
 
 # Messages between sessions
 
-**Status**: `session ls` and `session ask` are built. `send`, `wake <id>`, and `&` are planned, and so is all that [whose limits hold](#whose-limits-hold) says. The owner approved the [mock](https://claude.ai/artifact/4jU8UmfVXCrRCFr3vFPuii) on 2026-12-31. The [texts for the model](#what-the-model-reads) of what is planned still need approval · **Owner**: @brandonburrus
+**Status**: `session ls`, `session ask`, and `&` are built. `send` and `wake <id>` are planned, and so is all that [whose limits hold](#whose-limits-hold) says. The owner approved the [mock](https://claude.ai/artifact/4jU8UmfVXCrRCFr3vFPuii) on 2026-12-31. They approved the [texts for the model](#what-the-model-reads) of what is planned on the same day · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F231`) · **Decision**: [ADR-0172](../adr/0172-sessions-can-ask-and-message-each-other.md)
 
 Two sessions of one project often need something from each other: a decision that one of them made, or word that a shared type has changed. The model of
@@ -81,7 +81,9 @@ The owner types `&` in the prompt field, and a list titled `Sessions` opens. Let
 - **A pick writes `&"Rate limiter"`.** When two sessions have the title, or it holds a quote, the pick writes `&01K3TA`.
 - **The message goes to the session it is typed in**, with a note that tells its model which session is meant and what it can do. Servo sends nothing by itself ([ADR-0146](../adr/0146-the-model-or-the-user-acts.md)).
 - **Only a typed `&` counts**, at the start of a word, as for [`@`](agent-mentions.md#what-name-means). One that fits no session is ordinary text without a warning, since `&` is common: `&&`, `R&D`, and `a & b` open nothing.
-- It is a third sign of [`NameSource`](plugin-system.md#other-contribution-traits), after `@` and `#`.
+- **An ID** is 4 to 26 letters and digits, the first of them a `0`, as every session's ID begins. A title is what the quotes hold, on one line.
+- **The name is looked up when the turn starts**, first in the project and only then in the others. Up to 5 sessions that have the title are all named to the model. A title of a session elsewhere needs no `--all` in the message, and the line that the model is given has it.
+- It is a third sign of [`NameSource`](plugin-system.md#other-contribution-traits), after `@` and `#`, with a source in core (`core/src/others/naming.rs`).
 
 ## Whose limits hold
 
@@ -140,7 +142,7 @@ The [mock](https://claude.ai/artifact/4jU8UmfVXCrRCFr3vFPuii) has each screen fr
 
 ## What the model reads
 
-The summary, the help, the list, and what the copy is asked are in `core/src/others/`. The owner approved them word for word on 2026-12-31, so a change goes to them. What follows are drafts, which the owner approves before they merge.
+The summary, the help, the list, and what the copy is asked are in `core/src/others/`. The owner approved them word for word on 2026-12-31, so a change goes to them. What follows was approved the same way on the same day.
 
 For a session named with `&`, after the message:
 
@@ -151,6 +153,8 @@ Ask what it knows with: session ask 01K3TA "<question>"
 Tell it something with: session send 01K3TA "<message>"
 Wait until it is done with: wake 01K3TA
 ```
+
+The lines for `send` and `wake` come with those commands. A saved session `is saved and not open`, and the others `is idle` or `waits for the user`. With several sessions the lines say `one` for `it` and `<id>` for the ID, and with one of another project they end in `--all`.
 
 A message has the delimiters of every `outside.message`. A wake that fired says `Session 01K3TA finished.`, `was stopped.`, or `ended with an error.`, and then has the last reply between the same delimiters. The title is left out of Servo's own lines, because a model may have written it.
 

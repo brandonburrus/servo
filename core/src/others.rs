@@ -13,9 +13,9 @@ use servo_agent_sdk::protocol::connection::{
     AnswerEnd, AskSession, ClientKind, Hello, ReadLimits, ReadRule, SessionAnswer,
 };
 use servo_agent_sdk::{
-    ASK_PURPOSE, CommittedPayload, Error, EventPayload, Logged, ModelRef, OtherSession,
-    OtherSessions, OthersListed, PathPlaces, PermissionAccess, PermissionVerdict, Result,
-    SessionId, visit_committed,
+    ASK_PURPOSE, CommittedPayload, Completions, Error, EventPayload, Logged, ModelRef,
+    NamedSession, OtherSession, OtherSessions, OthersListed, PathPlaces, PermissionAccess,
+    PermissionVerdict, Result, SessionId, visit_committed,
 };
 
 use crate::aside::{Seed, can_be_copied};
@@ -34,11 +34,13 @@ use crate::store::{EVENTS_FILE, SessionStore};
 mod answering;
 mod command;
 mod finding;
+mod naming;
 mod saved;
 
 pub(crate) use answering::answer;
 pub(crate) use command::{COMMAND, Sessions};
 pub(crate) use finding::title_of;
+pub(crate) use naming::Named;
 
 use finding::{Finder, Scope};
 
@@ -78,6 +80,17 @@ enum Unasked {
 
 #[async_trait]
 impl OtherSessions for Others {
+    async fn named(&self, name: &str, is_id: bool) -> Result<Vec<NamedSession>> {
+        let (finder, name) = (self.finder()?, name.to_owned());
+        blocking(move || finder.named(&name, is_id)).await
+    }
+
+    async fn complete(&self, typed: &str, all: bool) -> Result<Completions> {
+        let (finder, typed, scope) = (self.finder()?, typed.to_owned(), Scope::of(all));
+        let matching = blocking(move || finder.matching(&typed, scope)).await?;
+        Ok(naming::rows(matching, scope))
+    }
+
     async fn list(&self, all: bool) -> Result<OthersListed> {
         let finder = self.finder()?;
         blocking(move || finder.list(Scope::of(all))).await

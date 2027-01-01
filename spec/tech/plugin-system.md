@@ -760,7 +760,7 @@ pub struct FrontendStart {
   #[async_trait]
   pub trait NameSource: Send + Sync + 'static {
       fn id(&self) -> &str;
-      fn sign(&self) -> NameSign { NameSign::At }            // or NameSign::Hash, for `#` and a whole number
+      fn sign(&self) -> NameSign { NameSign::At }            // or NameSign::Hash, for `#` and a whole number, or NameSign::And
       fn holds(&self, name: &str, quoted: bool) -> bool;     // by its spelling, from what it has
       async fn complete(&self, typed: &str) -> Completions;  // asked with every key, so from what it has
       async fn resolve(&self, name: &str) -> Result<Option<Reference>>;
@@ -784,7 +784,7 @@ pub struct FrontendStart {
   A source of `NameSign::Hash` is asked only about whole numbers, so `#123` is an issue where the [`github`](github.md) plugin
   is on and plain words elsewhere. It has a list of its own. `Completions::absent` says that it has nothing to name here: the list
   stays closed, and a message goes as typed with no warning. `Completions::problem` says why there are no rows, in the
-  plugin's own words, on the list's one row. A message's numbers are looked up at once, each one time, with at most 10 numbers and 10 seconds.
+  plugin's own words, on the list's one row. `NameSign::And` is for [other sessions](session-messages.md#naming-a-session), and its source is core's own. A message's numbers are looked up at once, each one time, with at most 10 numbers and 10 seconds.
 - **Slash command sources** give commands that come and go while a session runs. A plugin registers a `SlashCommandSource` with
   `Registry::slash_command_source`, and `commands()` hands out what there is now, the same `Arc` for one that did not
   change. Each name is a spelling as other commands have, a colon, and up to 128 letters, digits, and any of `_-./`, so

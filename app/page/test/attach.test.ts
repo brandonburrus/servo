@@ -189,6 +189,9 @@ describe("what a message has attached", () => {
     expect(own.loadOf("Why?").beside).toEqual([]);
     const other = draft().own;
     expect(other.took({ text, beside })).toBe(text);
+    const third = draft().own;
+    third.took({ text: "Fix it", beside: [{ from: "Notes", text: "One" }] });
+    expect(third.quotes).toEqual([{ from: "Notes", text: "One" }]);
     expect(other.loadOf(text).beside).toEqual(beside);
   });
 });

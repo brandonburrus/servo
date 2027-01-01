@@ -37,6 +37,8 @@ export interface Host {
   copiedFiles(): Promise<string[]>;
   /** Hear of files that are dropped on the window, until the answer is called. */
   drops(heard: (files: Given[]) => void, over: (isOver: boolean) => void): () => void;
+  /** The owner drags the file at `path` out of the window, so the shell goes on with that. A browser can't. */
+  drag?(path: string): void;
   openLink(url: string): void;
   reveal(path: string): void;
   /** Open a file in the app that the owner uses for text. It never runs it. */

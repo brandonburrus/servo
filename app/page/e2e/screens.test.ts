@@ -203,7 +203,7 @@ test("the list after an @ has files and agents, one heading for each, and one li
 });
 
 test("the menu of the item in the menu bar, and the quick window", async () => {
-  for (const query of ["quick=menu", "quick=menu&calm", "quick=quick"]) {
+  for (const query of ["quick=menu", "quick=menu&calm", "quick=quick", "quick=quick&quote", "quick=quick&folder"]) {
     await open(query);
     await isLevel(query);
   }

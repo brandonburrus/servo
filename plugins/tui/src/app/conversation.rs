@@ -5,7 +5,8 @@ use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::{
     Change, HookPoint, Machine, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId,
     StoppedBy, Transcript, agent_answers, asked_line, ended_caption, hook_caption, is_opening_text,
-    memory_touches, noted_agents, outside_words, skill_turns, split_mentions, wake_caption,
+    memory_touches, noted_agents, noted_sessions, outside_words, skill_turns, split_mentions,
+    wake_caption,
 };
 use servo_agent_sdk::{GrantRequest, ReasoningBlock, TextBlock};
 
@@ -1030,7 +1031,7 @@ impl Conversation {
                 content,
                 quiet: true,
                 ..
-            } => self.names_agents(&content),
+            } => self.names_noted(&content),
             EventPayload::DeveloperMessage {
                 content,
                 trigger,
@@ -1620,16 +1621,22 @@ impl Conversation {
         self.push_block(Block::Workflow(news));
     }
 
-    /// Mark the agents in the message before `note`, which names them to the model.
-    fn names_agents(&mut self, note: &str) -> bool {
+    /// Mark the agents and the sessions in the message before `note`, which names them to the
+    /// model.
+    fn names_noted(&mut self, note: &str) -> bool {
         let names: Vec<&str> = noted_agents(note).collect();
+        let sessions: Vec<&str> = noted_sessions(note).collect();
         let is_message = |block: &Block| matches!(block, Block::User { .. });
         let at = self.blocks.rposition(is_message);
-        let Some(at) = at.filter(|_| !names.is_empty()) else {
+        let Some(at) = at.filter(|_| !names.is_empty() || !sessions.is_empty()) else {
             return false;
         };
         if let Some(Block::User { text, agents, .. }) = self.blocks.get_mut(at) {
-            *agents = crate::mention::words_that_name(text, &names);
+            // Each kind comes in a note of its own.
+            let mut named = crate::mention::words_that_name(text, &names);
+            named.extend(crate::mention::words_that_name_sessions(text, &sessions));
+            agents.retain(|before| !named.contains(before));
+            agents.extend(named);
         }
         self.touch(at);
         true

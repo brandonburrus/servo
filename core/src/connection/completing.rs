@@ -18,6 +18,7 @@ pub(super) async fn complete(shared: Arc<Shared>, asked: Complete) -> Result<Com
     match asked {
         Complete::File { typed } => shared.session.complete(&typed).await,
         Complete::Reference { typed } => shared.session.complete_reference(&typed).await,
+        Complete::Session { typed, all } => shared.session.complete_session(&typed, all).await,
         Complete::Arguments { command, typed } => {
             let Some(command) = shared.surfaces.command(&command) else {
                 return Err(Error::Invalid(format!("there is no /{command}")));

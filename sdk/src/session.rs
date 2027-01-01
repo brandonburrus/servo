@@ -1241,6 +1241,15 @@ pub trait SessionOps: SessionRef {
     async fn complete_reference(&self, _typed: &str) -> Result<Completions> {
         Ok(Completions::default().with_absent(true))
     }
+
+    /// The other sessions that finish `typed`, what a person typed after an `&`: those of this
+    /// project, or with `all` of every project.
+    ///
+    /// Each value is a title in quotes, or an ID where the title names no single session. The
+    /// answer is [`absent`](Completions::absent) where there is none to name.
+    async fn complete_session(&self, _typed: &str, _all: bool) -> Result<Completions> {
+        Ok(Completions::default().with_absent(true))
+    }
 }
 
 /// What a plugin holds a project for, with [`SessionOps::hold_project`].

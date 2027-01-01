@@ -246,3 +246,114 @@ fn a_session_in_which_nothing_was_said_answers_nothing() {
     let refused = has_said_something(&[]).expect_err("there is nothing to copy");
     assert!(refused.to_string().contains("nothing was said in it yet"));
 }
+
+/// What an `&` finds, as the values of its rows and what they say.
+fn offered(finder: &Finder, typed: &str, all: bool) -> Vec<(String, String)> {
+    let scope = Scope::of(all);
+    let matching = finder.matching(typed, scope).expect("an answer");
+    let rows = naming::rows(matching, scope).rows.into_iter();
+    let mut rows: Vec<_> = rows.map(|row| (row.value, row.detail)).collect();
+    rows.sort();
+    rows
+}
+
+#[test]
+fn an_and_offers_the_sessions_of_the_project_and_says_that_there_are_others() {
+    let home = Home::new();
+    let (api, web) = (home.folder("api"), home.folder("web"));
+    let row = |value: &str, detail: &str| (value.to_owned(), detail.to_owned());
+    home.keep("01AAAAAAAA", &api, "This one", json!({}));
+    let finder = home.finder("01AAAAAAAA", &api);
+    let nothing = finder.matching("", Scope::Project).expect("an answer");
+    assert!(naming::rows(nothing, Scope::Project).absent);
+
+    home.keep("01BBBBBBBB", &api, "Rate limiter", json!({}));
+    home.keep("01CCCCCCCC", &api, "Fix \"it\"", json!({}));
+    home.keep("01DDDDDDDD", &api, "Docs", json!({}));
+    home.keep("01EEEEEEEE", &web, "Docs", json!({}));
+    home.keep("01FFFFFFFF", &web, "Limits", json!({}));
+    let nightly = json!({"automation": {"name": "nightly"}});
+    home.keep("01GGGGGGGG", &web, "Limited", nightly);
+
+    assert_eq!(
+        offered(&finder, "", false),
+        [
+            row("", "2 more"),
+            row("\"Rate limiter\"", "saved · 01BBBB"),
+            row("01CCCC", "saved · 01CCCC"),
+            row("01DDDD", "saved · 01DDDD"),
+        ]
+    );
+    let limiter = row("\"Rate limiter\"", "saved · 01BBBB");
+    assert_eq!(
+        offered(&finder, "\"LIM", false),
+        [row("", "1 more"), limiter]
+    );
+    assert_eq!(
+        offered(&finder, "\"lim", true),
+        [
+            row("\"Limits\"", "web · saved · 01FFFF"),
+            row("\"Rate limiter\"", "api · saved · 01BBBB"),
+        ]
+    );
+    assert_eq!(offered(&finder, "01cc", false)[0].0, "01CCCC");
+    let none = finder
+        .matching("nothing", Scope::Project)
+        .expect("an answer");
+    let none = naming::rows(none, Scope::Project);
+    assert!(none.rows.is_empty() && !none.absent, "the list stays");
+}
+
+/// A session that knows the others of `finder`.
+struct Asks(Finder);
+
+#[async_trait]
+impl OtherSessions for Asks {
+    async fn list(&self, all: bool) -> Result<OthersListed> {
+        self.0.list(Scope::of(all))
+    }
+
+    async fn ask(&self, _: &str, _: &str, _: bool) -> Result<String> {
+        unreachable!("naming one asks nothing")
+    }
+
+    async fn named(&self, name: &str, is_id: bool) -> Result<Vec<NamedSession>> {
+        self.0.named(name, is_id)
+    }
+}
+
+#[tokio::test]
+async fn the_model_is_told_which_sessions_a_message_names() {
+    let home = Home::new();
+    let (api, web) = (home.folder("api"), home.folder("web"));
+    home.keep("01AAAAAAAA", &api, "This one", json!({}));
+    home.keep("01BBBBBBBB", &api, "Rate limiter", json!({}));
+    home.keep("01CCCCCCCC", &web, "Rate limiter", json!({}));
+    home.keep("01DDDDDDDD", &web, "Docs", json!({}));
+    let asks = Asks(home.finder("01AAAAAAAA", &api));
+    let note = async |names: &[&str]| naming::note(names, &asks).await;
+
+    assert_eq!(
+        note(&["&\"Rate limiter\"", "&\"Rate limiter\""])
+            .await
+            .as_deref(),
+        Some(
+            "The user's message names these sessions:\n\
+             - &\"Rate limiter\" is session 01BBBB, which is saved and not open.\n\
+             Ask what it knows with: session ask 01BBBB \"<question>\""
+        ),
+        "the one of this project is meant"
+    );
+    assert_eq!(
+        note(&["&01bbbb", "&\"Docs\"", "&\"Gone\"", "&01AAAA"])
+            .await
+            .as_deref(),
+        Some(
+            "The user's message names these sessions:\n\
+             - &01bbbb is session 01BBBB, which is saved and not open.\n\
+             - &\"Docs\" is session 01DDDD, which is saved and not open.\n\
+             Ask what one knows with: session ask <id> \"<question>\" --all"
+        )
+    );
+    assert_eq!(note(&["&\"Gone\""]).await, None);
+}

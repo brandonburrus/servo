@@ -59,6 +59,7 @@ mod markdown;
 mod mention;
 mod menu;
 mod models;
+mod naming;
 mod notice;
 mod notify;
 mod numbers;

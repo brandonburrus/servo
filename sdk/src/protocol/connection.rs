@@ -1428,6 +1428,15 @@ pub enum Complete {
         /// The digits typed after the `#`.
         typed: String,
     },
+    /// Another session: see
+    /// [`SessionOps::complete_session`](crate::SessionOps::complete_session).
+    Session {
+        /// What was typed after the `&`, with the quote that opens a title.
+        typed: String,
+        /// Whether those of other projects count too.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        all: bool,
+    },
     /// The arguments of a slash command, as the command offers them.
     Arguments {
         /// The name or an alias, without the slash.
@@ -1449,6 +1458,14 @@ impl Complete {
     pub fn reference(typed: impl Into<String>) -> Self {
         Self::Reference {
             typed: typed.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn session(typed: impl Into<String>, all: bool) -> Self {
+        Self::Session {
+            typed: typed.into(),
+            all,
         }
     }
 

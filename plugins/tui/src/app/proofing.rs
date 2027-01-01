@@ -34,6 +34,7 @@ impl App {
         let marks: Marks = (self.input.unsettled())
             .map(|range| (range, Role::Dim))
             .into_iter()
+            .chain(self.others.marks(draft))
             .chain(prompt_marks(
                 draft,
                 &self.candidates,

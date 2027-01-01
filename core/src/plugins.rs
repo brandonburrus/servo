@@ -2655,6 +2655,7 @@ impl Plugin for CorePlugin {
         registry.command(std::sync::Arc::new(crate::wake::Wake));
         let home = config.host().servo_home().map(Path::to_path_buf);
         registry.command(std::sync::Arc::new(crate::others::Sessions::new(home)));
+        registry.name_source(std::sync::Arc::new(crate::others::Named));
         Ok(())
     }
 
