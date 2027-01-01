@@ -523,7 +523,7 @@ nothing: an empty line, no choice, a closed page. The command counts in `running
 | `-32010` | Not greeted, or another protocol |
 | `-32003`, `-32004`, `-32600` with `data` | The session's own refusal. `data` is its error envelope: `code`, `message`, `hint?`, `retryable`, `status?`. A failure that is not `retryable` is not retried, whatever its class |
 
-Planned calls for canvases (`F68`) are listed in [canvases](canvases.md#between-a-session-and-a-surface). They move here when they are built.
+The calls for canvases are listed in [canvases](canvases.md#between-a-session-and-a-surface).
 
 ## External plugin protocol
 
@@ -539,6 +539,8 @@ has their JSON Schemas.
 | `tool.run` | `call`, `command`, `subcommand?`, and the `arguments` that fit the tool's schema | `text`, `is_error?` |
 | `hook.run` | `call`, `subagent?`, and `at`: a `point` with what it is about | `answer`: `continue`, `change` with `text`, or `refuse` with a `reason` |
 | `command.run` | `call`, `name`, `args` as they were typed | `{}` |
+| `canvas.start` | `name`, and the `input` that a canvas is opened with | `result`, which its page gets |
+| `canvas.act` | `name`, `action`, `input`, from the page or the model | `result` |
 | `event` (told) | `event`: `turn.started`, `turn.ended` with a `reason`, `message` with its `text`, `session.ended` | |
 | `cancel` (told) | The `call` that nobody waits for any more | |
 
@@ -546,16 +548,17 @@ has their JSON Schemas.
 
 | Method | Does |
 |---|---|
-| `join` | Says what the plugin adds: `protocol`, `about`, `tools`, `hooks`, `commands`, `prompt?`. It is the first message, and is answered with the `session` once that is open |
+| `join` | Says what the plugin adds: `protocol`, `about`, `tools`, `hooks`, `commands`, `canvases`, `prompt?`. It is the first message, and is answered with the `session` once that is open |
 | `session.send`, `session.tell` | Starts a turn with a text, or has the model read it with its next request. The model reads both as the plugin's |
 | `session.context`, `session.rename`, `session.log` | Reads the conversation, names the session, and leaves a line or a warning in it |
 | `status.set` | The plugin's status, which Servo keeps, so that drawing waits for no plugin |
 | `ui.ask` | Asks the owner. `answered` is `false` when they declined or nobody is there |
 | `ui.print`, `ui.fill`, `ui.pick`, `ui.page` | Only while the slash command with the same `call` runs, on the surface where it was typed |
+| `canvas.open`, `canvas.update`, `canvas.close` | Opens one of its [canvases](canvases.md#the-canvas-of-a-plugin), gives its page other data, and closes it |
 | `models.ask` | Asks a model beside the conversation, a small one without `model`. The cost counts for the session |
 | `shell.run` | Runs a line in the session's sandbox under the owner's permissions. `problem` says why it did not run to its end |
 | `agents.start`, `agents.wait`, `agents.send`, `agents.stop` | Agents of the session |
 | `store.get`, `store.set` | A JSON value under a key, for the `session`, the `project`, or the `user` |
 
 A refused request has an error with a `message` for whoever reads it. A line that is no message ends the program, and so does one above 64 MiB.
-A hook has 60 seconds, and nothing else has a limit here.
+A hook has 60 seconds, and so has a canvas to open or to act. Nothing else has a limit here.

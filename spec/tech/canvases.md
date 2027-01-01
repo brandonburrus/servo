@@ -1,33 +1,28 @@
 ---
 type: Technical Spec
 title: Canvases
-description: "The planned canvases beside the conversation: pages the model makes and panels from plugins, the locked frame both run in, what a page may send and to whom, notes on a page, MCP Apps, and the contract for a plugin's own panel."
+description: "The canvases beside the conversation: pages the model makes and those of plugins, the locked frame both run in, the canvas command, what a page may do, and the planned sites, notes, and views of MCP servers."
 tags: [spec, tech, desktop, web, plugins, security]
 status: draft
-generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
+generated: { by: "claude-code/1.0", at: "2027-01-01T00:00:00Z" }
 ---
 
 # Canvases
 
-**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F68`, `F165`) · **Decisions**: [ADR-0085](../adr/0085-pages-and-panels-share-one-locked-frame.md), [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)
+**Status**: Pages and the canvases of plugins are built. Sites, attaching, notes, going back to an older version, and the views of MCP servers are planned, and marked so · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F68`, `F165`, `F53`) · **Decisions**: [ADR-0085](../adr/0085-pages-and-panels-share-one-locked-frame.md), [ADR-0182](../adr/0182-a-plugin-s-canvas-is-a-page-with-actions.md), [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)
 
 Some things are easier to see than to read: a chart, three layouts to choose from, a table that can be
-sorted, a pull request with its checks. A canvas shows them beside the conversation, and lets the
-owner point at them.
+sorted, a board that somebody moves cards on. A canvas shows them beside the conversation.
 
-| Kind | Made by | Where | Built |
+| Kind | Made by | Where | State |
 |---|---|---|---|
-| **Page** | The model, as an HTML file | Mac app, web interface | First (`F68`) |
-| **[Browser](browser.md)** | A website or a dev server | Mac app | Second (`F164`) |
-| **Panel** | An MCP server or a plugin | Mac app, web interface | Third (`F165`) |
+| **Page** | The model, as an HTML file | Mac app, web interface | Built (`F68`) |
+| **Canvas of a plugin** | A plugin, with a page and actions | Mac app, web interface | Built for [plugins that are programs](plugin-system.md#plugins-that-are-programs) (`F53`) and for built-in ones |
+| **[Browser](browser.md)** | A website or a dev server | Mac app | Built (`F164`) |
+| **View of an MCP server** | An MCP server | In the conversation of the Mac app and the web interface | Planned (`F165`) |
 
-This document has pages, panels, and what all three share. The browser has [its own](browser.md), and is
-a part of the Mac app.
-
-The owner chose the three kinds and their order, that a page's messages wait at the field, that each
-site is asked about, that a panel's calls follow the permission rules, and what a plugin's own panel
-can do.
+This document has all of them but the browser, which has [its own](browser.md).
 
 ## Where canvases are
 
@@ -45,104 +40,97 @@ can do.
 +--------------+--+--------------------+--+------------------------------+
 ```
 
-- **In the Mac app** each is a tab of [the panel](mac-app.md#the-window), beside `Changes` and
-  `Agents`. A tab can be moved to a window of its own.
-- **In the [Linux app](linux-app.md#canvases)** they are as in the Mac app, each in a view of its
-  own with a proxy.
-- **In the web interface** they are in the same place on a wide screen, and a screen of their own on a
-  phone, opened from the conversation.
-- **In the terminal** the conversation says `Page: Costs`. `/canvas` lists them, and opens the one
-  that is picked in the Mac app when that runs, else in the web interface. When neither is there, it
-  says how to get one.
-- **The conversation has a line for each**, where it was shown. A click opens it. This is a
-  [block](rpc.md#the-conversation-as-blocks) of a new kind, `canvas`.
-- **A canvas never takes the keyboard**, and never comes to the front over another that the owner has
-  open: its tab gets a mark. The first one of a session opens the panel. Once the owner has closed the
-  panel, it stays closed.
-- **What Servo says is outside the canvas**: its title, who made it, the sites it wants, and every
-  question. A page can draw something that looks like a question of Servo's, but never where those
-  appear.
-- **They come back with the session**, in the order they had. One that has not been in view for 5
-  minutes is unloaded, and loads again when it is shown.
-- **The app's shortcuts work** while a canvas has the keyboard.
+- **Each is a tab of [the side panel](mac-app.md#the-panel)**, beside `Changes` and `Agents`, in the Mac app and the
+  web interface alike. The tab in front has a × that closes it. What was in it stays.
+- **A `+` beside the tabs** lists what can be opened: canvases that were closed, and those of plugins. It is there
+  when there is something to open.
+- **The conversation has a line for each**, where it was shown, and a click opens it. In the terminal and on other
+  surfaces it is a [note](rpc.md#the-conversation-as-blocks), `Canvas: Costs`, and the surface that shows canvases finds the
+  name in the `canvas` of the block.
+- **A canvas never takes the keyboard**, and never comes to the front over another tab: its own gets a mark. The
+  first one of a session opens the panel.
+- **What Servo says is outside the frame**: the title, the errors, and the question about a link.
+- **Errors only count** in a line below the page. A click lists them, and another opens one with its stack. `Ask to fix`
+  puts a sentence into the message field and sends nothing. It is not there for a plugin's page.
+- **They come back with the session**, in the order they were first shown. A page starts again with what it kept when the
+  session comes into view.
+
+Planned: a window of its own for a tab, `/canvas` in the terminal, and unloading one that was not in view for 5
+minutes.
 
 ## Pages
 
 ### The `canvas` command
 
-It is one line in the model's prompt. A plugin of its own, `canvas`, provides it, and without that
-plugin there are no canvases.
+The `canvas` plugin provides it, next to `browser`. **A session has it only while an app shows canvases**, so a session in
+the terminal alone has neither the command nor its line in the prompt. Only the session that the owner talks to can use it.
+An agent cannot.
 
 ```text
-canvas show <file> [--name N] [--title T] [--site HOST]...   show an HTML file, or replace the one of that name
-canvas ls [--json]                                           name, kind, title, and whether it is in view
-canvas read <name>                                           its text as it is now, its errors, and its last state
+canvas show <file> [--name N] [--title T]   show an HTML file, or replace the page of that name
+canvas ls [<name>]                          the canvases, or what one of a plugin takes and can do
+canvas read <name>                          its text as it is now, its errors, its console, and what it keeps
 canvas close <name>
+canvas open <name> [flags]                  one of a plugin, or one that was closed
+canvas do <name> <action> [flags]           an action of a plugin's canvas
 ```
 
-- **A page is one HTML file.** Pictures, styles, and scripts that its HTML names by a relative path
-  are put into it, when they are in the same folder or below it. All of it together is at most 10 MB.
-- **Servo keeps a copy**, so the page stays as it was shown when the file changes or goes. `show` with
-  the same name replaces it in place, and the owner can go back through the last 10.
-- **Every file is read by the rules for [attachments](terminal-attachments.md)**, since the command
-  runs outside the sandbox: a path that a command may not read is refused here too. The owner's
-  [`permissions.files`](permissions.md#file-rules) hold as well, for the page and for each file that
-  is put into it: `deny` refuses, and `ask` asks before anything is read, once for all of them.
-  Servo checks this itself, so it holds without a sandbox too.
-- **It answers when the page has been drawn**, not when it was sent, or after 5 seconds:
+- **A page is one HTML file.** Pictures, styles, and scripts that its HTML names by a relative path are put into it, when
+  they are in the same folder or below it. Together they are at most 10 MB.
+- **Servo keeps a copy**, so the page stays as it was shown when the file changes or goes. `show` with the same name
+  replaces it in place once the new one is drawn. The last 10 versions are kept.
+- **Every file is read by the rules for [attachments](terminal-attachments.md)**, since the command runs outside the
+  sandbox: a path that a command may not read is refused here too, and the owner's
+  [`permissions.files`](permissions.md#file-rules) hold for the page and for each file that is put into it.
+- **It answers when the page has been drawn**, or after 5 seconds, with the first 5 errors of the page:
 
   ```
   $ canvas show costs.html --title Costs
-  Shown as "costs" in the Mac app.
-  From the page: error in line 41: rows is not defined
+  Shown as "costs".
+  From the page: ReferenceError: Can't find variable: rows
   $ canvas show costs.html
-  Saved as "costs". Nothing is open that can show it, so the owner has not seen it.
+  Saved as "costs". The user does not have this session in view, so they have not seen it yet.
   ```
 
-  The second is not a failure. The page is saved before anything else happens, and is there when an
-  app opens the session. An interrupted `show` leaves it saved.
-- **`read` says what the owner sees**: the visible text, up to 8,000 tokens with a line that says when
-  it was cut, the errors, what the page saved, and its last 100 log lines. When the page is not open
-  anywhere, it gives the text of the file and says so.
-- **Everything that comes from a page is marked as the page's**, its errors and saved state included,
-  and is redacted. An error is at most 200 characters.
-- **`ls`** has pages and panels, and browser tabs too, for which `read` points to `browser read`. With
-  `--json` each has `name`, `kind`, `title`, `version`, `in_view`, and `sites`.
-- **Exit codes**: `0` done, also when nobody saw it or the page has errors, `1` failed or refused, `2`
-  used wrongly.
-- **These only touch the session**, so [`manual`](permissions.md) and `auto` do not decide about them.
-  A site for a page is asked about in every mode.
-- **Agents do not have the command** in the first version. The session shows what they made.
+  The second is not a failure. The page is saved before anything else happens, and is there when the session comes into view.
+- **`read` says what the owner sees**: the visible text, up to 32 KiB, the errors, the last 100 lines of its console,
+  what it keeps, and what its plugin gave it. When the page is not in view, it prints the file and says so.
+- **Everything that comes from a page is marked as the page's**, and is redacted. An error is at most 200 characters.
+- **Exit codes**: `0` done, also when nobody saw it or the page has errors, `1` failed or refused, `2` used wrongly.
+- **They only touch the session**, so [`manual`](permissions.md) and `auto` do not decide about them. The exception is
+  `do` with an action that is not marked `reads`, which is decided like any command that acts.
 
-### What a page can say
+### What a page can do
 
-A page gets one small object from Servo:
+Its scripts have one small object from Servo, `servo`:
 
 ```js
-servo.attach("Option B", { layout: "b", columns: 3 });  // wait at the owner's message field
-servo.save({ sort: "cost" });                           // keep this for the next time it is shown
-servo.saved;                                            // what was kept, or null
+servo.save({ sort: "cost" });   // keep this for the next time it is shown, at most 1 MB as JSON
+servo.saved;                    // what was kept, or null
 ```
 
-- **What a page attaches waits above the message field**, as a file does, with the page's name on it.
-  It can be removed. It goes with the owner's next message or steer from that surface. **A page starts
-  no turn and sends the model nothing.** The model can look at it with `read`, as at any file.
-- **A click shows all of it, and from then on it cannot change.** What the page attaches under the
-  same label afterwards comes beside it. Until then it replaces the older one.
-- **A script can press its own buttons**, so an attachment proves nothing about the owner. The model
-  gets it after the owner's text, in a block of its own that names the page and says that it is not
-  the owner's, with anything in it that looks like the end of the block escaped.
-- **It belongs to the draft**, in the surface where it was made: it is kept with it through a change
-  of session or a crash, and another surface does not see it.
+- **What it keeps belongs to the canvas** and not to a version, so it is there after the model replaced the page.
+- **A link shows its whole address and opens only after a yes**, in the owner's own browser. A script can press a link,
+  and an address can carry something away.
+- **It follows light and dark** through `color-scheme`.
+- **A page starts no turn and sends the model nothing.** The model can look at it with `read`.
+
+### Attaching, planned
+
+`servo.attach("Option B", { layout: "b" })` is to put something at the owner's message field (`S742`):
+
+- **What a page attaches waits above the message field**, as a file does, with the page's name on it. It can be removed, and
+  goes with the owner's next message from that surface.
+- **A click shows all of it, and from then on it cannot change.** What the page attaches under the same label afterwards
+  comes beside it.
+- **A script can press its own buttons**, so an attachment proves nothing about the owner. The model gets it after the
+  owner's text, in a block of its own that says that it is the page's.
 - **Limits**: 64 KB each, 8 waiting for each canvas.
-- **What a page saves** is at most 1 MB. When it has changed since the model last had a message, the
-  owner's next one carries a fixed line that says so, and none of the content.
 
 ### Notes
 
-`Annotate`, or `⇧⌘M`, turns the pointer into a marker. The owner clicks something on the canvas, drags
-over an area, or draws on it, and types what should change. The browser has this. The other kinds of
-canvas are to get it when they are built.
+`Annotate`, or `⇧⌘M`, turns the pointer into a marker. The owner clicks something, drags over an area, or draws on it, and
+types what should change. The browser has this, and pages are to get it (`S742`).
 
 - **An annotation waits above the message field** like an attachment, with a number that is also on
   the page. At most 20 go with one message, and they can go without a word more.
@@ -163,29 +151,32 @@ canvas are to get it when they are built.
 
 ## The frame
 
-Every page and panel runs in a frame that is closed by default. The page can hold the owner's code,
-and whatever it can send, it can give away.
+Every page runs in a frame that reaches nothing. The page can hold the owner's code, and whatever it can send, it can give
+away.
 
 | Layer | Mac app | Web interface |
 |---|---|---|
-| A separate origin, with no access to Servo, its storage, or another canvas | An own address, `servo-canvas://<id>/`, and a store that is thrown away | A frame with `sandbox="allow-scripts"` |
-| A content policy that allows only what is in the page | Sent as a header | Written as the first thing in the page, with `frame-src 'self'` around it |
+| A separate origin, with no access to Servo, its storage, or another canvas | A frame with `sandbox="allow-scripts"` from an address of its own, `servo-canvas:` | The same frame, from `/frame` |
+| A content policy, `default-src 'none'`, that allows only what is in the page | A header | The same header, with `frame-ancestors 'self'` |
+| The app's own policy allows it no other frame | `frame-src servo-canvas:` | `frame-src 'self'` |
 | No way to connect directly to another computer (WebRTC) | Removed before any script runs, in every frame | Removed from the page |
-| Everything that is left goes to a proxy that refuses it | Yes | Not possible |
+| Everything that is left goes to a proxy where nobody listens | Yes, for the whole window, which needs no network | Not possible |
 
-The policy is `default-src 'none'`, with the page's own scripts and styles, and pictures and fonts
-that are in it. There is no camera, microphone, location, clipboard, download, dialog, or new
-window.
+`app/shell/frame-policy.txt` has the policy, and a test holds the two to the same one. The file in the frame is
+`app/page/public/frame.html`, which is the same few bytes for whoever asks. There is no camera, microphone, location,
+clipboard, download, dialog, worker, or new window.
 
-- **A link shows its whole address and opens only after a yes**, in the owner's own browser, for pages
-  and panels alike. A script can press a link, and an address can carry something away.
-- **Each canvas talks to Servo through a channel of its own** (a `MessagePort` that is handed over
-  once), so one cannot speak for another.
-- **In the web interface the frame's file is locked by itself**: `/frame` is sent with `sandbox
-  allow-scripts` as a header, so it has no part in Servo's address even when it is opened alone. It
-  takes its content once, and only from the page around it.
+- **Each page talks to the app through a channel of its own**, a `MessagePort` that is handed over once with the page, so one
+  cannot speak for another. The app drops what is not on its list.
+- **The frame's file is locked by itself**: the header has `sandbox allow-scripts` too, so it has no part in Servo's address
+  even when it is opened alone. It takes its content once, and only from the page around it.
+- **Scripts run from `blob:` addresses** that the frame makes of them. So an error names its line, which WebKit hides for a
+  script in the page's text.
+- **The page of a plugin runs only scripts that came with it.** None in what a script puts into the page, and no handler in an
+  attribute. Such a page shows text from anywhere, such as a commit message, and with the plugin's actions a script hidden
+  in it would have the plugin's rights.
 
-**This was tried on 2026-12-24**: with 28 ways of reaching a server in Chromium 151 and WebKit 26.5,
+**The design was tried on 2026-12-24**: with 28 ways of reaching a server in Chromium 151 and WebKit 26.5,
 of which 26 and 25 worked without the frame, and with 13 of them in the web view of macOS 26.6, of
 which 11 did. With the frame:
 
@@ -199,12 +190,14 @@ So in the web interface a page that is made to steal can still get something out
 lets a site turn those two off. Servo removes inner frames as they appear, which closed every way
 but the hidden one. The Mac app is the one to use for a page that is not trusted. Firefox was not
 tried, and nor were name lookups ahead of time (`dns-prefetch`), which carry a few dozen characters
-each and are likely open in the web interface as well. Both have to be tried before the first
-release.
+each and are likely open in the web interface as well.
 
-### Sites
+[A test](../../app/page/e2e/canvas.test.ts) runs a page with 30 ways out in the real app's page in WebKit, and a
+server that hears of none of them. Left is the same inside the Mac app's own window (`S185`), which no test can open yet.
 
-**A page reaches no site until the owner allows it.** That covers a library from a CDN, a font, and
+### Sites, planned
+
+**A page reaches no site.** To be built is that the owner can allow one (`S741`). That covers a library from a CDN, a font, and
 live data.
 
 - **What a page is kept from is listed under it**, with a button for each site: `Wants
@@ -228,179 +221,138 @@ live data.
 - **In the Mac app** the proxy lets through exactly these. A name that leads to a private address is
   refused, unless it was that address that was allowed.
 
-## Panels
+## The canvas of a plugin
 
-A panel is a page that comes from code: it can load data, and its buttons can do something. It runs
-in the same frame. There are two ways to make one, and **one language for both**: messages of [MCP
-Apps](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx),
-the open standard for this. A plugin's own panel has everything of it, and
-[more](#a-plugins-own-panel).
+A plugin brings a page and what can be done with it. It is a tab like any other, and its page runs in the same frame.
 
-### From an MCP server
+```ts
+const board = createCanvas<{ team?: string }>({
+  name: "board",
+  about: "The team's tasks by state",
+  page: "./board",                       // a folder with an index.html, or an HTML file
+  input: { type: "object", properties: { team: { type: "string" } } },
+  open: ({ team }) => tasksOf(team),     // what the page gets as servo.data
+  actions: {
+    move: { about: "Move a task", input: { ... }, run: async ({ id, to }, { canvas }) => canvas.update(await moved(id, to)) },
+    list: { about: "List the tasks", reads: true, run: () => tasks },
+  },
+});
+await joinSession({ about: "The board", canvases: [board] });
+```
 
-The `mcp` plugin says in its handshake that Servo can show such pages (`io.modelcontextprotocol/ui`,
-version `2026-01-26`), when the `canvas` plugin is there. A tool gives its ordinary answer either
-way, so a session that is open only in a terminal loses nothing: its conversation says that there is
-a panel.
+- **Three can open it**: the owner with the `+`, the model with `canvas open board --team web`, and the plugin with
+  `session.canvas.open`. What it is opened with has to fit `input`. Opened again, it gets new data in the same tab.
+- **Its page has more of `servo`**: `servo.data` and `servo.onData(listener)` for what the plugin gave it, and
+  `servo.call(action, input)`, which runs an action and answers with what it returned.
+- **The model has the same actions**, as `canvas do board move --id 3 --to done`. `canvas ls board` lists them with their
+  flags, which come from `input` as for a [tool](plugin-system.md#plugins-that-are-programs).
+- **A call from the page is not asked about.** The plugin is code that the owner started, and it could do the same without a
+  page. **A call from the model is**, unless the action `reads`.
+- **The page is read when the program starts**, so a file that a command writes later is not what runs. `/reload` reads it
+  again. What a page names has to be in its folder.
+- **An action that needs a yes each time** asks for it itself, with `session.ui.confirm`.
+- **Limits**: 60 seconds for `open` and for an action, 10 MB for the page.
+- **The model's command is one line in the prompt** however many canvases there are. `canvas ls` has the line on each.
 
-- **A tool that has a page opens it when the model calls the tool.** The model gets the tool's
-  ordinary answer, as today. A second call of the same tool uses the same tab, with the earlier ones
-  behind it.
-- **Tools that are only for the page** are left out of the command's help and refused to the model.
-  Tools that are only for the model are refused to the page.
+Planned: a canvas whose page is an address of the plugin's own server (`S1143`).
+
+A plugin in Rust implements `Canvas` (`spec`, `page`, `open`, `act`) and hands it to the `CanvasLink` of its `HostContext` with
+`offer`. The messages to a program are in the [protocol](protocols.md#external-plugin-protocol).
+
+## Views of MCP servers, planned
+
+A tool of an MCP server can bring a page ([MCP
+Apps](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx)). The owner decided on
+2026-12-31 that Servo shows these in the conversation, where the tool was called, and not as tabs, and has approved mocks of it. It
+is not to be built yet (`F165`).
+
+- **The `mcp` plugin says in its handshake** that Servo can show such pages (`io.modelcontextprotocol/ui`, version
+  `2026-01-26`), while an app that shows canvases is there. A tool gives its ordinary answer either way.
+- **A view can be pinned**, which docks it above the message field. The model is told, so it can keep the view up to date.
+- **Tools that are only for the page** are left out of the command's help and refused to the model. Tools that are only for
+  the model are refused to the page.
 
 | The page asks | Servo |
 |---|---|
 | `tools/call` | Decides it [as if the model had called it](#what-a-button-may-do), and gives the answer to the page only |
 | `resources/read` | Answers from the same server, and from no other |
-| `ui/message` | Puts it at the message field, as `servo.attach` does. It starts no turn |
+| `ui/message` | Puts it at the message field. It starts no turn |
 | `ui/update-model-context` | Keeps it, as `servo.save` does |
 | `ui/open-link` | Shows the address, and opens it in the owner's browser after a yes |
-| `ui/request-display-mode` | Answers with what it has: `inline` is not offered in this version |
-| `notifications/message` | Keeps the last 100 lines for `canvas read` |
+| `notifications/message` | Keeps the last 100 lines |
 | Camera, microphone, location, clipboard, sampling, downloads | Refuses |
 
-- **Sites** that a panel declares are one question, the first time: `Figma's panel wants to reach
-  api.figma.com and 2 more`. What it did not declare is closed, as the standard demands. The answer is
-  kept for that server and asked again when the list grows.
+- **Sites** that a view declares are one question, the first time. What it did not declare is closed, as the standard
+  demands. The answer is kept for that server and asked again when the list grows.
 - **A project's server** needs [the approval it needs today](mcp.md) before any of this.
 
 ### What a button may do
 
-A panel can press its own buttons, so a call from it is worth no more than one from the model.
+A view can press its own buttons, so a call from it is worth no more than one from the model.
 
-- **The same rules, answers, and mode decide it**, under the same name: `mcp-github
-  merge_pull_request`. What is allowed runs, what is denied does not, and the rest asks. The
-  question says that the panel asks, and not the model. The hooks for commands run as well.
-- **In `auto`** the reviewer decides, and is told that it was a panel. An answer for the session
-  that the owner gave to a panel's question holds for the model as well, and the question says so.
-- **While nobody is there** it follows `session.on_ask_detached`, and the panel is told that it waits.
+- **The same rules, answers, and mode decide it**, under the same name: `mcp-github merge_pull_request`. The question says that
+  the view asks, and not the model. The hooks for commands run as well.
+- **In `auto`** the reviewer decides, and is told that it was a view.
+- **While nobody is there** it follows `session.on_ask_detached`, and the view is told that it waits.
 - **It is in the session's log**, and the conversation shows it as a line, folded with others.
-- **A panel has 4 calls running at once**, and 60 in a minute without a click on it. What is over that
-  waits.
-
-### A plugin's own panel
-
-A plugin adds one through the SDK. Its page comes with the plugin.
-
-```rust
-pub struct CanvasSpec {
-    pub id: String,             // "board"; its name for the model is "<plugin>-board"
-    pub title: String,
-    pub description: String,    // one line, for the owner's list
-    pub entry: CanvasFiles,     // the page and its files, inside the plugin
-    pub powers: Vec<CanvasPower>, // Events, Data, Sessions
-    pub sites: Vec<String>,     // asked about, as for any panel
-}
-
-#[async_trait]
-pub trait Canvas: Send + Sync {
-    fn spec(&self) -> CanvasSpec;
-    /// The page asked for something. No permission question comes before this.
-    async fn call(&self, cx: &CanvasContext, name: &str, args: Value) -> Result<Value, CanvasError>;
-}
-
-impl Registry {
-    pub fn canvas(&mut self, canvas: Arc<dyn Canvas>);
-}
-```
-
-`CanvasContext` has the session's ID and folder, what the plugin keeps, a way to push a message to
-the page, a signal for when the panel is closed, and, once the owner allowed it, `SessionActions`.
-The page has these in addition to the standard's messages:
-
-| Message | What it does |
-|---|---|
-| `servo/call` with `name`, `args` | Runs the plugin's `call`. **Nobody is asked**, because the plugin is code that the owner installed and that could do it anyway |
-| `servo/push` | Comes from the plugin |
-| `servo/events` with `from?` | The [blocks](rpc.md#the-conversation-as-blocks) of the session as they change, and its state and cost. Redacted, as for any surface. Needs `Events` |
-| `servo/data.get`, `.set`, `.delete`, `.list` with `scope` | Values that belong to the plugin, for the `session` or the `project`. JSON, 1 MB each, 50 MB together. Needs `Data` |
-| `servo/sessions.list`, `.start`, `.send`, `.stop` | Acts on sessions. Needs `Sessions` |
-
-- **The owner opens one** with `+` in the panel or `/canvas <name>`, and a plugin's command can open
-  it for the model.
-- **Its page runs only scripts that came with the plugin.** No script in the page's text, and none
-  made from a string. A panel shows text from anywhere, such as a commit message, and with
-  `servo/call` a script hidden in it would have the plugin's rights.
-- **`Sessions` is asked about once for each plugin**: `Board wants to start, message, and stop
-  sessions`. The answer is in the user's config. Without it these calls fail, and the rest works.
-  - A session that it starts gets the stricter of the owner's default mode and this session's, with
-    this session's `ask` and `deny` entries, and is marked in the list as started by the panel. At
-    most 5 of a plugin's run at a time.
-  - It can message only a session whose mode is no looser than that of its own.
-  - A message that it sends starts a turn. The conversation and the model see it as from the panel,
-    not from the owner.
-  - It cannot answer a question, change a mode, or reach a session that is not in the same project.
-- **The model does not see a panel's buttons.** What it should be able to do is a command of the
-  plugin, as everything else is. `canvas read` gives it the text.
-- **[External plugins](protocols.md#external-plugin-protocol)** (`F53`, deferred) get the same, with
-  `canvas.call` and `canvas.push` in their protocol, once they exist. Their approval then covers it.
+- **A view has 4 calls running at once**, and 60 in a minute without a click on it.
 
 ## How it fits together
 
 ```
-page <-- messages --> app or web page <-- session connection --> canvas plugin <--> mcp or another plugin
+page <-- messages --> app or web page <-- session connection --> canvas plugin <--> another plugin
 ```
 
-- **The page speaks only to the surface around it**, which passes on what is on the lists above and
-  drops the rest. A message is at most 1 MB, and 100 each second.
-- **The canvas plugin decides**, in the session's host, so both surfaces behave the same. It holds the
-  pages and the sites. What waits at the field belongs to the surface.
-- **Every kind of panel is a `Canvas`** to it, the pages of MCP servers included: the `mcp` plugin
-  hands one over with the page, and answers `tools/call` and `resources/read` through the same
-  `call`.
-- **Files**: `<session>/plugins/canvas/`, which [no command can write](plugin-system.md) under the
-  sandbox. 100 MB for each session, where the oldest versions of a page go first. What a plugin keeps
-  for a project is in `~/.servo/canvas/`, by the project's root, and the sandbox denies reading it.
+- **The page speaks only to the surface around it**, which passes on what is on the lists above and drops the rest.
+- **The canvas plugin decides**, in the session's host, so both surfaces behave the same. It holds the pages, and other plugins
+  offer it theirs.
+- **Files**: `<session>/plugins/canvas/`, which [no command can write](plugin-system.md) under the sandbox. 100 MB for each
+  session, where the oldest versions of a page go first.
 - **A fork has no canvases**, as it has no other plugin state. **Deleting** a session deletes its own.
 
 ### Between a session and a surface
 
-These are new calls of the [session connection](protocols.md#session-connection), and `servo rpc`
-passes them on.
+These are calls of the [session connection](protocols.md#session-connection), in `protocol/src/connection/canvas.rs`, and
+`servo rpc` passes them on.
 
 | Call | From | Holds | Answer |
 |---|---|---|---|
-| `present`, and `sessions.open` and `sessions.present` of `servo rpc` | Surface | `canvases?`: which of `page`, `panel`, and `browser` it can show | As today |
-| `canvas.list` | Surface | none | For each: `name`, `kind`, `title`, `version`, `sites` with `allowed`, `wanted`, or `denied` |
-| `canvas.get` | Surface | `name`, `version?` | `html` or `files`, `allow` (sites), `saved` |
-| `canvas.message` | Both | `name`, `message`: one of the standard's or of `servo/*` | What the message asks for |
-| `canvas.site` | Surface | `name`, `site`, `allow` | `{}` |
-| `canvas.close`, `canvas.open` | Surface | `name` | `{}` |
-| `canvas.draw` | Host | `name`, `version`, `front` | `state` (`drawn`, `failed`, or `closed`), `errors` |
-| `canvas.text` | Host | `name` | `text`, `cut` |
-| `canvas.changed` | Host | `name`, and what changed | None |
+| `sessions.open` and the start of a session | Surface | `canvases`: whether it can show them | As without |
+| `canvas.offer` | Surface | `is_withdrawn?` | `{}` |
+| `canvas.list` | Surface | none | For each: `name`, `kind` (`page` or `plugin`), `title`, `about?`, `version`, `versions`, `is_open` |
+| `canvas.get` | Surface | `name`, `version?` | `version`, `html`, `saved?`, `data?` |
+| `canvas.keep` | Surface | `name`, `saved` | `{}` |
+| `canvas.call` | Surface | `name`, `action`, `input` | `result` |
+| `canvas.open`, `canvas.close` | Surface | `name` | `{}`. `canvas.open` answers once the page is drawn |
+| `canvas.draw` | Host | `name`, `version` | `is_shown`, `errors` |
+| `canvas.look` | Host | `name` | `text`, `errors`, `log` |
+| `canvas.changed`, `canvas.data` | Host | The list, or the new `data` of one | None |
 
-- **The surface that last had the session in view** is asked first. When it does not answer in 5
-  seconds, the call has failed.
-- **A session that no surface shows can still reach one.** An app that shows canvases keeps a locked
-  file with the kinds it can show in `~/.servo/run/`, as long as it runs. A session that finds one
-  sets `wants` in its row of `sessions.watch`, with a kind and a name, and the app opens it as a
-  preview. Without such a file, nothing is waited for.
+- **The surface that came last** is asked first, and the first that has the session in view answers. One that takes longer
+  than 5 seconds has not shown it.
+- **In the log** a canvas that was shown is an event of the plugin, `shown` with `name`, `title`, and `version`. A
+  [block](rpc.md#the-conversation-as-blocks) of the kind `note` has the same as `canvas`.
 
-| Where | Addition |
-|---|---|
-| `parts` in `send` and `steer`, and in `user.message` | A list of `{kind, canvas, label, data?, words?, target?, attachment_id?}`, where `kind` is `page` or `note`. Only `words` are the owner's. `target` has `role`, `text`, `selector`, and `html` |
-| Events | `canvas.shown` with `name`, `kind`, `title`, and `version`, and `canvas.closed` with `name`. `permission.remembered` gains the kind `site`, with the page's name |
-| [Blocks](rpc.md#the-conversation-as-blocks) | `canvas`, with what `canvas.shown` has |
-| SDK, for plugins | `Canvas`, `CanvasSpec`, `CanvasContext`, `Registry::canvas`, and `SessionActions`: list, start, send, and stop, each marked with the plugin |
-| SDK, from the host | `SurfaceLink`: which surfaces can show a kind, calling one, and what one sends. `ask_site(site, for, choices)`, a question of the new kind `site`. `decide(argv, origin)`, the permission check for a command that a panel wants to run. `CanvasStore::open(page, canvas)`, for the `mcp` plugin |
-| [Web interface](web.md#security) | One more file over HTTP, `/frame`, the same for everyone |
-| Sandbox | `~/.servo/canvas` can be neither read nor written |
-| Config | `canvas.sites`, and `canvas.panels.<name>` with `{"sites": {...}, "sessions": "allow"}`. Core writes the owner's answer there, as it does for a command that is always allowed. A new narrowing check, `DenyOnly`, lets a project deny and nothing else |
+Planned with sites and notes: `canvas.site`, a question of the kind `site`, `parts` in `send` and `steer`, and `canvas.sites` in
+the config with a narrowing check, `DenyOnly`, that lets a project deny and nothing else.
+
+A session that no surface shows cannot reach one. An app that shows canvases is to keep a locked file with the kinds it can
+show in `~/.servo/run/`, as long as it runs, and a session that finds one is to set `wants` in its row of `sessions.watch`.
 
 ## Failure modes
 
 | What happens | What is seen |
 |---|---|
-| A page has an error | The model gets the first 5 in the answer of `show`, and all in `read`. The owner sees a mark on the tab |
-| A page hangs or uses too much | After 10 seconds without an answer, or over 1 GB, it is unloaded, with a button that loads it again. The app goes on |
+| A page has an error | The model gets the first 5 in the answer of `show`, and all in `read`. The owner sees how many there are below the page |
+| A page is not drawn within 4.5 seconds | It is shown as it is, and the command goes on |
 | The file is too large, not HTML, or names a file it may not, also one that `permissions.files` guards | `show` fails and names it. Nothing is replaced |
+| A page keeps more than 1 MB | It is not kept, and the errors say so |
 | Two surfaces show the same canvas | Each has its own copy of the page. What is saved is shared, and the later one wins |
-| The owner sends while a page is attaching | What is there goes, and what comes later waits for the next message |
-| An MCP server ends while its panel is open | The panel stays as it is, says so, and its calls fail until the server is back |
-| A page of an MCP server speaks a newer version | Servo answers with its own, as the standard asks. One that does not answer within 10 seconds is shown as failed, with the tool's text |
-| A plugin's `call` fails or takes over 60 seconds | The page gets the error. It can be tried again |
+| A plugin fails, ends, or takes over 60 seconds | The page's call is rejected with the reason, and the model's command fails with it. It can be tried again |
+| The plugin of a canvas is not there when the session is resumed | The canvas is left out of the list |
+| The owner closes one while Servo still opens it | It stays closed |
+
+Planned: a page that hangs or uses over 1 GB is unloaded, with a button that loads it again.
 
 ## Performance targets
 
@@ -411,41 +363,38 @@ None of these is measured yet.
 | `canvas show` of a 200 KB page to its answer, with the app open | p95 at most 500 ms | End-to-end test |
 | A tab brought to the front, loaded before | p95 at most 100 ms | Interface test |
 | Memory of a page that is not in view for 5 minutes | None | Interface test |
-| A panel's call to its plugin and back, on top of the call itself | p95 at most 10 ms | Criterion bench |
+| A call of a plugin's page and back, on top of the call itself | p95 at most 10 ms | Criterion bench |
 
 ## Testing
 
-| Area | Cases |
+| Area | Where |
 |---|---|
-| Frame | A link that a script presses; `/frame` opened alone and sent a page by another site; one canvas that speaks to another; the 28 ways above and name lookups, each from the page, an inner frame, a worker, and a page that writes itself anew, in the Mac app and in three browsers. A new way out fails the build, and the ones that are known are listed in the test |
-| Pages | Shown, replaced, gone back, closed; with and without a surface; an error; a relative picture, one from outside the folder, a link that leads out, and one that a rule guards; 10 MB and more; a session resumed, forked, and deleted |
-| Attaching | From a click and from a script; removed, replaced before and after the owner looked, the 9th; kept through a change of session and a crash; with a message, a steer, and a queued one; how the model sees it for each provider API; hidden and direction characters |
-| Notes | On an element, an area, and selected text; on a page, a panel, and the browser; a page that lies about its element; by keyboard and with VoiceOver |
-| Sites | Asked, allowed, denied, by `--site`, by config, by a project's config; a redirect to another site; a name that leads to a private address; Servo's own port; after the page is replaced; headless |
-| MCP Apps | The standard's own example servers; each message of the table, before the handshake too; tools for only one side; a call in each mode, denied, and with nobody there; more sites than before; a server that ends |
-| Plugin panels | A session started from one in `manual` with an owner's mode of `all`, and a message to a looser one; each power, and each without having asked for it; script in the data that is shown; a session in another project; a message to a running session; the 6th session; both scopes of data at their limits |
-| Surfaces | The panel closed by the owner; the front tab kept; two surfaces at once; a phone; a page that imitates a question; an app that runs without having the session open; none that runs |
+| Command, store, and bundle | `plugins/canvas/src/`: shown, replaced, closed, with and without a surface, a relative file, one from outside the folder, one that is guarded, the limits |
+| A plugin's canvas | `cli/src/outside/tests.rs`, and with a real program, page, and app in `app/page/e2e/canvas.test.ts` |
+| Frame | The ways out in `app/page/e2e/canvas.test.ts`, text with a script in a plugin's data, and the policy of both surfaces in `app/page/test/canvases.test.ts` |
+| What the owner sees | `app/page/e2e/screens-panel.test.ts`, and that each click answers at once in `app/page/e2e/feedback.test.ts` |
+| Planned | Attaching, notes, sites, and the standard's own example servers, each with its slice |
 
 ## Decisions
 
 | Decision | Why |
 |---|---|
-| Three kinds: pages, a browser, and panels, in the order pages, browser, panels | The owner's choice. Pages need the shared parts, the browser is the most useful for coding, and panels come when the frame has proven itself |
+| Pages first, then the browser, then what plugins bring | The owner's choice |
 | A page is a file, and needs no program behind it | Elsewhere even a chart needs a program with all of the owner's rights |
+| Canvases are tabs of their own, with a `+` to open one | The owner's choice, after a mock with one tab for all |
+| The views of MCP servers stand in the conversation | The owner's choice. They belong to the call that they came with |
 | What a page says waits at the field, like a file | The owner's choice. It can neither spend money nor speak as the owner |
-| It cannot change once the owner has looked | Otherwise a page could show one thing and send another |
 | Each site is asked about | The owner's choice, in place of libraries that come with Servo |
-| Panels speak MCP Apps, and a plugin's own panel has more | The owner's choice of an own format beside the standard. One set of messages that grows is less to keep stable than two |
-| A panel's tool calls follow the permission rules | The owner's choice. A page that clicks by itself gains nothing |
-| A plugin's own calls are not asked about | The owner's choice. Scripts from anywhere else are kept out of such a page for that reason |
+| A plugin's canvas has actions for its page and for the model | One thing to write, as in the Copilot SDK. The model presses no buttons: commands are how it does everything |
+| What a plugin's page calls is not asked about | The owner's choice. Scripts from anywhere else are kept out of such a page for that reason |
+| The command is there only while an app is | A session in the terminal pays nothing for it in its prompt |
 | `show` answers when the page is drawn | A model that is told "opened" goes on as if it had been seen |
 | Notes on any canvas | The owner likes to point and have it attached. The words are the owner's and the rest is not |
-| No buttons for the model | Commands are how the model does everything |
 
 ## Out of scope
 
-- **Panels inside the conversation** (`inline`), and floating over other apps.
+- **Floating over other apps.**
 - **Showing Markdown, PDFs, and spreadsheets** as canvases.
 - **Sharing a page** with someone else. It can be saved as a file.
-- **A gallery of panels**, and installing one from a link.
+- **A gallery of canvases**, and installing one from a link.
 - **The parts of MCP Apps that are still a draft**, such as downloads and sampling.

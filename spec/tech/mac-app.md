@@ -82,9 +82,8 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **`⌘N` starts a session**, in the workspace of the one in view. So does the button over the
   sidebar. [A new session](#a-new-session) says what it shows.
 - **The conversation** is drawn from [blocks](rpc.md#the-conversation-as-blocks).
-- **[The panel](#the-panel)** on the right shows `Changes`, `Files`, `Agents`, `Terminal`, and `Pull requests`, each with an icon, and the pages of [widgets](widgets.md#in-the-mac-app). It
+- **[The panel](#the-panel)** on the right shows `Changes`, `Files`, `Agents`, `Terminal`, and `Pull requests`, each with an icon, the pages of [widgets](widgets.md#in-the-mac-app), and [canvases](canvases.md#where-canvases-are). It
   can be closed, made wider, and shown in the whole window. While it is narrow only the chosen one keeps its name.
-  [Canvases](canvases.md) join it later.
 - **The toolbar** has the way to what is in view, one group of buttons at the right, and, while the panel is closed, the button that opens it.
   The group has the background jobs with how many run, the branch, and `More`: what the context menu of the session has, how to create or show its pull request, and the options of that. The way starts with the workspace, then the session, then each
   agent that was entered or the inspector, and a click on a part goes back to it. An agent has its diamond before its
@@ -251,7 +250,7 @@ the toolbar, and never on the name. A setting turns icons and colors off.
 
 A chat is a session without a workspace, to ask or try something. It has the same field, model, and
 inspector, and no branch, files, terminal, browser, or pull requests. It has a panel only while there is something to show in it:
-agents, a workflow, the page of a widget, or a planned [canvas](canvases.md). A file that it names opens in the owner's editor. It works in an
+agents, a workflow, the page of a widget, or a [canvas](canvases.md). A file that it names opens in the owner's editor. It works in an
 empty folder of its own under `~/.servo/app/chats/`, without Git, which Servo makes and deletes with it
 ([ADR-0108](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md)).
 
@@ -1234,7 +1233,7 @@ reporting. A crash leaves a report on the Mac, and a menu item shows it.
 | Widgets (`S727`) | The sessions that need the owner, and what is working, in three sizes. A tap opens one. macOS lets a widget refresh every 15 minutes or so, so it says when it was last right |
 | Shortcuts, Spotlight, Siri (`S728`) | Start a session, send a message, ask what is running, and stop one, as actions for Shortcuts. Titles in Spotlight, never what was said. Speaking to Siri is offered where macOS supports it |
 | The Share menu (`S1120`) | Text, links, and pictures of other apps in the quick window. It is an extension, so it needs an app that is signed by its team |
-| [Canvases](canvases.md) (`F68`, `F164`, `F165`) | Pages that the model makes, a [browser](browser.md) that it drives, and panels from plugins, as tabs of the panel |
+| [Canvases](canvases.md) (`F68`, `F164`, `F165`) | Pages that the model makes and those of plugins, as tabs of the panel, are there. A [browser](browser.md) too. Planned are sites, notes, and the views of MCP servers in the conversation |
 | Later | The terminal's themes, changing shortcuts, and vim editing. macOS can already reassign any menu command |
 
 A widget and a share extension run in Apple's sandbox. They read a small file that the app keeps up

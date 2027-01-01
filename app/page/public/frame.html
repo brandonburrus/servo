@@ -1,0 +1,135 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Canvas</title>
+<script>
+// The frame of a canvas. It takes one page from the app around it, and becomes that page. Its policy, which
+// comes with it as a header, lets it reach nothing, and it stays in force for what is written here.
+addEventListener("message", (event) => {
+  const [port] = event.ports;
+  if (event.source !== parent || !port) return;
+  const { html, saved, data, theme, isPlugin } = event.data;
+  const errors = [], log = [], waits = new Map();
+  let calls = 0, isDrawn = false;
+  const cut = (text, most) => (text.length > most ? `${text.slice(0, most)}…` : text);
+  /** Where a script stands in the page, in place of the address that it has here. */
+  const placed = (text) => text.replace(/blob:[^\s():]+/g, "page");
+  const written = (it) => {
+    if (it instanceof Error) {
+      // WebKit's stack has no message. What called the page is this frame, which says nothing about it.
+      const lines = placed(it.stack ?? "").split("\n").filter((line) => !line.includes("addEventListener.once"));
+      const stack = lines.join("\n");
+      return stack.includes(it.message) ? stack : `${it}\n${stack}`.trim();
+    }
+    if (typeof it === "string") return it;
+    try { return JSON.stringify(it) ?? String(it); } catch { return String(it); }
+  };
+  const fails = (text) => {
+    if (errors.length < 50) errors.push(cut(text, 4000));
+    if (isDrawn) port.postMessage({ failed: cut(text, 4000) });
+  };
+  const logs = (...all) => {
+    log.push(cut(all.map(written).join(" "), 1000));
+    if (log.length > 100) log.shift();
+  };
+  for (const name of ["log", "info", "warn", "debug"]) console[name] = logs;
+  console.error = (...all) => { logs(...all); fails(all.map(written).join(" ")); };
+
+  // It can't be closed by a policy. A frame inside has one of its own, so there is none.
+  const ways = ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCIceTransport", "WebTransport"];
+  for (const name of ways) try { Object.defineProperty(window, name, { value: undefined }); } catch {}
+  const clears = (root) => {
+    const inner = () => { for (const it of root.querySelectorAll("iframe, frame, object, embed, fencedframe")) it.remove(); };
+    new MutationObserver(inner).observe(root, { childList: true, subtree: true });
+  };
+  const { attachShadow } = Element.prototype;
+  Element.prototype.attachShadow = function (how) {
+    const root = attachShadow.call(this, how);
+    clears(root);
+    return root;
+  };
+
+  // Without an origin, WebKit says of an error in a script of the page only that there was one. It says all of one
+  // that has an address from here. The empty lines in front make its lines those of the page.
+  const withAddresses = html.replace(/(<script\b)([^>]*)>([^]*?)<\/script\s*>/gi, (whole, tag, has, text, at) => {
+    const type = /\btype\s*=\s*["']?([^"'\s>]*)/i.exec(has)?.[1] ?? "";
+    if (/\bsrc\s*=/i.test(has) || !/^(|module|(text|application)\/(java|ecma)script)$/i.test(type) || !text.trim()) return whole;
+    const lines = "\n".repeat(html.slice(0, at + tag.length + has.length + 1).split("\n").length - 1);
+    return `${tag}${has} src="${URL.createObjectURL(new Blob([lines, text], { type: "text/javascript" }))}"><\/script>`;
+  });
+
+  const heard = new Set();
+  const servo = {
+    saved: saved ?? null,
+    data: data ?? null,
+    save(value) {
+      const kept = JSON.parse(JSON.stringify(value ?? null));
+      servo.saved = kept;
+      port.postMessage({ saves: kept });
+    },
+    /** Runs an action of the plugin that this canvas is from. */
+    call(action, input = {}) {
+      const id = (calls += 1);
+      port.postMessage({ calls: { id, action: String(action), input: JSON.parse(JSON.stringify(input)) } });
+      return new Promise((done, fail) => waits.set(id, { done, fail }));
+    },
+    /** Calls `hears` with what the plugin gives it to show: now, and whenever that changes. */
+    onData(hears) {
+      heard.add(hears);
+      hears(servo.data);
+      return () => heard.delete(hears);
+    },
+  };
+  Object.defineProperty(window, "servo", { value: servo });
+
+  port.onmessage = ({ data: it }) => {
+    if ("data" in it) {
+      servo.data = it.data;
+      for (const hears of heard) hears(it.data);
+    } else if (it.answer) {
+      const { id, result, problem } = it.answer;
+      const wait = waits.get(id);
+      waits.delete(id);
+      if (problem === undefined) wait?.done(result);
+      else wait?.fail(new Error(problem));
+    } else if (it.theme) {
+      themed(it.theme);
+    } else if (it.look) {
+      port.postMessage({ seen: { text: document.body?.innerText ?? "", errors, log } });
+    }
+  };
+  const themed = (theme) => {
+    // A page that knows only one of them keeps it.
+    if (/light-dark\(/.test(html)) document.documentElement.style.colorScheme = theme;
+  };
+
+  document.open();
+  // What listened before is gone with the document.
+  addEventListener("error", (it) => {
+    if (it.target !== window) return fails(`${it.target.localName} could not be loaded`);
+    fails(it.error ? written(it.error) : `${it.message}, line ${it.lineno}`);
+  }, true);
+  addEventListener("unhandledrejection", (it) => fails(written(it.reason)));
+  addEventListener("securitypolicyviolation", (it) => fails(`The page reaches nothing outside of it: ${it.blockedURI} (${it.effectiveDirective})`));
+  addEventListener("click", (it) => {
+    const link = it.composedPath().find((one) => one.localName === "a" && one.href);
+    if (!link || it.defaultPrevented) return;
+    const address = String(link.href.baseVal ?? link.href);
+    if (address.startsWith(`${document.baseURI.split("#")[0]}#`)) return;
+    it.preventDefault();
+    if (/^https?:/.test(address)) port.postMessage({ opens: address });
+  });
+  addEventListener("load", () => {
+    themed(theme);
+    setTimeout(() => {
+      isDrawn = true;
+      port.postMessage({ drawn: errors });
+    });
+  });
+  clears(document);
+  // The page of a plugin can have things done, and shows text from anywhere. So only the scripts that came with it
+  // run, which have addresses by now, and none that is part of such a text.
+  const first = isPlugin ? '<meta http-equiv="Content-Security-Policy" content="script-src blob:">' : "";
+  document.write(withAddresses.replace(/^(\s*<!doctype[^>]*>)?/i, (doctype) => doctype + first));
+  document.close();
+}, { once: true });
+</script>

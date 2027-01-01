@@ -84,7 +84,10 @@ pub(crate) enum Command {
     Config(ConfigArgs),
     VoiceRm,
     Completions(CompletionsArgs),
-    Rpc,
+    /// `servo rpc [--plugin <folder>]...`.
+    Rpc {
+        plugins: Vec<PathBuf>,
+    },
     /// With `setup`, set up a provider for the editor and end.
     Acp {
         setup: bool,
@@ -214,6 +217,11 @@ fn paths_from_here(command: &mut Command) -> Result<(), Fail> {
         }
         Command::Tui(args) => {
             for path in args.attach.iter_mut().chain(&mut args.plugins) {
+                absolute(path)?;
+            }
+        }
+        Command::Rpc { plugins } | Command::Web(WebArgs::Serve { plugins, .. }) => {
+            for path in plugins {
                 absolute(path)?;
             }
         }
@@ -2061,6 +2069,7 @@ pub(crate) fn acp_args(line: &mut Line<'_>) -> Result<Command, Fail> {
 pub(crate) enum WebArgs {
     Serve {
         port: Option<u16>,
+        plugins: Vec<PathBuf>,
     },
     /// Set the access password, or take it away.
     Password {
@@ -2075,9 +2084,23 @@ pub(crate) enum WebArgs {
     },
 }
 
-/// `servo web [--port N]`.
+/// `servo rpc [--plugin <folder>]...`.
+pub(crate) fn rpc(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut plugins = Vec::new();
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("plugin") => plugins.push(plugin_folder(line.parser)?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Rpc { plugins })
+}
+
+/// `servo web [--port N] [--plugin <folder>]...`.
 pub(crate) fn web(line: &mut Line<'_>) -> Result<Command, Fail> {
     let mut port = None;
+    let mut plugins = Vec::new();
     while let Some(arg) = line.parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
@@ -2090,7 +2113,8 @@ pub(crate) fn web(line: &mut Line<'_>) -> Result<Command, Fail> {
                     )
                 })?);
             }
-            Value(value) if port.is_none() => {
+            Long("plugin") => plugins.push(plugin_folder(line.parser)?),
+            Value(value) if port.is_none() && plugins.is_empty() => {
                 let sub = value.to_string_lossy();
                 let Some(verb) = verbs::resolve(line.verb.topic, &sub) else {
                     return Err(Fail::new(
@@ -2103,7 +2127,7 @@ pub(crate) fn web(line: &mut Line<'_>) -> Result<Command, Fail> {
             other => return Err(other.unexpected().into()),
         }
     }
-    Ok(Command::Web(WebArgs::Serve { port }))
+    Ok(Command::Web(WebArgs::Serve { port, plugins }))
 }
 
 /// `servo web password [--remove]`.
@@ -5074,7 +5098,7 @@ A page or a search that finds nothing exits 1.
 ";
 
 pub(crate) const RPC_HELP: &str = "\
-Usage: servo rpc
+Usage: servo rpc [--plugin <folder>]...
 
 Serve one app: it writes JSON-RPC 2.0 messages to standard input, one on each
 line, and reads the answers and events from standard output. With them it lists
@@ -5083,6 +5107,10 @@ own, and goes on when the app leaves it.
 
 This is for Servo's own apps, not for use by hand. The protocol can change with
 any version. In a script, use `servo run` and `servo session send`.
+
+Options:
+      --plugin <folder>  Add the plugin in this folder to the sessions that start here;
+                         repeatable
 
 Exits 2 when the app sends something that is not JSON-RPC.
 ";
@@ -5135,6 +5163,8 @@ Commands:
 Options:
       --port <N>         Listen on this port instead of 5470. A browser signs in for
                          one port. 0 takes any free one
+      --plugin <folder>  Add the plugin in this folder to the sessions that start here;
+                         repeatable
 
 Exits 1 when the port is taken.
 ";

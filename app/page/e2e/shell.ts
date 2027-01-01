@@ -14,6 +14,8 @@ const SCENES = new URL("../dist-scenes/", import.meta.url).pathname;
 const CONFIG = new URL("../../shell/tauri.conf.json", import.meta.url);
 /** The policy that the shell gives with each script of the page, for its workers. */
 const ofScripts = () => readFileSync(new URL("../../shell/script-policy.txt", import.meta.url), "utf8").trim();
+/** The policy of the frame that canvases are shown in. */
+const ofFrames = () => readFileSync(new URL("../../shell/frame-policy.txt", import.meta.url), "utf8").trim();
 const TERMINALS = new URL("../../shell/target/debug/terminals-for-tests", import.meta.url).pathname;
 const TYPES: Record<string, string> = {
   ".css": "text/css", ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".ttf": "font/ttf",
@@ -23,7 +25,7 @@ const TYPES: Record<string, string> = {
 /** The policy of the app, which may also reach this server, since that takes the place of Tauri's own calls. */
 function policy(): string {
   const { csp } = JSON.parse(readFileSync(CONFIG, "utf8")).app.security as { csp: Record<string, string> };
-  return Object.entries({ ...csp, "connect-src": "'self'" }).map(([name, from]) => `${name} ${from}`).join("; ");
+  return Object.entries({ ...csp, "connect-src": "'self'", "frame-src": "'self'" }).map(([name, from]) => `${name} ${from}`).join("; ");
 }
 
 /**
@@ -58,6 +60,7 @@ function inPage() {
     isTauri: true,
     __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
     __TAURI_INTERNALS__: {
+      convertFileSrc: () => "/frame.html",
       metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
       transformCallback: (heard: (it: unknown) => void) => {
         calls.set((last += 1), heard);
@@ -79,7 +82,7 @@ function give(folder: string, path: string, response: ServerResponse) {
   const file = join(folder, normalize(path));
   if (!existsSync(file) || !statSync(file).isFile()) return void response.writeHead(404).end();
   response.setHeader("Content-Type", TYPES[extname(file)] ?? "application/octet-stream");
-  response.setHeader("Content-Security-Policy", ofScripts());
+  response.setHeader("Content-Security-Policy", path === "/frame.html" ? ofFrames() : ofScripts());
   createReadStream(file).pipe(response);
 }
 

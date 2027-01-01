@@ -1,4 +1,4 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { Given } from "../model/attach";
 import type { Chromium, Told } from "../model/browser/views";
@@ -16,6 +16,7 @@ type Said = { lines: string[] } | { over: string };
 
 /** The Tauri shell, which runs `servo rpc` and keeps the files. */
 export class TauriHost implements Host {
+  readonly frame = convertFileSrc("", "servo-canvas");
   /** Whether the login shell gave its environment. */
   shellAnswered = true;
   /** One line after the other, because two calls may overtake each other. */

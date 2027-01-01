@@ -244,7 +244,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         Command::Version => printed(|out| out.line(version::line())),
         Command::Docs(docs_args) => ended(docs::run(docs_args)),
         Command::Completions(args) => ended(completions::run(args)),
-        Command::Rpc => ended(rpc::run(overrides)),
+        Command::Rpc { plugins } => ended(rpc::run(overrides, plugins)),
         Command::Acp { setup: true } => surface(
             "tui",
             args::TerminalArgs::for_setup(),
@@ -726,7 +726,7 @@ fn take_key(command: &Command, path: &std::path::Path) -> std::io::Result<()> {
         command,
         Command::Tui(_)
             | Command::Run(_)
-            | Command::Rpc
+            | Command::Rpc { .. }
             | Command::Acp { .. }
             | Command::Web(_)
             | Command::Session(
@@ -1081,6 +1081,7 @@ fn frontend_host(
         .with_storage(Arc::new(storage))
         .with_given_servers(manager.given().servers.clone())
         .with_browser(manager.given().browser.clone())
+        .with_canvases(manager.given().canvases.clone())
         .with_providers(Arc::new(providers::admin::Admin::of(manager)))
         .with_imports(Arc::new(imports::Admin::new(manager.given().clone())))
 }

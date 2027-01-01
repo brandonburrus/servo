@@ -7,6 +7,7 @@ import { Branches } from "./branches";
 import { type Ask, type Choice, type Question, type Rule, type Step, answerWith, askOf, widgetIn } from "./ask";
 import { toldIn } from "./told";
 import { type Steps, answered, begun, inWords, wordsIn } from "./steps";
+import { Canvases } from "./canvases";
 import { Changes, withoutSession } from "./changes";
 import type { Desk, Handoff } from "./desk";
 import { FlowRun } from "./flow-run";
@@ -92,9 +93,13 @@ interface Chosen {
 /** The parts of the side panel, in their order. The pages of widgets come after them. */
 export const TABS = ["Files", "Changes", "Terminal", "Browser", "Agents", "Workflow", "Pull requests"] as const;
 const WIDGET = "widget:";
-export type Tab = (typeof TABS)[number] | `${typeof WIDGET}${string}`;
+const CANVAS = "canvas:";
+export type Tab = (typeof TABS)[number] | `${typeof WIDGET | typeof CANVAS}${string}`;
 /** The tab with the page of the widget `name`, and the widget of a tab that is one. */
 export const tabOf = (name: string): Tab => `${WIDGET}${name}`;
+/** The tab of the canvas `name`, and the canvas of a tab that is one. */
+export const canvasTab = (name: string): Tab => `${CANVAS}${name}`;
+export const canvasOf = (tab: Tab): string | null => (tab.startsWith(CANVAS) ? tab.slice(CANVAS.length) : null);
 export const widgetOf = (tab: Tab): string | null => (tab.startsWith(WIDGET) ? tab.slice(WIDGET.length) : null);
 
 /** One session as the app shows it, or one that has not begun. */
@@ -243,6 +248,17 @@ export class Conversation extends Store {
     ask: this.inSession.ask,
     puts: (words) => this.puts(words),
     says: (text) => this.slash.sayOf("widgets", text),
+    fails: (problem) => this.stage.is !== "needs" && this.fail(problem),
+  });
+  /** The pages that the model shows, and those of plugins. An agent has none. */
+  readonly canvases: Canvases = new Canvases({
+    ask: this.inSession.ask,
+    has: () => !!this.desk.host.frame && !this.inside,
+    isInView: () => this.viewers > 0,
+    isFront: (name) => this.isPanelOpen && this.panelTab === canvasTab(name),
+    // One that comes later only marks its tab, and a panel that the owner closed stays closed.
+    shows: (name, isFirst) => isFirst && this.panel === null && !this.isPanelOpen && this.showPanel(true, canvasTab(name)),
+    goes: (name) => this.showPanel(true, canvasTab(name)),
     fails: (problem) => this.stage.is !== "needs" && this.fail(problem),
   });
   /** The session that the running command changed to. What it sends goes there. */
@@ -761,7 +777,7 @@ export class Conversation extends Store {
     this.stands({ is: "opening" });
     try {
       const what: Servo.OpenSession = {
-        ...(answers ? { answers } : {}), ...(this.browser ? { browser: true } : {}),
+        ...(answers ? { answers } : {}), ...(this.browser ? { browser: true } : {}), ...(this.desk.host.frame ? { canvases: true } : {}),
         // A tab that closed and a connection that broke look the same from there.
         ...(this.desk.host.isAway ? { on_lost: "detach" } : {}),
         ...(this.session
@@ -804,6 +820,7 @@ export class Conversation extends Store {
       this.desk.tellsWhoIsSeen();
       this.browser?.offer(handle);
       void this.browser?.recalls();
+      this.canvases.begins();
       return handle;
     } catch (error) {
       if (this.stage.is !== "needs") {
@@ -971,6 +988,7 @@ export class Conversation extends Store {
   /** When the app last had it open, before now. */
   leftAt = -Infinity;
   private close() {
+    this.canvases.ends();
     if (this.handle) this.leftAt = Date.now();
     this.handle = null;
     this.hasView = false;
@@ -1041,7 +1059,7 @@ export class Conversation extends Store {
       void this.browser.run(params as Servo.RunBrowser).then(answer);
       return true;
     }
-    return this.undoing.some((it) => it.undo.asked(method, params, answer)) || this.slash.asked(method, params, answer);
+    return this.canvases.asked(method, params, answer) || this.undoing.some((it) => it.undo.asked(method, params, answer)) || this.slash.asked(method, params, answer);
   }
 
   told(method: string, params: unknown) {
@@ -1073,6 +1091,8 @@ export class Conversation extends Store {
         if (this.inside) for (const it of this.queue) this.wasHeard(it.text);
         return this.changed();
       }
+      case "canvas.changed": return this.canvases.changes(params as Servo.Canvases);
+      case "canvas.data": return this.canvases.gives(params as Servo.CanvasData);
       case "browser.cancel": return this.browser?.cancel((params as Servo.CancelBrowser).run);
       case "state": return this.standsAs(params as Servo.State);
       case "view.agent": {
@@ -1179,14 +1199,16 @@ export class Conversation extends Store {
   get isPanelOpen() {
     return this.hasPanel && (this.panel ?? this.hasChanged);
   }
-  /** Whether there is anything to show beside it. A chat has no files, but it can have agents, a workflow, or the page of a widget. */
+  /** Whether there is anything to show beside it. A chat has no files, but it can have agents, a workflow, a canvas, or the page of a widget. */
   get hasPanel() {
-    return !this.isChat || this.hasTab("Agents") || this.hasTab("Workflow") || this.widgets.tabs.length > 0;
+    return !this.isChat || this.hasTab("Agents") || this.hasTab("Workflow") || this.widgets.tabs.length > 0 || this.canvases.open.length > 0;
   }
   /** Whether the side panel can show `tab` here. */
   hasTab(tab: Tab): boolean {
     const widget = widgetOf(tab);
     if (widget !== null) return !!this.widgets.pageOf(widget);
+    const canvas = canvasOf(tab);
+    if (canvas !== null) return !!this.canvases.of(canvas);
     switch (tab) {
       case "Agents": return !this.isChat || this.agents.length > 0;
       case "Workflow": return this.hasFlow;
@@ -1202,6 +1224,8 @@ export class Conversation extends Store {
     if (this.tab && this.hasTab(this.tab)) return this.tab;
     if (!this.isChat) return "Files";
     const [page] = this.widgets.tabs;
+    const [canvas] = this.canvases.open;
+    if (canvas && !this.hasTab("Agents") && !this.hasTab("Workflow")) return canvasTab(canvas.name);
     return !this.hasTab("Agents") && this.hasTab("Workflow") ? "Workflow" : !this.hasTab("Agents") && page ? tabOf(page.name) : "Agents";
   }
   showPanel(is: boolean, tab: Tab | null = null) {

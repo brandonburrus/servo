@@ -3,6 +3,7 @@
 
 mod brought;
 mod browser;
+mod canvases;
 mod commands;
 mod keys;
 mod look;
@@ -34,6 +35,7 @@ fn main() {
                 })
                 .build(),
         )
+        .register_uri_scheme_protocol(canvases::SCHEME, |_, request| canvases::frame(&request))
         .manage(servo::Servo::default())
         .manage(opened::Opened::default())
         .manage(brought::Waits::default())

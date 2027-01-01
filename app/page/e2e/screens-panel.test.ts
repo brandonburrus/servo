@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { look, wait } from "./app";
-import { ask, click, isLevel, open, page } from "./screens";
+import { ask, click, isLevel, open, page, until } from "./screens";
 
 /** The side panel beside a session. */
 
@@ -116,4 +116,22 @@ test("the tabs give up their names before anything beside them is cut off", asyn
   }
   expect([...fits].sort()).toEqual(["1", "2"]);
   await page.size(1440, 900);
+});
+
+test("a canvas, what went wrong in one, the ones that were closed, and the question before a link of it opens", async () => {
+  await open("scene=thought&canvas=errors");
+  await isLevel("the line of a canvas");
+  await click(".cvk");
+  await until("the page is drawn", () => !!document.querySelector(".cve"));
+  await isLevel("a canvas");
+  await click(".cvb .tx");
+  await isLevel("the errors of a canvas");
+  await click(".cvr", null, 1);
+  await isLevel("one error of a canvas");
+  await click('aside button[aria-label="Open a canvas"]');
+  await isLevel("the canvases that were closed", true);
+  await click('aside .pop [role="menuitem"]', "Release board");
+  await isLevel("the canvas of a plugin");
+  await click('aside button[aria-label="Close Release board"]');
+  await isLevel("without the canvas of the plugin");
 });

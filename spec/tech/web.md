@@ -512,10 +512,8 @@ More rules:
 
 ## What comes later
 
-[Canvases](canvases.md) (`F68`, `F165`): pages that the model makes and panels from
-plugins, in the same place as in the Mac app. What a [browser canvas](browser.md) did is listed in
-the conversation and not shown, since a page cannot hold a browser. They add one file, `/frame`,
-whose `frame-ancestors` is `'self'`.
+Sites, notes, and attaching for [canvases](canvases.md) (`F68`), which are in the same place as in the Mac app. What a
+[browser canvas](browser.md) did is listed in the conversation and not shown, since a page cannot hold a browser.
 
 ## Failure modes
 

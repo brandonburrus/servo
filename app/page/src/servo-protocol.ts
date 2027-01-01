@@ -1548,6 +1548,16 @@ export type CacheTtl =
   | "1h"
   | NewerWord;
 
+/**
+ * The page of a plugin's canvas runs one of its actions. Nobody is asked about it, because the
+ * plugin could do it without.
+ */
+export interface CallCanvas {
+  action: string;
+  input?: JsonValue;
+  name: string;
+}
+
 /** Identifies a tool call, and names its saved output file. */
 export type CallId = string;
 
@@ -1582,6 +1592,79 @@ export interface CancelSlash {
  * from there another time.
  */
 export interface CancelVoice {
+}
+
+/** What an action came to. */
+export interface CanvasCalled {
+  result?: JsonValue;
+}
+
+/** The plugin of a canvas has something new for its page. */
+export interface CanvasData {
+  data: JsonValue;
+  name: string;
+}
+
+/** What came of showing a canvas. */
+export interface CanvasDrawn {
+  /** What went wrong in the page so far, in its own words. */
+  errors?: string[];
+  /** Whether the session is in view, so that the owner can see it. */
+  is_shown?: boolean;
+}
+
+/** One canvas of the session, or one that a plugin can open. */
+export interface CanvasFacts {
+  /** What it is for, in one line, of a plugin's. */
+  about?: string | null;
+  /** Whether it has a tab. */
+  is_open: boolean;
+  kind?: CanvasKind;
+  name: string;
+  title: string;
+  /** How often its page was replaced, from 1. 0 for one that was never open. */
+  version: number;
+  /** The versions of a page that are still there, oldest first. */
+  versions?: number[];
+}
+
+/** Who made a canvas. */
+export type CanvasKind =
+  /** The model wrote it as a file. */
+  | "page"
+  /** It came with a plugin. */
+  | "plugin"
+  | NewerWord;
+
+/** Which canvas a `NoteBlock` is about, and how often its page had been replaced then. */
+export interface CanvasNote {
+  name: string;
+  title: string;
+  version: number;
+}
+
+/** The page of a canvas, which runs only in a frame that reaches nothing. */
+export interface CanvasPage {
+  /** What its plugin gave it to show. */
+  data?: JsonValue;
+  html: string;
+  /** What the page kept for the next time. */
+  saved?: JsonValue;
+  version: number;
+}
+
+export interface CanvasSeen {
+  errors?: string[];
+  /** The last lines that it wrote to its console. */
+  log?: string[];
+  /** The text of the page, when it is there. */
+  text?: string | null;
+}
+
+/** The canvases of the session. It is also sent whenever one of them is not what it was. */
+export interface Canvases {
+  /** In the order they were first opened, and then what plugins have. */
+  canvases: CanvasFacts[];
 }
 
 /** What one run may do on top of the executor's policy. */
@@ -1947,6 +2030,11 @@ export type ClientKind =
 /** Close an aside, which ends the work behind it. */
 export interface CloseAside {
   aside_id: number;
+}
+
+/** The owner closes the tab of a canvas. What was in it stays, so it can be opened again. */
+export interface CloseCanvas {
+  name: string;
 }
 
 /** Let go of the records. */
@@ -3019,6 +3107,12 @@ export interface DoctorReport {
   status: CheckStatus;
   /** What `servo --version` prints. */
   version: string;
+}
+
+/** Show this version of a canvas, and answer once it is drawn. */
+export interface DrawCanvas {
+  name: string;
+  version: number;
 }
 
 /** Drop a message that nobody has read yet, or that was not sent. */
@@ -5826,6 +5920,12 @@ export interface KeepBrowserTabs {
   kept: BrowserTabs;
 }
 
+/** Keep what a page wants to have the next time it is shown. Nothing drops it. */
+export interface KeepForCanvas {
+  name: string;
+  saved?: JsonValue;
+}
+
 /** Keep the files of a session and its agents from every cleanup, or stop that. */
 export interface KeepSession {
   id: SessionId;
@@ -5956,6 +6056,9 @@ export interface ListBranches {
   /** Whether to count the changed files as well, which takes longer in a large project. */
   changes?: boolean;
   folder: string;
+}
+
+export interface ListCanvases {
 }
 
 /**
@@ -6128,6 +6231,11 @@ export type Logo =
 
 /** Read what the owner has to know before an automation is on. */
 export interface LookAtAutomation {
+  name: string;
+}
+
+/** Read what the owner sees in a canvas. */
+export interface LookAtCanvas {
   name: string;
 }
 
@@ -6778,6 +6886,8 @@ export type NoteAbout =
 /** A line about the session itself, which `Block::text` has. */
 export interface NoteBlock {
   about: NoteAbout;
+  /** The canvas that was shown, when the line says that. */
+  canvas?: CanvasNote | null;
   /** The models that the line names, as `provider/model`. */
   models?: string[];
   /**
@@ -6844,6 +6954,11 @@ export interface Now {
  */
 export interface OfferBrowser {
   /** The browser was turned off, so the commands lose it. */
+  is_withdrawn?: boolean;
+}
+
+/** This client can show canvases, for as long as it is connected or until it takes that back. */
+export interface OfferCanvases {
   is_withdrawn?: boolean;
 }
 
@@ -6976,6 +7091,11 @@ export interface Open {
   limit?: number | null;
 }
 
+/** The owner opens a canvas, as with the + of the side panel. */
+export interface OpenCanvas {
+  name: string;
+}
+
 /**
  * Let the calls about files read the folder at `path`, which the owner chose in the app.
  *
@@ -7067,6 +7187,11 @@ export interface OpenSessionCommon {
    * offers it to each host too, with `OfferBrowser`.
    */
   browser?: boolean;
+  /**
+   * Whether this app can show canvases, for a host that starts for this. The app offers that
+   * to each host too, with `OfferCanvases`.
+   */
+  canvases?: boolean;
   /**
    * MCP servers of the app, for a host that starts for this. To replace those of one that
    * runs, and to hear what came of them, the app gives them again with
@@ -9556,6 +9681,13 @@ export interface ReadBrowserProjects {
 /** Read the tabs that a session had, for when the app was started again. */
 export interface ReadBrowserTabs {
   id: SessionId;
+}
+
+/** Read what a canvas shows. */
+export interface ReadCanvas {
+  name: string;
+  /** An older version of a page. */
+  version?: number | null;
 }
 
 /**
@@ -13843,6 +13975,13 @@ export interface SessionCalls {
   "browser.ask": { params: AskForBrowser; reply: BrowserAllowed };
   "browser.offer": { params: OfferBrowser; reply: EmptyResult };
   "budget.set": { params: SetBudget; reply: EmptyResult };
+  "canvas.call": { params: CallCanvas; reply: CanvasCalled };
+  "canvas.close": { params: CloseCanvas; reply: EmptyResult };
+  "canvas.get": { params: ReadCanvas; reply: CanvasPage };
+  "canvas.keep": { params: KeepForCanvas; reply: EmptyResult };
+  "canvas.list": { params: ListCanvases; reply: Canvases };
+  "canvas.offer": { params: OfferCanvases; reply: EmptyResult };
+  "canvas.open": { params: OpenCanvas; reply: EmptyResult };
   "changes": { params: ReadChanges; reply: ChangeSet };
   "changes.file": { params: ReadFileChanges; reply: FileDiff };
   "changes.views": { params: ReadChangeViews; reply: ChangeViews };
@@ -13917,6 +14056,8 @@ export interface SessionNotifications {
   "agent.closed": AgentClosed;
   "auto_merge.changed": AutoMergeStatus;
   "browser.cancel": CancelBrowser;
+  "canvas.changed": Canvases;
+  "canvas.data": CanvasData;
   "command.cancel": CancelCommand;
   "event": StreamItem;
   "state": State;
@@ -13944,6 +14085,8 @@ export interface AgentNotifications {
 /** What a session asks an app. Sent as `session.<method>` with {@link InSession}. */
 export interface SessionQuestions {
   "browser.run": { params: RunBrowser; reply: BrowserDone };
+  "canvas.draw": { params: DrawCanvas; reply: CanvasDrawn };
+  "canvas.look": { params: LookAtCanvas; reply: CanvasSeen };
   "command.run": { params: RunCommand; reply: CommandDone };
   "hook.run": { params: RunHook; reply: HookAnswer };
   "ui.agent": { params: ShowAgent; reply: EmptyResult };

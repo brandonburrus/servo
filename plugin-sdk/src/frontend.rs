@@ -280,6 +280,7 @@ pub struct FrontendHost {
     imports: Option<Arc<dyn ImportAdmin>>,
     given_servers: Option<GivenServers>,
     browser: Option<BrowserLink>,
+    canvases: Option<crate::CanvasLink>,
     program: Option<ProgramLink>,
     updates: Option<Arc<dyn UpdateAdmin>>,
 }
@@ -321,6 +322,7 @@ impl FrontendHost {
             imports: None,
             given_servers: None,
             browser: None,
+            canvases: None,
             program: None,
             updates: None,
         }
@@ -365,6 +367,19 @@ impl FrontendHost {
     #[must_use]
     pub fn browser(&self) -> Option<&BrowserLink> {
         self.browser.as_ref()
+    }
+
+    /// Add the apps that can show the canvases of the sessions.
+    #[must_use]
+    pub fn with_canvases(mut self, canvases: crate::CanvasLink) -> Self {
+        self.canvases = Some(canvases);
+        self
+    }
+
+    /// The apps that can show the canvases of the sessions, when the host takes them.
+    #[must_use]
+    pub fn canvases(&self) -> Option<&crate::CanvasLink> {
+        self.canvases.as_ref()
     }
 
     /// Add the way to the program whose agent the sessions are.

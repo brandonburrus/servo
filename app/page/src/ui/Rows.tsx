@@ -17,6 +17,7 @@ import { TaskCard } from "./TaskCard";
 import { Picture, Shots, StoredPicture } from "./Attached";
 import { FullOutputDialog } from "./FullOutputDialog";
 import { FixCard } from "./FixCard";
+import { CanvasCard } from "./Canvas";
 import { PlanNote } from "./PlanCard";
 import { FlowNote } from "./FlowRun";
 import { wakeIcon } from "../model/commands";
@@ -422,6 +423,7 @@ export const RowView = memo(
       }
       case "note":
         if (block.workflow) return <FlowNote at={at} block={block} />;
+        if (block.canvas) return <CanvasCard at={at} block={block} />;
         if (block.plan) return <PlanNote at={at} block={block} />;
         return <Note text={block.text} order={block.order} icon={block.about === "wake" ? wakeIcon(block.woken_by) : undefined} />;
       default: return <Note text={block.text} order={block.order} />;

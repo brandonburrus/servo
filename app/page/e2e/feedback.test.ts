@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { type App, FIELD, inApp, wait } from "./app";
+import { type App, FIELD, inApp, look, wait } from "./app";
 
 /** Servo takes this long for each answer here, so that only what the page does by itself comes sooner. */
 const SLOW = 400;
@@ -73,7 +73,9 @@ class Times {
     await settles();
   }
   async click(where: string, css: string, text?: string) {
-    const at = await this.app.hover(css, text);
+    // The panel can still slide, and a click on where the button was would miss it.
+    const at = await this.app.until(`${css} ${text ?? ""} stands still`, look, css, text ?? null, true);
+    await this.app.page.move(at);
     await wait(100);
     await this.of(`a click on ${text ?? css}`, where, () => this.app.page.click(at));
   }
@@ -156,5 +158,21 @@ test("each page of the settings shows something at once, however slow Servo is",
     const names = await settings.page.run((css) => [...document.querySelectorAll<HTMLElement>(css)].map((it) => it.innerText.trim()), pages);
     expect(names.length).toBeGreaterThan(10);
     for (const name of names.slice(1)) await times.click(".sets", pages, name);
+    times.holds();
+  }));
+
+test("each click on a canvas shows something at once, however slow Servo is", { timeout: 60_000 }, () =>
+  inApp({ files: { "costs.html": "<title>Costs</title><h1>Costs</h1>" }, replies: [{ run: ["canvas show costs.html"] }, { text: "Here it is." }] }, async (app) => {
+    await app.send("Show the costs");
+    await app.says("Here it is.");
+    await app.box(".cv.on iframe");
+    app.shell.slow = SLOW;
+    const times = new Times(app);
+    await times.click("aside", 'aside button[aria-label="Close Costs"]');
+    await times.click("aside", 'aside button[aria-label="Open a canvas"]');
+    await times.click("aside .segs", 'aside .pop [role="menuitem"]', "Costs");
+    await app.click('aside button[aria-label="Close Costs"]');
+    await settles();
+    await times.click("aside", ".cvk");
     times.holds();
   }));

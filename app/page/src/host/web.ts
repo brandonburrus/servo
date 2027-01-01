@@ -66,6 +66,7 @@ export class Out extends Error {
 /** A browser, which reaches Servo through `servo web` on a connection that it signs. */
 export class WebHost implements Host {
   readonly isAway = true;
+  readonly frame = "/frame.html";
   readonly triesAgain = true;
   /** How often it was tried since a connection held, and when the last one began. */
   private tried = 0;

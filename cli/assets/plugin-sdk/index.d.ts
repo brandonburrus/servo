@@ -13,6 +13,8 @@ export interface Plugin {
   hooks?: Hooks;
   /** Slash commands, by their names. */
   commands?: Record<string, SlashCommand>;
+  /** Pages beside the conversation, in the Servo app and the web interface. */
+  canvases?: Canvas[];
   /** What the model reads about the plugin at the start of each session. */
   prompt?: string;
 }
@@ -117,6 +119,68 @@ export interface CommandUi extends Ui {
   page(title: string, text: string): Promise<void>;
 }
 
+/**
+ * A page beside the conversation. The person opens it with the + beside the tabs, the model with
+ * `canvas open`, and the plugin with `session.canvas.open`.
+ */
+export interface Canvas<Input = any> {
+  /** Lower-case letters, digits, and hyphens. */
+  name: string;
+  /** What its tab says. */
+  title?: string;
+  /** One line on what it is for, for the person and the model. */
+  about: string;
+  /**
+   * A folder with an `index.html`, or an HTML file, in the folder of the plugin. The page
+   * reaches no network, and uses `servo` to talk to the plugin.
+   */
+  page: string;
+  /** The JSON Schema of what it can be opened with, which is an object. */
+  input?: Record<string, unknown>;
+  /** What it returns is `servo.data` in the page. */
+  open?(input: Input, context: CanvasContext): unknown;
+  /** What the page can do with `servo.call`, and the model with `canvas do`, by their names. */
+  actions?: Record<string, CanvasAction>;
+}
+
+export interface CanvasAction {
+  /** One line on what it does. */
+  about: string;
+  /** The JSON Schema of its input, which is an object. */
+  input?: Record<string, unknown>;
+  /** It changes nothing, so the person is not asked when the model uses it. */
+  reads?: boolean;
+  /** What it returns goes to whoever ran it, as JSON. */
+  run(input: any, context: CanvasContext): unknown;
+}
+
+export interface CanvasContext {
+  session: Session;
+  /** The canvas that it is about. */
+  canvas: {
+    /** Give the page other data. */
+    update(data: unknown): Promise<void>;
+    close(): Promise<void>;
+  };
+}
+
+/** Define a canvas, with `Input` as the type of what it is opened with. */
+export function createCanvas<Input = Record<string, any>>(canvas: Canvas<Input>): Canvas;
+
+/** `servo` in the page of a canvas. */
+export interface CanvasPage<Data = any, Saved = any> {
+  /** What the plugin gave it last. */
+  readonly data: Data | null;
+  /** Calls `listener` with the data now, and each time that it changes. */
+  onData(listener: (data: Data | null) => void): () => void;
+  /** Runs an action of the plugin. */
+  call(action: string, input?: unknown): Promise<any>;
+  /** What the page kept with `save`, in this session. */
+  readonly saved: Saved | null;
+  /** Keep this, as JSON, for the next time that the page is shown. */
+  save(value: Saved): void;
+}
+
 export interface Events {
   "turn.started": {};
   /** `reason` is `completed`, or why the turn did not get to its end. */
@@ -193,6 +257,14 @@ export interface Session {
       task: string,
       options?: { label?: string; model?: string; instructions?: string; readOnly?: boolean },
     ): Promise<Agent>;
+  };
+  /** The canvases of the plugin, by their names. */
+  canvas: {
+    /** Open one, in an app that has the session open. */
+    open(name: string, input?: Record<string, unknown>): Promise<void>;
+    /** Give the page of an open one other data. */
+    update(name: string, data: unknown): Promise<void>;
+    close(name: string): Promise<void>;
   };
   /** What the plugin keeps, as JSON: for the session, the project, or all sessions. */
   store: { session: Store; project: Store; user: Store };

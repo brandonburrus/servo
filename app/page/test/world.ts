@@ -28,11 +28,11 @@ export class NodeHost implements Host {
   gone: Promise<void> = Promise.resolve();
   /** What the owner picks in the dialog of the system. */
   chosen: string | null = null;
-  constructor(private readonly program: string, readonly env: NodeJS.ProcessEnv, readonly folder: string) {
+  constructor(private readonly program: string, readonly env: NodeJS.ProcessEnv, readonly folder: string, private readonly args: string[] = []) {
     mkdirSync(folder, { recursive: true });
   }
   async start(heard: (lines: string[]) => void, over: (said: string) => void) {
-    const child = spawn(this.program, ["rpc"], { env: this.env, cwd: this.folder });
+    const child = spawn(this.program, ["rpc", ...this.args], { env: this.env, cwd: this.folder });
     this.child = child;
     let said = "";
     child.stderr.on("data", (it) => (said = (said + it).slice(-4096)));

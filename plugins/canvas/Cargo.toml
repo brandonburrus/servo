@@ -1,6 +1,6 @@
 [package]
 name = "servo-agent-plugin-canvas"
-description = "Servo agent harness canvas built-in plugin: the browser that the model uses in an app"
+description = "Servo agent harness canvas built-in plugin: the pages and the browser that the model uses in an app"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,14 +12,15 @@ license = "FSL-1.1-MIT"
 [dependencies]
 async-trait.workspace = true
 base64.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 servo-agent-plugin-sdk = { workspace = true, features = ["helpers"] }
-tokio = { workspace = true, features = ["io-util"] }
+tokio = { workspace = true, features = ["io-util", "time"] }
 
 [dev-dependencies]
 # Tests construct registries and session state with the host-side SDK APIs.
-serde_json.workspace = true
 servo-agent-plugin-sdk = { workspace = true, features = ["host", "testing"] }
+tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]

@@ -12,6 +12,8 @@ import type { Shells } from "./terminals";
 export interface Host {
   /** Set in a browser: nothing can open on the computer that Servo runs on, and there is no window of its own. */
   readonly isAway?: boolean;
+  /** The address of `public/frame.html`, which comes with a policy of its own and holds one canvas. */
+  readonly frame?: string;
   /** The browsers that are signed in, where this is one of them. */
   readonly browsers?: BrowsersHost;
   /** Whether `start` itself waits and tries until it gets through, so that no loss is the last one. */

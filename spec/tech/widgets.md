@@ -110,7 +110,7 @@ Where widgets can't run, which is `servo run`, agents, and a system without the 
 ## Open
 
 - Whether an [Agent Plugin](agent-plugins.md) may carry a widget. The answer is no until widgets have been in use for a while.
-- Whether a page of a widget and a [panel](canvases.md#panels) of the Mac app become one thing. A panel is a web page, and a widget's page is rows.
+- Whether a page of a widget and a [canvas](canvases.md#the-canvas-of-a-plugin) of the Mac app become one thing. A canvas is a web page, and a widget's page is rows.
 
 ## Testing
 
