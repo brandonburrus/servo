@@ -77,6 +77,8 @@ export class Desk extends Store implements Listener {
   private rows = new Map<string, Servo.SessionRow>();
   private workspaces: Servo.Workspace[] = [];
   private seen = new Map<string, number>();
+  /** The models that were found in each folder the last time. */
+  readonly offers = new Map<string, Servo.ModelOffers>();
   private whole = new Set<string>();
   private drafts: Record<string, string> = {};
   /** What the owner typed into files of a project and did not save. */

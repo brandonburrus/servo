@@ -151,6 +151,12 @@ export class Conversation extends Store {
   hasSilentReviewer = false;
   /** The mode that it starts in when the owner chooses none. */
   usualMode: Servo.PermissionMode | null = null;
+  /** Whether Servo has said so, or could not. */
+  private hasUsual = false;
+  /** Its mode is not known yet, and will be in a moment. */
+  get isModeComing() {
+    return !this.now.mode && (this.isNew ? !this.hasUsual : this.stage.is === "opening");
+  }
   context: Servo.ContextUse | null = null;
   spending: Servo.SpendingTotals | null = null;
   /** What a message does during a turn when nothing else is said. */
@@ -2334,9 +2340,16 @@ export class Conversation extends Store {
 
   /** The models that this session could ask. */
   offers(): Promise<Servo.ModelOffers> {
-    return this.handle && this.hasView
-      ? this.server.askIn(this.handle, "session.models", {})
-      : this.server.ask("models.list", { cwd: this.folder });
+    if (this.handle && this.hasView) return this.server.askIn(this.handle, "session.models", {});
+    const { folder } = this;
+    return this.server.ask("models.list", { cwd: folder }).then((it) => {
+      this.desk.offers.set(folder ?? "", it);
+      return it;
+    });
+  }
+  /** Those that were found in its folder the last time, to show until they are read again. */
+  get knownOffers(): Servo.ModelOffers | null {
+    return this.desk.offers.get(this.folder ?? "") ?? null;
   }
 
   /** Read what it starts with, as long as it has not begun. */
@@ -2346,6 +2359,7 @@ export class Conversation extends Store {
     this.server.call("config.app", { cwd: this.folder }, (it) => {
       if (cwd !== this.cwd) return;
       this.usualMode = (it instanceof Problem ? null : it.permission_mode) ?? null;
+      this.hasUsual = true;
       this.changed();
     });
   }
@@ -2364,6 +2378,7 @@ export class Conversation extends Store {
     this.files.touch();
     this.changes.starts();
     this.usualMode = null;
+    this.hasUsual = false;
     this.attachments.moves();
     if (this.draft) return this.wrote(this.draft);
     this.restore(this.desk.draftOf(this.desk.draftKey(this)));
