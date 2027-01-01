@@ -146,7 +146,9 @@ it("leaves shortcuts with ⌘ to the app, and types what Option makes on a Mac",
   expect(typedBy(key("@", { altKey: true }), true)).toBe("@");
   expect(typedBy(key("@", { altKey: true }), false)).toBeNull();
   expect(typedBy(key("ArrowLeft", { altKey: true }), true)).toBeNull();
-  expect(isOfApp(key("k", { metaKey: true }))).toBe(true);
-  expect(isOfApp(key("`", { ctrlKey: true, code: "Backquote" }))).toBe(true);
-  expect(isOfApp(key("c", { ctrlKey: true }))).toBe(false);
+  expect(isOfApp(key("k", { metaKey: true }), true)).toBe(true);
+  expect(isOfApp(key("`", { ctrlKey: true, code: "Backquote" }), true)).toBe(true);
+  expect(isOfApp(key("c", { ctrlKey: true }), true)).toBe(false);
+  expect(isOfApp(key("c", { ctrlKey: true }), false)).toBe(false);
+  expect(isOfApp(key("C", { ctrlKey: true, shiftKey: true }), false)).toBe(true);
 });

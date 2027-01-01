@@ -196,9 +196,19 @@ span.tx.why:hover{background:none}
 /* macOS takes the buttons away in full screen, and the shell says so. */
 .full .tls{display:none}.full .sv{--clear:12px}
 /* Then the sidebar's button is over the icon of the search below it, 32 from the window's edge, and stays there when the sidebar is hidden. */
-.full .side1>.strip{padding-left:calc(16px - 16px*var(--fit))!important}.full header>.strip:first-child>:first-child{margin-left:calc(10px - 16px*var(--fit))!important}
+:is(.full,.bare) .side1>.strip{padding-left:calc(16px - 16px*var(--fit))!important}:is(.full,.bare) header>.strip:first-child>:first-child{margin-left:calc(10px - 16px*var(--fit))!important}
 .tls{display:flex;flex:none;width:max(90px/var(--zoom) - 38px,0px);height:0;align-items:center;gap:calc(8px/var(--zoom))}
 .tls .tl{flex:none;width:calc(12px/var(--zoom));height:calc(12px/var(--zoom));position:relative;left:calc(26px/var(--zoom) - 26px)}
+/* Where the page draws the window's buttons: 24 points each, 8 apart, 12 from the edge, and as large at any zoom. */
+.sv{--ends:0px}.own .sv{--ends:calc((var(--rights)*32px + 8px)/var(--zoom));--clear:calc((var(--lefts)*32px + 12px)/var(--zoom))}.bare .sv{--clear:12px}
+.own:not(.full) .in:has(>.slot.panel:not(.shut)) main{--ends:0px}
+.wbs{position:absolute;z-index:4;top:0;height:var(--strip);display:flex;align-items:center;gap:calc(8px/var(--zoom))}.wbs.right{right:calc(12px/var(--zoom))}.wbs.left{left:calc(16px/var(--zoom))}
+.wbs button{display:flex;align-items:center;justify-content:center;width:calc(24px/var(--zoom));height:calc(24px/var(--zoom));border-radius:50%;background:var(--fill);color:var(--ink)}.wbs button:hover{background:var(--fill2)}.wbs button:active{background:var(--thumb)}.wbs svg{width:calc(16px/var(--zoom));height:calc(16px/var(--zoom))}
+.own .tls{width:calc(var(--lefts)*32px/var(--zoom))}.own .tl,.bare .tls{display:none}
+.full .wbs{display:none}.full .sv{--ends:0px}
+/* There is no frame around it either, so the window ends with a line. */
+.own:not(.full) .sv:after{content:"";position:fixed;inset:0;z-index:9;pointer-events:none;box-shadow:inset 0 0 0 1px var(--hair)}
+.own .steps{padding-right:calc(20px + var(--ends))}
 /* How many agents work, over the message field */
 .agents{position:absolute;right:24px;top:-36px;display:flex!important;align-items:center;gap:7px;height:28px;padding:0 12px 0 11px!important;border-radius:14px;font-size:12.5px!important;line-height:18px!important;color:var(--dim)!important;visibility:hidden;opacity:0;transition:opacity calc(var(--t)*120ms) linear,visibility 0s calc(var(--t)*120ms)}.agents[data-on=true]{visibility:visible;opacity:1;transition-delay:0s}.agents b{color:var(--ink);font-weight:600}.dock:has(.lst.open) .agents{visibility:hidden;opacity:0}
 /* `.crumb` says how it is laid out, which would keep the project's name in a narrow conversation, where the title needs the room. */

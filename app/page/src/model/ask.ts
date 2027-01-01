@@ -3,6 +3,7 @@ import { daysOld, isOld } from "./browser/age";
 import { flowTitle } from "./flows";
 import { type Range, hasHidden, short, spelled, spelledWith } from "./seen";
 import { capital, sentence, sized } from "./words";
+import { HERE } from "./system";
 
 export interface Choice {
   kind: "no" | "always" | "session" | "once";
@@ -453,7 +454,7 @@ function listens(
   if (it.agent) ask.reasons.push(`Agent ${spelled(it.agent.id)} (${spelled(it.agent.label)})`);
   const dir = it.agent?.dir ?? call?.dir;
   if (dir) ask.reasons.push(`In ${spelled(short(dir))}`);
-  ask.reasons.push("Programs on this Mac can then connect to it");
+  ask.reasons.push(`Programs on ${HERE} can then connect to it`);
   ask.choices = choices;
   return ask;
 }

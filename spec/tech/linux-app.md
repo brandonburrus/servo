@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Linux app
 
-**Status**: Approved by the owner on 2027-01-01, being built. How the window looks waits for a mock that they approve · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2027-01-01, being built. The owner approved how the window looks. Notifications, the package, and updates are still to come · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F160`) · **Decisions**: [ADR-0189](../adr/0189-the-linux-app-is-the-mac-app-s-shell.md), [ADR-0088](../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [ADR-0150](../adr/0150-the-mac-app-is-a-tauri-app.md)
 
 The [Mac app](mac-app.md) built for Linux: the same page in `app/page`, and the same [Tauri](https://tauri.app) shell in
@@ -32,7 +32,7 @@ page  <-- Tauri -->  shell  <-- stdin and stdout -->  servo rpc  <-->  a host fo
 | What the page asks for | On the Mac | On Linux |
 |---|---|---|
 | Sessions, the login shell, terminals, drafts, settings, chosen and dropped files | Shared code | The same |
-| The window | The title bar of macOS with its buttons | No title bar of the system. The page draws the buttons where the desktop has them |
+| The window | The title bar of macOS with its buttons | No title bar of the system. The page draws the buttons that the desktop has (`gtk-decoration-layout`), at the end where it has them |
 | Menus | The menu bar | None. Every command is in the page, with its key |
 | Files that were copied | `NSPasteboard` | GTK's clipboard |
 | Show a file, or open it as text | `open -R`, `open -t` | The file manager over D-Bus, or else the folder. The desktop's app for plain text |
@@ -47,7 +47,7 @@ page  <-- Tauri -->  shell  <-- stdin and stdout -->  servo rpc  <-->  a host fo
 - **One window and the settings**, as on the Mac.
 - **It starts once.** A second start, also through [`servo app`](#carrying-servo) with a folder, goes to the window that is open.
   The first one is found over the session's D-Bus. Without that each start is an app of its own.
-- **Closing the window ends the app and no session.** It does not ask. The sessions go on in
+- **Closing the window ends the app and no session.** It asks only when a command runs in one of its terminals, which ends with it. The sessions go on in
   their hosts, which then [notify by themselves](detached-sessions.md#while-nobody-is-attached), and
   a question is treated as `session.on_ask_detached` says. The first time, a notification says so.
 - **It comes back** with its size. Wayland does not let an app choose its place.
@@ -99,9 +99,9 @@ the app runs, the sessions' hosts [leave this to it](detached-sessions.md#while-
 ## Security
 Whoever holds the page's channel to the shell can approve commands. So this is part of the contract:
 
-- **WebKit's sandbox is always on.** Tauri leaves it off on Linux and has no setting for it, and it has to be turned on before
-  WebKit starts its first process. So the app is built with a copy of Tauri's package `wry` that has the line for it, in
-  `app/shell/wry`. A test compares the copy with the published one. Where the sandbox can't start, the app says
+- **WebKit's sandbox is always on.** Tauri leaves it off on Linux and has no setting for it. WebKit has one for its environment, so the app
+  starts itself once more with `WEBKIT_FORCE_SANDBOX=1`, and without the variables that turn the sandbox off or let an inspector in. Before the
+  window opens it tries a sandbox, and then it looks whether the page's process has one. Where it can't start, the app says
   what is missing and ends. It never runs without it, and never as `root`.
 - **Only the page can call the shell**, and only what `capabilities/` lists, as on the Mac. What Linux does not have is not in its list.
 - **The window has no network.** Its policy is that of the Mac app, and its proxy refuses everything.
@@ -205,7 +205,7 @@ the page sees Linux.
 |---|---|---|
 | Shell | Format, lint, and unit tests on Linux, beside those on a Mac | CI |
 | The real app | On a virtual screen, driven through WebKit's own driver with a real `servo rpc` and a scripted model: a folder, a message, an answer, a terminal, the settings, a second start with and without a folder, closed while a session works | CI |
-| Security | The sandbox's processes are there; no network from the page; a call that is not on the list; any argument but a folder; started as `root`; the copy of `wry` differs from the published one only in its line | CI |
+| Security | The sandbox's processes are there; no network from the page; a call that is not on the list; any argument but a folder; started as `root`; no `bubblewrap`; the variables that turn the sandbox off | CI |
 | Notifications | Against a stand-in for the desktop's service: each event; `No` in time, too late, and for a question that is not a permission; a desktop without buttons; a title with marks, line breaks, and direction characters | CI |
 | Packages | Installed, started, and removed on Ubuntu 24.04, 26.04, and Debian 13, with Ubuntu's AppArmor rule in force; purged, with nothing left but the owner's own files | CI, on both processors |
 | Updating | From the version before, and from a candidate to its release; a wrong checksum; an older version and another package in the release; the program started with an argument; `servo` started through `pkexec`; a refused password; no `pkexec`; sessions that work go on | CI |
@@ -216,7 +216,7 @@ the page sees Linux.
 | Decision | Why |
 |---|---|
 | Tauri, as on the Mac | The owner's choice ([ADR-0189](../adr/0189-the-linux-app-is-the-mac-app-s-shell.md)). One shell for both, and a small package. The price is that WebKitGTK gets its fixes late |
-| WebKit's sandbox through a copy of `wry` | The owner's choice. Without it a hole in WebKit reaches the owner's files |
+| WebKit's sandbox through its environment | The owner's choice. Without it a hole in WebKit reaches the owner's files |
 | No canvases at first | The owner's choice. They share a process with the page that can approve commands |
 | The app starts `servo rpc`, and no server | A port and a sign-in protect against others who can reach the page. Here nobody can |
 | A `.deb` from the release, and nothing else | The owner's choice. An installed package can bring the rule that WebKit's sandbox needs on Ubuntu. An `.rpm` and a repository would need a key that somebody keeps |

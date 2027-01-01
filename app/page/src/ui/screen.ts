@@ -160,7 +160,11 @@ export class Screen extends Store implements Drawn {
 
   private isForShell(event: KeyboardEvent): boolean {
     const it = this.it!;
-    if (isOfApp(event)) {
+    if (isOfApp(event, IS_MAC)) {
+      if (event.type === "keydown" && !IS_MAC && event.code === "KeyC") {
+        event.preventDefault();
+        document.execCommand("copy");
+      }
       if (event.type === "keydown" && event.metaKey && event.key === "a") {
         event.preventDefault();
         it.selectAll();

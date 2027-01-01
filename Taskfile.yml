@@ -409,6 +409,17 @@ tasks:
       - cargo clippy --workspace --all-targets --locked -- -D warnings
       - cargo test --workspace --locked
 
+  linux:test:
+    desc: Lint the shell of the Linux app, run its tests, and use the real app on a screen that nobody sees (needs Linux, WebKitGTK, and what `app/shell/test/linux.py` names)
+    dir: app/shell
+    deps: [mac:page]
+    cmds:
+      - task: mac:servo
+      - cargo clippy --workspace --all-targets --locked -- -D warnings
+      - cargo test --workspace --locked
+      - cargo build --locked
+      - python3 test/linux.py target/debug/servo-agent-app "${SERVO_BIN:-{{.ROOT_DIR}}/target/debug/servo}"
+
   # CI sets SERVO_BIN to the one that its end-to-end jobs use, so nothing is compiled there.
   mac:servo:
     internal: true

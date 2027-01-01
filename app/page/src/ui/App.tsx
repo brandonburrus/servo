@@ -37,6 +37,7 @@ import { flash } from "./Parts";
 import { OpenLink } from "./Rich";
 import { Session } from "./Session";
 import { Lights } from "./Lights";
+import { WindowButtons } from "./WindowButtons";
 import { Sidebar } from "./Sidebar";
 import { useZoomKey } from "./zoom";
 import { StartPage } from "./Start";
@@ -49,6 +50,7 @@ import { Memories } from "./Memories";
 import { pageNamed } from "./PagesMenu";
 import { Reflection } from "./Reflection";
 import { Usage } from "./Usage";
+import { hasCommand, isCommand, keyed } from "../model/system";
 
 /** What the app opens with again. */
 const LAST = "session";
@@ -185,6 +187,12 @@ export function App({ desk, place, looks, shellAnswered }: {
         place.conversation?.changes.touch();
         place.conversation?.files.touch();
       },
+      // The sessions go on without the app, and only a terminal ends with it.
+      close: () => {
+        const running = desk.running.map((it) => it.name);
+        if (running.length) setQuits({ working: [], running });
+        else leave();
+      },
       quit: () => {
         const { working } = desk;
         const running = desk.running.map((it) => it.name);
@@ -200,7 +208,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       if (name === "undo" || name === "redo") {
         // The menu takes the key, and the message field keeps its own steps.
         const at = document.activeElement;
-        if (at?.matches(".mdin,.cm-content")) at.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: name === "redo", bubbles: true, cancelable: true }));
+        if (at?.matches(".mdin,.cm-content")) at.dispatchEvent(new KeyboardEvent("keydown", { key: "z", [hasCommand ? "metaKey" : "ctrlKey"]: true, shiftKey: name === "redo", bubbles: true, cancelable: true }));
         else document.execCommand(name);
       } else if (name.startsWith("write ")) place.writes(name.slice("write ".length));
       else if (!looks.zoom(name)) acts[name]?.();
@@ -286,6 +294,7 @@ export function App({ desk, place, looks, shellAnswered }: {
             </div>
           )}
         </div>
+        <WindowButtons host={desk.host} />
         {isFinding && !isStarting && !desk.isLoading && <Palette place={place} acts={menu.current} close={() => setFinding(false)} />}
         <ManageSheet desk={desk} />
         <AutomationDialogs automations={desk.automations} removed={() => place.toPage({ is: "automations" })} />
@@ -323,7 +332,7 @@ const used = { talk: 0, panel: 0 };
 for (const kind of ["pointerdown", "keydown"] as const)
   addEventListener(kind, (event) => {
     // The key that opens the search says nothing of where to look.
-    if (!(event.target instanceof Element) || (event instanceof KeyboardEvent && (event.metaKey || event.key === "Meta"))) return;
+    if (!(event.target instanceof Element) || (event instanceof KeyboardEvent && (isCommand(event) || ["Meta", "Control"].includes(event.key)))) return;
     if (event.target.closest(".slot.panel")) used.panel = performance.now();
     else if (event.target.closest("main")) used.talk = performance.now();
   }, true);
@@ -456,7 +465,7 @@ function Header({ desk, place, hasSide, show, showPanel }: {
   return (
     <header
       className="strip" data-tauri-drag-region
-      style={{ position: "absolute", top: 0, left: 0, right: 0, height: "var(--strip)", boxSizing: "border-box", padding: "0 14px", display: "flex", alignItems: "center", gap: 8 }}
+      style={{ position: "absolute", top: 0, left: 0, right: 0, height: "var(--strip)", boxSizing: "border-box", padding: "0 calc(14px + var(--ends)) 0 14px", display: "flex", alignItems: "center", gap: 8 }}
     >
       <span className={hasSide ? "strip narrow" : "strip"} style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span style={{ marginLeft: 12, display: "flex" }}><Lights margin={6} /></span>
@@ -470,8 +479,8 @@ function Header({ desk, place, hasSide, show, showPanel }: {
       {(at || hall || page) && (
         <>
           <span className="glass cap hist">
-            <button type="button" className="ib" aria-label="Back" title="Back  ⌘[" disabled={!place.canGoBack} onClick={() => place.move(-1)}><Icon of="BACK" /></button>
-            <button type="button" className="ib" aria-label="Forward" title="Forward  ⌘]" disabled={!place.canGoForward} onClick={() => place.move(1)}><Icon of="NEXT" /></button>
+            <button type="button" className="ib" aria-label="Back" title={keyed("Back  ⌘[")} disabled={!place.canGoBack} onClick={() => place.move(-1)}><Icon of="BACK" /></button>
+            <button type="button" className="ib" aria-label="Forward" title={keyed("Forward  ⌘]")} disabled={!place.canGoForward} onClick={() => place.move(1)}><Icon of="NEXT" /></button>
           </span>
           {page ? <PageTrail desk={desk} place={place} page={page} /> : hall ? <HallTrail desk={desk} hall={hall} /> : at && <Trail desk={desk} at={at} place={place} />}
         </>

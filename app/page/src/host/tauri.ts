@@ -1,11 +1,8 @@
-import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { Given } from "../model/attach";
-import type { Chromium, Told } from "../model/browser/views";
 import type { Host, Notice, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
-import type { Brought, PanelHost, Shows } from "../model/quick";
-import type { KeyRefusal } from "../model/shortcut";
 import { Problem, within } from "../model/server";
 import type { Heard, Pty, Shells } from "../model/terminals";
 
@@ -14,9 +11,8 @@ const LETS_GO = 2000;
 
 type Said = { lines: string[] } | { over: string };
 
-/** The Tauri shell, which runs `servo rpc` and keeps the files. */
+/** The Tauri shell, which runs `servo rpc` and keeps the files. This is what it has on every system. */
 export class TauriHost implements Host {
-  readonly frame = convertFileSrc("", "servo-canvas");
   /** Whether the login shell gave its environment. */
   shellAnswered = true;
   /** One line after the other, because two calls may overtake each other. */
@@ -37,10 +33,6 @@ export class TauriHost implements Host {
       const [message, ...hint] = String(error).split(". ");
       throw new Problem(message!, hint.join(". ") || undefined);
     }
-  }
-  live = (port: number) => `${convertFileSrc("live.html", "servo-canvas")}?port=${port}`;
-  reaches(address: string) {
-    return invoke<void>("reach_canvas", { address });
   }
   send(line: string) {
     // When it can't be sent, `servo rpc` has ended, and `over` says so.
@@ -91,9 +83,6 @@ export class TauriHost implements Host {
     ];
     return () => stops.forEach((stop) => void stop.then((it) => it()));
   }
-  drag(path: string) {
-    void invoke("drag", { path }).catch(() => {});
-  }
   openLink(url: string) {
     void invoke("open_link", { url });
   }
@@ -138,24 +127,17 @@ export class TauriHost implements Host {
     const page = await invoke<string | null>("settings_opened");
     if (page !== null) heard(page);
   }
-  notifying() {
-    return invoke<Standing | null>("notifying");
+  // Nothing shows a notice here, unless a system has its own way.
+  notifying(): Promise<Standing | null> {
+    return Promise.resolve(null);
   }
-  allowNotices() {
-    return invoke<Standing | null>("allow_notices");
+  allowNotices(): Promise<Standing | null> {
+    return Promise.resolve(null);
   }
-  noticeSettings() {
-    void invoke("notice_settings");
-  }
-  notify(notice: Notice) {
-    void invoke("notify", { notice });
-  }
-  withdraw(id: string) {
-    void invoke("withdraw", { id });
-  }
-  acted(heard: (id: string, act: string | null, text?: string) => void) {
-    void getCurrentWebviewWindow().listen<{ id: string; act: string | null; text?: string }>("acted", ({ payload: it }) => heard(it.id, it.act, it.text));
-  }
+  noticeSettings() {}
+  notify(_: Notice) {}
+  withdraw(_: string) {}
+  acted(_: (id: string, act: string | null, text?: string) => void) {}
   fronts(heard: (isFront: boolean) => void) {
     const at = getCurrentWebviewWindow();
     void at.listen("tauri://focus", () => heard(true));
@@ -174,35 +156,6 @@ export class TauriHost implements Host {
   settingsChanged() {
     void invoke("settings_changed");
   }
-  readonly chromium: Chromium = {
-    start: async (proxy, heard) => {
-      const channel = new Channel<Told>();
-      channel.onmessage = heard;
-      await invoke("browser_start", { proxy, heard: channel });
-    },
-    open: (open) => invoke<void>("browser_open", { open }),
-    send: (tab, messages) => void this.drives("browser_send", { tab, messages }),
-    place: (tab, place) => void this.drives("browser_place", { tab, place }),
-    close: (tab) => void this.drives("browser_close", { tab }),
-    take: (tab, id, isTaken) => void this.drives("browser_take", { tab, id, isTaken }),
-  };
-  /** One call after the other here too. */
-  private driving: Promise<unknown> = Promise.resolve();
-  private drives(name: string, given: Record<string, unknown>) {
-    this.driving = this.driving.then(() => invoke(name, given)).catch(() => {});
-  }
-  readonly panel: PanelHost = {
-    tell: (said) => invoke<void>("pass_on", { said }).catch(() => {}),
-    told: (heard) => void getCurrentWebviewWindow().listen("told", (it) => heard(it.payload)),
-    bar: (needs, isWorking) => void invoke("menu_bar", { needs, isWorking }),
-    opens: async (heard) => void (await getCurrentWebviewWindow().listen<Shows | null>("opens", (it) => heard(it.payload))),
-    brings: (heard) => void getCurrentWebviewWindow().listen("brought", () => heard()),
-    brought: () => invoke<Brought | null>("brought"),
-    open: () => void invoke("quick_open"),
-    hide: () => void invoke("quick_hide"),
-    records: (isOn) => void invoke("quick_records", { isOn }),
-    takeKey: (key) => invoke<KeyRefusal | null>("quick_key", { key }),
-  };
   readonly shells: Shells = {
     shell: "zsh",
     open: async (folder, columns, rows, heard): Promise<Pty> => {

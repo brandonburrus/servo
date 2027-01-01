@@ -1,6 +1,6 @@
 //! The `servo rpc` of each window, which its page talks to, one message to a line.
 
-use crate::shell_env;
+use crate::{shell_env, system};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -161,11 +161,7 @@ fn stop(mut child: Child, most: Duration) {
 
 /// The one in the app, or else the one that a terminal would find.
 fn program(path: Option<&str>) -> Option<PathBuf> {
-    let own = std::env::current_exe()
-        .ok()?
-        .parent()?
-        .parent()?
-        .join("Helpers/servo");
+    let own = system::own_servo(&std::env::current_exe().ok()?)?;
     if own.is_file() {
         return Some(own);
     }

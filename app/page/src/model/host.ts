@@ -96,9 +96,26 @@ export interface Host {
   readonly panel?: PanelHost;
   /** The shells of the owner, where the app runs on their computer. */
   readonly shells?: Shells;
+  /** The window's own buttons, where the page has to draw them. */
+  readonly window?: OwnWindow;
   /** The page is ready to leave. */
   quit(): void;
 }
+
+export type Press = "minimize" | "maximize" | "close";
+export interface OwnWindow {
+  /** What stands at each end of the window, from left to right, as the desktop has it. */
+  readonly left: Press[];
+  readonly right: Press[];
+  press(press: Press): void;
+  /** Hear when the window begins and ends to fill the desktop. */
+  grows(heard: (isLarge: boolean) => void): void;
+}
+
+/** The settings can only be closed. */
+export const closes = <T extends Pick<OwnWindow, "left" | "right">>(it: T): T => ({
+  ...it, left: it.left.filter((one) => one === "close"), right: it.right.filter((one) => one === "close"),
+});
 
 /** `off` when the owner said no, or turned it off later. */
 export type Standing = "unasked" | "on" | "off";

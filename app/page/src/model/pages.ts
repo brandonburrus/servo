@@ -9,6 +9,7 @@ import { agentsPage, pluginsPage, serversPage, storagePage } from "./own-pages";
 import { short, spelled } from "./seen";
 import { PLACES } from "./widgets";
 import { MODES, ago, capital, cost, effortName, sentence, sized, told as inWords } from "./words";
+import { HERE, keyed } from "./system";
 
 export interface Choice extends Listing {
   provider?: string;
@@ -254,7 +255,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
           is: "segments", at: look.opens ?? "last", choices: choices({ last: "Last session", new: "New session" }),
           set: (id) => prefer({ opens: id === "new" ? "new" : null }),
         },
-      }, ...(it.host.isAway ? [] : [{
+      }, ...(!it.host.panel ? [] : [{
         id: "bar", label: "Keep in the menu bar", help: "Sessions go on when the last window closes either way",
         control: { is: "switch", on: look.bar !== false, set: (on) => prefer({ bar: on ? null : false }) },
       } satisfies Row])],
@@ -267,7 +268,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     },
     {
       name: "Messages", rows: [{
-        ...kept("tui.submit_while_running", "Return while a turn runs", "⌘Return does the other one"),
+        ...kept("tui.submit_while_running", keyed("Return while a turn runs"), keyed("⌘Return does the other one")),
         control: pick("segments", "tui.submit_while_running", choices({ queue: "Queues", steer: "Steers" }), "steer"),
       }, {
         id: "tips", label: "Show a tip in a new session",
@@ -293,7 +294,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
         },
       ],
     },
-    ...(it.host.isAway ? [] : [{
+    ...(!it.host.panel ? [] : [{
       name: "Quick window", rows: [{
         id: "quick", label: "Shortcut that works in every app", help: "Opens a small window to start or message a session",
         control: { is: "key", at: look.quick },
@@ -321,7 +322,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
         is: "menu", at, set: (id) => prefer({ [name]: id === own ? null : id }),
         choices: [
           { id: own, name: own, group: "Comes with Servo", face: faceOf(own, kind) },
-          ...all.map((one) => ({ id: one, name: one, group: "On this Mac", face: faceOf(one, kind) })),
+          ...all.map((one) => ({ id: one, name: one, group: `On ${HERE}`, face: faceOf(one, kind) })),
         ],
       },
     };

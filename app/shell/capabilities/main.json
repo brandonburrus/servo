@@ -1,5 +1,6 @@
 {
   "identifier": "main",
+  "platforms": ["macOS"],
   "windows": ["main", "settings"],
   "permissions": [
     "core:event:allow-listen", "core:event:allow-unlisten",

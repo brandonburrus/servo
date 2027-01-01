@@ -194,6 +194,46 @@ jobs:
       - name: Check the shell and run its tests
         run: task mac:shell
 
+  # The same shell on Linux, where the real app is started and used too.
+  linux-app:
+    name: Linux app
+    needs: [plan, servo-build]
+    if: needs.plan.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Task
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
+        with:
+          version: 3.53.1
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+      - name: Install WebKit and a screen without a monitor
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev dbus-daemon xdg-dbus-proxy xvfb xauth openbox xdotool
+      - name: Allow bubblewrap
+        run: scripts/allow-bubblewrap.sh
+      - name: Install Rust and its cache
+        uses: ./.github/actions/rust
+        with:
+          name: linux-app
+          workspace: app/shell
+      - name: Download servo
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: servo
+          path: target/debug
+      - name: Check the shell and use the app
+        env:
+          SERVO_BIN: ${{ github.workspace }}/target/debug/servo
+        run: task linux:test
+
   # What the app's page does, in three jobs side by side. None needs a Mac, and none compiles `servo`.
   # First its model, with the sessions of the `servo` of this commit.
   mac-app-sessions:

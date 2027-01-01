@@ -47,6 +47,7 @@ fn main() {
             "browser_place",
             "browser_close",
             "browser_take",
+            "window_press",
             "terminal_shell",
             "terminal_open",
             "terminal_write",

@@ -1,0 +1,48 @@
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { type OwnWindow, type Press, closes } from "../model/host";
+import { isOfApp } from "../model/terminals";
+import { APP_KEYS, pickOf } from "./browser";
+import { TauriHost } from "./tauri";
+
+declare global {
+  interface Window {
+    /** The shell puts it there before the page is read. */
+    servoButtons?: Pick<OwnWindow, "left" | "right">;
+  }
+}
+
+/** The shell on Linux. It has no menus and no title bar, so the page has the keys and draws the window's buttons. */
+export class LinuxHost extends TauriHost {
+  private readonly isSettings = new URLSearchParams(location.search).has("settings");
+  readonly window: OwnWindow = {
+    ...(this.isSettings ? closes(window.servoButtons!) : window.servoButtons!),
+    press: (press) => this.press(press),
+    grows: (heard) => void getCurrentWebviewWindow().listen<boolean>("maximized", (it) => heard(it.payload)),
+  };
+
+  private press(press: Press | "fill" | "quit") {
+    void invoke("window_press", { press });
+  }
+  override picks(heard: (name: string) => void) {
+    super.picks(heard);
+    window.addEventListener("keydown", (it) => {
+      if (it.key === "F11") {
+        it.preventDefault();
+        this.press("fill");
+        return;
+      }
+      // In a terminal a key belongs to what runs there.
+      if ((it.target as Element).closest?.(".tscr") && !isOfApp(it, false)) return;
+      const name = pickOf(it, false, APP_KEYS);
+      if (!name) return;
+      const own: Record<string, () => void> = { close: () => this.press("close"), quit: () => this.press("quit"), settings: () => this.openSettings() };
+      // The settings have little that a key does, and what is for a conversation must not reach it from there.
+      const does = own[name] ?? (this.isSettings && !name.startsWith("zoom-") ? undefined : () => heard(name));
+      if (!does) return;
+      it.preventDefault();
+      it.stopPropagation();
+      does();
+    }, true);
+  }
+}

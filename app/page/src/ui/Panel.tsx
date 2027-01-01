@@ -23,6 +23,7 @@ import { Web } from "./Web";
 import { Segments } from "./Segments";
 import { SidePane } from "./Side";
 import { WidgetPage } from "./Widgets";
+import { keyed } from "../model/system";
 
 /** `least` is what the owner can make it. In a small window it is `small`, whatever they chose. */
 const WIDTH = { usual: 620, least: 400, small: 360 };
@@ -188,7 +189,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
         {wasOpen.current && (
           <>
             <div className="ptop" ref={top}>
-              <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", marginBottom: 2, padding: `0 9px 0 ${isWide && !hasSide ? "var(--clear)" : "12px"}` }}>
+              <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", marginBottom: 2, padding: `0 calc(9px + var(--ends)) 0 ${isWide && !hasSide ? "var(--clear)" : "12px"}` }}>
                 {/* Without a tab, its ground would stay as a dark spot. */}
                 {tabs.length > 0 && <Segments label="Show" className="segs tabs">
                   {tabs.map(({ id: it, name, icon, canvas: page }) => {
@@ -219,7 +220,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
                 <button type="button" className={`ib ${isWide ? "on" : ""}`} aria-label={wideName} title={wideName} aria-pressed={isWide} data-wide onClick={flipWide} style={{ margin: "0 -6px 0 -4px" }}>
                   <Line d={isWide ? NARROW : WIDE} size={15} />
                 </button>
-                <button type="button" className="ib" aria-label="Hide the side panel" title="Hide the side panel  ⌥⌘B" aria-pressed onClick={hide}><Icon of="PANEL" /></button>
+                <button type="button" className="ib" aria-label="Hide the side panel" title={keyed("Hide the side panel  ⌥⌘B")} aria-pressed onClick={hide}><Icon of="PANEL" /></button>
               </div>
             </div>
             {canvas !== null ? null

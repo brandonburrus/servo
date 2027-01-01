@@ -18,6 +18,7 @@ import { Tabs } from "./Tabs";
 import { zoomAt } from "./zoom";
 import { MenuItem, useMenuKeys } from "./RowMenu";
 import { isSetOff } from "./slip";
+import { keyed, SHOW_FILE } from "../model/system";
 
 /** So long after something happened the place of the page can still move, as when the panel slides. */
 const MOVES_FOR = 500;
@@ -175,7 +176,7 @@ function Loads({ browser, leaf, of, host }: { browser: Browser; leaf: Leaf; of: 
         </span>
       ) : <span style={{ flex: 1 }} />}
       {is === "loading" && <button type="button" className="ch sml" onClick={() => browser.dropsDownload(leaf)}>Cancel</button>}
-      {is === "done" && path && !host.isAway && <button type="button" className="ch sml" onClick={() => host.reveal(path)}>Show in Finder</button>}
+      {is === "done" && path && !host.isAway && <button type="button" className="ch sml" onClick={() => host.reveal(path)}>{SHOW_FILE}</button>}
       {is !== "loading" && <button type="button" className="ib sm" aria-label="Close" title="Close" onClick={() => browser.dropsDownload(leaf)}><Icon of="X" /></button>}
     </div>
   );
@@ -198,7 +199,7 @@ function Foot({ at, browser, leaf, tool }: { at: Conversation; browser: Browser;
     <div className={`wbar ${it?.isNeed && !tool ? "need" : ""}`}>
       {leaf && isUnseen(leaf) && <button type="button" className="ch sml wshare" onClick={() => browser.share(leaf)}>Share with Servo</button>}
       {canMark && (
-        <button type="button" className={`ch sml wcm ${tool ? "on" : ""}`} aria-pressed={!!tool} title="Annotate the page  ⇧⌘M" onClick={() => browser.marksWith(tool ? null : "element")}>
+        <button type="button" className={`ch sml wcm ${tool ? "on" : ""}`} aria-pressed={!!tool} title={keyed("Annotate the page  ⇧⌘M")} onClick={() => browser.marksWith(tool ? null : "element")}>
           <Ui of="mouse-pointer-2" size={15} />Annotate
         </button>
       )}

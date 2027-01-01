@@ -16,6 +16,7 @@ import { OpenLink, Rich } from "./Rich";
 import { RowView, wholes } from "./Rows";
 import { Told } from "./Told";
 import { Segments } from "./Segments";
+import { isCommand } from "../model/system";
 
 /** What the commands of a conversation show and ask, each in a dialog. */
 export function Sheets({ at }: { at: Conversation }) {
@@ -151,7 +152,7 @@ function Plain({ slash, it, close, answer }: { slash: Slash; it: SheetOf<"questi
         {field && (field.lines ? (
           <textarea
             className="well garea" rows={5} aria-label={titleOf(it)} placeholder={field.hint} value={text} data-first spellCheck={!field.secret}
-            onChange={(event) => setText(event.target.value)} onKeyDown={(event) => event.key === "Enter" && event.metaKey && send()}
+            onChange={(event) => setText(event.target.value)} onKeyDown={(event) => event.key === "Enter" && isCommand(event) && send()}
           />
         ) : (
           <input

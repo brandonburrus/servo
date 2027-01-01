@@ -3,6 +3,7 @@ import type { Mention, Said } from "../model/mention";
 import type { How } from "../model/names";
 import { apartFrom, leftOf, partsOf } from "../model/typed";
 import { mentionNode, tips } from "./Mention";
+import { isCommand } from "../model/system";
 
 const CLASSES = {
   mark: "mk2", strong: "mb", emphasized: "mi", struck: "ms", code: "mc", heading: "mh", quote: "mq", item: "ml",
@@ -362,12 +363,12 @@ export function Field({ text, hint, list, named, open, change, moved, press, pas
       onKeyDown={(event) => {
         // The key that ends a composition is not one for the app.
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-        if (event.metaKey && event.key.toLowerCase() === "z") {
+        if (isCommand(event) && event.key.toLowerCase() === "z") {
           event.preventDefault();
           if (event.shiftKey) go(next.current, past.current);
           else go(past.current, next.current);
         } else if (press(event)) event.preventDefault();
-        else if ((event.key === "Backspace" || event.key === "Delete") && !event.metaKey && removes(event.key === "Backspace")) event.preventDefault();
+        else if ((event.key === "Backspace" || event.key === "Delete") && !isCommand(event) && removes(event.key === "Backspace")) event.preventDefault();
         else if (event.key === "Enter") {
           event.preventDefault();
           insert("\n");

@@ -3,6 +3,7 @@ import guides from "../design/guides.json";
 import ui from "../design/ui.json";
 import { type Asked, type Drawing, type Offer, type Source, fitting } from "./offers";
 import { effortName, sentence } from "./words";
+import { keyed } from "./system";
 
 const ICONS: Record<string, string> = { ...ui, ...guides };
 const drawing = (icon: string): Extract<Drawing, { path: string }> => ({ path: ICONS[icon] ?? ui.slash, isSolid: icon === "brand-mcp" });
@@ -17,7 +18,7 @@ interface Known {
 /** The commands in the app's own words, with the icon of their guide in the docs. */
 const KNOWN: [group: string, commands: Known[]][] = [
   ["This session", [
-    { name: "new", icon: "plus", note: "Start a new session", keys: "⌘N" },
+    { name: "new", icon: "plus", note: "Start a new session", keys: keyed("⌘N") },
     { name: "fork", icon: "git-fork", note: "Try another direction in a copy" },
     { name: "rename", icon: "pencil", note: "Give this session a name" },
     { name: "handoff", icon: "handoff", note: "Go on in a new session with a message you can edit" },
@@ -46,7 +47,7 @@ const KNOWN: [group: string, commands: Known[]][] = [
     { name: "jobs", icon: "monitor-cog", note: "Look through background jobs" },
     { name: "agents", icon: "bot", note: "Watch the agents at work" },
     { name: "workflows", icon: "workflow", note: "Look through workflows, or start one" },
-    { name: "inspect", icon: "list-tree", note: "Look through every step", keys: "⌥⌘I" },
+    { name: "inspect", icon: "list-tree", note: "Look through every step", keys: keyed("⌥⌘I") },
   ]],
   ["Set up", [
     { name: "memory", icon: "brain", note: "See what Servo remembers" },

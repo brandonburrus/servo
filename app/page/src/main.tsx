@@ -23,7 +23,8 @@ import { Looks } from "./model/look";
 
 /** The Tauri shell, a browser, or in development a host that plays the scenes of the design. */
 async function hostOf(): Promise<Host & { shellAnswered?: boolean }> {
-  if ("isTauri" in window) return new (await import("./host/tauri")).TauriHost();
+  if (window.servoButtons) return new (await import("./host/linux")).LinuxHost();
+  if ("isTauri" in window) return new (await import("./host/mac")).MacHost();
   if (import.meta.env.DEV || import.meta.env.MODE === "scenes") return new (await import("./host/scenes")).SceneHost();
   return new (await import("./host/web")).WebHost();
 }
@@ -42,6 +43,12 @@ early.catch(() => {});
 
 const host = await hostOf();
 host.fills((isFull) => document.documentElement.classList.toggle("full", isFull));
+if (host.window) {
+  const { left, right } = host.window;
+  document.documentElement.classList.add("own");
+  document.documentElement.classList.toggle("bare", !left.length);
+  document.documentElement.style.cssText += `--lefts:${left.length};--rights:${right.length}`;
+}
 const looks = new Looks(host);
 await looks.start();
 const root = createRoot(document.getElementById("root")!);
