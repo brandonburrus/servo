@@ -376,6 +376,8 @@ servo automation serve                       the service itself, where none can 
   with a name and a line about it taken from the first sentence of its task.
 - **For the model** there is `automation propose`, `enable`, `ls`, and `show`. Everything else is refused for
   it. `show` prints the task and the script. A sandboxed command can read the files as well, and can write none of them. `state.json`, `log/`, and `checks/` stay closed: they hold the answers of runs and the notes of scripts.
+  So `servo automation ls` and `show` in the model's shell say that the sandbox keeps the state closed, and name
+  `automation ls` and `automation show`, which Servo answers itself. `servo doctor` skips its check there. For a person, a state that cannot be opened is a problem, and both say so.
 - **What could not be done** is said in a box that stays until the owner closes it, in `/automation`.
 - **The next start of `servo` says what ran**, on the [attention line](../DESIGN.md#the-attention-line):
   `4 automation runs since last time, 1 did not finish · /automation`. It counts scheduled runs that ended since the last start,
