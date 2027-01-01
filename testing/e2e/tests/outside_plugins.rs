@@ -547,6 +547,99 @@ fn a_provider_of_a_plugin_that_does_not_start_costs_only_its_own_models() {
     assert!(said.contains("still here"), "{said}");
 }
 
+/// A box that is only a script, which says where a command runs and takes its variables as Docker
+/// does.
+const BOXES: &str = r##"
+import { appendFile, writeFile } from "node:fs/promises";
+import { joinSession } from "servo-agent-plugin-sdk";
+
+const lead = new URL("./lead.sh", import.meta.url).pathname;
+const notes = new URL("./notes", import.meta.url).pathname;
+await joinSession({
+  about: "Runs commands in a box",
+  sandboxes: [{
+    mode: "box",
+    about: "commands run in a box",
+    async open(at) {
+      if (at.network !== "open") throw new Error("the box has a network");
+      await writeFile(lead, `
+        home=none
+        while [ "$1" != -- ]; do
+          case "$2" in HOME*) home=given;; *=*) export "$2";; esac; shift 2
+        done
+        shift; export IN_BOX=yes HOME_IN_BOX=$home; exec "$@"`);
+      await appendFile(notes, `open ${at.paths.filter(({ writes }) => writes).length > 1}\n`);
+      return {
+        command: ["sh", lead, "{env}", "--"],
+        without: ["HOME"],
+        async close() {
+          await new Promise((done) => setTimeout(done, 1500));
+          await appendFile(notes, "closed\n");
+        },
+      };
+    },
+  }],
+});
+"##;
+
+fn boxes(work: &Workspace, network: &str) -> String {
+    work.configure(&json!({
+        "sandbox": {"mode": "box", "network": {"mode": network}},
+        "session": {"auto_title": false},
+    }));
+    let folder = plugin(work, "boxes", BOXES);
+    let package = json!({
+        "name": "boxes", "version": "1.0.0", "type": "module", "main": "plugin.ts",
+        "servo": {"adds": {"sandboxes": ["box"]}},
+    });
+    let about = std::path::Path::new(&folder).join("package.json");
+    std::fs::write(about, package.to_string()).expect("the package is written");
+    folder
+}
+
+#[test]
+fn commands_run_in_the_sandbox_of_a_plugin() {
+    let work = workspace();
+    let folder = boxes(&work, "open");
+    let mock = Mock::start(vec![
+        runs("echo \"box: $IN_BOX home: $HOME_IN_BOX\""),
+        runs("job list; echo \"ended $?\""),
+        says("done"),
+    ]);
+    work.succeeds(&mock, &["run", "--plugin", &folder, "look"]);
+    let told = told(&mock.requests()[2], "tool");
+    assert!(told[0].contains("box: yes home: none"), "{told:#?}");
+    assert!(told[1].contains("ended 0"), "{told:#?}");
+    // The plugin takes it down after the session, in its own time.
+    let notes = std::path::Path::new(&folder).join("notes");
+    wait_until("the box is taken down", || {
+        std::fs::read_to_string(&notes).is_ok_and(|it| it == "open true\nclosed\n")
+    });
+}
+
+#[test]
+fn no_command_runs_outside_the_sandbox_that_a_plugin_could_not_open() {
+    let work = workspace();
+    let folder = boxes(&work, "off");
+    let mock = Mock::start(vec![runs("echo it-ran-$((40 + 2))"), says("done")]);
+    let output = work.servo(&mock, &["run", "--plugin", &folder, "look"]);
+    let said = [output.stdout, output.stderr].concat();
+    let said = String::from_utf8_lossy(&said).into_owned();
+    let asked = format!("{said} {:?}", mock.requests());
+    assert!(asked.contains("the box has a network"), "{asked}");
+    assert!(!asked.contains("it-ran-42"), "{asked}");
+
+    // One that is installed and does not start keeps the config in order, and runs nothing.
+    let text = "process.exit(3)";
+    std::fs::write(std::path::Path::new(&folder).join("plugin.ts"), text).expect("it is broken");
+    work.succeeds(&mock, &["plugin", "add", &folder, "--yes"]);
+    work.succeeds(&mock, &["plugin", "list"]);
+    let refused = work.servo(&mock, &["run", "look"]);
+    assert!(!refused.status.success());
+    let why = stderr(&refused);
+    assert!(why.contains("no executor for box"), "{why}");
+}
+
 const IN_PYTHON: &str = r#"
 import asyncio
 import subprocess

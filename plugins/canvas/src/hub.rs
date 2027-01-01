@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use servo_agent_plugin_sdk::protocol::SessionId;
 use servo_agent_plugin_sdk::protocol::connection::{
     CallCanvas, CanvasCalled, CanvasData, CanvasDrawn, CanvasFacts, CanvasKind, CanvasPage,
-    CanvasSeen, Canvases, DrawCanvas, KeepForCanvas, LookAtCanvas, ReadCanvas,
+    CanvasSeen, Canvases, DrawCanvas, KeepDrawing, KeepForCanvas, LookAtCanvas, ReadCanvas,
+    SetCanvasIcon,
 };
 use servo_agent_plugin_sdk::view::CanvasNote;
 use servo_agent_plugin_sdk::{
@@ -17,7 +18,7 @@ use servo_agent_plugin_sdk::{
 };
 
 use crate::gate::{Gate, Place};
-use crate::store::Store;
+use crate::store::{Store, is_name};
 
 /// How long an app has to draw one.
 const TO_DRAW: Duration = Duration::from_secs(5);
@@ -153,6 +154,7 @@ impl Hub {
             let version = store.get(name).map_or(0, |it| it.version) + 1;
             store.change(name, |it| {
                 it.title.clone_from(&title);
+                it.icon = spec.icon;
                 it.kind = CanvasKind::Plugin;
                 it.version = version;
                 it.is_open = true;
@@ -253,6 +255,7 @@ impl SessionCanvases for Hub {
                 facts.name.clone_from(&spec.name);
                 facts.kind = CanvasKind::Plugin;
                 facts.title.clone_from(&spec.title);
+                facts.icon.clone_from(&spec.icon);
                 facts.about = Some(spec.about.clone());
                 canvases.push(facts);
             }
@@ -274,7 +277,16 @@ impl SessionCanvases for Hub {
                 let (canvas, _) = self.offered(&asked.name).ok_or_else(|| gone(&asked.name))?;
                 page.html = canvas.page().await?;
             }
-            _ => page.html = locked(&store).html(&asked.name, page.version)?,
+            _ => {
+                let store = locked(&store);
+                page.html = store.html(&asked.name, page.version)?;
+                page.styles = store.styles_of(&asked.name, page.version)?;
+            }
+        }
+        if page.address.is_none() {
+            // Without them the page is still there, and the app draws them again.
+            let drawings = locked(&store).drawings(&asked.name).unwrap_or_default();
+            page.drawings = drawings.into_iter().collect();
         }
         page.saved = kept.saved;
         page.data = kept.data;
@@ -286,6 +298,31 @@ impl SessionCanvases for Hub {
         let mut store = locked(&store);
         store.get(&kept.name).ok_or_else(|| no_canvas(&kept.name))?;
         store.keep(&kept.name, kept.saved)
+    }
+
+    fn keep_drawing(&self, ctx: &SessionCtx, kept: KeepDrawing) -> Result<()> {
+        let store = self.store(ctx)?;
+        let store = locked(&store);
+        // Its name is that of a folder here.
+        let known = store.get(&kept.name).filter(|it| is_name(&it.name));
+        known.ok_or_else(|| no_canvas(&kept.name))?;
+        store.keep_drawing(&kept.name, kept.text, kept.svg)
+    }
+
+    fn set_icon(&self, ctx: &SessionCtx, asked: SetCanvasIcon) -> Result<()> {
+        if let Some(icon) = asked.icon.as_deref().filter(|icon| !is_name(icon)) {
+            return Err(Error::Invalid(format!("{icon:?} is no name of an icon")));
+        }
+        let store = self.store(ctx)?;
+        {
+            let mut store = locked(&store);
+            store
+                .get(&asked.name)
+                .ok_or_else(|| no_canvas(&asked.name))?;
+            store.change(&asked.name, |it| it.own_icon = asked.icon)?;
+        }
+        self.changed(ctx);
+        Ok(())
     }
 
     async fn call(&self, ctx: &SessionCtx, call: CallCanvas) -> Result<CanvasCalled> {

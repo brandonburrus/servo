@@ -30,7 +30,7 @@ const LINE_MOST: u64 = 64 * 1024 * 1024;
 /// How much of what it says went wrong is kept.
 const LAST_WORDS: usize = 4 * 1024;
 
-/// How long a program may take to end once its input has.
+/// How long a program may usually take to end once its input has.
 const TO_END: Duration = Duration::from_secs(1);
 
 /// A message from the program.
@@ -56,6 +56,8 @@ pub(super) struct Running {
     last: AtomicU64,
     last_words: Mutex<Vec<u8>>,
     process: Mutex<Option<Child>>,
+    /// How long it may take to end once its input has.
+    to_end: Mutex<Duration>,
 }
 
 #[derive(Default)]
@@ -97,6 +99,7 @@ impl Running {
             last: AtomicU64::new(0),
             last_words: Mutex::default(),
             process: Mutex::new(Some(process)),
+            to_end: Mutex::new(TO_END),
         });
         if let Some(input) = input {
             std::thread::spawn(move || write(input, &lines));
@@ -148,6 +151,11 @@ impl Running {
             });
         }
         Ok(running)
+    }
+
+    /// Give it `time` to end once its input has.
+    pub(super) fn may_take(&self, time: Duration) {
+        *locked(&self.to_end) = time;
     }
 
     fn answered(&self, said: Said) {
@@ -273,8 +281,8 @@ impl Drop for Running {
         let Some(mut process) = locked(&self.process).take() else {
             return;
         };
+        let give_up = Instant::now() + *locked(&self.to_end);
         std::thread::spawn(move || {
-            let give_up = Instant::now() + TO_END;
             while Instant::now() < give_up && matches!(process.try_wait(), Ok(None)) {
                 std::thread::sleep(Duration::from_millis(10));
             }

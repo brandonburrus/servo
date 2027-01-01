@@ -22,6 +22,7 @@ use std::sync::{Arc, RwLock};
 use serde_json::{Map, Value};
 use servo_agent_plugin_sdk::PluginRef;
 use servo_agent_plugin_sdk::packages::Packages;
+use servo_agent_plugin_sdk::protocol::plugins::Adds;
 use servo_agent_plugin_sdk::redaction::Scrub;
 pub(crate) use servo_agent_plugin_sdk::redaction::without_notices;
 use servo_agent_plugin_sdk::{
@@ -119,8 +120,8 @@ pub struct PluginSet {
     dormant_frontends: Vec<String>,
     /// The folders of the programs that Agent Plugins bring.
     program_folders: Vec<PathBuf>,
-    /// The provider apis of plugins that are not loaded here.
-    other_apis: Vec<String>,
+    /// What installed plugins say they add, which need not be loaded here.
+    outside: Vec<Adds>,
 }
 
 /// One plugin the build links, and whether the settings left it on.
@@ -254,7 +255,7 @@ impl PluginSet {
             contributions,
             warnings,
             program_folders,
-            other_apis: Vec::new(),
+            outside: Vec::new(),
         })
     }
 
@@ -338,11 +339,12 @@ impl PluginSet {
         self
     }
 
-    /// This set, where a config can name one of `apis` too. What is registered for it is looked
-    /// for once a model is asked, so that a plugin that did not start costs only its own models.
+    /// This set, where a config can also name what the plugins of `outside` add. Whether one of them
+    /// is there is asked once its provider or its sandbox is used: one that did not start costs
+    /// the models that it answers for, and no command runs in a sandbox of it.
     #[must_use]
-    pub fn with_other_apis(mut self, apis: Vec<String>) -> Self {
-        self.other_apis = apis;
+    pub fn with_outside(mut self, outside: Vec<Adds>) -> Self {
+        self.outside = outside;
         self
     }
 
@@ -463,9 +465,13 @@ impl PluginSet {
         providers: impl IntoIterator<Item = (&'a str, &'a str)>,
         executor: &str,
     ) -> std::result::Result<(), PluginError> {
+        let added = |which: fn(&Adds) -> &Vec<String>, name: &str| {
+            let mut all = self.outside.iter().flat_map(which);
+            all.any(|known| known == name)
+        };
         for (name, api) in providers {
             let is_known = provider_apis(&self.contributions).any(|(known, _)| known == api)
-                || self.other_apis.iter().any(|known| known == api);
+                || added(|adds| &adds.providers, api);
             if !is_known {
                 let known: Vec<&str> = provider_apis(&self.contributions)
                     .map(|(api, _)| api)
@@ -483,7 +489,7 @@ impl PluginSet {
                 ));
             }
         }
-        if self.executor(executor).is_none() {
+        if self.executor(executor).is_none() && !added(|adds| &adds.sandboxes, executor) {
             let known: Vec<&str> = self
                 .contributions
                 .executors()

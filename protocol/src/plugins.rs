@@ -20,6 +20,9 @@ pub const PROTOCOL: u32 = 1;
 /// The variable that holds [`PROTOCOL`] for a program that Servo started as a plugin.
 pub const PROTOCOL_ENV: &str = "SERVO_PLUGIN_PROTOCOL";
 
+/// The variable that every process of one command has in a sandbox of a plugin.
+pub const RUN_ENV: &str = "SERVO_RUN";
+
 /// A request with its name on the wire and what it is answered with.
 pub trait Ask: Serialize + DeserializeOwned + Send + 'static {
     const METHOD: &'static str;
@@ -95,6 +98,9 @@ asks! {
         AskProvider => "provider.ask" -> ProviderSaid,
         ConnectProvider => "provider.connect" -> ProviderAt,
         ListProviderModels => "provider.models" -> ProviderModels,
+        OpenSandbox => "sandbox.open" -> SandboxOpened,
+        StopInSandbox => "sandbox.stop" -> Done,
+        CloseSandbox => "sandbox.close" -> Done,
     }
 }
 
@@ -141,6 +147,9 @@ message! {
         /// Services with models, which the owner names in their config.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         providers: Vec<OfferedProvider>,
+        /// Places for commands to run in, which the owner chooses with `sandbox.mode`.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        sandboxes: Vec<OfferedSandbox>,
         /// What the model reads about it at the start of each session.
         #[serde(skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
@@ -296,6 +305,76 @@ message! {
         images: Option<bool>,
     }
 
+    /// Where commands run when the owner's `sandbox.mode` is this `mode`.
+    OfferedSandbox {
+        /// Lower-case letters, digits, hyphens, and underscores.
+        mode: String,
+        /// One line on where commands run, for the owner and the model.
+        about: String,
+    }
+
+    /// Get a sandbox ready for the commands of a session or of an agent, before the first.
+    OpenSandbox {
+        call: u64,
+        /// Its number, which [`StopInSandbox`] and [`CloseSandbox`] name.
+        sandbox: u64,
+        mode: String,
+        at: SandboxAt,
+    }
+
+    /// What the commands in a sandbox work with. Every path is one on this computer, and the
+    /// commands look for it at the same place.
+    SandboxAt {
+        /// The folder that commands start in.
+        workspace: String,
+        /// The folder for their temporary files.
+        temp: String,
+        /// Everything they need, the two above included. Each is a file or a folder.
+        paths: Vec<SandboxPath>,
+        /// What no command is to read, from `sandbox.read_deny`.
+        closed: Vec<String>,
+        /// `open`, `allowlist`, or `off`, from `sandbox.network`.
+        network: String,
+        /// The hosts that `allowlist` lets them reach.
+        hosts: Vec<String>,
+    }
+
+    SandboxPath {
+        path: String,
+        /// Whether commands change it.
+        writes: bool,
+    }
+
+    SandboxOpened {
+        /// The program that brings a command into the sandbox, with its arguments. The command
+        /// comes after them. `{cwd}` becomes the folder it runs in, and a `{env}` of its own
+        /// becomes `--env` and a name for each of its variables. Without `{env}` the program is
+        /// given the variables itself.
+        command: Vec<String>,
+        /// The variables that stay out, such as `HOME`. One that ends in `*` is the beginning
+        /// of a name.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        without: Vec<String>,
+        /// Variables for the program only, such as `DOCKER_HOST`.
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        variables: BTreeMap<String, String>,
+        /// Whether it ends a command when it hears [`StopInSandbox`]. Without that, Servo ends
+        /// only the program that brought the command there.
+        stops: bool,
+    }
+
+    /// End a command, with everything it started. It can be over already.
+    StopInSandbox {
+        sandbox: u64,
+        /// What the command has as [`RUN_ENV`].
+        run: String,
+        /// `INT`, `TERM`, or `KILL`.
+        signal: String,
+    }
+
+    /// No command uses the sandbox any more.
+    CloseSandbox { sandbox: u64, }
+
     /// A slash command of the owner.
     OfferedCommand {
         name: String,
@@ -311,6 +390,9 @@ message! {
         /// Lower-case letters, digits, and hyphens.
         name: String,
         title: String,
+        /// The icon of its tab, by its name in <https://lucide.dev/icons>.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
         /// One line on what it is for, for the owner and the model.
         about: String,
         /// A folder with an `index.html`, or an HTML file, in the folder of the plugin.
@@ -634,6 +716,9 @@ pub struct Adds {
     /// The providers, by their `api`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub providers: Vec<String>,
+    /// The sandboxes, by their `mode`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sandboxes: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hooks: Vec<DescribedHook>,
     /// What the model reads about it at the start of each session.
@@ -701,6 +786,7 @@ impl JoinSession {
             commands: self.commands.iter().map(|it| it.name.clone()).collect(),
             canvases: self.canvases.iter().map(OfferedCanvas::shown).collect(),
             providers: self.providers.iter().map(|it| it.api.clone()).collect(),
+            sandboxes: self.sandboxes.iter().map(|it| it.mode.clone()).collect(),
             hooks: self.hooks.clone(),
             prompt: prompt.filter(|it| !it.is_empty()).map(str::to_owned),
         }
@@ -729,6 +815,7 @@ impl Adds {
             .or_else(|| names("the slash command", &self.commands, &approved.commands))
             .or_else(|| names("the canvas", &self.canvases, &approved.canvases))
             .or_else(|| names("the provider", &self.providers, &approved.providers))
+            .or_else(|| names("the sandbox", &self.sandboxes, &approved.sandboxes))
             .or_else(|| {
                 let new = self.hooks.iter().find(|it| !approved.hooks.contains(it));
                 new.map(|hook| {
@@ -777,6 +864,22 @@ impl ProviderModel {
             ..Self::default()
         }
     }
+}
+
+impl SandboxOpened {
+    /// One that `command` brings each command into.
+    #[must_use]
+    pub fn new<T: Into<String>>(command: impl IntoIterator<Item = T>) -> Self {
+        Self {
+            command: command.into_iter().map(Into::into).collect(),
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_without => without: Vec<String>,
+        with_variables => variables: BTreeMap<String, String>,
+    );
 }
 
 /// A piece of a message, as a model wrote it or is to read it.

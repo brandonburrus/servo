@@ -8,7 +8,7 @@ import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { capital } from "../model/words";
 import { liveCount } from "./Agents";
-import { iconOf } from "./Canvas";
+import { CanvasIcon } from "./Canvas";
 import { Ui } from "./icons";
 import { useLight } from "./light";
 import { TabIcon } from "./TabIcon";
@@ -102,9 +102,9 @@ function Preview({ at, host, it, isOpen }: { at: Conversation; host: Host; it: S
       <span className="pv">
         {/* To read that of a plugin can start its server, which is for the owner to ask for. */}
         {it.kind !== "plugin" && host.frame ? isSeen && isOpen && <Page key={it.version} canvases={at.canvases} address={host.frame} name={it.name} />
-          : <span className="no"><Ui of={iconOf(it)} size={22} />{it.about && <span>{spelled(it.about)}</span>}</span>}
+          : <span className="no"><CanvasIcon of={it} size={22} />{it.about && <span>{spelled(it.about)}</span>}</span>}
       </span>
-      <span className="nm"><Ui of={iconOf(it)} size={15} /><span className="cut">{name}</span>{shown && <span className="ago">{capital(longAgo(Date.parse(shown) / 1000))}</span>}</span>
+      <span className="nm"><CanvasIcon of={it} /><span className="cut">{name}</span>{shown && <span className="ago">{capital(longAgo(Date.parse(shown) / 1000))}</span>}</span>
     </button>
   );
 }

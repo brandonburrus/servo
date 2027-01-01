@@ -156,6 +156,7 @@ impl WidgetHost for Host {
     async fn start(&self, run: WidgetRun) -> Result<WidgetChild> {
         let host = self.clone();
         let (executor, spec) = apart(move || host.ready(&run)).await?;
+        executor.prepare().await;
         Ok(WidgetChild::new(executor.spawn(spec)?, executor))
     }
 
