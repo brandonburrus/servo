@@ -147,6 +147,8 @@ The published file describes the latest release.
 | [`update`](#update) | Yes | object | `check: true`, `auto: false` |
 | [`packages`](#packages) | Yes | object | none |
 | [`session`](#session) | `storage`, `on_disconnect`, and `on_ask_detached` are user-only | object | `auto_title: true`, `on_disconnect: "detach"`, `on_ask_detached: "wait"` |
+| [`session_messages`](/docs/use/sessions/#turn-it-off-or-limit-it) | Yes | `on` \| `named` \| `off` | `"on"` |
+| [`session_message_limit`](/docs/use/sessions/#turn-it-off-or-limit-it) | Yes | integer from 1 to 1,000 | `20` |
 | [`experimental`](#experimental) | Yes | object | none |
 | [`trust`](#trust) | Yes | object | `deny_behavior: "quit"` |
 | [`permissions`](/reference/configuration/sandbox-and-permissions/#permissions) | `approval`, `auto.context`, and `auto.allow` are user-only; the rest may only be kept or tightened | object | `mode: "auto"`, no entries, `approval.headless: "never"` |

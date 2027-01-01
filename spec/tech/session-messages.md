@@ -122,7 +122,7 @@ Each message can start a turn, so two sessions could answer each other for as lo
 
 ## Settings
 
-Both keys are under [`experimental`](config.md) until the release that ships them, and only the owner's config can set them there. After that a project can make them stricter, and never looser.
+Only the owner's [config](config.md) can set them.
 
 | Key | Default | Meaning |
 |---|---|---|

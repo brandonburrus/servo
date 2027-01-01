@@ -1,0 +1,224 @@
+---
+title: servo plugin
+description: "List the plugins, enable or disable one, install, update, and remove Agent Plugins, and see every contribution each makes."
+order: 33
+---
+
+`servo plugin` shows what this build of Servo installs and lets you turn
+optional plugins on or off in your user config. Use it to confirm which plugins
+are compiled in, which ones your settings turned off, and what each one adds to
+a session. It also installs, updates, and removes
+[Agent Plugins](/docs/customize/agent-plugins/): folders of skills, commands,
+agents, hooks, and MCP servers that somebody published.
+
+## Synopsis
+
+```text
+servo plugin [ls]
+servo plugin enable <name> [--json]
+servo plugin disable <name> [--json]
+servo plugin add <source> [<name>] [--yes] [--install-packages]
+servo plugin update [<name>] [--latest] [--yes] [--install-packages]
+servo plugin rm <name> [--yes]
+```
+
+Without a subcommand it lists the plugins, the same output as `servo plugin ls`.
+
+## `servo plugin ls [--json]`
+
+Aliases: `list`. Lists every plugin linked into the build, in load order,
+including plugins that are configured off. The table shows the id, version,
+state, commands, hooks, prompts, slash commands, prompt adornments, statuses,
+dictation sources, sources of changed files, frontends, secret stores, redactors, providers, executors, context policies,
+external commands, whether the plugin reads your other sessions, and description.
+
+`on (required)` marks a plugin the build cannot run without; `off` means user
+settings disabled it. Prompt adornments render in the `ADORNMENTS` column as
+`<id>@<slot>:<order>`, and [live statuses](/reference/plugin-sdk/statuses/) in
+the `STATUSES` column as `<id>@<priority>`.
+
+`--json` prints one JSON object per line:
+
+```json
+{"kind":"builtin","id":"core","version":"0.2.0","description":"…","enabled":true,"required":true,"commands":["ask-user","view-image","wake"],"hooks":[],"prompts":[{"id":"base","order":0}],"slash_commands":[],"prompt_adornments":[],"statuses":[],"dictations":[],"change_sources":[],"spending_sources":[],"frontends":[],"secret_stores":[],"redactors":[],"executors":["none"],"providers":["chat_completions","messages","responses","generate_content","interactions"],"context_policies":["identity"],"external_commands":[],"reads_sessions":false}
+```
+
+| Field | Notes |
+|---|---|
+| `id`, `version`, `description` | From the plugin manifest. |
+| `enabled` | False when the plugin's top-level settings block sets `disabled: true`. Required plugins cannot be disabled. |
+| `required` | True for `core`. |
+| `commands` | Model-facing command names, in registration order. Empty when the plugin is disabled. |
+| `hooks` | One entry per registered hook: `point` (wire name) and `phase` (`early`, `normal`, `late`, or `last`). |
+| `prompts` | One entry per prompt contribution: `id` and `order`. |
+| `slash_commands` | Slash-command names. |
+| `prompt_adornments` | One entry per prompt adornment: `id`, `slot` (`above-left`, `above-right`, `below-left`, or `below-right`), and `order`. |
+| `statuses` | One entry per live status: `id` and `priority`. |
+| `dictations` | Ids of [sources of spoken text](/reference/plugin-sdk/dictation/). |
+| `change_sources` | Ids of [sources of changed files](/reference/plugin-sdk/changes/). |
+| `spending_sources` | Ids of [sources of what sessions spent](/reference/plugin-sdk/spending/). |
+| `frontends` | Frontend ids. |
+| `secret_stores`, `redactors` | Secret-store and redactor ids. |
+| `executors` | Executor ids (`sandbox.mode` values). |
+| `providers` | Provider `api` ids. |
+| `context_policies` | Context-policy ids. |
+| `external_commands` | External executable command names. |
+| `reads_sessions` | True for a plugin that reads what was said in your other sessions, such as [`reflection`](/reference/built-in-plugins/reflection/). |
+
+Installed Agent Plugins follow in a table of their own, with the version, the
+state, the day of the last look for an update, and the source. The state is `on`, `off`, or the reason one does not
+load. It names variables and npm packages that the plugin lacks, and an update that
+waits for your yes.
+
+In `--json` every line has a `kind`. It is `builtin` for the plugins above, and
+`package` for an Agent Plugin, whose line has these fields:
+
+| Field | Notes |
+|---|---|
+| `id`, `version`, `format` | The version is null when the plugin has none. The format is `claude`, `agent-plugins`, or `copilot`. |
+| `enabled`, `state` | Whether the config leaves it on, and what the table shows. |
+| `source`, `commit` | Where it came from. The commit is null for a folder. |
+| `installed_at`, `updated_at`, `checked_at` | In RFC 3339. The last is when Servo last looked for an update. The last two are null when that never happened. |
+| `update_waits` | True when the daily look found an update that needs your yes. |
+| `missing_variables` | Names that its servers need and that have no value. |
+| `npm_packages_installed` | Null when it needs none. |
+
+A disabled plugin still appears, with empty contribution lists. Listing asks it
+to register, discarding what it contributes, only to learn whether it supplies a
+frontend and so takes a new session to turn on.
+
+## `servo plugin enable <name>` and `servo plugin disable <name>`
+
+`enable` removes `<name>.disabled` from your user config; `disable` sets it to `true`.
+When [`experimental`](/reference/configuration/config-json/#experimental) turns the
+plugin off, `enable` sets `<name>.disabled` to `false` instead.
+
+The write is a surgical JSONC edit: comments, formatting, trailing commas, and unrelated
+settings are preserved. An object that gains a key is laid out one property per line,
+and a comment on a removed key's line moves to a line of its own.
+
+A symlinked config stays a link: its target is what gets written. It writes atomically
+through a temporary file and rename, creates missing directories and files with private
+modes, and preserves an existing file's mode.
+
+Concurrent edits take turns on a `.lock` file beside the config, so neither
+drops the other's change. Enabling a plugin that is not mentioned in the file
+leaves the file absent rather than creating one.
+
+For an Agent Plugin the setting is
+[`packages.overrides.<name>.disabled`](/reference/configuration/config-json/#packages),
+and the change applies after `/reload`.
+
+Both are hidden from agent help and refused inside bash tool calls
+(`SERVO_BASH`), so only a person changes which plugins load. `servo plugin ls`
+stays available there.
+
+Refusals happen before the file is touched:
+
+- A name this build does not have is refused instead of creating a dead config
+  entry.
+- A required plugin (`core`) cannot be disabled.
+- Disabling the active frontend plugin, or a plugin providing the session's
+  selected provider `api` or executor id (`sandbox.mode`) is refused, naming
+  what the session depends on. A plugin that supplies the context policy in use
+  is not: the host falls back to the next policy.
+- Disabling the plugin that supplies the secret store is refused while a
+  provider in use (the session's, the configured default, or a summarizer or
+  decision role) reads its key from it. A provider whose key comes from an
+  environment variable (`api_key_env` or `SERVO_API_KEY_ENV`) does not.
+- The resulting plugin set is validated against the config before writing.
+
+A successful toggle prints the plugin's resulting row and a line naming where
+the config was written and when the change applies:
+
+- `after /reload` for a plugin whose contributions do not include a frontend;
+- `next session` for a plugin that owns a frontend.
+
+`--json` prints one JSON object with the listing fields plus `config_path`,
+`changed`, and `apply`. If enabling succeeds but the resulting set cannot load,
+the command reports that the config was written and shows the error. Unknown and
+refused operations print the standard `Error:` /`Hint:` pair and exit with
+status `2`.
+
+## `servo plugin add <source> [<name>]`
+
+Fetches an Agent Plugin, prints what is in it and what it would run, and asks
+before it installs anything. Nothing in it runs before that.
+
+| `<source>` | Installs |
+|---|---|
+| `owner/repository` | The default branch of a repository on GitHub |
+| `https://...` | The default branch of any other git repository |
+| Either with `@<branch>`, `@<tag>`, or `@<commit>` | That version. A commit is written in full, 40 or 64 digits |
+| `./folder`, `/folder`, `~/folder` | A copy of the folder |
+
+`<name>` picks one plugin when the source is a list of them
+(a `marketplace.json` in `.claude-plugin/`, `.agents/plugins/`, `.github/plugin/`,
+`.plugin/`, or the root).
+Without it, the command prints the names and exits with status `2`.
+
+| Option | Effect |
+|---|---|
+| `-y`, `--yes` | Install without asking. It gives the plugin no variable of your environment and fetches no npm packages. |
+| `--install-packages` | Fetch the npm packages the plugin needs without asking. |
+
+- Repositories are fetched with your `git` over `https`, with the logins git
+  already has. Submodules and Git LFS files are not fetched, and the output
+  names them.
+- Git settings that turn `https` addresses into `ssh` ones (`insteadOf`) are not
+  followed. A private repository needs an `https` login, such as the one that
+  `gh auth setup-git` sets up.
+- npm packages are offered only when a `bun.lock`, `npm-shrinkwrap.json`, or
+  `package-lock.json` pins each to an exact version from a registry. They are
+  fetched with `bun` or `npm`, and their install scripts do not run.
+- Without a terminal and without `--yes`, nothing changes and the status is `2`.
+- A failure to fetch installs nothing and exits with status `1`.
+- A name that is already installed, or that a built-in plugin has, is refused.
+
+## `servo plugin update [<name>]`
+
+Brings one Agent Plugin, or all of them, to a newer version. It prints what differs
+from the installed version and asks before it changes anything: first what runs
+outside the sandbox, then what is new and gone, new variables, and the files.
+
+| Option | Effect |
+|---|---|
+| `--latest` | Take the newest version, however young it is. |
+| `-y`, `--yes` | Update without asking. It gives the plugin no variable of your environment and fetches no npm packages. |
+| `--install-packages` | Fetch the npm packages the plugin needs without asking. |
+
+- A version is taken once Servo has known it for
+  [`min_age_days`](/reference/configuration/config-json/#packages), counted from
+  when it first saw it. Unless automatic updates are on, Servo looks only when you
+  run this command, so the first run often names a day instead.
+- A version that is no longer on the branch is not taken.
+- A plugin added at a tag or a commit stays there, and one from a folder is copied
+  from the folder again.
+- When the files of an installed plugin are not the ones you approved, this puts
+  the approved ones back first.
+- npm packages that are there are kept when the new version pins the same ones.
+- Running sessions keep the version they have until `/reload`.
+- Without a terminal and without `--yes`, nothing changes and the status is `2`. A
+  plugin that could not be fetched makes the status `1`, and the others are still
+  updated.
+
+## `servo plugin rm <name>`
+
+Aliases: `remove`, `delete`. Removes an Agent Plugin and its settings. When its
+programs saved files, Servo asks whether to delete those too, and `--yes`
+deletes them without asking. It is refused while a running session uses the
+plugin.
+
+`add`, `update`, and `rm` are refused inside bash tool calls, as `enable` and
+`disable` are.
+
+Inside a session, use
+[`/plugin`](/reference/slash-commands/plugin/).
+
+## Related
+
+- [Harness Built-ins](/docs/customize/plugins/)
+- [Agent Plugins](/docs/customize/agent-plugins/)
+- [Plugin architecture](/reference/architecture/plugin-architecture/)
+- [Servo SDK reference](/reference/plugin-sdk/)
+- [Slash command `/plugin`](/reference/slash-commands/plugin/)

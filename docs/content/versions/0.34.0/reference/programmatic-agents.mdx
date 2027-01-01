@@ -1,0 +1,361 @@
+---
+title: Programmatic Agents
+description: "Build an agent into your own Rust program, with your instructions, your functions as commands in its shell, and as much of your computer as you decide."
+order: 110
+---
+
+You can build an agent into a program of your own: a support chat, a report
+writer, a bot. You give it instructions and functions to call, and Servo runs the
+model, the commands, and the sandbox. The people who use your program do not see
+Servo.
+
+This page assumes you know Rust and `async`. To run Servo from a shell script
+instead, use [scripted runs](/docs/use/scripting/).
+
+## Set it up
+
+1. Add the crate and what the examples need:
+
+   ```sh
+   cargo add servo-agent-sdk --features agent
+   cargo add tokio --features full
+   cargo add serde --features derive
+   cargo add schemars
+   ```
+
+2. Install the `servo` program of the same version, since the crate starts it for
+   you. It has to be on the `PATH`, or name its place with `.servo("/path/to/servo")`:
+
+   ```sh
+   cargo install servo-agent
+   ```
+
+3. Set the key of your provider, such as `OPENAI_API_KEY`. To read another variable, use
+   `.api_key_env("NAME")`. If you keep keys in a secret store, pass the key with
+   `.api_key(key)`.
+
+## Ask a question
+
+```rust
+use servo_agent_sdk::agent::Agent;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let agent = Agent::new("openai/gpt-6.2-sol")
+        .instructions("You help the customers of a bike shop. Be brief.");
+    let answer = agent.ask("How often should I oil my chain?").await?;
+    println!("{answer}");
+    Ok(())
+}
+```
+
+An `Agent` is a description. Each `ask` on it is a conversation of one message. For
+one that goes on, open a session and ask that:
+
+```rust
+let session = agent.session().await?;
+session.ask("Which tires fit a 28 inch wheel?").await?;
+let answer = session.ask("And for winter?").await?;
+```
+
+Up to 64 sessions of one agent can be open at once. A session ends when you drop it, and
+all of them end with your program, even if it is killed. An ended session is deleted, unless
+you [name a folder](#add-parts-of-servo) to keep it in.
+
+## Give it something to do
+
+A tool is a function of your program that the model can call as a command. Its
+arguments are a struct, and their doc comments become the help that the model reads:
+
+```rust
+use schemars::JsonSchema;
+use serde::Deserialize;
+use servo_agent_sdk::agent::Tool;
+
+#[derive(Deserialize, JsonSchema)]
+struct OpeningHours {
+    /// The day, such as `monday`.
+    day: String,
+}
+
+let hours = Tool::new(
+    "opening-hours",
+    "Say when the shop is open on a day.",
+    |args: OpeningHours| async move {
+        match args.day.as_str() {
+            "sunday" => Err("the shop is closed on sundays"),
+            _ => Ok("9 am to 6 pm"),
+        }
+    },
+);
+let agent = agent.tool(hours);
+```
+
+The model now runs `opening-hours --day monday`. It is a command like any other in the
+model's shell, so it also works in a pipe, a loop, or a script:
+
+```sh
+for day in saturday sunday; do opening-hours --day $day; done | grep -v closed
+```
+
+The model reads text as you return it, and any other value as JSON. It reads the text of an
+error too, so put nothing in there that the user may not see.
+
+For several commands on one subject, use `Tool::group("orders", "Look up and change
+orders.")` and add each with `.subtool(...)`. The model then writes `orders cancel --id
+A-1001`. An `.ask()` on the group holds for all of its commands.
+
+## Take the user from the session
+
+Your tools run in your program, with everything it can do. The model writes their
+arguments, and whoever writes to your agent can talk the model into any of them. If
+`find-order` took the number of a customer, one customer could ask for the orders of
+another.
+
+So give the session the user you signed in, and have the tool read it from there. The
+model does not see it and cannot change it:
+
+```rust
+use servo_agent_sdk::agent::{Agent, Call, Tool};
+
+/// Who is signed in.
+struct Customer {
+    id: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct FindOrder {
+    /// The number of the order, such as `A-1001`.
+    id: String,
+}
+
+let agent = Agent::new("openai/gpt-6.2-sol")
+    .instructions("You help the customers of a bike shop with their orders.")
+    .tool(Tool::new(
+        "find-order",
+        "Find one order of the customer.",
+        |args: FindOrder, call: Call| async move {
+            let customer = call.context::<Customer>().ok_or("nobody is signed in")?;
+            orders::find(&args.id, customer.id)
+                .await
+                .ok_or("this customer has no such order")
+        },
+    ));
+
+let session = agent.session_with(Customer { id: signed_in.id }).await?;
+let answer = session.ask("Where is order A-1001?").await?;
+```
+
+`orders::find` and `signed_in` stand for your own code. The lookup takes both the
+number of the order and the customer, so order `A-1001` of somebody else is not found,
+whatever the message says.
+
+The repository has [this example as a whole
+program](https://github.com/brandonburrus/servo/blob/main/sdk/examples/orders.rs).
+
+### Ask before a call
+
+Add `.ask()` to a tool that does something you want confirmed, and decide in
+`on_permission`. Without that handler, every such call is refused.
+
+```rust
+use servo_agent_sdk::agent::{Decision, Tool};
+
+let agent = agent
+    .tool(Tool::new("cancel-order", "Cancel an order.", cancel).ask())
+    .on_permission(|asked| async move {
+        if confirm(&asked.line).await {
+            Decision::Allow
+        } else {
+            Decision::deny("the customer said no")
+        }
+    });
+```
+
+## Decide what else it can reach
+
+The model has a real shell, which [Servo's sandbox](/docs/use/sandbox/) holds. With nothing
+set, that shell has the programs of the system, your tools, and an empty folder. Name more
+if the agent needs it:
+
+| You write | The model can run | It reaches |
+|---|---|---|
+| Nothing, or `.shell(Shell::scratch())` | Your tools and the programs of the system | An empty folder that is deleted with the session |
+| `.shell(Shell::workspace("./data"))` | The same | That folder too. Add `.read_only()` to keep it from writing there |
+
+Neither has a network. `.allow_hosts(["example.com"])` on a shell opens it to those
+hosts. Your tools run in your program, so they reach whatever it does.
+
+- On Linux the sandbox is bubblewrap, which most containers do not allow. Where it cannot run,
+  the session does not open, and the error says why. See [Run it in a
+  container](#run-it-in-a-container).
+- In the empty folder every program runs without a question. In a workspace, one that does
+  more than read goes to `on_permission`. To let them all run, use
+  `.permissions(PermissionMode::All)`.
+- Your tools never need a yes, unless you add `.ask()`. Then each call asks, also one in a pipe
+  or a script.
+- If strangers write to your agent, they can have it run any program of the system in that
+  empty folder. They reach nothing else, but they use your processor.
+- Git has no history to show in a workspace that is a linked worktree, since that is stored
+  outside the folder.
+- A tool cannot have the name of a word that the shell answers itself, such as `test` or `time`.
+
+### Run it in a container
+
+Most containers do not let Servo's sandbox run. If your program has a container of its own,
+the container can hold the shell instead:
+
+```rust
+use servo_agent_sdk::agent::Shell;
+
+let agent = agent.shell(Shell::scratch().unsandboxed());
+```
+
+The model can then do all that your program can: read its files, its memory, and its keys, and
+reach its network. Use this only in a container that has nothing to lose. Programs that do more
+than read then go to `on_permission`, as in a workspace.
+
+## Add parts of Servo
+
+Each of these is off until you add it with `.with(...)`:
+
+| Part | What the model gets |
+|---|---|
+| `Memory::for_user(id)` | Notes that last from one session of this user to the next. `Memory::shared()` has one set for everybody, which any user can write to |
+| `Subagents::new().define(...)` | Agents that you define, which it can hand tasks to |
+| `Jobs::new()` | Programs that keep running while it goes on |
+| `Web::new()` | `fetch` for public web pages, and `search` once you name a service |
+| `Mcp::http(name, url)`, `Mcp::program(name, command, args)` | The tools of an MCP server |
+| `ContextFiles::new()` | The `AGENTS.md` of the workspace |
+
+```rust
+use servo_agent_sdk::agent::{Memory, Subagent, Subagents, Web};
+
+let agent = agent
+    .home("./agent-data")
+    .with(Web::new().allow_hosts(["docs.example.com"]))
+    .with(Subagents::new().define(Subagent::new(
+        "researcher",
+        "Finds facts in the documentation.",
+        "Answer from the documentation only, and name the page.",
+    )));
+
+// For each customer who writes:
+let for_customer = agent.clone().with(Memory::for_user(customer_id));
+```
+
+- Memory and sessions are kept in the folder that you name with `.home(path)`. Without one,
+  sessions are deleted when they end, and memory when your program ends. With one,
+  `agent.resume(&id)` goes on with an earlier session.
+- Name the folder once, and clone the agent for each user, as above. Each call of `.home(...)`
+  starts another `servo`, and only one program at a time can use a folder.
+- A user can have `Web` open an address with parts of the conversation in it. Name the hosts
+  when the conversation holds anything private.
+- An MCP server runs outside the sandbox.
+
+`Agent` also takes `.skills("./skills")` for [skills](/docs/customize/skills/), and
+`.on_question(...)`, which lets the model ask the user something. `AgentLoop` is the same type
+without these two: beside its shell, the model has only what you add.
+
+## Get an answer your code can use
+
+`ask_for` takes a type and holds the answer to its shape:
+
+```rust
+#[derive(Deserialize, JsonSchema)]
+struct Triage {
+    urgent: bool,
+    /// One sentence.
+    summary: String,
+}
+
+let triage: Triage = session.ask_for("Triage this message: ...").await?;
+```
+
+The model has to support structured output. Limits on a number, such as `range(min = 1)`, are
+told to the model but not checked, because some providers refuse them.
+
+To show progress, use `start`, and read what happens until the answer is there:
+
+```rust
+use servo_agent_sdk::agent::Event;
+
+let mut run = session.start("Where is order A-1001?").await?;
+while let Some(event) = run.next().await {
+    match event {
+        Event::Text(more) => print!("{more}"),
+        Event::Again => println!("\n(trying again)"),
+        _ => {}
+    }
+}
+let answer = run.answer().await?;
+```
+
+`Event::Again` means that a request failed and is sent once more, so the text since the last
+command comes again from its start.
+
+`run.interrupt()` stops it, along with the tool, the subagents, and the jobs that work on it.
+
+## Limit what it spends
+
+Everybody who writes to your agent spends your money. One message ends after 50 requests to
+the model, counting those of its subagents. Set your own limits:
+
+```rust
+use std::time::Duration;
+
+use servo_agent_sdk::agent::Limits;
+
+let agent = agent.limits(
+    Limits::new()
+        .requests(20)
+        .cost_micros(50_000)
+        .time(Duration::from_secs(120)),
+);
+```
+
+`cost_micros` is in millionths of a US dollar, so this is 5 cents. The limits hold for each
+message. How many messages a user can send is for your program to limit.
+
+## What it does not share with your own Servo
+
+If you use Servo yourself, an agent in your program reads none of your setup. Your config, skills,
+memory, hooks, and sessions stay out of it. Settings that you want it to have, such as the
+address of a provider of your own, go in with `.setting("providers.local.base_url", url)`.
+
+## If it does not work
+
+Print an error with `{error}` to read the messages below. A `main` that returns the error shows
+it in the form for programmers instead, such as `NoServo(...)`.
+
+- `servo could not be started`: `servo` is not on the `PATH` of your program. Install it, or name
+  it with `.servo(path)`.
+- `this program needs servo ...`: the crate and the program differ in version. Until 1.0, both have
+  to be the same up to the last number, such as 0.34.0 and 0.34.2.
+- `the agent has no key for ...`: set the variable that the message names, or use `.api_key(key)`.
+- `the run was stopped: ...`: a limit ended the run. The rest of the message says which.
+- `the linux sandbox executor is unavailable: ...`: install bubblewrap as the message says, or
+  see [Run it in a container](#run-it-in-a-container).
+
+## License
+
+`servo-agent-sdk` is MIT-licensed, and the agents you build with it are yours. You may run them on the unmodified `servo` program and ship that program with them, also commercially. We do not consider this a Competing Use under the FSL, unless your product is itself a general-purpose coding agent.
+
+The `servo` program is under the
+[FSL-1.1-MIT](https://github.com/brandonburrus/servo/blob/main/LICENSE.md).
+
+## Recap
+
+- `Agent::new(model)` describes an agent, and `session` opens a conversation with it.
+- Your functions are its commands. They run in your program, so check in them what the
+  user may do.
+- The user comes from `session_with(...)`, never from an argument.
+- Your functions are commands in a sandboxed shell with an empty folder. `Shell::workspace`
+  opens a folder of yours.
+- 50 requests for each message is the default limit.
+
+## Next
+
+- [Servo SDK reference](/reference/plugin-sdk/)
+- [Sandbox](/docs/use/sandbox/)
+- [Permissions](/docs/use/permissions/)

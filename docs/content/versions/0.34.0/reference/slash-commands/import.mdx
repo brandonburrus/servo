@@ -1,0 +1,33 @@
+---
+title: /import
+description: "Choose what to copy from Claude Code, Codex, Cursor, GitHub Copilot, OpenCode, or Pi into Servo."
+order: 52
+---
+
+`/import` lists your own instructions, MCP servers, and command rules from other coding
+tools, and copies what you tick. Name a tool to look at that one only.
+
+```text
+/import
+/import codex
+```
+
+The names are `claude`, `codex`, `cursor`, `copilot`, `opencode`, and `pi`.
+
+| Key | What it does |
+|---|---|
+| `Space` | Tick or untick the row |
+| `v` | Read the whole text of the row, or its changes since the last import |
+| `Enter` | Copy what is ticked |
+| `Esc` | Leave, with nothing written |
+
+The lines at the bottom say where the selected row goes and why it is not ticked. The other
+tools' files never change. The open session goes on as it was, and new sessions have what you copied.
+
+[`servo import`](/reference/commands/import/) says what is read from each tool, what is
+left out, and where everything goes.
+
+## Related
+
+- [`servo import`](/reference/commands/import/)
+- [Working with Other Harnesses](/docs/use/other-harnesses/)
