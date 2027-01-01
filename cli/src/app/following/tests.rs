@@ -52,7 +52,7 @@ fn following(config: &Config) -> (Following, Arc<Mutex<usize>>) {
     let executor = Following::new(
         Vec::new(),
         guarding(&[]),
-        Box::new(move || match &*read.lock().expect("config") {
+        Arc::new(move || match &*read.lock().expect("config") {
             Ok(rules) => Ok(rules.clone()),
             Err(error) => Err(Error::Invalid(error.to_string())),
         }),

@@ -15,6 +15,8 @@ pub(crate) struct Takes {
     own_words: bool,
     /// Whether the answer is a secret.
     secret: bool,
+    /// The ids of the answers of its review, when it has one.
+    review: Option<Vec<String>>,
     /// Those that are asked together, when it is several.
     steps: Vec<Takes>,
 }
@@ -22,12 +24,14 @@ pub(crate) struct Takes {
 impl Takes {
     pub(crate) fn of(asked: &QuestionRequest) -> Self {
         let steps = asked.steps.iter().cloned();
+        let review = asked.page.as_ref().and_then(|page| page.review.as_ref());
         Self {
             choices: asked.choices.clone(),
             multiple: asked.multiple,
             allow_blank: asked.allow_blank,
             own_words: asked.own_words,
             secret: asked.look.secret,
+            review: review.map(|it| it.answers.iter().map(|one| one.id.clone()).collect()),
             steps: steps.map(|step| Self::of(&step.alone())).collect(),
         }
     }
@@ -86,6 +90,20 @@ impl Takes {
             });
         }
         match reply {
+            QuestionReply::Reviewed(reply) => {
+                let Some(answers) = &self.review else {
+                    return refused("the question has no review to answer");
+                };
+                match &reply.answer {
+                    None => return Ok(QuestionOutcome::Declined),
+                    Some(answer) if !answers.contains(answer) => {
+                        return Err(Error::Invalid(format!(
+                            "the answer was not offered: {answer}"
+                        )));
+                    }
+                    Some(_) => {}
+                }
+            }
             QuestionReply::Secret(secret) => {
                 if secret.expose_secret().trim().is_empty() {
                     return refused("a question answer cannot be blank");

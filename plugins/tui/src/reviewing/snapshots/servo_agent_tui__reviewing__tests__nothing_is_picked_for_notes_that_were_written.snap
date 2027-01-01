@@ -1,0 +1,29 @@
+---
+source: plugins/tui/src/reviewing/tests.rs
+expression: "format!(\"{}\\n{}\", screen(&review, 80, 24), hints(&review))"
+---
+  Plan › Keep sessions in SQLite                                    1–10 of 48
+
+  Plan   Tasks 3 of 7, 1 failed   startup.png   timings.md
+
+  Keep sessions in SQLite
+
+  ────────────────────────────────────────────────────────────────────────────
+
+  Sessions are slow. See timings.md.
+
+  startup.png
+
+  • point 1
+  • point 2
+
+╭─ Your answer ────────────────────────────────────────────────────────────────╮
+│ Approve with notes                                                           │
+│ Hand off                                                                     │
+│ Run as a goal                                                                │
+│ Send back with notes                                                         │
+│                                                                              │
+│ Choose what Servo does.                                                      │
+│ Notes  not so fast                                                           │
+╰──────────────────────────────────────────────────────────────────────────────╯
+↑↓ Move  n Edit notes  Esc Back to the plan

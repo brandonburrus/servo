@@ -369,6 +369,8 @@ struct State {
     link: Link,
     /// What the server runs in, or is being started in, when it is confined.
     within: Option<Confinement>,
+    /// Whether it was started while the project was held, so that it can never change it.
+    held: bool,
     next_generation: u64,
 }
 
@@ -653,6 +655,7 @@ impl Server {
                 "the editor that it came from has closed the session",
             ));
         }
+        self.leave_hold().await;
         let mut shutdown = self.shutdown.subscribe();
         let epoch = *shutdown.borrow();
         if let Some(settled) = self.state.lock().await.settled() {
@@ -672,6 +675,7 @@ impl Server {
                 return settled;
             }
             state.within = self.confinement();
+            state.held = state.within.as_ref().is_some_and(Confinement::is_held);
             state.next_generation = state.next_generation.wrapping_add(1).max(1);
             state.next_generation
         };
@@ -735,6 +739,22 @@ impl Server {
             && self.entry.def.packaged.is_none()
             && matches!(self.entry.def.transport, Transport::Stdio { .. });
         self.place.now().filter(|_| confined)
+    }
+
+    /// Stop it when it was started while the project was held, and that is over. One that ran
+    /// before keeps what it may do, and so its state.
+    async fn leave_hold(&self) {
+        let was_held = {
+            let state = self.state.lock().await;
+            state.held
+                && state
+                    .within
+                    .as_ref()
+                    .is_some_and(|within| !within.is_held())
+        };
+        if was_held {
+            self.shutdown().await;
+        }
     }
 
     /// Stop it when it runs in something else than it is to run in now. The next request

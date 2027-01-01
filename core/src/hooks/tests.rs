@@ -823,6 +823,8 @@ async fn a_fail_open_fault_disables_only_that_hook() {
     let shared = HookFaults::default();
     chain.share_faults(&shared);
     assert!(!shared.is_off("both"), "nothing has faulted yet");
+    let runner = chain.runner();
+    assert!(runner.has_hooks_of("both") && !runner.has_hooks_of("another"));
 
     assert_eq!(at(&chain, HookPoint::UserMessage).await, Verdict::Continue);
     assert_eq!(observer.asked(), 1);
@@ -1937,4 +1939,5 @@ async fn a_plugin_records_what_it_did() {
     assert_eq!(data["number"], 312);
     drop(chain);
     assert!(runner.plugin_ctx("watcher").is_none(), "it is over");
+    assert!(!runner.has_hooks_of("watcher"));
 }

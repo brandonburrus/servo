@@ -1,0 +1,82 @@
+---
+title: /plan
+description: "Have Servo write a plan for you to approve before it changes your project, and see its tasks."
+order: 36
+---
+
+`/plan` starts plan mode, or opens the plan that there is.
+
+```text
+/plan [<what> | cancel]
+```
+
+## Forms
+
+| Command | What it does |
+|---|---|
+| `/plan <what>` | Starts plan mode and sends `<what>` as your message. |
+| `/plan` | Starts plan mode. Opens the plan when one waits for your answer or is worked on. |
+| `/plan cancel` | Leaves plan mode, or gives up the plan. What was done stays. |
+
+All of them work while a turn runs. Servo's next command is then the first one that can't change your project.
+
+`/plan cancel` before there is a plan has Servo go on without one. Once a plan was shown to you, it stops
+and waits. When a changed plan waits, only the change is given up.
+
+## The review
+
+The plan, its tasks, and each file that comes with it have a tab.
+
+| Key | Action |
+|---|---|
+| Any text | Goes into the notes. |
+| `Shift+Enter` | Start a new line in the notes. |
+| `Up` / `Down`, `PageUp` / `PageDown` | Scroll. |
+| `Tab` / `Shift+Tab` | Go to the next or previous tab. |
+| `Ctrl+O` | Open the picture of this tab in your viewer. |
+| `Enter` | Go to the answers. |
+| `Esc` | Close it. The plan waits, and your notes are kept. |
+
+Among the answers:
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` | Move between the answers. |
+| `Enter` | Give the marked one. With notes, none is marked at first. |
+| `Tab` | Choose the model for a hand-off, or the check and the limits of a goal. |
+| `n` | Edit the notes. |
+| `Esc` | Go back to the plan. |
+
+## The plan while it is worked on
+
+`/plan` then opens on the tasks, with their states and reasons. `Enter` sends your notes. Servo reads
+them before its next request, or in a turn of their own when none runs.
+
+| Mark | State |
+|---|---|
+| `○` | Not done yet |
+| `✓` | Done |
+| `…` | Waits for something |
+| `✗` | Tried, and it didn't work |
+| `–` | Not needed or wanted any more |
+
+## The row over the prompt
+
+| It says | Meaning |
+|---|---|
+| `Plan: Planning` | Servo looks around and writes the plan. |
+| `Plan: Needs you` | The plan waits for your answer. |
+| `Plan: 2 of 7` | Two of seven tasks are done. |
+
+## When it can't start
+
+| It says | What to do |
+|---|---|
+| `A plan is for the session that you started, not for an agent's` | Use it in the main session. |
+| `Plan mode is on. Servo shows you the plan when it is written.` | Wait for the plan, or type `/plan cancel`. |
+
+## Related
+
+- [Plans](/docs/use/plans/)
+- [The `plan` plugin](/reference/built-in-plugins/plan/)
+- [Slash commands](/reference/slash-commands/)

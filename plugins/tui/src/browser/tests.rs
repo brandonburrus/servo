@@ -217,7 +217,7 @@ impl Desk {
                     let rows = sheets.find(&text);
                     Got::Found(text, rows)
                 }
-                Ask::Preview(..) | Ask::Copy(_) | Ask::Open(_) => {
+                Ask::Preview(..) | Ask::Copy(_) | Ask::Open(_) | Ask::Picture(_) => {
                     panic!("nothing is asked on the page")
                 }
             };

@@ -24,37 +24,74 @@ pub async fn open(url: &str) -> Result<(), String> {
     start(program, command(program).map_err(failed)?, url).await
 }
 
+/// Open the picture in the file `path` in the program that the machine has for pictures.
+///
+/// # Errors
+///
+/// When there is none, such as over `ssh`, or it does not start.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) async fn open_picture(path: &std::path::Path) -> Result<(), String> {
+    let name = path.display().to_string();
+    if !path.is_absolute() || !is_picture(path) {
+        return Err(format!("{name} is no picture to open"));
+    }
+    let program = opener(&Surroundings::read(&on_path));
+    let Some(program) = program else {
+        return Err(format!("No picture can be opened from here. It is {name}"));
+    };
+    let failed = |why: String| format!("The picture couldn't be opened: {why}");
+    let command = command(program).map_err(|missing| failed(missing.to_string()))?;
+    run(program, command, &name).await.map_err(failed)
+}
+
+/// Whether the file's name ends as that of a picture, so that nothing else runs for it.
+fn is_picture(path: &std::path::Path) -> bool {
+    let ending = path.extension().and_then(|ending| ending.to_str());
+    let ending = ending.map(str::to_ascii_lowercase);
+    matches!(
+        ending.as_deref(),
+        Some("png" | "jpg" | "jpeg" | "gif" | "webp")
+    )
+}
+
+/// The program that opens things here. Over `ssh` it would open where nobody sits.
+fn opener(here: &Surroundings<'_>) -> Option<&'static str> {
+    let program = if here.macos { "open" } else { "xdg-open" };
+    (!here.ssh && (here.has)(program)).then_some(program)
+}
+
 /// What opens `url` from here.
 fn program(url: &str, here: &Surroundings<'_>) -> Result<&'static str, String> {
     let plain = |byte: u8| byte.is_ascii_graphic();
     if !url.starts_with("https://") || !url.bytes().all(plain) {
         return Err("This is no address to open in a browser".to_owned());
     }
-    let program = if here.macos { "open" } else { "xdg-open" };
-    // Over `ssh` it would open where nobody sits.
-    match !here.ssh && (here.has)(program) {
-        true => Ok(program),
-        false => Err(format!(
+    opener(here).ok_or_else(|| {
+        format!(
             "No browser can be opened from here. Open {} yourself",
             url.trim_start_matches("https://")
-        )),
-    }
+        )
+    })
 }
 
-async fn start(program: &str, mut command: Command, url: &str) -> Result<(), String> {
+async fn start(program: &str, command: Command, url: &str) -> Result<(), String> {
     let failed = |why: String| format!("The browser couldn't be opened: {why}");
+    run(program, command, url).await.map_err(failed)
+}
+
+async fn run(program: &str, mut command: Command, what: &str) -> Result<(), String> {
     let mut child = command
-        .arg(url)
+        .arg(what)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        // The browser is not to end with a key for the terminal.
+        // What opens is not to end with a key for the terminal.
         .process_group(0)
         .spawn()
-        .map_err(|error| failed(error.to_string()))?;
+        .map_err(|error| error.to_string())?;
     match tokio::time::timeout(FAILS_WITHIN, child.wait()).await {
-        Ok(Ok(status)) if !status.success() => Err(failed(format!("{program}: {status}"))),
-        Ok(Err(error)) => Err(failed(error.to_string())),
+        Ok(Ok(status)) if !status.success() => Err(format!("{program}: {status}")),
+        Ok(Err(error)) => Err(error.to_string()),
         Ok(Ok(_)) | Err(_) => Ok(()),
     }
 }

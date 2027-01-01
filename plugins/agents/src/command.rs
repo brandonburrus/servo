@@ -273,6 +273,7 @@ impl AgentCommand {
                 Ok(0)
             }
             Request::Send { id, message } => {
+                may_be_told(session, &id).await?;
                 let sent = send(session, &id, &message).await?;
                 say(io.stdout(), &format!("{sent}\n")).await;
                 Ok(0)
@@ -351,6 +352,18 @@ async fn find(session: &dyn SessionOps, id: &str) -> Result<Arc<dyn ChildHandle>
             known.join(", ")
         )
     }))
+}
+
+/// Refuse to have an agent write for a session that may not. It can be older than what holds
+/// the session.
+async fn may_be_told(session: &dyn SessionOps, id: &str) -> Result<()> {
+    if !session.read_only() || find(session, id).await?.info().await.read_only {
+        return Ok(());
+    }
+    Err(Error::Invalid(format!(
+        "agent {id} can change files, and this session can't now. Start another agent, which \
+         only reads"
+    )))
 }
 
 /// Send `message` to agent `id`, and say what that did.

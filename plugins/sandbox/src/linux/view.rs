@@ -204,7 +204,11 @@ impl View {
             .scratch
             .iter()
             .find(|folder| Some(*folder) == of_session.as_ref())
-            .or(layout.scratch.first());
+            .or_else(|| {
+                let session = layout.own_session.as_ref();
+                let mut others = layout.scratch.iter();
+                others.find(|folder| !session.is_some_and(|session| folder.starts_with(session)))
+            });
         let mut view = Self {
             places: BTreeMap::new(),
             through: BTreeMap::new(),

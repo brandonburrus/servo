@@ -574,6 +574,14 @@ impl SessionRef for FakeTree {
 
 #[async_trait]
 impl SessionOps for FakeTree {
+    async fn models(&self, _refresh: bool) -> Result<servo_agent_sdk::ModelOffers> {
+        let mut offers = lock(&self.offers);
+        match offers.is_empty() {
+            true => Err(Error::Other("this session offers no models".into())),
+            false => Ok(offers.remove(0)),
+        }
+    }
+
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Other("this session starts no children".into()))
     }
@@ -836,14 +844,6 @@ impl SessionDriver for FakeTree {
 
     async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
         Err(Error::Other("this session stays on its model".into()))
-    }
-
-    async fn models(&self, _refresh: bool) -> Result<servo_agent_sdk::ModelOffers> {
-        let mut offers = lock(&self.offers);
-        match offers.is_empty() {
-            true => Err(Error::Other("this session offers no models".into())),
-            false => Ok(offers.remove(0)),
-        }
     }
 
     async fn reload(&self) -> Result<servo_agent_sdk::ReloadReport> {

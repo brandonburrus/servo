@@ -40,7 +40,7 @@ UNANSWERED: dict[str, dict[str, str]] = {
             "rename record_take context edit_context log_warning warn_owner start_turn "
             "apply_config_later log_event ask_owner plugin_settings save_plugin_settings "
             "tell_owner goes_on stay_open context_text ask_summarizer own_model "
-            "past_sessions other_sessions complete complete_reference complete_session"
+            "past_sessions other_sessions complete complete_reference complete_session models"
         ),
     },
     "core/src/child.rs::ChildSession": {
@@ -50,7 +50,7 @@ UNANSWERED: dict[str, dict[str, str]] = {
             "check_permissions check_glob set_permission_mode set_budget forget_permission "
             "resolve_grant resolve_permission resolve_permission_always resolve_question "
             "watch history set_in_view view take_queued drop_queued send_unsent retry_turn "
-            "models reload apply_config run_shell system_prompt inspect change_views "
+            "reload apply_config run_shell system_prompt inspect change_views "
             "changes spending_report spending_totals context_use read_output read_blob "
             "widgets press_widget file_changes interrupt_run workflow stop_workflow"
         ),
@@ -73,7 +73,8 @@ UNANSWERED: dict[str, dict[str, str]] = {
             "read_only only_command work_origin allowed_by_name context edit_context "
             "log_warning warn_owner start_turn apply_config_later log_event ask_owner "
             "plugin_settings save_plugin_settings tell_owner goes_on stay_open "
-            "context_text ask_summarizer own_model past_sessions other_sessions"
+            "context_text ask_summarizer own_model past_sessions other_sessions "
+            "hold_project release_project project_hold tell_model"
         ),
         "SessionDriver": (
             "ephemeral_fork answer_other tell_other wait_for_end forget_permission view inspect"

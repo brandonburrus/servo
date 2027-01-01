@@ -120,6 +120,9 @@ pub(crate) struct Goal {
     /// Whether the model was told how to end it, with the check that it has now.
     #[serde(default)]
     pub(crate) explained: bool,
+    /// The number of the session's plan that it is to carry out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) plan: Option<u32>,
 }
 
 /// What is missing before anybody looked.
@@ -148,6 +151,7 @@ impl Goal {
             refused: 0,
             old_at_limit: false,
             explained: false,
+            plan: None,
         }
     }
 

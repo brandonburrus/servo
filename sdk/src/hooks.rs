@@ -288,6 +288,12 @@ impl SessionState {
         *lock(&self.cells.session_dir) = dir;
     }
 
+    /// Say which folder the session has whose work a new one goes on with.
+    #[cfg(any(feature = "host", test))]
+    pub fn set_handed_off_dir(&self, dir: Option<PathBuf>) {
+        *lock(&self.cells.handed_off_dir) = dir;
+    }
+
     /// Say what the processes a plugin starts through [`SessionCtx::spawn`] run in: the
     /// executor of the session's commands, and the environment those have.
     ///
@@ -447,6 +453,18 @@ impl SessionCtx {
     #[must_use]
     pub fn plugin_dir(&self) -> Option<PathBuf> {
         lock(&self.state.session_dir)
+            .as_ref()
+            .map(|dir| dir.join(PLUGIN_STATE_DIR).join(&self.plugin))
+    }
+
+    /// Where this plugin kept the state of the session that handed its work off to this one.
+    ///
+    /// Only until this session is resumed, so a plugin takes what it needs as soon as it hears
+    /// of the session. The other one can still run, so nothing there may be changed that it
+    /// writes itself.
+    #[must_use]
+    pub fn handed_off_dir(&self) -> Option<PathBuf> {
+        lock(&self.state.handed_off_dir)
             .as_ref()
             .map(|dir| dir.join(PLUGIN_STATE_DIR).join(&self.plugin))
     }
@@ -690,6 +708,7 @@ struct StateMap {
     runner: Mutex<Option<Runner>>,
     /// The session's own directory, from which each plugin's is named.
     session_dir: Mutex<Option<PathBuf>>,
+    handed_off_dir: Mutex<Option<PathBuf>>,
     /// What the processes a plugin starts run in.
     confinement: Mutex<Option<Confinement>>,
     /// Where a plugin's warnings go.
@@ -746,6 +765,13 @@ impl Confinement {
     #[must_use]
     pub fn is_sandboxed(&self) -> bool {
         self.executor.info().sandboxed
+    }
+
+    /// Whether the project is [held](crate::SessionOps::hold_project), so that what this starts
+    /// now can never change it.
+    #[must_use]
+    pub fn is_held(&self) -> bool {
+        self.executor.is_held()
     }
 
     /// Whether a process of this one can do and sees exactly what one of `other` does.
@@ -1216,6 +1242,12 @@ pub trait HookRunner: Send + Sync {
     /// A host uses this to avoid naming a session before firing a hook that has
     /// nothing to run. A runner that does not know its registrations assumes it may.
     fn runs_at(&self, _point: HookPoint) -> bool {
+        true
+    }
+
+    /// Whether `plugin` is loaded with a hook of its own. A runner that does not know its
+    /// registrations assumes it is.
+    fn has_hooks_of(&self, _plugin: &str) -> bool {
         true
     }
 

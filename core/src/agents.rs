@@ -936,8 +936,9 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
     }
     // What a read-only session starts is read-only, whatever it asked for. It starts also
     // where nothing holds it to that, since nothing holds the session above it either.
-    spec.read_only |= place.read_only;
-    spec.allow_unenforced_read_only |= place.read_only;
+    let read_only = place.is_read_only();
+    spec.read_only |= read_only;
+    spec.allow_unenforced_read_only |= read_only;
     spec.check_agent()?;
     let lent = lineage.lend();
     // Enough of its place to see the limits above it.
@@ -1463,6 +1464,7 @@ async fn open(lineage: &Lineage, agent: &Sealed<Agent>) -> Result<Arc<Open>> {
         seat: Some(agent.seat.clone()),
         agents: below.unwrap_or_default(),
         read_only: recorded.read_only,
+        hold: Arc::default(),
         only_command: None,
         reach: parent.reach,
         max_depth: Some(recorded.max_depth),

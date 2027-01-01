@@ -36,6 +36,7 @@ mod named;
 mod network;
 mod permission;
 mod pick;
+mod plan;
 mod plugin_host;
 mod program;
 mod prompt;
@@ -78,10 +79,10 @@ pub use dispatch::{
 pub use event::{
     BlobRef, CallId, ChildKind, ChildSpawnSpec, CommittedPayload, ContextOp, EVENT_SCHEMA_VERSION,
     ErrorKind, Event, EventPayload, ExecOutcome, GoalNote, InvocationId, LogSchema, Logged,
-    MIN_EVENT_SCHEMA_VERSION, ModelChangeReason, MsgId, NoticeKind, PluginRef, PromptLayout,
-    PromptPart, PromptSection, ReapOutcome, ReqId, SessionEnd, SessionId, Sha256Hex, ShellRecord,
-    Stamp, StopKind, StoppedBy, ToolCallDelta, TransientPayload, TurnId, TurnReason, WakeTrigger,
-    log_schema,
+    MIN_EVENT_SCHEMA_VERSION, ModelChangeReason, MsgId, NoticeKind, PlanNote, PluginRef,
+    PromptLayout, PromptPart, PromptSection, ReapOutcome, ReqId, SessionEnd, SessionId, Sha256Hex,
+    ShellRecord, Stamp, StopKind, StoppedBy, ToolCallDelta, TransientPayload, TurnId, TurnReason,
+    WakeTrigger, log_schema,
 };
 pub use grant::{GrantDecision, GrantId, GrantRequest};
 pub use hook::{HookPoint, ModelRef, SessionView, hook_words, is_opening_text};
@@ -110,6 +111,7 @@ pub use permission::{
     ReviewAnswer, ReviewContext, ReviewResult,
 };
 pub use pick::PickItem;
+pub use plan::{PlanAnswered, PlanFacts, PlanItem, PlanState, PlanTask, TaskChange, TaskState};
 pub use plugin_host::{
     AskParams, AskResult, ContextResult, ContextTextParams, ContextTextResult, EditContextParams,
     EmptyResult, HookCallParams, METHOD_HOOK_CALL, METHOD_SESSION_CONTEXT,
@@ -122,7 +124,8 @@ pub use prompt::PromptEnv;
 pub use question::{
     Asked, LateAnswer, MOST_STEPS, PREVIEW_BYTES, PREVIEW_LINES, QuestionId, QuestionLine,
     QuestionLook, QuestionOutcome, QuestionPage, QuestionRecord, QuestionReply, QuestionRequest,
-    QuestionSection, QuestionStep, SecretAnswer, is_late_answer, preview_of,
+    QuestionReview, QuestionSection, QuestionStep, ReviewChoice, ReviewField, ReviewMore,
+    ReviewPart, ReviewReply, ReviewTab, ReviewWords, SecretAnswer, is_late_answer, preview_of,
 };
 pub use queue::{QueueId, QueuedFile, QueuedInput, UnsentInput, Withdrawal};
 pub use run::{AutomationRun, OnAsk, OutsideText, RunTells, RunTerms};

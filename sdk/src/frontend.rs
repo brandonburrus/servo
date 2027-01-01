@@ -32,7 +32,9 @@ use crate::manager::{
 };
 use crate::page_actions::OpenPage;
 use crate::protocol::GithubState;
-use crate::protocol::{NoticeKind, PickItem, ReasoningEffort, SessionId};
+use crate::protocol::{
+    NoticeKind, PermissionMode, PickItem, QuestionReview, ReasoningEffort, SessionId,
+};
 use crate::providers::ProviderAdmin;
 use crate::session::SessionHandle;
 use crate::snippet::SnippetReader;
@@ -125,9 +127,49 @@ pub struct NewSession {
     /// The session whose `/handoff` wrote its first message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handed_off_from: Option<SessionId>,
+    /// The model it starts on, as `provider/model`, and otherwise the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// The permission mode it starts in. A session that can't have it isn't opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<PermissionMode>,
+    /// What is sent to it once it is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<FirstMessage>,
+}
+
+/// The first message of a session that a command opens.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FirstMessage {
+    pub text: String,
+    /// The part of it that the owner wrote. The rest is not taken for their word.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub typed: String,
+}
+
+impl FirstMessage {
+    #[must_use]
+    pub fn new(text: impl Into<String>, typed: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            typed: typed.into(),
+        }
+    }
 }
 
 impl NewSession {
+    with_fields!(
+        with_handed_off_from => handed_off_from: Option<SessionId>,
+        with_model => model: Option<String>,
+        with_effort => effort: Option<String>,
+        with_mode => mode: Option<PermissionMode>,
+        with_first => first: Option<FirstMessage>,
+    );
+
     /// The same session, working in `cwd`.
     #[must_use]
     pub fn with_cwd(mut self, cwd: impl Into<PathBuf>) -> Self {
@@ -835,6 +877,36 @@ pub trait PromptAdornment: Send + Sync {
     /// between them, while separate adornments are separated by at least one
     /// cell. Returning `Some(vec![])` is treated the same as `None`.
     fn render(&self, env: &PromptAdornmentEnv<'_>) -> Option<Vec<PromptAdornmentSpan>>;
+
+    /// What waits for the owner in the session that is shown. A surface says so under the
+    /// prompt, with a key that opens it. Nothing by default.
+    fn waits(&self) -> Option<Waiting> {
+        None
+    }
+}
+
+/// Something that waits for the owner until they open it, as a [`PromptAdornment`] says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Waiting {
+    /// What waits, such as `A plan waits for your answer`.
+    pub says: String,
+    /// What the key that opens it does, in a word.
+    pub verb: String,
+    /// The line that opens it, such as `/plan`.
+    pub opens: String,
+}
+
+impl Waiting {
+    #[must_use]
+    pub fn new(says: impl Into<String>, verb: impl Into<String>, opens: impl Into<String>) -> Self {
+        Self {
+            says: says.into(),
+            verb: verb.into(),
+            opens: opens.into(),
+        }
+    }
 }
 
 /// The session lifecycle and optional capabilities a host hands a frontend.
@@ -1197,6 +1269,15 @@ impl Page {
         }
     }
 
+    /// A page to read and write notes on.
+    #[must_use]
+    pub fn review(title: impl Into<String>, review: QuestionReview) -> Self {
+        Self {
+            title: title.into(),
+            content: PageContent::Review(Box::new(review)),
+        }
+    }
+
     /// A page that is only there to [ask](crate::OpenPage::ask) on, over what is on screen.
     #[must_use]
     pub fn to_ask_on(title: impl Into<String>) -> Self {
@@ -1270,6 +1351,10 @@ pub enum PageContent {
     /// Boxes with arrows between them, from left to right. The person goes from box to box,
     /// and the page scrolls in both directions.
     Diagram(Diagram),
+    /// Something to read on the whole screen, in tabs, with a box for notes. What the owner
+    /// sends arrives as a [`PageAct`](crate::PageAct) with its text, whose action is `send`,
+    /// or `keep` for what the box had when they closed the page.
+    Review(Box<QuestionReview>),
 }
 
 /// One part of a page of [`PageContent::Parts`], or of what is behind a row of a

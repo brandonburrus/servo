@@ -54,6 +54,8 @@ export interface ActOnPage {
    * action of the page it is the row the person was on, if any.
    */
   rows?: string[];
+  /** What they wrote, on a page that has a box for it. */
+  text?: string | null;
 }
 
 /** Whether the session is at work, since when, and how its last turn ended. */
@@ -134,6 +136,8 @@ export interface Adornment {
   order: number;
   slot: PromptAdornmentSlot;
   spans: PromptAdornmentSpan[];
+  /** What waits for the owner until they open it. */
+  waits?: Waiting | null;
 }
 
 /** The answer of a `BlockKind::Agent`. */
@@ -1150,6 +1154,11 @@ export interface BlockPage {
   /** Whether there are blocks before these. */
   older?: boolean;
   /**
+   * How the plan of the session stands, when it has one that is open. Only the newest page
+   * has it.
+   */
+  plan?: PlanFacts | null;
+  /**
    * Blocks before these that still wait for the owner, oldest first. Only the newest page
    * has them.
    */
@@ -2040,6 +2049,10 @@ export interface CommandFactsGoal extends GoalFacts {
   kind: "goal";
 }
 
+export interface CommandFactsPlan extends PlanFacts {
+  kind: "plan";
+}
+
 export interface CommandFactsWorkflow extends WorkflowFacts {
   kind: "workflow";
 }
@@ -2054,6 +2067,7 @@ export type CommandFacts =
   | CommandFactsCritic
   | CommandFactsAutoMerge
   | CommandFactsGoal
+  | CommandFactsPlan
   | CommandFactsWorkflow
   | CommandFactsUnknown;
 
@@ -3331,6 +3345,27 @@ export interface EventSessionOnlyCommand {
   command: string;
 }
 
+export interface EventProjectHeld {
+  type: "project.held";
+  /** Whether a sandbox enforces it. */
+  enforced: boolean;
+  /**
+   * The folders of the project that stay writable because git ignores them, relative
+   * to the session's folder where they are below it.
+   */
+  folders: string[];
+  /** Where it can write instead, before the folders. */
+  places: string[];
+  plugin: string;
+  /** What a command that cannot write there is told. */
+  why: string;
+}
+
+export interface EventProjectReleased {
+  type: "project.released";
+  plugin: string;
+}
+
 export interface EventUserMessage {
   type: "user.message";
   content: ContentPart[];
@@ -3907,7 +3942,12 @@ export interface EventContextEdit {
   type: "context.edit";
   msg_ids: MsgId[];
   op: ContextOp;
-  /** The summary, for `ContextOp::Summarize` and for nothing else. */
+  /**
+   * The plugin whose pin it sets or withdraws. Only that plugin can withdraw one, and
+   * `text` then says what the pinned messages have, for whoever tries to.
+   */
+  owner?: string | null;
+  /** The summary, for `ContextOp::Summarize`, or what a pin of a plugin is for. */
   text?: string | null;
 }
 
@@ -4419,6 +4459,8 @@ export type Event = EventCommon & (
   | EventForkUntaken
   | EventSessionReadOnly
   | EventSessionOnlyCommand
+  | EventProjectHeld
+  | EventProjectReleased
   | EventUserMessage
   | EventOutsideMessage
   | EventMessageQueued
@@ -4727,6 +4769,13 @@ export interface FindReferences {
  * this is an open string rather than an enum that would reject them.
  */
 export type FinishReason = string;
+
+/** The first message of a session that a command opens. */
+export interface FirstMessage {
+  text: string;
+  /** The part of it that the owner wrote. The rest is not taken for their word. */
+  typed?: string;
+}
 
 /** Folders, without hidden ones and without any file. */
 export interface FolderList {
@@ -6423,8 +6472,15 @@ export interface NewPullText {
 export interface NewSession {
   /** The directory it works in; `None` is the manager's own. */
   cwd?: string | null;
+  effort?: string | null;
+  /** What is sent to it once it is shown. */
+  first?: FirstMessage | null;
   /** The session whose `/handoff` wrote its first message. */
   handed_off_from?: SessionId | null;
+  /** The permission mode it starts in. A session that can't have it isn't opened. */
+  mode?: PermissionMode | null;
+  /** The model it starts on, as `provider/model`, and otherwise the default. */
+  model?: string | null;
   /**
    * The one command that its model can run, such as `mcp-jira`. It has no other, no
    * program, and nothing that plugins add to a session, and the owner is asked before each
@@ -6471,6 +6527,8 @@ export type NoteAbout =
   | "budget"
   /** The session started to work by itself, such as after a job ended. */
   | "wake"
+  /** A plan of the model's. */
+  | "plan"
   /** Anything else, and what this build does not know. */
   | "other"
   | NewerWord;
@@ -6480,6 +6538,11 @@ export interface NoteBlock {
   about: NoteAbout;
   /** The models that the line names, as `provider/model`. */
   models?: string[];
+  /**
+   * What became of a plan, when the line says that. What it is called and what there is to
+   * say about it stand apart by two spaces.
+   */
+  plan?: PlanNote | null;
   /** The run of a workflow that the line is about. */
   workflow?: WorkflowNote | null;
 }
@@ -7980,6 +8043,101 @@ export interface Place {
   from?: SessionId | null;
 }
 
+/** A plan, and how far it is. */
+export interface PlanFacts {
+  /** Whether it was approved before, so that what waits is a changed copy. */
+  changed?: boolean;
+  done?: number;
+  /** Whether the sandbox keeps the project as it is while it is held. */
+  enforced?: boolean;
+  failed?: number;
+  /** The names of the files that come with it. */
+  files?: string[];
+  /** Its number in the session, from 1. */
+  id: number;
+  state?: PlanState;
+  tasks?: PlanItem[];
+  /** Empty until one was proposed. */
+  title?: string;
+  /** How many tasks there are, without those that were dropped or have others below them. */
+  total?: number;
+}
+
+export interface PlanItemTask extends PlanTask {
+  type: "task";
+}
+
+/** Tasks that don't need each other. */
+export interface PlanItemAnyOrder {
+  type: "any_order";
+  tasks: PlanTask[];
+}
+
+/** One entry of a list of tasks. They are done from top to bottom. */
+export type PlanItem =
+  | PlanItemTask
+  | PlanItemAnyOrder;
+
+/**
+ * What a notice about the session's plan says.
+ *
+ * The message is the whole of it. Its first line can end in two spaces and words that matter
+ * less, and the lines after it are the owner's notes.
+ */
+export type PlanNote =
+  | "approved"
+  | "task_done"
+  | "task_failed"
+  | "task_waits"
+  | "task_dropped"
+  | "task_added"
+  | "completed"
+  /** Plan mode is on. */
+  | "mode"
+  /** Nothing keeps the model from changing the project in it. */
+  | "not_enforced"
+  /** Plan mode is off, with no plan. */
+  | "off"
+  /** The owner is to answer a plan. */
+  | "proposed"
+  /** The owner sent it back, or kept things as they were. */
+  | "kept"
+  /** It is to be done again. */
+  | "task_open"
+  /** One that this build does not know. */
+  | "unknown"
+  | NewerWord;
+
+/** How a plan stands. */
+export type PlanState =
+  /** The model looks around and writes it. The project is held. */
+  | "planning"
+  /** The owner is to answer it, or a changed copy of it. The project is held. */
+  | "waiting"
+  /** It is approved, and its tasks are worked on. */
+  | "working"
+  /** No task is left to do. */
+  | "completed"
+  /** It is not worked on any more, or another session works on it. */
+  | "ended"
+  /** One that this build does not know. */
+  | "unknown"
+  | NewerWord;
+
+/** A task of a plan. */
+export interface PlanTask {
+  below?: PlanItem[];
+  change?: TaskChange | null;
+  /** Such as `1.2`. It stays with the task, and the order of the list says what comes next. */
+  number: string;
+  /** With tasks below it, how those stand together. */
+  state?: TaskState;
+  /** Why it failed, waits, or was dropped. */
+  why?: string | null;
+  /** One line of Markdown. */
+  words: string;
+}
+
 /** A step as the file of its workflow has it. */
 export interface PlannedStep {
   /** How deep in groups it is. */
@@ -8814,6 +8972,12 @@ export interface QuestionPage {
   about: string;
   /** The way to it, such as `Proposed automation` and then its name. */
   path: string[];
+  /**
+   * What there is to read on the whole screen, with notes and answers of its own. It takes
+   * the place of everything else here, which is for a surface that can't show it. The
+   * question's choices are then the labels of its answers.
+   */
+  review?: QuestionReview | null;
   sections: QuestionSection[];
 }
 
@@ -8845,6 +9009,15 @@ export interface QuestionReplySecret {
 }
 
 /**
+ * What became of the `review` of a question that has one. No
+ * other question takes it, and that one takes one of its choices too, from a surface that
+ * shows no review.
+ */
+export interface QuestionReplyReviewed {
+  reviewed: ReviewReply;
+}
+
+/**
  * What the owner says to each of the `steps` of a question, in
  * their order. Each is an `Answered`, an
  * `AnsweredChoices`, or nothing for one that was left out. At
@@ -8859,10 +9032,30 @@ export type QuestionReply =
   | QuestionReplyAnswered
   | QuestionReplyAnsweredChoices
   | QuestionReplySecret
+  | QuestionReplyReviewed
   | QuestionReplyAnsweredSteps
   | "declined"
   | "unavailable"
   | "cancelled";
+
+/**
+ * What the owner reads, in tabs, with a box for their notes under it.
+ *
+ * The notes are kept while they go from tab to tab. `Enter` turns the box into the answers,
+ * with the notes below them. Without answers it sends the notes.
+ */
+export interface QuestionReview {
+  answers?: ReviewChoice[];
+  /** What the empty notes box says. */
+  hint?: string;
+  /** What they wrote before and did not send. */
+  notes?: string;
+  /** The tab that it opens on, counted from 0. */
+  start?: number;
+  tabs?: ReviewTab[];
+  /** What it says once they chose an answer that needs notes. */
+  wanted?: string;
+}
 
 /** A part of a `QuestionPage` under a title of its own. */
 export interface QuestionSection {
@@ -9577,6 +9770,29 @@ export interface ReviewAnswer {
   yes: boolean;
 }
 
+/** One way to answer a `QuestionReview`. */
+export interface ReviewChoice {
+  /** What `ReviewReply::answer` calls it. */
+  id: string;
+  label: string;
+  /** What can be said about it first, which `Tab` opens. */
+  more?: ReviewMore | null;
+  /** Whether it is no answer without notes. */
+  needs_notes?: boolean;
+  /**
+   * What it does, while the owner is on it. `{x}` stands for what the `ReviewField` `x`
+   * comes to.
+   */
+  says: string;
+  /**
+   * A line with a slash command that the surface runs once it gave this answer, for what
+   * takes a surface, such as opening a session.
+   */
+  then?: string | null;
+  /** Both of these once there are notes. The ones above when it says nothing. */
+  with_notes?: ReviewWords | null;
+}
+
 /** How much a reviewer is shown. */
 export type ReviewContext =
   /** The line, what the owner typed, and facts about the project. */
@@ -9586,6 +9802,110 @@ export type ReviewContext =
   /** The text of a script that the line runs as well. */
   | "scripts"
   | NewerWord;
+
+/** One thing to fill in, or to choose from. */
+export interface ReviewField {
+  /** The values that there are, when it is not typed. */
+  choices?: string[];
+  /** What it says while it is empty. */
+  hint?: string;
+  /** What `ReviewReply::given` calls it. */
+  id: string;
+  label: string;
+  /** How the answer's words name it, with `{}` for the value. The value alone without it. */
+  said?: string | null;
+  /** What it has when nothing is changed. */
+  value: string;
+}
+
+/** What can be said about an answer before it is given. */
+export interface ReviewMore {
+  /** What is asked over its fields, when they don't say it. */
+  asks?: string;
+  fields: ReviewField[];
+  /** What the key for it is called, such as `Model`. */
+  label: string;
+  /** What it is titled once it is open. */
+  title: string;
+}
+
+/** Markdown, drawn as a reply is. An image or a link that names another tab leads there. */
+export interface ReviewPartMarkdown {
+  type: "markdown";
+  /** Whether it is new or gone since the owner last answered. */
+  change?: TaskChange | null;
+  text: string;
+}
+
+/** Words of the owner or the model about the rest, under a title that stands out. */
+export interface ReviewPartSaid {
+  type: "said";
+  text: string;
+  title: string;
+}
+
+/** A label for what follows, with what stands out at its end. */
+export interface ReviewPartLabel {
+  type: "label";
+  note?: string;
+  text: string;
+  warns?: string;
+}
+
+export interface ReviewPartTasks {
+  type: "tasks";
+  tasks: PlanItem[];
+}
+
+/** Text exactly as it is. */
+export interface ReviewPartCode {
+  type: "code";
+  /** The language that it is in, such as `sql`. */
+  language?: string | null;
+  text: string;
+}
+
+export interface ReviewPartPicture {
+  type: "picture";
+  bytes: number;
+  height: number;
+  name: string;
+  /** Where a surface on the same machine reads it. No command can change this file. */
+  path: string;
+  /** In pixels, and 0 when that is not known. */
+  width: number;
+}
+
+/** A dim line across. */
+export interface ReviewPartRule {
+  type: "rule";
+}
+
+/** One that this build does not know. */
+export interface ReviewPartUnknown {
+  type: "unknown";
+}
+
+/** A part of what the owner reads. */
+export type ReviewPart =
+  | ReviewPartMarkdown
+  | ReviewPartSaid
+  | ReviewPartLabel
+  | ReviewPartTasks
+  | ReviewPartCode
+  | ReviewPartPicture
+  | ReviewPartRule
+  | ReviewPartUnknown;
+
+/** What became of a `QuestionReview`. */
+export interface ReviewReply {
+  /** The `ReviewChoice::id`. `None` when the owner closed it to answer later. */
+  answer?: string | null;
+  /** The `ReviewField`s of the answer that they changed, each with its value. */
+  given?: ([string, string])[];
+  /** What they wrote, which is kept for the next time when there is no answer. */
+  notes?: string;
+}
 
 /** What came of a review. */
 export type ReviewResult =
@@ -9610,6 +9930,23 @@ export type ReviewState =
   /** One that this build does not know. */
   | "other"
   | NewerWord;
+
+/** One part of a `QuestionReview`, which keeps its place while another is shown. */
+export interface ReviewTab {
+  /** Its name. For a file it is the name that links in other tabs have. */
+  name: string;
+  /** What is said beside the name, dimmed, such as how many tasks there are. */
+  note?: string;
+  parts: ReviewPart[];
+  /** The end of that which deserves a second look. */
+  warns?: string;
+}
+
+/** The words of a `ReviewChoice`. */
+export interface ReviewWords {
+  label: string;
+  says: string;
+}
 
 /** One review that was made. */
 export interface ReviewedLine {
@@ -10679,13 +11016,19 @@ export interface ShownContentDiagram {
   diagram: Diagram;
 }
 
+export interface ShownContentReview {
+  type: "review";
+  review: QuestionReview;
+}
+
 /** What a page holds, as `PageContent` does. */
 export type ShownContent =
   | ShownContentText
   | ShownContentParts
   | ShownContentTable
   | ShownContentBrowser
-  | ShownContentDiagram;
+  | ShownContentDiagram
+  | ShownContentReview;
 
 /** One row of a table page. */
 export interface ShownRow {
@@ -11518,6 +11861,26 @@ export interface TakesHandoff {
   runs?: string | null;
 }
 
+/** What a plan that waits for the owner does to a task. */
+export type TaskChange =
+  /** What a plan that waits for the owner does to a task. */
+  | "new"
+  /** What a plan that waits for the owner does to a task. */
+  | "removed"
+  | NewerWord;
+
+/** How a task stands. */
+export type TaskState =
+  | "open"
+  | "done"
+  /** It can't go on. */
+  | "waiting"
+  /** It was tried and did not work. */
+  | "failed"
+  /** It is not needed or wanted any more. */
+  | "dropped"
+  | NewerWord;
+
 /**
  * Say whether this app tells the owner what the sessions want of them while they look elsewhere.
  * While any app does, no session shows a notification of the system.
@@ -11929,12 +12292,18 @@ export interface ViewChangeQueue {
   queue: ViewQueue;
 }
 
+/** The plan of the session stands like this now, which can be that it is over. */
+export interface ViewChangePlan {
+  plan: PlanFacts;
+}
+
 /** What changes in a conversation. */
 export type ViewChange =
   | ViewChangeBlock
   | ViewChangeText
   | ViewChangeRemoved
-  | ViewChangeQueue;
+  | ViewChangeQueue
+  | ViewChangePlan;
 
 /**
  * Stop the changes that follow `ViewOpen`, and forget its blocks. Nothing happens when it is
@@ -11950,6 +12319,11 @@ export interface ViewMoment {
   newer?: boolean;
   /** Whether there are blocks before these. */
   older?: boolean;
+  /**
+   * How the plan of the session stands, when it has one that is open. Only the newest page
+   * has it.
+   */
+  plan?: PlanFacts | null;
   /** The `seq` of the last event in the log. */
   position: number;
   queue?: QueuedInput[];
@@ -12105,6 +12479,16 @@ export interface WaitForSession {
   closed: ReadLimits;
   /** The session that waits. */
   from: SessionId;
+}
+
+/** Something that waits for the owner until they open it, as a `PromptAdornment` says. */
+export interface Waiting {
+  /** The line that opens it, such as `/plan`. */
+  opens: string;
+  /** What waits, such as `A plan waits for your answer`. */
+  says: string;
+  /** What the key that opens it does, in a word. */
+  verb: string;
 }
 
 /**
@@ -12936,6 +13320,7 @@ export interface SessionNotifications {
   "ui.warn": WarnParams;
   "view.agent": AgentViewed;
   "view.block": Block;
+  "view.plan": PlanFacts;
   "view.queue": ViewQueue;
   "view.removed": ViewRemoved;
   "view.text": ViewText;

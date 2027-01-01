@@ -1586,6 +1586,43 @@
       },
       "type": "object"
     },
+    "plan": {
+      "additionalProperties": false,
+      "description": "Plans with you before Servo changes anything, and keeps the plan's tasks.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model_starts": {
+          "description": "Whether the model may start a plan by itself, before work that isn't trivial.",
+          "oneOf": [
+            {
+              "const": "allow",
+              "description": "It does so before work that isn't trivial.",
+              "type": "string"
+            },
+            {
+              "const": "ask",
+              "description": "It asks you first.",
+              "type": "string"
+            },
+            {
+              "const": "never",
+              "description": "Only you start one, with `/plan`.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
     "plugin": false,
     "plugins": false,
     "prompt": false,
@@ -2403,9 +2440,11 @@
                 "checkpoints",
                 "snapshots",
                 "outputs",
-                "jobs"
+                "jobs",
+                "plan",
+                "scratch"
               ],
-              "description": "What may be removed from a stored session, in this order. `checkpoints` is what `/undo` goes back to, `snapshots` is the files of each turn for a fork that starts there, `outputs` is command output that was too long to show the model, and `jobs` is the logs of background jobs. What is not listed is never removed by itself.",
+              "description": "What may be removed from a stored session, in this order. `checkpoints` is what `/undo` goes back to, `snapshots` is the files of each turn for a fork that starts there, `outputs` is command output that was too long to show the model, `jobs` is the logs of background jobs, and `plan` and `scratch` are the files that the model keeps for a session. What is not listed is never removed by itself.",
               "items": {
                 "type": "string"
               },

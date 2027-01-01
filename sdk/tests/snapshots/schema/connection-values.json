@@ -1,5 +1,5 @@
 {
-  "protocol": 7,
+  "protocol": 8,
   "raised_after": "0.33.2",
   "values": {
     "AgentProgram": [
@@ -333,6 +333,7 @@
       "model",
       "name",
       "other",
+      "plan",
       "wake"
     ],
     "NotifyMethod": [
@@ -425,6 +426,10 @@
       "ended",
       "idle",
       "working"
+    ],
+    "PlanItem": [
+      "any_order",
+      "task"
     ],
     "PromptAdornmentSlot": [
       "above-left",
@@ -534,6 +539,7 @@
       "browser",
       "diagram",
       "parts",
+      "review",
       "table",
       "text"
     ],
@@ -563,6 +569,17 @@
     "SystemRole": [
       "developer",
       "system"
+    ],
+    "TaskChange": [
+      "new",
+      "removed"
+    ],
+    "TaskState": [
+      "done",
+      "dropped",
+      "failed",
+      "open",
+      "waiting"
     ],
     "ThinkingVerbosity": [
       "block",

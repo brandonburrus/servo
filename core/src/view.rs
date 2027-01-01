@@ -14,6 +14,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use servo_agent_sdk::Event;
+use servo_agent_sdk::protocol::PlanFacts;
 use servo_agent_sdk::view::{Block, BlockId, BlockPage, BlocksFrom, Seqs};
 
 use fold::Fact;
@@ -56,6 +57,7 @@ pub(crate) struct Wanted {
     waiting: Vec<Block>,
     older: bool,
     newer: bool,
+    plan: Option<Box<PlanFacts>>,
 }
 
 #[derive(Debug)]
@@ -93,7 +95,9 @@ impl Wanted {
             One::Made(block) => Some(Arc::unwrap_or_clone(block)),
             One::Again(one) => again.take(&one.0, one.1.as_ref()),
         });
-        BlockPage::new(blocks.collect(), self.older, self.newer).with_waiting(self.waiting)
+        BlockPage::new(blocks.collect(), self.older, self.newer)
+            .with_waiting(self.waiting)
+            .with_plan(self.plan)
     }
 }
 
@@ -131,6 +135,9 @@ impl Fold {
             waiting,
             older: start > 0,
             newer: end < len,
+            plan: matches!(from, BlocksFrom::Newest)
+                .then(|| self.plan())
+                .flatten(),
         }
     }
 

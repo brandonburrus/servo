@@ -387,7 +387,7 @@ impl Screen {
     /// Do what a key or a click on the list came to.
     fn took(&mut self, control: Control) -> Outcome {
         let asks = match control {
-            Control::Close => return Outcome::Close,
+            Control::Close | Control::Leave(_) => return Outcome::Close,
             Control::Act(act) if act.action == rows::OPEN && self.selected_run().is_some() => {
                 return Outcome::ShowRun;
             }
@@ -416,7 +416,10 @@ impl Screen {
                     browser::Got::Found(text, rows)
                 }
                 // No field of this list has one.
-                browser::Ask::Preview(..) | browser::Ask::Copy(_) | browser::Ask::Open(_) => {
+                browser::Ask::Preview(..)
+                | browser::Ask::Copy(_)
+                | browser::Ask::Open(_)
+                | browser::Ask::Picture(_) => {
                     continue;
                 }
             };

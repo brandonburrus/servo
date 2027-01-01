@@ -18,12 +18,12 @@ use serde_json::{Map, Value};
 use servo_agent_core::storage::Room;
 use servo_agent_core::{
     ChangeSources, ChildHost, Children, Config, CurrentSession, Descendant, DiscardEvents, Emitter,
-    Endpoint, FANOUT_CAPACITY, Fanout, HeldRun, Hosting, Inherited, KeySource, LockedDir,
+    Endpoint, FANOUT_CAPACITY, Fanout, HeldRun, Hold, Hosting, Inherited, KeySource, LockedDir,
     OpenSession, Permissions, PermissionsConfig, Place, ProviderConfig,
     REASONING_CAPABILITIES_HINT, RefreshedPermissions, ResumeFindings, Session, SessionRefresh,
     SessionRefresher, SessionSettings, SessionStore, SpendingSources, StoreError, StoredKey,
-    StoredLog, TuiConfig, recorded_only_command, recorded_purpose, recorded_read_only,
-    turn_left_open,
+    StoredLog, TuiConfig, recorded_hold, recorded_only_command, recorded_purpose,
+    recorded_read_only, turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
@@ -1200,6 +1200,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
 
     let mut place = Place::default();
     place.read_only = read_only;
+    if let Some(held) = recorded_hold(&log.events) {
+        place.hold.restore(held);
+    }
     place.only_command = only_command.as_deref().map(Arc::from);
     place.reach = prepared.reach();
     let given = resumed.as_ref().map(|Resumed { limits, .. }| *limits);
@@ -1348,6 +1351,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     if read_only && resumed.is_none() && !recorded_read_only && described.is_none() {
         session.record_read_only();
     }
+    warnings.extend(session.release_without_plugin());
     if let Some(name) = &name {
         session
             .name(name)
@@ -1460,6 +1464,8 @@ pub(crate) struct CliRefresher {
     pub(crate) read_only: bool,
     /// Whether a run is at work whose commands get no network.
     pub(crate) offline: Arc<AtomicBool>,
+    /// Whether a plugin holds the project.
+    pub(crate) hold: Arc<Hold>,
     /// Whether the sandbox is what keeps it from writing, which a reload may not end.
     pub(crate) enforced: bool,
 }
@@ -1627,6 +1633,7 @@ impl SessionRefresher for CliRefresher {
             permissions: &self.permissions,
             read_only: self.read_only,
             offline: Arc::clone(&self.offline),
+            hold: Arc::clone(&self.hold),
         })?;
         let refreshed = Installed::of(&prepared, self.role.only_command().is_some());
         let name_sources = refreshed.name_sources.clone();

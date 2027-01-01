@@ -15,6 +15,7 @@ use servo_agent_sdk::protocol::connection::{
     Answer, AttachmentId, CancelSlash, DropQueued, GivenServer, INVALID_REQUEST, Interrupt, Print,
     RunSlash, SendInput, Sent, SlashEnded, SlashOutcome, SlashState, State, Tell,
 };
+use servo_agent_sdk::protocol::{PlanFacts, QuestionReview};
 use servo_agent_sdk::view::{
     Block, BlockId, BlockKind, BlockState, CommandState, FailureBlock, GrantBlock, PermissionBlock,
     QuestionBlock, SandboxBlock, TurnEndBlock, ViewQueue, ViewRemoved, ViewText,
@@ -34,6 +35,7 @@ use crate::draw::{Drawing, Output};
 use crate::menus::{self, Menus};
 use crate::peer::given;
 use crate::prompt::Message;
+use crate::reviewing;
 use crate::text;
 
 /// How many of the turns that ended last are remembered.
@@ -304,6 +306,11 @@ impl Chat {
                     self.says(agent, &said);
                 }
             }
+            PlanFacts::METHOD => {
+                if let Ok(plan) = given::<PlanFacts>(params) {
+                    self.plan(agent, &plan);
+                }
+            }
             WarnParams::METHOD => {
                 if let Ok(warned) = given::<WarnParams>(params) {
                     let said = text::with_hint(&warned.message, Some(&warned.hint));
@@ -317,6 +324,11 @@ impl Chat {
             }
             _ => {}
         }
+    }
+
+    /// Show how the plan stands.
+    pub(crate) fn plan(&mut self, agent: &Agent, plan: &PlanFacts) {
+        self.emit(agent, vec![reviewing::entries(plan)]);
     }
 
     /// Say what a command has to say.
@@ -935,6 +947,13 @@ impl Chat {
     }
 
     fn ask(&mut self, agent: &Arc<Agent>, block: BlockId, asked: &QuestionBlock) {
+        let review = asked.page.as_ref().and_then(|page| page.review.as_ref());
+        if let Some((review, whole)) =
+            review.and_then(|review| Some((review, reviewing::whole(review)?)))
+        {
+            self.line(agent, &whole);
+            return self.review(agent, block, asked, review, false);
+        }
         // Its choices count only after the owner has read a page to its end, which nothing here
         // could tell. So it waits for a surface with pages.
         if asked.page.is_some() {
@@ -995,6 +1014,57 @@ impl Chat {
                 entry: None,
             },
         );
+    }
+
+    /// Ask what to do with the plan that stands in the chat.
+    fn review(
+        &mut self,
+        agent: &Arc<Agent>,
+        block: BlockId,
+        asked: &QuestionBlock,
+        review: &QuestionReview,
+        wants: bool,
+    ) {
+        let question_id = asked.question_id.clone();
+        if !agent.has_forms() {
+            let question = reviewing::choosing(&asked.question, review);
+            let review = review.clone();
+            return self.choose(agent, block, question, move |chosen| Answer::Question {
+                question_id,
+                reply: QuestionReply::Reviewed(reviewing::chosen(&review, chosen)),
+            });
+        }
+        let form = reviewing::form(&asked.question, review, wants);
+        let session = FormAbout::Session {
+            session_id: self.id.clone(),
+        };
+        let (id, about, mut review) = (self.id.clone(), asked.clone(), review.clone());
+        let call = agent.elicit(session, form, move |agent, answer| {
+            agent.with(&id, |chat| {
+                chat.answered(block);
+                match answer.map(|answer| reviewing::replied(&review, answer)) {
+                    Ok(Ok(reply)) => {
+                        if reply.answer.is_none() {
+                            chat.line(agent, reviewing::WAITS);
+                        }
+                        chat.reply(agent, &about, QuestionReply::Reviewed(reply));
+                    }
+                    // It needs notes, so it is asked once more, unless somebody else answered.
+                    Ok(Err(later)) if chat.asked.contains_key(&block) => {
+                        review.notes = later.notes;
+                        chat.review(agent, block, &about, &review, true);
+                    }
+                    Ok(Err(_)) => {}
+                    Err(_) if chat.is_alone() => chat.unavailable(agent, &about),
+                    Err(_) => drop(chat.unasked.insert(block, about)),
+                }
+            });
+        });
+        let kept = Asked {
+            call: Some(call),
+            entry: None,
+        };
+        self.asked.insert(block, kept);
     }
 
     fn unavailable(&self, agent: &Arc<Agent>, asked: &QuestionBlock) {

@@ -26,6 +26,8 @@ export interface Scene {
   full?: number;
   ports?: Servo.ServedPort[];
   sites?: Servo.SiteGrants;
+  /** Its plan, when there is one. */
+  plan?: Servo.PlanFacts;
 }
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -593,7 +595,7 @@ const slash = (name: string, kind?: string, summary = ""): Servo.SlashState => (
 export const COMMANDS: Servo.SlashState[] = [
   ...(
     "agents auto-merge automation branch btw changelog compact config copy cost diff effort fork github goal inspect jobs "
-    + "mcp memory model new permissions plugin provider reload rename sandbox storage undo usage widgets workflows worktree"
+    + "mcp memory model new permissions plan plugin provider reload rename sandbox storage undo usage widgets workflows worktree"
   ).split(" ").map((it) => slash(it)),
   slash("create-pr", "Skill", "Open a pull request with a short summary"),
   slash("release-notes", "Skill", "Write the notes from what was merged"),

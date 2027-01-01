@@ -1,0 +1,33 @@
+[package]
+name = "servo-agent-plugin-plan"
+description = "Servo agent harness plan built-in plugin: plan mode, and the tasks of a plan that you approved"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = true
+license = "FSL-1.1-MIT"
+
+[features]
+# The JSON Schema of this plugin's settings, for the generator of the published
+# config schema. Off in a release build, so `schemars` stays out of the binary.
+schema = ["dep:schemars", "servo-agent-sdk/schema"]
+
+[dependencies]
+async-trait.workspace = true
+schemars = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+servo-agent-sdk = { workspace = true, features = ["helpers"] }
+tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+futures.workspace = true
+# Tests construct registries and session state with the host-side SDK APIs.
+servo-agent-sdk = { workspace = true, features = ["host", "process"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["fs", "macros", "rt", "rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

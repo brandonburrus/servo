@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
 
 # ADR-0175: Plan mode holds what git would show
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-31
 **Deciders**: @brandonburrus
 

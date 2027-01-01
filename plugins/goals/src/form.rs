@@ -38,20 +38,29 @@ impl Lines {
         if text.is_empty() {
             return Err((0, "A goal is needed"));
         }
-        let cost = cost.strip_prefix('$').unwrap_or(cost).trim();
-        let cost = cost.parse().ok().and_then(micros).ok_or((2, NUMBER))?;
-        let turns = turns.parse().ok().filter(|turns| *turns > 0);
+        let cost = dollars(cost).ok_or((2, NUMBER))?;
         Ok(Wish {
             text: text.to_owned(),
             check: (!check.is_empty()).then(|| check.to_owned()),
             most_cost: cost,
-            most_turns: turns.ok_or((3, NUMBER))?,
+            most_turns: self::turns(turns).ok_or((3, NUMBER))?,
         })
     }
 }
 
+/// Dollars as somebody typed them, in millionths.
+pub(crate) fn dollars(typed: &str) -> Option<u64> {
+    let typed = typed.trim();
+    let typed = typed.strip_prefix('$').unwrap_or(typed).trim();
+    typed.parse().ok().and_then(micros)
+}
+
+pub(crate) fn turns(typed: &str) -> Option<u32> {
+    typed.trim().parse().ok().filter(|turns| *turns > 0)
+}
+
 /// Dollars as they are typed, with every digit that counts.
-fn amount(micros: u64) -> String {
+pub(crate) fn amount(micros: u64) -> String {
     let short = format!("{:.2}", micros as f64 / 1_000_000.0);
     match short.parse().ok().and_then(crate::settings::micros) == Some(micros) {
         true => format!("${short}"),

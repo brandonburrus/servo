@@ -31,6 +31,7 @@ command available in your build, including commands added by plugins.
 | `/undo` | Show what going back to before a change does to your files, restore them once you confirm, and tell the model (from the [checkpoints plugin](/reference/built-in-plugins/checkpoints/)) |
 | `/diff [view]` | Show the files that changed in the last turn, since the last commit, in the session, or on the branch, and comment on how each one changed |
 | `/auto-merge [PR#...] [words]` | Take the session's pull requests to a merge: have the model look after checks, comments, and conflicts, then merge after your yes, or use one of `status`, `stop`, and `configure` (from the [auto_merge plugin](/reference/built-in-plugins/auto-merge/)) |
+| `/plan [what \| cancel]` | Have Servo plan with you before it changes anything, or open the plan and its tasks (from the [plan plugin](/reference/built-in-plugins/plan/)) |
 | `/goal [goal]` | Say what has to be true at the end and have Servo go on until it is, or use one of `pause`, `resume`, and `end` (from the [goals plugin](/reference/built-in-plugins/goals/)) |
 | `/cost` | Show what the session and its agents have spent, by agent, by message, or by model, and how much of each limit is used |
 | `/usage [--since <date>]` | Show the requests, tokens, and cost of each model and day, for this session, this project, or all sessions |

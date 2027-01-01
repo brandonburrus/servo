@@ -18,7 +18,7 @@ use crate::protocol::{
     QuestionOutcome, QuestionPage, QuestionStep, QueueId, QueuedInput, SessionId, StoppedBy,
     TurnId, TurnReason, UnsentInput,
 };
-use crate::protocol::{MemoryCounts, MemoryTouch};
+use crate::protocol::{MemoryCounts, MemoryTouch, PlanFacts, PlanNote};
 use crate::warning::Warning;
 
 /// How many blocks a page has when nobody says.
@@ -819,6 +819,10 @@ pub struct NoteBlock {
     /// The run of a workflow that the line is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow: Option<WorkflowNote>,
+    /// What became of a plan, when the line says that. What it is called and what there is to
+    /// say about it stand apart by two spaces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<PlanNote>,
 }
 
 impl NoteBlock {
@@ -828,6 +832,7 @@ impl NoteBlock {
             about,
             models: Vec::new(),
             workflow: None,
+            plan: None,
         }
     }
 
@@ -836,6 +841,8 @@ impl NoteBlock {
         self.workflow = Some(workflow);
         self
     }
+
+    with_fields!(with_plan => plan: Option<PlanNote>);
 }
 
 /// What a line of a [`NoteBlock`] about a workflow says, besides its text.
@@ -882,6 +889,8 @@ pub enum NoteAbout {
     Compaction,
     /// The session started to work by itself, such as after a job ended.
     Wake,
+    /// A plan of the model's.
+    Plan,
     /// Anything else, and what this build does not know.
     #[default]
     #[serde(other)]
@@ -986,6 +995,10 @@ pub struct BlockPage {
     /// has them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting: Vec<Block>,
+    /// How the plan of the session stands, when it has one that is open. Only the newest page
+    /// has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Box<PlanFacts>>,
 }
 
 impl BlockPage {
@@ -996,6 +1009,7 @@ impl BlockPage {
             older,
             newer,
             waiting: Vec::new(),
+            plan: None,
         }
     }
 
@@ -1004,6 +1018,8 @@ impl BlockPage {
         self.waiting = waiting;
         self
     }
+
+    with_fields!(with_plan => plan: Option<Box<PlanFacts>>);
 }
 
 /// Which blocks to read.
@@ -1184,6 +1200,8 @@ pub enum ViewChange {
     Removed(ViewRemoved),
     /// The messages that wait are these now.
     Queue(ViewQueue),
+    /// The plan of the session stands like this now, which can be that it is over.
+    Plan(Box<PlanFacts>),
 }
 
 #[cfg(test)]

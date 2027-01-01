@@ -132,6 +132,13 @@ pub const BIN_DIR: &str = "bin";
 pub const PLUGIN_STATE_DIR: &str = "plugins";
 /// Per-session temporary directory.
 pub const SESSION_TMP_DIR: &str = "tmp";
+/// What the model keeps beside its work, for as long as the session.
+pub const SESSION_SCRATCH_DIR: &str = "scratch";
+/// The folders of the plans under a session directory, each named by its number.
+pub const SESSION_PLAN_DIR: &str = "plan";
+/// The folders of a session that its commands can write.
+pub const SESSION_WRITABLE_DIRS: &[&str] =
+    &[SESSION_TMP_DIR, SESSION_SCRATCH_DIR, SESSION_PLAN_DIR];
 
 /// What the browser of the Mac app keeps, such as sign-ins.
 pub const BROWSER_DIR: &str = "browser";

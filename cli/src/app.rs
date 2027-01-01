@@ -24,11 +24,11 @@ use crate::verbs::{Load, Needs, Owner, Verb};
 use serde::{Deserialize, Serialize};
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
-    Emitter, HostBlock, IndexEntry, KeySource, LoadedConfig, LocalExecutor, Offline,
-    PermissionsConfig, PluginError, PluginSet, ProjectConfigPolicy, ProjectWalk, Prompt,
-    PromptSetup, Reach, ReadLimitsIn, RedactionBoundary, ReviewSource, RunTrust, Said, Shell,
-    ShellSettings, Sources, TuiConfig, closing, given_server_secrets, load_permissions_config,
-    load_tui_config, render_with_blocks,
+    Emitter, HeldExecutors, Hold, Holding, HostBlock, IndexEntry, KeySource, LoadedConfig,
+    LocalExecutor, Offline, PermissionsConfig, PluginError, PluginSet, ProjectConfigPolicy,
+    ProjectWalk, Prompt, PromptSetup, Reach, ReadLimitsIn, RedactionBoundary, ReviewSource,
+    RunTrust, Said, Shell, ShellSettings, Sources, TuiConfig, closing, given_server_secrets,
+    load_permissions_config, load_tui_config, render_with_blocks,
 };
 use servo_agent_sdk::packages::{PackageWarning, Packages};
 use servo_agent_sdk::protocol::connection::ReadLimits;
@@ -1064,6 +1064,7 @@ impl Prepared {
                 read_only: false,
                 in_force: None,
                 offline: Arc::default(),
+                hold: Arc::default(),
             },
         )?;
         Ok(self.shell_over(executor, workspace, session, extra_env))
@@ -1168,18 +1169,29 @@ impl Prepared {
             Some(_) => fail.hinting(crate::described::shell::WITHOUT_SANDBOX),
             None => fail,
         })?;
-        let (Some(in_force), Some(registered)) = (held.in_force, self.plugins.executor(mode))
-        else {
+        let Some(registered) = self.plugins.executor(mode) else {
             return Ok(Arc::new(Offline::new(first, held.offline)));
         };
         let factory = registered.item_arc();
-        let following = Following::new(
-            context.file_rules.clone(),
-            first,
-            in_force,
-            Box::new(move |rules| factory.create(&context.clone().with_file_rules(rules))),
-        );
-        Ok(Arc::new(Offline::new(Arc::new(following), held.offline)))
+        let in_force = held.in_force;
+        let kept = {
+            let (context, factory) = (context.clone(), Arc::clone(&factory));
+            let in_force = in_force.clone();
+            move |folders| {
+                let context = context
+                    .clone()
+                    .with_read_only(true)
+                    .with_read_only_except(Some(folders));
+                let first = factory.create(&context)?;
+                Ok(followed(first, &context, in_force.as_ref(), &factory))
+            }
+        };
+        let enforced = registered.item().enforces_read_only();
+        held.hold
+            .install(HeldExecutors::new(Box::new(kept), enforced));
+        let first = followed(first, &context, in_force.as_ref(), &factory);
+        let holding = Holding::new(first, held.hold);
+        Ok(Arc::new(Offline::new(Arc::new(holding), held.offline)))
     }
 
     /// Whether the executor `sandbox.mode` names can keep a session from writing to
@@ -1263,6 +1275,25 @@ impl Prepared {
     }
 }
 
+/// `first`, which `factory` made for `context`, made to keep up with the files `in_force`.
+fn followed(
+    first: Arc<dyn servo_agent_sdk::Executor>,
+    context: &servo_agent_sdk::ExecutorContext,
+    in_force: Option<&InForce>,
+    factory: &Arc<dyn servo_agent_sdk::ExecutorFactory>,
+) -> Arc<dyn servo_agent_sdk::Executor> {
+    let Some(in_force) = in_force else {
+        return first;
+    };
+    let (context, factory) = (context.clone(), Arc::clone(factory));
+    Arc::new(Following::new(
+        context.file_rules.clone(),
+        first,
+        Arc::clone(in_force),
+        Box::new(move |rules| factory.create(&context.clone().with_file_rules(rules))),
+    ))
+}
+
 /// What a session's commands are held to beyond the sandbox settings.
 pub(crate) struct HeldTo {
     /// The files the owner's entries guard.
@@ -1273,6 +1304,8 @@ pub(crate) struct HeldTo {
     pub(crate) read_only: bool,
     /// Whether they get no network, whenever it is asked.
     pub(crate) offline: Arc<AtomicBool>,
+    /// Whether a plugin keeps them from changing the project, whenever it is asked.
+    pub(crate) hold: Arc<Hold>,
 }
 
 /// The executor `plugins` registered for `mode`, checked for availability.

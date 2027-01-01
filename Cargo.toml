@@ -18,6 +18,7 @@ members = [
   "plugins/copilot",
   "plugins/github",
   "plugins/goals",
+  "plugins/plan",
   "plugins/hooks",
   "plugins/jobs",
   "plugins/mcp",
@@ -74,6 +75,7 @@ servo-agent-plugin-context-files = { path = "plugins/context-files", version = "
 servo-agent-plugin-copilot = { path = "plugins/copilot", version = "0.34.0" }
 servo-agent-plugin-github = { path = "plugins/github", version = "0.34.0" }
 servo-agent-plugin-goals = { path = "plugins/goals", version = "0.34.0" }
+servo-agent-plugin-plan = { path = "plugins/plan", version = "0.34.0" }
 servo-agent-plugin-hooks = { path = "plugins/hooks", version = "0.34.0" }
 servo-agent-plugin-jobs = { path = "plugins/jobs", version = "0.34.0" }
 servo-agent-plugin-memory = { path = "plugins/memory", version = "0.34.0" }
