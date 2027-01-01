@@ -199,3 +199,113 @@ fn a_hold_that_cannot_be_kept_starts_nothing() {
     assert!(held.start(other).is_err(), "one plugin at a time");
     held.start(request()).expect("the same one can ask again");
 }
+
+/// An executor of a held project is replaced with the ones it is made by.
+#[tokio::test]
+async fn a_held_project_goes_by_the_executors_that_are_there_now() {
+    let project = project();
+    let (hold, _) = hold(true);
+    hold.start(request()).expect("held");
+    hold.look(project.path(), env()).await;
+    let folders = || hold.standing(project.path()).expect("it is on").folders;
+    assert!(!folders().is_empty());
+
+    let closes_all = |_| {
+        Ok(Arc::new(Sandbox {
+            name: "closes all",
+            writable: Vec::new(),
+            spawned: Spawned::default(),
+        }) as Arc<dyn Executor>)
+    };
+    hold.install(HeldExecutors::new(Box::new(closes_all), true));
+    assert!(folders().is_empty());
+}
+
+/// Where the folders that git ignores cannot be opened, the project stays held without them.
+#[tokio::test]
+async fn folders_that_cannot_be_opened_stay_closed() {
+    let project = project();
+    let hold = Hold::default();
+    let only_closed = |folders: Vec<PathBuf>| {
+        if !folders.is_empty() {
+            return Err(Error::Invalid("no folder can be opened".to_owned()));
+        }
+        let held = ProcessExecutor::new("held", ExecutorInfo::new(true, "test"));
+        Ok(Arc::new(held) as Arc<dyn Executor>)
+    };
+    hold.install(HeldExecutors::new(Box::new(only_closed), true));
+    hold.start(request()).expect("held");
+    hold.look(project.path(), env()).await;
+    assert!(hold.is_on() && !hold.has_to_look());
+    let standing = hold.standing(project.path()).expect("it is on");
+    assert!(standing.git && standing.folders.is_empty());
+}
+
+#[tokio::test]
+async fn a_note_names_a_few_folders_and_counts_the_rest() {
+    let project = tempfile::tempdir().expect("a folder");
+    git(project.path(), &["init", "-q"]);
+    std::fs::write(project.path().join(".gitignore"), "out*/\n").expect("written");
+    for number in 1..=8 {
+        let folder = project.path().join(format!("out{number}"));
+        std::fs::create_dir(&folder).expect("made");
+        std::fs::write(folder.join("a"), "a").expect("written");
+    }
+    let (standing, note) = held_in(project.path(), true).await;
+    assert_eq!(standing.folders.len(), 8);
+    assert!(
+        note.ends_with(", or 2 other folders that git ignores."),
+        "{note}"
+    );
+}
+
+/// Answers each question with what nothing else would.
+struct Inner;
+
+impl Executor for Inner {
+    fn id(&self) -> &str {
+        "inner"
+    }
+
+    fn info(&self) -> ExecutorInfo {
+        ExecutorInfo::new(true, "test")
+    }
+
+    fn spawn(&self, _: SpawnSpec) -> Result<Box<dyn ExecChild>> {
+        Err(Error::Invalid("a test".to_owned()))
+    }
+
+    fn reap(&self, _: &Path) -> Result<Reaped> {
+        Ok(Reaped::Stopped { pid: 7 })
+    }
+
+    fn listening(&self, _: &[u16]) -> Result<Vec<Listener>> {
+        Err(Error::Invalid("the inner one was asked".to_owned()))
+    }
+
+    fn grant_for(&self, _: &[Denial]) -> Option<Capabilities> {
+        Some(Capabilities::default())
+    }
+}
+
+/// What runs already is asked about where it was started, and what a command may be given is
+/// for the one that holds it.
+#[test]
+fn a_held_executor_is_asked_only_what_the_hold_changes() {
+    let (hold, _) = hold(true);
+    let executor = Holding::new(Arc::new(Inner), Arc::clone(&hold));
+    assert!(!executor.is_held());
+    assert!(executor.grant_for(&[]).is_some());
+
+    hold.start(request()).expect("held");
+    assert!(executor.is_held());
+    assert!(executor.grant_for(&[]).is_none(), "the held one gives none");
+    assert_eq!(executor.id(), "inner");
+    let reaped = executor.reap(Path::new("/guard")).expect("reaped");
+    assert!(matches!(reaped, Reaped::Stopped { pid: 7 }));
+    assert!(executor.listening(&[80]).is_err());
+
+    // It is still seen through the one that takes the network away.
+    let offline = crate::exec::offline::Offline::new(Arc::new(executor), Arc::default());
+    assert!(offline.is_held());
+}

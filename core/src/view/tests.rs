@@ -1141,6 +1141,15 @@ fn a_plan_is_there_until_it_is_over_and_what_became_of_it_stays() {
     };
     let title = Some("Sessions in `SQLite`".to_owned());
     assert_eq!(told(&script.events), (vec![PlanState::Waiting], title));
+
+    // One who missed it is told where it stands, once.
+    let missed: Vec<_> = script.events.iter().cloned().map(Arc::new).collect();
+    let caught_up = Fold::default().go_on(&missed, &[]);
+    let plans = caught_up.iter().filter_map(|said| match said {
+        Said::Plan(plan) => Some(plan.state),
+        _ => None,
+    });
+    assert_eq!(plans.collect::<Vec<_>>(), [PlanState::Waiting]);
     stands(&mut script, PlanState::Completed);
     let both = vec![PlanState::Waiting, PlanState::Completed];
     assert_eq!(told(&script.events), (both, None));

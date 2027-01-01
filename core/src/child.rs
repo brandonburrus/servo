@@ -1086,12 +1086,13 @@ impl Lineage {
         if edit.owner.is_some() || edit.op == servo_agent_sdk::ContextOp::Pin {
             return Ok(());
         }
-        let edits = self.hosting.context.get().edits;
+        // The log holds the edits; what the session published of its context has none.
+        let edits = self.emitter.edits();
         for (id, plugin, says) in servo_agent_sdk::plugin_pins(&edits) {
             if !edit.msg_ids.contains(&id) {
                 continue;
             }
-            if self.plugin_ctx(&plugin).is_some() {
+            if matches!(self.hosting.hooks.get(), Some(hooks) if hooks.has_hooks_of(&plugin)) {
                 return Err(Error::Invalid(format!("{id} {says}")));
             }
             if edit.op == servo_agent_sdk::ContextOp::Unpin {

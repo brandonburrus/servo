@@ -1245,6 +1245,12 @@ pub trait HookRunner: Send + Sync {
         true
     }
 
+    /// Whether `plugin` is loaded with a hook of its own. A runner that does not know its
+    /// registrations assumes it is.
+    fn has_hooks_of(&self, _plugin: &str) -> bool {
+        true
+    }
+
     /// The context that the hooks of `plugin` get.
     fn plugin_ctx(&self, _plugin: &str) -> Option<SessionCtx> {
         None

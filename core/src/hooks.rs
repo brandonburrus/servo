@@ -176,6 +176,14 @@ impl HookRunner for ChainRunner {
         (HookChain { inner }).elicit(request).await
     }
 
+    fn has_hooks_of(&self, plugin: &str) -> bool {
+        let Some(inner) = self.inner.upgrade() else {
+            return false;
+        };
+        let points = read(&inner.points);
+        points.values().flatten().any(|it| it.plugin == plugin)
+    }
+
     fn plugin_ctx(&self, plugin: &str) -> Option<SessionCtx> {
         let inner = self.inner.upgrade()?;
         Some(inner.state.ctx(&inner.session, &inner.cwd, plugin))
