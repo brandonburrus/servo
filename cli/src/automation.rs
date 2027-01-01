@@ -2,6 +2,7 @@
 //! them.
 
 use std::io::{self, IsTerminal as _};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use jiff::{Timestamp, ZonedDateTime};
@@ -10,7 +11,7 @@ use servo_agent_plugin_automations::{self as automations, Automations, Form, Not
 use servo_agent_sdk::{BrowserCell, Role};
 
 use crate::app::{self, Given};
-use crate::args::{AutomationArgs, Fail};
+use crate::args::{Access, AutomationArgs, Fail};
 use crate::config::{editor, exit, open_editor};
 use crate::out::Out;
 use crate::table::{Cell, Gives, column, render, render_below};
@@ -38,6 +39,17 @@ pub(crate) fn run(
         return service::serve(verb, overrides);
     }
     let all = load(verb, overrides)?;
+    if let Some(file) = closed_to_model(&all) {
+        return Err(Fail::new(
+            format!(
+                "the sandbox keeps {} closed to commands, so servo automation cannot say how the \
+                 automations stand",
+                file.display()
+            ),
+            "run automation ls or automation show <name>, without servo in front; Servo answers \
+             those outside the sandbox",
+        ));
+    }
     let now = ZonedDateTime::now();
     let mut on_terminal = on_terminal;
     let ask: Option<Ask<'_>> = match io::stdin().is_terminal() {
@@ -115,10 +127,24 @@ pub(crate) fn names() -> Result<Vec<String>, String> {
     all.map_err(|error| error.to_string())?.names()
 }
 
-/// Whether any of them is on, whatever the config says.
-pub(crate) fn any_on() -> Result<bool, String> {
+/// Whether any of them is on, whatever the config says. `None` in a command of the model that
+/// may not know.
+pub(crate) fn any_on() -> Result<Option<bool>, String> {
     let all = Automations::new(Arc::new(host::Runs), 0);
-    all.map_err(|error| error.to_string())?.any_on()
+    let all = all.map_err(|error| error.to_string())?;
+    match closed_to_model(&all) {
+        Some(_) => Ok(None),
+        None => all.any_on().map(Some),
+    }
+}
+
+/// The file that says how `all` stand, when this is a command of the model and the file is
+/// closed to it. For a person the same is a problem with the file.
+fn closed_to_model(all: &Automations) -> Option<PathBuf> {
+    match Access::from_env() {
+        Access::AgentBash => all.closed(),
+        Access::Human => None,
+    }
 }
 
 /// What ran since Servo was last started, for the terminal that starts now. What cannot be

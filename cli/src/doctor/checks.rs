@@ -1414,8 +1414,9 @@ pub(crate) fn storage_check(probe: Option<Result<Health, Fail>>) -> CheckResult 
 /// The background service of the automations, when there is or should be one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AutomationsProbe {
-    /// Whether an automation is on, or why that is not known.
-    pub(crate) on: Result<bool, String>,
+    /// Whether an automation is on, or why that is not known. `None` in a command of the
+    /// model that may not know.
+    pub(crate) on: Result<Option<bool>, String>,
     /// The `servo` that the installed service starts, and whether it is still there.
     pub(crate) program: Option<(PathBuf, bool)>,
     /// Whether the service runs, when the system says it.
@@ -1439,11 +1440,11 @@ pub(crate) fn automations_probe() -> Option<AutomationsProbe> {
 /// none is on and no service is installed.
 pub(crate) fn automations_check(probe: Option<AutomationsProbe>) -> Option<CheckResult> {
     let AutomationsProbe { on, program, runs } = probe?;
-    if on == Ok(false) && program.is_none() {
+    if on == Ok(Some(false)) && program.is_none() {
         return None;
     }
     let data = json!({
-        "any_on": on.as_ref().ok(),
+        "any_on": on.as_ref().ok().copied().flatten(),
         "program": program.as_ref().map(|(program, _)| program.display().to_string()),
         "program_exists": program.as_ref().map(|(_, there)| there),
         "running": runs,
@@ -1459,17 +1460,24 @@ pub(crate) fn automations_check(probe: Option<AutomationsProbe>) -> Option<Check
             ),
             Some(again),
         ),
-        (Ok(true), None) => (
+        (Ok(None), _) => (
+            Status::Skip,
+            "automations were not checked, because the sandbox keeps how they stand from commands; \
+             automation ls lists them"
+                .to_owned(),
+            None,
+        ),
+        (Ok(Some(true)), None) => (
             Status::Warn,
             "an automation is on, and the service that starts it is not installed".to_owned(),
             Some(again),
         ),
-        (Ok(true), _) if runs == Some(false) => (
+        (Ok(Some(true)), _) if runs == Some(false) => (
             Status::Warn,
             "an automation is on, and the service that starts it does not run".to_owned(),
             Some(again),
         ),
-        (Ok(true), _) if runs.is_none() => (
+        (Ok(Some(true)), _) if runs.is_none() => (
             Status::Warn,
             "it is not known whether the service that starts your automations runs".to_owned(),
             None,
