@@ -412,6 +412,9 @@ impl SessionOps for Noted {
 
 #[async_trait]
 impl SessionDriver for Noted {
+    async fn tell_other(&self, _: &TellSession) -> Result<Delivery> {
+        self.note()
+    }
     async fn ask(&self, _: &str) -> Result<String> {
         self.note()
     }
@@ -508,6 +511,10 @@ fn sample(method: &str) -> serde_json::Value {
     match method {
         "send" | "steer" => json!({"text": "go on"}),
         "queue.take" | "queue.drop" | "queue.send" => json!({"queue_id": "queue_1"}),
+        "session.tell" => json!({
+            "from": "01J0000000000000000000000B", "text": "go on", "message_limit": 20,
+            "limits": {"mode": "all", "checkout": "/w"},
+        }),
         "shell" => json!({"command": "ls"}),
         "set" => json!({"model": "beta/other"}),
         "budget.set" => json!({"cost": 1.0}),

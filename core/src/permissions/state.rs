@@ -6,12 +6,13 @@ use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use tokio::time::Instant;
 
 use servo_agent_sdk::{
     AutomationRun, CommittedPayload, Event, EventPayload, FileRule, GrantDecision, GrantId,
     GrantRequest, LocalPortGrants, PathGlob, PermissionMode, PermissionModeSource,
     PermissionPattern, PermissionReport, PermissionVerdict, ProjectMode, Result, ReviewedLine,
-    ReviewerReport, RunTerms, SessionId, SiteGrants, SiteRule,
+    ReviewerReport, RunTerms, SessionId, SessionLimits, SiteGrants, SiteRule,
 };
 use tokio::sync::watch;
 
@@ -22,6 +23,7 @@ use super::inherit::{Inherited, InheritedEntry, anchored, is_relative};
 use super::lineage::{Held, Lineage};
 use super::policy::{Allowed, Policy};
 use super::read_only;
+use super::written::Written;
 use crate::config::{CommandRule, PermissionsConfig};
 use crate::events::Emitter;
 use crate::grants::GrantsStore;
@@ -48,6 +50,8 @@ pub(crate) struct Remembered {
     pub(super) granted: Granted,
     /// The run that is at work and has terms for these.
     run: Option<RunHold>,
+    /// What other sessions that wrote hold it to, until the owner writes.
+    pub(super) written: Written,
 }
 
 /// What the owner granted the session outside its sandbox.
@@ -176,6 +180,14 @@ impl Remembered {
         gone
     }
 
+    /// Another session with `limits` wrote. What the owner allowed before that is gone: it was
+    /// not about what a message brings.
+    fn hold(&mut self, limits: SessionLimits) {
+        self.forget(|_| true);
+        self.forget_granted(None, None);
+        self.written.add(limits);
+    }
+
     /// Fold a log.
     ///
     /// Answers copied into a fork belong to the session they were given in, so
@@ -196,6 +208,9 @@ impl Remembered {
                     remembered.begin_run(terms.permissions);
                 }
                 EventPayload::RunEnded { .. } if own => remembered.end_run(),
+                // A fork has the message too, so it is held as well.
+                EventPayload::SessionHeld { limits, .. } => remembered.hold(limits.clone()),
+                EventPayload::SessionReleased { .. } => remembered.written = Written::default(),
                 // They were given for other files. The mode stays.
                 EventPayload::SessionMoved { .. } => {
                     remembered.forget(|_| true);
@@ -260,6 +275,10 @@ pub(super) struct State {
     /// What the sessions above hold this one to, for an agent's session that
     /// somebody opened.
     pub(super) held: Option<Held>,
+    /// The checkout of the session that the owner has open.
+    here: Option<PathBuf>,
+    /// When another session wrote last, in this process.
+    written_at: Option<Instant>,
     /// What config asks for. A reload replaces it.
     pub(super) configured: Policy,
     /// Entries the owner added with "always", in force until the next reload
@@ -405,6 +424,8 @@ impl Permissions {
             state: Sealed::new(Mutex::new(State {
                 parent,
                 held: None,
+                here: None,
+                written_at: None,
                 policy: OnceLock::new(),
                 configured,
                 added: Vec::new(),
@@ -556,7 +577,9 @@ impl Permissions {
 
     /// Say which checkout the session the owner has open works in.
     pub(crate) fn work_in(&self, checkout: PathBuf) {
-        let _ = self.checkout.set(checkout);
+        if self.checkout.set(checkout.clone()).is_ok() {
+            self.change().here = Some(checkout);
+        }
     }
 
     pub(crate) fn checkout(&self) -> Option<&Path> {
@@ -607,6 +630,83 @@ impl Permissions {
     /// Hears of each thing the owner allows for longer than one line from now on.
     pub(crate) fn follow_answers(&self) -> watch::Receiver<()> {
         self.allowed.subscribe()
+    }
+
+    /// Whether limits of another session hold.
+    pub(crate) fn is_held(&self) -> bool {
+        !self.look().chose.written.is_empty()
+    }
+
+    /// Whether a session that wrote had no network, or had less of it than this one.
+    pub(crate) fn is_held_offline(&self) -> bool {
+        self.look().chose.written.is_offline()
+    }
+
+    /// Say in `offline` whether the commands go without a network: where a session that wrote
+    /// keeps them from it, or `otherwise` does, which gets what it said before.
+    ///
+    /// Under the lock that the limits are taken in with, so ones that come meanwhile are not
+    /// overwritten.
+    pub(crate) fn settle_offline(
+        &self,
+        offline: &AtomicBool,
+        otherwise: impl FnOnce(bool) -> bool,
+    ) {
+        let state = self.look();
+        let otherwise = otherwise(offline.load(Ordering::SeqCst));
+        let held = state.chose.written.is_offline();
+        offline.store(held || otherwise, Ordering::SeqCst);
+    }
+
+    /// Whether the session can be held to `limits`. The reviewer that `auto` needs is got
+    /// ready for it, which can wait for the keychain.
+    pub(crate) fn check_limits(&self, limits: &SessionLimits) -> Result<()> {
+        super::written::check(limits, self.checkout())?;
+        self.check_run(Some(limits.mode))
+    }
+
+    /// Hold the session and its agents to the `limits` of the session `from` too, and record
+    /// that.
+    pub(crate) fn hold_to_sender(
+        &self,
+        from: SessionId,
+        title: Option<String>,
+        limits: SessionLimits,
+    ) -> Result<()> {
+        let mut state = self.change();
+        let before = state.as_policy().mode;
+        state.chose.hold(limits.clone());
+        state.written_at = Some(Instant::now());
+        state.commit(CommittedPayload::SessionHeld {
+            from,
+            title,
+            instead_of: (limits.mode > before).then_some(before),
+            limits,
+        })
+    }
+
+    /// The owner wrote at `sent`, so nothing of a session that wrote before holds any more.
+    /// Says whether it did.
+    pub(crate) fn release_from_senders(&self, sent: Option<Instant>) -> bool {
+        let mut state = self.change();
+        let is_older = sent < state.written_at;
+        if state.chose.written.is_empty() || is_older {
+            return false;
+        }
+        state.chose.written = Written::default();
+        let mode = state.as_policy().mode;
+        // The caller stops on a log that cannot be written, whoever found out.
+        let _ = state.commit(CommittedPayload::SessionReleased { mode });
+        true
+    }
+
+    /// What another session is held to once this one writes to it, less what its sandbox adds.
+    pub(crate) fn limits(&self, checkout: &Path) -> SessionLimits {
+        let policy = self.policy();
+        let checkout = self.checkout().unwrap_or(checkout);
+        SessionLimits::new(policy.mode, checkout)
+            .with_entries(super::written::narrowing(&policy))
+            .with_read_only_commands(policy.read_only_commands)
     }
 
     /// Take up what the session's log says the owner chose.
@@ -1143,7 +1243,14 @@ impl State {
                 "the session that started this one is in {}, and this one cannot be looser",
                 held.as_str()
             ))),
-            _ => Ok(()),
+            _ => match self.chose.written.mode() {
+                Some(theirs) if mode < theirs => Err(servo_agent_sdk::Error::Invalid(format!(
+                    "a session in {} wrote to this one, which cannot be looser until you send a \
+                     message",
+                    theirs.as_str()
+                ))),
+                _ => Ok(()),
+            },
         }
     }
 
@@ -1152,6 +1259,7 @@ impl State {
         if let Some(held) = &self.held {
             held.apply(&mut policy);
         }
+        self.chose.written.apply(&mut policy, self.here.as_deref());
         policy
     }
 

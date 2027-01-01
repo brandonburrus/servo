@@ -73,6 +73,8 @@ pub(crate) struct Facts {
     pub(crate) provider: String,
     pub(crate) effort: Option<String>,
     pub(crate) permission_mode: &'static str,
+    /// Whether the mode holds only until the user writes.
+    pub(crate) is_mode_held: bool,
     pub(crate) context: Option<ContextUse>,
     pub(crate) figures: Figures,
     pub(crate) usage: Option<Usage>,
@@ -126,6 +128,7 @@ impl Facts {
             model_id: app.model.clone(),
             provider: app.names.provider(provider).to_owned(),
             effort: app.effort.as_deref().map(capital),
+            is_mode_held: app.is_mode_held,
             permission_mode: match app.mode {
                 PermissionMode::Manual => "Manual",
                 PermissionMode::Auto => "Auto",
@@ -193,6 +196,10 @@ impl Facts {
             RowValue::ModelId => plain(Some(self.model_id.clone()), Role::Prose),
             RowValue::Provider => dim(Some(self.provider.clone())),
             RowValue::Effort => dim(self.effort.clone()),
+            RowValue::PermissionMode if self.is_mode_held => {
+                let held = format!("{} until you write", self.permission_mode);
+                plain(Some(held), Role::Warn)
+            }
             RowValue::PermissionMode => dim(Some(self.permission_mode.to_owned())),
             RowValue::ContextPercent => {
                 let full = self.percent();

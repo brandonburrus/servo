@@ -17,8 +17,8 @@ use crate::protocol::{
     ModelRef, OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId, PermissionItem,
     PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QuestionPage,
     QuestionStep, QueueId, QueuedInput, ReasoningEffort, ReasoningField, ReviewAnswer,
-    ReviewContext, ReviewResult, RunTerms, ServedBy, SessionSource, ToolCall, UnsentInput, Usage,
-    Withdrawal, display_safe, id_type,
+    ReviewContext, ReviewResult, RunTerms, ServedBy, SessionLimits, SessionSource, ToolCall,
+    UnsentInput, Usage, Withdrawal, display_safe, id_type,
 };
 use crate::protocol::{Excerpt, OutsideText};
 
@@ -124,6 +124,24 @@ pub enum TurnReason {
     Error,
     /// A plugin returned `Stop` from a hook.
     Stopped,
+}
+
+/// How a session stands that another one waits for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SessionEnd {
+    /// It has nothing left to do.
+    Finished,
+    /// Somebody or something stopped its last turn, or its process ended.
+    Stopped,
+    /// Its last turn or its process ended with an error.
+    Failed,
+    /// It is not done. Also what this build does not know.
+    #[default]
+    #[serde(other)]
+    Working,
 }
 
 /// How a child session came to exist.
@@ -801,6 +819,15 @@ pub enum WakeTrigger {
         /// `activated from`.
         cause: String,
     },
+    /// Another session of the owner's that `wake` waited for is done, or the wait's time is up.
+    Session {
+        /// Its whole ID.
+        id: SessionId,
+        /// What it is called, for the owner. The model doesn't read it.
+        title: Option<String>,
+        /// How it stood then.
+        how: SessionEnd,
+    },
     /// A trigger kind this build does not know, kept so a newer build's log
     /// stays readable and rewrites without dropping its metadata.
     Unknown {
@@ -858,6 +885,16 @@ impl Serialize for WakeTrigger {
                 map.serialize_entry("kind", "plugin")?;
                 map.serialize_entry("plugin", plugin)?;
                 map.serialize_entry("cause", cause)?;
+                map.end()
+            }
+            Self::Session { id, title, how } => {
+                let mut map = serializer.serialize_map(None)?;
+                map.serialize_entry("kind", "session")?;
+                map.serialize_entry("id", id)?;
+                if let Some(title) = title {
+                    map.serialize_entry("title", title)?;
+                }
+                map.serialize_entry("how", how)?;
                 map.end()
             }
             Self::Unknown { kind, fields } => {
@@ -929,6 +966,17 @@ impl<'de> Deserialize<'de> for WakeTrigger {
             return Ok(Self::Plugin {
                 plugin: text("plugin")?,
                 cause: text("cause")?,
+            });
+        }
+        if kind == "session" {
+            let mut field = |name: &'static str| map.remove(name);
+            let id = field("id").ok_or_else(|| D::Error::missing_field("id"))?;
+            let title = field("title").unwrap_or_default();
+            let how = field("how").ok_or_else(|| D::Error::missing_field("how"))?;
+            return Ok(Self::Session {
+                id: serde_json::from_value(id).map_err(D::Error::custom)?,
+                title: serde_json::from_value(title).map_err(D::Error::custom)?,
+                how: serde_json::from_value(how).map_err(D::Error::custom)?,
             });
         }
         Ok(Self::Unknown {
@@ -1483,6 +1531,9 @@ macro_rules! event_payload {
                 | Self::SessionMoved { .. }
                 | Self::SessionAsked { .. }
                 | Self::SessionQuestioned { .. }
+                | Self::SessionHeld { .. }
+                | Self::SessionSent { .. }
+                | Self::SessionReleased { .. }
                 | Self::Notice { .. }
                 | Self::PermissionReviewed { .. }
                 | Self::Transient(_)
@@ -1866,6 +1917,28 @@ event_payload! {
     /// owner is counted by these.
     SessionQuestioned("session.questioned") {
         to: SessionId,
+    },
+    /// The session `from` wrote to this one, which is held to its limits too from here on.
+    SessionHeld("session.held") {
+        from: SessionId,
+        /// What that session was called then.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        title: Option<String>,
+        limits: SessionLimits,
+        /// The permission mode that the one in `limits` takes the place of, when that is
+        /// stricter.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        instead_of: Option<PermissionMode>,
+    },
+    /// This session's model wrote to the session `to`. How many messages went between the two
+    /// is counted by these and by `session.held`.
+    SessionSent("session.sent") {
+        to: SessionId,
+    },
+    /// The owner wrote, so no other session's limits hold any more.
+    SessionReleased("session.released") {
+        /// The permission mode that is in force from here on.
+        mode: PermissionMode,
     },
     /// The owner gave a stored, closed session another folder. Its folder is the
     /// `to` of the last one, else that of `session.created`, which is never

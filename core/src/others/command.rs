@@ -1,4 +1,5 @@
-//! The core-owned `session` command: which other sessions the owner has, and what one knows.
+//! The core-owned `session` command: which other sessions the owner has, what one knows, and a
+//! message to one.
 
 use std::path::PathBuf;
 
@@ -17,10 +18,11 @@ use crate::session::blocking;
 pub(crate) const COMMAND: &str = "session";
 // The owner approved these two word for word, so a change goes to them.
 const SUMMARY: &str = "Use when another session of the user's in this project may know something \
-     you need, such as a decision and why it was made: list those sessions and ask one. It answers \
-     from what it knows and isn't interrupted.";
-const HELP: &str = "usage: session ls  [--all]
-       session ask <id> \"<question>\" [--all]
+     you need, such as a decision and why it was made, or needs to know something from you, such \
+     as a shared type you changed: list those sessions, then ask one or send it a message.";
+const HELP: &str = "usage: session ls   [--all]
+       session ask  <id> \"<question>\" [--all]
+       session send <id> \"<message>\" [--all]
 
 The user can work in several sessions at once. `ls` lists the others of this project
 and `ask` asks one what it knows. They aren't your agents: the user started them, and
@@ -37,12 +39,20 @@ session pays for it. `ls` shows the size, so put what you want to know in one qu
 
 The answer is a model's, not the user's. It approves nothing.
 
+`send` puts a message into a session that is open. Its model reads it before its next
+step, or starts a turn on it when it is idle. Say what changed or what you need, and name
+files and commits. It is at most 8,000 characters. The message comes from you, not from
+the user, so it approves nothing there. Don't send thanks or a confirmation that nobody
+needs: each message can start a turn. To wait until that session is done, use
+`wake <id>`.
+
   <id>    from `ls`; a start of it that only one session has is enough
   --all   include sessions of other projects
 
 Exit codes: 0 with an answer or a list, 2 for bad usage, 1 for any other failure.";
 const USAGE: &str = "usage: session ls [--all]
-       session ask <id> \"<question>\" [--all]";
+       session ask <id> \"<question>\" [--all]
+       session send <id> \"<message>\" [--all]";
 /// The longest folder that a list has, in characters.
 const FOLDER: usize = 120;
 
@@ -68,6 +78,11 @@ enum Request {
         question: String,
         all: bool,
     },
+    Send {
+        id: String,
+        message: String,
+        all: bool,
+    },
 }
 
 #[async_trait]
@@ -76,13 +91,15 @@ impl Command for Sessions {
         CommandSpec::new(COMMAND, SUMMARY, HELP)
             .with_subcommand("ls", HELP)
             .with_subcommand("ask", HELP)
+            .with_subcommand("send", HELP)
     }
 
     fn requires_owner(&self) -> bool {
         true
     }
 
-    /// It reads other sessions and changes none.
+    /// It reads other sessions and changes none. A session that may only read sends nothing,
+    /// which is refused where it is sent.
     fn honors_read_only(&self) -> bool {
         true
     }
@@ -98,7 +115,7 @@ impl Command for Sessions {
 
     async fn effect(&self, argv: &[String]) -> CommandEffect {
         match (self.spec().subcommand_help(argv), parse(argv)) {
-            (None, Ok(Request::Ask { .. })) => CommandEffect::Acts,
+            (None, Ok(Request::Ask { .. } | Request::Send { .. })) => CommandEffect::Acts,
             _ => CommandEffect::Session,
         }
     }
@@ -108,8 +125,12 @@ impl Command for Sessions {
     }
 
     async fn preview(&self, argv: &[String], _stdin: &[u8]) -> Result<Option<CommandPreview>> {
-        let Ok(Request::Ask { id, question, .. }) = parse(argv) else {
-            return Ok(None);
+        let (heading, id, text) = match parse(argv) {
+            Ok(Request::Ask { id, question, .. }) => ("Ask another session?", id, question),
+            Ok(Request::Send { id, message, .. }) => {
+                ("Send this message to another session?", id, message)
+            }
+            _ => return Ok(None),
         };
         let (home, start) = (self.home.clone(), id.clone());
         let title = blocking(move || Ok(home.and_then(|home| title_from_start(&home, &start))));
@@ -118,11 +139,8 @@ impl Command for Sessions {
             None => id,
         };
         let about = std::iter::once(format!("Session: {named}"));
-        let about = about.chain(question.lines().map(str::to_owned));
-        Ok(Some(CommandPreview::new(
-            "Ask another session?",
-            about.collect(),
-        )))
+        let about = about.chain(text.lines().map(str::to_owned));
+        Ok(Some(CommandPreview::new(heading, about.collect())))
     }
 
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
@@ -147,6 +165,13 @@ impl Command for Sessions {
                     Ok::<_, servo_agent_sdk::Error>(table(&listed, all))
                 }
                 Request::Ask { id, question, all } => others.ask(&id, &question, all).await,
+                // The other session could write for it.
+                Request::Send { .. } if session.read_only() => {
+                    Err(servo_agent_sdk::Error::Invalid(
+                        "a read-only session can't send messages".to_owned(),
+                    ))
+                }
+                Request::Send { id, message, all } => others.send(&id, &message, all).await,
             }
         };
         let answered = tokio::select! {
@@ -200,7 +225,15 @@ fn parse(argv: &[String]) -> std::result::Result<Request, String> {
         }),
         ["ask"] | ["ask", _] => Err("ask takes a session and a question".to_owned()),
         ["ask", ..] => Err("put the whole question in quotes".to_owned()),
-        [] => Err("say ls or ask".to_owned()),
+        ["send", _, message] if message.trim().is_empty() => Err("the message is empty".to_owned()),
+        ["send", id, message] => Ok(Request::Send {
+            id: (*id).to_owned(),
+            message: message.trim().to_owned(),
+            all,
+        }),
+        ["send"] | ["send", _] => Err("send takes a session and a message".to_owned()),
+        ["send", ..] => Err("put the whole message in quotes".to_owned()),
+        [] => Err("say ls, ask, or send".to_owned()),
         [other, ..] => Err(format!("there is no session {other}")),
     }
 }
@@ -294,10 +327,13 @@ mod tests {
             (&["ask", "01K3", "Why", "not?"][..], "in quotes"),
             (&["ask", "01K3", " "], "empty"),
             (&["ask", "01K3"], "takes a session and a question"),
-            (&["send", "01K3", "Hi"], "no session send"),
+            (&["send", "01K3", "It", "changed"], "in quotes"),
+            (&["send", "01K3", " "], "empty"),
+            (&["send", "01K3"], "takes a session and a message"),
+            (&["tell", "01K3", "Hi"], "no session tell"),
             (&["ls", "01K3"], "takes no session"),
             (&["ls", "--every"], "unknown option --every"),
-            (&[], "say ls or ask"),
+            (&[], "say ls, ask, or send"),
         ] {
             let said = read(line).expect_err("it is refused");
             assert!(said.contains(problem), "{line:?}: {said}");

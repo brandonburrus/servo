@@ -660,6 +660,11 @@ impl Attended<'_> {
                     let mut app = self.shared.app();
                     self.dirty |= std::mem::replace(&mut app.sessions_waiting, told.waiting)
                         != told.waiting;
+                    // The answer may be about a session that was left since.
+                    if told.shown == Some(self.session.id()) && app.waits != told.waits {
+                        app.waits = told.waits;
+                        self.dirty = true;
+                    }
                     for line in told.lines {
                         app.feedback(line);
                         self.dirty = true;
@@ -985,7 +990,8 @@ impl Attended<'_> {
     fn tick(&mut self) {
         self.shown.files.again();
         self.shown.numbers.again();
-        self.elsewhere.follow(self.caps.control.as_ref());
+        self.elsewhere
+            .follow(self.caps.control.as_ref(), self.session.id());
         self.follow_notices();
         self.follow_tab();
         let background =

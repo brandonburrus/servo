@@ -5043,6 +5043,77 @@
         },
         {
           "properties": {
+            "from": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "instead_of": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PermissionMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The permission mode that the one in `limits` takes the place of, when that is\nstricter."
+            },
+            "limits": {
+              "$ref": "#/$defs/SessionLimits"
+            },
+            "title": {
+              "description": "What that session was called then.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "session.held",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "from",
+            "limits"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "to": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "type": {
+              "const": "session.sent",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "mode": {
+              "$ref": "#/$defs/PermissionMode",
+              "description": "The permission mode that is in force from here on."
+            },
+            "type": {
+              "const": "session.released",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "mode"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "fork": {
               "anyOf": [
                 {
@@ -13068,6 +13139,11 @@
           "const": "parent",
           "description": "The session that started this one.",
           "type": "string"
+        },
+        {
+          "const": "sender",
+          "description": "A session that wrote to this one. It holds until the owner writes here.",
+          "type": "string"
         }
       ]
     },
@@ -16718,9 +16794,121 @@
       ],
       "type": "object"
     },
+    "SessionEnd": {
+      "description": "How a session stands that another one waits for.",
+      "oneOf": [
+        {
+          "const": "finished",
+          "description": "It has nothing left to do.",
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "Somebody or something stopped its last turn, or its process ended.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "Its last turn or its process ended with an error.",
+          "type": "string"
+        },
+        {
+          "const": "working",
+          "description": "It is not done. Also what this build does not know.",
+          "type": "string"
+        }
+      ]
+    },
     "SessionId": {
       "description": "Identifies a session; also its directory name.",
       "type": "string"
+    },
+    "SessionLimits": {
+      "description": "The limits of a session, as another one is held to them until its owner writes there.\n\nNothing in them loosens anything: they have no `allow` entries, no answers, and nothing that\nthe owner said.",
+      "properties": {
+        "checkout": {
+          "description": "The checkout that relative file entries are read against.",
+          "type": "string"
+        },
+        "closed": {
+          "description": "Paths that the sandbox closes with all that is below them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "entries": {
+          "description": "The entries that ask, flag, or refuse.",
+          "items": {
+            "$ref": "#/$defs/PermissionEntry"
+          },
+          "type": "array"
+        },
+        "mode": {
+          "$ref": "#/$defs/PermissionMode"
+        },
+        "network": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NetworkPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What its commands reach of the network. Absent where nothing holds them to it."
+        },
+        "offline": {
+          "description": "Whether its commands have no network at all for now.",
+          "type": "boolean"
+        },
+        "read_only_commands": {
+          "default": false,
+          "description": "Whether the commands that only read run without a question.",
+          "type": "boolean"
+        },
+        "sandboxed": {
+          "default": false,
+          "description": "Whether a sandbox confines its commands.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "mode",
+        "checkout"
+      ],
+      "type": "object"
+    },
+    "SessionReply": {
+      "description": "The last reply of a session that another one waited for. It is a message to that one, so\nit comes with what one holds the reader to, as in [`TellSession`].",
+      "properties": {
+        "limits": {
+          "$ref": "#/$defs/SessionLimits",
+          "description": "What the session is held to."
+        },
+        "message_limit": {
+          "description": "As [`TellSession::message_limit`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "owner_wrote": {
+          "description": "When the owner last wrote there, as its log says it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "limits",
+        "message_limit"
+      ],
+      "type": "object"
     },
     "SessionSource": {
       "description": "Where a session was started.",
@@ -16787,6 +16975,36 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "SessionWaited": {
+      "description": "What came of [`WaitForSession`].",
+      "properties": {
+        "how": {
+          "$ref": "#/$defs/SessionEnd"
+        },
+        "left_out": {
+          "description": "Why its last reply is left out, when it is.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reply": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionReply"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its last reply, unless it has none or is not done."
+        }
+      },
+      "required": [
+        "how"
       ],
       "type": "object"
     },
@@ -18524,6 +18742,49 @@
       },
       "type": "object"
     },
+    "TellSession": {
+      "description": "Have the session take a message from another one of the owner's. It is in the log before\nthe answer, holds the session to `limits` until the owner writes there, and approves\nnothing. [`Steered`] says whether the turn that runs reads it.",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/SessionId",
+          "description": "The session that writes."
+        },
+        "limits": {
+          "$ref": "#/$defs/SessionLimits",
+          "description": "What that one is held to."
+        },
+        "message_limit": {
+          "description": "The most messages that go between the two without a word from the owner. The lower\none of both sessions counts.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "owner_wrote": {
+          "description": "When the owner last wrote there, as its log says it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "title": {
+          "description": "What that one is called.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "from",
+        "text",
+        "limits",
+        "message_limit"
+      ],
+      "type": "object"
+    },
     "TextBlock": {
       "description": "Answer text, as one block of an assistant message.",
       "properties": {
@@ -19189,6 +19450,28 @@
         "id",
         "part",
         "add"
+      ],
+      "type": "object"
+    },
+    "WaitForSession": {
+      "description": "Wait until the session has nothing left to do, for another one of the owner's that `wake`\nhas wait for it. A client that leaves takes the wait back.",
+      "properties": {
+        "at_once": {
+          "description": "Answer at once with how it stands.",
+          "type": "boolean"
+        },
+        "closed": {
+          "$ref": "#/$defs/ReadLimits",
+          "description": "What that one may not read. A reply that could quote it is left out."
+        },
+        "from": {
+          "$ref": "#/$defs/SessionId",
+          "description": "The session that waits."
+        }
+      },
+      "required": [
+        "from",
+        "closed"
       ],
       "type": "object"
     },
@@ -20771,6 +21054,24 @@
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "session.tell": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/TellSession"
+      },
+      "reply": {
+        "$ref": "#/$defs/Steered"
+      }
+    },
+    "session.wait": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/WaitForSession"
+      },
+      "reply": {
+        "$ref": "#/$defs/SessionWaited"
       }
     },
     "set": {

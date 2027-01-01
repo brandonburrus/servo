@@ -26,14 +26,15 @@ TRAITS = {
 # "<path>::<Type>", and for each trait what the type leaves to the default.
 UNANSWERED: dict[str, dict[str, str]] = {
     "core/src/child.rs::Lineage": {
-        "SessionRef": "plugin_dir approval_report title activity standing",
+        "SessionRef": "plugin_dir approval_report title activity standing waits_for",
         "SessionOps": "complete complete_reference complete_session",
     },
     # What `session_of_lineage!` gives CurrentSession and ChildSession alike. What the lineage
     # answers and this does not is what only CurrentSession has, by `everything`.
     "core/src/child.rs::$handle": {
         "SessionRef": (
-            "plugin_dir approval_report assignment hosted_work automation title activity standing"
+            "plugin_dir approval_report assignment hosted_work automation title activity standing "
+            "waits_for"
         ),
         "SessionOps": (
             "rename record_take context edit_context log_warning warn_owner start_turn "
@@ -44,7 +45,8 @@ UNANSWERED: dict[str, dict[str, str]] = {
     },
     "core/src/child.rs::ChildSession": {
         "SessionDriver": (
-            "steer ephemeral_fork handoff answer_other resolve_approval permissions "
+            "steer ephemeral_fork handoff answer_other tell_other wait_for_end resolve_approval "
+            "permissions "
             "check_permissions check_glob set_permission_mode set_budget forget_permission "
             "resolve_grant resolve_permission resolve_permission_always resolve_question "
             "watch history set_in_view view take_queued drop_queued send_unsent retry_turn "
@@ -63,7 +65,7 @@ UNANSWERED: dict[str, dict[str, str]] = {
     "core/src/connection/remote.rs::RemoteSession": {
         "SessionRef": (
             "dir plugin_dir top_id top_plugin_dir hooks_active assignment "
-            "hosted_work automation is_offline"
+            "hosted_work automation is_offline waits_for"
         ),
         "SessionOps": (
             "fire_hook plugin_ctx elicit grant_listen ask_browser start_child host_job "
@@ -73,7 +75,9 @@ UNANSWERED: dict[str, dict[str, str]] = {
             "plugin_settings save_plugin_settings tell_owner goes_on stay_open "
             "context_text ask_summarizer own_model past_sessions other_sessions"
         ),
-        "SessionDriver": "ephemeral_fork answer_other forget_permission view inspect",
+        "SessionDriver": (
+            "ephemeral_fork answer_other tell_other wait_for_end forget_permission view inspect"
+        ),
     },
     "core/src/connection/services.rs::Services": {
         "FrontendServices": (

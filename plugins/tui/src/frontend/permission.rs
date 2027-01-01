@@ -23,6 +23,8 @@ pub(super) fn touches_mode(item: &StreamItem) -> bool {
             if matches!(
                 &event.payload,
                 EventPayload::PermissionModeChanged { .. }
+                    | EventPayload::SessionHeld { .. }
+                    | EventPayload::SessionReleased { .. }
                     | EventPayload::SessionCreated { .. }
                     | EventPayload::SessionResumed { .. }
                     | EventPayload::SessionReloaded { .. }

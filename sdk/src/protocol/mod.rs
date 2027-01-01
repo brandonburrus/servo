@@ -28,10 +28,12 @@ mod event;
 mod grant;
 mod harness_notes;
 mod hook;
+mod limits;
 mod log;
 mod memories;
 mod message;
 mod named;
+mod network;
 mod permission;
 mod pick;
 mod plugin_host;
@@ -77,12 +79,13 @@ pub use event::{
     BlobRef, CallId, ChildKind, ChildSpawnSpec, CommittedPayload, ContextOp, EVENT_SCHEMA_VERSION,
     ErrorKind, Event, EventPayload, ExecOutcome, GoalNote, InvocationId, LogSchema, Logged,
     MIN_EVENT_SCHEMA_VERSION, ModelChangeReason, MsgId, NoticeKind, PluginRef, PromptLayout,
-    PromptPart, PromptSection, ReapOutcome, ReqId, SessionId, Sha256Hex, ShellRecord, Stamp,
-    StopKind, StoppedBy, ToolCallDelta, TransientPayload, TurnId, TurnReason, WakeTrigger,
+    PromptPart, PromptSection, ReapOutcome, ReqId, SessionEnd, SessionId, Sha256Hex, ShellRecord,
+    Stamp, StopKind, StoppedBy, ToolCallDelta, TransientPayload, TurnId, TurnReason, WakeTrigger,
     log_schema,
 };
 pub use grant::{GrantDecision, GrantId, GrantRequest};
 pub use hook::{HookPoint, ModelRef, SessionView, hook_words, is_opening_text};
+pub use limits::SessionLimits;
 #[cfg(feature = "plugin")]
 pub(crate) use log::open_regular;
 pub use log::{LogReadError, visit_committed};
@@ -97,11 +100,14 @@ pub use message::{
     Usage, WireRequest, outside_words,
 };
 pub use named::{Excerpt, GithubState, LineRange, MentionKind, NamedFile};
+pub use network::{
+    DEFAULT_WEB_PORT, HostPort, NOT_ON_ALLOWLIST, NetworkMode, NetworkPolicy, canonical_ip,
+};
 pub use permission::{
     Allowance, AllowedBy, AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, PERMISSIONS_ID,
-    PermissionAccess, PermissionCause, PermissionDecision, PermissionId, PermissionItem,
-    PermissionKind, PermissionMode, PermissionPattern, PermissionVerdict, ReviewAnswer,
-    ReviewContext, ReviewResult,
+    PermissionAccess, PermissionCause, PermissionDecision, PermissionEntry, PermissionId,
+    PermissionItem, PermissionKind, PermissionMode, PermissionPattern, PermissionVerdict,
+    ReviewAnswer, ReviewContext, ReviewResult,
 };
 pub use pick::PickItem;
 pub use plugin_host::{

@@ -9,8 +9,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use servo_agent_sdk::{
     BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundWake, Command, CommandEffect,
-    CommandIo, CommandSpec, Invocation, Result, SessionOps, WakeRequest, Warning, readable_time,
-    without_escapes,
+    CommandIo, CommandSpec, Invocation, Result, SessionOps, WakeOnSession, WakeRequest, Warning,
+    readable_time, without_escapes,
 };
 use tokio::io::AsyncWriteExt as _;
 
@@ -44,6 +44,9 @@ What to wait for:
   all            every job and agent now running; the default
   any            the first of them to end
   <id>...        these ones, once all of them have ended
+  <session id>   once that session has finished, from `session ls`; its last reply
+                 comes with the wake. It doesn't fire while that session waits for the
+                 user. Two sessions can't wait for each other.
 
 `all` and `any` skip jobs started with `job start --exclude`. An id never does. Jobs
 started after the wake was armed are not part of it.
@@ -115,13 +118,35 @@ impl Command for Wake {
             return Ok(1);
         };
         let redact = |text: &str| session.redact_text(&without_escapes(text));
-        let request = match parse(&invocation.argv) {
-            Ok(request) => request,
+        let (sessions, rest) = OnSessions::apart(&invocation.argv);
+        let parsed = match sessions.ids.is_empty() {
+            true => parse(&rest).map(|request| (request, true)),
+            // The jobs beside them, when there are any, are a wake of their own.
+            false => beside(&rest),
+        };
+        let (request, has_jobs) = match parsed {
+            Ok(parsed) => parsed,
             Err(problem) => {
                 say(io.stderr(), &format!("wake: {}\n{USAGE}", redact(&problem))).await;
                 return Ok(2);
             }
         };
+        if !sessions.ids.is_empty() {
+            let armed = sessions.arm(&session, request.within).await;
+            let mut code = 0;
+            for said in armed {
+                match said {
+                    Ok(said) => say(io.stdout(), &redact(&said)).await,
+                    Err(why) => {
+                        say(io.stderr(), &format!("wake: {}", redact(&why))).await;
+                        code = 1;
+                    }
+                }
+            }
+            if !has_jobs || code != 0 {
+                return Ok(code);
+            }
+        }
         if let Some(problem) = not_a_command(session.as_ref(), &request) {
             say(io.stderr(), &format!("wake: {}\n{USAGE}", redact(&problem))).await;
             return Ok(2);
@@ -259,6 +284,88 @@ fn time(value: &str) -> Option<Duration> {
     (number > 0)
         .then(|| number.checked_mul(seconds))?
         .map(Duration::from_secs)
+}
+
+/// The other sessions that a line names.
+struct OnSessions {
+    ids: Vec<String>,
+    /// Whether they may be of another project.
+    all: bool,
+}
+
+impl OnSessions {
+    /// Take them out of `argv`. The ID of a session begins with `0`, and a job's number never
+    /// does.
+    fn apart(argv: &[String]) -> (Self, Vec<String>) {
+        let mut ids: Vec<String> = Vec::new();
+        let mut is_everywhere = false;
+        let mut left = Vec::new();
+        let mut is_value = false;
+        for word in argv {
+            let is_id = !is_value && word.starts_with('0');
+            let is_all = !is_value && word == "--all";
+            is_value = !is_value
+                && matches!(
+                    word.as_str(),
+                    "--on-output" | "--in" | "--within" | "--only"
+                );
+            if is_id {
+                if !ids.iter().any(|id| id.eq_ignore_ascii_case(word)) {
+                    ids.push(word.clone());
+                }
+            } else if is_all {
+                is_everywhere = true;
+            } else {
+                left.push(word.clone());
+            }
+        }
+        if ids.is_empty() && is_everywhere {
+            left.push("--all".to_owned());
+        }
+        let all = is_everywhere;
+        (Self { ids, all }, left)
+    }
+
+    /// Wait for each of them, and say how that went.
+    async fn arm(
+        &self,
+        session: &Arc<dyn SessionOps>,
+        within: Option<Duration>,
+    ) -> Vec<std::result::Result<String, String>> {
+        let others = match session.other_sessions() {
+            Ok(others) => others,
+            Err(error) => return vec![Err(error.to_string())],
+        };
+        let mut said = Vec::new();
+        for id in &self.ids {
+            said.push(match others.wake_on(id, within, self.all).await {
+                Ok(WakeOnSession::Armed(id)) => Ok(format!("wake armed for session {id}")),
+                Ok(WakeOnSession::Nothing(line)) => Ok(line),
+                Ok(_) => Err(format!("how session {id} stands is not known")),
+                Err(error) => Err(error.to_string()),
+            });
+        }
+        said
+    }
+}
+
+/// What is left of a line that names sessions, and whether it names jobs too.
+fn beside(rest: &[String]) -> std::result::Result<(WakeRequest, bool), String> {
+    let request = parse(rest)?;
+    if request.output.is_some() {
+        return Err("--on-output takes the id of one command".to_owned());
+    }
+    match &request.on {
+        BackgroundWake::Jobs(_) => Ok((request, true)),
+        BackgroundWake::All if !rest.iter().any(|word| word == "all") => Ok((request, false)),
+        BackgroundWake::Timer => {
+            Err("--in waits for time alone, so it takes nothing beside it".to_owned())
+        }
+        BackgroundWake::AllOf(_) | BackgroundWake::AnyOf(_) => {
+            Err("--only narrows all or any, not an id".to_owned())
+        }
+        _ => Err("all and any take no id beside them".to_owned()),
+    }
 }
 
 fn parse(argv: &[String]) -> std::result::Result<WakeRequest, String> {

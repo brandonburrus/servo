@@ -1,0 +1,38 @@
+---
+source: plugins/tui/src/view/tests.rs
+expression: "drawn_at(&view(&blocks, &Status::Idle), 60, 34)"
+---
+ ~/src/servo ⤷ agents/tui-visual-design
+
+ & Billing export: RetryPolicy::new now takes a Duration,
+   not seconds.
+
+ ✦ auto instead of all until you write here, because
+   Billing export uses auto
+
+ & Billing export: one two three four five six seven one
+   two three four five six seven one two three four five
+   six seven one two three four five six seven one two
+   three four five six seven one two three four…(+ 4 lines)
+
+ & Billing export: one two three four five six seven one
+   two three four five six seven one two three four five
+   six seven one two three four five six seven one two
+   three four five six seven one two three four five six
+   seven one two three four five six seven one two three
+   four five six seven one two three four five six seven
+   one two three four five six seven one two three four
+   five six seven one two three four five six seven
+
+
+
+
+
+
+
+
+ ╭────────────────────────────────────────────────────────╮
+ │ run the tests                                        → │
+ ╰────────────────────────────────────────────────────────╯
+
+ Sonnet 5                Shift+Enter Newline  Ctrl+O Browse

@@ -17,9 +17,10 @@ use servo_agent_sdk::{
     MemoryCounts, ModelNames, MsgId, NoticeKind, PERMISSIONS_ID, PermissionAccess, PermissionId,
     PermissionMode, QuestionId, QuestionOutcome, QuestionStep, ReapOutcome, ReportedAgent, ReqId,
     ReviewResult, StoppedBy, ToolCall, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage,
-    WakeTrigger, agent_answers, asked_line, display_safe, ended_caption, format_usd, hook_caption,
-    hook_words, is_memory_alone, is_opening_text, is_skill_name, memory_sentence, memory_touches,
-    model_error_hint, noted_agents, outside_words, skill_turns, split_mentions, wake_caption,
+    WakeTrigger, agent_answers, asked_line, display_safe, ended_caption, format_usd, held_line,
+    hook_caption, hook_words, is_memory_alone, is_opening_text, is_skill_name, memory_sentence,
+    memory_touches, model_error_hint, noted_agents, outside_words, sending_session, skill_turns,
+    split_mentions, wake_caption, woken_by,
 };
 
 use super::{Entry, output};
@@ -105,6 +106,8 @@ pub(crate) struct Fold {
     agents: HashMap<String, Agent>,
     /// The owner's last message.
     user: Option<u64>,
+    /// What the sessions that wrote to this one are called, by ID, and the event that said so.
+    senders: BTreeMap<String, (u32, Option<String>)>,
     /// The owner's message that set the newest goal, and the line that started the newest workflow.
     goal: Option<u64>,
     workflow: Option<u64>,
@@ -525,6 +528,19 @@ impl Fold {
                 let line = asked_line(title.as_deref(), question);
                 self.note(NoteAbout::Other, safe(&format!("{line}{unanswered}")));
             }
+            EventPayload::SessionHeld {
+                from,
+                title,
+                limits,
+                instead_of,
+            } => {
+                self.senders
+                    .insert(from.to_string(), (self.now, title.as_deref().map(safe)));
+                if let Some(before) = instead_of {
+                    let line = held_line(title.as_deref(), *before, limits.mode);
+                    self.note(NoteAbout::Other, safe(&line));
+                }
+            }
             EventPayload::UserMessage {
                 msg_id,
                 content,
@@ -561,13 +577,16 @@ impl Fold {
                 let content = outside_words(content);
                 let mut outside = OutsideBlock::default();
                 outside.msg_id = Some(msg_id.clone());
-                outside.from = safe(from);
+                let sender = sending_session(from).and_then(|id| self.senders.get(id).cloned());
+                let (named_by, title) = sender.unwrap_or_default();
+                outside.from = title.unwrap_or_else(|| safe(from));
                 outside.message = words(content);
                 outside.attachments = content.iter().filter_map(AttachedFile::of).collect();
                 outside.steered = *steered;
                 outside.queue_id.clone_from(queue_id);
                 let text = format!("From {}: {}", outside.from, line(&outside.message));
-                self.message(msg_id, BlockKind::Outside(outside), text);
+                let order = self.message(msg_id, BlockKind::Outside(outside), text);
+                self.needs(order, named_by);
             }
             EventPayload::DeveloperMessage {
                 content,
@@ -1124,11 +1143,26 @@ impl Fold {
 
     // ---- Messages and turns ----
 
-    fn message(&mut self, id: &MsgId, kind: BlockKind, text: String) {
+    fn message(&mut self, id: &MsgId, kind: BlockKind, text: String) -> u64 {
         self.begun = true;
         self.heard.push((self.now, id.clone()));
         let order = self.add(kind, text);
         self.opens(order);
+        order
+    }
+
+    /// The block at `order` can't be made again without the event `seq` from before it, or 0.
+    fn needs(&mut self, order: u64, seq: u32) {
+        let Some(at) = self.at(order).filter(|_| seq > 0) else {
+            return;
+        };
+        let entry = &mut self.entries[at];
+        if !entry.links.contains(&seq) {
+            let mut links = std::mem::take(&mut entry.links).into_vec();
+            links.push(seq);
+            links.sort_unstable();
+            entry.links = links.into();
+        }
     }
 
     /// The block at `order` is part of the next turn, unless it is of the one that runs.
@@ -1164,6 +1198,16 @@ impl Fold {
                 self.opens(self.here(0));
             }
             None => self.note(NoteAbout::Other, safe(content)),
+        }
+        // The last reply of the session that was waited for.
+        if let Some((from, reply)) = trigger.and_then(|trigger| woken_by(trigger, content)) {
+            let mut outside = OutsideBlock::default();
+            outside.from = safe(&from);
+            outside.message = safe(reply);
+            let text = format!("{}: {}", outside.from, line(&outside.message));
+            let order = self.here(1);
+            self.put(order, BlockKind::Outside(outside), text, &[]);
+            self.opens(order);
         }
     }
 

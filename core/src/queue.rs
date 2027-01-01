@@ -21,7 +21,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use servo_agent_sdk::view::NamedFile;
 use servo_agent_sdk::{
@@ -43,6 +43,8 @@ pub(crate) struct Board {
     lists: Arc<Mutex<Lists>>,
     /// Where a change is told, or nothing for a session nobody watches.
     told: Option<Told>,
+    /// Whether a turn waits that reads what another session said, which is no message.
+    brings: Arc<OnceLock<Box<dyn Fn() -> bool + Send + Sync>>>,
 }
 
 /// The session a board speaks for.
@@ -95,6 +97,7 @@ impl Board {
     ) -> Self {
         Self {
             lists: Arc::default(),
+            brings: Arc::default(),
             told: Some(Told {
                 emitter,
                 redact: Arc::new(redact),
@@ -119,6 +122,26 @@ impl Board {
     /// Where the message `id` came from, if that is not its owner.
     pub(crate) fn outside(&self, id: &QueueId) -> Option<String> {
         self.lists().outside.get(id).cloned()
+    }
+
+    /// Have [`has_one_of_a_session`](Self::has_one_of_a_session) ask `brings` too, which locks
+    /// the queue of turns.
+    pub(crate) fn brought_by(&self, brings: impl Fn() -> bool + Send + Sync + 'static) {
+        let _ = self.brings.set(Box::new(brings));
+    }
+
+    /// Whether something that another session wrote waits to be read, or for the owner to say
+    /// whether it is sent after all.
+    pub(crate) fn has_one_of_a_session(&self) -> bool {
+        if self.brings.get().is_some_and(|brings| brings()) {
+            return true;
+        }
+        let lists = self.lists();
+        let waiting = lists.steered.iter().chain(&lists.queued);
+        let waiting = waiting.filter_map(|message| lists.outside.get(&message.id));
+        let unsent = lists.unsent.iter().filter_map(|left| left.from.as_ref());
+        let mut from = waiting.chain(unsent);
+        from.any(|from| servo_agent_sdk::sending_session(from).is_some())
     }
 
     /// The turn that the message its sender called `id` was to be read in, and whether it was

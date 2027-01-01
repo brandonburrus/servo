@@ -6,6 +6,8 @@ use servo_agent_sdk::OtherState;
 use super::finding::title_from_start;
 use super::*;
 
+mod open;
+
 /// A home with stored sessions.
 struct Home(tempfile::TempDir);
 
