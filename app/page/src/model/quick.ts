@@ -1,10 +1,11 @@
 import { Conversation } from "./conversation";
 import type { Desk } from "./desk";
 import type { Place } from "./place";
-import { short, spelled } from "./seen";
+import { type CallKind, callIn } from "./calls";
+import { short } from "./seen";
 import type { KeyRefusal } from "./shortcut";
 import { Problem } from "./server";
-import { CHATS, type Item } from "./sidebar";
+import { CHATS, type Item, calls } from "./sidebar";
 import { COMMAND, isShell } from "./typed";
 import type { Forgets, Forgot } from "./browser/profiles";
 import { told } from "./words";
@@ -27,8 +28,9 @@ export interface Target {
 }
 export interface QuickRow extends Target {
   session: string;
-  state: "needsYou" | "working";
-  /** What it asks. */
+  /** What it calls the owner for, or null while it works. */
+  call: CallKind | null;
+  /** What that is about. */
   line: string | null;
   since: number;
 }
@@ -115,7 +117,10 @@ export class Quick {
 
   start() {
     this.panel.told((it) => this.hears(it as Asked));
-    this.desk.subscribe(() => (this.timer ??= setTimeout(() => this.look(), GATHERS)));
+    const soon = () => void (this.timer ??= setTimeout(() => this.look(), GATHERS));
+    this.desk.subscribe(soon);
+    // What a session asks is read after the list says that it does.
+    this.desk.manage.subscribe(soon);
     this.panel.brings(() => void this.takes());
     this.look();
     void this.takes();
@@ -256,23 +261,24 @@ export function sourceOf(app: string | null): string {
 export const WAITS: Refusal = { text: "This session waits for you. Answer that in the window first.", act: "Open" };
 
 /** The sessions that need the owner or work, and the workspaces. */
-export function knownOf(desk: Pick<Desk, "items" | "space" | "lists" | "own">): Known {
+export function knownOf(desk: Pick<Desk, "items" | "space" | "lists" | "own" | "manage" | "row">): Known {
   const items = desk.items();
   const lookOf = (root: string) => {
     const { icon, color } = desk.space(root);
     return { root, icon: icon ?? null, color: color ?? null };
   };
-  const rowOf = (it: Item): QuickRow => ({
-    ...lookOf(it.root), session: it.id, name: it.name, state: it.state as QuickRow["state"],
-    line: it.state === "needsYou" && it.line ? spelled(it.line) : null, since: it.since ?? it.used,
-  });
+  const rowOf = (it: Item): QuickRow => {
+    const call = callIn(desk, it);
+    if (call) desk.manage.about(it.id);
+    return { ...lookOf(it.root), session: it.id, name: it.name, call: call?.kind ?? null, line: call?.title ?? null, since: it.since ?? it.used };
+  };
   const roots = desk.lists.groups.filter((it) => !it.isMissing).map((it) => it.root);
   // Before the first start is over there is neither.
   if (roots.length || desk.own.chats) roots.push(CHATS);
   const last = items.find((it) => roots.includes(it.root))?.root;
   const ordered = last ? [last, ...roots.filter((it) => it !== last)] : roots;
   return {
-    needs: items.filter((it) => it.state === "needsYou").map(rowOf),
+    needs: desk.lists.waiting.filter(calls).map(rowOf),
     works: items.filter((it) => it.state === "working").map(rowOf),
     fresh: ordered.map((root) => ({ ...lookOf(root), session: null, name: desk.space(root).name })),
   };

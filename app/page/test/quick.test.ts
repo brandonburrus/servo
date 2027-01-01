@@ -122,7 +122,10 @@ describe.skipIf(!SERVO)("the quick window", { timeout: 30_000 }, () => {
       expect(await panel.send("Say hi", fresh)).toBeNull();
       await until("it asks", () => panel.items.at(-1) === "1");
       const [row] = knownOf(desk).needs;
-      expect(row!.line).toBeTruthy();
+      expect([row!.call, !!row!.line]).toEqual(["permission", true]);
+      // What it is about is read after that, and told to the panel by itself.
+      const last = () => panel.answers.findLast((it) => it.is === "known");
+      await until("it says what about", () => { const it = last(); return it?.is === "known" && it.known.needs[0]?.line === "Step 1"; });
       expect(await panel.send("Go on", row!)).toEqual(WAITS);
       panel.asks({ is: "open", session: row!.session });
       expect([place.conversation?.session, host.shown]).toEqual([row!.session, 1]);

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { callOf } from "../model/calls";
 import type { Desk } from "../model/desk";
 import type { Details } from "../model/manage";
 import { plain, parse } from "../model/rich";
@@ -36,6 +37,7 @@ export function aboutOf(desk: Desk, item: Item, details: Details | null): About 
   const state =
     item.state === "needsYou" ? ask?.title ?? item.line ?? "Needs you"
     : item.state === "working" ? row?.running?.line ?? "Working"
+    : item.mark === "paused" ? callOf(item, details, undefined).title
     : item.mark === "failed" ? item.line || "Failed" : "Finished";
   return {
     state: spelled(state), command: item.state === "needsYou" ? (ask?.command ?? null) : null,

@@ -9,6 +9,7 @@ import { ago, opener, sentence } from "../model/words";
 import { useLight } from "./light";
 import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { AskForKey } from "./KeyRecorder";
+import { CallIcon } from "./CallIcon";
 import { MARKS } from "./Sidebar";
 
 /** How long the panel takes to go away, as in `quick.css`, in milliseconds. */
@@ -179,15 +180,15 @@ function QuickWindow({ isShown, opened, said, known, offer, setOffer, panel, has
       setListed(true);
     } else if (isListed && !inField) walk(event, list.current);
   };
-  const row = (it: Target, state?: QuickRow["state"], note?: string) => {
+  const row = (it: Target, there?: QuickRow) => {
     const isOn = to?.session === it.session && to.root === it.root;
     return (
       <button key={it.session ?? it.root} type="button" className="opt" aria-pressed={isOn} onClick={() => pick(it)}>
         <SpaceIcon icon={it.icon} color={it.color} />
         <span className="cut">{it.name}</span>
-        <span className="cut" style={{ flex: 1, fontSize: 12, color: "var(--dim)" }}>{note}</span>
+        <span className="cut" style={{ flex: 1, fontSize: 12, color: "var(--dim)" }}>{there?.line}</span>
         {isOn && <Icon of="TICK" />}
-        <span className="st" title={state && MARKS[state][1]}>{state && MARKS[state][0]}</span>
+        {there ? <Doing it={there} /> : <span className="st" />}
       </button>
     );
   };
@@ -245,7 +246,7 @@ function QuickWindow({ isShown, opened, said, known, offer, setOffer, panel, has
         <div>
           <div ref={list} className="qlist">
             {there.length > 0 && <h2>A session that is there</h2>}
-            {there.map((it) => row(it, it.state, it.line ?? ""))}
+            {there.map((it) => row(it, it))}
             <h2>A new session in</h2>
             {fresh.map((it) => row(it))}
           </div>
@@ -255,6 +256,11 @@ function QuickWindow({ isShown, opened, said, known, offer, setOffer, panel, has
     </div>
   );
 }
+
+/** What the session calls for, or that it works. */
+const Doing = ({ it }: { it: QuickRow }) => (
+  <span className="st">{it.call ? <CallIcon of={it.call} /> : <span title={MARKS.working[1]}>{MARKS.working[0]}</span>}</span>
+);
 
 function BarMenu({ known, panel, host, shortcut, close }: {
   known: Known; panel: PanelHost; host: Host; shortcut?: string | undefined; close: () => void;
@@ -270,10 +276,10 @@ function BarMenu({ known, panel, host, shortcut, close }: {
       <SpaceIcon icon={it.icon} color={it.color} />
       <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
         <span className="cut" style={it.line ? { lineHeight: "18px" } : undefined}>{it.name}</span>
-        {it.line && <span className="cut" style={{ fontSize: 12, lineHeight: "16px", color: "var(--need)" }}>{it.line}</span>}
+        {it.line && <span className="cut" style={{ fontSize: 12, lineHeight: "16px", color: "var(--dim)" }}>{it.line}</span>}
       </span>
       <span style={{ fontSize: 12, color: "var(--dim)", fontVariantNumeric: "tabular-nums" }}>{ago(it.since)}</span>
-      <span className="st" title={MARKS[it.state][1]}>{MARKS[it.state][0]}</span>
+      <Doing it={it} />
     </button>
   );
   const item = (name: string, icon: "plus" | "app-window" | "external-link" | "settings" | "log-out", keys: string, act: () => void) => (

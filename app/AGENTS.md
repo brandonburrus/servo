@@ -28,6 +28,8 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
 - **Each text that stands by itself begins with a capital**: a label, a message, a hint, an error. Servo's own texts often begin small, because the terminal puts them
   into a line, so they go through `sentence` or `told` in `page/src/model/words.ts`, and `Problem` does it by itself. Names stay as they are. `screens*.test.ts` find
   what begins small.
+- **What a session calls the owner for has one icon and color everywhere**, from `page/src/ui/CallIcon.tsx`. `shell/notices/` has the same as pictures for
+  notifications, in the colors of dark mode, so a change to one is a change to both.
 - **A warning or an error has an icon**, `triangle-alert`, and no dot.
 - **Every click and key shows something within 40 ms, also when Servo is slow.** What has to be asked for opens at once with its shape from `page/src/ui/Coming.tsx`, or waits for `soonOr` in
   `page/src/model/soon.ts`, and never longer. `page/e2e/feedback.test.ts` holds the page to it: a new page, menu, or command gets a line there. `shell/test/speed.py` measures the real app on a Mac.
