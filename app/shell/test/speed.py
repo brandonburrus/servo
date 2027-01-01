@@ -15,9 +15,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 import Quartz
-from app import COMMA, COMMAND, ESCAPE, FAILED, OPTION, RETURN, App, B, Box, Screen, W, box, check, click, key, move, runs, value, write
+from app import COMMA, COMMAND, ESCAPE, FAILED, OPTION, RETURN, App, B, Box, Screen, W, box, check, click, key, move, runs, write
 
-K, S = 40, 1
+K, S, TAB = 40, 1, 48
 SHORTCUT = "Alt+Cmd+KeyS"
 TURNS = 6
 LOOKS_FOR = 2.5
@@ -87,8 +87,12 @@ def settings_at(app: App) -> Box:
     time.sleep(2)
     left, top, *_ = box(app.window)
     Screen().show("settings")
-    has = value(value(app.top, "AXFocusedUIElement"), "AXRole")
-    check(f"the page of the settings has the keyboard ({has!r})", has not in (None, "AXWindow"))
+    # Nothing was clicked in it, so this is only there if its page has the keyboard.
+    key(TAB)
+    write("zoom")
+    typed = app.find("zoom", "AXTextField", seconds=5)
+    check("the page of the settings has the keyboard", typed is not None)
+    key(ESCAPE)
     key(W, COMMAND)
     time.sleep(1)
     return left + 30, top + 90, left + 150, top + 114
