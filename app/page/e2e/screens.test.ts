@@ -223,8 +223,6 @@ test("the menu of the item in the menu bar, and the quick window", async () => {
 
 test("the tabs of open files, and the list of all", async () => {
   await open("scene=thought");
-  await click('button[aria-label="Show the side panel"]');
-  await wait(400);
   await tab("Files");
   await wait(400);
   await isLevel("one file");
