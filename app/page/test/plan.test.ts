@@ -66,7 +66,7 @@ describe.skipIf(!SERVO)("a plan", { timeout: 40_000 }, () => {
       await until("it is there again", () => it.isReviewing && !!it.review);
       expect([it.review!.notes, it.draft]).toEqual(["Say it politely", "typed meanwhile"]);
       it.settlesPlan(it.review!.answers[0]!);
-      await until("it is completed", () => notesOf(it).some((line) => line.startsWith("Plan completed")));
+      await until("it is completed", () => notesOf(it).some((line) => line.startsWith("Plan completed")) && !it.plan);
       expect([it.plan, it.review, it.isReviewing]).toEqual([null, null, false]);
       expect(world.requests().at(-1)).toContain("Say it politely");
     }));
