@@ -339,17 +339,6 @@
       "off",
       "open"
     ],
-    "NoteAbout": [
-      "budget",
-      "compaction",
-      "effort",
-      "mode",
-      "model",
-      "name",
-      "other",
-      "plan",
-      "wake"
-    ],
     "NotifyMethod": [
       "auto",
       "bell",

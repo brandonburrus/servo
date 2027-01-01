@@ -76,7 +76,13 @@ const WAKES: Record<string, string> = {
   background_jobs: "monitor-cog", job_output: "monitor-cog", wake_time: "alarm-clock", timer: "alarm-clock", agents: "bot", workflow: "workflow",
   session: "message-square-reply", goals: "goal", "auto-merge": "git-pull-request",
 };
-export const wakeIcon = (by: string | null | undefined): string => ICONS[WAKES[by ?? ""] ?? "zap"]!;
+/** What a line that Servo says of the session is about, each with the icon that its subject has elsewhere. */
+const TOLD: Partial<Record<Servo.NoteAbout, string>> = {
+  model: "graph-star", effort: "signal-high", mode: "check-check", permission: "check-check", budget: "gauge", name: "pencil",
+  compaction: "arrows-to-axis-dashed-horizontal", plan: "list-todo", goal: "goal", job: "monitor-cog", session: "message-square-reply", wake: "zap",
+};
+/** The icon beside such a line. */
+export const noteIcon = ({ about, woken_by }: Servo.NoteBlock): string => ICONS[(woken_by && WAKES[woken_by]) || TOLD[about] || "info"]!;
 /** The icon beside what a command says. */
 export const drawingOf = (name: string): Drawing => iconOf(name) ?? drawing("slash");
 

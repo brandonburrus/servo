@@ -20,7 +20,7 @@ import { FixCard } from "./FixCard";
 import { CanvasCard } from "./Canvas";
 import { PlanNote } from "./PlanCard";
 import { FlowNote } from "./FlowRun";
-import { wakeIcon } from "../model/commands";
+import { noteIcon } from "../model/commands";
 import { Icon, Line, Ui, WorkIcon } from "./icons";
 import { SaidText } from "./Mention";
 import { Grow, Pane, useCopy } from "./Parts";
@@ -425,7 +425,7 @@ export const RowView = memo(
         if (block.workflow) return <FlowNote at={at} block={block} />;
         if (block.canvas) return <CanvasCard at={at} block={block} />;
         if (block.plan) return <PlanNote at={at} block={block} />;
-        return <Note text={block.text} order={block.order} icon={block.about === "wake" ? wakeIcon(block.woken_by) : undefined} />;
+        return <Note text={block.text} order={block.order} icon={noteIcon(block)} />;
       default: return <Note text={block.text} order={block.order} />;
     }
   },

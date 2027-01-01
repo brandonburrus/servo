@@ -552,7 +552,7 @@ impl Fold {
             } => {
                 let unanswered = problem.as_ref().map_or("", |_| " (not answered)");
                 let line = asked_line(title.as_deref(), question);
-                self.note(NoteAbout::Other, safe(&format!("{line}{unanswered}")));
+                self.note(NoteAbout::Session, safe(&format!("{line}{unanswered}")));
             }
             EventPayload::SessionHeld {
                 from,
@@ -564,7 +564,7 @@ impl Fold {
                     .insert(from.to_string(), (self.now, title.as_deref().map(safe)));
                 if let Some(before) = instead_of {
                     let line = held_line(title.as_deref(), *before, limits.mode);
-                    self.note(NoteAbout::Other, safe(&line));
+                    self.note(NoteAbout::Session, safe(&line));
                 }
             }
             EventPayload::UserMessage {
@@ -1052,7 +1052,7 @@ impl Fold {
                     Some(_) => format!("writing {pattern}"),
                 };
                 let text = format!("Allowed for this session: {}", safe(&what));
-                self.note(NoteAbout::Other, text);
+                self.note(NoteAbout::Permission, text);
             }
             _ => self.noted(payload),
         }
@@ -1076,7 +1076,7 @@ impl Fold {
                 agent_id: None,
                 child_id,
                 ..
-            } => self.note(NoteAbout::Other, format!("started session {child_id}")),
+            } => self.note(NoteAbout::Session, format!("started session {child_id}")),
             EventPayload::CommandReaped {
                 pid,
                 outcome,
@@ -1089,7 +1089,7 @@ impl Fold {
                 };
                 match outcome {
                     ReapOutcome::Stopped => self.note(
-                        NoteAbout::Other,
+                        NoteAbout::Job,
                         format!("stopped the command {owner} left running (process group {pid})"),
                     ),
                     ReapOutcome::Unverified => {
@@ -1165,7 +1165,7 @@ impl Fold {
                 kind: NoticeKind::Goal(_),
                 message,
                 ..
-            } => self.note(NoteAbout::Other, safe(message)),
+            } => self.note(NoteAbout::Goal, safe(message)),
             EventPayload::Notice {
                 kind: NoticeKind::Plan(plan),
                 message,
@@ -1227,7 +1227,9 @@ impl Fold {
             // One that reached a turn that ran already activated nothing.
             Some(trigger) if steered => {
                 if let Some(text) = ended_caption(trigger) {
-                    self.note(NoteAbout::Other, safe(&text));
+                    let note = NoteBlock::new(NoteAbout::Job);
+                    let note = note.with_woken_by(Some(safe(trigger.source())));
+                    self.add(BlockKind::Note(note), safe(&text));
                 }
             }
             Some(trigger) => {
