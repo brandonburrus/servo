@@ -30,6 +30,8 @@ export interface Question {
   takesSeveral: boolean;
   /** Whether what the owner writes in the field is an answer. */
   takesWords: boolean;
+  /** Whether the owner can say something beside their choice. */
+  takesComment: boolean;
   allowsBlank: boolean;
   /** The choice that the model recommends, counted from 0. */
   recommended: number | null;
@@ -49,6 +51,8 @@ export interface Ask {
   order: number;
   title: string;
   reasons: string[];
+  /** What a long question has to say before it asks, as Markdown, and what it says after. `title` is then what it asks. Where that is not known, `before` is all of it. */
+  tells?: { before: string; after: string };
   /** The whole command, with everything in it visible. */
   command?: string;
   page?: string;
@@ -134,8 +138,10 @@ const oneLine = (text: string) => spelled(text).replaceAll("\n", " ");
 function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
   const ask = empty(it.order, spelled(it.question));
   if (it.agent) ask.reasons.push(`Agent ${spelled(it.agent.id)} (${spelled(it.agent.label)})`);
-  if (it.title && it.title !== it.question && !it.steps?.length) ask.reasons.push(spelled(it.title));
-  if (it.workflow) ask.reasons.push(`The workflow ${flowTitle(it.workflow)} asks`);
+  if (it.workflow) ask.reasons.push(`Asked by the workflow ${flowTitle(it.workflow)}`);
+  else if (it.title && it.title !== it.question && !it.steps?.length) ask.reasons.push(spelled(it.title));
+  const tells = tellsOf(it);
+  if (tells) Object.assign(ask, tells);
   if (it.warning) ask.warning = spelled(it.warning);
   const choices = it.choices ?? [];
   ask.question = { ...questionOf(it.question_id, it), allowsBlank: !!it.allow_blank };
@@ -168,6 +174,16 @@ function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
   return ask;
 }
 
+/** A question longer than this is not read as one line. */
+const LONG = 240;
+function tellsOf({ question, asks }: Servo.QuestionBlock): Pick<Ask, "title" | "tells"> | null {
+  if (question.length <= LONG && !question.trim().includes("\n")) return null;
+  // What is asked can also stand in what the question quotes, and Servo takes the last that it wrote itself.
+  const at = asks ? question.lastIndexOf(asks) : -1;
+  if (at < 0) return { title: spelled(question), tells: { before: spelled(question), after: "" } };
+  return { title: spelled(asks!), tells: { before: spelled(question.slice(0, at).trim()), after: spelled(question.slice(at + asks!.length).trim()) } };
+}
+
 function questionOf(id: Servo.QuestionId, it: Servo.QuestionStep | Servo.QuestionBlock): Question {
   const choices = it.choices ?? [];
   const recommended = it.recommended ?? null;
@@ -179,6 +195,7 @@ function questionOf(id: Servo.QuestionId, it: Servo.QuestionStep | Servo.Questio
     }),
     picked: it.multiple ? choices.filter((_, n) => it.picked?.includes(n)) : [],
     takesWords: !it.only_choices && !it.secret && (!choices.length || !!it.own_words),
+    takesComment: "workflow" in it && !!it.workflow && choices.length > 0 && !it.only_choices && !it.multiple,
     allowsBlank: false,
     previews: it.previews?.some(Boolean) ? choices.map((_, n) => it.previews![n] ?? "") : [],
   };

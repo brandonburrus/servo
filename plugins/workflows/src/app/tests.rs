@@ -164,3 +164,56 @@ async fn a_run_is_seen_with_its_entries_and_a_step_of_it_is_repaired() {
     assert!(app.stop(session(&stage)).await.is_err());
     assert!(app.resume(session(&stage)).await.is_err());
 }
+
+const HUNT: &str = "\
+---
+name: hunt
+description: Look for it in each file, until it is found
+---
+
+# List
+- outputs: files (list)
+
+List them.
+
+# Hunt
+- for each: file in List.files
+- at once: 1
+- stop when: any of Look.found = yes
+
+## Look
+- outputs: found (yes/no)
+
+Look in {{file}}.
+
+# Tell
+
+Say how it went.
+";
+
+#[tokio::test]
+async fn what_an_early_end_left_out_is_not_counted_as_done() {
+    let stage = Stage::new("hunt", HUNT, |step, _| {
+        match step.split('#').next().unwrap_or(step) {
+            "List" => Reply::Gives("files=a.js\nfiles=b.js\nfiles=c.js"),
+            "Look" => Reply::Gives("found=yes"),
+            _ => Reply::Works,
+        }
+    });
+    let app = App(Arc::clone(&stage.workflows));
+    let (code, said) = stage.workflow(&["start", "hunt"]).await;
+    assert_eq!(code, 0, "{said}");
+    let is_over = |run: &WorkflowRun| run.steps[1].state == WorkflowStepState::Finished;
+    let run = once(&app, &stage, is_over).await;
+    assert_eq!(
+        spelled(&run)[1..7],
+        [
+            "Hunt - Finished 1 of 3",
+            "  Hunt a.js Finished",
+            "    Look a.js Finished",
+            "  Hunt b.js LeftOut",
+            "    Look b.js LeftOut",
+            "  Hunt c.js LeftOut",
+        ]
+    );
+}

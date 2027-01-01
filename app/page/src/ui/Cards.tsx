@@ -6,10 +6,11 @@ import type { Conversation } from "../model/conversation";
 import { SIZES, commandsOf, linesOf } from "../model/flow-drawing";
 import { type Range, short, spelled } from "../model/seen";
 import { type Steps, chosenIn, previewOf, saidIn, wordsIn } from "../model/steps";
-import { sentence } from "../model/words";
+import { capital, lined, sentence } from "../model/words";
 import { FlowDiagram } from "./FlowDiagram";
 import { Icon, Ui } from "./icons";
 import { Pane } from "./Parts";
+import { Rich } from "./Rich";
 import { QuestionLines } from "./QuestionLines";
 import { Sections } from "./Sections";
 
@@ -18,8 +19,8 @@ const once = (act: () => void) => (event: React.MouseEvent) => {
   if (event.detail <= 1) act();
 };
 
-const Shell = ({ name, title, why, count, skip, later, over, children }: {
-  name: string; title: string | null; why: string[]; count?: number; skip?: (() => void) | undefined; children: ReactNode;
+const Shell = ({ name, title, hint, why, count, skip, later, over, children }: {
+  name: string; title: string | null; hint?: string | undefined; why: string[]; count?: number; skip?: (() => void) | undefined; children: ReactNode;
   /** Closes a question that goes on waiting. */
   later?: (() => void) | undefined;
   /** What stands above the title, when it is several questions. */
@@ -37,6 +38,7 @@ const Shell = ({ name, title, why, count, skip, later, over, children }: {
       </span>
       {over}
       {title && <h2 style={{ margin: 0, paddingRight: over ? 0 : later ? 104 : 52, fontSize: 15, lineHeight: "21px", fontWeight: 600 }}>{title}</h2>}
+      {hint && <p className="qhint">{hint}</p>}
       {why.length > 0 && (
         <span style={{ fontSize: 13, lineHeight: "19px", color: "var(--dim)", overflowWrap: "anywhere" }}>
           {why.map((it) => (/[.?!]$/.test(it) ? it : `${it}.`)).join(" ")}
@@ -135,6 +137,8 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
   const [isBack, setBack] = useState(false);
   const showsFirst = isBack && !!first;
   const { bar } = ask;
+  const [comment, setComment] = useState("");
+  const { tells } = ask;
   const pick = (choice: string) => once(() => at.choose(question!, [choice]));
   const areGood = edits.every((it) => it.isChecked && !it.objection);
   const [no, ...others] = ask.choices;
@@ -155,7 +159,7 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
   return (
     <div ref={own}>
       <Shell
-        name="Servo is asking" title={steps ? (ask.steps![steps.at]?.text ?? null) : ask.title} why={showsFirst ? first!.reasons : ask.reasons} count={count}
+        name="Servo is asking" title={steps ? (ask.steps![steps.at]?.text ?? null) : tells?.before === ask.title ? null : ask.title} hint={tells?.after} why={showsFirst ? first!.reasons : ask.reasons} count={count}
         later={ask.isLater ? () => at.closesLater(ask) : undefined}
         over={steps && (
           <div className="qts" role="group" aria-label="Questions">
@@ -168,6 +172,7 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
         )}
         skip={question && !bar && !ask.sheet ? () => at.decline(question) : undefined}
       >
+        {tells?.before && <div className="qlong"><Pane most={96} label="What to know before you answer"><div><Rich text={lined(tells.before)} /></div></Pane></div>}
         {ask.old && <div className="aold"><Ui of="newer" size={15} />{ask.old}</div>}
         {ask.warning && <span style={{ color: "var(--need)", lineHeight: "19px" }}>{ask.warning}</span>}
         {showsFirst ? <QuestionLines lines={first!.lines!} /> : ask.lines && <QuestionLines lines={ask.lines} />}
@@ -209,8 +214,11 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
             {steps && !shown ? <Summary ask={ask} steps={steps} /> : shown && (
               <Answers
                 key={steps?.at} question={shown} picked={picked} setPicked={setPicked} inView={inView} look={setInView}
-                given={steps ? steps.replies[steps.at] ?? null : null} choose={(choices) => at.choose(shown, choices)}
+                given={steps ? steps.replies[steps.at] ?? null : null} choose={(choices) => at.choose(shown, choices, comment)}
               />
+            )}
+            {shown?.takesComment && (
+              <textarea className="well qcom" rows={1} aria-label="Comment" placeholder="Add a comment that goes with your choice" value={comment} onChange={(event) => setComment(event.target.value)} />
             )}
             {(steps || shown?.takesSeveral || hasPreviews) && (
               <div className="askb">
@@ -280,7 +288,7 @@ function Answers({ question, picked, setPicked, inView, look, given, choose }: {
               </span>
             )}
             <span style={{ flex: 1 }}>
-              {spelled(it)}
+              {question.takesComment ? capital(spelled(it)) : spelled(it)}
               {notes[n] && <span style={{ display: "block", color: "var(--dim)", fontSize: 12.5, lineHeight: "18px" }}>{notes[n]}</span>}
             </span>
             {n === recommended && <em>Recommended</em>}
