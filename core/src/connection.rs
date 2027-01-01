@@ -11,6 +11,7 @@
 mod agents;
 mod attendance;
 mod browsing;
+mod canvases;
 mod client;
 mod commanding;
 mod completing;

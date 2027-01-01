@@ -12,6 +12,10 @@ export function defineTool(name, tool) {
   return { ...tool, name };
 }
 
+export function createCanvas(canvas) {
+  return canvas;
+}
+
 // Standard output carries the messages, so what a plugin prints goes to standard error.
 const write = process.stdout.write.bind(process.stdout);
 process.stdout.write = process.stderr.write.bind(process.stderr);
@@ -43,13 +47,23 @@ function offeredTool(tool) {
   return { name, about, input, asks, reads, subtools: tools?.map(offeredTool) };
 }
 
+function offeredCanvas({ name, title, about, page, input, actions = {} }) {
+  const offered = Object.entries(actions).map(([action, { about, input, reads }]) => ({
+    name: action,
+    about,
+    input,
+    reads,
+  }));
+  return { name, title: title ?? name, about, page, input, actions: offered };
+}
+
 export async function joinSession(plugin = {}) {
   if (joined) throw new PluginError("joinSession can be called only once");
   joined = true;
   if (!process.env.SERVO_PLUGIN_PROTOCOL) {
     throw new PluginError("Servo starts a plugin itself: servo --plugin <folder>");
   }
-  const { about = "", tools = [], hooks = {}, commands = {}, prompt } = plugin;
+  const { about = "", tools = [], hooks = {}, commands = {}, canvases = [], prompt } = plugin;
   const listeners = new Map();
 
   const session = {
@@ -125,6 +139,17 @@ export async function joinSession(plugin = {}) {
         };
       },
     },
+    canvas: {
+      async open(name, input) {
+        await ask("canvas.open", { name, input });
+      },
+      async update(name, data) {
+        await ask("canvas.update", { name, data });
+      },
+      async close(name) {
+        await ask("canvas.close", { name });
+      },
+    },
     store: {
       session: store("session"),
       project: store("project"),
@@ -193,11 +218,37 @@ export async function joinSession(plugin = {}) {
     return {};
   }
 
-  const methods = { "tool.run": runTool, "hook.run": runHook, "command.run": runCommand };
+  const boards = new Map(canvases.map((canvas) => [canvas.name, canvas]));
+
+  function withCanvas(name) {
+    const canvas = {
+      update: (data) => session.canvas.update(name, data),
+      close: () => session.canvas.close(name),
+    };
+    return { session, canvas };
+  }
+
+  async function startCanvas({ name, input }) {
+    return { result: await boards.get(name).open?.(input, withCanvas(name)) };
+  }
+
+  async function actOnCanvas({ name, action, input }) {
+    return { result: await boards.get(name).actions[action].run(input, withCanvas(name)) };
+  }
+
+  const methods = {
+    "tool.run": runTool,
+    "hook.run": runHook,
+    "command.run": runCommand,
+    "canvas.start": startCanvas,
+    "canvas.act": actOnCanvas,
+  };
 
   async function answer({ id, method, params }) {
     const stop = new AbortController();
-    if (params?.call !== undefined) running.set(params.call, stop);
+    // Slash commands have numbers of their own, and are not canceled.
+    const call = method === "command.run" ? undefined : params?.call;
+    if (call !== undefined) running.set(call, stop);
     try {
       const run = methods[method];
       if (!run) throw new PluginError(`the plugin has no ${method}`);
@@ -205,7 +256,7 @@ export async function joinSession(plugin = {}) {
     } catch (error) {
       send({ id, error: { code: -32000, message: shown(error) } });
     } finally {
-      if (params?.call !== undefined) running.delete(params.call);
+      if (call !== undefined) running.delete(call);
     }
   }
 
@@ -260,6 +311,7 @@ export async function joinSession(plugin = {}) {
       hooks.modelBefore && "model_before",
     ].filter(Boolean),
     commands: Object.entries(commands).map(([name, { about, usage }]) => ({ name, about, usage })),
+    canvases: canvases.map(offeredCanvas),
     prompt,
   });
   Object.assign(session, start.session, { servo: start.servo });

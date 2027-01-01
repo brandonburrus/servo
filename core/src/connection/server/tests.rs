@@ -485,6 +485,12 @@ impl SessionSurfaces for Offers {
     fn workflows(&self, _: &Arc<dyn SessionHandle>) -> Option<Arc<dyn SessionWorkflows>> {
         self.note()
     }
+    fn canvases(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+    ) -> Option<Arc<dyn servo_agent_plugin_sdk::SessionCanvases>> {
+        self.note()
+    }
 }
 
 /// Moves a session to the one that this holds.
@@ -527,6 +533,7 @@ fn sample(method: &str) -> serde_json::Value {
         "auto_merge.merge" => json!({"number": 1, "head": "abc"}),
         "jobs.stop" => json!({"id": "1"}),
         "workflow.repair" => json!({"step": "Test"}),
+        "canvas.call" => json!({"name": "board", "action": "add"}),
         "widget.press" => json!({"widget": "it", "id": "1"}),
         _ => json!({}),
     }

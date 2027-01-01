@@ -138,7 +138,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Send a turn, inspect the result, and interrupt it from the browser.
   - [ ] Answer a question from a phone.
   - [ ] Refuse everyone else who can reach the address.
-- [ ] **M17 — Canvases.** Show pages, a browser, and panels beside the conversation. **Requires:** `F68`, `F164`, `F165`, `F166`.
+- [ ] **M17 — Canvases.** Show pages, a browser, and the canvases of plugins beside the conversation. **Requires:** `F68`, `F164`, `F165`, `F166`.
   The designs are [canvases](../tech/canvases.md) and the [browser canvas](../tech/browser.md). Their tests are the acceptance test. Pages come first, then the browser, then panels. Local servers in the sandbox (`F166`) and the prototype for Chromium (`S743`) need no app and can come at any time before.
   **Exit gate:**
   - [ ] Open a page the model made, point at something on it, and have the model change it.

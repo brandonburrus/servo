@@ -64,11 +64,17 @@ use crate::{
 };
 
 mod browser;
+mod canvas;
 mod commands;
 mod surface_env;
 
 pub use browser::{
     AskForBrowser, BrowserAllowed, BrowserDone, CancelBrowser, OfferBrowser, RunBrowser,
+};
+pub use canvas::{
+    CallCanvas, CanvasCalled, CanvasData, CanvasDrawn, CanvasFacts, CanvasKind, CanvasPage,
+    CanvasSeen, Canvases, CloseCanvas, DrawCanvas, KeepForCanvas, ListCanvases, LookAtCanvas,
+    OfferCanvases, OpenCanvas, ReadCanvas,
 };
 pub use commands::{
     CancelCommand, CommandDone, HookAnswer, HookAt, OfferCommands, RunCommand, RunHook,
@@ -281,6 +287,13 @@ methods! {
         GiveServers => "servers.give" -> ServersGiven [changes in_place],
         OfferBrowser => "browser.offer" -> EmptyResult,
         AskForBrowser => "browser.ask" -> BrowserAllowed,
+        OfferCanvases => "canvas.offer" -> EmptyResult,
+        ListCanvases => "canvas.list" -> Canvases,
+        ReadCanvas => "canvas.get" -> CanvasPage,
+        KeepForCanvas => "canvas.keep" -> EmptyResult,
+        CallCanvas => "canvas.call" -> CanvasCalled [changes],
+        OpenCanvas => "canvas.open" -> EmptyResult,
+        CloseCanvas => "canvas.close" -> EmptyResult,
         OfferCommands => "commands.offer" -> EmptyResult,
         CheckPermissions => "permissions.check" -> PermissionCheck,
         CheckGlob => "permission.covers" -> GlobCheck,
@@ -341,6 +354,8 @@ methods! {
         AskOnPage => "ui.page.ask" -> PageAnswered,
         SwitchTo => "ui.switch" -> Switched,
         RunBrowser => "browser.run" -> BrowserDone,
+        DrawCanvas => "canvas.draw" -> CanvasDrawn,
+        LookAtCanvas => "canvas.look" -> CanvasSeen,
         RunCommand => "command.run" -> CommandDone,
         RunHook => "hook.run" -> HookAnswer,
     }
@@ -364,6 +379,8 @@ methods! {
         AgentClosed => "agent.closed",
         AutoMergeStatus => "auto_merge.changed",
         CancelBrowser => "browser.cancel",
+        Canvases => "canvas.changed",
+        CanvasData => "canvas.data",
         CancelCommand => "command.cancel",
         Piece => "piece",
     }

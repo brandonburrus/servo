@@ -500,7 +500,7 @@
     },
     "canvas": {
       "additionalProperties": false,
-      "description": "Lets the model use the browser of the Servo app.",
+      "description": "Lets the model show pages and use the browser in the Servo app.",
       "properties": {
         "disabled": {
           "default": false,

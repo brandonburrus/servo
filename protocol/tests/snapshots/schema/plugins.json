@@ -1,5 +1,23 @@
 {
   "$defs": {
+    "ActOnCanvas": {
+      "additionalProperties": false,
+      "description": "The page of a canvas, or the model, runs an action of it.",
+      "properties": {
+        "action": {
+          "default": "",
+          "type": "string"
+        },
+        "input": {
+          "default": null
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "AgentEnded": {
       "additionalProperties": false,
       "properties": {
@@ -77,6 +95,23 @@
           "type": "boolean"
         },
         "question": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "CanvasResult": {
+      "additionalProperties": false,
+      "properties": {
+        "result": true
+      },
+      "type": "object"
+    },
+    "CloseCanvas": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
           "default": "",
           "type": "string"
         }
@@ -424,6 +459,13 @@
           "description": "One line on what the plugin is for.",
           "type": "string"
         },
+        "canvases": {
+          "description": "Pages beside the conversation.",
+          "items": {
+            "$ref": "#/$defs/OfferedCanvas"
+          },
+          "type": "array"
+        },
         "commands": {
           "default": [],
           "description": "Slash commands of the owner.",
@@ -586,6 +628,69 @@
       },
       "type": "object"
     },
+    "OfferedAction": {
+      "additionalProperties": false,
+      "description": "Something that the page of a canvas and the model can have it do.",
+      "properties": {
+        "about": {
+          "default": "",
+          "type": "string"
+        },
+        "input": {
+          "additionalProperties": true,
+          "description": "The JSON Schema of its input, which is an object.",
+          "type": "object"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "reads": {
+          "default": false,
+          "description": "Whether it changes nothing, so that the model's use of it is not asked about.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "OfferedCanvas": {
+      "additionalProperties": false,
+      "description": "A page beside the conversation, in an app that shows them.",
+      "properties": {
+        "about": {
+          "default": "",
+          "description": "One line on what it is for, for the owner and the model.",
+          "type": "string"
+        },
+        "actions": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/OfferedAction"
+          },
+          "type": "array"
+        },
+        "input": {
+          "additionalProperties": true,
+          "description": "The JSON Schema of what it can be opened with, which is an object.",
+          "type": "object"
+        },
+        "name": {
+          "default": "",
+          "description": "Lower-case letters, digits, and hyphens.",
+          "type": "string"
+        },
+        "page": {
+          "default": "",
+          "description": "A folder with an `index.html`, or an HTML file, in the folder of the plugin.",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "OfferedCommand": {
       "additionalProperties": false,
       "description": "A slash command of the owner.",
@@ -605,6 +710,18 @@
             "string",
             "null"
           ]
+        }
+      },
+      "type": "object"
+    },
+    "OpenCanvas": {
+      "additionalProperties": false,
+      "description": "Open a canvas of the plugin with `input`.",
+      "properties": {
+        "input": true,
+        "name": {
+          "default": "",
+          "type": "string"
         }
       },
       "type": "object"
@@ -911,6 +1028,20 @@
       },
       "type": "object"
     },
+    "StartCanvas": {
+      "additionalProperties": false,
+      "description": "A canvas is opened. Its page shows the result.",
+      "properties": {
+        "input": {
+          "default": null
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "StartTurn": {
       "additionalProperties": false,
       "description": "Have the session take a turn, once what it does now is done. The model reads the text as\nthe plugin's, never as the owner's.",
@@ -990,6 +1121,20 @@
       },
       "type": "object"
     },
+    "UpdateCanvas": {
+      "additionalProperties": false,
+      "description": "Have the page of a canvas that is open show `data`.",
+      "properties": {
+        "data": {
+          "default": null
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "WaitForAgent": {
       "additionalProperties": false,
       "properties": {
@@ -1052,6 +1197,51 @@
       },
       "reply": {
         "$ref": "#/$defs/AgentEnded"
+      }
+    },
+    "canvas.act": {
+      "from": "servo",
+      "params": {
+        "$ref": "#/$defs/ActOnCanvas"
+      },
+      "reply": {
+        "$ref": "#/$defs/CanvasResult"
+      }
+    },
+    "canvas.close": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/CloseCanvas"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
+      }
+    },
+    "canvas.open": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/OpenCanvas"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
+      }
+    },
+    "canvas.start": {
+      "from": "servo",
+      "params": {
+        "$ref": "#/$defs/StartCanvas"
+      },
+      "reply": {
+        "$ref": "#/$defs/CanvasResult"
+      }
+    },
+    "canvas.update": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/UpdateCanvas"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
       }
     },
     "command.run": {

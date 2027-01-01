@@ -27,6 +27,11 @@ const PAGE: &[File] = &[
         media: "text/javascript",
         packed: b"script",
     },
+    File {
+        path: "/frame.html",
+        media: "text/html; charset=utf-8",
+        packed: b"frame",
+    },
 ];
 
 /// A server whose Servo says back each line, with `heard: ` before it.
@@ -406,6 +411,25 @@ async fn the_page_is_the_same_for_everyone_and_closed_to_other_sites() {
         assert!(!answer.contains("access-control-"), "{answer}");
         assert!(!answer.contains("set-cookie"), "{answer}");
     }
+}
+
+#[tokio::test]
+async fn the_frame_of_canvases_is_no_part_of_this_address() {
+    let running = Running::new().await;
+    let host = format!("localhost:{}", running.port);
+    let frame = running.get("/frame.html", &host).await;
+    assert!(frame.ends_with("frame"), "{frame}");
+    for it in [
+        "default-src 'none'",
+        "connect-src 'none'",
+        "sandbox allow-scripts;",
+        "frame-ancestors 'self'",
+    ] {
+        assert!(frame.contains(it), "{it} in {frame}");
+    }
+    assert!(!frame.contains("allow-same-origin"), "{frame}");
+    let index = running.get("/", &host).await;
+    assert!(index.contains("frame-src 'self'"), "{index}");
 }
 
 #[tokio::test]

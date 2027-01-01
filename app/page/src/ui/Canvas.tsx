@@ -1,0 +1,153 @@
+import type * as Servo from "servo-protocol";
+import { useEffect, useRef, useState } from "react";
+import type { Canvases, Failed, Leaf } from "../model/canvases";
+import type { Conversation } from "../model/conversation";
+import type { Host } from "../model/host";
+import { spelled } from "../model/seen";
+import { useStore } from "../model/store";
+import { useBelow } from "./below";
+import { Bar, Coming } from "./Coming";
+import { Dialog } from "./Dialog";
+import { Icon, Ui } from "./icons";
+import { useLight } from "./light";
+import { useCopy } from "./Parts";
+import { useMenuKeys } from "./RowMenu";
+
+export const iconOf = (it: { kind?: Servo.CanvasKind }) => (it.kind === "plugin" ? "puzzle" : "panels-top-left");
+
+/** The pages of all open canvases, each in a frame that reaches nothing. They go on while another tab is in front. */
+export function CanvasPages({ at, host, front }: { at: Conversation; host: Host; front: string | null }) {
+  const canvases = useStore(at.canvases);
+  const theme = useLight() ? "light" : "dark";
+  useEffect(() => {
+    canvases.comes();
+    return () => canvases.hides();
+  }, [canvases]);
+  useEffect(() => canvases.themed(theme), [canvases, theme]);
+  const now = front === null ? null : canvases.of(front);
+  const version = now?.version;
+  useEffect(() => {
+    if (front !== null) canvases.sees(front);
+  }, [canvases, front, version]);
+  if (!host.frame) return null;
+  return (
+    <>
+      <div className={`cv ${now ? "on" : ""}`} inert={!now}>
+        {canvases.open.flatMap((it) => canvases.leavesOf(it.name).map((leaf) => (
+          <Frame key={leaf.id} leaf={leaf} address={host.frame!} name={canvases.titleOf(it)} theme={theme} isShown={it === now && leaf.isDrawn} />
+        )))}
+        {now && !canvases.leavesOf(now.name).some((it) => it.isDrawn) && (
+          <Coming label="Opening the canvas" className="cvc"><Bar w="46%" h={20} /><Bar w="30%" /><Bar w="100%" h={120} r={12} /><Bar w="88%" /><Bar w="94%" /><Bar w="70%" /></Coming>
+        )}
+      </div>
+      {now && <Errors key={now.name} at={at} canvases={canvases} it={now} />}
+      {canvases.link !== null && <Link canvases={canvases} host={host} address={canvases.link} />}
+    </>
+  );
+}
+
+function Frame({ leaf, address, name, theme, isShown }: { leaf: Leaf; address: string; name: string; theme: string; isShown: boolean }) {
+  return (
+    <iframe
+      title={name} src={address} sandbox="allow-scripts" allow="" referrerPolicy="no-referrer" tabIndex={isShown ? 0 : -1}
+      style={{ colorScheme: theme, visibility: isShown ? "visible" : "hidden" }} onLoad={(event) => leaf.takes(event.currentTarget, theme)}
+    />
+  );
+}
+
+/** What went wrong in the page that is in front. It only counts until the owner wants to see it. */
+function Errors({ at, canvases, it }: { at: Conversation; canvases: Canvases; it: Servo.CanvasFacts }) {
+  const [isOpen, setOpen] = useState(false);
+  const [opened, setOpened] = useState<number | null>(null);
+  const all = canvases.errorsOf(it.name);
+  useEffect(() => setOpened(null), [it.version]);
+  if (!all.length) return null;
+  return (
+    <div className="cve">
+      {isOpen && (
+        <div className="scroll cvn">
+          {all.map((one, n) => <Row key={n} it={one} isOpen={opened === n} press={() => setOpened(opened === n ? null : n)} />)}
+        </div>
+      )}
+      <div className="cvb">
+        <button type="button" className="tx" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
+          <Ui of="triangle-alert" size={15} color="var(--bad)" />{all.length === 1 ? "1 error" : `${all.length} errors`}<span className={`cvd ${isOpen ? "up" : ""}`}><Icon of="DOWN" /></span>
+        </button>
+        <span style={{ flex: 1 }} />
+        {it.kind !== "plugin" && <button type="button" className="ch sml" onClick={() => at.puts(`Fix ${all.length === 1 ? "the error" : "the errors"} on the canvas "${it.name}".`)}>Ask to fix</button>}
+      </div>
+    </div>
+  );
+}
+
+function Row({ it, isOpen, press }: { it: Failed; isOpen: boolean; press: () => void }) {
+  const [isCopied, copy] = useCopy(() => `${it.title}\n${it.more}`.trim());
+  return (
+    <div>
+      <button type="button" className="row cvr" aria-expanded={isOpen} title={spelled(it.title)} onClick={press}>
+        <span className={`cvd ${isOpen ? "" : "shut"}`}><Icon of="DOWN" /></span><span className={isOpen ? "cvw" : "cut"}>{spelled(it.title)}</span>
+        {it.count > 1 && <span className="num">{it.count} times</span>}
+      </button>
+      {isOpen && (
+        <div className="paper cvm">
+          <pre>{spelled(it.more || it.title)}</pre>
+          <button type="button" className="ib" aria-label={isCopied ? "Copied" : "Copy"} title="Copy" onClick={copy}><Icon of={isCopied ? "CHECK" : "COPY"} /></button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A page can press its own links, and an address can carry something away, so all of it is shown first. */
+function Link({ canvases, host, address }: { canvases: Canvases; host: Host; address: string }) {
+  const close = () => canvases.answered();
+  return (
+    <Dialog title="Open this link?" width={460} close={close}>
+      <p className="wgp">A canvas wants to open it in your browser. The address can hold what the page knows.</p>
+      <div className="paper cva">{spelled(address)}</div>
+      <div className="sbtns">
+        <button type="button" className="ch lt" data-first="" onClick={close}>Cancel</button>
+        <button type="button" className="ch go" onClick={() => { close(); host.openLink(address); }}>Open</button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** What can be opened beside the conversation: the canvases that were closed, and what plugins have. */
+export function CanvasMenu({ at }: { at: Conversation }) {
+  const { closed } = useStore(at.canvases);
+  const [isOpen, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const keys = useMenuKeys<HTMLDivElement>(isOpen);
+  useBelow(isOpen, () => button.current, keys.ref, "left");
+  if (!closed.length) return null;
+  const close = () => setOpen(false);
+  return (
+    <>
+      <button ref={button} type="button" className="ib" aria-label="Open a canvas" title="Open a canvas" aria-haspopup="menu" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)} style={{ margin: "0 -4px" }}><Ui of="plus" size={15} /></button>
+      {isOpen && <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed", zIndex: 4 }} onClick={close} />}
+      <div
+        {...keys} className={`glass pop tl2 ${isOpen ? "on" : ""}`} role="menu" aria-label="Canvases" inert={!isOpen}
+        style={{ position: "absolute", zIndex: 5, top: 0, left: 0, width: 260, boxSizing: "border-box", borderRadius: 16, padding: 6, outline: "none" }}
+      >
+        {closed.map((it) => (
+          <button key={it.name} type="button" role="menuitem" className="opt" title={it.about ? spelled(it.about) : undefined} onClick={() => { close(); at.canvases.opens(it.name); }}>
+            <Ui of={iconOf(it)} size={15} /><span className="cut">{at.canvases.titleOf(it)}</span>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/** Where the conversation shows one: it opens it, also later. */
+export function CanvasCard({ at, block }: { at: Conversation; block: Servo.BlockCommon & Servo.NoteBlock }) {
+  const canvases = useStore(at.canvases);
+  const { name, title } = block.canvas!;
+  const facts = canvases.all.find((it) => it.name === name);
+  return (
+    <button type="button" className="cvk" data-b={block.order} onClick={() => canvases.opens(name)}>
+      <span className="cvi"><Ui of={iconOf(facts ?? {})} size={15} /></span><b className="cut">{spelled(title)}</b><span style={{ flex: 1 }} /><Icon of="CHEV" />
+    </button>
+  );
+}

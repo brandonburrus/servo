@@ -22,7 +22,7 @@ pub(crate) use serving::run;
 #[cfg(feature = "web")]
 mod serving {
     use std::io::{self, IsTerminal};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -45,7 +45,7 @@ mod serving {
 
     pub(crate) fn run(args: WebArgs, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
         match args {
-            WebArgs::Serve { port } => run_server(port, overrides),
+            WebArgs::Serve { port, plugins } => run_server(port, plugins, overrides),
             other => {
                 let folder = sessions::home()?.join(WEB_DIR);
                 driving_runtime()?.block_on(manage(&folder, other))
@@ -64,7 +64,11 @@ mod serving {
         }
     }
 
-    fn run_server(port: Option<u16>, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
+    fn run_server(
+        port: Option<u16>,
+        plugins: Vec<PathBuf>,
+        overrides: &[ConfigOverride],
+    ) -> Result<u8, Fail> {
         if PAGE.is_empty() {
             return Err(Fail::new(
                 "this build of servo has no page in it",
@@ -81,7 +85,7 @@ mod serving {
             let stopped = async move {
                 signals.recv().await;
             };
-            serve(&folder, port, is_over_ssh, overrides, stopped).await
+            serve(&folder, port, is_over_ssh, plugins, overrides, stopped).await
         });
         // A page can have left something behind that never ends.
         runtime.abandon();
@@ -92,19 +96,27 @@ mod serving {
         folder: &Path,
         port: Option<u16>,
         is_over_ssh: bool,
+        plugins: Vec<PathBuf>,
         overrides: &[ConfigOverride],
         stopped: impl Future<Output = ()>,
     ) -> Result<(), Fail> {
         let apps = TaskTracker::new();
         let pipe = {
             let (apps, overrides) = (apps.clone(), overrides.to_vec());
-            Box::new(move || rpc::piped(overrides.clone(), &apps))
+            let plugins = plugins.clone();
+            Box::new(move || rpc::piped(overrides.clone(), plugins.clone(), &apps))
         };
         let web = match Web::new(folder, PAGE, pipe, |browser| {
             style::say(format_args!("✓ {} signed in.", browser.name));
         }) {
             Ok(web) => Arc::new(web),
             Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                if !plugins.is_empty() {
+                    return Err(Fail::new(
+                        "servo web runs already, and its sessions do not have this plugin",
+                        "end that one, and then start it with --plugin",
+                    ));
+                }
                 return again(folder, port).await;
             }
             Err(error) => {
@@ -476,7 +488,14 @@ mod serving {
                 (Some(0), true),
                 (Some(5471), false),
             ] {
-                let second = serve(home.path(), port, true, &[], std::future::pending());
+                let second = serve(
+                    home.path(),
+                    port,
+                    true,
+                    Vec::new(),
+                    &[],
+                    std::future::pending(),
+                );
                 let done = tokio::select! {
                     done = second => done,
                     () = &mut answering => unreachable!(),
@@ -544,14 +563,14 @@ mod serving {
         async fn it_serves_until_it_is_stopped_and_is_managed_from_elsewhere() {
             let home = tempfile::tempdir().expect("a folder");
             let folder = home.path();
-            let over_ssh = serve(folder, None, true, &[], std::future::pending()).await;
+            let over_ssh = serve(folder, None, true, Vec::new(), &[], std::future::pending()).await;
             let hint = over_ssh
                 .expect_err("it needs a port of its own")
                 .to_string();
             assert!(hint.contains("over SSH"), "{hint}");
 
             let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-            let serving = serve(folder, Some(0), true, &[], async {
+            let serving = serve(folder, Some(0), true, Vec::new(), &[], async {
                 let _ = stopped.await;
             });
             let managing = async {

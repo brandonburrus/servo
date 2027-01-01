@@ -827,6 +827,41 @@ pub struct NoteBlock {
     /// [`WakeTrigger`](crate::protocol::WakeTrigger), or the id of the plugin that did it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub woken_by: Option<String>,
+    /// The canvas that was shown, when the line says that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas: Option<CanvasNote>,
+}
+
+/// Which canvas a [`NoteBlock`] is about, and how often its page had been replaced then.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct CanvasNote {
+    pub name: String,
+    pub title: String,
+    pub version: u64,
+}
+
+impl CanvasNote {
+    /// What the plugin that keeps canvases records when one is shown.
+    pub const PLUGIN: &str = "canvas";
+    pub const KIND: &str = "shown";
+
+    #[must_use]
+    pub fn new(name: impl Into<String>, title: impl Into<String>, version: u64) -> Self {
+        Self {
+            name: name.into(),
+            title: title.into(),
+            version,
+        }
+    }
+
+    /// Read it from a `plugin.event`, and `None` from any other.
+    #[must_use]
+    pub fn read(plugin: &str, kind: &str, data: &serde_json::Value) -> Option<Self> {
+        let is_one = plugin == Self::PLUGIN && kind == Self::KIND;
+        is_one.then(|| Self::deserialize(data).ok())?
+    }
 }
 
 impl NoteBlock {
@@ -838,6 +873,7 @@ impl NoteBlock {
             workflow: None,
             plan: None,
             woken_by: None,
+            canvas: None,
         }
     }
 
@@ -850,6 +886,7 @@ impl NoteBlock {
     with_fields!(
         with_plan => plan: Option<PlanNote>,
         with_woken_by => woken_by: Option<String>,
+        with_canvas => canvas: Option<CanvasNote>,
     );
 }
 

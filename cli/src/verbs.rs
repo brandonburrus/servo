@@ -1158,11 +1158,11 @@ pub(crate) const VERBS: &[Verb] = &[
         aliases: &[],
         topic: HelpTopic::Rpc,
         access: denied(Denial::Rpc),
-        parse: |line| args::no_arguments(line, Command::Rpc),
+        parse: args::rpc,
         help: args::RPC_HELP,
         needs: NOTHING,
         plugin: None,
-        takes: takes(&[], &[]),
+        takes: takes(&[], &[PLUGIN]),
     },
     Verb {
         parent: HelpTopic::Root,
@@ -1198,7 +1198,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::WEB_HELP,
         needs: NOTHING,
         plugin: None,
-        takes: takes(&[], &[always(&["--port"], Value::Text)]),
+        takes: takes(&[], &[always(&["--port"], Value::Text), PLUGIN]),
     },
     Verb {
         parent: HelpTopic::Web,

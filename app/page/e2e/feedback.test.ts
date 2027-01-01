@@ -158,3 +158,19 @@ test("each page of the settings shows something at once, however slow Servo is",
     for (const name of names.slice(1)) await times.click(".sets", pages, name);
     times.holds();
   }));
+
+test("each click on a canvas shows something at once, however slow Servo is", { timeout: 60_000 }, () =>
+  inApp({ files: { "costs.html": "<title>Costs</title><h1>Costs</h1>" }, replies: [{ run: ["canvas show costs.html"] }, { text: "Here it is." }] }, async (app) => {
+    await app.send("Show the costs");
+    await app.says("Here it is.");
+    await app.box(".cv.on iframe");
+    app.shell.slow = SLOW;
+    const times = new Times(app);
+    await times.click("aside", 'aside button[aria-label="Close Costs"]');
+    await times.click("aside", 'aside button[aria-label="Open a canvas"]');
+    await times.click("aside .segs", 'aside .pop [role="menuitem"]', "Costs");
+    await app.click('aside button[aria-label="Close Costs"]');
+    await settles();
+    await times.click("aside", ".cvk");
+    times.holds();
+  }));

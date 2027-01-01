@@ -12,6 +12,7 @@ import "./design/began.css";
 import "./design/inspector.css";
 import "./design/browser.css";
 import "./design/widgets.css";
+import "./design/canvas.css";
 import "./design/automate.css";
 import "./design/attention.css";
 import "./design/plan.css";

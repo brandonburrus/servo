@@ -16,11 +16,12 @@ use serde_json::value::RawValue;
 use servo_agent_plugin_sdk::Widgets;
 use servo_agent_plugin_sdk::protocol::connection::{
     ActOnPage, AgentClosed, AgentViewed, Answer, Apply, AskForBrowser, AskSession, Attach,
-    AttachmentId, Call, CancelSlash, ChangeViews, CheckGlob, CheckPermissions, ClientKind,
-    CloseAside, Complete, Data, DeliveryKind, Departed, DropQueued, FindInPage, ForAgent,
-    GiveServers, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, MessageBody,
-    NOT_GREETED, OfferBrowser, OfferCommands, Open, PARSE_ERROR, PROTOCOL, Phase, Place, Present,
-    PreviewAnswer, ReadBlob, ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadDetail,
+    AttachmentId, Call, CallCanvas, CancelSlash, ChangeViews, CheckGlob, CheckPermissions,
+    ClientKind, CloseAside, CloseCanvas, Complete, Data, DeliveryKind, Departed, DropQueued,
+    FindInPage, ForAgent, GiveServers, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt,
+    KeepForCanvas, Leave, ListCanvases, MessageBody, NOT_GREETED, OfferBrowser, OfferCanvases,
+    OfferCommands, Open, OpenCanvas, PARSE_ERROR, PROTOCOL, Phase, Place, Present, PreviewAnswer,
+    ReadBlob, ReadCanvas, ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadDetail,
     ReadFileChanges, ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment,
     Reload, RetryTurn, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, SetBudget,
     ShellStarted, SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput,
@@ -50,6 +51,7 @@ use tokio_util::sync::CancellationToken;
 use super::agents::{self, About, AgentView, Followed, Listed};
 use super::attendance::{Attendance, Counted, Door, Left, Register, Screen, Shut};
 use super::browsing::Offer;
+use super::canvases::{Kept, Shows};
 use super::commanding;
 use super::completing::complete;
 use super::giving::Giver;
@@ -562,6 +564,7 @@ struct Served {
     typed_in: Option<SessionId>,
     giver: Arc<Giver>,
     browser: Arc<Offer>,
+    canvases: Arc<Shows>,
     commands: Arc<commanding::Running>,
     /// Whether it was told that another session took the place of this one.
     sent_along: bool,
@@ -666,6 +669,7 @@ impl Served {
             typed_in: None,
             giver: Arc::default(),
             browser: Arc::default(),
+            canvases: Arc::default(),
             commands: Arc::default(),
             sent_along: false,
             pulls_told: None,
@@ -1296,6 +1300,31 @@ impl Served {
                     browser.make(&offer, &shared.frontend, link)
                 })
             }
+            OfferCanvases::METHOD => {
+                let (canvases, link) = (Arc::clone(&self.canvases), Arc::clone(&self.link));
+                self.run(id, params, |offer: OfferCanvases| async move {
+                    canvases.make(&offer, &shared.frontend, link)
+                })
+            }
+            ListCanvases::METHOD => self.run(id, params, |_: ListCanvases| async move {
+                Kept::of(&shared.frontend, &session)?.list()
+            }),
+            ReadCanvas::METHOD => self.run(id, params, |asked: ReadCanvas| async move {
+                Kept::of(&shared.frontend, &session)?.read(asked).await
+            }),
+            KeepForCanvas::METHOD => self.run(id, params, |kept: KeepForCanvas| async move {
+                Kept::of(&shared.frontend, &session)?.keep(kept)
+            }),
+            CallCanvas::METHOD => self.run(id, params, |call: CallCanvas| async move {
+                let left = shared.ready().await.host;
+                Kept::of(&left.frontend, &left.session)?.call(call).await
+            }),
+            OpenCanvas::METHOD => self.run(id, params, |asked: OpenCanvas| async move {
+                Kept::of(&shared.frontend, &session)?.open(asked).await
+            }),
+            CloseCanvas::METHOD => self.run(id, params, |asked: CloseCanvas| async move {
+                Kept::of(&shared.frontend, &session)?.close(&asked)
+            }),
             OfferCommands::METHOD => {
                 let (commands, link) = (Arc::clone(&self.commands), Arc::clone(&self.link));
                 self.run(id, params, |_: OfferCommands| async move {

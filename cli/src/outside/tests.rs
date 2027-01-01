@@ -1,5 +1,6 @@
 use std::fs;
 
+use servo_agent_plugin_sdk::protocol::connection;
 use servo_agent_plugin_sdk::testing::FakeSession;
 use servo_agent_plugin_sdk::{
     EndReason, HostContext, SessionInfo, SessionState, Sessions, SwitchTo, Switched, TurnReason,
@@ -368,4 +369,122 @@ fn two_plugins_cannot_have_one_name() {
     let twice = GivenPlugins::from(vec![path.clone(), path]);
     let refused = twice.add_to(&mut Vec::new()).unwrap_err();
     assert!(refused.message().contains("a plugin named ship_it already"));
+}
+
+/// Keeps what it is asked, in place of the plugin for canvases.
+#[derive(Default)]
+struct Keeps {
+    asked: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl SessionCanvases for Keeps {
+    fn list(&self, _: &SessionCtx) -> Result<connection::Canvases> {
+        Ok(connection::Canvases::default())
+    }
+    async fn read(
+        &self,
+        _: &SessionCtx,
+        _: connection::ReadCanvas,
+    ) -> Result<connection::CanvasPage> {
+        Ok(connection::CanvasPage::default())
+    }
+    fn keep(&self, _: &SessionCtx, _: connection::KeepForCanvas) -> Result<()> {
+        Ok(())
+    }
+    async fn call(
+        &self,
+        _: &SessionCtx,
+        _: connection::CallCanvas,
+    ) -> Result<connection::CanvasCalled> {
+        Ok(connection::CanvasCalled::new(Value::Null))
+    }
+    async fn open(&self, _: &SessionCtx, name: &str, input: Value) -> Result<()> {
+        locked(&self.asked).push(format!("open {name} {input}"));
+        Ok(())
+    }
+    fn close(&self, _: &SessionCtx, name: &str) -> Result<()> {
+        locked(&self.asked).push(format!("close {name}"));
+        Ok(())
+    }
+    fn update(&self, _: &SessionCtx, name: &str, data: Value) -> Result<()> {
+        locked(&self.asked).push(format!("update {name} {data}"));
+        Ok(())
+    }
+}
+
+const BOARD: &str = r#"
+say() { echo "$1" >> heard; }
+number() { rest=${line#*\"$1\":}; echo "$rest" | sed 's/[^0-9].*//'; }
+echo '{"id": 1, "method": "join", "params": {"protocol": 1, "canvases": [{"name": "board", "title": "Board", "about": "Look", "page": "board.html", "input": {"type": "object", "properties": {"env": {"type": "string"}}}, "actions": [{"name": "merge", "about": "Merge it", "reads": true}]}]}}'
+while read -r line; do
+  say "$line"
+  case "$line" in
+    *canvas.start*) echo '{"id": '$(number id)', "result": {"result": [1]}}' ;;
+    *canvas.act*) echo '{"id": '$(number id)', "result": {}}' ;;
+  esac
+done
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_canvases_of_a_plugin_are_offered_and_lead_to_its_program() {
+    let it = Setup::new(BOARD);
+    let page = it.held.folder.path.join("board.html");
+    fs::write(&page, "<p>as it was started</p>").unwrap();
+    let (keeps, link) = (Arc::new(Keeps::default()), CanvasLink::default());
+    let host = HostContext::new()
+        .with_cwd(it.temp.path().join("work"))
+        .with_extension(Registering::Anew)
+        .with_extension(link.clone())
+        .with_service::<dyn SessionCanvases>(keeps.clone());
+    let mut registry = Registry::new("ship_it");
+    let config = PluginConfig::default().with_host(host);
+    let plugin = Outside(Arc::clone(&it.held));
+    plugin.register(&mut registry, &config).await.unwrap();
+    let board = Arc::clone(&link.offered()[0]);
+    let spec = board.spec();
+    assert_eq!(
+        (&*spec.name, &*spec.title, &*spec.about),
+        ("board", "Board", "Look")
+    );
+    assert!(spec.actions[0].reads);
+    // What a command writes there later is not shown.
+    fs::write(&page, "other").unwrap();
+    assert_eq!(board.page().await.unwrap(), "<p>as it was started</p>");
+
+    let ctx = it.ctx();
+    assert_eq!(board.open(&ctx, Value::Null).await.unwrap(), json!([1]));
+    assert_eq!(
+        board.act(&ctx, "merge", json!({"n": 1})).await.unwrap(),
+        Value::Null
+    );
+    it.wait("heard", r#""input":{"n":1}"#);
+    let odd = board.open(&ctx, json!({"env": 1})).await.unwrap_err();
+    assert!(odd.message().contains("does not fit"), "{odd:?}");
+    assert!(board.act(&ctx, "none", Value::Null).await.is_err());
+}
+
+#[test]
+fn a_canvas_that_cannot_be_shown_is_refused_at_the_start() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("a.html"), "a").unwrap();
+    let canvas = |name: &str, page: &str, input: Value| {
+        serde_json::from_value(json!({"name": name, "page": page, "input": input})).unwrap()
+    };
+    let fine = canvas("a", "a.html", json!({}));
+    let all: Vec<servo_agent_plugin_sdk::protocol::plugins::OfferedCanvas> = vec![fine];
+    assert_eq!(canvases::pages(temp.path(), &all).unwrap()["a"], "a");
+    for (canvas, why) in [
+        (canvas("A b", "a.html", json!({})), "lower-case"),
+        (canvas("b", "b.html", json!({})), "cannot be shown"),
+        (
+            canvas("b", "a.html", json!({"type": "string"})),
+            "schema of an object",
+        ),
+        (canvas("a", "a.html", json!({})), "is there twice"),
+    ] {
+        let all = [all.clone(), vec![canvas]].concat();
+        let refused = canvases::pages(temp.path(), &all).unwrap_err();
+        assert!(refused.message().contains(why), "{refused:?}");
+    }
 }

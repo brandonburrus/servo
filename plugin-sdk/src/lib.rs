@@ -49,6 +49,7 @@ pub use background::*;
 mod base_env;
 pub use base_env::*;
 mod browsing;
+mod canvases;
 pub mod changes;
 pub use changes::ChangeSource;
 mod closed_files;
@@ -212,6 +213,9 @@ pub use tokio_util::sync::CancellationToken;
 
 // Also the name of a type of `protocol`, which is reached there.
 pub use browsing::{Attached as BrowserAttached, BrowserLink, BrowserSurface};
+pub use canvases::{
+    Canvas, CanvasAction, CanvasLink, CanvasSpec, CanvasSurface, CanvasesAttached, SessionCanvases,
+};
 #[cfg(all(test, not(feature = "host")))]
 pub use hooks::SessionState;
 #[cfg(feature = "palette")]

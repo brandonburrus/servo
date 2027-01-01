@@ -1098,6 +1098,14 @@ pub trait SessionSurfaces: Send + Sync + 'static {
         let _ = session;
         None
     }
+    /// What keeps the canvases of an open session, when one of its plugins does.
+    fn canvases(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Arc<dyn crate::SessionCanvases>> {
+        let _ = session;
+        None
+    }
     /// What knows the background jobs of an open session, when one of its plugins does.
     fn jobs(&self, session: &Arc<dyn SessionHandle>) -> Option<Arc<dyn SessionJobs>> {
         let _ = session;

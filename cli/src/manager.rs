@@ -1770,6 +1770,13 @@ impl SessionSurfaces for Manager {
         self.installed(session, |installed| installed.workflows.clone())?
     }
 
+    fn canvases(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Arc<dyn servo_agent_plugin_sdk::SessionCanvases>> {
+        self.installed(session, |installed| installed.canvases.clone())?
+    }
+
     fn widgets(
         &self,
         session: &Arc<dyn SessionHandle>,

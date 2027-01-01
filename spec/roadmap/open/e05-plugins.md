@@ -20,7 +20,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S145** — Say so when the program ends, and start it again when its files are as they were.
   - [x] **S210** — Refuse a program that speaks another version of the protocol.
   - [x] **S144** — Put the TypeScript SDK beside a plugin, and describe it in a guide that the tests follow. ([E2E](../../../testing/e2e/tests/outside_plugins.rs))
-  - [ ] **S1139** — Let a plugin define canvases, tabs of the side panel with a page of its own (after `F68`).
+  - [x] **S1139** — Let a plugin define [canvases](../../tech/canvases.md#the-canvas-of-a-plugin), tabs of the side panel with a page of its own, in an app and with `servo web --plugin`. ([test](../../../app/page/e2e/canvas.test.ts))
   - [ ] **S1140** — Install a plugin from a folder or a repository, after one question that shows what it is, and load it in every session.
   - [ ] **S214** — Write one in Rust with `servo-agent-plugin-sdk`, and have it run as a program of its own.
   - [ ] **S1141** — Write one in Python.

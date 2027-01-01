@@ -1,7 +1,7 @@
 //! The windows and how they look. What the owner chose for the app alone is kept here for every window,
 //! so that there is one of it: the shell uses `glass` and `theme`, and the page all of it.
 
-use crate::{commands::keep, menu::Marks};
+use crate::{canvases, commands::keep, menu::Marks};
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
     NSApplication, NSToolbar, NSVisualEffectView, NSWindow, NSWindowAnimationBehavior,
@@ -292,7 +292,9 @@ pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         // stop its timers some minutes after that.
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
         // The page is its own and never leaves for another one.
-        .on_navigation(|url| url.scheme() == "tauri")
+        .on_navigation(canvases::is_own)
+        .proxy_url(canvases::nowhere())
+        .initialization_script_for_all_frames(canvases::NO_DIRECT)
         .on_web_resource_request(guard)
         .build()?;
     open_anyway(&window);
