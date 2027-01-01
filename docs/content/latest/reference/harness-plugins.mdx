@@ -291,6 +291,89 @@ Then start a session with `--model acme/acme-large`. Install the plugin if your 
 provider for good: a plain `servo` refuses a config with an `api` that no installed plugin has. If an
 installed one doesn't start, only its own models are missing.
 
+## Run commands in a container
+
+A plugin can give the model's commands another place to run, such as a container with the tools of your
+project. You choose it in your config with the `mode` that the plugin gives it:
+
+```json title="~/.servo/config.json"
+{
+  "sandbox": { "mode": "docker" }
+}
+```
+
+Servo calls `open` before the first command. The plugin gets the container ready, and answers with the
+program that brings a command into it. Servo starts that program for each command and puts the command
+after it:
+
+```ts
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { promisify } from "node:util";
+import { joinSession, PluginError } from "servo-agent-plugin-sdk";
+
+const run = promisify(execFile);
+
+// Every process of one command has its run as the variable SERVO_RUN.
+const STOP = `for it in /proc/[0-9]*; do
+  grep -qzx "SERVO_RUN=$1" "$it/environ" 2>/dev/null && kill -s "$2" "\${it#/proc/}"
+done; true`;
+
+await joinSession({
+  about: "Runs commands in Docker",
+  sandboxes: [{
+    mode: "docker",
+    about: "commands run in a container with Node 22",
+    async open({ paths, network }) {
+      if (network === "allowlist") throw new PluginError("Docker cannot allow single hosts");
+      const mounts = paths
+        .filter(({ path }) => existsSync(path))
+        .flatMap(({ path, writes }) => ["-v", `${path}:${path}${writes ? "" : ":ro"}`]);
+      const user = `${process.getuid?.()}:${process.getgid?.()}`;
+      const { stdout } = await run("docker", [
+        "run", "--detach", "--rm", "--init", "--user", user,
+        "--network", network === "off" ? "none" : "bridge",
+        ...mounts, "node:22", "sleep", "infinity",
+      ]);
+      const box = stdout.trim();
+      return {
+        command: ["docker", "exec", "-i", "-w", "{cwd}", "{env}", box],
+        without: ["HOME"],
+        async stop(id, signal) {
+          await run("docker", ["exec", box, "sh", "-c", STOP, "stop", id, signal]);
+        },
+        async close() {
+          await run("docker", ["rm", "--force", box]);
+        },
+      };
+    },
+  }],
+});
+```
+
+- **Files.** `paths` has everything that commands need, at the place where they look for it: the project,
+  the temporary folder, and what Servo's own commands use. Mount each at the same path. Nothing else of
+  your computer is in the container.
+- **Programs.** The container needs `bash`. Servo's own commands, such as `job` and `memory`, run in it
+  only when it can run the `servo` program of your computer. So they are missing in a Linux container on
+  a Mac.
+- **Variables.** `{env}` becomes `--env` and a name for each variable of the command. Put those that make
+  no sense in the container into `without`.
+- **Stopping.** Without `stop`, Servo ends only `docker exec`, and what it started goes on in the
+  container.
+- **Agents.** Each agent works with folders of its own, so Servo calls `open` for it too.
+- **When it is closed.** `close` runs when nothing uses the container any more, and at the end of the
+  session. It has 20 seconds then. `/reload` starts the plugin again, so it also ends the jobs that
+  still run in the container.
+
+**Permissions stay as they are without a sandbox.** Servo cannot check what a plugin keeps from a command,
+so it asks you about commands as it does with `sandbox.mode` set to `none`. Choosing a plugin's sandbox
+also replaces Servo's own. If `open` fails, no command runs.
+
+Once your config names the `mode` of a plugin, [install](#share-it) the plugin instead of starting it with
+`--plugin`. Servo refuses to open a session without it, because your commands would run somewhere else
+than you said.
+
 ## Change it while Servo runs
 
 Edit the file, then type `/reload`. Servo starts the new version and ends the old one. A plugin

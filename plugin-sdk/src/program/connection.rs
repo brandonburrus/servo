@@ -20,8 +20,8 @@ use super::adds::Plugin;
 use super::session::Session;
 use crate::protocol::connection::{CancelCommand, RunCommand, RunHook};
 use crate::protocol::plugins::{
-    ActOnCanvas, Ask, AskProvider, CANCEL, ConnectProvider, HAPPENED, Happened, ListProviderModels,
-    RunSlashCommand, StartCanvas, StopCanvas,
+    ActOnCanvas, Ask, AskProvider, CANCEL, CloseSandbox, ConnectProvider, HAPPENED, Happened,
+    ListProviderModels, OpenSandbox, RunSlashCommand, StartCanvas, StopCanvas, StopInSandbox,
 };
 use crate::{CancellationToken, Error, Result, RpcError};
 
@@ -222,10 +222,18 @@ pub(super) async fn serve(
             if let Some(call) = call {
                 locked(&running).remove(&call);
             }
-            session.connection().answer(&said.id, answer);
+            match answer {
+                // Servo does not wait for what has no id.
+                Err(why) if said.id.is_null() => {
+                    let _ = session.log(format!("{method}: {why}")).await;
+                }
+                _ if said.id.is_null() => {}
+                answer => session.connection().answer(&said.id, answer),
+            }
         });
     }
     all.cancel();
+    plugin.inside.close_all().await;
     session.over();
 }
 
@@ -265,6 +273,14 @@ fn work(method: &str, params: Value, session: &Session, plugin: &Arc<Plugin>) ->
         }),
         ListProviderModels::METHOD => read(params, |it: ListProviderModels| async move {
             plugin.provider(&it.api)?.run_models(it).await
+        }),
+        OpenSandbox::METHOD => read(params, |it: OpenSandbox| async move {
+            let opening = plugin.sandbox(&it.mode)?.start(it.at);
+            plugin.inside.open(it.sandbox, opening).await
+        }),
+        StopInSandbox::METHOD => read(params, |it| async move { plugin.inside.stop(it).await }),
+        CloseSandbox::METHOD => read(params, |it: CloseSandbox| async move {
+            plugin.inside.close(it.sandbox).await
         }),
         other => {
             let why = format!("the plugin has no {other}");

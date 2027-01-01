@@ -17,7 +17,7 @@ import sys
 import threading
 import typing
 from dataclasses import asdict, dataclass, field, is_dataclass
-from typing import Any, Callable, Dict, List, Literal, Mapping, Optional, Sequence, Union
+from typing import Any, Callable, Dict, List, Literal, Mapping, Optional, Sequence, Set, Union
 
 if sys.version_info < (3, 9):
     raise SystemExit("a plugin for Servo needs Python 3.9 or later")
@@ -39,6 +39,7 @@ __all__ = [
     "ModelAnswer",
     "ModelRequest",
     "OpenCanvas",
+    "OpenSandbox",
     "PluginError",
     "Provider",
     "ProviderAt",
@@ -47,6 +48,8 @@ __all__ = [
     "ProviderRequest",
     "Ran",
     "Refuse",
+    "Sandbox",
+    "SandboxAt",
     "Session",
     "ToolCall",
     "ToolContext",
@@ -323,6 +326,9 @@ class Canvas:
     actions: Sequence[Callable[..., Any]] = ()
     #: The JSON Schema of what it can be opened with, when the types of `open` do not say enough.
     input: Optional[Mapping[str, Any]] = None
+    #: The icon of its tab, by its name in https://lucide.dev/icons, such as `rocket`. The app has
+    #: some three hundred of them, and its usual one for any other name.
+    icon: Optional[str] = None
     _open: Optional["_Function"] = field(default=None, init=False, repr=False)
     _actions: Dict[str, _Action] = field(default_factory=dict, init=False, repr=False)
 
@@ -348,6 +354,8 @@ class Canvas:
         }
         if self.page:
             offered["page"] = self.page
+        if self.icon:
+            offered["icon"] = self.icon
         return offered
 
 
@@ -956,6 +964,67 @@ class Provider:
     models: Optional[Callable[..., Any]] = None
 
 
+# ---------------------------------------------------------------------------------------------
+# Sandboxes
+
+
+@dataclass
+class SandboxAt:
+    """What the commands in a sandbox work with.
+
+    Every path is one on this computer, and the commands look for it at the same place.
+    """
+
+    #: The folder that commands start in.
+    workspace: str
+    #: The folder for their temporary files.
+    temp: str
+    #: Everything they need, as `{"path", "writes"}`, where `writes` says whether they change it.
+    paths: List[Dict[str, Any]]
+    #: What no command is to read, from `sandbox.read_deny` in the config.
+    closed: List[str]
+    #: `open`, `allowlist`, or `off`, from `sandbox.network` in the config.
+    network: str
+    #: The hosts that `allowlist` lets commands reach.
+    hosts: List[str]
+
+
+@dataclass
+class OpenSandbox:
+    """A sandbox that is ready.
+
+    - `command` is the program that brings a command into it, with its arguments. Servo puts the
+      command after them. `{cwd}` becomes the folder that the command runs in, and the word
+      `{env}` becomes `--env` and a name for each of its variables. Without `{env}`, the program is
+      given the variables itself.
+    - `without` are the variables that stay out, such as `HOME`, and `variables` are some for the
+      program only, such as `DOCKER_HOST`.
+    - `stop` gets a run and `INT`, `TERM`, or `KILL`, and ends that command with everything it
+      started. Each of its processes has the run as the variable `SERVO_RUN`.
+    - `close` takes the sandbox down.
+    """
+
+    command: Sequence[str]
+    without: Sequence[str] = ()
+    variables: Mapping[str, str] = field(default_factory=dict)
+    stop: Optional[Callable[[str, str], Any]] = None
+    close: Optional[Callable[[], Any]] = None
+
+
+@dataclass
+class Sandbox:
+    """Where commands run when `sandbox.mode` in the config is this `mode`, such as a container.
+
+    `open` gets a `SandboxAt` before the first command of a session or of an agent, and returns an
+    `OpenSandbox`. It can be a plain function, which runs in a thread, or an asynchronous one.
+    """
+
+    mode: str
+    #: One line on where commands run, for the owner and the model.
+    about: str
+    open: Callable[[SandboxAt], Any]
+
+
 async def _pieces(answer: Any) -> Any:
     if hasattr(answer, "__aiter__"):
         async for piece in answer:
@@ -983,6 +1052,7 @@ class _Plugin:
         commands: Sequence[Any],
         canvases: Sequence[Canvas],
         providers: Sequence[Provider] = (),
+        sandboxes: Sequence[Sandbox] = (),
     ) -> None:
         self.connection = connection
         self.session = session
@@ -996,6 +1066,11 @@ class _Plugin:
             self.commands[made.name] = made
         self.canvases = {one.name: one for one in canvases}
         self.providers = {one.api: one for one in providers}
+        self.sandboxes = {one.mode: one for one in sandboxes}
+        self.inside: Dict[int, OpenSandbox] = {}
+        self.opening: Set["asyncio.Future[Any]"] = set()
+        #: What takes sandboxes down, which the end of the session waits for.
+        self.closing: Set["asyncio.Task[None]"] = set()
         # What comes before the plugin has its session waits until the code after
         # `await join_session` ran, which is where it makes what its tools use.
         self.held: Optional[List[Dict[str, Any]]] = []
@@ -1011,23 +1086,24 @@ class _Plugin:
                 running.cancel()
             elif self.held:
                 self.held = [one for one in self.held if _call_of(one) != call]
-        # A list of models can be wanted before there is a session.
-        elif self.held is not None and not method.startswith("provider."):
+        # A list of models or a place for a command can be wanted before there is a session.
+        elif self.held is not None and not method.startswith(("provider.", "sandbox.")):
             self.held.append(message)
         elif method == "event":
             self._happened(dict(params))
         else:
-            self._answer(message["id"], method, params)
+            self._answer(message.get("id"), method, params)
 
     def begin(self) -> None:
         before, self.held = self.held or [], None
         for message in before:
             self.take(message)
 
-    def _keep(self, work: Any) -> "asyncio.Task[None]":
+    def _keep(self, work: Any, kept: Any = None) -> "asyncio.Task[None]":
         task = self.connection.loop.create_task(work)
-        self.tasks.add(task)
-        task.add_done_callback(self.tasks.discard)
+        kept = self.tasks if kept is None else kept
+        kept.add(task)
+        task.add_done_callback(kept.discard)
         return task
 
     def _answer(self, number: Any, method: str, params: Dict[str, Any]) -> None:
@@ -1037,14 +1113,19 @@ class _Plugin:
                 if run is None:
                     raise PluginError(f"the plugin has no {method}")
                 result = await run(self, params)
-                self.connection.send({"id": number, "result": result})
+                if number is not None:
+                    self.connection.send({"id": number, "result": result})
             except asyncio.CancelledError:
                 self._failed(number, "it was stopped")
                 raise
             except Exception as error:
-                self._failed(number, _shown(error))
+                if number is None:
+                    # Servo does not wait for it.
+                    await self.session.log(f"{method}: {_shown(error)}")
+                else:
+                    self._failed(number, _shown(error))
 
-        task = self._keep(answer())
+        task = self._keep(answer(), self.closing if method == "sandbox.close" else None)
         # Slash commands have numbers of their own, and are not canceled.
         call = None if method == "command.run" else params.get("call")
         if call is not None:
@@ -1189,6 +1270,60 @@ class _Plugin:
         made = (ProviderModel(one) if isinstance(one, str) else one for one in models)
         return {"models": [asdict(one) for one in made]}
 
+    async def _open_sandbox(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        at = _made(SandboxAt, params["at"])
+        opens = functools.partial(self.sandboxes[params["mode"]].open, at)
+        opening = asyncio.ensure_future(_run(opens, self._context()))
+        self.opening.add(opening)
+        try:
+            place = await asyncio.shield(opening)
+        except asyncio.CancelledError:
+            # Nobody waits for it any more, and it gets ready all the same.
+            if opening in self.opening:
+                self.opening.discard(opening)
+                self._keep(self._drop(opening), self.closing)
+            raise
+        except Exception:
+            self.opening.discard(opening)
+            raise
+        self.opening.discard(opening)
+        self.inside[params["sandbox"]] = place
+        return {
+            "command": list(place.command),
+            "without": list(place.without),
+            "variables": dict(place.variables),
+            "stops": place.stop is not None,
+        }
+
+    async def _drop(self, opening: "asyncio.Future[Any]") -> None:
+        await self._take_down(await opening)
+
+    async def _take_down(self, place: Optional[OpenSandbox]) -> None:
+        if place is not None and place.close is not None:
+            await _run(functools.partial(place.close), self._context())
+
+    async def _stop_in_sandbox(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        place = self.inside.get(params["sandbox"])
+        if place is not None and place.stop is not None:
+            stop = functools.partial(place.stop, params["run"], params["signal"])
+            await _run(stop, self._context())
+        return {}
+
+    async def _close_sandbox(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        await self._take_down(self.inside.pop(params["sandbox"], None))
+        return {}
+
+    async def close_all(self) -> None:
+        """Take down every sandbox there is, and those that are still getting ready."""
+        opening = list(self.opening)
+        self.opening.clear()
+        ready = await asyncio.gather(*opening, return_exceptions=True)
+        places = [one for one in ready if isinstance(one, OpenSandbox)]
+        places.extend(self.inside.values())
+        self.inside.clear()
+        down = map(self._take_down, places)
+        await asyncio.gather(*down, *self.closing, return_exceptions=True)
+
     _METHODS: Dict[str, Callable[["_Plugin", Dict[str, Any]], Any]] = {
         "tool.run": _tool,
         "hook.run": _hook,
@@ -1199,6 +1334,9 @@ class _Plugin:
         "provider.ask": _ask_provider,
         "provider.connect": _connect_provider,
         "provider.models": _provider_models,
+        "sandbox.open": _open_sandbox,
+        "sandbox.stop": _stop_in_sandbox,
+        "sandbox.close": _close_sandbox,
     }
 
 
@@ -1238,6 +1376,7 @@ async def join_session(
     commands: Sequence[Any] = (),
     canvases: Sequence[Canvas] = (),
     providers: Sequence[Provider] = (),
+    sandboxes: Sequence[Sandbox] = (),
     prompt: Optional[str] = None,
 ) -> Session:
     """Add this plugin to the session that started the program.
@@ -1258,19 +1397,27 @@ async def join_session(
     hooks = hooks or Hooks()
     connection = _Connection()
     session = Session(connection)
-    plugin = _Plugin(connection, session, tools, hooks, commands, canvases, providers)
+    plugin = _Plugin(connection, session, tools, hooks, commands, canvases, providers, sandboxes)
+
+    def leave(seconds: float) -> None:
+        # A thread that goes on would keep the program.
+        last = threading.Timer(seconds, os._exit, [0])
+        last.daemon = True
+        last.start()
+
+    async def over() -> None:
+        await plugin.close_all()
+        leave(2)
+        session._closed.set()
 
     def ended() -> None:
         # Servo is done with it, and whatever it still does is not wanted.
         for task in list(plugin.tasks):
             task.cancel()
-        session._closed.set()
         for asked in connection.waiting.values():
             asked.cancel()
-        # A thread that goes on would keep the program.
-        last = threading.Timer(2, os._exit, [0])
-        last.daemon = True
-        last.start()
+        leave(20)
+        plugin._keep(over())
 
     connection.take = plugin.take
     connection.ended = ended
@@ -1299,6 +1446,7 @@ async def join_session(
             }
             for one in providers
         ],
+        sandboxes=[{"mode": one.mode, "about": one.about} for one in sandboxes],
         prompt=prompt,
     )
     opened = start["session"]

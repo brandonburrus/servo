@@ -37,6 +37,7 @@ macro_rules! filled {
 mod adds;
 mod connection;
 mod provider;
+mod sandbox;
 mod session;
 
 use std::io;
@@ -52,6 +53,7 @@ pub use adds::{
     PluginBuilder, SlashCommand, Tool, ToolCall, ToolContext, ToolResult,
 };
 pub use provider::{Provider, ProviderAnswer};
+pub use sandbox::{OpenSandbox, Sandbox};
 pub use session::{Agent, Events, Session, Store};
 
 /// What a [`Provider`] is asked, and what it answers.
@@ -59,6 +61,9 @@ pub use crate::protocol::plugins::{
     ProviderAt, ProviderEnd, ProviderMessage, ProviderModel, ProviderPart, ProviderProblem,
     ProviderRequest, ProviderSaid, ProviderTool, ProviderUsage,
 };
+
+/// What a [`Sandbox`] is opened with, and what it answers.
+pub use crate::protocol::plugins::{RUN_ENV, SandboxAt, SandboxOpened, SandboxPath};
 
 /// What a session is asked for, and what it answers.
 pub use crate::protocol::plugins::{

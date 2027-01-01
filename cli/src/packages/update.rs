@@ -257,6 +257,7 @@ fn describe(context: &Context, newer: &Newer) -> String {
         lines.extend(named("slash command /", own.commands));
         lines.extend(named("canvas ", own.canvases));
         lines.extend(named("provider of models ", own.providers));
+        lines.extend(named("sandbox ", own.sandboxes));
         lines.extend(own.prompt.map(|prompt| {
             let text = prompt.trim().lines().map(str::to_owned).collect();
             belonging(

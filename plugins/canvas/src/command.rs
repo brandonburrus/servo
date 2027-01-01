@@ -19,6 +19,7 @@ use crate::bundle::{PAGE_MOST, bundle, named, title_of, too_large};
 use crate::hub::{Hub, locked, no_canvas};
 use crate::pages::canvas as pages;
 use crate::store::{is_name, name_of};
+use crate::styles::styles;
 
 const NAME: &str = "canvas";
 const SUMMARY: &str = "Show the user a page that you write as HTML, beside the conversation";
@@ -72,6 +73,8 @@ struct Show {
     file: String,
     name: Option<String>,
     title: Option<String>,
+    icon: Option<String>,
+    is_plain: bool,
 }
 
 impl Show {
@@ -83,9 +86,14 @@ impl Show {
                 Some((flag, value)) if flag.starts_with("--") => (flag, Some(value.to_owned())),
                 _ => (it.as_str(), None),
             };
+            if it == "--plain" {
+                show.is_plain = true;
+                continue;
+            }
             let to = match flag {
                 "--name" => &mut show.name,
                 "--title" => &mut show.title,
+                "--icon" => &mut show.icon,
                 _ if flag.starts_with("--") => return misuse(format!("there is no {flag}")),
                 _ if show.file.is_empty() => {
                     show.file.clone_from(it);
@@ -102,6 +110,11 @@ impl Show {
         if let Some(name) = show.name.as_deref().filter(|name| !is_name(name)) {
             return misuse(format!(
                 "{name:?} is no name: use up to 40 lower-case letters, digits, and hyphens"
+            ));
+        }
+        if let Some(icon) = show.icon.as_deref().filter(|icon| !is_name(icon)) {
+            return misuse(format!(
+                "{icon:?} is no name of an icon, such as chart-line"
             ));
         }
         Ok(show)
@@ -196,8 +209,16 @@ impl CanvasCommand {
         let title = show.title.or_else(|| title_of(&html));
         let title = line(title.as_deref().unwrap_or(&name), TITLE_MOST);
         let title = ctx.redact(if title.is_empty() { &name } else { &title });
+        let styles = (!show.is_plain).then(styles);
         let store = self.0.store(ctx)?;
-        let version = locked(&store).add(&name, &title, &page)?;
+        let version = {
+            let mut store = locked(&store);
+            let version = store.add(&name, &title, &page, styles)?;
+            if show.icon.is_some() {
+                store.change(&name, |it| it.icon = show.icon)?;
+            }
+            version
+        };
         Hub::record(ctx, &name, &title, version);
         self.0.changed(ctx);
         Ok(match self.0.draw(&name, version).await {
@@ -293,6 +314,21 @@ impl CanvasCommand {
         Ok(told)
     }
 
+    /// Print the styles as they are now, or those that a canvas has.
+    fn style(&self, ctx: &SessionCtx, argv: &[String]) -> Done {
+        if argv.is_empty() {
+            return Ok(styles().to_owned());
+        }
+        let name = one(argv, "the name of a canvas")?;
+        let store = self.0.store(ctx)?;
+        let store = locked(&store);
+        let kept = store.get(name).filter(|it| it.kind == CanvasKind::Page);
+        kept.ok_or_else(|| no_canvas(name))?;
+        let held = store.styles(name)?;
+        let none = || Error::Invalid(format!("{name} has no styles of Servo"));
+        Ok(held.ok_or_else(none)?)
+    }
+
     fn close(&self, ctx: &SessionCtx, argv: &[String]) -> Done {
         let name = one(argv, "the name of a canvas")?;
         self.0.close(ctx, name)?;
@@ -360,6 +396,7 @@ impl CanvasCommand {
             "show" => self.show(&ctx, invocation, io).await,
             "ls" | "list" => self.ls(&ctx, rest),
             "read" => self.read(&ctx, rest).await,
+            "style" => self.style(&ctx, rest),
             "close" => self.close(&ctx, rest),
             "open" => self.open(&ctx, rest, invocation.stdin.as_deref()).await,
             "do" => self.act(&ctx, rest, invocation).await,

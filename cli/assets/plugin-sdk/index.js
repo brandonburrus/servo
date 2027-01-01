@@ -60,14 +60,14 @@ function offeredTool(tool) {
   return { name, about, input, asks, reads, subtools: tools?.map(offeredTool) };
 }
 
-function offeredCanvas({ name, title, about, page, input, actions = {} }) {
+function offeredCanvas({ name, title, icon, about, page, input, actions = {} }) {
   const offered = Object.entries(actions).map(([action, { about, input, reads }]) => ({
     name: action,
     about,
     input,
     reads,
   }));
-  return { name, title: title ?? name, about, page, input, actions: offered };
+  return { name, title: title ?? name, icon, about, page, input, actions: offered };
 }
 
 export async function joinSession(plugin = {}) {
@@ -76,7 +76,7 @@ export async function joinSession(plugin = {}) {
   if (!process.env.SERVO_PLUGIN_PROTOCOL) {
     throw new PluginError("Servo starts a plugin itself: servo --plugin <folder>");
   }
-  const { about = "", tools = [], hooks = {}, commands = {}, canvases = [], providers = [], prompt } = plugin;
+  const { about = "", tools = [], hooks = {}, commands = {}, canvases = [], providers = [], sandboxes = [], prompt } = plugin;
   const listeners = new Map();
 
   const session = {
@@ -333,6 +333,51 @@ export async function joinSession(plugin = {}) {
     };
   }
 
+  const places = new Map(sandboxes.map((sandbox) => [sandbox.mode, sandbox]));
+  const inside = new Map();
+  const opening = new Set();
+  const closing = new Set();
+
+  async function openSandbox({ sandbox, mode, at }, signal) {
+    const starts = (async () => {
+      const place = await places.get(mode).open(at, { signal });
+      if (!signal.aborted) return place;
+      // Nobody waits for it any more.
+      await place.close?.();
+      throw new PluginError("it was stopped");
+    })();
+    opening.add(starts);
+    try {
+      const place = await starts;
+      inside.set(sandbox, place);
+      const { command, without, variables } = place;
+      return { command, without, variables, stops: !!place.stop };
+    } finally {
+      opening.delete(starts);
+    }
+  }
+
+  async function stopInSandbox({ sandbox, run, signal }) {
+    await inside.get(sandbox)?.stop?.(run, signal);
+    return {};
+  }
+
+  async function closeSandbox({ sandbox }) {
+    const place = inside.get(sandbox);
+    inside.delete(sandbox);
+    const down = (async () => place?.close?.())();
+    closing.add(down);
+    await down.finally(() => closing.delete(down));
+    return {};
+  }
+
+  async function closeAll() {
+    for (const stop of running.values()) stop.abort();
+    await Promise.allSettled(opening);
+    for (const place of inside.values()) closing.add((async () => place.close?.())());
+    await Promise.allSettled(closing);
+  }
+
   const methods = {
     "tool.run": runTool,
     "hook.run": runHook,
@@ -343,6 +388,9 @@ export async function joinSession(plugin = {}) {
     "provider.ask": askProvider,
     "provider.connect": connectProvider,
     "provider.models": providerModels,
+    "sandbox.open": openSandbox,
+    "sandbox.stop": stopInSandbox,
+    "sandbox.close": closeSandbox,
   };
 
   async function answer({ id, method, params }) {
@@ -353,9 +401,12 @@ export async function joinSession(plugin = {}) {
     try {
       const run = methods[method];
       if (!run) throw new PluginError(`the plugin has no ${method}`);
-      send({ id, result: await run(params, stop.signal) });
+      const result = await run(params, stop.signal);
+      if (id !== undefined) send({ id, result });
     } catch (error) {
-      send({ id, error: { code: -32000, message: shown(error) } });
+      // Servo does not wait for what has no id.
+      if (id === undefined) session.log(`${method}: ${shown(error)}`).catch(() => {});
+      else send({ id, error: { code: -32000, message: shown(error) } });
     } finally {
       if (call !== undefined) running.delete(call);
     }
@@ -375,8 +426,8 @@ export async function joinSession(plugin = {}) {
   let held = [];
   function take(message) {
     if (message.method === "cancel") running.get(message.params.call)?.abort();
-    // A list of models can be wanted before there is a session.
-    else if (message.method.startsWith("provider.")) answer(message);
+    // A list of models or a place for a command can be wanted before there is a session.
+    else if (/^(provider|sandbox)\./.test(message.method)) answer(message);
     else if (held) held.push(message);
     else if (message.method === "event") happened(message.params);
     else answer(message);
@@ -402,7 +453,7 @@ export async function joinSession(plugin = {}) {
     lines.forEach(heard);
   });
   // Servo is done with it, and whatever it still does is not wanted.
-  process.stdin.on("end", () => process.exit(0));
+  process.stdin.on("end", () => closeAll().finally(() => process.exit(0)));
 
   const start = await ask("join", {
     protocol: PROTOCOL,
@@ -416,6 +467,7 @@ export async function joinSession(plugin = {}) {
     commands: Object.entries(commands).map(([name, { about, usage }]) => ({ name, about, usage })),
     canvases: canvases.map(offeredCanvas),
     providers: providers.map(({ api, speaks, models }) => ({ api, speaks, lists: !!models })),
+    sandboxes: sandboxes.map(({ mode, about }) => ({ mode, about })),
     prompt,
   });
   Object.assign(session, start.session, { servo: start.servo });

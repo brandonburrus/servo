@@ -203,6 +203,7 @@ pub(super) fn differs(after: &PackageAbout, difference: &PackageDifference) -> V
             all.extend(own.canvases.iter().map(|it| format!("canvas {it}")));
             let providers = own.providers.iter();
             all.extend(providers.map(|it| format!("provider of models {it}")));
+            all.extend(own.sandboxes.iter().map(|it| format!("sandbox {it}")));
             let prompt = own.prompt.iter();
             all.extend(
                 prompt.map(|it| format!("a text that the model reads: {}", plain(it.trim()))),

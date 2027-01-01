@@ -1,5 +1,7 @@
 //! What a session and the app that shows its canvases say to each other.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -34,6 +36,13 @@ pub struct CanvasFacts {
     #[serde(default)]
     pub kind: CanvasKind,
     pub title: String,
+    /// The name of its icon, as the app's list of icons has it. An app that has none of that
+    /// name shows its usual one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// Whether the owner chose that icon.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_own_icon: bool,
     /// What it is for, in one line, of a plugin's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<String>,
@@ -100,6 +109,13 @@ pub struct CanvasPage {
     /// passes on to that server what is sent here, and it is on the computer of the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    /// The canvas's own copy of Servo's styles, which go before those of the page. A page that
+    /// wants none, and that of a plugin, has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub styles: Option<String>,
+    /// The diagrams that were drawn for it, as SVG by their text.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub drawings: BTreeMap<String, String>,
     /// What the page kept for the next time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved: Option<Value>,
@@ -124,6 +140,49 @@ impl KeepForCanvas {
         Self {
             name: name.into(),
             saved,
+        }
+    }
+}
+
+/// Keep a diagram that the app drew for a canvas, so that it stays as it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct KeepDrawing {
+    pub name: String,
+    /// What the diagram was drawn from.
+    pub text: String,
+    pub svg: String,
+}
+
+impl KeepDrawing {
+    #[must_use]
+    pub fn new(name: impl Into<String>, text: impl Into<String>, svg: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            text: text.into(),
+            svg: svg.into(),
+        }
+    }
+}
+
+/// The owner gives a canvas another icon.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SetCanvasIcon {
+    pub name: String,
+    /// Without one it has the icon again that the model or its plugin gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+impl SetCanvasIcon {
+    #[must_use]
+    pub fn new(name: impl Into<String>, icon: Option<String>) -> Self {
+        Self {
+            name: name.into(),
+            icon,
         }
     }
 }
