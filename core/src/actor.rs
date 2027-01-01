@@ -1338,6 +1338,18 @@ impl SessionOps for Driven {
     async fn complete_reference(&self, typed: &str) -> Result<servo_agent_sdk::Completions> {
         Ok(self.names.sources.complete_reference(typed).await)
     }
+
+    async fn complete_session(
+        &self,
+        typed: &str,
+        all: bool,
+    ) -> Result<servo_agent_sdk::Completions> {
+        // One that takes no part in this has none that could be named.
+        match self.hosted.other_sessions() {
+            Ok(others) => others.complete(typed, all).await,
+            Err(_) => Ok(servo_agent_sdk::Completions::default().with_absent(true)),
+        }
+    }
 }
 
 #[async_trait]

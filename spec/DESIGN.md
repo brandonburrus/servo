@@ -253,7 +253,7 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | `ClaudeCode` | `#d97757` | `#b04a28` | the same of `@claude-code`, in Claude's orange |
 | `Codex` | `#7a9dff` | `#3941ff` | the same of `@codex`, in the blue of its icon |
 | `Workflow` | `#5d5bff` | `#1f1aa8` | everything that is a workflow: the `❯` of a line about it, its name in the conversation, over the prompt, and on a page, and a typed `/<name>` with the names of its inputs |
-| `Session` | `#f08bb8` | `#a8326f` | another session of the user's: the `&` in front of its name |
+| `Session` | `#f08bb8` | `#a8326f` | another session of the user's: the `&` in front of its name, and the whole name in the prompt, on its completion row, and in the turn it became |
 | `GithubOpen` | `#3fb950` | `#1a7f37` | the number of an issue or a pull request that is open on GitHub: in the prompt, on its completion row, in the turn it became, and in the row under it |
 | `GithubMerged` | `#a371f7` | `#8250df` | the same of a pull request that is merged, and of an issue that is closed because it is done |
 | `GithubClosed` | `#f85149` | `#cf222e` | the same of a pull request that was closed and not merged |
@@ -807,7 +807,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 - **Its top edge names where the rows come from.** `╭─ Commands and skills ─╮`
   over command and skill names after a leading `/`, `╭─ Skills ─╮` over skills
   after a later `/` that begins a word, and `╭─ Files ─╮` or `╭─ Agents and files ─╮` over names after a typed
-  `@`, and `╭─ Issues and PRs ─╮` over what a typed `#` can name, in `DIM`; the seam below carries no name. A box too narrow for its name
+  `@`, and `╭─ Issues and PRs ─╮` over what a typed `#` can name, and `╭─ Sessions ─╮` over the other sessions after a typed `&`, in `DIM`; the seam below carries no name. A box too narrow for its name
   draws the plain edge, because a name that does not fit is worth less than an
   edge that is the box's own width.
 - **A file row is `@path`.** The whole path is `STEER`, with the typed part
@@ -826,6 +826,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   issue that is done, and `GITHUB_CLOSED`. The typed digits are `BOLD`. At the right is `issue`, `PR`, `draft PR`, `merged PR`,
   `closed issue`, or `closed PR`, so nothing is said by color alone. A long title is cut before the kind is. Open ones come first, and taking one leaves `#123` and a space. In a
   project without a GitHub repository, or one that is not trusted, no list opens and a `#` is drawn as any character.
+- **A session row is `&"Rate limiter"`** in `SESSION`, or `&01K3TA` where the title does not name one session alone, with the typed part `BOLD`. At the
+  right is `working · 01K3TA`, with the project in front of it once the list goes over all projects. A long title is cut before that is.
+  The last row is `Look in all projects` in `DIM`, with how many more there are, and taking it widens the list and leaves the line as it is.
+  Without another session no list opens. A name is `SESSION` in the field, and in the sent turn when the model was told of it.
 - **An argument row is what the command offers.** From the space after a
   command's name, the list is headed `╭─ Arguments ─╮` and each row shows the
   command's label or value in `ACCENT`, the typed words `BOLD` where they occur,
@@ -1721,7 +1725,7 @@ page's box and its rules hold here, with these of its own:
   The commands of the chosen topic are to the right of ` │ ` in `FAINT`, each a name and its
   summary on one line, cut with `…`.
 - **What a topic is about is at the foot of the pane**, a sentence or two in `DIM` under a
-  `FAINT` rule. Conversation adds `@` in `STEER`, `#` in `GITHUB_OPEN`, `!` in `SHELL` and `/` in `ACCENT`, each
+  `FAINT` rule. Conversation adds `@` in `STEER`, `#` in `GITHUB_OPEN`, `&` in `SESSION`, `!` in `SHELL` and `/` in `ACCENT`, each
   with what it does. It gives way when fewer than four rows of the list would be left.
 - **Enter goes into a topic**: its commands on the left, and all that is known of the chosen
   one on the right. That is its name in bold and its arguments in `DIM`, its summary, its other

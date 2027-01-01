@@ -436,6 +436,8 @@ struct OnScreen {
     files: Asking,
     /// What it is being asked about the issue that is being named.
     numbers: Asking,
+    /// What is asked of the session about the others.
+    sessions: Asking,
     /// The key that was pressed for a message that waits, until it is done.
     pressed: Option<queue::Pressed>,
     /// Lines that the session did not take, until they are given back.
@@ -462,6 +464,7 @@ impl OnScreen {
             offers: Offers::default(),
             files: Asking::default(),
             numbers: Asking::default(),
+            sessions: Asking::default(),
             pressed: None,
             refused: None,
             stopped: false,
@@ -533,6 +536,7 @@ impl Attended<'_> {
             self.answer_leaving();
             self.follow_files();
             self.follow_numbers();
+            self.follow_sessions();
             self.follow_reads();
             if self.dirty {
                 self.shared.app().choose_tip();
@@ -641,6 +645,9 @@ impl Attended<'_> {
                 }
                 offered = self.shown.files.landed(), if self.shown.files.is_waiting() => {
                     self.dirty |= self.shared.app().files.offer(self.shown.files.typed(), offered);
+                }
+                offered = self.shown.sessions.landed(), if self.shown.sessions.is_waiting() => {
+                    self.dirty |= self.shared.app().others.offer(self.shown.sessions.typed(), offered);
                 }
                 offered = self.shown.numbers.landed(), if self.shown.numbers.is_waiting() => {
                     self.dirty |= self.shared.app().numbers.offer(self.shown.numbers.typed(), offered);
@@ -868,6 +875,17 @@ impl Attended<'_> {
                 .app()
                 .numbers
                 .offer(self.shown.numbers.typed(), offered);
+        }
+    }
+
+    /// Ask the session which others finish the name that is being typed.
+    fn follow_sessions(&mut self) {
+        let question = self.shared.app().wants_sessions();
+        let session = &self.session;
+        let ask = |question| crate::naming::ask(session, question);
+        if let Some(offered) = self.shown.sessions.follow(question.as_deref(), ask) {
+            let asked = self.shown.sessions.typed();
+            self.dirty |= self.shared.app().others.offer(asked, offered);
         }
     }
 
