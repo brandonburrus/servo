@@ -143,6 +143,7 @@ async fn attended<'a>(
         chosen: None,
         monitor: Monitor::default(),
         running: None,
+        moving_on: Default::default(),
         jobs: Default::default(),
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),

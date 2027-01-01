@@ -15,12 +15,12 @@ use nix::errno::Errno;
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use servo_agent_core::connection::{Client, Connected};
-use servo_agent_core::host::{HostFiles, HostList, HostRecord};
+use servo_agent_core::host::{HostFiles, HostList, HostRecord, HostState};
 use servo_agent_core::{SessionStore, StoreError};
-use servo_agent_plugin_sdk::protocol::connection::{ClientKind, Hello, Stop};
+use servo_agent_plugin_sdk::protocol::connection::{ClientKind, Hello, Running, Stop};
 use servo_agent_plugin_sdk::{Error, SessionId};
 use tokio::task::{JoinSet, block_in_place};
-use tokio::time::{Instant, sleep, timeout_at};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use super::{fail, home, moving, running, store};
 use crate::args::Fail;
@@ -59,6 +59,35 @@ pub(crate) fn run(ids: &[String], all: bool) -> Result<u8, Fail> {
 pub(crate) async fn stop(id: &SessionId) -> Result<(), Fail> {
     let stopping = Stopping::at(&home()?);
     stopping.end(id).await.map(drop)
+}
+
+/// End the process `host` if it has nothing to do and nobody is there. Says whether it did.
+///
+/// Its file can be a moment old, so the process is asked as well.
+pub(crate) async fn stop_idle(home: &Path, host: &HostRecord) -> Result<bool, Fail> {
+    if host.state != HostState::Idle || host.surfaces > 0 {
+        return Ok(false);
+    }
+    if runs_in(home, host).await != Some(Running::default()) {
+        return Ok(false);
+    }
+    Stopping::at(home).end(&host.session).await.map(|_| true)
+}
+
+/// What the process `host` says it has under way, if it answers.
+async fn runs_in(home: &Path, host: &HostRecord) -> Option<Running> {
+    let stream = Client::dial(home, &host.socket, host.pid).await.ok()?;
+    let hello = Hello::new(ClientKind::Script, SERVO_VERSION);
+    match timeout(MOMENT, Client::over(stream, hello))
+        .await
+        .ok()?
+        .ok()?
+    {
+        Connected::Ready { welcome, .. } | Connected::Incompatible { welcome, .. } => {
+            Some(welcome.running)
+        }
+        _ => None,
+    }
 }
 
 /// Every session that something has open.

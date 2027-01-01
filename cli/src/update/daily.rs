@@ -138,8 +138,8 @@ fn look(updates: &Updates) -> Option<String> {
         return Some(format!("Servo {found} is available. Update with {command}"));
     }
     Some(match runtime.block_on(updates.put(found)) {
-        Ok(Put::New) => format!("Servo was updated to {found}. Start servo again to use it"),
-        Ok(Put::Already(there)) => already(there),
+        Ok(Put::New) => format!("Servo was updated to {found}. {}", updates.what_now()),
+        Ok(Put::Already(there)) => already(there, updates.what_now()),
         Err(fail) => format!(
             "Servo {found} is available, but could not be installed: {}. Update with {command}",
             fail.problem()

@@ -13,10 +13,16 @@ pub trait UpdateAdmin: Send + Sync + 'static {
     /// Ask which version is the newest. Changes nothing.
     async fn check(&self) -> Result<UpdateCheck>;
     /// Put `version`, which [`check`](Self::check) found, in the place of the installed
-    /// one. What runs goes on with the version it started with.
+    /// one. What runs goes on with the version it started with, until it
+    /// [moves](Self::sessions_move).
     ///
     /// Whatever goes wrong leaves the installed one as it was, and so does dropping this.
     async fn install(&self, version: &str) -> Result<()>;
+    /// Whether the sessions of this surface go on in a version that is installed while they
+    /// are open, once they have nothing to do. The default says no.
+    fn sessions_move(&self) -> bool {
+        false
+    }
     /// Whether updates are installed without being asked for.
     async fn auto(&self) -> Result<AutoUpdates>;
     /// Install updates without being asked for, or stop. Kept in the user config.

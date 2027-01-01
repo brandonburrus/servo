@@ -10,6 +10,7 @@ mod hosted;
 mod keep;
 mod library;
 mod moving;
+pub(crate) mod newest;
 mod news;
 mod notify;
 pub(crate) mod open;
@@ -56,6 +57,7 @@ pub(crate) use hosted::TOLD_FILE;
 use keep::{Beside, Kept};
 pub(crate) use library::{Library, unseen};
 use moving::{Mover, Next};
+use newest::Newest;
 use notify::{Notify, Program, Telling};
 pub(crate) use notify::{by_name as notify_by_name, is_by_name, notify};
 pub(crate) use open::{CHECK_IT, Hosts, Joining};
@@ -152,7 +154,9 @@ pub(crate) fn for_script() -> Result<Hosts, Fail> {
 pub(crate) fn hosts() -> Result<Hosts, Fail> {
     let program = std::env::current_exe()
         .map_err(|error| failure("the program of a session could not be found", &error))?;
-    Ok(Hosts::new(sessions::home()?, program))
+    let home = sessions::home()?;
+    newest::started(&home);
+    Ok(Hosts::new(home, program))
 }
 
 /// The `servo` that this process is, for a host in place of the copy that it runs from.
@@ -423,6 +427,7 @@ fn staying(
     listener: &Listener,
     attendance: watch::Receiver<Attendance>,
     patience: Patience,
+    newest: Newest,
 ) -> Option<Staying> {
     let closer = manager.closer(&session)?;
     // The session has this to its end, and must not keep what keeps the session.
@@ -442,6 +447,7 @@ fn staying(
         door: listener.door(),
         on_disconnect: Arc::new(move || config.on_disconnect()),
         patience,
+        newest,
     })
 }
 
@@ -632,6 +638,7 @@ impl Host {
             &listener,
             attendance,
             patience,
+            Newest::of(&self.home),
         );
         let stop = self.stop.clone();
         // Both are over only once the session is: its clients are told of the end before it

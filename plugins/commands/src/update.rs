@@ -44,7 +44,7 @@ impl SlashCommand for Update {
 
     fn details(&self) -> &str {
         "Installs the newest release of Servo in place of the one you run.\n\n\
-         - Every open session goes on with the version it started with, so start servo again to use the new one\n\
+         - Every open session moves to the new version the next time it is idle, so nothing that runs is interrupted\n\
          - Never installs a release candidate\n\
          - Replaces only a Servo that came from a release, and names what to run for any other\n\
          - A failed or cancelled update leaves the installed version as it was"
@@ -128,9 +128,13 @@ async fn update(services: &dyn FrontendServices, admin: &dyn UpdateAdmin) -> Res
         UpdateCheck::Newer { current, latest } => {
             services.progress(NoticeKind::Feedback, &format!("Downloading Servo {latest}"));
             admin.install(&latest).await?;
+            let what_now = match admin.sessions_move() {
+                true => "This session moves to it the next time it is idle",
+                false => "Start servo again to use it",
+            };
             say(
                 services,
-                &format!("Updated Servo {current} to {latest}. Start servo again to use it"),
+                &format!("Updated Servo {current} to {latest}. {what_now}"),
             );
         }
         UpdateCheck::Current(why) => say(services, &why),

@@ -5363,7 +5363,8 @@ Usage: servo update [options]
 
 Install the newest release of Servo in place of this one. The download comes from
 GitHub, is checked against the release's checksum, and has to start here before it
-takes the place of the old one. Open sessions go on with the version they run.
+takes the place of the old one. An open session moves to it the next time it is
+idle, unless the release is older than the one it runs.
 
 A servo that Cargo installed or that was built from source is not replaced: the
 command says what to run for it.

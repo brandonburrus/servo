@@ -3,16 +3,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use servo_agent_core::OnAskDetached;
-use servo_agent_core::connection::{Client, RemoteSession, Server, socket_path};
-use servo_agent_plugin_sdk::protocol::connection::{ClientKind, Hello};
+use servo_agent_core::connection::{Client, Connected, RemoteSession, Server, socket_path};
+use servo_agent_plugin_sdk::protocol::connection::{ClientKind, Hello, Present};
 use servo_agent_plugin_sdk::{Input, SessionDriver as _, SessionId, SessionRef as _};
 use tokio::task::JoinHandle;
 
 use super::*;
+use crate::host::newest;
 use crate::host::tests::{SOON, STORED, asked, at_home, new_in, stored};
 use crate::host::{Asked, SERVO_VERSION, staying};
 use crate::sessions;
 use crate::tests::store_session;
+use crate::update::version::Version;
 
 /// Long enough to see that something stays.
 const A_WHILE: Duration = Duration::from_millis(600);
@@ -43,7 +45,8 @@ impl Hosting {
         let listener = server.listen(&socket_path()).expect("a socket");
         let socket = listener.path().to_path_buf();
         let attendance = server.attendance();
-        let staying = staying(&manager, session, &listener, attendance, patience);
+        let newest = Newest::of(&sessions::home().expect("a home"));
+        let staying = staying(&manager, session, &listener, attendance, patience, newest);
         let staying = staying.expect("it is open");
         let reason = Arc::new(Mutex::new(None));
         let said = Arc::clone(&reason);
@@ -172,7 +175,7 @@ fn an_empty_session_ends_a_while_after_no_surface_shows_it() {
     at_home(
         "host::staying::tests::an_empty_session_ends_a_while_after_no_surface_shows_it",
         |root| async move {
-            assert_eq!(Patience::default().empty, Duration::from_secs(600));
+            assert_eq!(Patience::default().empty, Duration::from_secs(900));
             store_session(&root, STORED, &root.join("project").to_string_lossy());
             let empty = A_WHILE * 3;
             let hosting = Hosting::of(stored(), patience(empty)).await;
@@ -191,6 +194,74 @@ fn an_empty_session_ends_a_while_after_no_surface_shows_it() {
             store
                 .lock_only(&SessionId::new(STORED))
                 .expect("it is free");
+        },
+    );
+}
+
+/// A surface that opens the session again when it is needed, such as the page of an app.
+async fn reopening(hosting: &Hosting, version: &str, in_view: bool) -> Client {
+    let hello = Hello::new(ClientKind::Surface, version);
+    let connected = Client::connect(&hosting.socket, hello).await;
+    let Ok(Connected::Ready { client, .. }) = connected else {
+        panic!("it answers");
+    };
+    let present = Present::new(ClientKind::Surface, in_view).with_reopens(true);
+    client.call(present).await.expect("it is taken");
+    client
+}
+
+#[test]
+fn an_app_keeps_an_empty_session_only_while_it_is_looked_at() {
+    at_home(
+        "host::staying::tests::an_app_keeps_an_empty_session_only_while_it_is_looked_at",
+        |root| async move {
+            store_session(&root, STORED, &root.join("project").to_string_lossy());
+            let hosting = Hosting::of(stored(), patience(A_WHILE)).await;
+            let app = reopening(&hosting, SERVO_VERSION, true).await;
+            hosting.stays(A_WHILE * 3, "it is looked at").await;
+            let away = Present::new(ClientKind::Surface, false).with_reopens(true);
+            app.call(away).await.expect("it is taken");
+            assert_eq!(hosting.ends("nobody looks").await, EndReason::Completed);
+        },
+    );
+}
+
+#[test]
+fn an_empty_session_ends_at_once_when_a_newer_servo_is_installed() {
+    at_home(
+        "host::staying::tests::an_empty_session_ends_at_once_when_a_newer_servo_is_installed",
+        |root| async move {
+            let home = sessions::home().expect("a home");
+            let other = Version::parse("99.0.0").expect("a version");
+            // A command that runs is noted there.
+            let notes = home.join("sessions").join(STORED).join("run");
+            store_session(&root, STORED, &root.join("project").to_string_lossy());
+            std::fs::create_dir_all(notes).expect("a folder");
+
+            // Neither work nor a terminal is interrupted, and an app that is of the new version
+            // opens the session again.
+            let hosting = Hosting::of(stored(), patience(NEVER)).await;
+            let terminal = hosting.joined_by(ClientKind::Surface).await;
+            let _app = reopening(&hosting, "99.0.0", true).await;
+            let go_on = root.join("go-on");
+            let waits = format!("until [ -e '{}' ]; do sleep 0.05; done", go_on.display());
+            terminal.run_shell(&waits).await.expect("it runs");
+            newest::installed(&home, other).expect("it is written");
+            hosting.stays(A_WHILE * 3, "a terminal shows it").await;
+            terminal.leave().await.expect("it leaves");
+            drop(terminal);
+            hosting.stays(A_WHILE * 3, "a command runs").await;
+            std::fs::write(go_on, "").expect("write");
+            assert_eq!(hosting.ends("it is empty").await, EndReason::Completed);
+
+            // One that began beside the other version is used in its own.
+            let hosting = Hosting::of(stored(), patience(NEVER)).await;
+            hosting
+                .stays(A_WHILE * 3, "nothing was installed since")
+                .await;
+            let surface = hosting.joined_by(ClientKind::Surface).await;
+            surface.stop().await.expect("it ends");
+            hosting.ends("it was stopped").await;
         },
     );
 }

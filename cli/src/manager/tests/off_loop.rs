@@ -605,6 +605,7 @@ fn attended(resume: Option<ResumeTarget>, frontend: &Left) -> Result<u8> {
         crate::host::Own::default(),
         FrontendStart::default(),
     )
+    .map(|(code, _)| code)
 }
 
 fn resuming() -> Option<ResumeTarget> {
@@ -808,6 +809,7 @@ fn a_surface_that_is_left_waits_for_a_setting_to_be_written() {
                     crate::host::Own::default(),
                     FrontendStart::default(),
                 )
+                .map(|(code, _)| code)
             });
             left.recv_timeout(Duration::from_secs(5)).expect("left");
 

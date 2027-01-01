@@ -23,6 +23,8 @@ use super::start::{Asked, Launched, Start, launch};
 use super::{NAME, Runs, blocking, early};
 use crate::args::Fail;
 use crate::manager::failed;
+use crate::sessions::stopping::stop_idle;
+use crate::update::version::Version;
 use crate::version::VERSION as SERVO_VERSION;
 use crate::{servo_paths, sessions};
 
@@ -223,6 +225,11 @@ impl Hosts {
                 // The commands of a program's agent run in one program, which is another then.
                 if start.given.agent.is_some() {
                     return Err(self.held(id).await?);
+                }
+                // Nothing is lost when one of an older Servo makes way for this one.
+                // One that does not end is joined as it is.
+                if is_older(&host) && stop_idle(&self.home, &host).await.unwrap_or(false) {
+                    continue;
                 }
                 match self.join(&host, start, first).await? {
                     Ok(joined) => return Ok(joined),
@@ -578,6 +585,11 @@ impl Joining for Arc<RemoteSession> {
             }
         }
     }
+}
+
+/// Whether `host` is of an older Servo than this one.
+fn is_older(host: &HostRecord) -> bool {
+    Version::running().is_some_and(|own| Version::parse(&host.version).is_some_and(|it| it < own))
 }
 
 /// Tell a session that runs what the command line has for it.

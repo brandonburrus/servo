@@ -69,6 +69,7 @@ pub(super) struct Stance {
     pub(super) shown: Shown,
     pub(super) in_view: bool,
     pub(super) on_lost: Option<OnLost>,
+    pub(super) reopens: bool,
 }
 
 impl Stance {
@@ -78,6 +79,7 @@ impl Stance {
             shown,
             in_view: true,
             on_lost: None,
+            reopens: false,
         }
     }
 
@@ -88,12 +90,13 @@ impl Stance {
         };
         Present::new(client, self.in_view)
             .with_on_lost(self.on_lost)
+            .with_reopens(self.reopens)
             .with_env(env)
     }
 
     /// Whether a host has to be told more than how it was greeted.
     fn says_more(self) -> bool {
-        self.on_lost.is_some() || !self.in_view
+        self.on_lost.is_some() || self.reopens || !self.in_view
     }
 }
 

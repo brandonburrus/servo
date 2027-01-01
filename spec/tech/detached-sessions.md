@@ -160,13 +160,23 @@ when its session goes on, and with `3` when the session ends.
 
 ### When a host ends
 
-A host that is empty and has no surface ends after 10 minutes, and the session is an ordinary saved
-one. Until then, coming back also finds its [named shells](named-shells.md) and its MCP servers. A job
+A host that is empty ends 15 minutes after the last surface that [holds](#what-holds-a-session) it left,
+and the session is an ordinary saved one. Until then, coming back also finds its [named shells](named-shells.md) and its MCP servers. A job
 that never ends keeps its host, which `servo session ls` shows. A session that is not
 [used](#what-counts-as-running) ends as its last surface leaves, and is in no listing. One whose first
 client never comes, because its start was killed, ends after a minute. A session that has been used stays
-the 10 minutes without a first client too, as one does that `servo run --detach` or `servo session send`
+the 15 minutes without a first client too, as one does that `servo run --detach` or `servo session send`
 started.
+
+A slash command that still runs when nobody has been there for those 15 minutes counts as one that hangs,
+and no longer keeps the host.
+
+#### What holds a session
+
+A terminal and an editor hold the session that they show. An app that says `reopens` when it opens a session
+([`servo rpc`](rpc.md#about-sessions)) holds it only while its owner has it in view: it opens the session
+again when something is done with it, so the owner notices nothing. The Mac app and `servo web` do. One that
+was never used is held by every surface, since nothing of it could be opened again.
 
 Ending is safe against a client that arrives at that moment: the host stops accepting, looks once more
 for a connection or a queued message, and only then marks its file `ending` and goes. A client that is
@@ -188,7 +198,7 @@ host waits for it and passes on what it reports, for 5 minutes at most, so one t
 - **A change to the session**, such as `/model`, shows in all of them.
 - **A script is not a surface, and neither is a [preview](sessions-screen.md#preview).** They
   connect too, and do not count for `/quit`, `on_disconnect`, `on_ask_detached`, notifications, or
-  the 10 minutes.
+  the 15 minutes.
 
 ### Queued messages
 
@@ -583,7 +593,7 @@ running, so any client can at least say what a host is and end it.
   again.
 - *Open*: the approved design also has a box that offers to stop the host and open the session again, and
   names what would be interrupted. It is not built, and whether it still should be is the owner's to decide.
-- **Updating Servo does not disturb a host.** Its commands are links to the `servo` program, and would
+- **Updating Servo interrupts no work.** A host's commands are links to the `servo` program, and would
   suddenly run the new one, or nothing. So a host runs from a copy of the program that no update
   touches, and its session links to that.
 - **The copies are in `~/.servo/programs/`**, where the sandbox lets no command write. There is one for
@@ -604,6 +614,36 @@ running, so any client can at least say what a host is and end it.
   process that uses a copy or makes it holds the lock together with others. The one that removes it
   holds the lock alone, and removes the copy, what a crash left under temporary names of it, and last
   the lock's file. A start waits about 2 seconds for such a removal and is then refused.
+
+#### Moving to a new version
+
+A session goes on in a newer Servo as soon as nothing is lost by it
+([ADR-0186](../adr/0186-idle-sessions-move-to-a-new-version.md)).
+
+- **`~/.servo/run/servo-version`** names the newest Servo here. `servo update`, `/update`, and the automatic
+  update write it, and every Servo that reaches sessions raises it to its own version as it starts. So an
+  update by Cargo or of the Mac app counts from its first start. No command of a session can write it.
+- **A host looks at it every second.** Once it names a newer version than the host's, and did not when the
+  host began, the host ends when it is empty and no surface pins it. There are no 15 minutes to wait then. A
+  surface pins it as it [holds](#what-holds-a-session) it, but one that reopens the session and is not of
+  the host's version does not.
+- **A client that opens a session** whose host is older, idle, and has no surface ends that host and starts
+  one of its own version, also when the two speak another protocol. The host is asked first whether
+  anything runs in it.
+- **A terminal looks every 5 seconds** whether another program is where its own was, and asks that for its
+  version. It also looks whether the host of its session is older than itself. It says once `Servo 0.36.0 is
+  installed. This session moves to it the next time it is idle`.
+- **It then ends its host and becomes the installed Servo**, which opens the session with `session resume`
+  and the terminal's `-c`, `--simple`, and `--plugin`. It does so when the session is empty and was used, no
+  other surface shows it, the prompt field is empty, no line waits, no page or question is open, the
+  transcript is at its end, and nothing came from the keyboard or mouse for 5 seconds. In the shell's screen
+  it leaves the line `Opening this session in Servo 0.36.0`.
+- **A terminal stays** with `--on`, in a session's own shell, when it was built from source, and when its
+  program is in a folder that the session's commands can write, since nobody would have looked at what is
+  started there.
+- **Nothing moves to an older version**, which may not be able to open what a newer one wrote.
+- **`servo web`, `servo acp`, and a running app go on with their own version** until they are started again,
+  and so do the hosts that they start.
 
 ### The environment
 

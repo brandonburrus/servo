@@ -28,8 +28,9 @@ use super::start::{Asked, Start};
 use crate::args::Resume;
 use crate::manager::{Manager, failed, workspace};
 use crate::sessions::running;
-use crate::update::admin::Updates;
+use crate::update::admin::{MOVES, Updates};
 use crate::update::daily::Daily;
+use crate::update::version::Version;
 use crate::{assemble, sessions};
 
 /// Opens every session in its host. Everything else is `manager`'s, which opens none.
@@ -72,6 +73,20 @@ impl Hosted {
     /// What replaces the program that the terminal runs.
     pub(crate) fn updates(&self) -> Arc<Updates> {
         Arc::clone(&self.updates)
+    }
+
+    /// The version that the newest session of this terminal is to go on in, if it or the
+    /// terminal is of an older one.
+    async fn there(&self) -> Option<Version> {
+        let there = self.updates.there().await?;
+        let own = Version::running()?;
+        // An older one may not be able to open what this one wrote.
+        if there != own {
+            return (there > own).then_some(there);
+        }
+        let session = self.open.newest()?.id();
+        let host = self.hosts.host_of(&session).await.ok()??;
+        (Version::parse(&host.version)? < there).then_some(there)
     }
 
     /// Open `session`, which works in `dir` if that is known and is for `purpose`, and
@@ -366,8 +381,12 @@ impl SessionControl for Hosted {
     async fn news(&self) -> Vec<String> {
         let session = self.open.newest();
         let new_mode = self.new_mode.line(self.hosts.home(), session);
-        let newer = self.newer.news(&self.updates).into_iter();
-        let newer = newer.chain(new_mode.await);
+        // What is there now is noted before anything can take its place.
+        let there = self.there().await;
+        let newer = self.newer.news(&self.updates);
+        let moves = there.filter(|_| self.updates.says_that_it_moves());
+        let moves = moves.map(|there| format!("Servo {there} is installed. {MOVES}"));
+        let newer = newer.into_iter().chain(moves).chain(new_mode.await);
         let Some(hosts) = self.hosts.all().await else {
             return newer.collect();
         };
@@ -383,6 +402,17 @@ impl SessionControl for Hosted {
             .iter()
             .filter(|host| host.surfaces == 0 && host.state == HostState::NeedsYou)
             .count()
+    }
+
+    async fn moves_on(&self, id: &SessionId) -> bool {
+        self.open
+            .newest()
+            .is_some_and(|session| session.id() == *id)
+            && self.there().await.is_some()
+    }
+
+    fn move_on(&self, id: &SessionId) {
+        self.updates.move_on(id.clone());
     }
 
     async fn waits(&self, id: &SessionId) -> SessionWaits {

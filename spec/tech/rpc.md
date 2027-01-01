@@ -98,7 +98,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 | `sessions.read` | `id`, and `before?`, `after?`, or `around?` (a block's ID, or a `seq` from a search), `limit?` | `blocks`, `older`, and `newer`, as [below](#the-conversation-as-blocks), from the log of the session. It starts no host, asks no trust, and runs nothing. What the log of a session that nobody has open leaves unfinished is shown as stopped |
 | `sessions.events` | `id`, `around?` (a `seq` from a search) | `events`, the newest ones or those around it, and whether there are `more`. For a surface that draws events itself, as the terminal does [over SSH](#over-ssh). It starts no host |
 | `sessions.blob` | `id`, `blob`, `offset?` | A part of a file that was sent in the session, as `blob.read` answers it, from the store. It starts no host |
-| `sessions.open` | `id`, or `new` {`cwd` or `chat: true`, `model?`, `effort?`, `mode?`, `worktree?`, `base?`}, `as?`, `browser?`, `on_lost?`, `mcp_servers?`, `agent?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
+| `sessions.open` | `id`, or `new` {`cwd` or `chat: true`, `model?`, `effort?`, `mode?`, `worktree?`, `base?`}, `as?`, `browser?`, `on_lost?`, `reopens?`, `mcp_servers?`, `agent?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
 | `folders.list` | `path?` | The `folders` inside one, at most 1,000, and which are repositories. Without a path, the listed projects and the home folder. It lists no files, no hidden folders, and nothing in a folder that may not be read. For an app that cannot show the system's own dialog, such as the [web interface](web.md) |
 | `sessions.present` | `handle`, `as`, `in_view` | `{}` |
 | `sessions.tell` | `on` | `{}`. While it is on, and until this process ends, the app tells the owner what running sessions want of them, and [hosts show no notification of the system](detached-sessions.md#while-nobody-is-attached). `event` of `sessions.watch` has what to tell |
@@ -124,6 +124,9 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
   front of, opens it as a preview, so `session.on_ask_detached` keeps its meaning.
 - **`sessions.present` changes that later**, and says whether the owner has the session in view. A
   change to `preview` is leaving, as with `/detach`. A surface that never says has it in view.
+- **`reopens: true`** says that the app opens the session again when it is needed, so that its host can
+  [end](detached-sessions.md#what-holds-a-session) while nobody has it in view. The app then hears
+  `session.ended`.
 - **`on_lost: "detach"`** makes an app that disappears count as detached, whatever
   `session.on_disconnect` says.
 
@@ -558,7 +561,7 @@ shows the same conversation.
 |---|---|
 | `output.read` | A command's full output, in ranges, up to the end of a line. `seq` is the `saved` of the block's output, which only one that is complete has. The terminal reads the file itself today |
 | `blob.read` | An attached file or an image, to show it, in parts of 2 MiB |
-| `present` | `as`, `surface` or `preview`, `in_view`, whether the owner has it in view, and `on_lost?`, what its loss means. A client that becomes a surface gives its `env` as in `hello`. The terminal reports its focus with it. An app calls `sessions.present`, which also reaches a session that took the place of this one |
+| `present` | `as`, `surface` or `preview`, `in_view`, whether the owner has it in view, `on_lost?`, what its loss means, and `reopens?`, whether it opens the session again when the host has ended. A client that becomes a surface gives its `env` as in `hello`. The terminal reports its focus with it. An app calls `sessions.present`, which also reaches a session that took the place of this one |
 | `send_id?` in `send` and `steer` | An ID the client made. A second message with it is not sent, and gets the answer of the first, also after the session was closed. The message has it as its `queue_id`, in the log, in the queue, and in its block. Its files have to be uploaded again |
 | `turn.retry` | [Goes on with the newest turn](protocols.md#session-connection), which failed, from what the log has and without a new message, with the model and settings chosen by then. Refused with `busy` while a turn runs, and with `not_available` when the newest turn did not fail. To compact first, an app runs `/compact` with `slash.run` |
 | `permission.covers` | Takes the `permission_id`, which `item` of it, and a `glob`. Answers whether the glob `covers` it, by the rules that will use it, or the `problem` with the glob. An app does not match globs itself |

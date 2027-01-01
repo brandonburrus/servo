@@ -14389,6 +14389,10 @@
             }
           ],
           "description": "What it means when the connection ends without a word. `session.on_disconnect` says\nso when this does not."
+        },
+        "reopens": {
+          "description": "Whether it goes on showing the session when its host has ended, and has it opened again\nwhen it is needed. A host with nothing to do stays for such a surface only while its\nowner has the session in view, and not when that surface is of another version of Servo.",
+          "type": "boolean"
         }
       },
       "required": [
