@@ -248,16 +248,19 @@ svg[aria-hidden]{rotate:0deg}
 /* The sidebar is one plain color, with the edge of the side panel. */
 .sv{--ask:rgba(234,176,83,.075)}.sv.light{--ask:rgba(210,116,0,.075)}
 .side1{background:var(--side);box-shadow:inset 0 0 0 1px var(--hair)}
-/* A session that waits, with its question. Its name covers the card, so that a click anywhere opens it, and the buttons lie over that. */
-.needs{box-sizing:border-box;padding:9px 12px 12px;border-radius:10px;background:color-mix(in srgb,var(--need) 7%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--need) 48%,transparent);font-size:13px;line-height:18px}.needs:hover,.needs.on{background:color-mix(in srgb,var(--need) 11%,transparent)}
-.needs .wh{position:absolute;left:12px;top:9px;height:18px;display:flex;align-items:center;color:var(--need)}
-.needs .nm{display:block;width:100%;box-sizing:border-box;padding-left:23px;font-weight:600;color:var(--ink);text-align:left}.needs .nm::after{content:"";position:absolute;inset:0;border-radius:inherit}
-.sv .needs .nm:focus-visible{outline:none}.needs .nm:focus-visible::after{border-radius:10px;outline:2px solid var(--accent);outline-offset:-1px}
-.needs .nmf{position:relative;display:flex;height:18px;margin:0 -8px 0 16px}.needs .nmf .renm{margin-top:-4px}
-.needs .wr{display:block;margin:1px 0 0 23px;font-size:12px;line-height:16px;color:var(--dim)}
-.needs p{margin:3px 0 0;color:var(--ink);text-wrap:pretty;overflow-wrap:anywhere}.needs p.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+/* A session that calls the owner, led by what it needs from them, and with no more than that. Each kind has an icon of its own color, and only trouble colors the card. Its name covers the card, so that a click anywhere opens it, and the buttons lie over that. */
+.needs{--call:var(--blue);box-sizing:border-box;padding:10px 8px 8px;border-radius:14px;background:var(--up);font-size:13px;line-height:18px}.needs:not(:has(.as)){padding-bottom:10px}.needs:hover{background:color-mix(in srgb,var(--ink) 4%,var(--up))}.needs.on{background:var(--on1)}
+.needs.is-plan{--call:var(--accent)}.needs.is-permission{--call:var(--kn)}.needs.is-warning{--call:var(--need)}.needs.is-error{--call:var(--bad)}
+.needs:is(.is-warning,.is-error){background:color-mix(in srgb,var(--call) 8%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--call) 46%,transparent)}.needs:is(.is-warning,.is-error):is(:hover,.on){background:color-mix(in srgb,var(--call) 12%,transparent)}
+.needs .wh{position:absolute;left:8px;top:10px;height:18px;display:flex;align-items:center;color:var(--call)}
+.needs .nm{display:block;width:100%;box-sizing:border-box;padding-left:24px;color:var(--dim);text-align:left}.needs .nm::after{content:"";position:absolute;inset:0;border-radius:inherit}.needs:has(.away) .nm{padding-right:26px}
+.sv .needs .nm:focus-visible{outline:none}.needs .nm:focus-visible::after{border-radius:14px;outline:2px solid var(--accent);outline-offset:-1px}
+.needs .nmf{position:relative;display:flex;height:18px;margin:0 -4px 0 20px}.needs .nmf .renm{margin-top:-4px}
+.needs .away{position:absolute;right:6px;top:6px;color:var(--dim)!important}.needs .away:hover{color:var(--ink)!important}
+.needs .wr{display:block;margin:1px 0 0 24px;font-size:12px;line-height:16px;color:var(--dim)}
+.needs p{margin:0;padding-left:24px;color:var(--ink);text-wrap:pretty;overflow-wrap:anywhere}.needs .asks{display:flex;align-items:center;gap:6px;margin-top:2px;padding-right:3px;color:var(--dim)}.needs .asks p{flex:1;min-width:0;font-size:14px;line-height:20px;font-weight:600}.needs .asks>svg{flex:none}.needs:hover .asks>svg{color:var(--ink)}.needs p.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .needs .as{position:relative;display:flex;flex-wrap:wrap;gap:6px;min-height:28px;margin-top:10px;pointer-events:none}.needs .as>*{pointer-events:auto}
-.needs .ch{color:var(--ink)!important;flex:1 1 auto;height:28px;padding:0 8px!important;border-radius:8px;font-size:12.5px!important;white-space:nowrap;text-align:center;background:color-mix(in srgb,var(--ink) 11%,transparent)!important}.needs .ch:hover{background:color-mix(in srgb,var(--ink) 18%,transparent)!important}
+.needs .ch{color:var(--ink)!important;flex:1 1 auto;height:28px;padding:0 8px!important;border-radius:14px;white-space:nowrap;text-align:center;background:color-mix(in srgb,var(--ink) 10%,transparent)!important}.needs .ch:hover{background:color-mix(in srgb,var(--ink) 15%,transparent)!important}
 /* The sidebar's sections: what waits, what is pinned, and the projects. The names of all rows start at one line. */
 .nnew{width:28px;height:28px}.nfind{display:flex!important;align-items:center;gap:9px;flex:none;height:32px;padding:0 11px 0 9px!important;border-radius:16px;background:var(--msg)!important;color:var(--dim)!important;font-size:13px!important}.nfind:hover{background:var(--fill)!important}
 .side1 .scroll{font-size:13px;line-height:18px}

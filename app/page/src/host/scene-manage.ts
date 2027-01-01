@@ -1,4 +1,5 @@
 import type * as Servo from "servo-protocol";
+import { calling } from "./scene-calls";
 import { ROWS } from "./scene-data";
 
 const LAST: Record<string, [from: "user" | "assistant", text: string]> = {
@@ -29,16 +30,7 @@ export function manage(method: string, params: Record<string, unknown>): object 
       } satisfies Servo.SessionCard;
     }
     case "sessions.read":
-      if (id !== "bill") return null;
-      return {
-        blocks: [
-          { id: "1.0", order: 4096, state: "done", text: "", kind: "command", call_id: "c", command: "git push origin csv-export:main", description: "Push the export to main", ran: "waiting" },
-          {
-            id: "2.0", order: 8192, state: "live", text: "", kind: "permission", permission_id: "p", call_id: "c", line: "git push origin csv-export:main",
-            items: [{ kind: "command", verdict: "ask", suggested: "git push *", cause: { type: "reviewer", reason: "It changes main for everyone.", flagged: 1 } }],
-          },
-        ] as unknown as Servo.Block[],
-      } satisfies Servo.BlockPage;
+      return calling(id);
     case "sessions.deletion":
       return {
         id, agents: id === "docs" ? 0 : 2, bytes: 12_400_000, kept: false, last_used: row?.updated_at ?? "", messages: 36, only_copy: false, title: row?.title ?? null,

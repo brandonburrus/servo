@@ -140,13 +140,26 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **The button for a new session opens a menu**: `New Session` (`⌘N`), `New Project…` (`⇧⌘N`), and `Open Folder…` (`⌘O`). It is the same while the sidebar is hidden.
   The `+` of a workspace starts a session there at once. A new session never opens the panel when it was closed.
 - **A double click on a session's name changes it in place**, here and in the toolbar, with `Return` and `Esc` as above. The first click opens the session at once.
-- **Sessions that wait are first**, every shown one, whatever its workspace and however the rest is
-  grouped, and without a heading. The one that waits longest is on top. Each is a card with a thin amber border, a warning sign, and what it asks. The session is
-  only there meanwhile, and goes back to its place once it is answered. A filter does not hide it. The workspace
-  says at its name how many of its sessions wait.
+- **Sessions that call the owner are first**, whatever their workspace and however the rest is grouped, and without a heading. Those that wait for an
+  answer come before those that stopped, and among each the one that is there longest. The session is only there meanwhile, and goes back to its place once it
+  is answered or seen. A filter does not hide it. The workspace says at its name how many of its sessions wait for an answer.
+- **Three of them are shown**, and under them a line says how many more there are. A click on it shows them all.
+- **Each is a card with the icon of its kind, the name of the session, quiet, and under it in bold what it is about.** It has no details: no command, no
+  tasks, and no reasons. They are in the session, which a click on the card opens. A chevron marks a card that only leads there, and a button is for what
+  can be done on the card.
+
+  | Kind | Looks | Says | On it |
+  | --- | --- | --- | --- |
+  | Question, also of a goal that needs input | Blue sign | The question | Its choices, if they are short |
+  | Plan | The plan's sign in the accent color | The title of the plan | A chevron |
+  | Permission | Violet key | What the command is for, in the model's words | A chevron |
+  | Warning: Auto-Merge is paused | Amber sign, ground, and outline | `Auto-Merge is paused` | A chevron. It leads to the pull request |
+  | Error: a turn failed | Red sign, ground, and outline | What went wrong | `Try again`, where that can help |
+
+  Only the last two are trouble, so only they have a color beyond their sign. They have an `×` too, and go by themselves once their session was opened.
+- **An automation that failed has no card.** Its page says so, and the mark in its line.
 - **A short question is answered on that card**, without opening the session: one of up to 160 characters on one line, with two or three short choices.
-  Anything else has `Answer`, which opens the session, as a click on the card does. The card doesn't show a command, so a command is approved only in
-  the session, where all of it is in view.
+  Anything else opens the session. The card doesn't show a command, so a command is approved only in the session, where all of it is in view.
 - **`Pinned` is next**, with the sessions that the owner pinned. Then come all others, under `Projects` and grouped by
   workspace. A workspace is a project as the [sessions screen](sessions-screen.md#the-screen) has it:
   a repository with all of its worktrees, or a folder.
@@ -645,7 +658,7 @@ A page of the browser is drawn over the app, so it never lies where the question
 What waits for the owner and is not in the conversation stands in one small bar over the left end of the message field, as on
 [the line of the terminal](../DESIGN.md#the-attention-line): an icon, a few words, a button that leads to it, and `×` to put it away.
 
-- **One thing at a time, what needs the owner first**: another session that needs them, a permission reviewer that failed three times in a row, a
+- **One thing at a time, what needs the owner first**: another session that needs them, failed, or paused, a permission reviewer that failed three times in a row, a
   [backup model](providers.md) in the place of the main one, failed checks of the session's pull request, the answer of a side question that was closed, what
   [automations](automations.md) did since the last time, [memories](memory.md) to approve, and [suggestions](reflection.md). `3 more` opens a list of the others.
 - **Another session is there only while the sidebar is closed**, since the sidebar has a card for it. A pull request is there only when a check failed.

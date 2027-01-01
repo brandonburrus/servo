@@ -599,6 +599,12 @@ export class Desk extends Store implements Listener {
     if (this.own.sessions.includes(id)) this.owns({ sessions: this.own.sessions.filter((one) => one !== id) });
     else this.regroup();
   }
+  /** Put the card of a session away that stopped, also while the order is held. */
+  putAway(id: string) {
+    this.lists = { ...this.lists, waiting: this.lists.waiting.filter((it) => it.id !== id) };
+    this.read(id);
+    this.regroup();
+  }
   /** The owner has seen what it came to. */
   read(id: string) {
     this.seen.set(id, Date.now());

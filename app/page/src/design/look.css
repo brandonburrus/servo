@@ -50,8 +50,6 @@
 .sech{left:9px;height:var(--row);gap:7px}.sech,.chh .wsn{font-size:13px;line-height:20px;font-weight:600!important;color:var(--dim)}.sech .hgo{padding-top:1px!important}.wsh.chh,.chh .wfo,.chh .wsn{height:var(--row)}
 .wsh .acts,.wsh.chh .acts{top:5px;right:5px;gap:0}.side1 .row[aria-current=true] .ttl{font-weight:400}
 .sv .at-nav{height:32px!important;padding:0 9px!important;gap:7px!important}.at-foot{margin-bottom:-6px}.sv .rf-grid{width:32px;height:32px}
-.needs{padding:10px 8px 8px;border-radius:14px}.needs .wh{left:8px;top:10px}.needs .nm,.needs p{padding-left:24px}.needs .nmf{margin:0 -4px 0 20px}.needs .wr{margin-left:24px}.needs .nm:focus-visible::after{border-radius:14px}
-.needs .ch{border-radius:14px;background:color-mix(in srgb,var(--ink) 10%,transparent)!important}.needs .ch:hover{background:color-mix(in srgb,var(--ink) 15%,transparent)!important}
 
 /* The side panel. Code and terminals have the ground of the conversation, a step darker than the panel, set into it. The lines that did not change have no tint. */
 .panel .lh{height:36px;padding:0 10px 0 16px;box-sizing:border-box}.lh.trR>.tx{margin-left:-8px}.lhs{font-size:13px;font-weight:400;color:var(--dim)}.lh .ib.on{background:none}.lh .ib.on:hover{background:var(--hov)}
