@@ -1,15 +1,17 @@
-import type { List, ListItem, Nodes, PhrasingContent, RootContent, Table } from "mdast";
+import type { List, ListItem, Nodes, Paragraph, PhrasingContent, RootContent, Table } from "mdast";
 import { Fragment, type ReactNode, createContext, createElement, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Colored, colored, inked } from "../model/colors";
 import { isClosed } from "../model/diagram";
 import { Growing } from "../model/growing";
 import { type Named, type Tag, isPhrase, namedIn, paragraphs } from "../model/html";
+import { type PullLink, apart, joined, pullOf, spansOf } from "../model/pull-links";
 import { alertOf, destination, isTitle, parse, plain, settled } from "../model/rich";
 import { spelled } from "../model/seen";
 import { capital, language } from "../model/words";
 import { Diagram } from "./Diagram";
 import { Icon } from "./icons";
 import { Beside } from "./PickedBar";
+import { PullBox, PullRef, PullsNear } from "./PullLinks";
 import { useCopy } from "./Parts";
 
 /** Where the parts that just came begin in the source, for text that is still written. */
@@ -234,7 +236,7 @@ const Block = memo(
   function Block({ it }: { it: RootContent; source: string; at: number }): ReactNode {
     switch (it.type) {
       case "paragraph":
-        return isTitle(it) ? <Title level={3}>{it.children}</Title> : <p {...written(it)} className="px"><Spans of={it.children} /></p>;
+        return isTitle(it) ? <Title level={3}>{it.children}</Title> : <Words it={it} />;
       case "heading": return <Title level={it.depth}>{it.children}</Title>;
       case "list": return <Items list={it} />;
       case "table": return <Grid table={it} />;
@@ -274,6 +276,27 @@ const Title = ({ level, children }: { level: number; children: PhrasingContent[]
   <div role="heading" aria-level={level} className={`hx h${Math.min(level, 4)}`}><Spans of={children} /></div>
 );
 
+/** A paragraph. In a conversation, links to pull requests that have a line for themselves stand as rows between its words. */
+function Words({ it }: { it: Paragraph }) {
+  const isNear = useContext(PullsNear) !== null;
+  const parts = useMemo(() => (isNear ? apart(it.children) : null), [it, isNear]);
+  const own = (of: PhrasingContent[], key?: number) => <p key={key} {...written(it)} className="px"><Spans of={of} /></p>;
+  if (!parts) return own(it.children);
+  return parts.map(({ links, words }, n) => (links.length ? (
+    <PullBox key={n} links={links}>
+      <p className="px">{links.map((link, at) => <Fragment key={at}>{at > 0 && <br />}<PullRef link={link} /></Fragment>)}</p>
+    </PullBox>
+  ) : own(words, n)));
+}
+
+/** The pull request that is all that an item of a list says. */
+function onlyPull({ item, mark }: { item: ListItem; mark: string }): PullLink | null {
+  const [only, ...rest] = item.children;
+  if (mark !== "•" || item.checked != null || rest.length || only?.type !== "paragraph") return null;
+  const parts = apart(only.children);
+  return parts?.length === 1 && parts[0]!.links.length === 1 ? parts[0]!.links[0]! : null;
+}
+
 /** All items of a list and of the lists in it, each moved in by how deep it is. */
 function Items({ list }: { list: List }) {
   const rows: { item: ListItem; depth: number; mark: string }[] = [];
@@ -283,28 +306,42 @@ function Items({ list }: { list: List }) {
       for (const inner of item.children) if (inner.type === "list") add(inner, depth + 1);
     });
   add(list, 0);
+  const isNear = useContext(PullsNear) !== null;
+  // Items after each other that only name a pull request share a box.
+  const groups: { links: PullLink[]; rows: typeof rows }[] = [];
+  for (const row of rows) {
+    const link = isNear ? onlyPull(row) : null;
+    const last = groups.at(-1);
+    if (last && (link ? last.links.length && last.rows[0]!.depth === row.depth : !last.links.length)) {
+      last.rows.push(row);
+      if (link) last.links.push(link);
+    } else groups.push({ links: link ? [link] : [], rows: [row] });
+  }
+  const drawn = ({ item, depth, mark }: (typeof rows)[number], at: number) => (
+    <div key={at} {...written(item)} role="listitem" className="li" style={{ paddingLeft: depth * 22 }}>
+      {item.checked != null ? (
+        <span className={`bx ${item.checked ? "on" : ""}`} role="img" aria-label={item.checked ? "Done" : "Not done"}>
+          {item.checked && (
+            <svg aria-hidden width="11" height="11" viewBox="0 0 16 16" fill="none" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m3.4 8.4 3 3 6.2-6.8" />
+            </svg>
+          )}
+        </span>
+      ) : <span className="mk">{mark}</span>}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        {item.children.map((it, n) =>
+          it.type === "list" ? null
+          : it.type === "paragraph" ? <div key={n} style={n ? { marginTop: ".5em" } : {}}><Spans of={it.children} /></div>
+          : <div key={n} style={{ marginTop: ".6em" }}><Blocks of={[it]} /></div>,
+        )}
+      </div>
+    </div>
+  );
   return (
     <div role="list" className="lx">
-      {rows.map(({ item, depth, mark }, at) => (
-        <div key={at} {...written(item)} role="listitem" className="li" style={{ paddingLeft: depth * 22 }}>
-          {item.checked != null ? (
-            <span className={`bx ${item.checked ? "on" : ""}`} role="img" aria-label={item.checked ? "Done" : "Not done"}>
-              {item.checked && (
-                <svg aria-hidden width="11" height="11" viewBox="0 0 16 16" fill="none" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="m3.4 8.4 3 3 6.2-6.8" />
-                </svg>
-              )}
-            </span>
-          ) : <span className="mk">{mark}</span>}
-          <div style={{ flex: 1, minWidth: 0 }}>
-            {item.children.map((it, n) =>
-              it.type === "list" ? null
-              : it.type === "paragraph" ? <div key={n} style={n ? { marginTop: ".5em" } : {}}><Spans of={it.children} /></div>
-              : <div key={n} style={{ marginTop: ".6em" }}><Blocks of={[it]} /></div>,
-            )}
-          </div>
-        </div>
-      ))}
+      {groups.map(({ links, rows }, n) => (links.length ? (
+        <PullBox key={n} links={links}>{rows.map(drawn)}</PullBox>
+      ) : <Fragment key={n}>{rows.map(drawn)}</Fragment>))}
     </div>
   );
 }
@@ -368,10 +405,23 @@ export const Line = memo(function Line({ text }: { text: string }) {
 /** One line of Markdown on a button, where nothing in it is a button of its own. */
 export const Label = ({ text }: { text: string }) => <InLink.Provider value><Line text={text} /></InLink.Provider>;
 
-const Spans = ({ of }: { of: PhrasingContent[] }) => of.map((it, at) => <Span key={at} it={it} />);
+function Spans({ of }: { of: PhrasingContent[] }) {
+  const isNear = useContext(PullsNear) !== null;
+  return (isNear ? joined(of) : of).map((it, at) => <Span key={at} it={it} />);
+}
+
+/** What the owner wrote, in which only links to pull requests are more than words. */
+export function Plain({ text }: { text: string }) {
+  const isNear = useContext(PullsNear) !== null;
+  return isNear && text.includes("/pull/") ? <Spans of={spansOf(text)} /> : spelled(text);
+}
 
 function Span({ it }: { it: PhrasingContent }): ReactNode {
   const { links, notes, id } = useContext(Names);
+  const near = useContext(PullsNear);
+  const isInside = useContext(InLink);
+  const pull = near && !isInside ? pullOf(it) : null;
+  if (pull) return <PullRef link={pull} />;
   switch (it.type) {
     case "text": return <Text value={spelled(it.value)} at={it.position?.start.offset ?? 0} />;
     case "strong": return <span className="b"><Spans of={it.children} /></span>;

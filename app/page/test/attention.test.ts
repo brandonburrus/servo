@@ -27,7 +27,7 @@ function made(says: { memories: number; suggestions: number }, news: Servo.Autom
     run: (name: string) => did.push(name), set: (what: object) => did.push(JSON.stringify(what)),
   };
   const place = {
-    desk: { lists: { waiting }, host: { openSettings: (page: string) => did.push(`settings ${page}`) } },
+    desk: { lists: { waiting }, manage: { known: () => null }, row: () => undefined, host: { openSettings: (page: string) => did.push(`settings ${page}`) } },
     open: (id: string) => did.push(`open ${id}`), toTab: (tab: string) => did.push(tab), toPage: (it: { is: string }) => did.push(it.is),
   };
   const again = () => new Attention(() => server as never);
@@ -55,9 +55,10 @@ test("what needs the owner comes first, in the order of the terminal", () => {
 });
 
 test("a session that stopped is not said to wait", () => {
-  const { waiting, texts } = made({ memories: 0, suggestions: 0 });
+  const { waiting, all, texts } = made({ memories: 0, suggestions: 0 });
   waiting.push({ id: "a", name: "A", used: 1, since: 5, mark: "failed" }, { id: "b", name: "B", used: 1, since: 5, mark: "paused" });
   expect(texts(false)).toEqual(["“A” failed", "“B” is paused"]);
+  expect(all(false).map((it) => it.call)).toEqual(["error", "warning"]);
 });
 
 test("what was put away comes back only when there is more of it", () => {

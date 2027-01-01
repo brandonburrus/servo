@@ -1775,9 +1775,9 @@ export interface ChangePull {
   /** The names of labels to add, and to take away. */
   label?: string[];
   number: number;
-  /** Mark a draft as ready for a review. */
-  ready?: boolean;
   root: string;
+  /** Make it a draft, open, or closed, whatever it is now. A merged one stays merged. */
+  state?: PullState | null;
   /** What it says about itself from now on. */
   text?: NewPullText | null;
   unask?: string[];
