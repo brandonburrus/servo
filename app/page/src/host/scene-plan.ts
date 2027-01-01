@@ -152,8 +152,8 @@ export const PLANS = {
   "plan-works": {
     ...at, isWorking: true, plan: facts("working", WORKED),
     blocks: [
-      ...BEGAN, note("approved", "Plan approved with notes\nKeep the old files for a month."), command("Write the schema", "cargo test store"), note("task_done", "Write to SQLite after the JSON file"),
-      note("task_failed", "Report when the two differ  12 of 2,000 sessions differ"), reply("Some old files have no time zone. I look at them before anything reads from the database."),
+      ...BEGAN, note("approved", "Plan approved with notes\nKeep the old files for a month."), command("Write the schema", "cargo test store"), note("task_done", "Task: Write the schema in `src/store/schema.sql`  1 of 7"),
+      note("task_failed", "Task: Report when the two differ  12 of 2,000 sessions differ"), reply("Some old files have no time zone. I look at them before anything reads from the database."),
     ],
   },
   "plan-changes": { ...at, plan: facts("waiting", WORKED, { changed: true }), blocks: [...BEGAN, note("approved", "Plan approved"), note("proposed", `Changed plan ${TITLE}  1 new, 1 removed`), asks(change, TITLE)] },

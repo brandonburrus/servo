@@ -448,5 +448,5 @@ test("a spinner says that a session or a program of it works, and never that som
   const folder = new URL("../src/ui/", import.meta.url);
   const files = readdirSync(folder).filter((it) => readFileSync(new URL(it, folder), "utf8").includes('of="SPIN"'));
   // What loads has a shape of `Coming.tsx`. The checks of a pull request run on GitHub, so their icon is still.
-  expect(files.sort()).toEqual(["Agents.tsx", "FlowDiagram.tsx", "FlowRun.tsx", "JobList.tsx", "PageParts.tsx", "PullEdit.tsx", "Reflection.tsx", "Rows.tsx", "Session.tsx", "Side.tsx", "Sidebar.tsx", "Terminal.tsx", "TopGroup.tsx", "Web.tsx", "Workflows.tsx"]);
+  expect(files.sort()).toEqual(["Agents.tsx", "FlowDiagram.tsx", "FlowRun.tsx", "JobList.tsx", "PageParts.tsx", "PlanCard.tsx", "PullEdit.tsx", "Reflection.tsx", "Rows.tsx", "Session.tsx", "Side.tsx", "Sidebar.tsx", "Terminal.tsx", "TopGroup.tsx", "Web.tsx", "Workflows.tsx"]);
 });

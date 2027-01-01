@@ -138,6 +138,7 @@ export class SceneHost implements Host {
       case "browser.take": return { path: "/Users/sam/.servo/downloads/invoices-2026.zip" } satisfies Servo.TakenDownload;
       case "session.answer":
         if (scene.plan) this.tell("view.removed", { id: this.blocks.at(-1)!.id });
+        if (scene.plan && JSON.stringify(params).includes('"send_back"')) this.tell("view.plan", { ...scene.plan, state: "planning", tasks: [] } satisfies Servo.PlanFacts);
         return {};
       case "session.browser.ask": return { decision: "once" } satisfies Servo.BrowserAllowed;
       case "browser.keep": case "session.browser.offer": return {};
@@ -152,7 +153,10 @@ export class SceneHost implements Host {
         const given = ((params as { params?: object }).params ?? params) as { name?: string; path?: string; branch?: string; send_id?: string; queue_id?: string; text?: string };
         const waits = scene.isWorking && this.waits(name, given);
         if (waits) return waits;
-        if (name === "slash.run" && given.name === "plan" && scene.plan?.state === "working") return void this.ask("ui.page", planPage);
+        if (name === "slash.run" && given.name === "plan" && scene.plan?.state === "working") {
+          this.ask("ui.page", planPage);
+          return { outcome: "done" };
+        }
         if (name === "slash.run") this.isUndoing = given.name === "undo";
         return this.tree(method, given) ?? files(method, given) ?? (this.isUndoing || /^(changes|workspaces\.(file_)?changes$)/.test(name) ? this.changes : this.commands)(name, given);
       }

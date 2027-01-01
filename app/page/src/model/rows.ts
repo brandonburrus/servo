@@ -1,6 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { BLOCK_PLACES } from "servo-protocol";
 import type { Commands } from "./pace";
+import { planLine } from "./review";
 import * as Words from "./words";
 
 /** One row of the conversation. */
@@ -120,6 +121,8 @@ export function opens(block: Servo.Block): boolean {
     case "outside": return true;
     case "thought":
     case "agent": return !blank(block.markdown);
+    // The owner's notes. What a line warns of is never hidden.
+    case "note": return !!block.plan && !["mode", "not_enforced", "proposed"].includes(block.plan) && !blank(planLine(block.text).below);
     default: return false;
   }
 }

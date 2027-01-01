@@ -930,6 +930,21 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
 - **It is read when it is shown**, again after 1 minute while it is in view, and with a button. When GitHub does not answer, what was
   read before stays, with its age.
 
+### The plan
+
+A [plan](plans.md) has a tab of its own, which comes with it. Asked for by the owner on 2027-01-01, in place of a page over the conversation and a bar above the message field.
+
+- **It opens by itself when a plan waits for an answer**, unless the owner is typing. The conversation stays beside it, and the message field asks about the plan.
+- **The answers are below the plan**, with the notes. The `×` of the tab puts the plan aside with those notes, and the panel is as it was before.
+- **Approving is one button with an arrow**, as for a pull request, which opens the other ways to approve.
+- **Its parts are tabs as those of files.** The first has at most 5 tasks over the text, and a button that says how many more there are, and how many of them are new or removed. It leads to the tab with all of them.
+- **A plan that was sent back stays to read** until the next one comes, with a line that says so.
+- **While Servo works, the tab is only read.** Its tasks follow the work, those that are done are struck through, and the message field takes what the owner wants to change. A plan that is completed while it is in view stays until the owner closes it.
+- **A button beside those of the workflow and the agents** says how the plan stands: `Planning`, `Plan  Needs you`, or `Plan  4 of 7, 1 failed`. It opens the tab.
+- **A line in the conversation about a task** has the icon and the color that the task has in the plan.
+- **Notes in such a line are behind an arrow**, closed at first. What a line warns of is always shown.
+- **In a window without room for the panel**, the plan is over the conversation until it is answered or closed.
+
 ### Background jobs
 
 They are behind their own button in the toolbar, each with its output and a

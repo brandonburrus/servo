@@ -27,9 +27,8 @@ import { FlowButton } from "./FlowRun";
 import { FromAutomation } from "./FromAutomation";
 import { AttachedRow } from "./Attached";
 import { HandoffCard } from "./Began";
-import { PlanCard, PlanReady } from "./PlanCard";
-import { PlanPage, PlanReview } from "./PlanReview";
-import { useLight } from "./light";
+import { PlanButton } from "./PlanCard";
+import { PlanOver } from "./PlanReview";
 import { FixCard, FixWaits } from "./FixCard";
 import { Field, type FieldHandle } from "./Field";
 import { iconUrlOf } from "./FileIcon";
@@ -43,7 +42,7 @@ import { type Reader, reader } from "./reader";
 import { FixKey } from "./Start";
 import { Message, RowView, type Whole, wholes } from "./Rows";
 import { Told } from "./Told";
-import type { SheetOf } from "../model/slash";
+import { useHasRoom } from "./has-room";
 import { Sheets } from "./Sheets";
 import { Under } from "./Under";
 import { WidgetLines } from "./Widgets";
@@ -75,11 +74,9 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
 
   const need = home.stage.is === "needs" ? home.stage.need : null;
   const homeWidgets = useStore(home.widgets);
-  const slash = useStore(home.slash);
-  const isLight = useLight();
-  const page = slash.sheets.findLast((it) => it.is === "page" && it.content.type === "review") as SheetOf<"page"> | undefined;
-  const review = home.isReviewing ? home.review : null;
-  const isRead = !!(page || review);
+  useStore(home.slash);
+  // Without room beside it, the plan is over the conversation, since the owner has to be able to answer it.
+  const isRead = !useHasRoom() && home.isPlanInFront;
   const waitsForPlan = !!home.review || home.plan?.state === "waiting";
   const ask = need ? null : (home.asks[0] ?? homeWidgets.held);
   const crash = home.stage.is === "crashed" ? (home.stage.problem ?? new Problem("This session stopped without a word")) : null;
@@ -90,10 +87,9 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
   const line = <AttentionLine at={home} place={place} hasSide={hasSide} offers={offers} isHidden={isQuiet || !!place.inspector} />;
   const over = hasWidgets ? widgets.linesIn("top", "below_title") : NONE;
 
-  const plan = waitsForPlan ? <PlanReady at={home} /> : home.plan?.state === "working" ? <PlanCard at={home} plan={home.plan} /> : null;
   return (
     <>
-      {review ? <PlanReview key={review.question} at={home} it={review} isLight={isLight} /> : page && <PlanPage key={page.key} at={home} page={page} isLight={isLight} />}
+      {isRead && <PlanOver at={home} />}
       {/* It stays as it is behind the plan, so that it is where it was after it. */}
       <div className={isRead ? "behind" : ""} style={{ display: "contents" }} inert={isRead}>
       {over.length > 0 && (
@@ -120,12 +116,12 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
               <path d="M8 3v10M3.600 8.700 8 13l4.400-4.300" />
             </svg>
           </button>
-          <div className="pills">{!at.isBlank && line}<FlowButton at={home} place={place} /><AgentsButton at={home} place={place} /></div>
+          <div className="pills">{!at.isBlank && line}<PlanButton at={home} /><FlowButton at={home} place={place} /><AgentsButton at={home} place={place} /></div>
           {hasWidgets && <WidgetLines at={at} places={["above_field"]} side="up1" isQuiet={isQuiet} />}
-          <Grow show={isQuiet || home.waitsLater.length > 0 || !!plan} className="card">
+          <Grow show={isQuiet || home.waitsLater.length > 0} className="card">
             {need ? <NeedCard at={home} need={need} />
             : ask ? <AskCard key={ask.order} at={home} ask={ask} count={home.asks.length} focus={place.cardCalls} />
-            : home.waitsLater.length > 0 ? <LaterCard at={home} all={home.waitsLater} /> : plan}
+            : home.waitsLater.length > 0 ? <LaterCard at={home} all={home.waitsLater} /> : null}
           </Grow>
           <NoticesOffer at={desk.notices} />
           {crash && <Notice problem={crash} act="Open again" press={() => home.again()} />}

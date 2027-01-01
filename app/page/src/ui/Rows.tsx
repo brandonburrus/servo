@@ -424,7 +424,7 @@ export const RowView = memo(
       case "note":
         if (block.workflow) return <FlowNote at={at} block={block} />;
         if (block.canvas) return <CanvasCard at={at} block={block} />;
-        if (block.plan) return <PlanNote at={at} block={block} />;
+        if (block.plan) return <PlanNote at={at} block={block} isOpen={opens(block) ? row.isOpen : null} press={() => at.transcript.toggle(row.id)} />;
         return <Note text={block.text} order={block.order} icon={noteIcon(block)} />;
       default: return <Note text={block.text} order={block.order} />;
     }
