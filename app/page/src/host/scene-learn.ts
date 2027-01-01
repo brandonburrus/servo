@@ -95,7 +95,7 @@ const memory = (name: string, cwd: string | null, about: string, details: string
   name, about, details, by, important, seen: name, saved: new Date(days(ago) * 1000).toLocaleDateString("sv"), ...(cwd ? { cwd: root(cwd) } : {}),
 });
 const MEMORIES = (): Servo.OwnMemory[] => [
-  memory("server", "api", "Run the integration tests with a real server", "The stand-in server once hid a bug in how connections close. cargo test --test limits starts a real one.", "owner", 13, true),
+  memory("server", "api", "Run the integration tests with a real server", "On 2026-12-19 the stand-in server hid a bug in how connections close.\n`cargo test --test limits` starts a real one:\n- It listens on `127.0.0.1:0`, so two runs never meet.\n- `LIMITS_KEEP=1` leaves it running after a test that failed, with its log in `target/limits.log`.\nFix a test that needs the stand-in rather than adding another one.", "owner", 13, true),
   memory("utc", "api", "Times in the database are in UTC", "The page turns them into local time.", "model", 21),
   memory("mara", "api", "mara reviews everything in src/webhook", "Mara wrote most of it.", "owner", 28),
   memory("tax", "web", "Prices are shown with tax in Europe", "", "reflection", 3),

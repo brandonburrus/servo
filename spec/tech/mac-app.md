@@ -343,7 +343,7 @@ While it works, a button with its name and how far it is stands over the message
 
 A button across from `Settings` opens a menu with three pages that are needed less often, each with the number of what waits for the owner. `/memory`, `/reflect`, and `/usage`, `⌘K`, and the line over the message field open them too. Each is about all projects in the sidebar.
 
-- **Memory** has what waits for the owner's yes, then the [memories](memory.md) of each project and those for every project. One opens in its place, to edit, mark, move, or remove it. A search looks in all their words.
+- **Memory** has what waits for the owner's yes, then the [memories](memory.md) of each project and those for every project. One opens in its place, to edit, mark, move, or remove it, and its text is drawn as Markdown that keeps its lines. A search looks in all their words.
 - **Usage** has the cost by model and by day, for one project or all, and for a span of days.
 
 #### Reflection

@@ -230,3 +230,7 @@ export function coming(iso: string, now = new Date()): string {
 /** Text that has one thing on each line, as Markdown that keeps its lines. A line with only a check box is one of a list. */
 export const lined = (text: string) =>
   text.replace(/^\[([ xX])\] (?=\S)/gmu, "- [$1] ").replace(/(?<!\n)\n(?!\n|- )/gu, "  \n");
+
+/** A note of Servo's as Markdown that keeps its lines. A line after a list that is not indented ends the list. */
+export const noted = (text: string) =>
+  text.split(/(^ *```[^]*?(?:^ *```.*$|$(?![^])))/gmu).map((part, n) => (n % 2 ? part : lined(part.replace(/^( *(?:[-*+]|\d+[.)]) .*(?:\n +\S.*)*)\n(?=\S)(?![-*+] |\d+[.)] )/gmu, "$1\n\n")))).join("");

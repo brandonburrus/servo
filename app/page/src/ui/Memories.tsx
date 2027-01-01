@@ -6,11 +6,12 @@ import type { Place } from "../model/place";
 import { longAgo, onDay } from "../model/reflection";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
-import { capital, sentence } from "../model/words";
+import { capital, noted, sentence } from "../model/words";
 import { ComingRows } from "./Coming";
 import { Dialog } from "./Dialog";
 import { Icon, Ui } from "./icons";
 import { Page, Wrong, once } from "./OwnPages";
+import { Rich } from "./Rich";
 
 const BY: Record<string, string> = { owner: "you", model: "Servo", reflection: "Reflection" };
 /** `Saved by you on Dec 19, in “Rate limiter”`. */
@@ -76,7 +77,7 @@ function Waits({ it, all, desk }: { it: Servo.WaitingMemory; all: Model; desk: D
       <div style={{ flex: 1, minWidth: 0 }}>
         <b>{it.removes ? `Forget: ${spelled(memory.about)}` : spelled(memory.about)}</b>
         {it.replaces && it.replaces !== memory.about && <p className="rf-was">In place of: {spelled(it.replaces)}</p>}
-        {memory.details && <p style={{ whiteSpace: "pre-line" }}>{spelled(memory.details)}</p>}
+        {memory.details && <Rich text={noted(memory.details)} />}
         {it.why && <p>{spelled(sentence(it.why))}</p>}
         <small>{askedOf(it, desk)}{memory.cwd ? `, for ${spelled(desk.nameOf(memory.cwd))}` : ", for every project"}</small>
       </div>
@@ -93,20 +94,20 @@ function One({ it, all, desk, place }: { it: Servo.OwnMemory; all: Model; desk: 
     <button type="button" className="tx" onClick={once(does)}><Ui of={icon} size={15} color="var(--dim)" />{name}</button>
   );
   return (
-    <div className="mrow">
+    <div className={`mrow rf-mem ${isOpen ? "on" : ""}`}>
       <button type="button" className="mbt" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
         <span className={`chev ${isOpen ? "on" : ""}`}><Icon of="CHEV" /></span><span style={{ flex: 1, minWidth: 0 }}>{spelled(it.about)}</span>{it.important && <span className="sm2">Important</span>}
       </button>
       <div className={`grow ${isOpen ? "on" : ""}`} inert={!isOpen}>
         <div>
           <div className="mdt">
-            {it.details && <p style={{ whiteSpace: "pre-line" }}>{spelled(it.details)}</p>}
-            <p className="sm2">{savedOf(it, desk)}</p>
+            {it.details && <Rich text={noted(it.details)} />}
             <div className="mac">
               {act("Edit…", "pencil", () => all.edits(it))}
               {act(it.important ? "Not important" : "Important", it.important ? "pin-off" : "pin", () => void all.mark(it))}
               {it.cwd ? act("Move to every project", "folder", () => void all.move(it, null)) : to && act(`Move to ${spelled(desk.nameOf(to))}`, "folder", () => void all.move(it, to))}
               {act("Remove", "trash", () => void all.remove(it))}
+              <span className="sm2">{savedOf(it, desk)}</span>
             </div>
           </div>
         </div>

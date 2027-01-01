@@ -78,6 +78,10 @@ test("the memories, with one open, one changed, and a search", async () => {
   await own("Memory");
   await click(".hall .mbt");
   await isLevel("memories");
+  // What Servo wrote is Markdown, and a line after its list is a part of its own, as is the list.
+  const parts = await texts(".rf-mem.on .md > *");
+  expect(parts).toHaveLength(3);
+  expect(parts[2]).toMatch(/^Fix a test/);
   await page.size(900, 700);
   await isLevel("memories in a narrow window");
   await page.size(1440, 900);
