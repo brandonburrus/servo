@@ -41,26 +41,27 @@ use servo_agent_sdk::Agent;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let agent = Agent::new("openai/gpt-6.2-sol")
+    let agent = Agent::new("support")
+        .model("openai/gpt-6.2-sol")
         .instructions("You help the customers of a bike shop. Be brief.");
-    let answer = agent.ask("How often should I oil my chain?").await?;
-    println!("{answer}");
+    let result = agent.run("How often should I oil my chain?").await?;
+    println!("{}", result.output);
     Ok(())
 }
 ```
 
-An `Agent` is a description. Each `ask` on it is a conversation of one message. For
-one that goes on, open a session and ask that:
+An `Agent` is a description with a name of your choice. Each `run` on it is a conversation of
+one message. For one that goes on, open a session and run its messages there:
 
 ```rust
 let session = agent.session().await?;
-session.ask("Which tires fit a 28 inch wheel?").await?;
-let answer = session.ask("And for winter?").await?;
+session.run("Which tires fit a 28 inch wheel?").await?;
+let result = session.run("And for winter?").await?;
 ```
 
 Up to 64 sessions of one agent can be open at once. A session ends when you drop it, and
 all of them end with your program, even if it is killed. An ended session is deleted, unless
-you [name a folder](#add-parts-of-servo) to keep it in.
+you [name a folder](#add-tools-of-servo) to keep it in.
 
 ## Give it something to do
 
@@ -91,6 +92,8 @@ let hours = Tool::new(
 let agent = agent.tool(hours);
 ```
 
+`.tool(...)` adds one tool, and `.tools([...])` adds several.
+
 The model now runs `opening-hours --day monday`. It is a command like any other in the
 model's shell, so it also works in a pipe, a loop, or a script:
 
@@ -112,7 +115,7 @@ arguments, and whoever writes to your agent can talk the model into any of them.
 `find-order` took the number of a customer, one customer could ask for the orders of
 another.
 
-So give the session the user you signed in, and have the tool read it from there. The
+So give the session the user you signed in as its context, and have the tool read it from there. The
 model does not see it and cannot change it:
 
 ```rust
@@ -129,7 +132,8 @@ struct FindOrder {
     id: String,
 }
 
-let agent = Agent::new("openai/gpt-6.2-sol")
+let agent = Agent::new("support")
+    .model("openai/gpt-6.2-sol")
     .instructions("You help the customers of a bike shop with their orders.")
     .tool(Tool::new(
         "find-order",
@@ -142,13 +146,14 @@ let agent = Agent::new("openai/gpt-6.2-sol")
         },
     ));
 
-let session = agent.session_with(Customer { id: signed_in.id }).await?;
-let answer = session.ask("Where is order A-1001?").await?;
+let session = agent.session().context(Customer { id: signed_in.id }).await?;
+let result = session.run("Where is order A-1001?").await?;
 ```
 
 `orders::find` and `signed_in` stand for your own code. The lookup takes both the
 number of the order and the customer, so order `A-1001` of somebody else is not found,
-whatever the message says.
+whatever the message says. A `run` on the agent takes a context in the same way:
+`agent.run("...").context(customer).await?`.
 
 The repository has [this example as a whole
 program](https://github.com/brandonburrus/servo/blob/main/sdk/examples/orders.rs).
@@ -215,33 +220,27 @@ The model can then do all that your program can: read its files, its memory, and
 reach its network. Use this only in a container that has nothing to lose. Programs that do more
 than read then go to `on_permission`, as in a workspace.
 
-## Add parts of Servo
+## Add tools of Servo
 
-Each of these is off until you add it with `.with(...)`:
+Servo has tools of its own. Each is off until you add it, with the same `.tool(...)`:
 
-| Part | What the model gets |
+| Tool | What the model gets |
 |---|---|
 | `Memory::for_user(id)` | Notes that last from one session of this user to the next. `Memory::shared()` has one set for everybody, which any user can write to |
-| `Subagents::new().define(...)` | Agents that you define, which it can hand tasks to |
 | `Jobs::new()` | Programs that keep running while it goes on |
 | `Web::new()` | `fetch` for public web pages, and `search` once you name a service |
 | `Mcp::http(name, url)`, `Mcp::program(name, command, args)` | The tools of an MCP server |
 | `ContextFiles::new()` | The `AGENTS.md` of the workspace |
 
 ```rust
-use servo_agent_sdk::{Memory, Subagent, Subagents, Web};
+use servo_agent_sdk::{Memory, Web};
 
 let agent = agent
     .home("./agent-data")
-    .with(Web::new().allow_hosts(["docs.example.com"]))
-    .with(Subagents::new().define(Subagent::new(
-        "researcher",
-        "Finds facts in the documentation.",
-        "Answer from the documentation only, and name the page.",
-    )));
+    .tool(Web::new().allow_hosts(["docs.example.com"]));
 
 // For each customer who writes:
-let for_customer = agent.clone().with(Memory::for_user(customer_id));
+let for_customer = agent.clone().tool(Memory::for_user(customer_id));
 ```
 
 - Memory and sessions are kept in the folder that you name with `.home(path)`. Without one,
@@ -257,9 +256,75 @@ let for_customer = agent.clone().with(Memory::for_user(customer_id));
 `.on_question(...)`, which lets the model ask the user something. `AgentLoop` is the same type
 without these two: beside its shell, the model has only what you add.
 
+## Hand tasks to another agent
+
+An agent can have other agents. Build each like any agent, and say with `.about(...)` what it is
+for, which the model reads to choose one:
+
+```rust
+let researcher = Agent::new("researcher")
+    .about("Finds facts in the documentation.")
+    .instructions("Answer from the documentation only, and name the page.")
+    .tool(Web::new().allow_hosts(["docs.example.com"]));
+let agent = agent.agent(researcher);
+```
+
+The model hands the researcher a task, and the researcher works on it in a conversation of its own.
+Only its answer comes back. The pages it read do not fill the conversation with your customer.
+
+- Each agent has the tools you give it and no others. In the example, only the researcher can open
+  pages. To give both the same tool, give each a clone.
+- Without a `.model(...)`, it runs on the model of the agent above it. Another model has to be from
+  the same provider.
+- Both work in one session and one shell. To keep the other agent from writing in a workspace, give
+  it the same shell with `.read_only()`.
+- Its `.limits(...)` hold for each task. The limits of the agent above it hold for everything
+  together.
+- Handlers, hooks, keys, settings, and memory belong to the agent above it. If the other agent has
+  one of its own, no session opens, and the error names it.
+
+## See and change what it does
+
+Hooks are functions of yours that run at fixed points:
+
+```rust
+use servo_agent_sdk::{Before, Hooks};
+
+let agent = agent.hooks(
+    Hooks::new()
+        .tool_before(|at| async move {
+            println!("{}: {}", at.about, at.line);
+            Before::Continue
+        })
+        .tool_after(|at| async move {
+            let has_card = at.text.contains("card-number");
+            has_card.then(|| "This text had a card number in it.".to_owned())
+        })
+        .run_end(|at| async move {
+            println!("{} requests", at.usage.requests);
+        }),
+);
+```
+
+| Hook | Runs | Can return |
+|---|---|---|
+| `tool_before` | Before each line of the shell | `Before::Continue`, `Before::change(line)`, or `Before::deny(reason)` |
+| `tool_after` | Before the model reads what a line printed | `Some(text)` for the model to read instead, or `None` |
+| `model_before` | Before each request to the model | `Ok(())`, or `Err(reason)` to end the run |
+| `run_end` | When a run is over, before you get its result | Nothing |
+
+The first three also see what the other agents do, and `at.subagent` is true there. Each has
+`at.context::<Customer>()`, as a tool does.
+
+A hook has up to a minute. If it fails or takes longer, Servo stops what the hook was asked
+about: the line does not run, the model does not get the output, or the run ends.
+
+Do not rely on `tool_before` to forbid something, because one thing can be written as many
+different lines. Leave out the tool instead, or close the shell to it.
+
 ## Get an answer your code can use
 
-`ask_for` takes a type and holds the answer to its shape:
+`run_as` takes a type and holds the answer to its shape:
 
 ```rust
 #[derive(Deserialize, JsonSchema)]
@@ -269,18 +334,25 @@ struct Triage {
     summary: String,
 }
 
-let triage: Triage = session.ask_for("Triage this message: ...").await?;
+let result = session.run_as::<Triage>("Triage this message: ...").await?;
+if result.output.urgent {
+    println!("Call them: {}", result.output.summary);
+}
 ```
+
+`output` is the answer, here a `Triage`, and the text from a plain `run`. `usage` says what the run
+used: requests, tokens, and the cost where the price of the model is known. That includes its other
+agents.
 
 The model has to support structured output. Limits on a number, such as `range(min = 1)`, are
 told to the model but not checked, because some providers refuse them.
 
-To show progress, use `start`, and read what happens until the answer is there:
+To show progress, use `stream`, and read what happens until the result is there:
 
 ```rust
 use servo_agent_sdk::Event;
 
-let mut run = session.start("Where is order A-1001?").await?;
+let mut run = session.stream("Where is order A-1001?").await?;
 while let Some(event) = run.next().await {
     match event {
         Event::Text(more) => print!("{more}"),
@@ -288,18 +360,18 @@ while let Some(event) = run.next().await {
         _ => {}
     }
 }
-let answer = run.answer().await?;
+let result = run.result().await?;
 ```
 
 `Event::Again` means that a request failed and is sent once more, so the text since the last
 command comes again from its start.
 
-`run.interrupt()` stops it, along with the tool, the subagents, and the jobs that work on it.
+`run.interrupt()` stops it, along with the tool, the other agents, and the jobs that work on it.
 
 ## Limit what it spends
 
 Everybody who writes to your agent spends your money. One message ends after 50 requests to
-the model, counting those of its subagents. Set your own limits:
+the model, counting those of its other agents. Set your own limits:
 
 ```rust
 use std::time::Duration;
@@ -346,12 +418,14 @@ The `servo` program is under the
 
 ## Recap
 
-- `Agent::new(model)` describes an agent, and `session` opens a conversation with it.
+- `Agent::new(name)` describes an agent. `run` says one message to it, and `session` opens a
+  conversation.
 - Your functions are its commands. They run in your program, so check in them what the
   user may do.
-- The user comes from `session_with(...)`, never from an argument.
+- The user comes from the `.context(...)` of the session, never from an argument.
 - Your functions are commands in a sandboxed shell with an empty folder. `Shell::workspace`
   opens a folder of yours.
+- Other agents and hooks go on the same description, with `.agent(...)` and `.hooks(...)`.
 - 50 requests for each message is the default limit.
 
 ## Next

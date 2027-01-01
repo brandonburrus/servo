@@ -302,6 +302,20 @@ impl Role {
         self.may_have(offered, read_only)
     }
 
+    /// The names of those of `offered` that only the agents of the session have.
+    fn commands_below(&self, offered: &[RegisteredCommand]) -> Vec<String> {
+        let Some(described) = self.described() else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = offered
+            .iter()
+            .filter(|registered| registered.available())
+            .map(|registered| registered.spec().name.clone())
+            .collect();
+        names.retain(|name| described.has_below(name));
+        names
+    }
+
     /// Those of `offered` that the session has once they are there. An agent does with what
     /// it was started with.
     fn later_commands(
@@ -635,7 +649,7 @@ impl SessionPlan {
             commands,
             run_commands,
             later_commands,
-            hosted,
+            lent,
             prompt,
         } = offer(
             OfferInput {
@@ -671,7 +685,7 @@ impl SessionPlan {
         let hosting = Hosting::new(open.meta().id.clone(), depth, &workspace)
             .with_dir(open.dir())
             .with_faults(faults.clone())
-            .with_commands(hosted.clone())
+            .with_commands(lent.clone())
             .with_model(selector.clone())
             .with_reasoning(reasoning_selector.clone())
             .with_identity(identity.clone())
@@ -907,7 +921,7 @@ impl SessionPlan {
 
 /// Publish a refreshed plan to the session it reloads.
 pub(crate) struct Wired {
-    pub(crate) hosted: Vec<String>,
+    pub(crate) lent: Vec<String>,
     pub(crate) prompt: Prompt,
     pub(crate) redaction: RedactionBoundary,
     pub(crate) warnings: Vec<Warning>,
@@ -986,7 +1000,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         commands,
         run_commands,
         later_commands,
-        hosted,
+        lent,
         prompt,
     } = offer(
         OfferInput {
@@ -1040,7 +1054,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         approval
     };
     Ok(Wired {
-        hosted,
+        lent,
         prompt,
         redaction,
         warnings,
@@ -1068,7 +1082,8 @@ struct Offer {
     run_commands: Vec<RegisteredCommand>,
     /// Those that the session has once they are there.
     later_commands: Vec<RegisteredCommand>,
-    hosted: Vec<String>,
+    /// What its agents can have: what it has, and what only they get.
+    lent: Vec<String>,
     prompt: Prompt,
 }
 
@@ -1115,8 +1130,10 @@ fn offer(input: OfferInput<'_>, held: app::HeldTo) -> Result<Offer, Fail> {
     );
     let run_commands = role.run_commands(&offered, read_only);
     let later_commands = role.later_commands(&offered, read_only);
+    let below = role.commands_below(&offered);
     let commands = role.commands(offered, read_only);
     let hosted = names_of(&commands);
+    let lent = hosted.iter().cloned().chain(below).collect();
     let prompt = redaction.redact_prompt(&role.prompt(prepared, workspace, &hosted));
     let mut warnings = Vec::new();
     warnings.extend(app::budget_warning(&prompt));
@@ -1131,7 +1148,7 @@ fn offer(input: OfferInput<'_>, held: app::HeldTo) -> Result<Offer, Fail> {
         commands,
         run_commands,
         later_commands,
-        hosted,
+        lent,
         prompt,
     })
 }

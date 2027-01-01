@@ -39,7 +39,7 @@ impl fmt::Debug for Call {
 }
 
 impl Call {
-    /// What [`session_with`](super::Agent::session_with) was given, when that is a `C`.
+    /// What the session was given as its [context](super::Start::context), when that is a `C`.
     ///
     /// This is where the identity of a user belongs: an argument is written by the model, and
     /// so by whoever writes to it.
@@ -199,6 +199,19 @@ impl Tool {
 
     pub(super) fn told(&self) -> &DescribedTool {
         &self.told
+    }
+
+    /// Whether `other` is a clone of it.
+    pub(super) fn is(&self, other: &Self) -> bool {
+        let is_same = |one: Option<&Run>, other: Option<&Run>| match (one, other) {
+            (Some(one), Some(other)) => Arc::ptr_eq(one, other),
+            (None, None) => true,
+            _ => false,
+        };
+        let mut below = self.below.iter();
+        self.told == other.told
+            && is_same(self.run.as_ref(), other.run.as_ref())
+            && below.all(|(name, run)| is_same(Some(run), other.below.get(name)))
     }
 
     fn run_of(&self, subcommand: Option<&str>) -> Option<&Run> {

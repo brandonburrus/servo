@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio_util::sync::CancellationToken;
 
-use crate::protocol::connection::{CommandDone, RunCommand};
+use crate::protocol::connection::{CommandDone, HookAnswer, HookAt, RunCommand, RunHook};
 use crate::protocol::rpc::DescribedAgent;
 use crate::{Error, Result};
 
@@ -69,11 +69,14 @@ impl fmt::Debug for GivenAgent {
     }
 }
 
-/// A program that runs commands.
+/// A program that runs commands, and that is asked at its hooks.
 #[async_trait]
 pub trait CommandProgram: Send + Sync {
     /// Run one command, for as long as it takes.
     async fn run(&self, run: RunCommand) -> Result<CommandDone>;
+
+    /// Ask it at one of its hooks.
+    async fn hook(&self, run: RunHook) -> Result<HookAnswer>;
 
     /// Nobody waits for this call any more.
     fn cancel(&self, call: u64);
@@ -137,18 +140,7 @@ impl ProgramLink {
         arguments: Map<String, Value>,
         cancel: &CancellationToken,
     ) -> Result<CommandDone> {
-        let mut run = {
-            let mut linked = self.lock();
-            let Some((_, program)) = linked.programs.last().cloned() else {
-                let problem = "the program that has this command is not there".to_owned();
-                return Err(Error::Other(problem));
-            };
-            Run {
-                program,
-                call: linked.number(),
-                is_over: false,
-            }
-        };
+        let mut run = self.begin()?;
         let subcommand = subcommand.map(str::to_owned);
         let asked = RunCommand::new(run.call, command, subcommand, arguments);
         let Some(done) = cancel.run_until_cancelled(run.program.run(asked)).await else {
@@ -156,6 +148,34 @@ impl ProgramLink {
         };
         run.is_over = true;
         done
+    }
+
+    /// Ask the program at one of its hooks, about the session or, with `subagent`, one below it.
+    ///
+    /// # Errors
+    ///
+    /// When no program is there, it left, or it could not say.
+    pub async fn hook(&self, subagent: bool, at: HookAt) -> Result<HookAnswer> {
+        let mut run = self.begin()?;
+        let asked = RunHook::new(run.call, subagent, at);
+        let answer = run.program.hook(asked).await;
+        run.is_over = true;
+        answer
+    }
+
+    /// A call to the program that came last.
+    fn begin(&self) -> Result<Run> {
+        let mut linked = self.lock();
+        let Some((_, program)) = linked.programs.last().cloned() else {
+            return Err(Error::Other(
+                "the program of this agent is not there".to_owned(),
+            ));
+        };
+        Ok(Run {
+            program,
+            call: linked.number(),
+            is_over: false,
+        })
     }
 
     fn lock(&self) -> MutexGuard<'_, Linked> {

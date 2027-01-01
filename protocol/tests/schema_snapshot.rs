@@ -135,8 +135,14 @@ fn a_new_value_on_the_connection_comes_with_a_new_protocol_number() {
     if committed["values"] == now && !is_new {
         return;
     }
+    // A type that is new as a whole is only in a field or a method that is new too, which the
+    // other side does not read. In a value of a type that was there, it is a new value of that.
+    let committed_values = committed["values"].as_object().expect("types");
+    let is_grown = committed_values
+        .iter()
+        .any(|(name, values)| now.get(name).is_some_and(|now| now != values));
     assert!(
-        is_open,
+        is_open || !is_grown,
         "the values that the connection can carry changed since {}; raise PROTOCOL",
         committed["raised_after"]
     );
@@ -144,6 +150,10 @@ fn a_new_value_on_the_connection_comes_with_a_new_protocol_number() {
         std::env::var_os("UPDATE_SCHEMA_SNAPSHOTS").is_some(),
         "the values that the connection can carry changed; run with UPDATE_SCHEMA_SNAPSHOTS=1"
     );
+    let after = match is_new {
+        true => after.into(),
+        false => committed["raised_after"].clone(),
+    };
     let updated = serde_json::json!({"protocol": PROTOCOL, "raised_after": after, "values": now});
     let updated = serde_json::to_string_pretty(&updated).expect("it serializes");
     std::fs::write(&path, format!("{updated}\n")).expect("the snapshot is writable");

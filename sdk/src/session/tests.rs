@@ -253,11 +253,10 @@ async fn the_next_message_waits_for_an_interrupt_and_a_run_that_is_over_sends_no
         handle: "1".to_owned(),
         interrupts: Mutex::default(),
     });
-    let over = Run {
+    let over = RunStream {
         at: Arc::clone(&at),
+        id: SessionId::new("one"),
         turns: None,
-        answer: String::new(),
-        problem: None,
         ended: None,
     };
     over.interrupt();

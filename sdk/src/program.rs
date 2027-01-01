@@ -250,6 +250,12 @@ impl Program {
         self.say(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
     }
 
+    /// Say that the call `id` of the other side has no answer.
+    pub(super) fn refuse(&self, id: &Value, why: &str) {
+        let error = RpcError::with_code(-32000, why.to_owned());
+        self.say(&json!({"jsonrpc": "2.0", "id": id, "error": error}));
+    }
+
     fn say(&self, said: &Value) {
         if let Some(out) = &*locked(&self.out) {
             say_to(out, said.to_string());

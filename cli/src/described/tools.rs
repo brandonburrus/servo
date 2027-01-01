@@ -14,6 +14,7 @@ use servo_agent_plugin_sdk::{
 };
 use tokio::io::AsyncWriteExt as _;
 
+use super::hooks;
 use crate::answer::AnswerSchema;
 
 /// The id of the plugin. Nothing in a config is for it.
@@ -30,8 +31,9 @@ impl Plugin for Tools {
         Manifest::new(
             PLUGIN_ID,
             env!("CARGO_PKG_VERSION"),
-            "Runs the tools of the program that built the agent.",
+            "Runs the tools and the hooks of the program that built the agent.",
         )
+        .with_hook_timeout_s(hooks::TIMEOUT_S)
     }
 
     async fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
@@ -40,6 +42,7 @@ impl Plugin for Tools {
             let command = ToolCommand::new(tool, self.0.program().clone())?;
             registry.command(Arc::new(command));
         }
+        hooks::register(registry, &self.0);
         Ok(())
     }
 }

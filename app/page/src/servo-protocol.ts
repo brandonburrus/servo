@@ -2700,6 +2700,11 @@ export interface DescribedAgent {
   commands?: string[];
   /** Whether it reads the `AGENTS.md` of its workspace first. */
   context_files?: boolean;
+  /**
+   * Where the program wants to be asked, with
+   * `RunHook`. It holds for the `subagents` too.
+   */
+  hooks?: DescribedHook[];
   /** What the model reads first, in place of Servo's own introduction. */
   instructions?: string;
   /** The key of its provider. */
@@ -2710,6 +2715,11 @@ export interface DescribedAgent {
   memory?: DescribedMemory | null;
   /** The model it runs on, as `provider/model`. */
   model: string;
+  /**
+   * The commands, its tools among them, that only its `subagents` have. It is not offered them
+   * itself.
+   */
+  only_below?: string[];
   /** Settings by their key, such as `memory.approve`. They are all the config there is. */
   settings?: { [key: string]: JsonValue };
   /** The shell it has, whose folder is an empty one when nothing is said of it. */
@@ -2726,6 +2736,16 @@ export interface DescribedAgent {
   /** What it reads of the web with `fetch` and `search`. */
   web?: DescribedWeb | null;
 }
+
+/** A place where the program of an agent is asked. */
+export type DescribedHook =
+  /** A place where the program of an agent is asked. */
+  | "tool_before"
+  /** A place where the program of an agent is asked. */
+  | "tool_after"
+  /** A place where the program of an agent is asked. */
+  | "model_before"
+  | NewerWord;
 
 /**
  * Which notes the `memory` command of an agent has: those of one user, or those that all its
@@ -5527,6 +5547,62 @@ export interface Holder {
   /** Nothing when it has not said which it is. */
   pid?: number | null;
 }
+
+/** Go on as it is. */
+export interface HookAnswerContinue {
+  answer: "continue";
+}
+
+/** Go on with this line, or have the model read this text. */
+export interface HookAnswerChange {
+  answer: "change";
+  text: string;
+}
+
+/** Do not run the line, or end the run before the request. */
+export interface HookAnswerRefuse {
+  answer: "refuse";
+  reason: string;
+}
+
+/** What a hook of a program says. */
+export type HookAnswer =
+  | HookAnswerContinue
+  | HookAnswerChange
+  | HookAnswerRefuse;
+
+/** Before a line of `bash` runs, and before anybody is asked about it. */
+export interface HookAtToolBefore {
+  point: "tool_before";
+  /** What it does, in the model's words. */
+  about: string;
+  line: string;
+}
+
+/** After it ran, and before the model reads what it printed. */
+export interface HookAtToolAfter {
+  point: "tool_after";
+  /** Absent for one that was stopped. */
+  exit_code?: number | null;
+  /** Empty when it is not known. */
+  line: string;
+  text: string;
+}
+
+/** Before a request goes to the model. */
+export interface HookAtModelBefore {
+  point: "model_before";
+  /** How many messages the request has. */
+  messages: number;
+  /** As `provider/model`. */
+  model: string;
+}
+
+/** Where a hook of a program is asked, and about what. */
+export type HookAt =
+  | HookAtToolBefore
+  | HookAtToolAfter
+  | HookAtModelBefore;
 
 /** The text of a `BlockKind::Hook`. */
 export interface HookBlock {
@@ -10230,6 +10306,15 @@ export interface RunDoctor {
   cwd?: string | null;
 }
 
+/** Ask the program of this client, where its agent has a hook. */
+export interface RunHook {
+  at: HookAt;
+  /** What a `CancelCommand` names it by. Commands and hooks are counted together. */
+  call: number;
+  /** Whether it is about an agent that the session started, and not about the session. */
+  subagent?: boolean;
+}
+
 /** The run of a workflow that an agent was started for. */
 export interface RunOfWorkflow {
   /** What the workflow is started by. */
@@ -13429,6 +13514,7 @@ export interface AgentNotifications {
 export interface SessionQuestions {
   "browser.run": { params: RunBrowser; reply: BrowserDone };
   "command.run": { params: RunCommand; reply: CommandDone };
+  "hook.run": { params: RunHook; reply: HookAnswer };
   "ui.agent": { params: ShowAgent; reply: EmptyResult };
   "ui.ask": { params: AskParams; reply: AskResult };
   "ui.form": { params: FillIn; reply: FilledInputs };
