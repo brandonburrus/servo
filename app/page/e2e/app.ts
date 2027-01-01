@@ -71,11 +71,16 @@ export class App {
     if (hasProject) await app.box(FIELD);
     return app;
   }
-  /** Open the settings in a window of their own, beside this one. */
-  async settings(): Promise<App> {
+  /** Whether this window started a Servo. */
+  get hasServo() {
+    return this.host.child !== null;
+  }
+  /** Open the settings in a window of their own, beside this one. Without `isOpen` it is ready, and nobody sees it yet. */
+  async settings({ isOpen = true } = {}): Promise<App> {
     const host = new NodeHost(SERVO!, this.world.env, join(this.world.home, "app"));
     const shell = new Shell(host);
     shell.look = this.shell.look;
+    if (!isOpen) shell.settings = null;
     this.shell.windows.push(shell);
     shell.windows = this.shell.windows;
     const url = await shell.open();

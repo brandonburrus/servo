@@ -3,16 +3,15 @@ import type { Conversation } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import type { Place } from "../model/place";
 import { spelled } from "../model/seen";
+import { soonOr } from "../model/soon";
 import { useStore } from "../model/store";
 import { useBelow } from "./below";
 import { BranchButton } from "./Branch";
+import { Bar, Coming } from "./Coming";
 import { Icon, Ui } from "./icons";
 import { JobsButton } from "./JobList";
 import { PullOptions, usePullHere } from "./PullEdit";
 import { MenuItem, SessionItems, useMenuKeys } from "./RowMenu";
-
-/** The longest that the menu waits before it opens, in milliseconds. */
-const WAITS = 400;
 
 /** At the right over the conversation, in one group: its jobs, its branch, and everything else that can be done with it. */
 export function TopGroup({ at, desk, place }: { at: Conversation; desk: Desk; place: Place }) {
@@ -30,15 +29,19 @@ export function TopGroup({ at, desk, place }: { at: Conversation; desk: Desk; pl
   // An agent has no pull request of its own.
   const own = agent ? null : pull;
   const close = () => setOpen(null);
-  // The menu keeps its rows while it is open.
-  const listed = useRef(own);
+  const [isSeeking, setSeeking] = useState(false);
+  // The menu keeps its rows while it is open, but for the one that it still looks for.
+  const listed = useRef<typeof own | undefined>(own);
   const wasOpen = useRef(false);
-  if (open !== "more" || !wasOpen.current) listed.current = own;
+  if (open !== "more" || !wasOpen.current || listed.current === undefined) listed.current = isSeeking ? undefined : own;
   wasOpen.current = open === "more";
   const offer = listed.current;
   const opens = async () => {
-    // Whether there is something to create a pull request for is mostly known. Otherwise the menu waits a moment for it.
-    if (!agent && at.canPull && at.merging.hasWork === null) await Promise.race([at.merging.seeksWork(), new Promise((done) => setTimeout(done, WAITS))]);
+    // Whether there is something to create a pull request for is mostly known. Otherwise the menu looks for it.
+    if (!agent && at.canPull && at.merging.hasWork === null) {
+      setSeeking(true);
+      await soonOr(at.merging.seeksWork().finally(() => setSeeking(false)));
+    }
     setOpen("more");
   };
   const pick = (does: () => void) => () => { close(); does(); };
@@ -63,6 +66,12 @@ export function TopGroup({ at, desk, place }: { at: Conversation; desk: Desk; pl
           {...keys} className={`glass pop tr ${open === "more" ? "on" : ""}`} role="menu" aria-label="More" inert={open !== "more"}
           style={{ position: "absolute", top: 0, left: 0, width: 236, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 4, outline: "none" }}
         >
+          {offer === undefined && (
+            <>
+              <Coming label="Looking for changes"><div className="opt"><Bar w={15} h={15} r={5} /><Bar w={128} /></div></Coming>
+              <div className="sepl" />
+            </>
+          )}
           {offer && !offer.isMaking && (
             <>
               <MenuItem name={offer.name} icon={offer.icon} pick={pick(offer.go)} />

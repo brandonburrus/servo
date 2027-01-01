@@ -23,6 +23,7 @@ fn main() {
             "prefer",
             "fonts",
             "open_settings",
+            "settings_opened",
             "settings_changed",
             "write_message",
             "show",

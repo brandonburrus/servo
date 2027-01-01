@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type Conversation, type Tab, TABS, tabOf, widgetOf } from "../model/conversation";
 import type { Host } from "../model/host";
 import type { Place } from "../model/place";
-import { hasRoomForPanel, QUESTION, type Room, panelBeside, panelMost, SIDEBAR } from "../model/room";
+import { hasRoomForPanel, QUESTION, type Room, panelBeside, panelMost } from "../model/room";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { sentence } from "../model/words";
@@ -34,7 +34,9 @@ const ICONS = { Workflow: "workflow", Files: "files", Changes: "file-diff", Term
 const TabIcon = ({ of }: { of: keyof typeof ICONS | null }) => of === "Workflow" ? <FlowIcon size={14} /> : <Ui of={of ? ICONS[of] : "widget"} size={14} />;
 
 /** The side panel, which can also take the whole window. The conversation keeps its place under it. */
-export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSide, look, opensFormatted, showsIgnored, showIgnored, flipWide, hide }: {
+export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSide, side, look, opensFormatted, showsIgnored, showIgnored, flipWide, hide }: {
+  /** How wide the sidebar is, 0 while it is hidden. */
+  side: number;
   /** What the colors and the fonts are now. */
   look: string;
   showsIgnored: boolean; showIgnored: (is: boolean) => void;
@@ -64,16 +66,17 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
   const beside = question?.is === "beside" ? question.width : 0;
   const drag = (event: React.PointerEvent) =>
     dragEdge(event, own.current!.offsetWidth, (to) => {
-      const most = beside ? panelMost(window.innerWidth, hasSide, beside) : Math.max(WIDTH.small, window.innerWidth - (hasSide ? SIDEBAR : 0) - TALK.least);
+      const most = beside ? panelMost(window.innerWidth, side, beside) : Math.max(WIDTH.small, window.innerWidth - side - TALK.least);
       const next = Math.min(most, Math.max(WIDTH.least, to));
       setWidth(next);
       return next;
     }, (last) => localStorage.setItem("panel", String(last)));
-  const left = width === null ? SIDEBAR + TALK.usual : (hasSide ? SIDEBAR : 0) + TALK.least;
+  // As wide as at first, it is the same with the sidebar and without it.
+  const left = width === null ? `var(--sw) - ${TALK.usual}px` : `${hasSide ? "var(--sw)" : "0px"} - ${TALK.least}px`;
   const isShown = isOpen && hasRoomForPanel(window.innerWidth);
   const wideName = isWide ? "Back to the conversation" : tab === "Browser" ? "Browse in the whole window" : "Review in the whole window";
-  const usual = beside ? panelBeside(width ?? WIDTH.usual, hasSide, beside) : `min(${width ?? WIDTH.usual}px, max(${WIDTH.small}px, 100vw - ${left}px))`;
-  const whole = `calc(100vw - ${(hasSide ? 288 : 16) + beside}px)`;
+  const usual = beside ? panelBeside(width ?? WIDTH.usual, hasSide, beside) : `min(${width ?? WIDTH.usual}px, max(${WIDTH.small}px, 100vw - ${left}))`;
+  const whole = `calc(100vw - ${hasSide ? "var(--sw)" : "0px"} - ${16 + beside}px)`;
   // A page of the browser lies over the app, so it comes back once the question is out of its way.
   const [isClear, setClear] = useState(!isCovered);
   useEffect(() => {

@@ -1,6 +1,8 @@
 import { type CSSProperties, createContext, createElement, useContext } from "react";
 import drawn from "../design/icons.json";
+import guides from "../design/guides.json";
 import logos from "../design/logos.json";
+import servers from "../design/server-logos.json";
 import spaces from "../design/spaces.json";
 import ui from "../design/ui.json";
 import work from "../design/work.json";
@@ -44,8 +46,11 @@ export function Line({ d, size = 16, stroke = 1.5, color, low = 0 }: {
     </svg>
   );
 }
-export const Ui = ({ of, ...rest }: { of: keyof typeof ui; size?: number; stroke?: number; color?: string }) => (
-  <Line d={ui[of]} {...rest} />
+/** The name of an icon: one of the app, or the one that a subject has in the docs and beside its command. */
+export type IconName = keyof typeof ui | keyof typeof guides;
+const drawnIn: Record<IconName, string> = { ...guides, ...ui };
+export const Ui = ({ of, ...rest }: { of: IconName; size?: number; stroke?: number; color?: string }) => (
+  <Line d={drawnIn[of]} {...rest} />
 );
 
 /** The colors that a workspace can have, and where the design keeps each. */
@@ -96,12 +101,15 @@ export const NoLogo = ({ size = 14 }: { size?: number }) => <Ui of="server" size
 export function Logo({ provider, size = 14 }: { provider: string; size?: number }) {
   const found = Object.entries(logos).find(([name]) => provider.toLowerCase().startsWith(name.toLowerCase()));
   if (!found) return provider ? <NoLogo size={size} /> : null;
-  return (
-    <svg
-      aria-hidden width={size} height={size} viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd"
-      style={{ flex: "none" }}
-    >
-      <path d={found[1]} />
-    </svg>
-  );
+  return <Mark d={found[1]} size={size} />;
 }
+const Mark = ({ d, size }: { d: string; size: number }) => (
+  <svg aria-hidden width={size} height={size} viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd" style={{ flex: "none" }}>
+    <path d={d} />
+  </svg>
+);
+
+/** The logo of what an MCP server is for, which `logoOf` finds, or that of MCP. */
+export const ServerLogo = ({ of, size = 19 }: { of: string | null; size?: number }) => (
+  <Mark d={Object.entries(servers).find(([name]) => name === of)?.[1].d ?? logos.MCP} size={size} />
+);

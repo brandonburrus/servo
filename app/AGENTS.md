@@ -29,6 +29,9 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
   into a line, so they go through `sentence` or `told` in `page/src/model/words.ts`, and `Problem` does it by itself. Names stay as they are. `screens*.test.ts` find
   what begins small.
 - **A warning or an error has an icon**, `triangle-alert`, and no dot.
+- **Every click and key shows something within 40 ms, also when Servo is slow.** What has to be asked for opens at once with its shape from `page/src/ui/Coming.tsx`, or waits for `soonOr` in
+  `page/src/model/soon.ts`, and never longer. `page/e2e/feedback.test.ts` holds the page to it: a new page, menu, or command gets a line there. `shell/test/speed.py` measures the real app on a Mac.
+- **The settings window is made before it is asked for, and closing it only hides it.** Its page hears `opens`.
 - **A spinner says that a session works, and never that something loads.** What loads has its shape from `page/src/ui/Coming.tsx`, `?wait=<call>` keeps a scene waiting for that
   call, and `parts.test.ts` lists the files that may draw a spinner.
 

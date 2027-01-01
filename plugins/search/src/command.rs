@@ -112,6 +112,8 @@ pub(crate) struct SearchCommand {
     pub(crate) known: Arc<Known>,
     /// Reads a variable of Servo's own environment.
     pub(crate) variable: fn(&str) -> Option<String>,
+    /// The service of the program whose agent this is, which is then the only one.
+    pub(crate) given: Option<Access>,
 }
 
 /// Why a call printed no results.
@@ -243,6 +245,9 @@ impl SearchCommand {
         session: &dyn SessionOps,
         held: &Held,
     ) -> Option<std::result::Result<Access, NotSetUp>> {
+        if let Some(given) = &self.given {
+            return Some(Ok(given.clone()));
+        }
         let started = self.configured(&self.settings).await;
         if !matches!(started, Some(Ok(Access::Trial)) | None) {
             return started;

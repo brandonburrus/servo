@@ -10,7 +10,7 @@ use servo_agent_sdk::{
 };
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
-use crate::pages::{self, OPTIONS};
+use crate::pages::{self, FIXED_OPTIONS, OPTIONS};
 use crate::render;
 use crate::start::{Agents, Options};
 use crate::transcript::{self, View};
@@ -25,6 +25,40 @@ const USAGE: &str = "usage: agent start [options] \"<task>\"
        agent send  <id> \"<message>\"
        agent stop  <id>...
        agent transcript <id> [--tail N] [--full]";
+
+const FIXED_USAGE: &str = "usage: agent start --agent <name> [options] \"<task>\"
+       agent list  [--all] [--json]
+       agent send  <id> \"<message>\"
+       agent stop  <id>...
+       agent transcript <id> [--tail N] [--full]";
+
+/// What `--help` prints where only some agents can be started, as they are defined.
+fn fixed_help() -> String {
+    format!(
+        "{FIXED_USAGE}
+
+Run `agent <subcommand> --help` for one of them.
+
+An agent is another session. It has its own conversation and one task, and its last
+message is its answer. It does not see this conversation, so put everything it needs
+into the task.
+
+`agent start` prints the agent's id and returns at once. The answer reaches this
+session by itself when the agent ends: at the next model request if a turn is
+running, otherwise as a new turn. The task is one argument, or standard input when
+there is no argument.
+
+To wait for agents, you can safely end your turn: each answer starts a new one. To have
+several answers arrive together, run `wake` first, with their ids or with
+`--only agents`.
+
+Options of start:
+{FIXED_OPTIONS}
+
+Exit codes: 0 on success, 2 when a command cannot be read or is refused, 1 for any
+other failure."
+    )
+}
 
 /// What `--help` prints.
 fn help() -> String {
@@ -83,8 +117,10 @@ impl AgentCommand {
 #[async_trait]
 impl Command for AgentCommand {
     fn spec(&self) -> CommandSpec {
-        pages::pages().into_iter().fold(
-            CommandSpec::new("agent", SUMMARY, help()),
+        let is_fixed = self.agents.is_fixed;
+        let help = if is_fixed { fixed_help() } else { help() };
+        pages::pages(is_fixed).into_iter().fold(
+            CommandSpec::new("agent", SUMMARY, help),
             |spec, (name, help)| spec.with_subcommand(name, help),
         )
     }
@@ -125,7 +161,7 @@ impl Command for AgentCommand {
         if self.spec().subcommand_help(argv).is_some() {
             return CommandEffect::Session;
         }
-        match parse(argv) {
+        match self.read(argv) {
             Ok(Request::Start { .. } | Request::Send { .. }) => CommandEffect::Acts,
             Ok(Request::List { .. } | Request::Stop { .. } | Request::Transcript { .. }) => {
                 CommandEffect::Session
@@ -150,11 +186,16 @@ impl Command for AgentCommand {
             return Ok(1);
         };
         let session = session.as_ref();
-        let request = match parse(&invocation.argv) {
+        let request = match self.read(&invocation.argv) {
             Ok(request) => request,
             Err(problem) => {
                 let problem = session.redact_text(&problem);
-                say(io.stderr(), &format!("agent: {problem}\n{USAGE}\n")).await;
+                let usage = if self.agents.is_fixed {
+                    FIXED_USAGE
+                } else {
+                    USAGE
+                };
+                say(io.stderr(), &format!("agent: {problem}\n{usage}\n")).await;
                 return Ok(2);
             }
         };
@@ -179,6 +220,17 @@ fn exit_code(error: &Error) -> i32 {
 }
 
 impl AgentCommand {
+    /// What `argv` asks for. Options that nobody has here are refused when it is started.
+    fn read(&self, argv: &[String]) -> std::result::Result<Request, String> {
+        let request = parse(argv)?;
+        if let Request::Start { options, .. } = &request
+            && !self.agents.is_fixed
+        {
+            options.check()?;
+        }
+        Ok(request)
+    }
+
     async fn answer(
         &self,
         request: Request,
@@ -415,7 +467,6 @@ fn parse_start(args: &[String]) -> std::result::Result<(Options, Option<String>)
             options.take(arg, || args.next().cloned())?;
         }
     }
-    options.check()?;
     Ok((options, task))
 }
 

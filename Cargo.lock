@@ -4065,6 +4065,7 @@ dependencies = [
  "futures",
  "portable-pty",
  "regex",
+ "schemars 1.2.3",
  "serde",
  "serde-saphyr",
  "serde_json",

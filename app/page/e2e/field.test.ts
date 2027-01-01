@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import { FIELD, inApp, wait } from "./app";
 
@@ -115,4 +117,75 @@ test("moves no letter sideways while more is typed", () =>
         before = now;
       }
     }
+  }));
+
+test("the arrows go through what was sent before, as in the terminal, and back to what was typed", () =>
+  inApp({ replies: [{ text: "One." }, { text: "Two." }] }, async (app) => {
+    const { page } = app;
+    const shows = (text: string) => expect.poll(async () => (await app.field()).text).toBe(text);
+    // The terminal keeps its prompts in the same file.
+    writeFileSync(join(app.world.home, ".servo/history"), "from the terminal\n");
+    await app.send("first");
+    await app.says("One.");
+    await page.type("second");
+    await page.press("Shift", "Enter");
+    await page.type("of two lines");
+    await page.press("Enter");
+    await app.says("Two.");
+    await page.type("a draft");
+    await page.press("Up");
+    await shows("second\nof two lines");
+    // The caret is at its end, so it goes up in the prompt first.
+    await page.press("Up");
+    await shows("second\nof two lines");
+    await page.press("Up");
+    await shows("first");
+    await page.press("Up");
+    await shows("from the terminal");
+    await page.press("Up");
+    await shows("from the terminal");
+    for (const text of ["first", "second\nof two lines", "a draft", "a draft"]) {
+      await page.press("Down");
+      await shows(text);
+    }
+    await page.type(" goes on");
+    await shows("a draft goes on");
+
+    // It is written down for the next time, and a new session has it too.
+    await page.press("Control", "a");
+    await page.press("Backspace");
+    await app.again();
+    await page.press("Up");
+    await shows("second\nof two lines");
+  }));
+
+test("the arrows go through the lines of a long text first", () =>
+  inApp({ replies: [{ text: "One." }] }, async (app) => {
+    const { page } = app;
+    const long = "words that wrap ".repeat(14).trim();
+    await app.send(long);
+    await app.says("One.");
+    await page.type(`${long} again`);
+    await page.press("Up");
+    expect((await app.field()).text).toBe(`${long} again`);
+    await page.press("Up");
+    await page.press("Up");
+    await expect.poll(async () => (await app.field()).text).toBe(long);
+  }));
+
+test("typing leaves what is there as it is", () =>
+  inApp({}, async (app) => {
+    const { page } = app;
+    await page.type("Some words ");
+    await page.run((css) => {
+      const own = window as never as { redrawn: number };
+      own.redrawn = 0;
+      new MutationObserver((all) => { for (const it of all) own.redrawn += it.addedNodes.length + it.removedNodes.length; }).observe(document.querySelector(css)!, { childList: true, subtree: true });
+    }, FIELD);
+    await page.type("and more, with *some* `code`");
+    await page.run(() => ((window as never as { redrawn: number }).redrawn = 0));
+    await page.type(" and then only words that go on for a while");
+    // The first letter gets a place of its own behind the code.
+    expect(await page.run(() => (window as never as { redrawn: number }).redrawn)).toBeLessThan(5);
+    expect((await app.field()).text).toBe("Some words and more, with *some* `code` and then only words that go on for a while");
   }));

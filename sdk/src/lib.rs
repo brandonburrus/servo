@@ -42,6 +42,8 @@ macro_rules! with_fields {
 mod admin;
 #[cfg(feature = "plugin")]
 pub use admin::*;
+#[cfg(feature = "agent")]
+pub mod agent;
 #[cfg(feature = "plugin")]
 mod agent_sources;
 #[cfg(feature = "plugin")]
@@ -109,6 +111,10 @@ pub use context::*;
 mod context_sources;
 #[cfg(feature = "plugin")]
 pub use context_sources::*;
+#[cfg(feature = "plugin")]
+mod described;
+#[cfg(feature = "plugin")]
+pub use described::*;
 #[cfg(feature = "plugin")]
 mod diagram;
 #[cfg(feature = "plugin")]

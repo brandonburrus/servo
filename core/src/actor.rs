@@ -103,7 +103,11 @@ enum Call {
         reply: mpsc::UnboundedSender<Result<Answered>>,
     },
     /// Cancel the turn that is running, if one is.
-    Interrupt { reply: oneshot::Sender<Result<()>> },
+    Interrupt {
+        /// Whether the run that began with a message ends too.
+        run: bool,
+        reply: oneshot::Sender<Result<()>>,
+    },
     /// Ask another model, from the end of the turn that is running.
     SetModel {
         spec: String,
@@ -1007,8 +1011,8 @@ fn check_terms(input: &Input, terms: &RunTerms) -> Result<()> {
     } else if input.send_id.is_some() {
         // It would be written down as one that waits, without its terms.
         "a message that a run begins with has no send_id"
-    } else if terms.output_schema.is_some() || terms.approve.is_some() {
-        "a run in a session that is open already has no output_schema and no approve"
+    } else if terms.approve.is_some() {
+        "a run in a session that is open already has no approve"
     } else {
         return Ok(());
     };
@@ -1467,6 +1471,19 @@ impl SessionOps for Driven {
     }
 }
 
+impl Driven {
+    async fn interrupt_as(&self, run: bool) -> Result<()> {
+        // Refused like a send: a command that reaches back for the session it runs
+        // inside would cancel the very turn waiting for it.
+        reached_itself(&self.hosted.id())?;
+        let (reply, answer) = oneshot::channel();
+        if self.calls.send(Call::Interrupt { run, reply }).is_err() {
+            return Err(gone(&"the session"));
+        }
+        answer.await.map_err(|_| gone(&"the session"))?
+    }
+}
+
 #[async_trait]
 impl SessionDriver for Driven {
     async fn ask(&self, task: &str) -> Result<String> {
@@ -1828,14 +1845,11 @@ impl SessionDriver for Driven {
     }
 
     async fn interrupt(&self) -> Result<()> {
-        // Refused like a send: a command that reaches back for the session it runs
-        // inside would cancel the very turn waiting for it.
-        reached_itself(&self.hosted.id())?;
-        let (reply, answer) = oneshot::channel();
-        if self.calls.send(Call::Interrupt { reply }).is_err() {
-            return Err(gone(&"the session"));
-        }
-        answer.await.map_err(|_| gone(&"the session"))?
+        self.interrupt_as(false).await
+    }
+
+    async fn interrupt_run(&self) -> Result<()> {
+        self.interrupt_as(true).await
     }
 
     async fn wait_idle(&self) -> Result<TurnOutcome> {
@@ -3039,6 +3053,14 @@ async fn turns(
         if matches!(pending.source, TurnSource::Mail) && !session.agents().mail().waiting() {
             continue;
         }
+        // Nor one that a run which was given up still had to come.
+        let is_own = matches!(
+            pending.source,
+            TurnSource::Mail | TurnSource::Developer { .. }
+        );
+        if is_own && session.run_was_given_up() {
+            continue;
+        }
         match run(session, pending, mailbox, desk, watch, interrupt).await {
             Ran::Turn(reason) => {
                 last = reason;
@@ -3156,6 +3178,10 @@ async fn run(
         &turn,
         matches!(source, TurnSource::User | TurnSource::Retry),
     );
+    if session.run_is_unwanted() {
+        cancel_source.set(CancelCause::RunInterrupted);
+        cancel.cancel();
+    }
     let time = session.run_time();
 
     let mut left = false;
@@ -3325,6 +3351,9 @@ async fn run(
     {
         session.run_is_quiet();
     }
+    if cancel_source.get() == CancelCause::RunInterrupted {
+        session.run_interrupted();
+    }
     if ended == Ended::WithError {
         attention.stopped();
     }
@@ -3411,9 +3440,12 @@ fn serve_while_running(
 ) -> Option<Call> {
     let queue = desk.queue;
     match admitted(call, true, queue)? {
-        Call::Interrupt { reply } => {
+        Call::Interrupt { run, reply } => {
             // Interrupting an idle turn is not an error, and this one is running.
-            cancel_source.set(CancelCause::Interrupt);
+            cancel_source.set(match run {
+                true => CancelCause::RunInterrupted,
+                false => CancelCause::Interrupt,
+            });
             cancel.cancel();
             queue.give_back();
             let _ = reply.send(Ok(()));
@@ -3775,8 +3807,11 @@ async fn serve_idle(
         }
         // Nothing is running, so nothing is cancelled: a frontend's cancel button
         // lands here without knowing what the session was doing.
-        Call::Interrupt { reply } => {
+        Call::Interrupt { run, reply } => {
             queue.give_back();
+            if run {
+                session.run_interrupted();
+            }
             let _ = reply.send(Ok(()));
             Served::Continue
         }

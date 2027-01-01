@@ -1,10 +1,9 @@
 import type { CSSProperties, ReactNode } from "react";
-import { type Side, layAt } from "./Tree";
 import { Ui } from "./icons";
 
 /**
  * What stands where something is read: its shape, in bars. A spinner says that a session works, so nothing that
- * loads has one. It comes late, so what is there at once never flashes.
+ * loads has one. It comes 20 ms late (`SOON`), so what is there at once never flashes.
  */
 export function Coming({ label, className = "", style, children }: { label: string; className?: string; style?: CSSProperties; children: ReactNode }) {
   return <div className="soon" role="status" aria-label={label}><div aria-hidden className={`sk ${className}`} style={style}>{children}</div></div>;
@@ -55,16 +54,6 @@ export const ComingTree = ({ label }: { label: string }) => (
       <div key={n} className="row nd" style={{ "--depth": depth } as CSSProperties}><span style={{ width: 12, flex: "none" }} /><Bar w={15} h={15} r={5} /><Bar w={w} /></div>
     ))}
   </Coming>
-);
-
-/** The tree with a file beside it, or under it. */
-export const ComingFiles = ({ label, side, hasTree }: { label: string; side: Side; hasTree: boolean }) => (
-  <div style={layAt(side)}>
-    {hasTree && <div className={`flc ${side === "above" ? "above" : "beside"}`}><ComingTree label={label} /></div>}
-    <div className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", paddingTop: 34 }}>
-      <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)" }}><ComingText isCode label="Reading the file" /></div>
-    </div>
-  </div>
 );
 
 /** The button that reads something again. What it has read stays, and its arrows fade in and out meanwhile. */

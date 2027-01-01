@@ -22,6 +22,7 @@ use super::Ids;
 use super::owner::{Answer, Given, Nobody, OwnerRequests, Waiting};
 use super::review::{Reviewed, Reviews};
 use crate::background::JobPass;
+use crate::child::Reach;
 use crate::dispatch::{Caller, Dispatcher, Origin};
 use crate::events::Emitter;
 use crate::hooks::{HookChain, Verdict};
@@ -212,6 +213,8 @@ pub(crate) struct Gate {
     pub(crate) read_only: bool,
     /// The one command that the model can run, when the session was started like that.
     pub(crate) only: Option<Arc<str>>,
+    /// Which commands need no question.
+    pub(crate) reach: Reach,
     pub(crate) reviews: Reviews,
 }
 
@@ -281,12 +284,13 @@ impl Gate {
 
     async fn examined(
         &self,
-        around: Surroundings,
+        mut around: Surroundings,
         cancel: &CancellationToken,
         may_model_only: bool,
         line: Option<String>,
         look: impl FnOnce(&Policy, &Surroundings) -> Examined + Send + 'static,
     ) -> Option<Examined> {
+        around.offered = self.reach == Reach::Offered;
         let policy = self.permissions.policy();
         let may_run_unread = !policy.in_use() && !may_model_only;
         let read_only = policy.allowance(AllowedBy::ReadOnly);
@@ -831,6 +835,28 @@ impl Checkpoint {
                 .admit_only(caller, (argv, stdin), around(), cancel)
                 .await;
         }
+        if !is_the_owners
+            && let Some((name, words)) = argv.split_first()
+            && let Some(command) = self.around.hosted.get(name)
+            && command.always_asks(words)
+        {
+            if !live {
+                return Err("the command that started it is over".to_owned());
+            }
+            // No answer opens what a rule closes.
+            let answers = self.gate.permissions.follow_answers();
+            let examined = self.gate.examine_command(argv, around(), cancel).await;
+            if let Some(examined) = examined
+                && examined.verdict() == PermissionVerdict::Deny
+            {
+                return self
+                    .settled(caller, argv, (examined, answers), around(), cancel)
+                    .await;
+            }
+            return self
+                .ask_about(caller, command.as_ref(), (argv, stdin), around(), cancel)
+                .await;
+        }
         if live && (is_the_owners || caller.has_settled(argv)) {
             return Ok(());
         }
@@ -850,10 +876,21 @@ impl Checkpoint {
             )));
         }
         if examined.verdict() == PermissionVerdict::Ask && caller.refused.load(Ordering::SeqCst) {
-            return Err(
-                "the user refused this job already, so it is not asked for again".to_owned(),
-            );
+            return Err(REFUSED_ALREADY.to_owned());
         }
+        self.settled(caller, argv, (examined, answers), around, cancel)
+            .await
+    }
+
+    /// What becomes of `argv` once it is `examined`.
+    async fn settled(
+        &self,
+        caller: &Caller,
+        argv: &[String],
+        (examined, answers): (Examined, watch::Receiver<()>),
+        around: Surroundings,
+        cancel: &CancellationToken,
+    ) -> Result<(), String> {
         // The call is not using its time while the owner decides.
         let _pause = caller
             .call_id
@@ -926,7 +963,26 @@ impl Checkpoint {
         if effect == CommandEffect::Session {
             return Ok(());
         }
+        self.ask_about(caller, command.as_ref(), (argv, stdin), around, cancel)
+            .await
+    }
+
+    /// Ask the owner about this one call, with what it was given in view, whatever the rules
+    /// and the mode say.
+    async fn ask_about(
+        &self,
+        caller: &Caller,
+        command: &dyn servo_agent_sdk::Command,
+        (argv, stdin): (&[String], &[u8]),
+        around: Surroundings,
+        cancel: &CancellationToken,
+    ) -> Result<(), String> {
+        let redact = |text: &str| self.gate.desk.redaction.redact_text(text);
+        if caller.refused.load(Ordering::SeqCst) {
+            return Err(REFUSED_ALREADY.to_owned());
+        }
         let line = shown(argv);
+        let words = argv.get(1..).unwrap_or_default();
         let preview = command.preview(words, stdin).await;
         let preview = preview.map_err(|error| redact(&error.to_string()))?;
         let preview = preview.unwrap_or_else(|| {
@@ -960,6 +1016,9 @@ impl Checkpoint {
             Settled::Runs(_) => Ok(()),
             Settled::Refused(refusal) => {
                 let told = not_run(&refusal.reason);
+                if caller.origin == Origin::Job && refusal.by_owner {
+                    caller.refused.store(true, Ordering::SeqCst);
+                }
                 self.gate.permissions.note_unanswered(refusal);
                 Err(told)
             }
@@ -967,6 +1026,9 @@ impl Checkpoint {
         }
     }
 }
+
+/// What a job reads that asks for something after a refusal.
+const REFUSED_ALREADY: &str = "the user refused this job already, so it is not asked for again";
 
 /// Whether `line` is the command `only` of this session, written out and nothing else.
 fn is_only(line: &str, only: &str, around: &Surroundings) -> bool {

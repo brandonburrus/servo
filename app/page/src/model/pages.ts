@@ -4,6 +4,8 @@ import { type Look, type LookChange, OWN_FONT, POINTS, SYSTEM_FONTS, faceOf, sol
 import { type Listing, choicesOf, usable } from "./listing";
 import { type Rule, type RuleKind, Settings } from "./settings";
 import type { Browsers } from "./browsers";
+import type { IconName } from "../ui/icons";
+import { agentsPage, pluginsPage, serversPage, storagePage } from "./own-pages";
 import { short, spelled } from "./seen";
 import { PLACES } from "./widgets";
 import { MODES, ago, capital, cost, effortName, sentence, sized, told as inWords } from "./words";
@@ -23,6 +25,11 @@ export type Control =
   | Listed
   | Numbered
   | { is: "key"; at: string | undefined }
+  | { is: "text"; at: string; hint?: string; isSecret?: boolean; set: (text: string) => void }
+  /** A text of several lines, which has the whole row. */
+  | { is: "area"; at: string; hint?: string; isCode?: boolean; set: (text: string) => void }
+  /** A name with its value, such as a header. `null` takes it out. */
+  | { is: "pair"; name: string; value: string; hint: string; isSecret: boolean; isKept: boolean; set: (to: { name?: string; value?: string; isSecret?: boolean } | null) => void }
   | { is: "range"; at: number; from: number; to: number; set: (value: number) => void };
 /** A number that is typed. */
 export interface Numbered {
@@ -50,7 +57,11 @@ export interface Row {
   warn?: string;
   provider?: string;
   isCode?: boolean;
-  icon?: "app-window" | "key-round" | "lock-keyhole" | "globe" | "noentry" | "cookie" | "newer" | "triangle-alert";
+  /** What it runs or connects to, in a line of its own. */
+  code?: string | undefined;
+  icon?: IconName;
+  /** The MCP server that it is about, by the logo of what it is for, or `null` for that of MCP. */
+  server?: string | null;
   /** The icon stands for something to look at. */
   isWarning?: boolean;
   /** The workspace that it is about, by its icon. */
@@ -87,16 +98,18 @@ export interface Page {
   name: string;
   /** Its logo stands in the place of an icon. */
   logo?: string;
-  icon: "settings" | "palette" | "bell" | "brain-cog" | "graph-star" | "shield" | "wallet" | "globe" | "widget";
+  icon: IconName;
+  /** It begins a new part of the list. */
+  isApart?: boolean;
   groups: Group[];
   /** What there is to know about the whole page. */
   foot?: string;
   /** The button beside its title. */
   act?: { name: string; run: () => void };
 }
-export type PageId = "general" | "look" | "notices" | "browser" | "browsers" | "widgets" | "models" | "providers" | "permissions" | "budgets" | "github";
+export type PageId = "general" | "look" | "notices" | "browser" | "browsers" | "widgets" | "models" | "providers" | "permissions" | "budgets" | "github" | "agents" | "plugins" | "mcp" | "storage";
 /** What a page is asked for with, and the page it is. One provider's own page is `provider/<name>`. */
-export const PAGES: readonly PageId[] = ["general", "look", "notices", "browser", "browsers", "widgets", "models", "providers", "permissions", "budgets", "github"];
+export const PAGES: readonly PageId[] = ["general", "look", "notices", "browser", "browsers", "widgets", "models", "providers", "permissions", "budgets", "github", "agents", "plugins", "mcp", "storage"];
 
 const RULES: Choice[] = [
   { id: "allow", name: "Allow" }, { id: "ask", name: "Ask" }, { id: "deny", name: "Deny" },
@@ -145,9 +158,23 @@ export function since(now: Date): { day: string; week: string; month: string } {
   return { day, week: monday.toISOString().slice(0, 10), month: `${day.slice(0, 7)}-01` };
 }
 
-/** Every page with what it shows now. */
-export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) => void, now = new Date()): Page[] {
-  /** What every row of a setting in Servo's config has. */
+/** What a model is called, by its `provider/model`. */
+export function modelName(it: Settings, model: string): string {
+  const [provider, ...id] = model.split("/");
+  const found = it.offers?.providers.find((one) => one.name === provider)?.models.find((one) => one.id === id.join("/"));
+  return found?.display_name ?? (id.join("/") || model);
+}
+/** The models to choose from, with the one that is set even when no provider lists it. */
+export function modelsOf(it: Settings, at: string, first?: Choice): Choice[] {
+  const all = choicesOf(it.offers?.providers ?? [], at, (one) => it.called(one.name));
+  const other = at && at !== first?.id && !all.some((one) => one.id === at)
+    ? [{ id: at, name: modelName(it, at), provider: at.split("/")[0]!, group: it.called(at.split("/")[0]!) }] : [];
+  return [...(first ? [first] : []), ...other, ...all];
+}
+
+/** The rows of settings in Servo's config. */
+export function rowsOf(it: Settings) {
+  /** What every one has. */
   const kept = (key: string, label: string, help?: string) => {
     const by = it.decidedBy(key);
     const refusal = it.refusal(key);
@@ -165,19 +192,24 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     is: "switch", on: (it.value(key) ?? or) === true, set: (on) => it.set(key, on),
   });
 
+  const limit = (key: string, label: string, step: number, help?: string): Row => ({
+    ...kept(key, label, help),
+    control: {
+      is: "number", at: (it.value(key) as number | undefined) ?? null, none: "No limit", from: 0, step,
+      ...(key.endsWith(".cost") ? { unit: "$" as const } : {}), set: (value) => it.set(key, value),
+    },
+  });
+  return { kept, pick, flip, limit };
+}
+export type RowsOf = ReturnType<typeof rowsOf>;
+
+/** Every page with what it shows now. */
+export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) => void, now = new Date()): Page[] {
+  const as = rowsOf(it);
+  const { kept, pick, flip, limit } = as;
   const known = it.offers?.providers ?? [];
-  const nameOf = (model: string) => {
-    const [provider, ...id] = model.split("/");
-    const found = known.find((one) => one.name === provider)?.models.find((one) => one.id === id.join("/"));
-    return found?.display_name ?? (id.join("/") || model);
-  };
-  const models = (at: string, first?: Choice): Choice[] => {
-    const all = choicesOf(known, at, (one) => it.called(one.name));
-    // One that no provider lists is still what is set.
-    const other = at && at !== first?.id && !all.some((one) => one.id === at)
-      ? [{ id: at, name: nameOf(at), provider: at.split("/")[0]!, group: it.called(at.split("/")[0]!) }] : [];
-    return [...(first ? [first] : []), ...other, ...all];
-  };
+  const nameOf = (model: string) => modelName(it, model);
+  const models = (at: string, first?: Choice) => modelsOf(it, at, first);
   const role = (key: string, label: string, none: string, help?: string): Row => {
     const at = String(it.value(key) ?? NONE);
     return {
@@ -436,7 +468,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
         };
       }),
       {
-        id: "provider/", label: it.providers?.length ? "Another provider" : "A provider", act: { name: "Add", go: "provider/" },
+        id: "provider/", icon: "plus", label: it.providers?.length ? "Another provider" : "A provider", act: { name: "Add", go: "provider/" },
         bad: refused && inWords(refused),
       },
     ],
@@ -524,13 +556,6 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
       help: all?.isPartial ? "Without models whose price isn’t known" : undefined,
     };
   };
-  const limit = (key: string, label: string, step: number, help?: string): Row => ({
-    ...kept(key, label, help),
-    control: {
-      is: "number", at: (it.value(key) as number | undefined) ?? null, none: "No limit", from: 0, step,
-      ...(key.endsWith(".cost") ? { unit: "$" as const } : {}), set: (value) => it.set(key, value),
-    },
-  });
   const budgets: Group[] = [
     {
       name: "Spent", rows: [
@@ -564,15 +589,19 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
       foot: "A widget runs in the sandbox. It can’t answer permission questions, read keys, or send a message for you.",
       ...(it.widgets.all?.unavailable == null ? { act: { name: "New widget", run: () => it.host.writeMessage("/widgets new ") } } : {}),
     },
-    { id: "models", name: "Models", icon: "brain-cog", groups: modelRows },
-    { id: "providers", name: "Providers", icon: "graph-star", groups: providers },
-    { id: "permissions", name: "Permissions", icon: "shield", groups: permissions },
-    { id: "budgets", name: "Budgets", icon: "wallet", groups: budgets },
+    { id: "models", name: "Models", icon: "graph-star", isApart: true, groups: modelRows },
+    { id: "providers", name: "Providers", icon: "route-arrow-right", groups: providers },
+    { id: "permissions", name: "Permissions", icon: "check-check", groups: permissions },
+    { id: "budgets", name: "Budgets", icon: "gauge", groups: budgets },
     // The page itself is drawn by hand. This is what a search finds.
     {
       id: "github", name: "GitHub", icon: "settings", logo: "GitHub",
       groups: [{ name: "", rows: [{ id: "github", label: "Account", help: "Sign in, and which repositories Servo can see", act: { name: "Show", go: "github" } }] }],
     },
+    { id: "agents", name: "Agents", icon: "bot", isApart: true, groups: agentsPage(it, as) },
+    { id: "plugins", name: "Plugins", icon: "cpu", groups: pluginsPage(it, as) },
+    { id: "mcp", name: "MCP servers", icon: "cpu", logo: "MCP", groups: serversPage(it) },
+    { id: "storage", name: "Storage", icon: "hard-drive", isApart: true, groups: storagePage(it, as) },
   ];
 }
 

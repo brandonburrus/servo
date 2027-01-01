@@ -111,3 +111,6 @@ jobs:
       - name: Bring things to it from other apps, and drag a file out
         if: ${{ !cancelled() }}
         run: '"$RUNNER_TEMP/python/bin/python" app/shell/test/services.py app/shell/target/release/bundle/macos/Servo.app'
+      - name: Measure how soon it answers
+        if: ${{ !cancelled() }}
+        run: '"$RUNNER_TEMP/python/bin/python" app/shell/test/speed.py app/shell/target/release/bundle/macos/Servo.app'

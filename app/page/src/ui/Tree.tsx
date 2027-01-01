@@ -5,6 +5,7 @@ import { Named } from "../model/named";
 import { useStore } from "../model/store";
 import type { Node } from "../model/tree";
 import { spelled } from "../model/seen";
+import { Bar, Coming, ComingText, ComingTree } from "./Coming";
 import { dragEdge } from "./grip";
 import { FileIcon } from "./FileIcon";
 import { Icon, Ui } from "./icons";
@@ -21,6 +22,16 @@ export const layAt = (side: Side): CSSProperties => ({
   flex: 1, minHeight: 0, display: "flex", flexDirection: side === "above" ? "column" : side === "right" ? "row-reverse" : "row", gap: 6, padding: "0 8px 8px",
   ["--tree" as string]: localStorage.getItem(WIDE) ?? undefined,
 });
+
+/** The tree with a file beside it, or under it. */
+export const ComingFiles = ({ label, side, hasTree }: { label: string; side: Side; hasTree: boolean }) => (
+  <div style={layAt(side)}>
+    {hasTree && <div className={`flc ${side === "above" ? "above" : "beside"}`}><ComingTree label={label} /></div>}
+    <div className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", paddingTop: 34 }}>
+      <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)" }}><ComingText isCode label="Reading the file" /></div>
+    </div>
+  </div>
+);
 
 /** How wide the owner made the files, in every part of the panel that has them. */
 const WIDE = "tree-width";
@@ -136,6 +147,9 @@ export function Tree({ nodes, chosen, isAbove, choose, keep, fold, markOf, isUns
     <Shown search={search?.of}>
       {nodes.map((it) => {
         if (it.kind === "note") return <div key={it.path} className="row nd note" style={{ "--depth": it.depth } as React.CSSProperties}><span style={{ width: 12, flex: "none" }} /><span className="cut">{it.name}</span></div>;
+        if (it.kind === "coming") return (
+          <Coming key={it.path} label={it.name}><div className="row nd" style={{ "--depth": it.depth } as React.CSSProperties}><span style={{ width: 12, flex: "none" }} /><Bar w={15} h={15} r={5} /><Bar w={86} /></div></Coming>
+        );
         const isFolder = it.kind === "folder";
         const mark = markOf(it);
         const shut = it.kind === "file" ? it.shut : undefined;

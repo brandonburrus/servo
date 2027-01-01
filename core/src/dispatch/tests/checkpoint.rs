@@ -9,6 +9,7 @@ use servo_agent_sdk::{
 use super::*;
 use crate::ask_user::AskUser;
 use crate::background::Passes as _;
+use crate::child::Reach;
 use crate::config::{CommandRule, PermissionsConfig};
 use crate::external_command::ExternalCommand;
 use crate::permissions::{LineInput, ModelOnlyPlace, Permissions, Surroundings};
@@ -43,6 +44,10 @@ impl Command for Tool {
 
     fn has_model_only(&self) -> bool {
         true
+    }
+
+    fn always_asks(&self, argv: &[String]) -> bool {
+        argv.first().is_some_and(|word| word == "pay")
     }
 
     fn has_network(&self) -> bool {
@@ -100,7 +105,7 @@ impl World {
                 Some(home.path().join("bin")),
                 &registered(vec![
                     Arc::new(Tool),
-                    Arc::new(AskUser),
+                    Arc::new(AskUser::default()),
                     Arc::new(Wake),
                     probe(),
                 ]),
@@ -125,6 +130,7 @@ impl World {
             },
             agent: None,
             only: only.map(Into::into),
+            reach: Reach::default(),
             seat: None,
             hooks: crate::HookChain::new(
                 &[],
@@ -388,6 +394,106 @@ async fn a_line_that_is_not_the_one_command_of_the_session_is_refused_before_it_
     let (around, cancel) = (world.around.clone(), CancellationToken::new());
     let runs = world.gate.examine("tool act", around, &cancel).await;
     assert_eq!(runs.expect("read").verdict(), PermissionVerdict::Allow);
+}
+
+#[tokio::test]
+async fn the_commands_of_a_described_agent_run_without_a_question() {
+    let mut world = World::new(&config(PermissionMode::Manual, &[]), true);
+    world.gate.reach = Reach::Offered;
+    for line in [
+        "tool act 'a b'",
+        "tool act <<'END'\n$(ls)\nEND",
+        "tool act | tool act",
+    ] {
+        let cancel = CancellationToken::new();
+        let runs = world.gate.examine(line, world.around.clone(), &cancel);
+        let runs = runs.await.expect("it is read");
+        assert_eq!(runs.verdict(), PermissionVerdict::Allow, "{line}");
+    }
+    // Anything beside them is for the mode.
+    for line in [
+        "touch file",
+        "tool act; touch file",
+        "tool start -- touch file",
+    ] {
+        let cancel = CancellationToken::new();
+        let asks = world.gate.examine(line, world.around.clone(), &cancel);
+        let asks = asks.await.expect("it is read");
+        assert_eq!(asks.verdict(), PermissionVerdict::Ask, "{line}");
+    }
+}
+
+#[tokio::test]
+async fn a_command_that_always_asks_asks_for_each_call_in_every_mode() {
+    let allows = config(PermissionMode::All, &[("*", PermissionVerdict::Allow)]);
+    let world = World::new(&allows, true);
+    let scope = world.model_call(&["tool pay 5"]);
+    let held = token(scope.env());
+    let answering = async {
+        let id = world.question().await;
+        let answered = world.owner.resolve_permission(&id, PermissionAnswer::Once);
+        answered.expect("pending");
+    };
+    let (ran, ()) = tokio::join!(world.invoke("tool pay 5", &held), answering);
+    assert!(ran.expect("it ran").contains("ran pay 5"));
+
+    let nobody = World::new(&allows, false);
+    let scope = nobody.model_call(&["tool pay 5"]);
+    let ran = nobody.invoke("tool pay 5", &token(scope.env())).await;
+    assert!(ran.is_err(), "{ran:?}");
+    let ran = nobody.invoke("tool other", &token(scope.env())).await;
+    assert!(ran.is_ok(), "{ran:?}");
+}
+
+#[tokio::test]
+async fn an_entry_stops_a_command_that_always_asks_without_a_question() {
+    let entries = [("tool pay", PermissionVerdict::Deny)];
+    let world = World::new(&config(PermissionMode::All, &entries), true);
+    let scope = world.model_call(&[]);
+    let ran = world.invoke("tool pay 5", &token(scope.env())).await;
+    assert!(ran.expect_err("refused").contains("refused by the entry"));
+    assert_eq!(world.questions(), 0);
+}
+
+#[tokio::test]
+async fn a_job_does_not_ask_twice_for_a_command_that_always_asks() {
+    let world = World::new(&config(PermissionMode::All, &[]), true);
+    let passes = JobPasses {
+        read_only: false,
+        permissions: Arc::clone(&world.permissions),
+        dispatcher: Arc::downgrade(&world.dispatcher),
+    };
+    let job = passes.issue(None);
+    let held = token(&job.env);
+    let refusing = async {
+        let id = world.question().await;
+        let no = PermissionAnswer::deny(None);
+        let answered = world.owner.resolve_permission(&id, no);
+        answered.expect("the question is pending");
+    };
+    let (ran, ()) = tokio::join!(world.invoke("tool pay 5", &held), refusing);
+    assert!(ran.expect_err("refused").contains("the user refused"));
+    let again = world.invoke("tool pay 6", &held).await;
+    assert!(again.expect_err("refused").contains("refused this job"));
+    assert_eq!(world.questions(), 1);
+}
+
+#[tokio::test]
+async fn a_name_that_a_shell_answers_itself_is_not_the_command_of_the_agent() {
+    let mut world = World::new(&config(PermissionMode::Manual, &[]), true);
+    world.gate.reach = Reach::Offered;
+    let mut around = world.around.clone();
+    let mut hosted = (*around.hosted).clone();
+    for name in ["command", "time"] {
+        hosted.insert(name.to_owned(), Arc::new(Tool));
+    }
+    around.hosted = hosted.into();
+    for line in ["command touch file", "time touch file"] {
+        let cancel = CancellationToken::new();
+        let read = world.gate.examine(line, around.clone(), &cancel).await;
+        let read = read.expect("it is read");
+        assert_eq!(read.verdict(), PermissionVerdict::Ask, "{line}");
+    }
 }
 
 #[tokio::test]

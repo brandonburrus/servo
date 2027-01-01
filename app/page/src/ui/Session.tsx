@@ -37,7 +37,8 @@ import { Offered } from "./Offered";
 import { Grow } from "./Parts";
 import { type Reader, reader } from "./reader";
 import { FixKey } from "./Start";
-import { Message, RowView, Told, wholes } from "./Rows";
+import { Message, RowView, wholes } from "./Rows";
+import { Told } from "./Told";
 import { Sheets } from "./Sheets";
 import { Under } from "./Under";
 import { WidgetLines } from "./Widgets";
@@ -303,7 +304,7 @@ function FirstPage({ at }: { at: Conversation }) {
 }
 
 /** The shape of a conversation: what was asked, and an answer. */
-const ComingTalk = () => (
+export const ComingTalk = () => (
   <Coming label="Reading the conversation" className="skv">
     <Bar w="46%" h={44} r={18} />
     <div><Bar w="94%" /><Bar w="88%" /><Bar w="61%" /></div>
@@ -376,6 +377,13 @@ function Box({ at, desk, place, offers, isAsking }: {
     // The second press of a double click may already have begun a new name.
     if (!isNaming()) field.current?.focus();
   }, [at, place.fieldCalls]);
+  // The terminal can have sent more meanwhile.
+  useEffect(() => {
+    const read = () => desk.prompts.read();
+    read();
+    window.addEventListener("focus", read);
+    return () => window.removeEventListener("focus", read);
+  }, [at]);
   useEffect(() => {
     at.putsNames = (names) => field.current!.insert(names);
     at.toField = () => field.current?.focus();
@@ -465,6 +473,10 @@ function Box({ at, desk, place, offers, isAsking }: {
                 else at.stop();
                 return true;
               }
+              const by = { ArrowUp: -1, ArrowDown: 1 }[event.key] as -1 | 1 | undefined;
+              // An answer is not a prompt.
+              if (by && !answers && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey)
+                return field.current!.isOnEdge(by, at.isRecalled) && at.recalls(by);
               if (event.key !== "Enter" || event.shiftKey || event.altKey) return false;
               send(event.metaKey ? otherWay(at.usualWay) : undefined);
               return true;

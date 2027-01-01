@@ -1462,6 +1462,7 @@ async fn open(lineage: &Lineage, agent: &Sealed<Agent>) -> Result<Arc<Open>> {
         agents: below.unwrap_or_default(),
         read_only: recorded.read_only,
         only_command: None,
+        reach: parent.reach,
         max_depth: Some(recorded.max_depth),
         agent: agent.named_below(lineage),
         top: Some(lineage.hosting.top()),

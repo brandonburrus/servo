@@ -1416,6 +1416,14 @@ impl Fail {
         Self { code, ..self }
     }
 
+    /// The same with another way out.
+    pub(crate) fn hinting(self, hint: impl Into<String>) -> Self {
+        Self {
+            hint: hint.into(),
+            ..self
+        }
+    }
+
     /// What a command that failed by it exits with.
     pub(crate) fn code(&self) -> u8 {
         self.code

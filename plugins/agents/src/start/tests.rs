@@ -385,3 +385,79 @@ fn a_program_is_no_definition_for_a_run_or_a_step() {
     let why = refusal(with_programs(None).for_step(&step));
     assert!(why.contains("another program"), "{why}");
 }
+
+fn in_code(settings: serde_json::Value, defined: &[DescribedSubagent]) -> Agents {
+    let config = crate::testing::config(settings, servo_agent_sdk::HostContext::new());
+    Agents::defined_in_code(&config, defined).unwrap()
+}
+
+#[test]
+fn an_agent_of_a_program_starts_as_it_is_defined_and_no_other_does() {
+    let mut limits = SpendLimits::default();
+    limits.requests = Some(5);
+    let writer = DescribedSubagent::new("writer", "Writes.", "You write.")
+        .with_model(Some("a/b".to_owned()))
+        .with_commands(Some(vec!["read".to_owned()]))
+        .with_limits(limits)
+        .with_read_only(true);
+    let reader = DescribedSubagent::new("reader", "Reads.", "You read.");
+    let agents = in_code(json!({}), &[writer, reader]);
+    let spec = |args: &[&str]| agents.spec(&fake(0), options(args).unwrap(), "go".to_owned());
+
+    let started = spec(&[
+        "--agent",
+        "writer",
+        "--max-requests",
+        "9",
+        "--max-tokens",
+        "7",
+    ])
+    .unwrap();
+    assert_eq!(started.system_prompt.as_deref(), Some("You write."));
+    assert_eq!(started.instructions, None);
+    assert_eq!(started.model.as_deref(), Some("a/b"));
+    assert_eq!(started.limits.requests, Some(5), "it cannot be raised");
+    assert_eq!(started.limits.tokens, Some(7));
+    assert!(started.read_only);
+    let CommandFilter::Globs(commands) = &started.commands else {
+        panic!("{:?}", started.commands);
+    };
+    assert_eq!(commands, &["read", "!agent"], "it starts none itself");
+    let lower = spec(&["--agent=writer", "--max-requests=2"]).unwrap();
+    assert_eq!(lower.limits.requests, Some(2));
+
+    for (args, why) in [
+        (
+            &["--name", "x"][..],
+            "needs --agent with one of reader, writer",
+        ),
+        (&["--agent", "critic"], "there is reader, writer"),
+        (&["--agent", "codex"], "there is reader, writer"),
+        (&["--agent", "writer", "--model", "c/d"], "no --model here"),
+        (
+            &["--agent", "writer", "--effort", "high"],
+            "no --effort here",
+        ),
+        (&["--agent", "writer", "--worktree"], "no --worktree here"),
+        (&["--agent", "writer", "--read-only"], "no --read-only here"),
+        (&["--fork"], "no --fork here"),
+    ] {
+        let said = refusal(spec(args));
+        assert!(said.contains(why), "{args:?}: {said}");
+    }
+    let below = agents.spec(
+        &fake(1),
+        options(&["--agent=reader"]).unwrap(),
+        "go".to_owned(),
+    );
+    assert!(refusal(below).contains("cannot start an agent"));
+}
+
+#[test]
+fn agents_of_a_program_can_start_others_when_it_says_so() {
+    let reader = DescribedSubagent::new("reader", "Reads.", "You read.");
+    let agents = in_code(json!({"max_depth": 2}), &[reader]);
+    let options = options(&["--agent=reader"]).unwrap();
+    let spec = agents.spec(&fake(0), options, "go".to_owned()).unwrap();
+    assert_eq!(spec.commands, CommandFilter::All);
+}

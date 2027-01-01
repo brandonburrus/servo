@@ -173,6 +173,7 @@ async fn a_line_that_cannot_be_read_is_said_where_it_would_be_asked_about() {
 
 fn surroundings() -> Surroundings {
     Surroundings {
+        offered: false,
         dir: PathBuf::from("/work/app"),
         checkout: PathBuf::from("/work/app"),
         workspace: PathBuf::from("/work/app"),

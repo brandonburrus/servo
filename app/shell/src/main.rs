@@ -39,6 +39,7 @@ fn main() {
         .manage(opened::Opened::default())
         .manage(brought::Waits::default())
         .manage(commands::Saves::default())
+        .manage(look::Opened::default())
         .manage(terminals::Terminals::default())
         // A page that starts again knows nothing of the terminals it had.
         .on_page_load(|page, load| {
@@ -69,6 +70,7 @@ fn main() {
             commands::prefer,
             commands::fonts,
             commands::open_settings,
+            commands::settings_opened,
             commands::settings_changed,
             commands::write_message,
             commands::show,
@@ -122,6 +124,11 @@ fn main() {
                 WindowEvent::CloseRequested { api, .. } if window.label() == look::MAIN => {
                     api.prevent_close();
                     let _ = window.hide();
+                }
+                // Making it takes long, so it is there for the next time.
+                WindowEvent::CloseRequested { api, .. } if window.label() == look::SETTINGS => {
+                    api.prevent_close();
+                    let _ = look::close_settings(window);
                 }
                 // Full screen begins and ends with one.
                 WindowEvent::Resized(_) => {

@@ -34,7 +34,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S978** — Show the repository's pull requests in the panel, and one with its checks, reviews, comments, and files. Hand a failed check or a comment to the session, and start a session from one.
   - [x] **S1067** — Create a session's pull request with one click, as a draft or with Auto-Merge and its options, change its reviewers, labels, and text, see why a check failed, and read its artifacts ([ADR-0166](../../adr/0166-the-app-changes-pull-requests-for-the-owner.md)).
   - [x] **S979** — Show all sessions, or those of one workspace, on a page with a search, filters, and groups, and act on several at once. Hide the terminal's sessions until the owner asks for them.
-  - [ ] **S980** — Add, look at, update, and remove Agent Plugins and MCP servers in the settings, with everything that config has for a server.
+  - [x] **S980** — Add, look at, update, and remove Agent Plugins and MCP servers in the settings, with everything that config has for a server.
   - [ ] **S881** — Show what a session cost and the budget it has, side questions, and the backup model at work. Fork with a choice of files, bring a fork's changes over, and show what storage takes and what is new.
   - [ ] **S879** — Draw GitHub's Markdown with `mermaid` diagrams in replies and in files, which open formatted or as source.
   - [ ] **S724** — Notify the owner with actions, where a command that is shown whole and stays in the sandbox can be approved once.

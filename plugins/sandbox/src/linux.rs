@@ -353,7 +353,14 @@ impl Executor for LinuxExecutor {
             .map(|own| self.layout.plugin_state(own))
             .transpose()?;
         let (mut view, watched) = match &self.layout.only {
-            Some(only) => (View::closed(&self.layout, only), Vec::new()),
+            Some(only) => {
+                let mut view = View::closed(&self.layout, only, &spec);
+                let watched = match only.in_workspace {
+                    true => self.places.add_to(&mut view, &self.layout, &spec, &[])?,
+                    false => Vec::new(),
+                };
+                (view, watched)
+            }
             None => {
                 let mut view =
                     View::new(&self.layout, &spec, own_state.as_deref(), online, &folders);

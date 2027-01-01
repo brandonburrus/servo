@@ -22,6 +22,18 @@ pub(super) struct Patience {
     /// How long the terminal that the host was started for has to arrive. It can be killed
     /// before it does.
     pub(super) first: Duration,
+    /// Whether the session ends with whoever has it, however that goes and whatever is in the
+    /// session. Nobody else would come back to it.
+    pub(super) owned: bool,
+}
+
+impl Patience {
+    /// That of the agent of a program, which is there or is gone.
+    pub(super) const OF_A_PROGRAM: Self = Self {
+        empty: Duration::ZERO,
+        first: Duration::from_secs(5),
+        owned: true,
+    };
 }
 
 impl Default for Patience {
@@ -29,6 +41,7 @@ impl Default for Patience {
         Self {
             empty: Duration::from_secs(10 * 60),
             first: Duration::from_secs(60),
+            owned: false,
         }
     }
 }
@@ -91,6 +104,7 @@ impl Staying {
         let mut empty: Option<Empty> = None;
         // Whether what the user wants done for the terminal that was lost last is done.
         let mut settled = false;
+        let begun = Instant::now();
         loop {
             // Somebody else ended it. What it is served with can be held for longer, by the
             // session that it took the place of.
@@ -105,7 +119,11 @@ impl Staying {
             if now.surfaces > 0 {
                 (empty, settled) = (None, false);
             } else {
-                if now.left == Some(Left::Lost) && !settled {
+                let gone = match self.patience.owned {
+                    true => now.left.is_some() || begun.elapsed() >= self.patience.first,
+                    false => now.left == Some(Left::Lost),
+                };
+                if gone && !settled {
                     match self.lost().await {
                         Lost::Ends(reason, last) => return (reason, last),
                         Lost::GoesOn => settled = true,
@@ -132,7 +150,7 @@ impl Staying {
 
     /// How long a session stays that is empty and that no surface shows.
     fn stays(&self, (used, _): &Done, now: Attendance) -> Duration {
-        let Patience { empty, first } = self.patience;
+        let Patience { empty, first, .. } = self.patience;
         match (now.left, used) {
             (Some(_), true) => empty,
             // There is nothing in it to come back to.
@@ -169,7 +187,11 @@ impl Staying {
     /// Do what the user wants done when the last terminal is lost.
     async fn lost(&mut self) -> Lost {
         let asked = Arc::clone(&self.on_disconnect);
-        let wanted = tokio::task::spawn_blocking(move || asked()).await;
+        let wanted = match self.patience.owned {
+            // The user's config is not about the agent of a program.
+            true => Ok(OnDisconnect::Stop),
+            false => tokio::task::spawn_blocking(move || asked()).await,
+        };
         if self.attendance.borrow().surfaces > 0 {
             return Lost::NotAlone;
         }

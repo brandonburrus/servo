@@ -3,7 +3,7 @@ import type { Folders } from "../model/folders";
 import type { Looks } from "../model/look";
 import { rootOf } from "../model/look";
 import { useStore } from "../model/store";
-import { useLight } from "./App";
+import { useLight } from "./light";
 import { ComingRows } from "./Coming";
 import { Dialog } from "./Dialog";
 import { Icon, Ui } from "./icons";

@@ -47,7 +47,7 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 2, agents and jobs (`S1014`, built) | The tree of agents in the panel, the conversation of one with messages and stop, and the background jobs with their output |
 | 3, chats and projects (`S871`, built) | [Chats](#chats) without a workspace, making one a project, and [new projects](#a-new-project) |
 | 3, pull requests (`S883`, `S978`, `S1067`, built) | The pull requests of a workspace in the panel, their state in the sidebar and the branch menu, `Create from…`, and signing in to GitHub |
-| 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, `Notifications`, `Widgets`, and `GitHub` are built |
+| 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, `Notifications`, `Widgets`, `GitHub`, `Agents`, `Plugins`, `MCP servers`, and `Storage` are built |
 | 5, the menu bar (`S725`, built) | The item in the menu bar and the quick window, without starting the app at login |
 | 5, outside the window | Approving a command from a notification, and dictation |
 | 6, widgets (`S1063`, built) | [Widgets](widgets.md#in-the-mac-app) in the window, the question before one is on, and their page in the settings |
@@ -58,7 +58,7 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 Until it carries its own, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds.
 Until the rest of the settings, forks, and storage have their own places, each of their commands opens its page in a dialog, and `/cost` opens the inspector at `Cost and time`. `/branch` and `/worktree` open the branch menu, or their page where there is no branch. `/config` opens the settings window.
 Of the changes, pictures side by side are not there, nor the way from a file to the step that changed it. A file opens in the editor at its start.
-Of the pull requests, the files of one commit alone are not there. The sidebar has the bolt of Auto-Merge only for sessions that were opened since the app started. A file that `⌘K` finds opens in `Files`, or in the editor while no session is in view, and a match in a conversation opens the session there. A workspace's page in the settings has its look and its folder.
+Of the pull requests, the files of one commit alone are not there. The sidebar has the bolt of Auto-Merge only for sessions that were opened since the app started. A file that `⌘K` finds opens in `Files`, or in the editor while no session is in view, and a match in a conversation opens the session there. A workspace's page in the settings has its look, its folder, and its agents and MCP servers. `Skills` has no page yet, since `servo rpc` has no calls about them.
 A turn that failed offers `Try again`, `Compact and try again` when the conversation no longer fits the model, or `Fix key…` when the provider refused the key. That one opens the provider's form over the session. The other buttons that lead to the settings come with them.
 
 ## The window
@@ -110,9 +110,12 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   [session's budget](#cost-and-budget) is planned below them.
 - **Windows and tabs** are the system's own. A session can be open in several windows. The app opens
   where it was left. The window is as large as the screen lets it be until the owner gives it another size or place, which is kept.
-- **A window appears with something in it.** The main one waits up to 0.7 s for its sessions and conversation, and then shows the logo. The settings wait up to
-  0.4 s, and then show the shape of their page. One whose page never draws appears after 5 s.
-  Nobody sees a window until its page is painted.
+- **Every click and key shows something within 40 ms**, a skeleton where the rest takes longer. That holds for windows, pages, menus, folders, sessions, and commands,
+  and however slow Servo is. An answer that comes within 20 ms has no skeleton before it.
+- **The main window appears with the shape of its sidebar and conversation**, and with the logo when its sessions take longer than 0.7 s. It is seen once that is painted, and after 5 s at the latest.
+- **The windows of the settings and of the quick window are made before anybody asks for them**, since macOS needs most of the time to make one. That of the settings is made a second after the main window is there,
+  opens without a movement, and stays ready when it is closed. The first time it shows the shape of its page while its `servo rpc` starts. That one goes on, so later all of it is there at once. Closing the
+  settings takes them back to their first page and drops what was typed. They load only what they draw, not the whole app.
 - **Closing a window stops nothing.** Quitting while sessions work names them and asks: `Leave them
   working`, which `Return` gives, `Stop them`, or `Cancel`. A session that is also open in a
   terminal is always left. Logging out and restarting for an update leave everything without asking.
@@ -132,6 +135,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   of `Needs you`, [all sessions](#all-sessions), the search, the menu bar, and notifications. One that the owner
   continues in the app is shown from then on. A session whose [source](rpc.md#about-sessions) is `run`, or that has none, counts as the terminal's.
 - **A workspace can leave the sidebar** with `Remove from Sidebar` in its context menu. Nothing of it is deleted, and opening the folder brings it back.
+- **Its right edge drags**, from 200 to 480 points wide, as long as the conversation keeps its room. The width stays for the next start, and a double click goes back to the usual 272.
 - **At the top are the button for a new session**, a pen on a square, and under it a field that opens [the search](#search-everything).
 - **The button for a new session opens a menu**: `New Session` (`⌘N`), `New Project…` (`⇧⌘N`), and `Open Folder…` (`⌘O`). It is the same while the sidebar is hidden.
   The `+` of a workspace starts a session there at once. A new session never opens the panel when it was closed.
@@ -372,10 +376,10 @@ opens the session there, with the field of `⌘F` open on the longest word that 
   [light of the message field](#the-light-of-the-message-field). With `Reduce motion` nothing travels.
 
 - **A spinner says that a session works**, or something that belongs to one, such as a job or a program in a terminal. What loads has a skeleton instead: gray bars in the shape of what comes,
-  which fade a little in and out. It shows only after a quarter of a second, so what is there at once doesn't flash, and `Reduce motion` keeps it still. What is read again stays as it is
+  which fade a little in and out. It shows after 20 ms, so what is there at once doesn't flash, and `Reduce motion` keeps it still. What is read again stays as it is
   while the arrows of its button fade in and out, and a wait for somebody, such as GitHub's answer to a sign-in, is said in words that do. The checks of a pull request run on GitHub, so one that runs has a still icon.
 
-**While the app starts**, the window shows Servo's logo in dots with a little depth, as
+**When the app takes longer than 0.7 s to start**, the window shows Servo's logo in dots with a little depth, as
 [the terminal draws it](../DESIGN.md): white, or in the text's color in light mode, fading to teal at the lower right.
 It is as large, as dim, and as slow as there: 384 points, one sway in 16 seconds, and one turn in 60. `Loading` pulses below it, until the sessions are there. With `Reduce motion` both are still.
 
@@ -416,7 +420,9 @@ How these pages work:
   a message field that gets lower leave room, which what comes next fills. When a row in the middle grows, what is above it moves up.
   A card that opens takes the text up with it, so it never covers the last line.
 - **Sending a message moves nothing**, wherever the owner has scrolled to.
-- **The view glides** as a reply grows, and does not go down line by line.
+- **The view glides** as a reply grows, and does not go down line by line. The owner's own scrolling always wins: the first small turn up leaves the end, and
+  the view is not moved again until they are back there.
+- **A word stays on its line** while a reply grows. Only its last parts are read and drawn again, however long it is.
 - **A conversation opens at its end.** Nothing scrolls there, also when its messages, pictures, or diagrams come a moment later.
 - **The scroller reaches from below the title to the bottom of the window**, whatever room there is past the end. Its knob is
   8 points wide, 11 under the pointer, and never shorter than 56. It shows while the owner scrolls and while the pointer is at
@@ -509,8 +515,10 @@ How these pages work:
   a mention with the file's name and the line numbers. Selected text goes as exactly those words, and is named as a part of its lines. The message field has the focus after that, with the caret at the end. The model gets the lines [as the owner
   saw them](terminal-attachments.md#lines-of-a-file), with the path and the numbers.
 - **Waiting messages** are listed above the field, and can be edited or taken back.
-- **Prompts are recalled** with the up arrow in an empty field, and on through older ones while the
-  recalled text is unchanged, from the history that the terminal shares.
+- **Prompts are recalled** with the up and down arrows, from the history that the terminal shares. In text that the owner
+  wrote, the arrows move through its lines first, and only on from the first or the last one. A recalled prompt that is unchanged counts as
+  one line where it only wraps. One that was changed is a new text, which the arrows bring back like any other. Down past the newest prompt brings back what was being written, with its attachments. While a question is answered there, the arrows only move the caret.
+- **What is typed stays where it is.** A letter changes only the piece of text that it is in, and macOS suggests nothing inline.
 
 
 ### Commands in the conversation
@@ -891,6 +899,8 @@ What is on the pages below comes with the part of the app that it is about, so a
 - **Amounts and sizes are typed**, as in `$25`, `2.5m`, or 16 points. An empty limit means none.
 - **Every menu of models has all that a provider offers**, the newest first, with a line that opens the rest and a
   search over all of them. The themes are shown as small windows in the app's own colors.
+- **One subject has one icon everywhere**: that of its guide in the docs, which its command has too. An MCP server has the logo of the service that its host or its program names,
+  from a list in the app, and otherwise the logo of MCP. A line that adds something has a plus, so that the names in a list line up.
 
 The pages:
 
@@ -964,38 +974,40 @@ first start. Signed in, it has:
 
 The page has [the owner's config for agents](subagents.md) first, and then the owner's [definitions](subagents.md#definition-files). Each workspace's page has those of its project.
 
-- **`For all agents`**: how many run at once, how many levels of agents can start others, and from how many running ones Servo points it out.
+- **`For all agents`**: how many run at once, how many levels of agents can start others, and over how many running ones Servo points it out.
 - **`Stop an agent at`**: cost, tokens, and requests, for each agent that has no limit of its own.
 - **`Your agents`** come last, with `New agent`.
 - **`New agent` asks for** a name, when to use it, the model, whether it can change files (`Yes`, `In a worktree`, or `No`), a cost
   to stop at, and its instructions. It becomes `~/.servo/agents/<name>.md`, which the terminal uses too, or from a
   workspace's page the same file under the project's `.servo/agents/`.
-- **Agents can be changed and deleted here**, and [fields that the page does not show](rpc.md#about-agents) stay in the
+- **Agents can be changed and deleted here**, but not renamed. One in a folder of another tool has `Show in Finder` instead, and [fields that the page does not show](rpc.md#about-agents) stay in the
   file. A project's can be only while the project is trusted.
 
 ### Agent Plugins
 
-The page `Plugins` has three parts: the [Agent Plugins](agent-plugins.md) that the owner added, how those are updated, and the plugins that are built in.
+The page `Plugins` has three parts: the [Agent Plugins](agent-plugins.md) that the owner added, how those are updated, and the plugins that are built in. Of these it leaves out those that the app or a limit depends on, such as `commands`, `secrets`, `sandbox`, `reviewer`, and `budgeting`.
 
 - **A row has the name, the version, what the plugin brings** in one line, and whether it is on. One whose update needs [approval](agent-plugins.md#approval) says why, with
   `Review…`. One that was switched off because its files changed says so, with `What changed`.
 - **`Updates by themselves` is off at first**, and `Skip versions newer than` is 7 days, as in [updates](agent-plugins.md#updates).
 - **A click opens a page for one**: its version, source, and commit, how it is updated when that differs from the others, everything it brings, with the command of each
-  program, the variables that it may see, what Servo left out and why, and `Remove…`.
+  program, the variables that it may see, what Servo left out and why, and `Remove…`. A variable comes from the owner's shell or is not given. One that is a secret says so, and is set in config.
 - **Adding one has two steps.** The owner gives a repository or a folder, and `Look at it` fetches it and runs nothing. Then the page lists what they approve: each program with its
   arguments, the variables, the packages from npm, and the rest, with a warning on a program whose version is not fixed, such as `@latest`. Only `Approve and add` installs it, and nothing is pressed by `Return`.
 
 ### MCP servers
 
-- **A click on a server opens its page**: whether it is on, its connection with the reason when there is none, `Sign in…` or `Sign out`, its settings, its tools and prompts, and `Remove…`.
-- **The form for a new one has [everything that config has](mcp.md#configuration)**, and shows first what most need: a name, and `On the web` or `On this Mac`. The rest is folded under `More`.
+- **A click on a server opens its page**: whether it is on, whether it answers with the reason when it does not, `Sign in…` or `Sign out`, its settings, its tools and prompts, and `Remove…`.
+  The window has no session, so nothing is connected in it. `Check` starts the server, asks what it offers, and stops it, and that only happens on a click, because it runs outside the sandbox.
+- **One that a project brings is off until the owner approves it** on its page, which shows what it runs or connects to.
+- **The form for a new one has [everything that config has](mcp.md#configuration)**, and begins with what each needs: a name, and `On the web` or `On this Mac`.
   A server's JSON from its own instructions can be pasted, and fills in the form.
-- **On the web** it asks for the address and the protocol, Streamable HTTP or SSE, how to sign in, and headers. Signing in is what the server asks for, an app that the owner registered (`client_id`,
-  secret, scopes, and callback port), or none. An address without encryption has to be allowed with a switch.
+- **On the web** it asks for the address and the protocol, Streamable HTTP or SSE, how to sign in, and headers. Signing in is what the server asks for, or an app that the owner registered (`client_id`,
+  secret, scopes, and callback port). An address without encryption has to be allowed with a switch.
 - **On this Mac** it asks for the command, its arguments, its folder, and its variables.
 - **Both have** what the server is for, which the model reads, whether it starts when it is first needed or with the session, and after how long a call is given up.
 - **A header or variable can be a secret.** It is typed into a secure field and goes to the keychain, and config holds only [the reference to it](mcp.md#configuration).
-- **Servo connects and shows what the server offers** before anything is saved. It can be saved without that, for one that is not running.
+- **Servo connects and shows what the server offers** before anything is saved. One that does not answer can be added anyway.
 
 ### Storage
 
@@ -1007,7 +1019,7 @@ For [the limits on what sessions take](storage.md):
   `Free up now…` lists what goes and what is lost with it, before it removes anything.
 - **The largest sessions are listed**, each with `Trim…` and a choice between `Trim when unused` and `Always keep`, which is
   `keep`.
-- **What the limit does not cover is apart**: worktrees, which Servo never removes to save space, the speech model, and
+- **What the limit does not cover is apart**: worktrees, which Servo never removes to save space, the speech model, which `servo voice rm` removes, and
   Servo's logs.
 
 ### What is new
@@ -1238,7 +1250,7 @@ are there at first.
 | Inspector | Each view and form; a hash that does not match; an entered agent; a compaction; 10,000 steps |
 | Voice | Toggle and hold; refused; the download declined and interrupted; used by a terminal |
 | Agent Plugins and MCP servers | Each kind of part; an update that asks and one that does not; files that changed; a source that cannot be reached; pasted JSON, whole and broken; each way to sign in; a secret that is in no file, log, or answer; a server that does not answer |
-| Settings | Each page against `servo config`; an agent made, renamed, and deleted, for the owner and for a project, trusted and not; one with fields the page does not show, and a name that exists; each part of a workspace's page set and put back to the owner's, with the project still trusted; a looser choice refused; one that a flag decides; no key in a log |
+| Settings | Each page against `servo config`; an agent made, changed, and deleted, for the owner and for a project, trusted and not; one with fields the page does not show, and a name that exists; each part of a workspace's page set and put back to the owner's, with the project still trusted; a looser choice refused; one that a flag decides; no key in a log |
 | Window | Each part of the way in the toolbar, whole and cut; back and forward over agents, the inspector, and a deleted session; a session open in two windows and in the terminal; quitting with work going, each choice; restored after a restart |
 | Conversation | Every kind of block, and an unknown one; 10,000 messages; staying at the end and staying put; select across blocks; find in older ones; a reply of 1 MB |
 | Field | Send, steer, queue, take back, recall; every slash command and each `ui.*` call; drop and paste of each kind; a denied path; input methods for Chinese and Japanese |

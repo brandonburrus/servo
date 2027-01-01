@@ -1,8 +1,7 @@
 import type * as Servo from "servo-protocol";
 import type { Profiles } from "../model/browser/profiles";
 import { sized } from "../model/words";
-import { Dialog } from "./Dialog";
-import { Fact } from "./ManageSheet";
+import { Dialog, Fact } from "./Dialog";
 
 const size = (bytes: number) => (bytes ? sized(bytes) : "Nothing");
 

@@ -492,3 +492,32 @@ fn a_mark_is_no_change_and_the_owner_has_the_last_word() {
         Err(Problem::Unknown)
     ));
 }
+
+#[test]
+fn an_agent_has_the_notes_of_its_scope_alone() {
+    let home = home();
+    let of = |user: Option<&str>| {
+        Store::of_agent(home.path(), &DescribedMemory::new(user.map(str::to_owned)))
+    };
+    let owner = at(&home, "/work/one");
+    save(&owner, &everywhere("a"), "of the owner");
+    // Names that a path would take for the same one.
+    let scopes = [
+        None,
+        Some("ada"),
+        Some("ada/"),
+        Some("ada/."),
+        Some("shared"),
+        Some("Ada"),
+        Some(".."),
+    ];
+    for user in scopes {
+        let store = of(user);
+        assert!(store.is_alone());
+        assert_eq!(said(&store), [], "{user:?}");
+        save(&store, &here("a"), &format!("{user:?}"));
+    }
+    for user in scopes {
+        assert_eq!(said(&of(user)), pairs(&[("a", &format!("{user:?}"))]));
+    }
+}

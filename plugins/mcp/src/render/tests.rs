@@ -1,3 +1,5 @@
+use serde_json::Value;
+
 use super::{result as printed, *};
 
 fn result(result: &CallToolResult) -> Rendered {

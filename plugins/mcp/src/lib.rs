@@ -2,7 +2,6 @@
 
 mod admin;
 mod app;
-mod args;
 mod changes;
 mod client;
 mod command;
@@ -33,6 +32,9 @@ mod surface;
 #[cfg(test)]
 mod testing;
 
+/// The manifest id, which is also the top-level config key.
+pub const ID: &str = "mcp";
+
 pub use admin::{
     Row, RowStatus, Toggle, ToolInfo, add_edit, forget_login, login, login_by, logout, overridden,
     overview, remove_edit, toggle_edit, tools,
@@ -43,7 +45,7 @@ pub use config::{
     ValueSource, is_valid_name, is_valid_secret_name, parse_server, resolve,
 };
 pub use error::{Kind, McpError};
-pub use given::named_for_editor;
+pub use given::{check_given, named_for_editor};
 pub use plugin::plugin;
 pub use project_file::{Report as ProjectFileReport, command_name};
 pub use surface::{

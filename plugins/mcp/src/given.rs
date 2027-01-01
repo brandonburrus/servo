@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 use servo_agent_sdk::paths::EDITOR_SETTINGS_FILE;
 use servo_agent_sdk::protocol::connection::{GivenServer, ServerOutcome, ServerReached};
-use servo_agent_sdk::{CommandSpec, ConfigScope, GivenServers, HostContext};
+use servo_agent_sdk::{CommandSpec, ConfigScope, GivenAgent, GivenServers, HostContext};
 use url::Url;
 
 use crate::config::{
@@ -33,7 +33,9 @@ pub(crate) fn add(resolved: &mut Resolved, host: &HostContext) {
         .map(|entry| entry.def.name.clone())
         .collect();
     let servers = given.servers();
-    let project = match servers.is_empty() {
+    // What a program lists for its own agent is not a file's of its workspace to turn off.
+    let is_agent = host.extension::<GivenAgent>().is_some();
+    let project = match servers.is_empty() || is_agent {
         true => InProject::default(),
         false => InProject::read(host),
     };
@@ -124,7 +126,8 @@ fn entry(
         approved,
         given: Some(server),
         fixed: true,
-        outside: false,
+        // The sandbox of an agent's shell opens what the shell needs, and nothing of a server's.
+        outside: host.extension::<GivenAgent>().is_some(),
     })
 }
 
@@ -138,6 +141,16 @@ fn shown(entry: &Entry) -> String {
             Address::Unfilled(_) => String::new(),
         },
     }
+}
+
+/// The name of `server` for Servo, or why it cannot be used, before anything is started.
+///
+/// # Errors
+///
+/// A name that no command can have, and a program or an address that is not one.
+pub fn check_given(server: &GivenServer) -> Result<String, String> {
+    transport(&server.reached)?;
+    command_name(&server.name)
 }
 
 /// A server's name for Servo, from what its editor calls it.

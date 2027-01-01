@@ -322,6 +322,13 @@ pub trait Command: Send + Sync {
         Ok(None)
     }
 
+    /// Whether the owner is asked before every call with `argv`, whatever the permission mode
+    /// and the rules say. They read the [`preview`](Command::preview) of it, and an answer
+    /// holds for that one call.
+    fn always_asks(&self, _argv: &[String]) -> bool {
+        false
+    }
+
     /// Whether the owner reads the [`preview`](Command::preview) in every session, in place of
     /// the line, when the mode has them asked about this command.
     fn shows_preview(&self) -> bool {
