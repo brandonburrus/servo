@@ -308,10 +308,10 @@ export function sectionLandingHref(groups: NavGroup[]): string {
 
 /** Reference pages that have a heading of their own in the sidebar, below the others. */
 const REFERENCE_GROUPS: readonly DocTabGroup[] = [
-  { label: 'Programmatic Agents', pages: ['reference/agents-in-code'] },
+  { label: 'Programmatic Use', pages: ['reference/programmatic-agents', 'reference/plugin-sdk'] },
 ];
 
-/** The sidebar of Reference, from its top-level entries. A group without a page here is left out. */
+/** The current edition's sidebar of Reference, from its top-level entries. A group without a page here is left out. */
 export function referenceGroups(items: NavEntry[]): NavGroup[] {
   const own = new Set(REFERENCE_GROUPS.flatMap(({ pages }) => pages));
   const groups = [

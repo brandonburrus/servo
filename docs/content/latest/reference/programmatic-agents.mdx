@@ -1,5 +1,5 @@
 ---
-title: Agents in Code
+title: Programmatic Agents
 description: "Build an agent into your own Rust program, with your instructions, your functions as commands in its shell, and as much of your computer as you decide."
 order: 110
 ---
@@ -319,7 +319,7 @@ message. How many messages a user can send is for your program to limit.
 
 ## What it does not share with your own Servo
 
-If you use Servo yourself, an agent in code reads none of your setup. Your config, skills,
+If you use Servo yourself, an agent in your program reads none of your setup. Your config, skills,
 memory, hooks, and sessions stay out of it. Settings that you want it to have, such as the
 address of a provider of your own, go in with `.setting("providers.local.base_url", url)`.
 

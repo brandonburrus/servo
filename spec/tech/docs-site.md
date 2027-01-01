@@ -52,7 +52,8 @@ first three split the documentation pages, and each shows only its own sidebar:
   `/reference/<slug>/`, with nested pages under `reference/architecture/` and
   `reference/configuration/`. The first page in order is
   `reference/architecture`. `REFERENCE_GROUPS` gives pages a heading of their own
-  below the others: Programmatic Agents has `reference/agents-in-code`.
+  below the others in the current edition: Programmatic Use has
+  `reference/programmatic-agents` and `reference/plugin-sdk`.
 - **Changelog** (`/changelog/`): release notes. The landing page has cards for
   Guides, Reference, and Changelog, and its button opens Get Started.
 
@@ -65,8 +66,8 @@ steering, and models; Guides covers sessions, worktrees, checkpoints, context ma
 background jobs, budgets, and the sandbox, then turns, session memory, sandboxing and trust, and plugins; Customize covers choosing an
 approach, skills, custom agents, MCP servers, instructions, hooks, secrets,
 themes, keybinds, the TUI, Harness Built-ins, and configuration and trust. Reference orders Architecture, Configuration,
-Harness Built-ins, CLI Commands, Slash Commands, Servo SDK, Help, Session
-Files, Servo Protocol, and Servo Events. Frozen editions under
+Harness Built-ins, CLI Commands, Slash Commands, Help, Session
+Files, Servo Protocol, and Servo Events, then Programmatic Agents and Servo SDK. Frozen editions under
 `docs/content/versions/` are never edited after archiving. Changelog entries carry the release
 version and date. The inventory is whatever `docs/content/` holds, and the
 changelog has one entry per release. The repository root

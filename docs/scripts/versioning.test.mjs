@@ -254,17 +254,16 @@ test('nested navigation nests children under their closest parent in order', () 
   assert.deepEqual(nested[2].children.map((item) => item.slug), ['reference/configuration/config-json']);
 });
 
-test('agents in code have a heading of their own in Reference', () => {
+test('programmatic use has a heading of its own in Reference', () => {
   const entry = (slug) => ({ slug, title: slug, description: '', area: 'reference', order: 1, href: `/${slug}/` });
-  const pages = ['reference/architecture', 'reference/agents-in-code', 'reference/servo-events'].map(entry);
+  const pages = ['reference/architecture', 'reference/plugin-sdk', 'reference/servo-events', 'reference/programmatic-agents'].map(entry);
   assert.deepEqual(
     referenceGroups(pages).map(({ label, items }) => [label, items.map(({ slug }) => slug)]),
     [
       ['Reference', ['reference/architecture', 'reference/servo-events']],
-      ['Programmatic Agents', ['reference/agents-in-code']],
+      ['Programmatic Use', ['reference/programmatic-agents', 'reference/plugin-sdk']],
     ],
   );
-  // An edition from before it has one group, which the sidebar shows without a heading.
   assert.deepEqual(referenceGroups([entry('reference/architecture')]).map(({ label }) => label), ['Reference']);
 });
 

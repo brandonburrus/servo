@@ -27,7 +27,7 @@ the developer's program  <-- servo rpc on stdin and stdout -->  servo  <-->  a h
   installed `servo`, or takes a path.
 - **The order is Rust, TypeScript, Python.**
 
-What is said below of TypeScript and Python is planned. The guide for developers is [Agents in Code](https://getservo.dev/reference/agents-in-code/), and the Rust types are in `sdk/src/agent/`. What Servo does with a
+What is said below of TypeScript and Python is planned. The guide for developers is [Programmatic Agents](https://getservo.dev/reference/programmatic-agents/), and the Rust types are in `sdk/src/agent/`. What Servo does with a
 description is in `cli/src/described.rs`.
 
 ## Two types

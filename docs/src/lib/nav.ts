@@ -102,7 +102,10 @@ export function sectionNavGroups(entries: DocEntry[], version: string, section: 
   const sorted = [...items].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
   const release = assertKnownVersion(manifest, version);
   const nested = nestNavEntries(sorted);
-  return referenceGroups(appendPluginSdkApiLink(nested, release));
+  const withSdkApi = appendPluginSdkApiLink(nested, release);
+  // An archived edition keeps one list, as its guides keep one sidebar.
+  if (version === manifest.current) return referenceGroups(withSdkApi);
+  return [{ area: section, label: SECTION_LABELS[section], items: withSdkApi }];
 }
 
 /** The parts of the current manual, as `/llms.txt` lists them. */

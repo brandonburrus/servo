@@ -1,4 +1,4 @@
-//! The Rust examples of the guide "Agents in Code", word for word, on the real `servo` with a
+//! The Rust examples of the guide "Programmatic Agents", word for word, on the real `servo` with a
 //! model that is scripted. The last test holds the guide to what is here.
 
 #![cfg(unix)]
@@ -405,7 +405,7 @@ fn plain(code: &str) -> String {
 #[test]
 fn every_example_of_the_guide_is_one_of_these() {
     let guide = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/content/latest/reference/agents-in-code.mdx");
+        .join("../../docs/content/latest/reference/programmatic-agents.mdx");
     let guide = std::fs::read_to_string(guide).expect("the guide");
     let here = include_str!("agents_guide.rs");
     let tested = plain(here);

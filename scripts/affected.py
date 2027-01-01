@@ -66,7 +66,7 @@ TEST_INPUTS = {
     "CHANGELOG.md": ("servo-agent",),
     "core/tests/fixtures/": ("servo-agent-tui",),
     "docs/content/latest/": ("servo-agent",),
-    "docs/content/latest/reference/agents-in-code.mdx": ("servo-agent-e2e",),
+    "docs/content/latest/reference/programmatic-agents.mdx": ("servo-agent-e2e",),
     "docs/content/latest/reference/configuration/": ("servo-agent-core",),
     "docs/public/config.json": ("servo-agent",),
     "testing/docs-markdown/": ("servo-agent",),
