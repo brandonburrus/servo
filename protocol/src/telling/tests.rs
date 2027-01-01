@@ -354,6 +354,7 @@ fn a_turn_of_a_plugin_says_what_it_came_after_or_why() {
         let trigger = WakeTrigger::Plugin {
             plugin: "goals".to_owned(),
             cause: cause.to_owned(),
+            asked: None,
         };
         assert_eq!(wake_caption(&trigger), format!("Servo continued {says}"));
         assert_eq!(trigger.source(), "goals");

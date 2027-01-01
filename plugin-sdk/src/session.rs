@@ -1344,6 +1344,11 @@ pub struct OwnTurn {
     /// What somebody else wrote, each with the name of where it came from: at most 40
     /// letters, digits, and `-_./#:`. The model reads it as theirs, after `text`.
     pub outside: Vec<(String, String)>,
+    /// What the owner asked for, when a button or command of theirs started this very turn.
+    /// A review of the turn's commands takes it for their wish, so it is fixed text: nothing
+    /// that a model, a file, or a service wrote can be in it. A turn that Servo starts by
+    /// itself has none.
+    pub asked: Option<&'static str>,
 }
 
 impl OwnTurn {
@@ -1358,10 +1363,14 @@ impl OwnTurn {
             cause: cause.into(),
             text: text.into(),
             outside: Vec::new(),
+            asked: None,
         }
     }
 
-    with_fields!(with_outside => outside: Vec<(String, String)>);
+    with_fields!(
+        with_outside => outside: Vec<(String, String)>,
+        with_asked => asked: Option<&'static str>,
+    );
 }
 
 /// What a plugin tells the model with [`SessionOps::tell_model`], in the plugin's words.
