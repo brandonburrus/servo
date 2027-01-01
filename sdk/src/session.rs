@@ -26,10 +26,10 @@ use crate::hosted::{HostedJob, HostedWork, JobPost};
 use crate::lines::{LineOutcome, PluginLine, StartRequest};
 use crate::protocol::{
     AgentDefinition, AgentWorktree, ApprovalDecision, ApprovalId, ApprovalPolicy, ChildSpawnSpec,
-    CommandFilter, ContextEdit, ContextInfo, ContextUse, DEFAULT_MAX_DEPTH, Event, ForkTake,
-    GrantDecision, GrantId, ModelRole, PermissionId, PermissionMode, PromptSection, QuestionId,
-    QuestionReply, QuestionRequest, QueueId, QueuedInput, ReasoningEffort, SessionId,
-    SessionSnapshot, SpendLimits, StoppedBy, TurnId, TurnReason, UnsentInput,
+    CommandFilter, ContextEdit, ContextInfo, ContextPart, ContextUse, DEFAULT_MAX_DEPTH, Event,
+    ForkTake, GrantDecision, GrantId, ModelRole, PermissionId, PermissionMode, PromptSection,
+    QuestionId, QuestionReply, QuestionRequest, QueueId, QueuedInput, ReasoningEffort, SessionId,
+    SessionSnapshot, SpendLimits, StoppedBy, TurnId, TurnReason, UnsentInput, prompt_shares,
 };
 use crate::spending::{SpendingReport, SpendingTotals};
 use async_trait::async_trait;
@@ -41,7 +41,7 @@ use futures::stream::BoxStream;
 
 use crate::{
     Error, GlobCheck, PermissionAnswer, PermissionCheck, PermissionPattern, PermissionReport,
-    Result,
+    Result, estimate_tokens,
 };
 
 pub(crate) use crate::paths::PLUGIN_STATE_DIR;
@@ -1866,18 +1866,37 @@ pub trait SessionDriver: SessionOps {
         Ok(report.map(|report| report.totals()))
     }
 
-    /// How full the context is, and what every request begins with: [`SessionOps::context`]
+    /// How full the context is, and what takes the space: [`SessionOps::context`]
     /// without the messages, for what is shown all the time. It answers while a turn runs.
     async fn context_use(&self) -> Result<ContextUse> {
-        let used = self.context().await?.in_use();
+        let context = self.context().await?;
+        let used = context.in_use();
         // How full it is can be said without the prompt.
         let Ok(prompt) = self.system_prompt().await else {
             return Ok(used);
         };
+        let contributions = prompt.contributions.iter();
+        let shares = prompt_shares(contributions.map(|it| (it.id.as_str(), it.bytes)));
+        let mut parts: Vec<ContextPart> = shares
+            .into_iter()
+            .map(|(name, bytes)| ContextPart::new(name, estimate_tokens(bytes)))
+            .collect();
         let tools = prompt.tools.iter().map(|tool| tool.tokens).sum();
-        Ok(used
-            .with_system_prompt(Some(prompt.total_tokens))
-            .with_tools(Some(tools)))
+        if tools > 0 {
+            parts.insert(parts.len().min(1), ContextPart::new("Tools", tools));
+        }
+        // The provider counts everything at once. What has a size of its own is estimated, and
+        // the rest is what was said.
+        if let Some(all) = used.used {
+            let begins: u64 = parts.iter().map(|part| part.tokens).sum();
+            let conversation = all.saturating_sub(begins);
+            let output = crate::context::output_tokens(&context).min(conversation);
+            parts.push(ContextPart::new("Messages", conversation - output));
+            if output > 0 {
+                parts.push(ContextPart::new("Command output", output));
+            }
+        }
+        Ok(used.with_parts(parts))
     }
 
     /// What the command that ended with the event `seq` printed, from byte `offset` on and

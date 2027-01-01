@@ -5,6 +5,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
@@ -12,7 +13,7 @@ use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{
     Terminal, Workspace, after, kinds, listed, messages, runs, says, text, to, wait_until,
 };
-use servo_agent_e2e::common::harness::{notified, services};
+use servo_agent_e2e::common::harness::{has_sandbox, notified, services};
 use servo_agent_e2e::common::mock::Mock;
 
 /// A workspace whose model has a price, so that a limit in dollars works.
@@ -27,7 +28,10 @@ impl Place {
     }
 
     fn with(mock: Mock, more: Value) -> Self {
-        let work = Workspace::new();
+        Self::at(Workspace::new(), mock, more)
+    }
+
+    fn at(work: Workspace, mock: Mock, more: Value) -> Self {
         let mut config = json!({"providers": {"mock": {
             "api": "chat_completions",
             "base_url": mock.base_url(),
@@ -776,6 +780,30 @@ fn the_model_asks_its_owner_to_turn_on_one_that_is_saved() {
     });
     terminal.wait_for("The reminder is on.");
     assert!(!services(&place.work.home).is_empty());
+}
+
+/// The sandbox keeps how automations stand from commands, which is no problem with the file.
+#[test]
+fn the_model_is_told_which_command_says_how_they_stand() {
+    if !has_sandbox() {
+        return;
+    }
+    const TASK: &str = "what do I have";
+    let look = "export SERVO_HOME=$HOME; servo-fixture automation ls; \
+                        servo-fixture doctor | grep ^automations; automation ls";
+    // The Linux sandbox shows a command nothing of the system's temporary folder.
+    let work = Workspace::repo_in(Path::new(env!("CARGO_TARGET_TMPDIR")));
+    let mock = Mock::start(vec![to(TASK, runs(look)), to(TASK, says("One."))]);
+    let place = Place::at(work, mock, json!({}));
+    place.hello();
+    place.servo(&["run", TASK]);
+    let sent = place.mock.requests_to(TASK);
+    let result = text(messages(&sent[1]).last().expect("a result"));
+    assert!(result.contains("the sandbox keeps"), "{result}");
+    assert!(result.contains("automations were not checked"), "{result}");
+    assert!(!result.contains("could not be used"), "{result}");
+    // Servo itself answers the other one.
+    assert!(result.contains("LAST RUN"), "{result}");
 }
 
 #[test]

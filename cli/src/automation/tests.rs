@@ -150,6 +150,31 @@ fn a_model_reads_them_and_changes_nothing() {
 }
 
 #[test]
+fn a_model_that_may_not_know_how_they_stand_is_told_what_to_run() {
+    let (home, path) = home();
+    hello(&home);
+    home.write("home/.servo/automations/state.json", "{}");
+    let state = home.path("home/.servo/automations/state.json");
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o000)).expect("closed");
+    if std::fs::read(&state).is_ok() {
+        return; // Nothing is closed to root.
+    }
+    let model = [("PATH", path.as_str()), ("SERVO_BASH", "1")];
+    for args in [&["ls"][..], &["ls", "--json"], &["show", "hello"]] {
+        let args = [&["automation"], args].concat();
+        let told = home.servo_with(&args, &model, "").exits(2).stderr;
+        assert!(told.contains("the sandbox keeps"), "{args:?}: {told}");
+        assert!(told.contains("run automation ls or"), "{args:?}: {told}");
+        // For a person it is a problem with the file.
+        let told = home.servo_with(&args, &model[..1], "").exits(2).stderr;
+        assert!(told.contains("could not be used"), "{args:?}: {told}");
+    }
+    let doctor = home.servo_with(&["doctor"], &model, "").stdout;
+    assert!(doctor.contains("automation ls lists them"), "{doctor}");
+    assert!(!doctor.contains("could not be used"), "{doctor}");
+}
+
+#[test]
 fn without_the_plugin_there_are_none() {
     let (home, _) = home();
     let off = CONFIG.replacen('{', r#"{"automations": {"disabled": true},"#, 1);
@@ -187,7 +212,7 @@ fn it_is_turned_on_and_deleted_only_by_a_yes() {
         for (code, on) in [(1, false), (1, false), (0, true)] {
             let ended = runtime.block_on(enable(&all, "hello", Some(&mut ask), &mut out));
             assert_eq!(ended.expect("it asks"), code);
-            assert_eq!(any_on(), Ok(on));
+            assert_eq!(any_on(), Ok(Some(on)));
         }
         assert!(
             service::Service::of_this_home()
@@ -199,7 +224,7 @@ fn it_is_turned_on_and_deleted_only_by_a_yes() {
 
         let mut rm = || rm(&all, "hello", false, Some(&mut ask), &mut out);
         assert_eq!(rm().expect("it asks"), 1);
-        assert_eq!(any_on(), Ok(true));
+        assert_eq!(any_on(), Ok(Some(true)));
         assert_eq!(rm().expect("it asks"), 0);
         assert_eq!(names(), Ok(Vec::new()));
         assert_eq!(
