@@ -2406,7 +2406,10 @@ pub(super) fn endpoint_for(
         ));
     }
     let api = model.map_or(provider.api.as_str(), |model| provider.api_for(model));
-    let base_url = provider.url_for(api).map(str::to_owned).ok_or_else(|| {
+    // A plugin knows where its service is.
+    let known = (!crate::provider::is_built_in(api)).then(String::new);
+    let stated = provider.url_for(api).map(str::to_owned);
+    let base_url = stated.or(known).ok_or_else(|| {
         missing(
             "base_url",
             Variable::BaseUrl.name(),

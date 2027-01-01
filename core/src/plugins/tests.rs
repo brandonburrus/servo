@@ -3602,6 +3602,9 @@ fn a_config_naming_an_api_or_executor_nothing_implements_is_refused_before_a_ses
         error.hint().contains("registered apis: served-api"),
         "{error}"
     );
+    let set = set.with_other_apis(vec!["other".to_owned()]);
+    set.validate_runtime(&runtime("other", "vm"))
+        .expect("a plugin that is not loaded here has it");
 
     let error = set
         .validate_runtime(&runtime("served-api", "jail"))

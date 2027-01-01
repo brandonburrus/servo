@@ -14397,6 +14397,13 @@
             "null"
           ]
         },
+        "providers": {
+          "description": "The providers of models, by their `api`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "tools": {
           "description": "The commands in the model's shell.",
           "items": {

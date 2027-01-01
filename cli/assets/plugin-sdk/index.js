@@ -8,6 +8,19 @@ export class PluginError extends Error {
   name = "PluginError";
 }
 
+/**
+ * Why the service of a provider did not answer. Servo tries again after a `status` that can
+ * pass, such as 429 or 503, and without any.
+ */
+export class ProviderError extends PluginError {
+  name = "ProviderError";
+
+  constructor(message, { status, retryAfter, code, ...options } = {}) {
+    super(message, options);
+    Object.assign(this, { status, retryAfter, code });
+  }
+}
+
 export function defineTool(name, tool) {
   return { ...tool, name };
 }
@@ -63,7 +76,7 @@ export async function joinSession(plugin = {}) {
   if (!process.env.SERVO_PLUGIN_PROTOCOL) {
     throw new PluginError("Servo starts a plugin itself: servo --plugin <folder>");
   }
-  const { about = "", tools = [], hooks = {}, commands = {}, canvases = [], prompt } = plugin;
+  const { about = "", tools = [], hooks = {}, commands = {}, canvases = [], providers = [], prompt } = plugin;
   const listeners = new Map();
 
   const session = {
@@ -257,6 +270,69 @@ export async function joinSession(plugin = {}) {
     return { result: await boards.get(name).actions[action].run(input, withCanvas(name)) };
   }
 
+  const services = new Map(providers.map((provider) => [provider.api, provider]));
+
+  function where({ base_url, api_key, headers = {} }) {
+    return { baseUrl: base_url, apiKey: api_key, headers };
+  }
+
+  async function askProvider({ call, api, at, request }, signal) {
+    const { max_output_tokens: maxOutputTokens, ...rest } = request;
+    const answer = { end: "done", usage: {} };
+    try {
+      const pieces = services.get(api).ask(
+        { settings: {}, ...rest, maxOutputTokens },
+        { ...where(at), signal },
+      );
+      for await (const piece of pieces) {
+        if (piece.type === "end") {
+          answer.end = piece.reason ?? "done";
+        } else if (piece.type === "usage") {
+          const { type, cacheWritten: cache_written, costMicros: cost_micros, ...tokens } = piece;
+          answer.usage = { ...tokens, cache_written, cost_micros };
+        } else {
+          send({ method: "provider.part", params: { call, part: piece } });
+        }
+      }
+    } catch (error) {
+      if (error instanceof ProviderError) {
+        const { message, status, retryAfter: retry_after_s, code } = error;
+        answer.problem = { message, status, retry_after_s, code };
+      } else if (error instanceof PluginError) {
+        throw error;
+      } else {
+        // Such as a connection that broke, which can pass.
+        const cause = error?.cause ? ` (${shown(error.cause)})` : "";
+        answer.problem = { message: shown(error) + cause };
+      }
+    }
+    return answer;
+  }
+
+  async function connectProvider({ api, at }, signal) {
+    const { baseUrl: base_url, apiKey: api_key, headers } =
+      (await services.get(api).connect?.({ ...where(at), signal })) ?? {};
+    return { base_url, api_key, headers };
+  }
+
+  async function providerModels({ api, at }, signal) {
+    const models = await services.get(api).models({ ...where(at), signal });
+    return {
+      models: models.map((model) => {
+        if (typeof model === "string") return { id: model };
+        const { id, name, contextWindow, maxOutputTokens, efforts, images } = model;
+        return {
+          id,
+          name,
+          context_window: contextWindow,
+          max_output_tokens: maxOutputTokens,
+          efforts,
+          images,
+        };
+      }),
+    };
+  }
+
   const methods = {
     "tool.run": runTool,
     "hook.run": runHook,
@@ -264,6 +340,9 @@ export async function joinSession(plugin = {}) {
     "canvas.start": startCanvas,
     "canvas.act": actOnCanvas,
     "canvas.stop": stopCanvas,
+    "provider.ask": askProvider,
+    "provider.connect": connectProvider,
+    "provider.models": providerModels,
   };
 
   async function answer({ id, method, params }) {
@@ -296,6 +375,8 @@ export async function joinSession(plugin = {}) {
   let held = [];
   function take(message) {
     if (message.method === "cancel") running.get(message.params.call)?.abort();
+    // A list of models can be wanted before there is a session.
+    else if (message.method.startsWith("provider.")) answer(message);
     else if (held) held.push(message);
     else if (message.method === "event") happened(message.params);
     else answer(message);
@@ -334,6 +415,7 @@ export async function joinSession(plugin = {}) {
     ].filter(Boolean),
     commands: Object.entries(commands).map(([name, { about, usage }]) => ({ name, about, usage })),
     canvases: canvases.map(offeredCanvas),
+    providers: providers.map(({ api, speaks, models }) => ({ api, speaks, lists: !!models })),
     prompt,
   });
   Object.assign(session, start.session, { servo: start.servo });

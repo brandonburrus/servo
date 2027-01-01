@@ -25,7 +25,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S214** — Write one in Rust with `servo-agent-plugin-sdk`, and have it run as a program of its own. ([E2E](../../../testing/e2e/tests/outside_plugins.rs))
   - [x] **S1141** — Write one in Python. ([E2E](../../../testing/e2e/tests/outside_plugins.rs), [SDK](../../../scripts/tests/test_python_plugin_sdk.py))
   - [x] **S1153** — Change what the model still reads, as a context policy does. ([E2E](../../../testing/e2e/tests/outside_plugins.rs))
-  - [ ] **S1142** — Give Servo a provider or a sandbox from outside.
+  - [x] **S1154** — Answer for a model provider from outside, in a format of the plugin's or in one of Servo's that it signs in to. ([E2E](../../../testing/e2e/tests/outside_plugins.rs))
+  - [ ] **S1142** — Give Servo a sandbox from outside.
 - [ ] **F57 — Language-server integration (deferred)**
   - [ ] **S153** — Connect one supported language server to a trusted workspace.
   - [ ] **S154** — Expose read-only diagnostics and definition lookup as discoverable commands.

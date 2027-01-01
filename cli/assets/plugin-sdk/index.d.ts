@@ -4,6 +4,22 @@
 /** What a tool, a hook, or a slash command may throw to have only its message shown. */
 export class PluginError extends Error {}
 
+/** Why the service of a provider did not answer. */
+export class ProviderError extends PluginError {
+  constructor(
+    message: string,
+    options?: {
+      /** The HTTP status. Servo tries again after one that can pass, and without any. */
+      status?: number;
+      /** In seconds. */
+      retryAfter?: number;
+      /** `context_length_exceeded` has Servo shorten the conversation. */
+      code?: string;
+      cause?: unknown;
+    },
+  );
+}
+
 /** What a plugin adds to a session. */
 export interface Plugin {
   /** One line on what the plugin is for. */
@@ -15,6 +31,8 @@ export interface Plugin {
   commands?: Record<string, SlashCommand>;
   /** Pages beside the conversation, in the Servo app and the web interface. */
   canvases?: Canvas[];
+  /** Services with models. A provider in the config uses one by its `api`. */
+  providers?: Provider[];
   /** What the model reads about the plugin at the start of each session. */
   prompt?: string;
 }
@@ -24,6 +42,108 @@ export interface Plugin {
  * so write to the session after it, and call it within 20 seconds.
  */
 export function joinSession(plugin?: Plugin): Promise<Session>;
+
+/** What answers for the providers whose `api` in the config is this one. */
+export type Provider = {
+  /** Lower-case letters, digits, hyphens, and underscores. */
+  api: string;
+  /** Which models there are, by their ids or with more about each. */
+  models?(at: ProviderAt & { signal: AbortSignal }): Promise<(string | ProviderModel)[]>;
+} & (
+  | {
+      /**
+       * Send `request` to the service, and yield the answer in pieces as it comes. When this
+       * throws something else than a `PluginError`, Servo tries again.
+       */
+      ask(
+        request: ProviderRequest,
+        at: ProviderAt & { signal: AbortSignal },
+      ): AsyncIterable<ProviderPiece>;
+      speaks?: undefined;
+    }
+  | {
+      /** The format of the service, which Servo then speaks itself. */
+      speaks:
+        | "chat_completions"
+        | "responses"
+        | "messages"
+        | "generate_content"
+        | "interactions";
+      /**
+       * Say where the next request goes, and with which headers. What is left out stays as the
+       * config has it. This runs before each request, so keep a token for as long as it is good.
+       */
+      connect?(at: ProviderAt & { signal: AbortSignal }): Promise<Partial<ProviderAt>>;
+    }
+);
+
+/** Where a provider is, from the config of whoever uses it. */
+export interface ProviderAt {
+  baseUrl?: string;
+  apiKey?: string;
+  headers: Record<string, string>;
+}
+
+export interface ProviderModel {
+  id: string;
+  name?: string;
+  /** In tokens. */
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  /** How much it can be asked to think. An empty list says that it cannot be. */
+  efforts?: string[];
+  /** Whether it reads images. */
+  images?: boolean;
+}
+
+/** The conversation so far, as the model is to read it. */
+export interface ProviderRequest {
+  model: string;
+  system: string;
+  messages: {
+    role: "user" | "assistant" | "tool";
+    parts: ProviderPart[];
+    /** The `id` of the call that this is the result of. */
+    call?: string;
+    /** Whether that call failed. */
+    failed?: boolean;
+  }[];
+  tools: { name: string; about: string; input: Record<string, unknown> }[];
+  /** How much it is to think, such as `high`. */
+  effort?: string;
+  maxOutputTokens?: number;
+  /** The JSON Schema of the answer, when it has to be JSON. */
+  schema?: Record<string, unknown>;
+  /** What else the config sets for the request. */
+  settings: Record<string, unknown>;
+}
+
+/**
+ * A piece of a message. What a service needs to get back with one, such as a signature, goes
+ * into `keep`, and comes with the piece in each later request.
+ */
+export type ProviderPart =
+  | { type: "text"; text: string; keep?: unknown }
+  | { type: "thinking"; text: string; keep?: unknown }
+  /** One whole call of a tool, with its arguments as JSON in text. */
+  | { type: "call"; id: string; name: string; arguments: string; keep?: unknown }
+  /** Only in a request. `data` is in base64. */
+  | { type: "file"; media_type: string; name: string; data: string };
+
+export type ProviderPiece =
+  | Exclude<ProviderPart, { type: "file" }>
+  /** The tokens: `input` with those that were cached, and `output` with those for thinking. */
+  | {
+      type: "usage";
+      input: number;
+      output: number;
+      cached?: number;
+      cacheWritten?: number;
+      thinking?: number;
+      costMicros?: number;
+    }
+  /** Only when the model is not done: it reached its limit, or refused. */
+  | { type: "end"; reason: "length" | "refused" };
 
 /** A command in the model's shell. */
 export interface Tool {

@@ -10,6 +10,7 @@ mod canvases;
 mod folder;
 mod installed;
 mod program;
+mod providers;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -22,7 +23,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use servo_agent_plugin_sdk::protocol::plugins::{
     Ask, Done, FillPrompt, HAPPENED, Happened, JoinSession, Joined, JoinedSession, OfferedCommand,
-    PROTOCOL, Pick, Picked, RunSlashCommand, SetStatus, ShowPage, ShowText, Uses,
+    PROTOCOL, PROVIDER_TOLD, Pick, Picked, ProviderPart, RunSlashCommand, SetStatus, ShowPage,
+    ShowText, Uses,
 };
 use servo_agent_plugin_sdk::{
     Canvas, CanvasLink, CommandActivity, Error, FrontendServices, Manifest, Page, PickItem, Plugin,
@@ -41,7 +43,7 @@ use crate::described::{hooks, tools};
 use calls::Calls;
 use folder::Folder;
 use installed::Installed;
-pub(crate) use installed::Reading;
+pub(crate) use installed::{Reading, provider_apis};
 use program::{Running, Said};
 
 /// How long a program has to say what it adds.
@@ -170,6 +172,8 @@ struct Held {
     status: Mutex<Option<String>>,
     /// Who shows what the slash command with this number says.
     slash: Mutex<HashMap<u64, tasks::UnboundedSender<Said>>>,
+    /// Who waits for the answer of a model with this number.
+    answers: Mutex<HashMap<u64, tasks::UnboundedSender<ProviderPart>>>,
     /// The pages of its canvases by their names, as they were when it was started.
     pages: Mutex<BTreeMap<String, String>>,
     /// What keeps the canvases of the session.
@@ -213,6 +217,7 @@ impl Held {
             opened: Mutex::default(),
             status: Mutex::default(),
             slash: Mutex::default(),
+            answers: Mutex::default(),
             pages: Mutex::default(),
             canvases: Mutex::default(),
             last: AtomicU64::new(0),
@@ -394,6 +399,9 @@ impl Held {
         let Some(running) = running else { return };
         let id = said.id.clone().unwrap_or_default();
         let method = said.method.clone().unwrap_or_default();
+        if method == PROVIDER_TOLD {
+            return providers::told(self, said.params);
+        }
         if let Some(why) = Uses::of(&method).and_then(|uses| self.folder.withheld(uses)) {
             return running.answer(&id, Err(Error::Invalid(why)));
         }
@@ -570,6 +578,7 @@ impl Plugin for Outside {
             let command = tools::ToolCommand::of_a_plugin(tool, self.0.link.clone())?;
             registry.command(Arc::new(command));
         }
+        providers::register(registry, &self.0, &joined.providers)?;
         hooks::register(
             registry,
             &joined.hooks,

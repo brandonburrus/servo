@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+use super::provider::Provider;
 use super::session::Session;
 use crate::Result;
 use crate::protocol::arguments::{input_of, read};
@@ -531,6 +532,7 @@ pub(super) struct Plugin {
     model: Option<Hook<ModelRequest, Option<String>>>,
     commands: Vec<SlashCommand>,
     canvases: Vec<Canvas>,
+    providers: Vec<Provider>,
 }
 
 impl fmt::Debug for Plugin {
@@ -540,6 +542,7 @@ impl fmt::Debug for Plugin {
             .field("hooks", &self.hooks())
             .field("commands", &self.commands)
             .field("canvases", &self.canvases)
+            .field("providers", &self.providers)
             .finish()
     }
 }
@@ -634,18 +637,26 @@ impl PluginBuilder {
         self
     }
 
+    #[must_use]
+    pub fn provider(mut self, provider: Provider) -> Self {
+        self.plugin.providers.push(provider);
+        self
+    }
+
     pub(super) fn offered(self) -> (JoinSession, Plugin) {
         let plugin = self.plugin;
         let tools = plugin.tools.iter().map(|it| it.told.clone());
         let commands = plugin.commands.iter().map(|it| it.offered.clone());
         let canvases = plugin.canvases.iter().map(|it| it.offered.clone());
+        let providers = plugin.providers.iter().map(|it| it.offered.clone());
         let offered = filled!(JoinSession {
             about: self.about,
             prompt: self.prompt,
             tools: tools.collect(),
             hooks: plugin.hooks(),
             commands: commands.collect(),
-            canvases: canvases.collect()
+            canvases: canvases.collect(),
+            providers: providers.collect()
         });
         (offered, plugin)
     }
@@ -753,6 +764,10 @@ impl Plugin {
             context.print(text).await.map_err(words)?;
         }
         Ok(Done::default())
+    }
+
+    pub(super) fn provider(&self, api: &str) -> Answer<&Provider> {
+        find(&self.providers, |it| it.offered.api == api, api)
     }
 
     fn canvas(&self, name: &str) -> Answer<&Canvas> {

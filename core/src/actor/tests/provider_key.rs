@@ -157,7 +157,7 @@ fn open_with(model: &str, log: Vec<Event>, hooks: Vec<RegisteredHook>) -> Opened
     let cwd = tempfile::tempdir().expect("a directory");
     let user = cwd.path().join("config.json");
     let config = serde_json::json!({"providers": {
-        "stored": {"api": "test", "base_url": "http://127.0.0.1:1/v1"},
+        "stored": {"api": "test", "base_url": "http://127.0.0.1:1/v1", "api_key_secret": "provider/stored"},
         "named": {"api": "test", "base_url": "http://127.0.0.1:1/v1", "api_key_env": "K"},
     }});
     std::fs::write(&user, config.to_string()).expect("a config");

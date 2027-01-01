@@ -549,7 +549,7 @@ has their JSON Schemas.
 
 | Method | Does |
 |---|---|
-| `join` | Says what the plugin adds: `protocol`, `about`, `tools`, `hooks`, `commands`, `canvases`, `prompt?`. It is the first message, and is answered with the `session` once that is open |
+| `join` | Says what the plugin adds: `protocol`, `about`, `tools`, `hooks`, `commands`, `canvases`, `providers`, `prompt?`. It is the first message, and is answered with the `session` once that is open |
 | `session.send`, `session.tell` | Starts a turn with a text, or has the model read it with its next request. The model reads both as the plugin's |
 | `session.context`, `session.rename`, `session.log` | Reads the conversation, names the session, and leaves a line or a warning in it |
 | `session.context.edit` | Drops, summarizes, pins, or unpins (`op`) the `messages` with these ids in what the model reads from its next request on, as `SessionOps::edit_context` does |
@@ -561,6 +561,16 @@ has their JSON Schemas.
 | `shell.run` | Runs a line in the session's sandbox under the owner's permissions, with [the session's commands](plugin-system.md#plugins-that-are-programs). `problem` says why it did not run to its end |
 | `agents.start`, `agents.wait`, `agents.send`, `agents.stop` | Agents of the session |
 | `store.get`, `store.set` | A JSON value under a key, for the `session`, the `project`, or the `user` |
+
+Servo asks about the [providers](plugin-system.md#plugins-that-are-programs) in `join` with these, each with a `call` that `cancel` ends. They can come before the answer to `join`:
+
+| Request | What the plugin does |
+|---|---|
+| `provider.ask` | Sends the `request` on, and says each piece of the answer with the notification `provider.part`: text, thinking, or one whole call of a tool. It is answered at the end, with how it ended, the `usage`, and the `problem` if there is one |
+| `provider.connect` | For one that `speaks` a format of Servo's: says where the next request goes and with which headers |
+| `provider.models` | Lists the models |
+
+A `problem` with a `status` is taken as that HTTP status, one with only a `code` as a refusal, and one with neither as a connection that broke.
 
 A refused request has an error with a `message` for whoever reads it. A line that is no message ends the program, and so does one above 64 MiB.
 A hook has 60 seconds, and so has a canvas to open or to act. Nothing else has a limit here.
