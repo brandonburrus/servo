@@ -2506,8 +2506,15 @@
       "type": "object"
     },
     "CanvasPage": {
-      "description": "The page of a canvas, which runs only in a frame that reaches nothing.",
+      "description": "The page of a canvas, which runs only in a frame that reaches nothing, or nothing but its\nown address.",
       "properties": {
+        "address": {
+          "description": "Where the page is, in place of `html`, when it comes from a server of its plugin. The host\npasses on to that server what is sent here, and it is on the computer of the session.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "data": {
           "description": "What its plugin gave it to show."
         },

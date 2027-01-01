@@ -88,6 +88,7 @@ asks! {
         RunSlashCommand => "command.run" -> Done,
         StartCanvas => "canvas.start" -> CanvasResult,
         ActOnCanvas => "canvas.act" -> CanvasResult,
+        StopCanvas => "canvas.stop" -> Done,
     }
 }
 
@@ -415,9 +416,19 @@ message! {
         input: Value,
     }
 
+    /// The canvas with this name was closed, so a server that it has is not needed.
+    StopCanvas { name: String, }
+
     CanvasResult {
         #[serde(skip_serializing_if = "Value::is_null")]
         result: Value,
+        /// Where the plugin's own server has the page, on this computer. Only for a canvas that
+        /// is opened and has no page in the plugin's folder.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        address: Option<String>,
+        /// What a canvas that is opened is called from now on.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
     }
 
     /// The owner ran a slash command.

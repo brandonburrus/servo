@@ -1,0 +1,1 @@
+default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src http://127.0.0.1:PORT; form-action 'none'; base-uri 'none'

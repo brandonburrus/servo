@@ -1643,8 +1643,16 @@ export interface CanvasNote {
   version: number;
 }
 
-/** The page of a canvas, which runs only in a frame that reaches nothing. */
+/**
+ * The page of a canvas, which runs only in a frame that reaches nothing, or nothing but its
+ * own address.
+ */
 export interface CanvasPage {
+  /**
+   * Where the page is, in place of `html`, when it comes from a server of its plugin. The host
+   * passes on to that server what is sent here, and it is on the computer of the session.
+   */
+  address?: string | null;
   /** What its plugin gave it to show. */
   data?: JsonValue;
   html: string;

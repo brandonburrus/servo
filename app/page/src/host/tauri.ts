@@ -38,6 +38,10 @@ export class TauriHost implements Host {
       throw new Problem(message!, hint.join(". ") || undefined);
     }
   }
+  live = (port: number) => `${convertFileSrc("live.html", "servo-canvas")}?port=${port}`;
+  reaches(address: string) {
+    return invoke<void>("reach_canvas", { address });
+  }
   send(line: string) {
     // When it can't be sent, `servo rpc` has ended, and `over` says so.
     const mine = this.started;

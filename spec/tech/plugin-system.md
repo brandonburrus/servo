@@ -1617,7 +1617,7 @@ Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-p
 resume take it too, and so do `servo web` and `servo rpc` for the sessions that they open. The code is in `cli/src/outside/`, and the messages are in [protocols](protocols.md#external-plugin-protocol).
 
 - **The folder.** `package.json` can name the plugin, its version, and its file (`main`). Without it, the plugin is called as its folder and its
-  file is the first of `plugin.ts`, `plugin.mts`, `plugin.js`, `plugin.mjs`, `index.ts`, and `index.js`. `servo.command` names a program in another
+  file is the first of `plugin.ts`, `plugin.mts`, `plugin.js`, `plugin.mjs`, `index.ts`, and `index.js`, or the `extension.mjs` of [one for Copilot](canvases.md#extensions-for-copilot). `servo.command` names a program in another
   language. A name that another plugin has is an error.
 - **The SDK.** Servo writes its `servo-agent-plugin-sdk` into the folder's `node_modules`, so an editor finds its types too. One that somebody
   installed there stays.

@@ -13,6 +13,7 @@
 //! - [`git`]: run git over a folder without running what the repository names.
 //! - [`words`]: text cut to one line, and whether a command is asked for its help.
 //! - [`headings`]: a page of rows under headings.
+//! - [`http`]: read and write the lines in front of a body, for a proxy.
 //! - `front_matter`: cut and read the YAML at the top of a file (feature `front-matter`).
 
 pub mod files;
@@ -22,5 +23,6 @@ pub mod front_matter;
 pub mod git;
 pub mod groups;
 pub mod headings;
+pub mod http;
 pub mod program;
 pub mod words;

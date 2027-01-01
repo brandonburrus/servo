@@ -48,7 +48,10 @@ export class Leaf {
 
   constructor(readonly id: number, readonly canvas: string, readonly page: Servo.CanvasPage, private readonly of: Canvases) {
     this.drawn = new Promise((done) => (this.isDone = done));
-    setTimeout(() => this.isThere(), DRAWS);
+    setTimeout(() => {
+      if (!this.isDrawn && page.address) this.errors.push("The page of this canvas did not load. The server of its plugin may not answer.");
+      this.isThere();
+    }, DRAWS);
   }
 
   /** The frame is loaded, which it says once. Its page is given to it with the only way to talk to the app. */
@@ -57,9 +60,9 @@ export class Leaf {
     const { port1, port2 } = new MessageChannel();
     this.port = port1;
     port1.onmessage = ({ data }: MessageEvent<Says>) => this.hears(data);
-    const { html, saved = null, data = null } = this.page;
+    const { html, saved = null, data = null, address } = this.page;
     // It has no origin that could be named. Only the document that the app put there is listening.
-    frame.contentWindow.postMessage({ html, saved, data, theme, isPlugin: this.of.isPlugin(this) }, "*", [port2]);
+    frame.contentWindow.postMessage(address ? { address, theme } : { html, saved, data, theme, isPlugin: this.of.isPlugin(this) }, "*", [port2]);
   }
 
   gives(data: unknown) {
@@ -82,6 +85,11 @@ export class Leaf {
     this.port?.close();
     this.port = null;
     this.isDone();
+  }
+
+  /** Its page is on another computer, which is all that there is to show. */
+  isAway() {
+    this.isThere();
   }
 
   private isThere() {
@@ -136,6 +144,8 @@ export interface Around {
   /** The frame that a page is put into, or `null` where there is none. */
   has(): boolean;
   fails(problem: Problem): void;
+  /** Let a frame go to a page that Servo passes on from the server of a plugin. */
+  reaches?(address: string): Promise<void>;
 }
 
 /** The canvases of one session. The model writes their pages, or a plugin has them. */
@@ -253,7 +263,8 @@ export class Canvases extends Store {
     const reading = this.reading.get(key);
     if (reading) return reading;
     const { round } = this;
-    const read = (this.opening.get(name)?.isOpen ?? Promise.resolve()).then(() => (this.of(name) ? this.around.ask("canvas.get", { name }) : null)).then((page) => {
+    const read = (this.opening.get(name)?.isOpen ?? Promise.resolve()).then(() => (this.of(name) ? this.around.ask("canvas.get", { name }) : null)).then(async (page) => {
+      if (page?.address) await this.around.reaches?.(page.address);
       if (round !== this.round || !page) return null;
       // It can be closed again, or a newer one came first.
       const all = this.leavesOf(name);

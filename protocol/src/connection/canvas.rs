@@ -88,13 +88,18 @@ impl ReadCanvas {
     }
 }
 
-/// The page of a canvas, which runs only in a frame that reaches nothing.
+/// The page of a canvas, which runs only in a frame that reaches nothing, or nothing but its
+/// own address.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct CanvasPage {
     pub version: u64,
     pub html: String,
+    /// Where the page is, in place of `html`, when it comes from a server of its plugin. The host
+    /// passes on to that server what is sent here, and it is on the computer of the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
     /// What the page kept for the next time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved: Option<Value>,

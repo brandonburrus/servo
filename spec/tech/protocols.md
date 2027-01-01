@@ -539,8 +539,9 @@ has their JSON Schemas.
 | `tool.run` | `call`, `command`, `subcommand?`, and the `arguments` that fit the tool's schema | `text`, `is_error?` |
 | `hook.run` | `call`, `subagent?`, and `at`: a `point` with what it is about | `answer`: `continue`, `change` with `text`, or `refuse` with a `reason` |
 | `command.run` | `call`, `name`, `args` as they were typed | `{}` |
-| `canvas.start` | `name`, and the `input` that a canvas is opened with | `result`, which its page gets |
+| `canvas.start` | `name`, and the `input` that a canvas is opened with | `result`, which its page gets. Without a page of its own, `address`, where the program's server has one. `title`, when it is another one |
 | `canvas.act` | `name`, `action`, `input`, from the page or the model | `result` |
+| `canvas.stop` | `name` of a canvas that was closed | nothing |
 | `event` (told) | `event`: `turn.started`, `turn.ended` with a `reason`, `message` with its `text`, `session.ended` | |
 | `cancel` (told) | The `call` that nobody waits for any more | |
 

@@ -317,6 +317,25 @@ impl Held {
         current.as_ref().map(|it| Arc::clone(&it.running))
     }
 
+    fn runtime(&self) -> Option<tokio::runtime::Handle> {
+        let opened = locked(&self.opened);
+        opened.as_ref().map(|it| it.runtime.clone())
+    }
+
+    /// Another program has the canvases now, so what was open there is opened in it.
+    fn canvases_again(&self) {
+        let opened = locked(&self.opened);
+        let keeps = locked(&self.canvases).clone().and_then(|it| it.get());
+        let (Some(opened), Some(keeps)) = (&*opened, keeps) else {
+            return;
+        };
+        let own = locked(&self.joined).clone().unwrap_or_default().canvases;
+        let calls = Arc::clone(&opened.calls);
+        opened.runtime.spawn(async move {
+            canvases::again(&*keeps, &calls.ctx, own).await;
+        });
+    }
+
     fn tell(&self, happened: &Happened) {
         if let Some(running) = self.running() {
             running.tell(HAPPENED, &json!(happened));
@@ -413,7 +432,8 @@ impl Held {
         } else {
             match self.start(&ended.cwd, ended.again + 1) {
                 Ok(started) if started.joined == ended.joined => {
-                    return self.go_on_with(started);
+                    self.go_on_with(started);
+                    return self.canvases_again();
                 }
                 Ok(_) => format!("the plugin {} adds something else than before", self.id()),
                 Err(error) => error.message().to_owned(),
@@ -521,6 +541,7 @@ impl Plugin for Outside {
                 if let (Some(calls), Some(link), Some(keeps)) = (calls, &link, keeps.get()) {
                     canvases::tell(&*keeps, &calls.ctx, link);
                 }
+                held.canvases_again();
             }
         };
         // The first registration is used by itself, and an agent's never is.
