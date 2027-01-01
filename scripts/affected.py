@@ -66,6 +66,7 @@ TEST_INPUTS = {
     "CHANGELOG.md": ("servo-agent",),
     "core/tests/fixtures/": ("servo-agent-tui",),
     "docs/content/latest/": ("servo-agent",),
+    "docs/content/latest/reference/programmatic-agents.mdx": ("servo-agent-e2e",),
     "docs/content/latest/reference/configuration/": ("servo-agent-core",),
     "docs/public/config.json": ("servo-agent",),
     "testing/docs-markdown/": ("servo-agent",),
@@ -256,7 +257,7 @@ def outputs(selection: Selection, crates: Workspace) -> dict[str, str]:
         for name, group in groups.items()
         if (chosen := group & selection.tested)
     ]
-    e2e = E2E_CRATE in selection.affected
+    e2e = E2E_CRATE in selection.tested
     macos = [
         part
         for part, wanted in {

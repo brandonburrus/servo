@@ -17,6 +17,7 @@ on:
       - app/page/src/host/tauri.ts
       - app/page/src/model/quick.ts
       - app/page/src/ui/Quick.tsx
+      - app/page/src/ui/Tree.tsx
       - scripts/app-chromium.py
       - .github/workflows/mac-browser.yml
   schedule:
@@ -107,3 +108,9 @@ jobs:
       - name: Use its quick window and its item in the menu bar
         if: ${{ !cancelled() }}
         run: '"$RUNNER_TEMP/python/bin/python" app/shell/test/quick.py app/shell/target/release/bundle/macos/Servo.app'
+      - name: Bring things to it from other apps, and drag a file out
+        if: ${{ !cancelled() }}
+        run: '"$RUNNER_TEMP/python/bin/python" app/shell/test/services.py app/shell/target/release/bundle/macos/Servo.app'
+      - name: Measure how soon it answers
+        if: ${{ !cancelled() }}
+        run: '"$RUNNER_TEMP/python/bin/python" app/shell/test/speed.py app/shell/target/release/bundle/macos/Servo.app'

@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    HelpTopic, Manifest, MemoryStore, NarrowRule, OpeningText, Plugin, PluginConfig, Registry,
-    Result, SessionCtx, SessionOps, SlashCommandOptions, ToolAfterAnswer, ToolAfterHook,
+    GivenAgent, HelpTopic, Manifest, MemoryStore, NarrowRule, OpeningText, Plugin, PluginConfig,
+    Registry, Result, SessionCtx, SessionOps, SlashCommandOptions, ToolAfterAnswer, ToolAfterHook,
     ToolAfterInput, ToolAfterPatch, WorkOrigin,
 };
 
@@ -89,6 +89,12 @@ impl Plugin for MemoryPlugin {
         let Some(home) = host.servo_home() else {
             return Ok(());
         };
+        if let Some(agent) = host.extension::<GivenAgent>() {
+            if let Some(of) = &agent.described().memory {
+                add(registry, Store::of_agent(home, of), &settings);
+            }
+            return Ok(());
+        }
         let topic = SlashCommandOptions::new().topic(HelpTopic::Memory);
         // A project that the owner did not trust gets nothing from memory and adds nothing.
         if host.project_refused() {
@@ -98,27 +104,13 @@ impl Plugin for MemoryPlugin {
         let Some(project) = host.project_identity() else {
             return Ok(());
         };
-        let memory = Arc::new(Memory {
-            store: Store::new(home, Some(project)),
-            sessions: Sessions::default(),
-            approve: settings.approve.models(),
-            waiting: Waits::default(),
-        });
-        memory.waiting.count(&memory.store);
+        let memory = add(registry, Store::new(home, Some(project)), &settings);
         registry.slash_command_with(Arc::new(MemorySlash::On(Arc::clone(&memory))), topic);
         registry.prompt_adornment(Arc::new(ToApprove(Arc::clone(&memory))));
-        registry.command(Arc::new(MemoryCommand(Arc::clone(&memory))));
         registry.service::<dyn MemoryStore>(Arc::new(Serves {
-            memory: Arc::clone(&memory),
+            memory,
             approve: settings.approve.reflections(),
         }));
-        registry.opening_text(Arc::new(Opening(Arc::clone(&memory))));
-        if settings.remind {
-            let reminds = Arc::new(remind::Reminds(Arc::clone(&memory)));
-            registry.hook_model_request(reminds.clone());
-            registry.hook_user_message(reminds);
-        }
-        registry.hook_tool_after(Arc::new(Says(memory)));
         Ok(())
     }
 
@@ -126,6 +118,26 @@ impl Plugin for MemoryPlugin {
     fn config_schema(&self) -> Option<serde_json::Value> {
         Some(servo_agent_sdk::settings_schema::<Raw>())
     }
+}
+
+/// Give the model the notes of `store`, and the command for them.
+fn add(registry: &mut Registry, store: Store, settings: &Raw) -> Arc<Memory> {
+    let memory = Arc::new(Memory {
+        store,
+        sessions: Sessions::default(),
+        approve: settings.approve.models(),
+        waiting: Waits::default(),
+    });
+    memory.waiting.count(&memory.store);
+    registry.command(Arc::new(MemoryCommand(Arc::clone(&memory))));
+    registry.opening_text(Arc::new(Opening(Arc::clone(&memory))));
+    if settings.remind {
+        let reminds = Arc::new(remind::Reminds(Arc::clone(&memory)));
+        registry.hook_model_request(reminds.clone());
+        registry.hook_user_message(reminds);
+    }
+    registry.hook_tool_after(Arc::new(Says(Arc::clone(&memory))));
+    memory
 }
 
 /// One line for each note, at the start of a conversation.
@@ -154,7 +166,7 @@ impl OpeningText for Opening {
             let store = &memory.store;
             let entries = store.all().ok()?;
             let uses = store.uses().unwrap_or_default();
-            let opening = choose::opening(&entries, &uses, store::now());
+            let opening = choose::opening(&entries, &uses, store::now(), store.is_alone());
             let (text, listed) = opening.unzip();
             let listed = listed.unwrap_or_default();
             memory.sessions.started(session.as_ref(), &entries, &listed);

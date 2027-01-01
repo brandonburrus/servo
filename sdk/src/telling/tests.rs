@@ -370,3 +370,12 @@ fn the_agents_of_a_note_are_read_back_from_its_lines() {
         ["codex", "reviewer"]
     );
 }
+
+/// The names come back from the lines as they were typed, also one that looks like a line.
+#[test]
+fn the_sessions_of_a_note_are_read_back() {
+    let names = ["&\"a is session b\"", "&01K3TA"];
+    let lines = names.map(|name| session_note_line(name, "01K3TA", "is idle"));
+    let note = format!("The user's message names:\n{}\n- @a: b", lines.join("\n"));
+    assert_eq!(noted_sessions(&note).collect::<Vec<_>>(), names);
+}

@@ -4,7 +4,8 @@ import type { Given } from "../model/attach";
 import type { Chromium } from "../model/browser/views";
 import type { Host, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
-import type { Asked as Said, KeyRefusal, Known, PanelHost, Shows, Told } from "../model/quick";
+import type { Asked as Said, Known, PanelHost, Shows, Told } from "../model/quick";
+import type { KeyRefusal } from "../model/shortcut";
 import { agents } from "./scene-agents";
 import { automate } from "./scene-automate";
 import { changes } from "./scene-changes";
@@ -15,6 +16,7 @@ import { pulls } from "./scene-pulls";
 import { commands } from "./scene-commands";
 import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TESTED, TRUST, type Scene, user } from "./scene-data";
 import { tree } from "./scene-tree";
+import { owned } from "./scene-owned";
 import { SETTINGS } from "./scene-settings";
 import { shells } from "./scene-shells";
 import { widgets } from "./scene-widgets";
@@ -79,6 +81,8 @@ export class SceneHost implements Host {
     if (shown) return shown;
     // The scenes have other providers than the window for the settings.
     if (this.at.has("settings") && Object.hasOwn(SETTINGS, method)) return SETTINGS[method];
+    const own = this.at.has("settings") && owned(method, params as Record<string, unknown>);
+    if (own) return own;
     const inSession = (params as { params?: { agent?: string } }).params ?? {};
     const other = scene.hasOthers && this.others.answer(method.replace(/^session\./, ""), inSession);
     if (other) return other;
@@ -271,6 +275,8 @@ export class SceneHost implements Host {
     tell: (said) => {
       const it = said as Said;
       const says = (told: Told) => setTimeout(() => this.toPanel(told), 0);
+      if (it.is === "asks" && this.at.has("quote")) says({ is: "offers", offer: { quote: { text: "Two customers say the CSV export cuts off long names. It started after the March update, and only for names over 40 letters.", from: "Notes" } } });
+      if (it.is === "asks" && this.at.has("folder")) says({ is: "offers", offer: { to: place("/Users/me/Code/reports", "reports", "folder", "gray"), asksFor: "~/Code/reports" } });
       if (it.is === "asks") says({ is: "known", known: this.at.has("calm") ? { ...QUICK, needs: [], works: [] } : QUICK });
       if (it.is !== "send") return;
       if (this.at.has("trust")) says({ is: "refused", n: it.n, why: { text: "Servo doesn’t trust Dotfiles yet. Your text stays here.", act: "Look at it", goes: true } });
@@ -283,6 +289,8 @@ export class SceneHost implements Host {
       if (what) setTimeout(() => heard(what), 0);
       Object.assign(window, { panel: heard });
     },
+    brings: () => {},
+    brought: async () => null,
     ground: () => {},
     open: () => (window as never as { panel: (what: Shows) => void }).panel("quick"),
     hide: () => {},

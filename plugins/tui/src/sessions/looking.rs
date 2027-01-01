@@ -39,6 +39,7 @@ pub(crate) enum Look {
     Older(u64, Option<HistoryPage>),
     Files(Completions),
     Numbers(Completions),
+    Sessions(Completions),
 }
 
 /// What a preview is waiting for. Dropping it lets go of the session.
@@ -54,6 +55,7 @@ pub(super) struct Looking {
     older: Option<BoxFuture<'static, (u64, Option<HistoryPage>)>>,
     files: Asking,
     numbers: Asking,
+    sessions: Asking,
 }
 
 impl Looking {
@@ -112,7 +114,14 @@ impl Looking {
         let typed = app.wants_numbers();
         let ask = |typed| crate::numbers::ask(session, typed);
         let offered = self.numbers.follow(typed.as_deref(), ask);
-        offered.is_some_and(|offered| app.numbers.offer(self.numbers.typed(), offered)) || files
+        let numbers =
+            offered.is_some_and(|offered| app.numbers.offer(self.numbers.typed(), offered));
+        let question = app.wants_sessions();
+        let ask = |question| crate::naming::ask(session, question);
+        let offered = self.sessions.follow(question.as_deref(), ask);
+        let sessions =
+            offered.is_some_and(|offered| app.others.offer(self.sessions.typed(), offered));
+        files || numbers || sessions
     }
 
     pub(super) fn runs(&self) -> bool {
@@ -150,6 +159,7 @@ impl Looking {
             (before, page) = crate::agents::due(&mut self.older) => Look::Older(before, page),
             files = self.files.landed() => Look::Files(files),
             numbers = self.numbers.landed() => Look::Numbers(numbers),
+            sessions = self.sessions.landed() => Look::Sessions(sessions),
         }
     }
 
@@ -163,6 +173,7 @@ impl Looking {
                 self.older = None;
                 self.files = Asking::default();
                 self.numbers = Asking::default();
+                self.sessions = Asking::default();
                 match seen {
                     Seen::Runs(app, session, events) => {
                         self.running = Some((session, events));
@@ -196,6 +207,10 @@ impl Looking {
                 .app_mut()
                 .numbers
                 .offer(self.numbers.typed(), offered),
+            Look::Sessions(offered) => preview
+                .app_mut()
+                .others
+                .offer(self.sessions.typed(), offered),
         }
     }
 }

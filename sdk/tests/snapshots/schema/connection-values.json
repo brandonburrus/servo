@@ -124,10 +124,12 @@
     "Complete": [
       "arguments",
       "file",
-      "reference"
+      "reference",
+      "session"
     ],
     "CompletionKind": [
       "agent",
+      "elsewhere",
       "file",
       "input"
     ],

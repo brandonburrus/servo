@@ -275,3 +275,31 @@ fn a_run_has_no_other_sessions() {
     );
     assert!(!requests[1].to_string().contains("TOKENS"));
 }
+
+#[test]
+fn an_and_in_a_message_tells_the_model_which_session_is_meant() {
+    let home = Home::new();
+    let theirs = Mock::start(vec![says("Redis it is.")]);
+    let (there, id) = knows(&home, &theirs);
+    let ours = Mock::start(vec![says("Hello."), says("I will ask it.")]);
+    let mut here = Terminal::open(home.path(), &ours, &["-p", "hello"]);
+    here.wait_for("Hello.");
+    here.wait_until_idle();
+    here.type_at("do as &choose");
+    here.wait_for("idle ·");
+    here.press_until("\r", "do as &\"choose a store for the limiter\"");
+    here.type_at("did");
+    here.press_until("\r", "I will ask it.");
+    here.wait_until_idle();
+    let told = ours.requests()[1].to_string();
+    let written = r#"&\"choose a store for the limiter\""#;
+    assert!(told.contains(&format!("do as {written} did")), "{told}");
+    let short = told.split("- &").nth(1).expect("a line of the note");
+    let short = short.split("is session ").nth(1).expect("its ID");
+    let short = short.split(',').next().expect("the ID ends");
+    assert!(id.starts_with(short) && !short.is_empty(), "{short}");
+    assert!(told.contains(&format!("session ask {short} ")), "{told}");
+    assert_eq!(theirs.requests().len(), 1, "nothing was sent there");
+    drop((here, there));
+    home.stop_all();
+}

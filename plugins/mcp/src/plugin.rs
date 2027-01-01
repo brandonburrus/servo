@@ -116,8 +116,12 @@ impl Hub {
 #[async_trait]
 impl Plugin for Mcp {
     fn manifest(&self) -> Manifest {
-        Manifest::new("mcp", env!("CARGO_PKG_VERSION"), "Connects MCP servers.")
-            .with_narrow(NARROW_RULES)
+        Manifest::new(
+            crate::ID,
+            env!("CARGO_PKG_VERSION"),
+            "Connects MCP servers.",
+        )
+        .with_narrow(NARROW_RULES)
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {

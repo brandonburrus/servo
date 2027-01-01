@@ -63,11 +63,13 @@ use crate::workflow_runs::{
 };
 
 mod browser;
+mod commands;
 mod surface_env;
 
 pub use browser::{
     AskForBrowser, BrowserAllowed, BrowserDone, CancelBrowser, OfferBrowser, RunBrowser,
 };
+pub use commands::{CancelCommand, CommandDone, OfferCommands, RunCommand};
 pub use surface_env::SurfaceEnv;
 
 /// The version of this protocol. It moves only when two sides that disagree could
@@ -276,6 +278,7 @@ methods! {
         GiveServers => "servers.give" -> ServersGiven [changes in_place],
         OfferBrowser => "browser.offer" -> EmptyResult,
         AskForBrowser => "browser.ask" -> BrowserAllowed,
+        OfferCommands => "commands.offer" -> EmptyResult,
         CheckPermissions => "permissions.check" -> PermissionCheck,
         CheckGlob => "permission.covers" -> GlobCheck,
         Answer => "answer" -> EmptyResult [passes_long],
@@ -333,6 +336,7 @@ methods! {
         AskOnPage => "ui.page.ask" -> PageAnswered,
         SwitchTo => "ui.switch" -> Switched,
         RunBrowser => "browser.run" -> BrowserDone,
+        RunCommand => "command.run" -> CommandDone,
     }
     tells {
         StreamItem => "event",
@@ -353,6 +357,7 @@ methods! {
         AgentClosed => "agent.closed",
         AutoMergeStatus => "auto_merge.changed",
         CancelBrowser => "browser.cancel",
+        CancelCommand => "command.cancel",
         Piece => "piece",
     }
     agents {
@@ -1214,10 +1219,14 @@ pub struct Interrupt {
     /// Whether every background job is stopped too.
     #[serde(default)]
     pub jobs: bool,
+    /// Whether the run that began with a message's [terms](MessageBody::terms) ends too, with
+    /// the agents and jobs that it started. It can wait for those while no turn is running.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub run: bool,
 }
 
 impl Interrupt {
-    with_fields!(with_jobs => jobs: bool);
+    with_fields!(with_jobs => jobs: bool, with_run => run: bool);
 }
 
 /// Run a command for the person, outside any turn.
@@ -1426,6 +1435,15 @@ pub enum Complete {
         /// The digits typed after the `#`.
         typed: String,
     },
+    /// Another session: see
+    /// [`SessionOps::complete_session`](crate::SessionOps::complete_session).
+    Session {
+        /// What was typed after the `&`, with the quote that opens a title.
+        typed: String,
+        /// Whether those of other projects count too.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        all: bool,
+    },
     /// The arguments of a slash command, as the command offers them.
     Arguments {
         /// The name or an alias, without the slash.
@@ -1447,6 +1465,14 @@ impl Complete {
     pub fn reference(typed: impl Into<String>) -> Self {
         Self::Reference {
             typed: typed.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn session(typed: impl Into<String>, all: bool) -> Self {
+        Self::Session {
+            typed: typed.into(),
+            all,
         }
     }
 

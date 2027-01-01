@@ -14,6 +14,14 @@ pub(crate) const OPTIONS: &str = "  --agent <name>            use an agent defin
   --max-cost <usd>          how much it may cost, in US dollars
 Each limit covers the agent and every agent below it.";
 
+/// The same where each agent works as it is defined.
+pub(crate) const FIXED_OPTIONS: &str = "  --agent <name>            which agent, always needed
+  --name <label>            what lists call it; the agent's name by default
+  --max-requests <n>        how many model requests it may make
+  --max-tokens <n>          how many input and output tokens it may use
+  --max-cost <usd>          how much it may cost, in US dollars
+An agent can have limits of its own. An option can lower them and not raise them.";
+
 const START: &str = "usage: agent start [options] \"<task>\"
 
 Start an agent on one task and print its id at once. The answer reaches this session by
@@ -73,10 +81,20 @@ pub(crate) fn start() -> String {
     )
 }
 
+/// The page of `agent start` where each agent works as it is defined.
+fn fixed_start() -> String {
+    let start = START.replacen("start [options]", "start --agent <name> [options]", 1);
+    format!(
+        "{start}\n\nOptions:\n{FIXED_OPTIONS}\n\n\
+         Exit codes: 0 once the agent is started or queued, 2 when the command cannot be read or \
+         is\nrefused, 1 for any other failure."
+    )
+}
+
 /// Each subcommand and its page.
-pub(crate) fn pages() -> [(&'static str, String); 5] {
+pub(crate) fn pages(is_fixed: bool) -> [(&'static str, String); 5] {
     [
-        ("start", start()),
+        ("start", if is_fixed { fixed_start() } else { start() }),
         ("list", LIST.to_owned()),
         ("send", SEND.to_owned()),
         ("stop", STOP.to_owned()),

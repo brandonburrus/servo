@@ -113,13 +113,13 @@ async fn run(argv: &[&str], host: Option<Arc<dyn QuestionHost>>) -> (Result<i32>
     if let Some(host) = host {
         io = io.with_question_host(host);
     }
-    let code = AskUser.invoke(invocation(argv), io).await;
+    let code = AskUser::default().invoke(invocation(argv), io).await;
     (code, out.text(), err.text())
 }
 
 #[test]
 fn help_names_the_surface_and_the_answer_is_never_permission() {
-    let spec = AskUser.spec();
+    let spec = AskUser::default().spec();
     assert_eq!(spec.name, "ask-user");
     assert!(spec.help.contains(
         "<question>: [-t <title>] [-m] [-c|-s|-r <choice> [-d <detail>] [-p <preview>]]... [--] <words>..."
@@ -130,7 +130,7 @@ fn help_names_the_surface_and_the_answer_is_never_permission() {
     assert!(spec.help.contains("optional additional context"));
     assert!(spec.help.contains("never permission"));
     assert!(spec.summary.contains("not permission"));
-    assert!(AskUser.requires_owner());
+    assert!(AskUser::default().requires_owner());
 }
 
 #[tokio::test]
@@ -139,7 +139,7 @@ async fn help_flag_defers_to_the_spec() {
         let out = Capture::default();
         let err = Capture::default();
         let io = servo_agent_sdk::CommandIo::new(out.clone(), err.clone());
-        let answer = AskUser
+        let answer = AskUser::default()
             .help(invocation(&[flag]), io)
             .await
             .expect("default help cannot fail");
@@ -465,7 +465,7 @@ async fn a_failed_stdout_write_is_a_harness_error_not_a_success() {
     let err = Capture::default();
     let io = servo_agent_sdk::CommandIo::new(Failing, err.clone())
         .with_question_host(host as Arc<dyn QuestionHost>);
-    let error = AskUser
+    let error = AskUser::default()
         .invoke(invocation(&["question"]), io)
         .await
         .expect_err("a lost answer cannot report success");
@@ -484,10 +484,10 @@ async fn a_question_only_touches_the_session() {
     ] {
         let words: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
         assert_eq!(
-            AskUser.effect(&words).await,
+            AskUser::default().effect(&words).await,
             CommandEffect::Session,
             "{argv:?}"
         );
-        assert_eq!(AskUser.starts(&words), None, "{argv:?}");
+        assert_eq!(AskUser::default().starts(&words), None, "{argv:?}");
     }
 }

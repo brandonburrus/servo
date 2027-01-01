@@ -18,6 +18,7 @@ mod child;
 mod completions;
 mod config;
 mod deleting;
+mod described;
 mod docs;
 mod doctor;
 mod driver;
@@ -1064,8 +1065,12 @@ fn frontend_host(
     let plugins: Arc<dyn PluginAdmin> = manager.clone();
     let worktrees: Arc<dyn WorktreeAdmin> = manager.clone();
     let storage = storage::Admin::new(manager.given().overrides.clone());
-    FrontendHost::new(sessions)
-        .with_control(control)
+    let host = FrontendHost::new(sessions);
+    let host = match &manager.given().agent {
+        Some(agent) => host.with_program(agent.program().clone()),
+        None => host,
+    };
+    host.with_control(control)
         .with_surfaces(surfaces)
         .with_config(config)
         .with_plugins(plugins)

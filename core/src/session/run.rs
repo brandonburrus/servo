@@ -3,7 +3,8 @@
 //! What such a run was started with is in the log, so a session whose process died is held
 //! to it again, and so is its end, so that whoever waits for it needs nothing else.
 
-use servo_agent_sdk::{ApprovalPolicy, CommandSpec, Event, OnAsk, RunTerms, SpendCap};
+use serde_json::{Map, Value};
+use servo_agent_sdk::{ApprovalPolicy, CommandSpec, Event, ModelRef, OnAsk, RunTerms, SpendCap};
 use tokio::time::Instant;
 
 use super::owner::Waited;
@@ -15,6 +16,11 @@ use crate::tree::Tree;
 /// Says whether an answer fits the schema of its run. The second argument is why the reply
 /// is not a whole answer, when it is not.
 pub type AnswerCheck = Arc<dyn Fn(&LastReply, Option<&str>) -> AnswerResult + Send + Sync>;
+
+/// How a run that begins in an open session answers in a schema, for the model that the
+/// session is on: the `response_format` of its requests, and the check of its answer.
+pub type AnswerForm =
+    Arc<dyn Fn(&ModelRef, &Map<String, Value>) -> Result<(Value, AnswerCheck)> + Send + Sync>;
 
 /// Takes back what the run said about approvals, and returns who answers them from then on.
 type Released = Box<dyn FnOnce() -> ApprovalReport + Send + Sync>;
@@ -201,6 +207,8 @@ pub(super) struct Run {
     /// The jobs that ran before it, for one that began in a session that goes on. What it
     /// started itself ends with it.
     others: Option<BTreeSet<String>>,
+    /// Whether it was interrupted before its first turn.
+    is_unwanted: bool,
 }
 
 /// What tells the model of `lent`, the commands that its prompt doesn't name.
@@ -224,15 +232,17 @@ impl Session {
     /// [`Error::Busy`] says that something is at work here, which would be held to the terms
     /// too, or that a run is.
     pub(crate) fn begin_run(&mut self, terms: RunTerms) -> Result<()> {
-        let at_work = match self.shell.background() {
-            Some(background) => background.has_more_to_say(),
-            None => self.place.agents.live() > 0 || self.place.agents.has_unread(),
-        };
+        let agents = &self.place.agents;
+        let unread = agents.has_unread() && !self.run_given_up;
+        let wakes = self.shell.background();
+        let wakes = wakes.is_some_and(|background| background.has_pending_wake());
+        let at_work = wakes || unread || agents.live() > 0;
         if self.run.is_some() || at_work {
             return Err(Error::Busy(
                 "the session is at work, so no run can begin in it".to_owned(),
             ));
         }
+        let answers = self.answers_in(&terms)?;
         self.permissions.check_run(terms.permissions)?;
         self.place
             .tree
@@ -240,11 +250,36 @@ impl Session {
         self.run_limits = false;
         let jobs = self.shell.background();
         let jobs = jobs.map(|background| background.active_ids());
-        self.hold_to(HeldRun::new(terms))?;
+        let mut held = HeldRun::new(terms);
+        if let Some((format, check)) = answers {
+            held = held.checked_by(check);
+            let params = &mut self.settings.params;
+            params.insert("response_format".to_owned(), format);
+        }
+        self.hold_to(held)?;
         if let Some(run) = &mut self.run {
             run.others = Some(jobs.unwrap_or_default().into_iter().collect());
         }
+        self.run_given_up = false;
         Ok(())
+    }
+
+    /// What a run with `terms` answers in, when that is a schema.
+    fn answers_in(&self, terms: &RunTerms) -> Result<Option<(Value, AnswerCheck)>> {
+        let Some(schema) = &terms.output_schema else {
+            return Ok(None);
+        };
+        let form = self
+            .answer_form
+            .as_ref()
+            .ok_or_else(|| Error::Invalid("this session cannot answer in a schema".to_owned()))?;
+        let model = ModelRef::new(&self.settings.provider, &self.settings.model);
+        form(&model, schema).map(Some)
+    }
+
+    /// Have runs that begin in this session answer in a schema by `form`.
+    pub fn answer_with(&mut self, form: AnswerForm) {
+        self.answer_form = Some(form);
     }
 
     /// Hold this session to `run` until it ends.
@@ -298,6 +333,7 @@ impl Session {
             turn: None,
             went: None,
             others: None,
+            is_unwanted: false,
         });
         Ok(())
     }
@@ -324,6 +360,7 @@ impl Session {
     /// `turn` starts, which is the run's while there is one. A `person` who says something
     /// after it gets a session without its limits.
     pub(crate) fn run_goes_on(&mut self, turn: &TurnId, person: bool) {
+        self.run_given_up &= !person;
         if let Some(run) = &mut self.run {
             run.turn = Some(turn.clone());
             run.went = None;
@@ -366,6 +403,37 @@ impl Session {
         if self.run.is_none() {
             self.lift_run_limits();
         }
+    }
+
+    /// Whoever began the run in this session wants no more of it. What it started is stopped,
+    /// also where no turn is left to stop.
+    ///
+    /// While the message that began it still waits for its turn, that turn ends it, so that it
+    /// is not left to run on its own.
+    pub(crate) fn run_interrupted(&mut self) {
+        let Some(run) = self.run.as_mut().filter(|run| run.others.is_some()) else {
+            return;
+        };
+        if run.turn.is_none() {
+            run.is_unwanted = true;
+            return;
+        }
+        self.end_run(Went {
+            reason: TurnReason::Interrupted,
+            stopped_by: None,
+        });
+        self.run_given_up = true;
+    }
+
+    /// Whether the run was interrupted before its first turn, which has just begun.
+    pub(crate) fn run_is_unwanted(&self) -> bool {
+        self.run.as_ref().is_some_and(|run| run.is_unwanted)
+    }
+
+    /// Whether the last run was given up, and nobody said anything since. What it started has
+    /// no turn any more: a report of an agent waits for the next message.
+    pub(crate) fn run_was_given_up(&self) -> bool {
+        self.run_given_up
     }
 
     /// The time of the run is up. What it started is stopped, because no limit holds that.

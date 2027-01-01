@@ -80,6 +80,7 @@ pub(crate) fn agents(settings: serde_json::Value, definitions: Vec<Definition>) 
         },
         programs: Vec::new(),
         started_program: Default::default(),
+        is_fixed: false,
     }
 }
 

@@ -34,7 +34,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S978** — Show the repository's pull requests in the panel, and one with its checks, reviews, comments, and files. Hand a failed check or a comment to the session, and start a session from one.
   - [x] **S1067** — Create a session's pull request with one click, as a draft or with Auto-Merge and its options, change its reviewers, labels, and text, see why a check failed, and read its artifacts ([ADR-0166](../../adr/0166-the-app-changes-pull-requests-for-the-owner.md)).
   - [x] **S979** — Show all sessions, or those of one workspace, on a page with a search, filters, and groups, and act on several at once. Hide the terminal's sessions until the owner asks for them.
-  - [ ] **S980** — Add, look at, update, and remove Agent Plugins and MCP servers in the settings, with everything that config has for a server.
+  - [x] **S980** — Add, look at, update, and remove Agent Plugins and MCP servers in the settings, with everything that config has for a server.
   - [ ] **S881** — Show what a session cost and the budget it has, side questions, and the backup model at work. Fork with a choice of files, bring a fork's changes over, and show what storage takes and what is new.
   - [ ] **S879** — Draw GitHub's Markdown with `mermaid` diagrams in replies and in files, which open formatted or as source.
   - [ ] **S724** — Notify the owner with actions, where a command that is shown whole and stays in the sandbox can be approved once.
@@ -43,8 +43,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S948** — Draw every shortcut in menus, hints, settings, and the quick window with Apple's symbols in Apple's order (`⌘K`, `⇧⌘Z`, `⌥⌘Esc`), never `Cmd+K`.
 - [ ] **F158 — Mac integrations** (M14) (P3) (after `F66`, `F67`) ([spec](../../tech/mac-app.md#the-release-after-the-first))
   - [ ] **S727** — Show sessions in macOS widgets.
-  - [ ] **S728** — Offer actions to Shortcuts and Siri, and session titles to Spotlight.
-  - [ ] **S729** — Start a session from Finder, and take text, links, and pictures from other apps.
+  - [ ] **S728** — Offer actions to Shortcuts and Siri, and session titles to Spotlight. macOS lists an action of an app without its team's signature and refuses to run it (tried on macOS 26), so the actions come after signing. The titles need no signature.
+  - [x] **S729** — Start a session from the Finder or with text that is selected in any app, and drag files out of `Changes` ([how it works](../../tech/mac-app.md#from-other-apps), [ADR-0178](../../adr/0178-two-more-classes-in-the-crate-with-unsafe-code.md)).
+  - [ ] **S1120** — Take text, links, and pictures from the Share menu of other apps.
 - [ ] **F160 — Linux app** (M18) (P3) (after `F71`, `F163`, `F165`, `F76`) ([ADR-0088](../../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [spec](../../tech/linux-app.md))
   - [ ] **S730** — Run the web interface's page in an Electron window that starts `servo rpc` by itself, with no port and no sign-in.
   - [ ] **S752** — Notify through the desktop, where a permission can be refused and a session opened.

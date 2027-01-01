@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Building agents in code
-description: "The planned part of servo-agent-sdk that lets a developer build their own agents in Rust, TypeScript, and Python: Agent and AgentLoop, what bash can reach in each, opt-in memory, jobs, and subagents, the developer's own tools, and what servo rpc gains for it."
+description: "The part of servo-agent-sdk that lets a developer build their own agents, in Rust today and in TypeScript and Python later: Agent and AgentLoop, what bash can reach in each, opt-in memory, jobs, and subagents, the developer's own tools, and what servo rpc gains for it."
 tags: [spec, tech, sdk, protocol, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Building agents in code
 
-**Status**: Planned. The owner approved the direction, the order of the languages, the two types, and what `bash` reaches by default on 2026-12-30. Nothing is built · **Owner**: @brandonburrus
+**Status**: Built for Rust (`F226`). TypeScript (`F227`) and Python (`F228`) are planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F226`, `F227`, `F228`) · **Decisions**: [ADR-0170](../adr/0170-agents-in-code-run-servo-over-rpc.md)
 
 A developer builds an agent of their own as a part of their program: a support agent, a report writer, a bot. It has the developer's
@@ -27,7 +27,8 @@ the developer's program  <-- servo rpc on stdin and stdout -->  servo  <-->  a h
   installed `servo`, or takes a path.
 - **The order is Rust, TypeScript, Python.**
 
-The names in the examples below are the contract. Details of a signature can change until it is built.
+What is said below of TypeScript and Python is planned. The guide for developers is [Programmatic Agents](https://getservo.dev/reference/programmatic-agents/), and the Rust types are in `sdk/src/agent/`. What Servo does with a
+description is in `cli/src/described.rs`.
 
 ## Two types
 
@@ -35,10 +36,10 @@ The names in the examples below are the contract. Details of a signature can cha
 |---|---|---|
 | For | Most agents | A developer who wants to decide everything |
 | The model's one tool | `bash` | `bash` |
-| Commands of Servo in it | `skill`, for the folders that the developer names, `ask-user`, when the program has a handler for questions, and [`read`](#long-output-and-the-files-of-a-skill) while there is no shell | None |
+| Commands of Servo in it | `skill`, for the folders that the developer names, `ask-user`, when the program has a handler for questions | None |
 | [Built-ins](#built-ins) | Each one opt-in | Each one opt-in |
 | Compaction of a long conversation | On | On |
-| What `bash` reaches with nothing set | [Only its commands](#what-bash-can-reach) | [Only its commands](#what-bash-can-reach) |
+| What `bash` reaches with nothing set | [A scratch folder](#what-bash-can-reach) | [A scratch folder](#what-bash-can-reach) |
 
 Neither has memory, jobs, subagents, web access, MCP servers, or context files until the developer adds them. A command of Servo is offered because it is on the agent's list,
 and never because this version of Servo has it.
@@ -51,14 +52,16 @@ let agent = Agent::new("anthropic/claude-sonnet-5-6")
         orders::find(&args.id).await
     }));
 
-let mut session = agent.session().await?;
+let session = agent.session().await?;
 let answer = session.ask("Where is order A-1001?").await?;
 ```
 
-- **An agent is a description**, and a session is one conversation of it. Many sessions can run at once.
-- **`ask` gives the final answer.** `start` gives the events on the way. Both are on the agent too, for a conversation of one message.
+- **An agent is a description**, and a session is one conversation of it. Up to 64 can be open at once in one `servo`, and the next is refused
+  with `ErrorCode::TooMany`.
+- **`ask` gives the final answer**, once the agents and jobs that the model waits for are done. `start` gives the events on the way. Both are on the agent too, for a conversation of one message.
 - **`ask_for::<T>`** gives an answer in the shape of a type, held to its JSON Schema.
-- **`interrupt`** stops the turn, and with it the tool that runs.
+- **`interrupt`** ends the run: its turn, the tool that runs, and the subagents and jobs that it started, also while only those are at work. A report of a subagent that the model has not read waits for the next message.
+- **What a type says about a number**, such as a range, goes into its description, and nothing checks it. Some providers refuse such a rule in a schema.
 
 ## The developer's own tools
 
@@ -91,69 +94,60 @@ class Orders:
 | TypeScript | `tool({ name, about, input, run })` | `tool({ name, about, subtools: { refund: subtool({ about, input, run }) } })` |
 | Python | `@tool` on a function | `@tool` on a class, `@subtool` on its methods |
 
-- **The name** follows the rule for [commands](plugin-system.md), `^[a-z][a-z0-9-]{1,31}$`. In Python `find_order` becomes `find-order`. A name of one letter or over 32, or that is taken twice, is one of Servo's commands, or is a
-  program that `bash` needs is an error when the agent is built.
+- **The name** follows the rule for [commands](plugin-system.md), `^[a-z][a-z0-9-]{1,31}$`. In Python `find_order` becomes `find-order`. A name of one letter or over 32, or that is taken twice, or is one of the commands of Servo that the agent has
+  is an error when its first session opens. So is a name that a shell answers itself, such as `test`.
 - **The schema comes from the types**: `Deserialize` and `JsonSchema` in Rust, the annotations in Python, the `input` in TypeScript. It becomes flags and `--help` by the same rules as
   a tool of an [MCP server](mcp.md), and `--json` takes what no flag can say. A parameter named `json` is refused.
 - **Servo checks the arguments against the schema** before the program is called. The model gets a mistake as an error it can correct.
 - **What the function returns is printed**: text as it is, the rest as JSON. An error exits with `1`, and its text goes to the model, so it should not hold what the user may not read.
 - **It runs in the developer's program, outside any sandbox**, with everything that program can do. Two calls can run at once.
-- **Calling one needs no permission question.** The developer offered it. `.ask()` on a tool sends each call to the permission handler first.
+- **Calling one needs no permission question.** The developer offered it. `.ask()` on a tool sends each call to the permission handler first, and on a group it holds for every subtool. A
+  [rule](permissions.md) that denies the call still refuses it without a question.
 - **The user's identity belongs to the session, not to an argument.** `agent.session_with(context)` keeps a value that each tool receives and the model does not see. An `--id` of a customer that the model
   fills in is chosen by whoever writes to it.
 
 ## What bash can reach
 
-**With nothing set, `bash` runs the agent's own commands and nothing else.** It holds for both types, because a stranger may write to either of them, and it needs no sandbox, so it also works in a
-container where [bubblewrap cannot run](executors.md#linux-containment).
+**The developer's tools are commands in a real shell**, as every command of Servo is, so the model can pipe, loop, and script them. With nothing set, that is a sandboxed shell in an empty folder, for both types
+([ADR-0177](../adr/0177-an-agent-in-code-has-a-shell.md)).
 
 The table is what `bash` itself reaches. The developer's tools run in their program, and `Web` and `Mcp` in Servo or beside it, so each has [a reach of its own](#built-ins).
 
 | The developer writes | Programs | Files | Network |
 |---|---|---|---|
-| Nothing | None. Only the agent's commands | None | None |
-| `.shell(Shell::scratch())` | A real shell with the programs of the system | An empty folder of the session, deleted with it. The system's own programs and libraries can be read, and nothing else | None |
+| Nothing, or `.shell(Shell::scratch())` | A real shell with the programs of the system | An empty folder of the session, deleted with it. The system's own programs and libraries can be read, and nothing else | None |
 | `.shell(Shell::workspace(path))` | A real shell with the programs of the system | That folder, to read and write, or to read with `.read_only()`. The scratch folder too. Nothing else but the system's programs and libraries | None, or the hosts named with `.allow_hosts([...])` |
 
-**Only the agent's commands** means that no shell and no other program is started:
-
-- Servo parses the line. It has to be one call of one of the agent's commands, with every argument written out. A quoted here-document can be its standard input, since `memory save` and `agent start` take text that way.
-- Variables, substitutions, globs, pipes, redirects, a second command, and any other program are refused with an error that says what can be run. A line that Servo cannot parse is refused.
-- The dispatcher is called with the parsed arguments. The text never reaches a shell, so a mistake in the check cannot start one.
-- An `AgentLoop` without any command can talk and run nothing. The first refusal says so.
-
-**`scratch` and `workspace` need a working sandbox.** Where there is none, the session does not start, and the error names the fix. `.unsandboxed()` is the one way around, for a program
+**`scratch` and `workspace` need a working sandbox.** Where there is none, the session does not start, and the error names the fix. There is no mode without a shell. `.unsandboxed()` keeps the shell without a sandbox, for a program
 whose container is the boundary. Then `bash` can do all that the program's user can, which includes reading the memory and environment of the developer's program, with its keys, and starting `servo rpc`. The documentation says so.
 
 - **The reads are a list** (`ReadScope::Only`), not everything apart from what is closed, as in a coding session. That scope lets a command write to its scratch folder only, so a writable workspace needs an
   addition to the executors. It also shows the folder of the session, with its log and notes. For an agent only its `outputs/` is shown, since the rest has instructions and what tools returned.
+- **What the agent writes in a workspace opens nothing for the next session.** The skill folders in it cannot be written, moved, or replaced, and one that is reached through a link in the workspace is refused. A
+  `.git` file that names a repository elsewhere is not followed, so a linked worktree has no history there.
 - **In a workspace, the project's own files are data.** Its `AGENTS.md`, `.servo.json`, skills, hooks, and MCP servers are not read. `ContextFiles` reads the first.
-- **A line that only calls the agent's commands runs.** Any other is decided by the [permission mode](permissions.md), which is `manual` until the developer sets another. A question goes to
-  `.on_permission(handler)`. Without a handler it is refused.
+- **The agent's commands run without a question anywhere in a line**, apart from `job start`, which runs another program, and a tool that asks. The name has to be certain to be that command: not on a line that sets a variable, for one. When a script
+  calls one, the same holds for that call. A redirect to a file is the line's own doing.
+- **In a sandboxed scratch shell every line runs**: its [permission mode](permissions.md) is `all`, because nothing in it is anybody's. A workspace and an unsandboxed shell have `manual`. The developer can set another. A question goes to `.on_permission(handler)`. Without a handler it is refused.
 - **A subagent and a job have the reach of their session**, never more.
-
-### Long output and the files of a skill
-
-Servo saves long output and long pages in files and tells the model to read on with `sed`, and a skill names its other files. Without a shell nothing could open them. `Agent` then has `read`, which prints a part of a file in the skill folders and the
-session's `outputs/`, by its real path, and of no other. In an `AgentLoop` long output is cut, and the note says so.
 
 ## Built-ins
 
-Each is a value that the developer adds with `.with(...)`, to either type. Its options are the settings of the plugin in [config](config.md), with types.
+Each is a value that the developer adds with `.with(...)`, to either type. Its options have types, and the settings of its plugin in [config](config.md) can be given with `.setting(key, value)`.
 
 | Built-in | Adds | To know |
 |---|---|---|
-| `Memory` | `memory` | Needs a scope: `Memory::for_user(id)` or `Memory::shared()`. There is no default, because one user's notes would reach the next. A scope is a store of its own, which the plugin does not have today, and `--everywhere` is refused |
-| `Subagents` | `agent`, `wake` | The developer defines the agents in code, and the model can start only those. None is read from a folder. `--worktree`, `--fork`, `--model`, and `--effort` are refused, and a limit on the command line can only lower the defined one. The limits count for all together |
-| `Jobs` | `job`, `wake` | `job start` runs any program, so it needs a shell: without one, building the agent is an error. A job ends with its session. Its command line is checked as one of `bash` |
-| `Web` | `fetch`, `search` | Only public addresses, [as in Servo](web-pages.md). It has a network rule of its own, `.allow_hosts([...])`, and leaves that of `bash` closed. Anybody who can write to the agent can have it open any address, and carry what the conversation holds away in one |
-| `Mcp` | `mcp-<server>` | The servers that the developer lists. They run outside the sandbox, without the provider's key in their environment |
-| `ContextFiles` | Nothing | `AGENTS.md` of the workspace. Its text can steer the model |
+| `Memory` | `memory` | Needs a scope: `Memory::for_user(id)` or `Memory::shared()`. There is no default, because one user's notes would reach the next. A scope is a store of its own in the agent's home, and there is no `--everywhere`. Nobody approves a note before it is kept |
+| `Subagents` | `agent`, `wake` | The developer defines the agents in code, and the model can start only those. None is read from a folder. `--worktree`, `--fork`, `--read-only`, `--model`, and `--effort` are refused, and a limit on the command line can only lower the defined one. A defined agent has the commands, the shell, and the provider of the one above it, or fewer commands, and starts no others unless `agents.max_depth` is set. The limits of a run count for all together |
+| `Jobs` | `job`, `wake` | `job start` runs any program of its shell. A run waits for a job that the model waits for, and stops the others when it ends. Its command line is checked as one of `bash` |
+| `Web` | `fetch`, and `search` with a service | Only public addresses, [as in Servo](web-pages.md). It has a network rule of its own, `.allow_hosts([...])`, and leaves that of `bash` closed. Anybody who can write to the agent can have it open any address, and carry what the conversation holds away in one |
+| `Mcp` | `mcp-<server>` | The servers that the developer lists. They run outside the sandbox, with the few variables that every program needs and those that the developer sets. A file of the workspace has no say in which are used |
+| `ContextFiles` | Nothing | The `AGENTS.md` at the top of the workspace, and no other file. Its text can steer the model |
 
 ```rust
 AgentLoop::new(model)
-    .with(Memory::for_user(&customer.id).approve(Approve::None))
-    .with(Subagents::new().define(researcher).max_requests(40))
+    .with(Memory::for_user(&customer.id))
+    .with(Subagents::new().define(researcher.limits(Limits::new().requests(10))))
 ```
 
 A developer who wants another kind of memory writes a tool named `memory`. That is allowed while the built-in is not added.
@@ -162,9 +156,10 @@ A developer who wants another kind of memory writes a tool named `memory`. That 
 
 The developer often has Servo installed too. An agent shares nothing with it.
 
-- **A home of its own.** By default it is a temporary folder that goes with the program. `.home(path)` keeps sessions, so that `agent.resume(id)` can go on with one, and memory. Nothing is read from `~/.servo`, `~/.agents`, or `~/.claude`.
-- **Keys** come from an environment variable that the developer names, or from `.api_key(...)`. The SDK reads the variable itself, starts `servo` without it, and sends the key over the connection. So no program that Servo starts inherits it, `git` included. It is not written to disk and needs no keychain.
-- **The system prompt** starts with the developer's instructions in place of Servo's introduction. What stays is how to use `bash` and the list of commands. Its text, old beside new, goes to the owner before it is merged.
+- **A home of its own.** By default it is a temporary folder that goes with the program, and a session is deleted once it ends. `.home(path)` keeps sessions, so that `agent.resume(id)` can go on with one, and memory. A
+  session is open in one place at a time. Nothing is read from `~/.servo`, `~/.agents`, or `~/.claude`.
+- **Keys** come from the environment variable that is usual for the provider, one that the developer names, or `.api_key(...)`. The SDK reads the variable itself, starts `servo` without it, and sends the key over the connection. So no program that Servo starts inherits it, `git` included. It is not written to disk and needs no keychain.
+- **The system prompt** starts with the developer's instructions in place of Servo's introduction. What stays is how to use `bash` and the list of commands.
 - **No updates, no telemetry, and no questions about trust** in such a process.
 
 ## Limits
@@ -177,25 +172,27 @@ A stranger can spend the developer's money. One run ends after 50 model requests
 
 | Method | Direction | What it does |
 |---|---|---|
-| `sessions.open` with `agent` | To Servo | Opens a session from a description: `instructions`, `commands` with their schemas, the `built_ins` with settings, `shell`, `limits`, and `home`. With it, nothing of the owner's config is read |
-| `sessions.open` with `on_lost: "stop"` | To Servo | Ends the session when the program is gone |
-| `command.run` | To the program | One call of a tool: `call`, `command`, `subcommand?`, `arguments`. Answered with `text` and `is_error` |
-| `command.cancel` | To the program | The turn was interrupted, or the call took too long |
-| `output_schema` of a message | To Servo | A typed answer in a session that is open, which is refused today |
+| `sessions.open` with `agent` | To Servo | Opens a session from a description (`DescribedAgent`): `model`, `instructions`, `key?`, `tools` with their schemas, the `commands` of Servo by name, `skills`, `settings`, `memory?`, `subagents`, `web?`, `mcp_servers`, `context_files`, and `shell?`. With it, nothing of the owner's config is read, and the session ends when the program is gone. The home is `SERVO_HOME` of the process |
+| `session.commands.offer` | To Servo | This client runs the tools of the description, for as long as it is connected |
+| `session.command.run` | To the program | One call of a tool: `call`, `command`, `subcommand?`, `arguments`. Answered with `text` and `is_error` |
+| `session.command.cancel` | To the program | The turn was interrupted, or the call took too long |
+| `session.interrupt` with `run` | To Servo | Ends the run that a message with `terms` began, with its subagents and jobs. Without it only the turn stops |
+| `sessions.close` with `delete` | To Servo | Deletes the session once it has ended |
+| `session.send` with `terms` | To Servo | The limits of one run, whether somebody answers its questions, and `output_schema` for a typed answer |
 
-- `command.run` goes only to the connection that opened the session. The host waits for it as `browser.run` does for the app.
+- A call goes only to the connection that offered to run them. The host waits for it as `browser.run` does for the app.
 - **These methods are for the SDK, and are no public protocol.** An SDK works with the Servo of the same minor version until 1.0, and says so when it finds another. TypeScript and Python carry theirs, so it concerns Rust.
 - `servo rpc` refuses to start from a command of the agent (`SERVO_BASH`). A command can unset that variable, so the sandbox is what holds. A session cannot be reached through a new `servo rpc`, because its home is not visible in the sandbox.
 
 ## License
 
 The SDK is MIT, in all three languages, and so is what a developer writes with it theirs. The `servo` program that the packages carry stays under FSL-1.1-MIT
-([ADR-0010](../adr/0010-publishable-crates.md)). The owner decided on 2026-12-30 that building agents in code is free. A sentence that says how this fits the FSL's "Competing Use" is published only after the
-owner approved its words, and before the first package.
+([ADR-0010](../adr/0010-publishable-crates.md)). The owner decided on 2026-12-30 that building agents in code is free. The sentence in the guide that says how this fits the FSL's
+"Competing Use" is the owner's, who approved its words and that it is published. It is not changed without them.
 
 ## Security
 
-- **Whoever writes to the agent is untrusted**, and so is every text that a tool returns. The model can be talked into any call that it could make. What holds is what it can reach: its commands, the shell that the developer chose, and the identity in the session.
+- **Whoever writes to the agent is untrusted**, and so is every text that a tool returns. The model can be talked into any call that it could make. What holds is what it can reach: its commands, the shell, which by default has nothing of anybody's in it, and the identity in the session.
 - **The tools are the open side.** They run with the rights of the developer's program. The documentation leads with an example that takes the customer from the session.
 - **Sessions do not see each other**: a home for each agent, a scratch folder for each session, memory by its scope. Two sessions in one workspace share its files.
 - **The program is the owner of its sessions.** It holds the connection, as an app does, and nothing opens a port.
@@ -209,16 +206,15 @@ owner approved its words, and before the first package.
 | The host crashes | The run ends with an error. A session with a kept home can be resumed |
 | A tool panics or throws | The model reads that the command failed. The details go to the program's log |
 | A tool does not answer | The call ends after the time limit of a `bash` call. The function is told to stop |
-| The sandbox cannot run and the shell needs it | The session does not start |
+| The sandbox cannot run and the shell needs it, which the default one does | The session does not start |
 | A limit is reached | The run ends and says which |
 
 ## Testing
 
 | Area | Cases |
 |---|---|
-| Only commands | Every form that starts something else: variables, substitutions, globs, pipes, redirects, `;`, `&&`, a newline, functions, aliases, a path to a program, `env`, an unquoted here-document. No process is started, checked from outside |
-| Built-ins | `Jobs` without a shell; an agent that is not defined; each refused flag of `agent start`; `--everywhere`; a page on a host that is not allowed; `read` through a link out of its folders |
-| Shells | A file next to the workspace, the session's log, a symbolic link out of it, `~/.ssh`, the environment of the program, the network, on macOS and Linux; a missing sandbox |
+| Built-ins | An agent that is not defined; each refused flag of `agent start`; `--everywhere`; a page on a host that is not allowed |
+| Shells | A file next to the workspace, the session's log, a symbolic link out of it, `~/.ssh`, the environment of the program, the network, on macOS and Linux; a missing sandbox; a tool in a pipe, a loop, a redirect, and a script, also one that asks |
 | Types | The commands that each type offers, held to a list, so that a new command of Servo cannot appear in an agent |
 | Tools | Each type of argument, a wrong one, an error, a panic, two at once, an interrupt, a name that is taken |
 | Apart | A home of the owner with skills, hooks, memory, and config, none of which is seen. Two users' memory |

@@ -3155,6 +3155,10 @@
     "CloseSession": {
       "description": "Let go of a session, which goes on without this app. Its handle is good for nothing after.",
       "properties": {
+        "delete": {
+          "description": "Delete the session once it has ended, with the folder it had for itself.",
+          "type": "boolean"
+        },
         "end": {
           "description": "End the session too when nobody else has it open, and otherwise only interrupt its\nturn.",
           "type": "boolean"
@@ -3638,7 +3642,7 @@
           "description": "How the issue or the pull request it names stands, for the color of its number."
         },
         "value": {
-          "description": "What replaces what was typed: everything after the command's name, or everything\nafter the `@` of a file or the `#` of a number.",
+          "description": "What replaces what was typed: everything after the command's name, or everything\nafter the `@` of a file, the `#` of a number, or the `&` of a session.",
           "type": "string"
         }
       },
@@ -3663,6 +3667,11 @@
         {
           "const": "file",
           "description": "A file that is the value of an input. The row shows it with an `@`.",
+          "type": "string"
+        },
+        {
+          "const": "elsewhere",
+          "description": "Not a name, but that sessions of other projects match too. Its detail says how many.",
           "type": "string"
         }
       ]
@@ -4416,6 +4425,334 @@
         "operation",
         "target"
       ],
+      "type": "object"
+    },
+    "DescribedAgent": {
+      "description": "What a session is when a program builds it: nothing of the config, skills, hooks, memory, and\nMCP servers of the person or of a project is read, and a command is there because it is on a\nlist of this.",
+      "properties": {
+        "commands": {
+          "description": "The commands of Servo that it has, by name. Those that need to know more are not among\nthem: they come with `memory`, `subagents`, `web`, and `mcp_servers`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "context_files": {
+          "description": "Whether it reads the `AGENTS.md` of its workspace first.",
+          "type": "boolean"
+        },
+        "instructions": {
+          "default": "",
+          "description": "What the model reads first, in place of Servo's own introduction.",
+          "type": "string"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The key of its provider."
+        },
+        "mcp_servers": {
+          "description": "The MCP servers whose tools it has, each as one command.",
+          "items": {
+            "$ref": "#/$defs/GivenServer"
+          },
+          "type": "array"
+        },
+        "memory": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DescribedMemory"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whose notes its `memory` command has."
+        },
+        "model": {
+          "description": "The model it runs on, as `provider/model`.",
+          "type": "string"
+        },
+        "settings": {
+          "additionalProperties": true,
+          "description": "Settings by their key, such as `memory.approve`. They are all the config there is.",
+          "type": "object"
+        },
+        "shell": {
+          "$ref": "#/$defs/DescribedShell",
+          "default": {},
+          "description": "The shell it has, whose folder is an empty one when nothing is said of it."
+        },
+        "skills": {
+          "description": "The folders that its skills are in, each with one folder for a skill.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "subagents": {
+          "description": "The agents that it can start with its `agent` command.",
+          "items": {
+            "$ref": "#/$defs/DescribedSubagent"
+          },
+          "type": "array"
+        },
+        "tools": {
+          "description": "The commands of the program, which run in it. The app offers to run them with\n[`OfferCommands`](super::super::connection::OfferCommands).",
+          "items": {
+            "$ref": "#/$defs/DescribedTool"
+          },
+          "type": "array"
+        },
+        "web": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DescribedWeb"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it reads of the web with `fetch` and `search`."
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "type": "object"
+    },
+    "DescribedMemory": {
+      "description": "Which notes the `memory` command of an agent has: those of one user, or those that all its\nsessions share. No session sees any other.",
+      "properties": {
+        "user": {
+          "description": "Who the notes are about, by any text that the program knows them by. Without it all\nsessions share them.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "DescribedSearch": {
+      "description": "A service that searches the web.",
+      "oneOf": [
+        {
+          "properties": {
+            "key": {
+              "$ref": "#/$defs/SecretKey"
+            },
+            "service": {
+              "const": "exa",
+              "type": "string"
+            }
+          },
+          "required": [
+            "service",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "key": {
+              "$ref": "#/$defs/SecretKey"
+            },
+            "service": {
+              "const": "firecrawl",
+              "type": "string"
+            }
+          },
+          "required": [
+            "service",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "key": {
+              "$ref": "#/$defs/SecretKey"
+            },
+            "service": {
+              "const": "tavily",
+              "type": "string"
+            }
+          },
+          "required": [
+            "service",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A server of the program's own.",
+          "properties": {
+            "service": {
+              "const": "searxng",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "service",
+            "url"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DescribedShell": {
+      "description": "What a shell of an agent reaches: the programs of the system, the folder it works in, and one\nfor temporary files.",
+      "properties": {
+        "allow_hosts": {
+          "description": "The hosts it reaches, as `example.com`, `example.com:443`, or `*.example.com`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "home": {
+          "description": "The home folder of whoever runs the program, where keys and the like stay closed also\nwhen the workspace is above them.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "read_only": {
+          "description": "Whether it cannot write there.",
+          "type": "boolean"
+        },
+        "unsandboxed": {
+          "description": "Whether it runs without a sandbox, with everything that the user of the program can do.",
+          "type": "boolean"
+        },
+        "workspace": {
+          "description": "The folder it works in, which is also that of the session. Without one the session is a\nchat, with an empty folder of its own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "DescribedSubagent": {
+      "description": "An agent that another one can start. It works with the tools and the shell of the one that\nstarts it, in a conversation of its own.",
+      "properties": {
+        "about": {
+          "description": "What it is for, which the model reads to choose one.",
+          "type": "string"
+        },
+        "commands": {
+          "description": "The commands it has of those that the agent above it has. Absent for all but `agent`.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "instructions": {
+          "description": "What it reads first.",
+          "type": "string"
+        },
+        "limits": {
+          "$ref": "#/$defs/SpendLimits",
+          "description": "The most that each may use. The limits of the run hold for all agents together."
+        },
+        "model": {
+          "description": "The model it runs on, as `provider/model`, when it is another one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "What the model starts it by.",
+          "type": "string"
+        },
+        "read_only": {
+          "description": "Whether its shell cannot write in the workspace.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "about",
+        "instructions"
+      ],
+      "type": "object"
+    },
+    "DescribedTool": {
+      "description": "A command that runs in the program that described the agent.",
+      "properties": {
+        "about": {
+          "description": "What it is for, in one line for the list and the rest for its help.",
+          "type": "string"
+        },
+        "asks": {
+          "description": "Whether the user is asked before each call.",
+          "type": "boolean"
+        },
+        "input": {
+          "additionalProperties": true,
+          "default": {},
+          "description": "The JSON Schema of what it takes, which is an object.",
+          "type": "object"
+        },
+        "name": {
+          "description": "Its name in `bash`: `^[a-z][a-z0-9-]{1,31}$`.",
+          "type": "string"
+        },
+        "subtools": {
+          "description": "Its subcommands. With any, it takes nothing itself.",
+          "items": {
+            "$ref": "#/$defs/DescribedTool"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "about"
+      ],
+      "type": "object"
+    },
+    "DescribedWeb": {
+      "description": "What an agent reads of the web.",
+      "properties": {
+        "allow_hosts": {
+          "description": "The hosts that `fetch` opens, as `example.com`, `example.com:443`, or `*.example.com`.\nAbsent for every public one.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "search": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DescribedSearch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who answers `search`. Without it there is no such command."
+        }
+      },
       "type": "object"
     },
     "DetailText": {
@@ -12174,6 +12511,17 @@
         }
       ],
       "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DescribedAgent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The agent that the session is, for a program that builds its own. The program gives it\neach time it opens the session, since only its instructions are stored."
+        },
         "answers": {
           "$ref": "#/$defs/Answers",
           "default": {
@@ -17510,6 +17858,10 @@
         "text"
       ],
       "type": "object"
+    },
+    "SecretKey": {
+      "description": "A key, which no debug output shows.",
+      "type": "string"
     },
     "SeeSession": {
       "description": "Remember that the owner has seen what the work in a session came to.",

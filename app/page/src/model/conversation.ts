@@ -1684,9 +1684,11 @@ export class Conversation extends Store {
   private ofCommand: Attachments | null = null;
 
   /** Send what the owner wrote outside of the window. The draft stays as it is. */
-  async reply(text: string) {
+  async reply(text: string, beside: Servo.OutsideText[] = []) {
     const { notice } = this;
-    await this.post(text, this.usualWay, this.noneYet());
+    const own = this.noneYet();
+    own.quotes = beside;
+    await this.post(text, this.usualWay, own);
     if (this.notice && this.notice !== notice && this.notice.code !== "warning") throw this.notice;
   }
 

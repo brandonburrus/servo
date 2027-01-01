@@ -40,3 +40,11 @@ export function Dialog({ title, width, back, close, tools, className = "", child
     </dialog>
   );
 }
+
+/** One line of what a dialog is about. */
+export const Fact = ({ name, help, value }: { name: string; help: ReactNode; value: ReactNode }) => (
+  <div className="srow">
+    <span style={{ flex: 1, minWidth: 0 }}><span className="gl1">{name}</span>{help && <span className="gl2 lines3">{help}</span>}</span>
+    <span className="num" style={{ color: "var(--ink)" }}>{value}</span>
+  </div>
+);

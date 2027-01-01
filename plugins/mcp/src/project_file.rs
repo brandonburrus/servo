@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::packages::{PackageWarning, Placeholder, placeholders, plain_name};
 use servo_agent_sdk::{
-    CURSOR_MCP_FILE as CURSOR, ConfigScope, HostContext, PROJECT_MCP_FILE as FILE, grouped, joined,
+    CURSOR_MCP_FILE as CURSOR, ConfigScope, GivenAgent, HostContext, PROJECT_MCP_FILE as FILE,
+    grouped, joined,
 };
 
 use crate::config::{
@@ -96,7 +97,9 @@ pub(crate) fn base(file: &Path) -> Option<&Path> {
 /// Add the servers of the files of the project in `host` to `resolved`, and answer with those
 /// that were left out.
 pub(crate) fn add(resolved: &mut Resolved, host: &HostContext) -> Vec<Skipped> {
-    let Some(root) = host.project_root() else {
+    // The workspace of an agent that a program built is data.
+    let is_agent = host.extension::<GivenAgent>().is_some();
+    let Some(root) = host.project_root().filter(|_| !is_agent) else {
         return Vec::new();
     };
     let files = FILES.iter().map(|name| root.join(name));

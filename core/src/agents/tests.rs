@@ -355,7 +355,7 @@ impl World {
         }
     }
 
-    fn session(
+    pub(crate) fn session(
         self: &Arc<Self>,
         id: SessionId,
         depth: u8,

@@ -6,19 +6,52 @@ import { covered } from "./level";
 
 const SIDEBAR = 'nav[aria-label="Sessions"] [data-id]';
 
-test("a window opens with what is in it", () =>
+test("a window opens with the shape of what comes", () =>
   inApp({ replies: [{ text: "Hello." }] }, async (app) => {
-    const opened = async (it: typeof app) => {
-      await it.until("it is open", () => "opened" in window);
-      return it.page.run(() => (window as never as { opened: string }).opened);
-    };
-    expect(await opened(app)).toContain("New session in");
     await app.send("Hi");
     await app.says("Hello.");
-    await app.again();
-    const again = await opened(app);
-    for (const part of ["The title", "Hello."]) expect(again).toContain(part);
-    expect(await opened(await app.settings())).toMatch(/General[^]*Models/);
+    app.shell.slow = 400;
+    app.shell.isSeen = false;
+    await app.again(async () => {
+      await app.box('[aria-label="Reading the sessions"] i');
+      await app.box('[aria-label="Reading the conversation"] i');
+      expect(app.shell.isSeen).toBe(true);
+      expect(await app.isThere("[data-id]")).toBe(false);
+    });
+    await app.says("Hello.");
+  }));
+
+test("the settings are ready before they are asked for, and stay so", () =>
+  inApp({}, async (app) => {
+    const settings = await app.settings({ isOpen: false });
+    const { page, shell } = settings;
+    // The page is drawn, and nothing is started for somebody who may never look.
+    expect(await page.run(() => document.body.innerText)).toMatch(/General[^]*Models/);
+    await settings.box('[aria-label="Loading"] i');
+    expect(settings.hasServo).toBe(false);
+    shell.shows("");
+    await settings.box(".lb", "When Servo opens");
+    // What only the main window draws is not read.
+    const scripts = await page.run(() =>
+      (performance.getEntriesByType("resource") as PerformanceResourceTiming[]).filter((it) => it.name.endsWith(".js")).reduce((sum, it) => sum + it.decodedBodySize, 0));
+    expect(scripts).toBeGreaterThan(0);
+    expect(scripts).toBeLessThan(800_000);
+    await settings.click('[aria-label="Settings pages"] button', "Models");
+    await settings.click('[aria-label="Search settings"]');
+    await page.type("zoom");
+    await settings.box("h2", "Results");
+    shell.shows(null);
+    await settings.box("h2", "General");
+    // Slow or not, all of it is there the next time.
+    shell.slow = 2000;
+    shell.shows("providers");
+    await settings.box("h2", "Providers");
+    expect(await settings.isThere('[aria-label="Loading"]')).toBe(false);
+    // Each choice of the menu is still heard once.
+    shell.menu("zoom-in");
+    await expect.poll(() => shell.look.zoom).toBe(1.1);
+    await settings.frames(5);
+    expect(shell.look.zoom).toBe(1.1);
   }));
 
 for (const panel of [false, true]) {

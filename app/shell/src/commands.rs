@@ -6,6 +6,7 @@ use crate::{
 };
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSFontManager, NSFontTraitMask, NSPasteboard};
+use objc2_foundation::{NSArray, NSString};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::{
@@ -20,7 +21,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, ipc::Channel};
 use tauri_plugin_dialog::DialogExt;
@@ -192,7 +193,11 @@ pub async fn choose_files(app: AppHandle) -> Vec<String> {
 /// The files that the owner copied, such as in the Finder. Servo reads them, not the page.
 #[tauri::command]
 pub async fn copied_files() -> Vec<String> {
-    let items = NSPasteboard::generalPasteboard().pasteboardItems();
+    files_on(&NSPasteboard::generalPasteboard())
+}
+
+pub fn files_on(pasteboard: &NSPasteboard) -> Vec<String> {
+    let items = pasteboard.pasteboardItems();
     let items = items.iter().flat_map(|items| items.iter());
     let urls = items.filter_map(|item| {
         let kind = item
@@ -201,7 +206,21 @@ pub async fn copied_files() -> Vec<String> {
             .find(|kind| kind.to_string() == "public.file-url")?;
         Some(item.stringForType(&kind)?.to_string())
     });
-    urls.filter_map(|url| path_of(&url)).collect()
+    let paths: Vec<String> = urls.filter_map(|url| path_of(&url)).collect();
+    if paths.is_empty() {
+        return named_on(pasteboard);
+    }
+    paths
+}
+
+/// The paths as the Finder gives them to a service, in the older way: one list for all.
+fn named_on(pasteboard: &NSPasteboard) -> Vec<String> {
+    let all = pasteboard.propertyListForType(&NSString::from_str("NSFilenamesPboardType"));
+    let all = all.and_then(|it| it.downcast::<NSArray>().ok());
+    let names = all.iter().flat_map(|it| it.iter());
+    names
+        .filter_map(|it| Some(it.downcast::<NSString>().ok()?.to_string()))
+        .collect()
 }
 
 /// The path in the address of a file. The Finder names files by a number, which leads to the same file.
@@ -212,6 +231,24 @@ fn path_of(url: &str) -> Option<String> {
         false => path,
     };
     path.into_os_string().into_string().ok()
+}
+
+/// The owner began to drag the file at `path`, which other apps then get.
+#[tauri::command]
+pub async fn drag(window: WebviewWindow, path: String) -> Answer<()> {
+    // A link can lead out of the project, and a command of Servo's could have made it.
+    let is_file = fs::symlink_metadata(&path).is_ok_and(|it| it.is_file());
+    if !Path::new(&path).is_absolute() || !is_file {
+        return Err("There is no such file".into());
+    }
+    let label = window.label().to_owned();
+    window
+        .run_on_main_thread(move || {
+            if let (Some(main), Some(window)) = (MainThreadMarker::new(), look::native(&label)) {
+                servo_agent_app_object::drag(main, &window, &path);
+            }
+        })
+        .map_err(|error| error.to_string())
 }
 
 /// Open a link in the browser. The page checks it too, but what it shows is not trusted.
@@ -307,7 +344,13 @@ impl Fonts {
 /// Open the settings on `page`, or bring their window to the front.
 #[tauri::command]
 pub async fn open_settings(app: AppHandle, page: Option<String>) -> Answer<()> {
-    look::settings(&app, page.as_deref()).map_err(|error| error.to_string())
+    look::settings(&app, page).map_err(|error| error.to_string())
+}
+
+/// What the settings were opened on, for their page to ask once it can hear of the next time.
+#[tauri::command]
+pub async fn settings_opened(app: AppHandle) -> Option<String> {
+    app.state::<look::Opened>().page()
 }
 
 /// Tell the main window that Servo's settings are not what they were.
@@ -334,11 +377,21 @@ pub async fn show(app: AppHandle) {
     look::front(&app);
 }
 
+/// The settings are made ready so long after the main window is there, since that one has the first moment for itself.
+const READY_AFTER: Duration = Duration::from_secs(1);
+
 /// The page has something to show, and later that it is painted, so its window can be seen.
 #[tauri::command]
 pub async fn drawn(window: WebviewWindow, is_painted: bool) -> Answer<()> {
     let opens = if is_painted { look::reveal } else { look::open };
-    opens(&window).map_err(|error| error.to_string())
+    opens(&window).map_err(|error| error.to_string())?;
+    if is_painted {
+        std::thread::spawn(move || {
+            std::thread::sleep(READY_AFTER);
+            look::prepare(window.app_handle())
+        });
+    }
+    Ok(())
 }
 
 /// Open the place where macOS keeps whether the app may show notices.

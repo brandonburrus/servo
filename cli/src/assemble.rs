@@ -20,9 +20,9 @@ use servo_agent_core::{
     ChangeSources, ChildHost, Children, Config, CurrentSession, Descendant, DiscardEvents, Emitter,
     Endpoint, FANOUT_CAPACITY, Fanout, HeldRun, Hosting, Inherited, KeySource, LockedDir,
     OpenSession, Permissions, PermissionsConfig, Place, ProviderConfig,
-    REASONING_CAPABILITIES_HINT, RefreshedPermissions, ResponseFormat, ResumeFindings, Session,
-    SessionRefresh, SessionRefresher, SessionSettings, SessionStore, SpendingSources, StoreError,
-    StoredKey, StoredLog, TuiConfig, recorded_only_command, recorded_purpose, recorded_read_only,
+    REASONING_CAPABILITIES_HINT, RefreshedPermissions, ResumeFindings, Session, SessionRefresh,
+    SessionRefresher, SessionSettings, SessionStore, SpendingSources, StoreError, StoredKey,
+    StoredLog, TuiConfig, recorded_only_command, recorded_purpose, recorded_read_only,
     turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
@@ -40,6 +40,7 @@ use crate::agent::{RunAs, RunSandbox, read_only_note};
 use crate::app::{self, Given};
 use crate::args::{Fail, Resume};
 use crate::child::{self, ChildSessions, HeadlessPolicy, Resumed};
+use crate::described::Offered;
 use crate::hint;
 use crate::logging::LoggingCell;
 use crate::manager::NO_SESSION;
@@ -825,12 +826,14 @@ pub(crate) struct Installed {
 impl Installed {
     pub(crate) fn of(prepared: &app::Prepared, bare: bool) -> Self {
         let plugins = &prepared.plugins;
-        let (name_sources, opening_texts) = match bare {
-            true => Default::default(),
-            false => (
-                crate::plugins::name_sources(plugins),
-                crate::plugins::opening_texts(plugins),
-            ),
+        let opening_texts = match bare {
+            true => Vec::new(),
+            false => crate::plugins::opening_texts(plugins),
+        };
+        // Whoever writes to the agent of a program knows nothing of names in a message.
+        let name_sources = match bare || prepared.overrides.agent.is_some() {
+            true => Vec::new(),
+            false => crate::plugins::name_sources(plugins),
         };
         Self {
             config: prepared.config.clone(),
@@ -1158,13 +1161,15 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             "fix the skills in the agent definition, or add the skill",
         ));
     }
+    let described = prepared.overrides.agent.as_ref().map(Offered::of);
     // What a command of a read-only session starts has no write access either.
     let read_only = resumed.as_ref().is_some_and(|resumed| resumed.read_only)
         || run_as.as_ref().is_some_and(|spec| spec.read_only)
         || asked_read_only
         || (read_only_if_held && prepared.enforces_read_only())
         || recorded_read_only
-        || start.parent.as_ref().is_some_and(Inherited::read_only);
+        || start.parent.as_ref().is_some_and(Inherited::read_only)
+        || described.as_ref().is_some_and(Offered::is_read_only);
     let enforced = read_only && prepared.enforces_read_only();
     #[cfg(target_os = "linux")]
     if resumed.is_none() && start.parent.is_none() {
@@ -1189,12 +1194,14 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             automation: automation.is_some(),
             purpose: purpose.clone(),
             only_command: only_command.clone(),
+            described: described.clone(),
         },
     };
 
     let mut place = Place::default();
     place.read_only = read_only;
     place.only_command = only_command.as_deref().map(Arc::from);
+    place.reach = prepared.reach();
     let given = resumed.as_ref().map(|Resumed { limits, .. }| *limits);
     if let Some(given) = given.or(run_as.as_ref().map(|spec| spec.limits)) {
         child::check_limits_kept(&prepared.plugins, !given.is_empty())?;
@@ -1256,12 +1263,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     });
     // After the children have theirs: only this session answers in the schema.
     if let Some(schema) = output_schema {
-        let format = ResponseFormat::JsonSchema {
-            name: SCHEMA_NAME.to_owned(),
-            schema,
-            strict: Some(true),
-        };
-        params.insert("response_format".to_owned(), format.wire());
+        params.insert("response_format".to_owned(), held::format(schema));
     }
     let plan = crate::plan::SessionPlan::build(crate::plan::PlanInput {
         open: Arc::clone(&open),
@@ -1342,7 +1344,8 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     if let Some(only) = only_command.filter(|_| recorded_only_command.is_none()) {
         session.record_only_command(&only);
     }
-    if read_only && resumed.is_none() && !recorded_read_only {
+    // An agent of a program is described anew each time.
+    if read_only && resumed.is_none() && !recorded_read_only && described.is_none() {
         session.record_read_only();
     }
     if let Some(name) = &name {
@@ -1356,6 +1359,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     if let Some(answer) = last_answer {
         session.read_beside_first(LAST_RUN, answer);
     }
+    session.answer_with(held::form(&installed));
     if let Some(run) = run {
         let entries = held::Entries {
             given: prepared.overrides.clone(),

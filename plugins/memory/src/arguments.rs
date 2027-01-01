@@ -24,6 +24,19 @@ pub(crate) enum Request {
     },
 }
 
+impl Request {
+    /// Whether it names the notes of every project.
+    pub(crate) fn is_everywhere(&self) -> bool {
+        match self {
+            Self::Save { everywhere, .. } => *everywhere,
+            Self::Show { scope, .. } | Self::Remove { scope, .. } => {
+                *scope == Some(Scope::Everywhere)
+            }
+            Self::Search(_) | Self::List => false,
+        }
+    }
+}
+
 /// A line that cannot be read: what is wrong with it.
 type Usage = String;
 

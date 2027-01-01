@@ -60,6 +60,8 @@ enum Shows {
 static SHOWS: Mutex<Option<Shows>> = Mutex::new(None);
 /// Whether the page is there and hears what it should show. Before that, the panel would open with nothing on it.
 static HEARS: AtomicBool = AtomicBool::new(false);
+/// Whether the quick window is to open once it is.
+static WAITS: AtomicBool = AtomicBool::new(false);
 /// The window in which the owner presses the keys of a new shortcut, which then are no command to the app.
 static RECORDS: Mutex<Option<String>> = Mutex::new(None);
 
@@ -402,13 +404,20 @@ pub async fn quick_ground(app: AppHandle, part: Option<Part>) -> Result<(), Stri
 /// Open the quick window, as from the menu of the item.
 #[tauri::command]
 pub async fn quick_open(app: AppHandle) {
-    open(&app, Shows::Quick);
+    WAITS.store(true, Ordering::Relaxed);
+    if HEARS.load(Ordering::Relaxed) && WAITS.swap(false, Ordering::Relaxed) {
+        open(&app, Shows::Quick);
+    }
 }
 
 /// The page shows nothing any more, or nothing yet, so the panel goes, and the keyboard is where it was before.
 #[tauri::command]
 pub async fn quick_hide(app: AppHandle) -> Result<(), String> {
     HEARS.store(true, Ordering::Relaxed);
+    if WAITS.swap(false, Ordering::Relaxed) {
+        open(&app, Shows::Quick);
+        return Ok(());
+    }
     records(QUICK, false);
     app.run_on_main_thread(|| {
         *SHOWS.lock().unwrap_or_else(PoisonError::into_inner) = None;

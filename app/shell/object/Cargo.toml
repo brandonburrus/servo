@@ -1,4 +1,4 @@
-# The one piece of the Mac app that cannot be written without `unsafe`. The owner allowed it here alone,
+# The pieces of the Mac app that cannot be written without `unsafe`. The owner allows each one, all are here,
 # and it is never published.
 [package]
 name = "servo-agent-app-object"
@@ -16,4 +16,5 @@ undocumented_unsafe_blocks = "deny"
 [target.'cfg(target_os = "macos")'.dependencies]
 cef = { version = "=158.1.1", default-features = false, features = ["sandbox"] }
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSResponder", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSAttributedString", "NSBezierPath", "NSColor", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSFont", "NSGraphicsContext", "NSImage", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSStringDrawing", "NSView", "NSWindow", "NSWorkspace", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSFileManager", "NSGeometry", "NSNotification", "NSProcessInfo", "NSString", "NSURL"] }

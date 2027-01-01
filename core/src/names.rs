@@ -258,7 +258,7 @@ pub(crate) fn skills<'a>(text: &'a str, expand: &[Range<usize>]) -> Vec<&'a str>
     written.filter_map(skill).collect()
 }
 
-/// A name as it was typed after an `@` or a `#`, with what it may mean, most likely first:
+/// A name as it was typed after an `@`, a `#`, or an `&`, with what it may mean, most likely first:
 /// as written, and for a path with the punctuation a sentence puts after a word taken off it.
 struct Name<'a> {
     sign: NameSign,
@@ -280,6 +280,18 @@ impl<'a> Name<'a> {
                 written,
                 paths: vec![number],
                 quoted: false,
+            });
+        }
+        if written.starts_with('&') {
+            // What follows the range says whether an ID ends there.
+            let whole = NameSign::session(&text[range.start..]) == Some(written.len());
+            let name = written.strip_prefix('&').filter(|_| whole)?;
+            let title = name.strip_prefix('"').and_then(|it| it.strip_suffix('"'));
+            return Some(Self {
+                sign: NameSign::And,
+                written,
+                paths: vec![title.unwrap_or(name)],
+                quoted: title.is_some(),
             });
         }
         let path = written.strip_prefix('@')?;
@@ -411,6 +423,10 @@ pub(crate) fn read(
         let Some(name) = Name::at(&text, range) else {
             continue;
         };
+        // The model is told of it in a note.
+        if name.sign == NameSign::And {
+            continue;
+        }
         if name.sign == NameSign::Hash {
             match referred {
                 None | Some(Ok(None)) => {}

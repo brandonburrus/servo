@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import type { Desk } from "../model/desk";
 import type { DeleteSheet, ExportSheet, Manage } from "../model/manage";
 import { short, spelled } from "../model/seen";
@@ -7,7 +6,7 @@ import { useStore } from "../model/store";
 import { cost, sized, told } from "../model/words";
 import { countOf } from "./About";
 import { Bar, Coming } from "./Coming";
-import { Dialog } from "./Dialog";
+import { Dialog, Fact } from "./Dialog";
 
 /** What the owner is asked before sessions are saved elsewhere or deleted. */
 export function ManageSheet({ desk }: { desk: Desk }) {
@@ -98,10 +97,3 @@ function Delete({ sheet, desk, manage }: { sheet: DeleteSheet; desk: Desk; manag
 }
 
 const Counted = ({ w }: { w: number }) => <Coming label="Counting" className="skc1"><Bar w={w} h={8} /></Coming>;
-
-export const Fact = ({ name, help, value }: { name: string; help: ReactNode; value: ReactNode }) => (
-  <div className="srow">
-    <span style={{ flex: 1, minWidth: 0 }}><span className="gl1">{name}</span>{help && <span className="gl2 lines3">{help}</span>}</span>
-    <span className="num" style={{ color: "var(--ink)" }}>{value}</span>
-  </div>
-);

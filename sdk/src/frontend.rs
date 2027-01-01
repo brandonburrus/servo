@@ -20,6 +20,7 @@ use crate::attachment::Attachment;
 use crate::browser::{Browser, BrowserCell, BrowserSheets, BrowserSource, Sheet};
 use crate::browsing::BrowserLink;
 use crate::changes::{ChangeStatus, ChangedFile, FileDiff, LineCounts};
+use crate::described::ProgramLink;
 use crate::diagram::Diagram;
 use crate::dictation::Dictation;
 use crate::given::GivenServers;
@@ -851,6 +852,7 @@ pub struct FrontendHost {
     imports: Option<Arc<dyn ImportAdmin>>,
     given_servers: Option<GivenServers>,
     browser: Option<BrowserLink>,
+    program: Option<ProgramLink>,
     updates: Option<Arc<dyn UpdateAdmin>>,
 }
 
@@ -868,6 +870,7 @@ impl fmt::Debug for FrontendHost {
             .field("imports", &self.imports.is_some())
             .field("given_servers", &self.given_servers.is_some())
             .field("browser", &self.browser.is_some())
+            .field("program", &self.program.is_some())
             .field("updates", &self.updates.is_some())
             .finish_non_exhaustive()
     }
@@ -890,6 +893,7 @@ impl FrontendHost {
             imports: None,
             given_servers: None,
             browser: None,
+            program: None,
             updates: None,
         }
     }
@@ -933,6 +937,19 @@ impl FrontendHost {
     #[must_use]
     pub fn browser(&self) -> Option<&BrowserLink> {
         self.browser.as_ref()
+    }
+
+    /// Add the way to the program whose agent the sessions are.
+    #[must_use]
+    pub fn with_program(mut self, program: ProgramLink) -> Self {
+        self.program = Some(program);
+        self
+    }
+
+    /// The way to the program whose agent the sessions are, when they are one.
+    #[must_use]
+    pub fn program(&self) -> Option<&ProgramLink> {
+        self.program.as_ref()
     }
 
     /// Add what sets providers up.
@@ -1611,7 +1628,7 @@ impl PageRow {
 #[non_exhaustive]
 pub struct Completion {
     /// What replaces what was typed: everything after the command's name, or everything
-    /// after the `@` of a file or the `#` of a number.
+    /// after the `@` of a file, the `#` of a number, or the `&` of a session.
     pub value: String,
     /// What the row shows, when the value is not what a person reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1639,6 +1656,8 @@ pub enum CompletionKind {
     Input,
     /// A file that is the value of an input. The row shows it with an `@`.
     File,
+    /// Not a name, but that sessions of other projects match too. Its detail says how many.
+    Elsewhere,
 }
 
 impl Completion {

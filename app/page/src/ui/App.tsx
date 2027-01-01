@@ -10,6 +10,7 @@ import { useStore } from "../model/store";
 import { titleOf } from "../model/automations";
 import { flowTitle } from "../model/flows";
 import { useDrawn } from "./drawn";
+import { useLight } from "./light";
 import { TopGroup } from "./TopGroup";
 import { TreeSide } from "./Tree";
 import { lastInView } from "./FindInTalk";
@@ -20,7 +21,7 @@ import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { Diamond } from "./Agents";
 import { Inspector } from "./Inspector";
 import { JobList } from "./JobList";
-import { Loading } from "./Loading";
+import { Starting } from "./Starting";
 import { MakeProject } from "./MakeProject";
 import { ManageSheet } from "./ManageSheet";
 import { isNaming, NameField } from "./NameField";
@@ -32,20 +33,14 @@ import { Panel } from "./Panel";
 import { flash } from "./Parts";
 import { OpenLink } from "./Rich";
 import { Session } from "./Session";
-import { Lights, Sidebar } from "./Sidebar";
+import { Lights } from "./Lights";
+import { Sidebar } from "./Sidebar";
 import { useZoomKey } from "./zoom";
 import { StartPage } from "./Start";
 import { places, slip } from "./slip";
 import { UndoDialog } from "./UndoDialog";
 import { FlowIcon } from "./OwnPages";
 import { StartForm, Workflows } from "./Workflows";
-
-const light = matchMedia("(prefers-color-scheme:light)");
-export const useLight = () =>
-  useSyncExternalStore((heard) => {
-    light.addEventListener("change", heard);
-    return () => light.removeEventListener("change", heard);
-  }, () => light.matches);
 
 /** What the app opens with again. */
 const LAST = "session";
@@ -233,11 +228,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   }, []);
 
   const isStarting = !!desk.first && server.state.is !== "failed";
-  // A conversation comes a moment after the list of them.
-  const isThere = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at && (at.isNew || at.isLoaded));
-  const hasNone = !at && !desk.lists.groups.length && !desk.own.chats;
-  // The tests know this wait by its length (0.7 s): change e2e/shell.ts with it.
-  useDrawn((isPainted) => desk.host.drawn(isPainted), !desk.isLoading && (isStarting || isThere || hasNone || !!desk.problem || server.state.is === "failed"), 700);
+  useDrawn((isPainted) => desk.host.drawn(isPainted));
   const root = rootOf(look, isLight);
   return (
     <OpenLink.Provider value={(url) => desk.host.openLink(url)}>
@@ -248,7 +239,7 @@ export function App({ desk, place, looks, shellAnswered }: {
           <div className="base" aria-hidden style={{ position: "absolute", inset: 0 }} />
           {isStarting ? (
             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}><StartPage start={desk.first!} server={server} isShellSilent={!shellAnswered()} newProject={() => place.projects(true)} /></div>
-          ) : desk.isLoading ? <Loading /> : (
+          ) : desk.isLoading ? <Starting desk={desk} hasSide={hasSide} /> : (
             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}>
               <div className={`slot side ${hasSide ? "" : "shut"}`} style={{ flex: "none", position: "relative", zIndex: 2 }}>
                 <Sidebar desk={desk} place={place} hide={() => showSide(false)} search={() => setFinding(true)} />

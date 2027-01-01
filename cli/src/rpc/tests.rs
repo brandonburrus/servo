@@ -18,6 +18,7 @@ mod agents;
 mod automations;
 mod branching;
 mod browsing;
+mod describing;
 mod inspecting;
 mod keeping;
 mod mcp;

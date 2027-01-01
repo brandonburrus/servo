@@ -437,10 +437,14 @@ impl App {
             },
             CloseSession::METHOD => {
                 let closed = read_call::<CloseSession>(params)
-                    .and_then(|asked| Ok((self.close(&asked.handle)?, asked.end)));
+                    .and_then(|asked| Ok((self.close(&asked.handle)?, asked)));
+                let app = Arc::clone(self);
                 match closed {
-                    Ok((link, end)) => self.begin(id, async move {
-                        link.leave(end).await;
+                    Ok((link, asked)) => self.begin(id, async move {
+                        link.leave(asked.end).await;
+                        if asked.delete {
+                            app.delete_ended(&link.session()).await?;
+                        }
                         Ok(EmptyResult::new())
                     }),
                     Err(error) => self.refuse(id, &error),

@@ -904,6 +904,11 @@ impl SessionOps for RemoteSession {
         self.typed_in().take();
         self.call(Complete::reference(typed)).await
     }
+
+    async fn complete_session(&self, typed: &str, all: bool) -> Result<Completions> {
+        self.typed_in().take();
+        self.call(Complete::session(typed, all)).await
+    }
 }
 
 /// A handoff that the host is writing. Whoever stops waiting for it wants it stopped, which
@@ -1129,6 +1134,10 @@ impl SessionDriver for RemoteSession {
 
     async fn interrupt(&self) -> Result<()> {
         self.interrupt_as(Interrupt::default()).await
+    }
+
+    async fn interrupt_run(&self) -> Result<()> {
+        self.interrupt_as(Interrupt::default().with_run(true)).await
     }
 
     async fn wait_idle(&self) -> Result<TurnOutcome> {

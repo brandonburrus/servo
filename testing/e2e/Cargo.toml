@@ -41,6 +41,8 @@ unicode-width.workspace = true
 agent-client-protocol-schema.workspace = true
 axum = { workspace = true, features = ["ws"] }
 futures = { workspace = true, features = ["async-await"] }
+schemars.workspace = true
+servo-agent-sdk = { workspace = true, features = ["agent"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]

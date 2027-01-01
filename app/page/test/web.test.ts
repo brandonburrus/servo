@@ -211,10 +211,11 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
         await new Promise((done) => setTimeout(done, 30));
       }
     };
-    /** Drag from the middle of one element to that of another. */
+    /** Drag from the middle of one element to that of another, once both are there. */
     const drag = async (from: string, to: string) => {
-      const spot = (it: string) => run(`(() => { const { left, top, width, height } = (${it}).getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })()`) as Promise<{ x: number; y: number }>;
-      const [a, b] = [await spot(from), await spot(to)];
+      await becomes("both ends of the drag are there", `!!(${from}) && !!(${to})`);
+      const middle = `(it) => { const { left, top, width, height } = it.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; }`;
+      const [a, b] = (await run(`[${from}, ${to}].map(${middle})`)) as [{ x: number; y: number }, { x: number; y: number }];
       for (const [type, at] of [["mousePressed", a], ["mouseMoved", { x: a.x + 8, y: a.y }], ["mouseMoved", b], ["mouseReleased", b]] as const)
         await ask("Input.dispatchMouseEvent", { type, ...at, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
     };
@@ -280,7 +281,8 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
   test("shows changes, agents, and jobs beside the conversation, and an agent has its own address", () =>
     World.with([
       { run: ["sed -i.old 's/two/TWO/' a.txt && rm a.txt.old", "agent start --name Look 'Look around'", "job start --name Server -- sh -c 'echo up; sleep 60'"] }, { text: "Started." },
-      { to: "Look around", text: "Looked." }, { to: "Look around", run: ["sleep 60"] }, { text: "I see." }, { text: "Because." },
+      // Slow enough that the turn which started it is over, so that its end begins another one.
+      { to: "Look around", text: "Looked.", pause: 2 }, { to: "Look around", run: ["sleep 60"] }, { text: "I see." }, { text: "Because." },
     ], "all", async (world) => {
       const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b.c", ...args], { cwd: world.project, env: world.env });
       git("init", "-q");

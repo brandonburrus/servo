@@ -10776,6 +10776,43 @@ fn the_agents_that_a_message_names_are_marked_in_it() {
     assert_eq!(named, ["@reviewer", "@reviewer", "@explorer,"]);
 }
 
+/// So are the sessions, each as it was typed. A title that the note does not have is only text.
+#[test]
+fn the_sessions_that_a_message_names_are_marked_in_it() {
+    let mut app = app();
+    app.apply(event(CommittedPayload::UserMessage {
+        keyed: Vec::new(),
+        typed: None,
+        drafted: false,
+        msg_id: MsgId::from("m_1".to_owned()),
+        content: vec![ContentPart::Text {
+            text: "@reviewer ask &\"The Docs\" and &01DDDD, not &\"Gone\"".to_owned(),
+        }],
+        steered: false,
+        queue_id: None,
+    }));
+    let note = [
+        servo_agent_sdk::session_note_line("&\"The Docs\"", "01CCCC", "is idle"),
+        servo_agent_sdk::session_note_line("&01DDDD", "01DDDD", "is working"),
+    ];
+    // Each source of names has a note of its own.
+    for content in ["- @reviewer: start it".to_owned(), note.join("\n")] {
+        app.apply(event(CommittedPayload::DeveloperMessage {
+            prompt_changes: Vec::new(),
+            msg_id: MsgId::from("m_2".to_owned()),
+            content,
+            trigger: None,
+            steered: false,
+            quiet: true,
+        }));
+    }
+    let Some(Block::User { text, agents, .. }) = app.blocks.last() else {
+        panic!("the message is last");
+    };
+    let named: Vec<&str> = agents.iter().map(|at| &text[at.clone()]).collect();
+    assert_eq!(named, ["@reviewer", "&\"The Docs\"", "&01DDDD"]);
+}
+
 /// A command whose words are the message is one line, with the name in its color, when it was
 /// typed and when it was filled in.
 #[test]
@@ -10923,6 +10960,52 @@ fn enter_takes_a_number_before_it_sends() {
     assert_eq!(app.wants_numbers().as_deref(), Some("9"));
     app.numbers.offer("9", Completions::default());
     assert!(!matches!(pressed(&mut app, KeyCode::Enter), Action::None));
+}
+
+/// An `&` lists the other sessions, the last row looks in all projects, and what is taken is
+/// the title in its quotes, which is sent as a name.
+#[test]
+fn an_and_names_another_session() {
+    use servo_agent_sdk::{Completion, CompletionKind, Completions};
+    let docs = || Completion::new("\"Write the Docs\"", "idle · 01DDDD");
+    let mut app = with_agents();
+    chars(&mut app, "ask &doc");
+    assert_eq!(app.wants_sessions().as_deref(), Some("doc"));
+    assert!(app.list().is_none(), "nobody said that there are others");
+    let more = Completion::new("", "1 more").with_kind(Some(CompletionKind::Elsewhere));
+    app.others.offer("doc", Completions::new(vec![more]));
+    assert!(matches!(pressed(&mut app, KeyCode::Enter), Action::None));
+    assert_eq!(app.input.text(), "ask &doc", "the list goes on");
+    let question = app.wants_sessions().expect("a question");
+    assert_eq!(question, "\ndoc");
+    app.others.offer(&question, Completions::new(vec![docs()]));
+    assert!(matches!(pressed(&mut app, KeyCode::Enter), Action::None));
+    assert_eq!(app.input.text(), "ask &\"Write the Docs\" ");
+    assert!(app.list().is_none());
+    assert_eq!(app.wants_sessions(), None);
+    let draft = app.input.draft();
+    assert_eq!(app.names(&draft).first(), Some(&(4..21)));
+    let (marks, _) = app.marked(&draft);
+    assert_eq!(marks.first(), Some(&(4..21, Role::Session)));
+    assert!(!matches!(pressed(&mut app, KeyCode::Enter), Action::None));
+}
+
+/// Two of them are what a shell joins commands with, and a line of a command names none.
+#[test]
+fn an_and_that_is_only_a_character_lists_nothing() {
+    use servo_agent_sdk::{Completion, Completions};
+    for line in ["make &&", "R&D", "/goal &d", "!sleep 1 &", "@\"Sales &"] {
+        let mut app = with_agents();
+        let row = Completion::new("01DDDD", "idle");
+        app.others.offer("", Completions::new(vec![row]));
+        chars(&mut app, line);
+        assert_eq!(app.wants_sessions(), None, "{line}");
+        assert!(
+            app.list()
+                .is_none_or(|menu| menu.source != Source::Sessions),
+            "{line}"
+        );
+    }
 }
 
 /// A number that came into the line without being typed there is asked about once, for its

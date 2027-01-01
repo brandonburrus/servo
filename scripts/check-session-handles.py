@@ -27,7 +27,7 @@ TRAITS = {
 UNANSWERED: dict[str, dict[str, str]] = {
     "core/src/child.rs::Lineage": {
         "SessionRef": "plugin_dir approval_report title activity standing",
-        "SessionOps": "complete complete_reference",
+        "SessionOps": "complete complete_reference complete_session",
     },
     # What `session_of_lineage!` gives CurrentSession and ChildSession alike. What the lineage
     # answers and this does not is what only CurrentSession has, by `everything`.
@@ -39,7 +39,7 @@ UNANSWERED: dict[str, dict[str, str]] = {
             "rename record_take context edit_context log_warning warn_owner start_turn "
             "apply_config_later log_event ask_owner plugin_settings save_plugin_settings "
             "tell_owner goes_on stay_open context_text ask_summarizer own_model "
-            "past_sessions other_sessions complete complete_reference"
+            "past_sessions other_sessions complete complete_reference complete_session"
         ),
     },
     "core/src/child.rs::ChildSession": {
@@ -50,7 +50,7 @@ UNANSWERED: dict[str, dict[str, str]] = {
             "watch history set_in_view view take_queued drop_queued send_unsent retry_turn "
             "models reload apply_config run_shell system_prompt inspect change_views "
             "changes spending_report spending_totals context_use read_output read_blob "
-            "widgets press_widget file_changes"
+            "widgets press_widget file_changes interrupt_run"
         ),
     },
     "core/src/actor.rs::Driven": {

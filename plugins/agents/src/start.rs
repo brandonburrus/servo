@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use servo_agent_sdk::protocol::rpc::DescribedSubagent;
 use servo_agent_sdk::{
     AgentDefinition, AgentLoad, AgentProgram, AgentWorkspace, ChildHandle, ChildSpec,
     CommandFilter, Error, FoundProgram, FoundPrograms, PluginConfig, ReasoningEffort, Result,
@@ -125,6 +126,9 @@ pub(crate) struct Agents {
     pub(crate) programs: Vec<FoundProgram>,
     /// Whether this session has started one of those.
     pub(crate) started_program: AtomicBool,
+    /// Whether the definitions are all there is, and as they are: a program wrote them for its
+    /// own agent, and whoever writes to that must not get at another one through it.
+    pub(crate) is_fixed: bool,
 }
 
 impl Agents {
@@ -142,6 +146,31 @@ impl Agents {
             settings,
             catalog,
             started_program: AtomicBool::new(false),
+            is_fixed: false,
+        })
+    }
+
+    /// Those that the agent of a program can start, which `defined` are. They start none
+    /// themselves unless the settings say so.
+    pub(crate) fn defined_in_code(
+        config: &PluginConfig,
+        defined: &[DescribedSubagent],
+    ) -> Result<Self> {
+        let mut settings = Settings::read(config)?;
+        if !config.settings().contains_key("max_depth") {
+            settings.max_depth = 1;
+        }
+        let mut definitions: Vec<Definition> = defined.iter().map(Definition::in_code).collect();
+        definitions.sort_by(|one, other| one.name.cmp(&other.name));
+        Ok(Self {
+            settings,
+            catalog: Catalog {
+                definitions,
+                ..Catalog::default()
+            },
+            programs: Vec::new(),
+            started_program: AtomicBool::new(false),
+            is_fixed: true,
         })
     }
 
@@ -194,11 +223,44 @@ impl Agents {
         if let Some(commands) = &definition.commands {
             spec.commands = CommandFilter::Globs(commands.clone());
         }
+        if self.is_fixed {
+            // As the agent above it, it reads what its program says and not what Servo is.
+            spec.system_prompt = spec.instructions.take();
+        }
         Ok(spec)
     }
 
+    /// Refuse what would make a start something else than a definition says, and lower the
+    /// limits of `options` to those of the definition.
+    fn hold_to_definition(&self, options: &mut Options) -> Result<()> {
+        let refused = [
+            ("--worktree", options.worktree),
+            ("--read-only", options.read_only),
+            ("--fork", options.fork),
+            ("--model", options.model.is_some()),
+            ("--effort", options.effort.is_some()),
+        ];
+        if let Some((option, _)) = refused.into_iter().find(|(_, is_there)| *is_there) {
+            return Err(Error::Invalid(format!(
+                "agent start has no {option} here: each agent works as it is defined"
+            )));
+        }
+        let Some(name) = &options.agent else {
+            let names = self.catalog.definitions.iter();
+            let names: Vec<&str> = names.map(|definition| definition.name.as_str()).collect();
+            return Err(Error::Invalid(format!(
+                "agent start needs --agent with one of {}",
+                names.join(", ")
+            )));
+        };
+        if let Some(definition) = self.catalog.find(name) {
+            options.limits = lower(options.limits, definition.limits);
+        }
+        Ok(())
+    }
+
     fn unknown(&self, name: &str) -> String {
-        if let Some(program) = AgentProgram::named(name) {
+        if let Some(program) = AgentProgram::named(name).filter(|_| !self.is_fixed) {
             // Why it is not one of those that can start.
             let found = self.settings.program(program, None);
             return match found {
@@ -263,10 +325,13 @@ impl Agents {
     pub(crate) fn spec(
         &self,
         session: &dyn SessionOps,
-        options: Options,
+        mut options: Options,
         task: String,
     ) -> Result<ChildSpec> {
         self.check_depth(session)?;
+        if self.is_fixed {
+            self.hold_to_definition(&mut options)?;
+        }
         let program = options.agent.as_deref().and_then(|name| self.program(name));
         if let Some(program) = program {
             // What these ask for that a program cannot do is core's to refuse.
@@ -283,7 +348,7 @@ impl Agents {
             return Ok(spec);
         }
         let spec = match &options.agent {
-            Some(name) if name == CRITIC && self.catalog.find(name).is_none() => {
+            Some(name) if name == CRITIC && !self.is_fixed && self.catalog.find(name).is_none() => {
                 return Err(Error::Invalid(ONLY_THE_USER.to_owned()));
             }
             Some(name) => self.defined(name, options.model.clone())?,
@@ -436,6 +501,19 @@ impl Agents {
             format!("{live} agents are running or queued; each adds its own context and cost")
         })
     }
+}
+
+/// The lower of each of the two limits.
+fn lower(asked: SpendLimits, most: SpendLimits) -> SpendLimits {
+    let of = |one: Option<u64>, other: Option<u64>| match (one, other) {
+        (Some(one), Some(other)) => Some(one.min(other)),
+        (one, other) => one.or(other),
+    };
+    let mut limits = SpendLimits::default();
+    limits.requests = of(asked.requests, most.requests);
+    limits.tokens = of(asked.tokens, most.tokens);
+    limits.cost_micros = of(asked.cost_micros, most.cost_micros);
+    limits
 }
 
 pub(crate) fn without_agent(commands: CommandFilter) -> CommandFilter {

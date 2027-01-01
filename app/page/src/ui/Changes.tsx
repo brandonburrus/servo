@@ -12,13 +12,13 @@ import { type Node, treeOf } from "../model/tree";
 import { filesOf } from "../model/undo";
 import { sentence, told } from "../model/words";
 import { useBelow } from "./below";
-import { ComingFiles, ComingText } from "./Coming";
+import { ComingText } from "./Coming";
 import { Icon, Ui } from "./icons";
 import { FindInText } from "./FindInFile";
 import { Lines } from "./Lines";
 import { PickedBar } from "./PickedBar";
 import { AskToFix, Notes, askAbout } from "./PullParts";
-import { IN_IT, type Mark, Tree, layAt, useSide, useTree } from "./Tree";
+import { ComingFiles, IN_IT, type Mark, Tree, layAt, useSide, useTree } from "./Tree";
 
 export const MARKS: Record<Servo.ChangeStatus, Mark> = {
   added: { letter: "A", title: "Added", color: "var(--ok)" },
@@ -133,6 +133,10 @@ export function Changes({ at, place, host, isWide, isOpen }: { at: Conversation;
             edit={(path) => {
               const whole = placeOf(path);
               return whole && !host.isAway ? () => host.edit(whole) : null;
+            }}
+            drag={(path) => {
+              const whole = placeOf(path);
+              return whole && host.drag ? () => host.drag!(whole) : null;
             }}
             choose={(path) => it.choose(path)} fold={(folder) => it.fold(folder)} markOf={markOf}
           />}

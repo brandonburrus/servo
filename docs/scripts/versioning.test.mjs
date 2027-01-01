@@ -24,6 +24,7 @@ import {
   groupNav,
   navPath,
   nestNavEntries,
+  referenceGroups,
   parseDocKey,
   parseVersionedEntryId,
   sectionLandingHref,
@@ -251,6 +252,19 @@ test('nested navigation nests children under their closest parent in order', () 
     'reference/commands/run/deep',
   ]);
   assert.deepEqual(nested[2].children.map((item) => item.slug), ['reference/configuration/config-json']);
+});
+
+test('programmatic use has a heading of its own in Reference', () => {
+  const entry = (slug) => ({ slug, title: slug, description: '', area: 'reference', order: 1, href: `/${slug}/` });
+  const pages = ['reference/architecture', 'reference/plugin-sdk', 'reference/servo-events', 'reference/programmatic-agents'].map(entry);
+  assert.deepEqual(
+    referenceGroups(pages).map(({ label, items }) => [label, items.map(({ slug }) => slug)]),
+    [
+      ['Reference', ['reference/architecture', 'reference/servo-events']],
+      ['Programmatic Use', ['reference/programmatic-agents', 'reference/plugin-sdk']],
+    ],
+  );
+  assert.deepEqual(referenceGroups([entry('reference/architecture')]).map(({ label }) => label), ['Reference']);
 });
 
 test('section roots land on the first page in navigation order', () => {

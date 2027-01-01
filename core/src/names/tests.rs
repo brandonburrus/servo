@@ -594,6 +594,28 @@ async fn looked_up(
     (read.text, said, hint)
 }
 
+/// A session is named to the model beside the message, whose words stay as they are, and one
+/// that is not known is no file that cannot be read.
+#[tokio::test]
+async fn the_name_of_a_session_is_left_in_the_message() {
+    let root = tempfile::tempdir().expect("a folder");
+    let text = "ask &\"Docs\" or &01K3TA.";
+    let names = ["&\"Docs\"", "&01K3TA"];
+    let (sources, _) = issues(true);
+    for sources in [Sources::default(), sources] {
+        let (sent, said, _) = looked_up(&sources, root.path(), text, &names).await;
+        assert_eq!((sent.as_str(), said.as_str()), (text, ""));
+    }
+    for (text, name) in [
+        ("&01K3TAB", "&01K3TA"),
+        ("&&", "&&"),
+        ("&\"a\" b", "&\"a\" b"),
+    ] {
+        let (text, expand) = typed(text, &[name]);
+        assert!(check(&text, &expand, &Skills::default()).is_err(), "{text}");
+    }
+}
+
 /// What the numbers stand for follows the files, wherever they were named, in the order they
 /// were first named and once each.
 #[tokio::test]

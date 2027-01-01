@@ -687,3 +687,92 @@ async fn a_run_begins_only_with_a_message_of_the_owners() {
     assert!(matches!(steered, Err(Error::Invalid(_))));
     assert!(turns(&top).is_empty());
 }
+
+#[tokio::test]
+async fn an_interrupt_of_such_a_run_stops_what_it_started() {
+    // With a turn at work, and with only an agent left.
+    for with_turn in [true, false] {
+        let top = Top::over(Arc::new(World::default())).await;
+        begins(&top, "start 1: hold:agent", RunTerms::default())
+            .await
+            .expect("sent");
+        until_asked(&top, "hold:agent").await;
+        let _ = top.session.wait_idle().await;
+        if with_turn {
+            send(&top, "hold:turn").await;
+            until_asked(&top, "hold:turn").await;
+        }
+        assert!(ends(&top).is_empty(), "the agent works");
+        top.session.interrupt_run().await.expect("it is there");
+        until_finished(&top).await;
+        assert_eq!(reasons(&top), [TurnReason::Interrupted]);
+        // The next one begins once the agent has stopped, which nobody has to see to.
+        while begins(&top, "two", RunTerms::default()).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        until_finished(&top).await;
+        assert_eq!(reasons(&top)[1], TurnReason::Completed);
+    }
+}
+
+#[tokio::test]
+async fn an_interrupt_of_a_run_is_only_that_of_the_turn_in_a_session_of_the_owners() {
+    let top = Top::over(Arc::new(World::default())).await;
+    say(&top, "start 1: hold:agent").await;
+    until_asked(&top, "hold:agent").await;
+    top.session.interrupt_run().await.expect("it is there");
+    top.world.open("agent");
+    top.told(1).await;
+    assert!(ends(&top).is_empty());
+}
+
+/// An agent is done while the turn of the run is still at work, so its report waits.
+#[tokio::test]
+async fn what_an_interrupted_run_left_to_read_starts_no_turn() {
+    let top = Top::over(Arc::new(World::default())).await;
+    begins(&top, "start 1: hold:agent", RunTerms::default())
+        .await
+        .expect("sent");
+    until_asked(&top, "hold:agent").await;
+    let _ = top.session.wait_idle().await;
+    send(&top, "hold:turn").await;
+    until_asked(&top, "hold:turn").await;
+    top.world.open("agent");
+    eventually(|| top.agents().has_unread().then_some(())).await;
+    top.session.interrupt_run().await.expect("it is there");
+    until_finished_run(&top, 1).await;
+    let before = turns(&top).len();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(turns(&top).len(), before);
+
+    begins(&top, "two", RunTerms::default())
+        .await
+        .expect("it does not wait for the report");
+    until_finished_run(&top, 2).await;
+    assert_eq!(
+        reasons(&top),
+        [TurnReason::Interrupted, TurnReason::Completed]
+    );
+}
+
+async fn until_finished_run(top: &Top, count: usize) {
+    eventually(|| (ends(top).len() == count).then_some(())).await;
+}
+
+/// It ended before, and its message then had a turn that no limit held.
+#[tokio::test]
+async fn a_run_that_is_interrupted_before_its_turn_goes_on_until_that_ends_it() {
+    let world = Arc::new(World::default());
+    let id = servo_agent_sdk::SessionId::from("sess_top");
+    let (mut session, _fanout) = world.session(id, 0, None, crate::Place::default());
+    session.begin_run(requests(1)).expect("it begins");
+    session.run_interrupted();
+    assert!(session.run_is_unwanted() && !session.run_was_given_up());
+    session.run_goes_on(&"turn_1".into(), true);
+    assert!(session.run_is_unwanted(), "so the turn is cancelled");
+    session.run_interrupted();
+    assert!(session.run_was_given_up() && !session.run_is_unwanted());
+    assert!(session.run_limits_stay(), "for what it started");
+    session.run_goes_on(&"turn_2".into(), true);
+    assert!(!session.run_was_given_up());
+}
