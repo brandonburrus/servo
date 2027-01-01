@@ -227,7 +227,7 @@ impl Session {
         let at_work = match self.shell.background() {
             Some(background) => background.has_more_to_say(),
             None => self.place.agents.live() > 0 || self.place.agents.has_unread(),
-        };
+        } || self.place.own.is_waiting();
         if self.run.is_some() || at_work {
             return Err(Error::Busy(
                 "the session is at work, so no run can begin in it".to_owned(),

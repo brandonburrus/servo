@@ -4,7 +4,7 @@
 //! which skills a message loaded, what each agent answered, and what woke the session.
 
 use crate::protocol::{
-    ErrorKind, HookPoint, ReportedAgent, ToolCallDelta, WakeTrigger, hook_words,
+    ErrorKind, HookPoint, ReportedAgent, SessionEnd, ToolCallDelta, WakeTrigger, hook_words,
 };
 
 /// One call as it is being written, by delta index.
@@ -487,6 +487,15 @@ pub fn wake_caption(trigger: &WakeTrigger) -> String {
             )
         }
         WakeTrigger::Plugin { cause, .. } => format!("Servo activated from {cause}"),
+        WakeTrigger::Session { title, how, .. } => {
+            let title = title.as_deref().unwrap_or("another session");
+            match how {
+                SessionEnd::Finished => format!("Servo activated from {title} finishing"),
+                SessionEnd::Stopped => format!("Servo activated from {title} being stopped"),
+                SessionEnd::Failed => format!("Servo activated from {title} failing"),
+                SessionEnd::Working => format!("Servo activated with {title} still at work"),
+            }
+        }
         _ => "Servo activated".to_owned(),
     }
 }
@@ -505,6 +514,28 @@ pub fn ended_caption(trigger: &WakeTrigger) -> Option<String> {
         WakeTrigger::Timer { seconds } => Some(format!("{} is up", readable_time(*seconds))),
         _ => Some("Background work ended".to_owned()),
     }
+}
+
+/// What a session is called that a wake tells of, with how it ended, and its last reply when the
+/// message `content` brought it. `None` for every other trigger.
+#[must_use]
+pub fn woken_by<'a>(trigger: &WakeTrigger, content: &'a str) -> Option<(String, &'a str)> {
+    let WakeTrigger::Session { title, how, .. } = trigger else {
+        return None;
+    };
+    let how = match how {
+        SessionEnd::Finished => "finished",
+        SessionEnd::Stopped => "was stopped",
+        SessionEnd::Failed => "ended with an error",
+        SessionEnd::Working => return None,
+    };
+    let title = title.as_deref().unwrap_or("Another session");
+    // The reply is between two lines that carry one token, and so is never taken for them.
+    let (_, rest) = content.split_once("\n[")?;
+    let (begins, rest) = rest.split_once("]\n")?;
+    let ends = format!("\n[{} ends]", begins.strip_suffix(" begins")?);
+    let (reply, _) = rest.rsplit_once(&ends)?;
+    Some((format!("{title} {how}"), reply))
 }
 
 /// A time as it would be typed: `90s`, `20m`, `1h`.

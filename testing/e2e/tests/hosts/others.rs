@@ -416,3 +416,137 @@ fn a_message_too_many_and_one_to_a_saved_session_are_refused() {
     drop(here);
     home.stop_all();
 }
+
+/// A session that works until `go.txt` is there, and then runs `line`.
+fn works(home: &Home, line: &str, after: &str) -> (Mock, Terminal, String) {
+    let gate = format!("until [ -e go.txt ]; do sleep 0.1; done; {line}");
+    let mock = Mock::start(vec![calls(&gate), says(after)]);
+    let args = ["--permissions", "all", "-p", "limit the requests"];
+    let terminal = Terminal::open(home.path(), &mock, &args);
+    eventually("it is at work", || mock.received() == 1);
+    let id = home.host().session.to_string();
+    (mock, terminal, id)
+}
+
+fn go(home: &Home) {
+    std::fs::write(home.path().join("go.txt"), "").expect("the file is written");
+}
+
+#[test]
+fn a_wake_fires_once_the_other_session_is_done_and_two_never_wait_for_each_other() {
+    let home = Home::new();
+    let (theirs, mut there, id) = works(&home, "wake $(cat other.txt)", "31 tests pass.");
+    let ours = Mock::start(vec![
+        calls(&format!("wake {id}")),
+        says("I rebase as soon as it is done."),
+        says("Now it is rebased."),
+        calls(&format!("wake {id}")),
+        says("It is done already."),
+    ]);
+    let mut here = Terminal::open(home.path(), &ours, &["-p", "rebase after the other one"]);
+    here.wait_for("I rebase as soon as it is done.");
+    let told = ours.requests()[1].to_string();
+    assert!(told.contains("wake armed for session"), "{told}");
+    here.wait_for("& Waiting for limit the requests");
+    there.catch_up();
+    there.wait_for("& rebase after the other one waits for this");
+
+    let hosts = home.hosts().into_iter();
+    let our_id = hosts
+        .map(|host| host.session.to_string())
+        .find(|other| *other != id)
+        .expect("two run");
+    std::fs::write(home.path().join("other.txt"), &our_id).expect("the ID is written");
+    go(&home);
+    there.wait_for("31 tests pass.");
+    let refused = theirs.requests()[1].to_string();
+    assert!(
+        refused.contains("it is waiting for this session, so neither could finish"),
+        "{refused}"
+    );
+
+    here.catch_up();
+    here.wait_for("Servo activated from limit the requests finishing");
+    here.wait_for("& limit the requests finished: 31 tests pass.");
+    here.wait_for("Now it is rebased.");
+    here.wait_until_idle();
+    let woken = ours.requests()[2].to_string();
+    for part in [" finished.", "It is not from the user", "31 tests pass."] {
+        assert!(woken.contains(part), "{part}: {woken}");
+    }
+    assert!(log(&home, &our_id).contains("session.held"));
+
+    here.type_at("once more");
+    here.press_until("\r", "It is done already.");
+    here.wait_until_idle();
+    let told = ours.requests()[4].to_string();
+    assert!(
+        told.contains("has finished already; no wake armed"),
+        "{told}"
+    );
+    assert!(ours.failures().is_empty(), "{:?}", ours.failures());
+    drop((here, there));
+    home.stop_all();
+}
+
+#[test]
+fn a_wake_waits_for_the_answer_of_the_user_and_brings_the_limits_along() {
+    let home = Home::new();
+    let theirs = Mock::start(vec![calls("touch first.txt"), says("The limiter is in.")]);
+    let args = ["--permissions", "manual", "-p", "limit the requests"];
+    let mut there = Terminal::open(home.path(), &theirs, &args);
+    there.wait_for("Run this command?");
+    let id = home.host().session.to_string();
+    let ours = Mock::start(vec![
+        calls(&format!("wake {id}")),
+        says("I wait."),
+        calls("touch second.txt"),
+        says("Then not."),
+    ]);
+    let args = ["--permissions", "all", "-p", "rebase after the other one"];
+    let mut here = Terminal::open(home.path(), &ours, &args);
+    here.wait_for("which needs you");
+    assert_eq!(ours.requests().len(), 2);
+    there.mark(DOWN, "Once");
+    there.press_until_gone("\r", "Run this command?");
+    there.wait_for("The limiter is in.");
+    // It runs everything without a question otherwise.
+    here.catch_up();
+    here.wait_for("Run this command?");
+    here.wait_for("touch second.txt");
+    drop((here, there));
+    home.stop_all();
+}
+
+#[test]
+fn a_wake_tells_of_a_session_whose_process_was_killed_and_of_time_that_is_up() {
+    let home = Home::new();
+    let (_theirs, there, id) = works(&home, "true", "31 tests pass.");
+    let ours = Mock::start(vec![
+        calls(&format!("wake {id} --within 1s")),
+        says("I wait a second."),
+        calls(&format!("wake {id}")),
+        says("I wait on."),
+        says("It is gone."),
+    ]);
+    let mut here = Terminal::open(home.path(), &ours, &["-p", "rebase after the other one"]);
+    here.wait_for("I wait on.");
+    let told = ours.requests()[2].to_string();
+    assert!(
+        told.contains("1s is up. Session ") && told.contains(" is still at work."),
+        "{told}"
+    );
+    let record = home
+        .hosts()
+        .into_iter()
+        .find(|host| host.session.to_string() == id)
+        .expect("it runs");
+    signal(record.pid, "KILL");
+    here.wait_for("It is gone.");
+    let told = ours.requests()[4].to_string();
+    assert!(told.contains(" ended with an error."), "{told}");
+    here.wait_until_idle();
+    go(&home);
+    drop((here, there));
+    home.stop_all();
+}

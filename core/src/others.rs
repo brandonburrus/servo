@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::connection::{
@@ -15,7 +16,7 @@ use servo_agent_sdk::protocol::connection::{
 use servo_agent_sdk::{
     ASK_PURPOSE, CommittedPayload, Completions, Error, EventPayload, Logged, ModelRef,
     NamedSession, OtherSession, OtherSessions, OthersListed, PathPlaces, PermissionAccess,
-    PermissionVerdict, Result, SessionId, visit_committed,
+    PermissionVerdict, Result, SessionId, WakeOnSession, visit_committed,
 };
 
 use crate::aside::{Seed, can_be_copied};
@@ -37,12 +38,14 @@ mod finding;
 mod naming;
 mod saved;
 mod sending;
+mod waiting;
 
 pub(crate) use answering::answer;
 pub(crate) use command::{COMMAND, Sessions};
 pub(crate) use finding::title_of;
 pub(crate) use naming::Named;
-pub(crate) use sending::{Taking, arrived, take_in};
+pub(crate) use sending::{Held, Taking, arrived, cut, owner_wrote, take_in};
+pub(crate) use waiting::News;
 
 use finding::{Finder, Scope};
 
@@ -100,6 +103,15 @@ impl OtherSessions for Others {
 
     async fn send(&self, id: &str, text: &str, all: bool) -> Result<String> {
         self.send_to(id, text, all).await
+    }
+
+    async fn wake_on(
+        &self,
+        id: &str,
+        within: Option<Duration>,
+        all: bool,
+    ) -> Result<WakeOnSession> {
+        self.wake_when_done(id, within, all).await
     }
 
     async fn ask(&self, id: &str, question: &str, all: bool) -> Result<String> {

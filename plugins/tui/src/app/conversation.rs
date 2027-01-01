@@ -6,7 +6,7 @@ use servo_agent_sdk::{
     Change, HookPoint, Machine, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId,
     StoppedBy, Transcript, agent_answers, asked_line, ended_caption, held_line, hook_caption,
     is_opening_text, memory_touches, noted_agents, noted_sessions, outside_words, sending_session,
-    skill_turns, split_mentions, wake_caption,
+    skill_turns, split_mentions, wake_caption, woken_by,
 };
 use servo_agent_sdk::{GrantRequest, ReasoningBlock, TextBlock};
 
@@ -1588,6 +1588,10 @@ impl Conversation {
         if matches!(trigger, Some(WakeTrigger::Workflow { .. })) {
             return false;
         }
+        let brought = trigger
+            .as_ref()
+            .and_then(|trigger| woken_by(trigger, &content));
+        let brought = brought.map(|(title, words)| (title, words.to_owned()));
         let (kind, text) = match trigger {
             Some(trigger) if steered => match ended_caption(&trigger) {
                 Some(text) => (NoteKind::Feedback, text),
@@ -1597,6 +1601,17 @@ impl Conversation {
             None => (NoteKind::Feedback, content),
         };
         self.push_block(Block::Note { kind, text });
+        if let Some((title, words)) = brought {
+            self.push_block(Block::Report {
+                title,
+                words,
+                state: None,
+                took_ms: None,
+                program: None,
+                is_session: true,
+                expanded: false,
+            });
+        }
         true
     }
 

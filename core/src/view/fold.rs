@@ -20,7 +20,7 @@ use servo_agent_sdk::{
     WakeTrigger, agent_answers, asked_line, display_safe, ended_caption, format_usd, held_line,
     hook_caption, hook_words, is_memory_alone, is_opening_text, is_skill_name, memory_sentence,
     memory_touches, model_error_hint, noted_agents, outside_words, sending_session, skill_turns,
-    split_mentions, wake_caption,
+    split_mentions, wake_caption, woken_by,
 };
 
 use super::{Entry, output};
@@ -1184,6 +1184,16 @@ impl Fold {
                 self.opens(self.here(0));
             }
             None => self.note(NoteAbout::Other, safe(content)),
+        }
+        // The last reply of the session that was waited for.
+        if let Some((from, reply)) = trigger.and_then(|trigger| woken_by(trigger, content)) {
+            let mut outside = OutsideBlock::default();
+            outside.from = safe(&from);
+            outside.message = safe(reply);
+            let text = format!("{}: {}", outside.from, line(&outside.message));
+            let order = self.here(1);
+            self.put(order, BlockKind::Outside(outside), text, &[]);
+            self.opens(order);
         }
     }
 

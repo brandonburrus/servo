@@ -23,7 +23,8 @@ use futures::future::BoxFuture;
 use servo_agent_sdk::BackgroundEntryState;
 use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::protocol::connection::{
-    AskSession, HandoffDraft, HandoffTo, OUTPUT_PART_MOST, OutputPart, SessionAnswer, TellSession,
+    AskSession, HandoffDraft, HandoffTo, OUTPUT_PART_MOST, OutputPart, SessionAnswer, SessionReply,
+    SessionWaited, TellSession, WaitForSession,
 };
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AnswerResult, Attachment, BTW_PURPOSE, BackgroundProcesses,
@@ -31,9 +32,9 @@ use servo_agent_sdk::{
     ConfigApplied, ContentPart, Delivery, EndReason, Error, Event, EventPayload, EventStream,
     FileDiff, HistoryPage, HostedJob, HostedWork, Input, JobPost, LineOutcome, ModelInfo,
     PluginLine, Provider, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result,
-    RunTerms, SessionDriver, SessionError, SessionHandle, SessionOps, SessionRef, Spawned,
-    SpendingReport, Standing, StartRequest, TurnOutcome, Viewed, WakeTrigger, WatchFrom, Watched,
-    Withdrawal, display_safe,
+    RunTerms, SessionDriver, SessionEnd, SessionError, SessionHandle, SessionOps, SessionRef,
+    SessionWait, Spawned, SpendingReport, Standing, StartRequest, TurnOutcome, Viewed, WakeTrigger,
+    WatchFrom, Watched, Withdrawal, display_safe,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -71,7 +72,7 @@ use crate::spending::Budget;
 use crate::steer::{Accepted, NotTaken, Steering, handed_over, typed_in};
 
 mod held;
-mod own_work;
+pub(crate) mod own_work;
 
 pub use held::Held;
 pub(crate) use own_work::OwnWork;
@@ -628,6 +629,7 @@ pub(crate) fn launch(
             .map(|background| Arc::downgrade(&background))
             .unwrap_or_default(),
         refresher: refresher.clone(),
+        driven: std::sync::OnceLock::new(),
     });
     let watch = Watch {
         own,
@@ -682,6 +684,7 @@ pub(crate) fn launch(
         offline,
     });
     let driven: Weak<Driven> = Arc::downgrade(&driver_handle);
+    driver_handle.watch.own.is_driven_by(driven.clone());
     names.skills.load_for(driven);
     let started = Started {
         session: driver_handle.clone(),
@@ -706,7 +709,7 @@ fn reach_owner(session: &Session, approvals: &Arc<Approvals>) -> Attention {
 }
 
 /// A session driven by a task, as the frontend sees it.
-struct Driven {
+pub(crate) struct Driven {
     /// Answered here rather than through the mailbox: the turn that asked is
     /// the one holding the session.
     approvals: Arc<Approvals>,
@@ -879,6 +882,10 @@ impl SessionRef for Driven {
 
     fn standing(&self) -> Standing {
         self.watch.standing(|| self.idle.at_work())
+    }
+
+    fn waits_for(&self) -> Vec<SessionWait> {
+        self.watch.own.waits_for()
     }
 }
 
@@ -1088,6 +1095,49 @@ impl Driven {
             Ok(answered) => answered,
             Err(_) => Err(gone(&"the session")),
         }
+    }
+
+    /// How messages go between this session and the one called `from`, if they do.
+    fn messages_with(&self, from: &SessionId) -> Option<crate::config::SessionMessages> {
+        let messages = self.aside.get()?.providers?.session_messages();
+        let is_owners = self.hosted.depth() == 0 && self.hosted.automation().is_none();
+        (!messages.is_off() && is_owners && *from != self.hosted.id()).then_some(messages)
+    }
+
+    fn taking<'a>(
+        &'a self,
+        committed: &'a [Event],
+        messages: crate::config::SessionMessages,
+    ) -> crate::others::Taking<'a> {
+        crate::others::Taking {
+            permissions: &self.permissions,
+            posture: self.hosted.sandbox(),
+            denied: self.hosted.read_denied(),
+            committed,
+            limit: messages.limit,
+            offline: &self.offline,
+        }
+    }
+
+    /// Have a turn read what became of a session that this one waited for. That one's last
+    /// reply is a message, so it is taken in as one, and left out where it cannot be.
+    pub(crate) async fn hear_of(&self, news: crate::others::News) -> Result<()> {
+        // A run of an automation is held to less than the session is.
+        while self.watch.run.get() {
+            if self.idle.ended() {
+                return Err(gone(&self.hosted.id()));
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+        let _taking = self.telling.lock().await;
+        let messages = self.messages_with(&news.from);
+        let committed = self.said_so_far();
+        let taking = messages.map(|messages| self.taking(&committed, messages));
+        let (input, trigger) = news.into_turn(taking.as_ref());
+        self.watch
+            .own
+            .queue(self.hosted.redact_text(&input), trigger)?;
+        Ok(())
     }
 
     /// Leave `input` for the turn that runs, or for one of its own.
@@ -1456,13 +1506,8 @@ impl SessionDriver for Driven {
         if self.idle.ended() {
             return Err(gone(&id));
         }
-        let messages = self.aside.get().and_then(|seed| seed.providers);
-        let messages = messages.map(|providers| providers.session_messages());
-        let messages = messages.filter(|messages| !messages.is_off());
-        let is_owners = self.hosted.depth() == 0 && self.hosted.automation().is_none();
-        let Some(messages) = messages.filter(|_| is_owners && told.from != id) else {
-            return Err(Error::Invalid("it takes no messages".to_owned()));
-        };
+        let messages = self.messages_with(&told.from);
+        let messages = messages.ok_or_else(|| Error::Invalid("it takes no messages".to_owned()))?;
         if self.watch.run.get() {
             return Err(Error::Invalid(
                 "a run is at work in it: send the message once that is over".to_owned(),
@@ -1470,18 +1515,57 @@ impl SessionDriver for Driven {
         }
         // Two at once must not both find the last place free.
         let _taking = self.telling.lock().await;
-        let input = crate::others::take_in(
-            told,
-            &crate::others::Taking {
-                permissions: &self.permissions,
-                posture: self.hosted.sandbox(),
-                denied: self.hosted.read_denied(),
-                committed: &self.said_so_far(),
-                limit: messages.limit,
-                offline: &self.offline,
-            },
-        )?;
+        let input = crate::others::take_in(told, &self.taking(&self.said_so_far(), messages))?;
         self.hand_in(input).await
+    }
+
+    async fn wait_for_end(&self, waits: &WaitForSession) -> Result<SessionWaited> {
+        reached_itself(&self.hosted.id())?;
+        let messages = self.messages_with(&waits.from);
+        let messages =
+            messages.ok_or_else(|| Error::Invalid("it can't be waited for".to_owned()))?;
+        let how = loop {
+            let notified = self.idle.notify.notified();
+            futures::pin_mut!(notified);
+            notified.as_mut().enable();
+            let (ended, last) = {
+                let state = self.idle.state();
+                (state.ended, state.last.as_ref().map(|last| last.reason))
+            };
+            if ended || self.standing().finished {
+                break match last {
+                    Some(TurnReason::Error) => SessionEnd::Failed,
+                    Some(TurnReason::Interrupted | TurnReason::Stopped) => SessionEnd::Stopped,
+                    _ => SessionEnd::Finished,
+                };
+            }
+            if waits.at_once {
+                return Ok(SessionWaited::new(SessionEnd::Working, None));
+            }
+            let _ = tokio::time::timeout(RECHECK, notified).await;
+        };
+        let text = self.idle.state().reply.as_ref().map(|it| it.text.clone());
+        let reply = match text.filter(|text| !waits.at_once && !text.trim().is_empty()) {
+            Some(text) => {
+                let committed = self.said_so_far();
+                let posture = self.hosted.sandbox();
+                let held = crate::others::Held {
+                    permissions: &self.permissions,
+                    posture,
+                    denied: self.hosted.read_denied(),
+                    folder: &self.hosted.cwd().unwrap_or_default(),
+                    is_offline: self.hosted.is_offline(),
+                };
+                Some(SessionReply::new(
+                    crate::others::cut(&text),
+                    held.limits()?,
+                    crate::others::owner_wrote(&committed),
+                    messages.limit,
+                ))
+            }
+            None => None,
+        };
+        Ok(SessionWaited::new(how, reply))
     }
 
     // The same published cell as the context: what the next request carries is
@@ -2024,8 +2108,25 @@ impl Queue {
                     None => Ok(()),
                 }));
         steering.post_on(board.clone());
+        let turns: Arc<Mutex<VecDeque<Pending>>> = Arc::default();
+        let waiting = Arc::downgrade(&turns);
+        board.brought_by(move || {
+            let Some(turns) = waiting.upgrade() else {
+                return false;
+            };
+            let turns = turns.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut sources = turns.iter().map(|pending| &pending.source);
+            sources.any(|source| {
+                matches!(
+                    source,
+                    TurnSource::Developer {
+                        trigger: Some(WakeTrigger::Session { .. })
+                    }
+                )
+            })
+        });
         Self {
-            turns: Arc::default(),
+            turns,
             steering,
             board,
             unrecorded: Arc::default(),

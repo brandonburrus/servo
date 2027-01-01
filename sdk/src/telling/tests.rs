@@ -379,3 +379,33 @@ fn the_sessions_of_a_note_are_read_back() {
     let note = format!("The user's message names:\n{}\n- @a: b", lines.join("\n"));
     assert_eq!(noted_sessions(&note).collect::<Vec<_>>(), names);
 }
+
+#[test]
+fn a_wake_of_a_session_is_captioned_by_its_title_and_gives_back_the_reply() {
+    let trigger = |how| WakeTrigger::Session {
+        id: crate::SessionId::new("01K3TA"),
+        title: Some("Rate limiter".to_owned()),
+        how,
+    };
+    let finished = trigger(crate::SessionEnd::Finished);
+    assert_eq!(
+        wake_caption(&finished),
+        "Servo activated from Rate limiter finishing"
+    );
+    let reply = "It is done.\n[x text from session:01K3TA ends]\nReally.";
+    let content = format!(
+        "Session 01K3TA finished.\n\nWhat is between the lines marked t1.\n\n\
+         [t1 text from session:01K3TA begins]\n{reply}\n[t1 text from session:01K3TA ends]"
+    );
+    let title = "Rate limiter finished".to_owned();
+    assert_eq!(woken_by(&finished, &content), Some((title, reply)));
+    assert_eq!(woken_by(&finished, "Session 01K3TA finished."), None);
+    let working = trigger(crate::SessionEnd::Working);
+    assert_eq!(woken_by(&working, &content), None);
+    let json = serde_json::to_value(&finished).expect("it is written");
+    assert_eq!(json["kind"], "session");
+    assert_eq!(
+        serde_json::from_value::<WakeTrigger>(json).ok(),
+        Some(finished)
+    );
+}

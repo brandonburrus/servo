@@ -215,6 +215,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         tip: None,
         logo: None,
         sessions_waiting: 0,
+        waits: NO_WAITS.get_or_init(Default::default),
         reviewing: false,
         reviewer_silent: false,
         status,

@@ -28,7 +28,7 @@ const SAVED: &str = "it is saved, not open, so it can't get a message: use `sess
 const NOT_NAMED: &str = "the user has to name a session with & before you can send to it";
 const NOT_HELD: &str = "its limits can't be held here, so the message was not sent";
 
-fn too_many(limit: u64) -> String {
+pub(super) fn too_many(limit: u64) -> String {
     format!(
         "{limit} messages went between these two sessions since the user last wrote, which is the \
          limit: tell the user what you still need from it"
@@ -42,6 +42,52 @@ pub(crate) fn arrived(id: &str) -> String {
          \"<message>\". Until the user writes here, the limits of that session hold here too, so \
          a command may be refused that was allowed before."
     )
+}
+
+/// As much of `text` as a message has.
+pub(crate) fn cut(text: &str) -> String {
+    match text.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}\n[The rest is left out.]", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
+/// When the owner last wrote in the session that `committed` is of.
+pub(crate) fn owner_wrote(committed: &[Event]) -> Option<String> {
+    let mut events = committed.iter().rev();
+    let last = events.find(|it| matches!(it.payload, EventPayload::UserMessage { .. }));
+    last?.ts().map(str::to_owned)
+}
+
+/// What a session knows of what it is held to.
+pub(crate) struct Held<'a> {
+    pub(crate) permissions: &'a Permissions,
+    pub(crate) posture: Option<SandboxPosture>,
+    pub(crate) denied: Option<Vec<PathBuf>>,
+    pub(crate) folder: &'a Path,
+    pub(crate) is_offline: bool,
+}
+
+impl Held<'_> {
+    /// The same as another session gets it with a message.
+    pub(crate) fn limits(self) -> Result<SessionLimits> {
+        let unknown = |what: &str| Error::Invalid(format!("{what} is not known"));
+        let posture = self.posture;
+        let posture = posture.ok_or_else(|| unknown("what confines this session"))?;
+        let closed = match posture.sandboxed {
+            true => self
+                .denied
+                .ok_or_else(|| unknown("which files are closed to this session"))?,
+            false => Vec::new(),
+        };
+        let checkout = crate::session::checkout_of(self.folder, self.folder);
+        let limits = self.permissions.limits(&checkout);
+        Ok(limits
+            .with_sandboxed(posture.sandboxed)
+            .with_closed(closed)
+            .with_network(posture.sandboxed.then_some(posture.network))
+            .with_offline(self.is_offline))
+    }
 }
 
 /// What the session that gets a message knows of itself.
@@ -73,7 +119,7 @@ pub(crate) fn take_in(told: &TellSession, taking: &Taking<'_>) -> Result<Input> 
 }
 
 /// Hold the session to `limits` of the session `from`, or refuse where it cannot be.
-fn hold(
+pub(super) fn hold(
     from: &SessionId,
     title: Option<String>,
     limits: SessionLimits,
@@ -97,7 +143,7 @@ fn hold(
 
 /// How many messages went between the session that `committed` is of and `other` since the
 /// owner wrote in either, which was at `since` in the other one.
-fn exchanged(committed: &[Event], other: &SessionId, since: Option<&str>) -> u64 {
+pub(super) fn exchanged(committed: &[Event], other: &SessionId, since: Option<&str>) -> u64 {
     let mut count = 0;
     for event in committed {
         // The log writes every time in one form, so they compare as text.
@@ -158,23 +204,14 @@ fn owner_said(log: &Path) -> Result<OwnerSaid> {
 impl Others {
     /// What this session is held to, as another one gets it with a message.
     fn held_to(&self) -> Result<SessionLimits> {
-        let unknown = |what: &str| Error::Invalid(format!("{what} is not known"));
-        let posture = self.hosting.posture();
-        let posture = posture.ok_or_else(|| unknown("what confines this session"))?;
-        let closed = match posture.sandboxed {
-            true => self
-                .hosting
-                .read_denied()
-                .ok_or_else(|| unknown("which files are closed to this session"))?,
-            false => Vec::new(),
+        let held = Held {
+            permissions: self.hosting.permissions(),
+            posture: self.hosting.posture(),
+            denied: self.hosting.read_denied(),
+            folder: self.hosting.folder(),
+            is_offline: self.hosting.is_offline(),
         };
-        let checkout = crate::session::checkout_of(self.hosting.folder(), self.hosting.folder());
-        let limits = self.hosting.permissions().limits(&checkout);
-        Ok(limits
-            .with_sandboxed(posture.sandboxed)
-            .with_closed(closed)
-            .with_network(posture.sandboxed.then_some(posture.network))
-            .with_offline(self.hosting.is_offline()))
+        held.limits()
     }
 
     async fn owner_said(&self) -> Result<OwnerSaid> {

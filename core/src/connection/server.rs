@@ -25,7 +25,7 @@ use servo_agent_sdk::protocol::connection::{
     RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, SetBudget, ShellStarted,
     SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop,
     StopHandoff, StoredRequest, SurfaceEnv, TakeQueued, Taken, TellSession, UNKNOWN_METHOD,
-    ViewClose, ViewOpen, Welcome, WriteHandoff,
+    ViewClose, ViewOpen, WaitForSession, Welcome, WriteHandoff,
 };
 use servo_agent_sdk::protocol::connection::{
     BLOB_PART_MOST, BlobPart, PressWidget, ReadWidgetPage,
@@ -1414,6 +1414,9 @@ impl Served {
             }
             AskSession::METHOD => self.run(id, params, |asked: AskSession| async move {
                 session.answer_other(&asked).await
+            }),
+            WaitForSession::METHOD => self.run(id, params, |waits: WaitForSession| async move {
+                session.wait_for_end(&waits).await
             }),
             TellSession::METHOD => self.run(id, params, |told: TellSession| async move {
                 let (session, remote) = shared.takes(shared.turn(turnstile).await, None);

@@ -27,6 +27,19 @@ pub trait OtherSessions: Send + Sync {
         ))
     }
 
+    /// Have a turn start here once the open session that `id` starts has nothing left to do, or
+    /// after `within`. Says in words for the model what is waited for, or why nothing is.
+    async fn wake_on(
+        &self,
+        _id: &str,
+        _within: Option<std::time::Duration>,
+        _all: bool,
+    ) -> Result<WakeOnSession> {
+        Err(crate::Error::Invalid(
+            "this session cannot wait for others".to_owned(),
+        ))
+    }
+
     /// Those that `name` means in any project: a title, or with `is_id` the start of an ID.
     /// None when it means none.
     async fn named(&self, _name: &str, _is_id: bool) -> Result<Vec<NamedSession>> {
@@ -37,6 +50,34 @@ pub trait OtherSessions: Send + Sync {
     /// [`SessionOps::complete_session`](crate::SessionOps::complete_session).
     async fn complete(&self, _typed: &str, _all: bool) -> Result<Completions> {
         Ok(Completions::default().with_absent(true))
+    }
+}
+
+/// What came of [`OtherSessions::wake_on`], with the start of the ID that the model reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WakeOnSession {
+    Armed(String),
+    /// Nothing is waited for, and why, as a whole line.
+    Nothing(String),
+}
+
+/// A session that another one waits for.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
+pub struct SessionWait {
+    pub session: SessionId,
+    /// Since when, as RFC 3339 UTC.
+    pub since: String,
+}
+
+impl SessionWait {
+    #[must_use]
+    pub fn new(session: SessionId, since: impl Into<String>) -> Self {
+        Self {
+            session,
+            since: since.into(),
+        }
     }
 }
 

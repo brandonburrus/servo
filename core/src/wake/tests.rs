@@ -261,6 +261,25 @@ async fn lines_that_do_not_fit_are_refused_with_the_usage() {
         ("--in", "--in takes a time from 1m to 24h, such as 10m"),
         ("--in 5m --in 6m", "--in was given twice"),
         (
+            "01K3TA --in 5m",
+            "--in waits for time alone, so it takes nothing beside it",
+        ),
+        ("01K3TA all", "all and any take no id beside them"),
+        ("01K3TA any", "all and any take no id beside them"),
+        (
+            "01K3TA --only agents",
+            "--only narrows all or any, not an id",
+        ),
+        (
+            "01K3TA --on-output done",
+            "--on-output takes the id of one command",
+        ),
+        (
+            "2 01K3TA --on-output done",
+            "--on-output takes the id of one command",
+        ),
+        ("2 --all", "unknown option --all"),
+        (
             "1 --in 5m",
             "--in waits for time alone, so it takes nothing beside it",
         ),
@@ -761,5 +780,24 @@ fn a_workflow_that_is_named_needs_no_wake() {
         super::report(&[entry], false)
             .expect("an answer")
             .is_empty()
+    );
+}
+
+#[test]
+fn a_line_is_parted_into_sessions_and_what_else_it_waits_for() {
+    let apart = |line: &str| {
+        let words: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+        let (on, rest) = super::OnSessions::apart(&words);
+        (on.ids.join(" "), on.all, rest.join(" "))
+    };
+    let parted = |ids: &str, all, rest: &str| (ids.to_owned(), all, rest.to_owned());
+    assert_eq!(
+        apart("2 01K3TA --within 20m 01k3ta --all"),
+        parted("01K3TA", true, "2 --within 20m")
+    );
+    // The value of an option is no ID.
+    assert_eq!(
+        apart("3 --on-output 0 --within 05m"),
+        parted("", false, "3 --on-output 0 --within 05m")
     );
 }
