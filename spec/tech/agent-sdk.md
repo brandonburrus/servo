@@ -262,7 +262,7 @@ A program outside this repository used the released 0.29.0 on Linux over `servo 
 
 ## Out of scope
 
-- **Plugins for Servo in TypeScript or Python** (`F82`, `F83`). They extend the owner's Servo. This builds other programs.
+- **Plugins for Servo in TypeScript or Python** ([plugins that are programs](plugin-system.md#plugins-that-are-programs)). They extend the owner's Servo. This builds other programs.
 - **A service that hosts agents**, a visual builder, and chains or graphs in the manner of LangChain. A program has its own language for control flow.
 - **Windows**, until Servo runs there.
 - **The loop as a library** in the developer's process. See [ADR-0170](../adr/0170-agents-in-code-run-servo-over-rpc.md).

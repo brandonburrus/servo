@@ -5,8 +5,8 @@ use tempfile::TempDir;
 
 use super::super::testing::write;
 use super::super::{
-    Candidate, Found, Grant, PackageOverride, PackagesConfig, Source, find, harnesses, load,
-    missing_variables,
+    Candidate, Found, Grant, LoadedHarness, PackageOverride, PackagesConfig, Source, find,
+    harnesses, load, missing_variables,
 };
 use super::*;
 
@@ -41,6 +41,38 @@ impl World {
             Found::Package(candidate) => *candidate,
             Found::List(_) => panic!("a list"),
         }
+    }
+}
+
+#[test]
+fn what_cargo_builds_with_is_left_out_unless_it_is_run() {
+    const TAG: &str = "target/CACHEDIR.TAG";
+    for (command, tag, is_left) in [
+        ("./bin/deploys", TAG, true),
+        ("./bin/../target/release/deploys", TAG, false),
+        ("./target/release/deploys", TAG, false),
+        ("./bin/script", TAG, false),
+        ("./bin/deploys", "target/other", false),
+    ] {
+        let package = json!({ "name": "deploys", "servo": { "command": [command], "adds": {} } });
+        let world = World::new(&[
+            ("package.json", &package.to_string()),
+            ("bin/deploys", "ELF"),
+            ("bin/script", "#!/bin/sh"),
+            ("target/release/deploys", "ELF"),
+            (tag, ""),
+        ]);
+        let left = builds_in(&world.folder());
+        assert_eq!(left.is_some(), is_left, "{command} {tag}");
+        world.candidate().install().unwrap();
+        let all = harnesses(&world.home(), &PackagesConfig::default());
+        // A path that leads through `..` is no program of a package.
+        let Some(LoadedHarness { root, .. }) = all.first() else {
+            assert!(command.contains(".."), "{command}");
+            continue;
+        };
+        assert_eq!(root.join("target").exists(), !is_left, "{command} {tag}");
+        assert!(root.join("bin/deploys").exists());
     }
 }
 

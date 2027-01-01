@@ -15,7 +15,7 @@ use icu_normalizer::ComposingNormalizerBorrowed;
 use servo_agent_plugin_sdk::Sha256Hex;
 use sha2::{Digest as _, Sha256};
 
-use super::PackageError;
+use super::{PackageError, harness};
 use crate::durable;
 
 /// The most files and folders a package may have.
@@ -27,8 +27,11 @@ const MAX_TEXT_BYTES: u64 = 1024 * 1024;
 /// How many folders deep a package may be.
 const MAX_DEPTH: usize = 64;
 
-/// The SDK of a plugin for Servo itself, which is never copied.
-const SUPPLIED: &str = "node_modules/servo-agent-plugin-sdk";
+/// The SDKs of a plugin for Servo itself, which are never copied.
+const SUPPLIED: [&str; 2] = [
+    "node_modules/servo-agent-plugin-sdk",
+    "servo_agent_plugin_sdk",
+];
 
 /// Folders that programs fill while they run. One that the package did not come with is
 /// not part of what was approved.
@@ -232,11 +235,18 @@ pub(super) fn copy_folder(from: &Path, to: &Path) -> Result<Findings, PackageErr
         ));
     }
     let mut writer = Writer::new(to)?;
-    copy_into(&mut writer, &from, "")?;
+    let left = harness::builds_in(&from);
+    copy_into(&mut writer, &from, "", left)?;
     writer.finish()
 }
 
-fn copy_into(writer: &mut Writer, folder: &Path, below: &str) -> Result<(), PackageError> {
+/// `left` is another path that is not copied.
+fn copy_into(
+    writer: &mut Writer,
+    folder: &Path,
+    below: &str,
+    left: Option<&str>,
+) -> Result<(), PackageError> {
     let unread = |path: &Path, error: io::Error| {
         PackageError::new(
             format!("{} could not be read: {error}", path.display()),
@@ -260,12 +270,12 @@ fn copy_into(writer: &mut Writer, folder: &Path, below: &str) -> Result<(), Pack
         };
         let kind = entry.file_type().map_err(|error| unread(&full, error))?;
         // Servo supplies it, and it has to be that of the Servo that runs.
-        if path == SUPPLIED {
+        if SUPPLIED.contains(&&*path) || left == Some(&*path) {
             continue;
         }
         if kind.is_dir() {
             writer.folder(&path)?;
-            copy_into(writer, &full, &path)?;
+            copy_into(writer, &full, &path, left)?;
         } else if kind.is_symlink() {
             let target = fs::read_link(&full).map_err(|error| unread(&full, error))?;
             writer.link(&path, text(target.as_os_str(), &full)?)?;

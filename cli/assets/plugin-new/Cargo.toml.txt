@@ -1,0 +1,14 @@
+[package]
+name = "count-words"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+schemars = { version = "1.2", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+servo-agent-plugin-sdk = { version = "0.0.0-servo", features = ["program"] }
+tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread"] }
+
+# It is no part of a workspace around it.
+[workspace]

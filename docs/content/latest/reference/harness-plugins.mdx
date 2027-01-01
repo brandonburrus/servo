@@ -1,15 +1,16 @@
 ---
-title: Harness Plugins in TypeScript
-description: "Add commands for the model, checks, slash commands, and a status to Servo with one TypeScript file, without compiling anything."
+title: Harness Plugins
+description: "Add commands for the model, checks, slash commands, and a status to Servo with a plugin in TypeScript, Python, or Rust."
 order: 112
 ---
 
 A harness plugin changes what Servo itself can do. It can give the model a command, stop a
 command before it runs, add a slash command, or show a status. You write it in TypeScript,
-and Servo runs it as a program beside your session.
+[Python](#write-it-in-python), or [Rust](#write-it-in-rust), and Servo runs it as a program beside
+your session.
 
-You need [Node](https://nodejs.org) 22.6 or later, or [Bun](https://bun.sh). You do not need
-the Servo source or a build step. To share skills, agents, or MCP servers instead, use an
+The examples here are in TypeScript, which needs [Node](https://nodejs.org) 22.6 or later, or
+[Bun](https://bun.sh). You do not need the Servo source or a build step. To share skills, agents, or MCP servers instead, use an
 [Agent Plugin](/docs/customize/agent-plugins/).
 
 ## Write your first plugin
@@ -224,7 +225,152 @@ asked again before it is installed.
 - People are asked about each variable in `env`.
 - Packages that your plugin imports have to be pinned by a lockfile. Servo brings its own SDK.
 
-`servo plugin new deploys` starts a plugin with all of this in place.
+`servo plugin new deploys` starts a plugin with all of this in place. Add `--python` or `--rust`
+for another language.
+
+## Write it in Python
+
+You need Python 3.9 or later as `python3`. Name the file `plugin.py`, and everything else on
+this page holds as it is:
+
+```python
+# deploys/plugin.py
+import asyncio
+from typing import Annotated
+
+from servo_agent_plugin_sdk import (
+    CommandContext, Hooks, Refuse, command, join_session, tool,
+)
+
+
+@tool(reads=True)
+def deploys(service: Annotated[str, "Such as api"]) -> dict:
+    """Show what runs where"""
+    return {"service": service, "version": "1.4.2"}
+
+
+def check(call):
+    if "terraform apply" in call.line:
+        return Refuse("Only CI applies Terraform.")
+
+
+@command(usage="[service]")
+async def deploy(args: str, context: CommandContext):
+    """Deploy a service"""
+    service = args or await context.ui.pick("Which service?", ["api", "web"])
+    await context.session.send(f"Deploy {service}.", cause="/deploy")
+
+
+async def main():
+    session = await join_session(
+        about="What is deployed",
+        tools=[deploys],
+        hooks=Hooks(tool_before=check),
+        commands=[deploy],
+    )
+    await session.closed()
+
+
+asyncio.run(main())
+```
+
+- Each parameter of a tool is a flag, which its type describes. One with a default can be left out.
+- The docstring is `about`.
+- A tool can be a plain function or an `async` one. Add a parameter `context: ToolContext` to use
+  the session in it.
+- The session has the methods in the table above with Python's names, such as
+  `choose_several`.
+- Keep `await session.closed()` at the end. Without it, the plugin ends at once.
+
+Servo puts the SDK into the folder, where your editor finds its types. Install other packages into
+the folder too, and whoever installs your plugin gets them with it:
+
+```sh
+python3 -m pip install --target ./deploys httpx
+```
+
+## Write it in Rust
+
+A plugin in Rust is a program of its own that you build. Servo itself stays as it is.
+
+1. Make one with `servo plugin new deploys --rust`.
+2. Build it into its folder, and do this again after each change:
+
+   ```sh
+   cargo install --path ./deploys --root ./deploys
+   ```
+
+3. Start Servo with it: `servo --plugin ./deploys`.
+
+This one has a tool, a hook, and a slash command:
+
+```rust
+// deploys/src/main.rs
+use std::convert::Infallible;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use servo_agent_plugin_sdk::Error;
+use servo_agent_plugin_sdk::program::{
+    Before, CommandContext, HookContext, PluginBuilder, SlashCommand, StoreScope, Tool, ToolCall,
+    ToolContext, join_session,
+};
+
+#[derive(Deserialize, JsonSchema)]
+struct Asked {
+    /// Such as api
+    service: String,
+}
+
+#[derive(Serialize)]
+struct Deployed {
+    service: String,
+    looked_up: u32,
+}
+
+async fn deploys(asked: Asked, context: ToolContext) -> Result<Deployed, Error> {
+    let store = context.session.store(StoreScope::Project);
+    let looked_up = store.get::<u32>("count").await?.unwrap_or(0) + 1;
+    store.set("count", looked_up).await?;
+    Ok(Deployed {
+        service: asked.service,
+        looked_up,
+    })
+}
+
+async fn check(call: ToolCall, _: HookContext) -> Result<Before, Infallible> {
+    Ok(match call.line.contains("terraform apply") {
+        true => Before::Refuse("Only CI applies Terraform.".to_owned()),
+        false => Before::Run,
+    })
+}
+
+async fn deploy(service: String, context: CommandContext) -> Result<(), Error> {
+    let session = context.session;
+    session
+        .set_status(Some(&format!("Deploying {service}")))
+        .await?;
+    session.send(format!("Deploy {service}."), "/deploy").await
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Error> {
+    let plugin = PluginBuilder::new("What is deployed")
+        .tool(Tool::new("deploys", "Show what runs where", deploys).reads_only())
+        .tool_before(check)
+        .command(SlashCommand::new("deploy", "Deploy a service", deploy).usage("<service>"));
+    join_session(plugin).await?.closed().await;
+    Ok(())
+}
+```
+
+- Each field of a tool's arguments is a flag, and its comment says what it is. An `Option` can be left out.
+- An error that a function returns is the command's error message.
+- `print!` writes nowhere that you see while the plugin runs. Use `session.log`.
+
+Other people get the program that you built, for one kind of computer. Servo builds nothing when they
+install it. To share it for several, put one program for each into `bin` and start a script that picks,
+with `"command": ["sh", "./start.sh"]`.
 
 ## Run an extension for Copilot
 
@@ -245,7 +391,7 @@ A plugin can be any program. Name it with its arguments in `package.json`, where
 the plugin:
 
 ```json
-{ "name": "deploys", "servo": { "command": ["python3", "./plugin.py"] } }
+{ "name": "deploys", "servo": { "command": ["ruby", "./plugin.rb"] } }
 ```
 
 Servo and the program send each other JSON-RPC 2.0 messages, one per line, over standard input and

@@ -22,8 +22,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S144** — Put the TypeScript SDK beside a plugin, and describe it in a guide that the tests follow. ([E2E](../../../testing/e2e/tests/outside_plugins.rs))
   - [x] **S1139** — Let a plugin define [canvases](../../tech/canvases.md#the-canvas-of-a-plugin), tabs of the side panel with a page of its own, in an app and with `servo web --plugin`. ([test](../../../app/page/e2e/canvas.test.ts))
   - [x] **S1140** — [Install a plugin](../../tech/agent-plugins.md#a-plugin-for-servo-itself) from a folder or a repository, after one question that shows what it is, and load it in every session. ([terminal](../../../cli/src/packages/tests.rs), [app](../../../app/page/e2e/canvas.test.ts))
-  - [ ] **S214** — Write one in Rust with `servo-agent-plugin-sdk`, and have it run as a program of its own.
-  - [ ] **S1141** — Write one in Python.
+  - [x] **S214** — Write one in Rust with `servo-agent-plugin-sdk`, and have it run as a program of its own. ([E2E](../../../testing/e2e/tests/outside_plugins.rs))
+  - [x] **S1141** — Write one in Python. ([E2E](../../../testing/e2e/tests/outside_plugins.rs), [SDK](../../../scripts/tests/test_python_plugin_sdk.py))
   - [ ] **S1142** — Give Servo a provider, a context policy, or a sandbox from outside.
 - [ ] **F85 — What a plugin from outside can do in its session** (M20) (P3) (after `F53`)
   - [x] **S245** — Start a turn, tell the model something, read the conversation, name the session, leave a line in it, and show a status.

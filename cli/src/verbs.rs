@@ -1760,7 +1760,10 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::PLUGIN_NEW_HELP,
         needs: NOTHING,
         plugin: None,
-        takes: takes(&[Value::Text], &[]),
+        takes: takes(
+            &[Value::Text],
+            &[switch(&["--python"]), switch(&["--rust"])],
+        ),
     },
     Verb {
         parent: HelpTopic::Plugin,

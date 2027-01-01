@@ -152,6 +152,8 @@ mod provider;
 pub use provider::*;
 mod providers;
 pub use providers::*;
+#[cfg(all(unix, feature = "program"))]
+pub mod program;
 pub mod redaction;
 pub mod resume;
 mod review;

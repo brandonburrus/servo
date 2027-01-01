@@ -20,7 +20,7 @@ servo plugin disable <name> [--json]
 servo plugin add <source> [<name>] [--yes] [--install-packages]
 servo plugin update [<name>] [--latest] [--yes] [--install-packages]
 servo plugin rm <name> [--yes]
-servo plugin new <name>
+servo plugin new <name> [--python | --rust]
 servo plugin check <folder> [--write]
 ```
 
@@ -218,9 +218,10 @@ plugin.
 
 ## `servo plugin new <name>`
 
-Makes the folder `./<name>` with a [harness plugin](/reference/harness-plugins/) in
-TypeScript that gives the model one command. It refuses a folder that exists and the name of a
-built-in plugin.
+Makes the folder `./<name>` with a [harness plugin](/reference/harness-plugins/) that
+gives the model one command. It is in TypeScript, or with `--python` or `--rust` in that language. You
+build one in Rust yourself, with the command that Servo prints. A folder that exists and the name of a
+built-in plugin are refused.
 
 ## `servo plugin check <folder>`
 

@@ -382,7 +382,9 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         Command::Plugin(PluginArgs::Add(asked)) => ended(packages::add(&asked)),
         Command::Plugin(PluginArgs::Update(asked)) => ended(packages::update::run(&asked)),
         Command::Plugin(PluginArgs::Rm { name, yes }) => ended(packages::rm(&name, yes)),
-        Command::Plugin(PluginArgs::New { name }) => ended(outside::author::new(&name)),
+        Command::Plugin(PluginArgs::New { name, language }) => {
+            ended(outside::author::new(&name, language))
+        }
         Command::Plugin(PluginArgs::Check { folder, write }) => {
             ended(outside::author::check(&folder, write))
         }

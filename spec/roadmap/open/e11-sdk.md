@@ -20,7 +20,3 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F228 — Agents in code, Python** (P4) (after `F227`). The package `servo-agent-sdk` on PyPI, with `@tool` and `@subtool`.
   - [ ] **S1087** — The same types, tools, and built-ins, from annotated functions and classes, held to the same cases.
   - [ ] **S1088** — Wheels for each platform carry the `servo` program.
-- [ ] **F82 — Python SDK (deferred)** (after `F81`, `F53`, `F80`)
-  - [ ] **S215** — Demonstrate a subprocess command from a typed, decorated Python function with discoverable help.
-- [ ] **F83 — TypeScript SDK (deferred)** (after `F82`)
-  - [ ] **S216** — Demonstrate a TypeScript external plugin through the same host protocol.

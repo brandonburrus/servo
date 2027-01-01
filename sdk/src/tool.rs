@@ -14,6 +14,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use tokio_util::sync::CancellationToken;
 
+pub(super) use servo_agent_protocol::arguments::schema_of;
+use servo_agent_protocol::arguments::{input_of, read};
 use servo_agent_protocol::connection::{CommandDone, RunCommand};
 use servo_agent_protocol::rpc::DescribedTool;
 
@@ -241,36 +243,6 @@ where
             Box::pin(async move { CommandDone::failed(problem) })
         }
     })
-}
-
-fn read<Args: DeserializeOwned>(arguments: Map<String, Value>) -> serde_json::Result<Args> {
-    let is_empty = arguments.is_empty();
-    serde_json::from_value(Value::Object(arguments)).or_else(|error| match is_empty {
-        // `()` takes nothing, and is not written as an object.
-        true => serde_json::from_value(Value::Null).map_err(|_| error),
-        false => Err(error),
-    })
-}
-
-/// The schema of `T`, without what only names the Rust type.
-pub(super) fn schema_of<T: JsonSchema>() -> Map<String, Value> {
-    let schema = schemars::SchemaGenerator::default().into_root_schema_for::<T>();
-    let mut schema = match schema.to_value() {
-        Value::Object(schema) => schema,
-        _ => Map::new(),
-    };
-    schema.remove("$schema");
-    schema.remove("title");
-    schema
-}
-
-/// The same for the arguments of a tool, which can be none, as `()` is.
-fn input_of<Args: JsonSchema>() -> Map<String, Value> {
-    let schema = schema_of::<Args>();
-    match schema.get("type").and_then(Value::as_str) {
-        Some("null") => Map::new(),
-        _ => schema,
-    }
 }
 
 /// Run what `asked` names among `tools`, and stop it when `call` is cancelled.
