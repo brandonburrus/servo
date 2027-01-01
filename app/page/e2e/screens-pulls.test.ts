@@ -1,12 +1,12 @@
 import { expect, test } from "vitest";
 import { look, wait } from "./app";
-import { click, isLevel, open, page, pulls, texts, tab, until } from "./screens";
+import { click, isLevel, open, page, pulls, texts, tab, until, showPanel } from "./screens";
 
 /** The pull requests in the side panel. */
 
 test("pull requests that could not be read again", async () => {
   await open("scene=reading&github=old");
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await wait(400);
   await tab("Pull requests");
   await click("aside button", "All pull requests");
@@ -22,7 +22,7 @@ test("pull requests that could not be read again", async () => {
 
 test("the pull requests, in every part", async () => {
   await open("scene=reading&github=servo");
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await wait(400);
   await tab("Pull requests");
   await isLevel("the session's own");
@@ -58,7 +58,7 @@ test("the pull requests, in every part", async () => {
   await click('.nd[title="docs/webhooks.png"]');
   await isLevel("a file without lines");
   await open("scene=reading&github=servo&merging=paused");
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await wait(400);
   await tab("Pull requests");
   await click('button[aria-label="Review in the whole window"]');
@@ -72,7 +72,7 @@ test("asking to fix a comment sends it at once as a card, and what is typed stay
   await open("scene=reading&github=servo");
   await click('[aria-label="Message"]');
   await page.type("half a thought");
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await wait(400);
   await tab("Pull requests");
   await click(".ptab", "Comments");
@@ -96,7 +96,7 @@ test("asking to fix a comment sends it at once as a card, and what is typed stay
 
 test("requests during a turn wait as one line, and taking it back brings the buttons back", async () => {
   await open("scene=working&github=servo");
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await wait(400);
   await tab("Pull requests");
   const lines = () => page.run(() => [...document.querySelectorAll<HTMLElement>(".waits:has(.fxq)")].map((it) => it.innerText.replace(/\s+/g, " ").trim()));
@@ -222,7 +222,7 @@ test("without work of its own a session offers no pull request", async () => {
   const start = async (more: string) => {
     await open(`scene=reading&github=servo${more}`);
     await click(".side .row", "Fix flaky login test");
-    await click('button[aria-label="Show the side panel"]');
+    await showPanel();
     await wait(400);
     await tab("Pull requests");
     await wait(700);
@@ -257,7 +257,7 @@ test("Auto-Merge on the page of a pull request", async () => {
   await click("aside .lh .tx", "All pull requests");
   await open("scene=reading&github=servo");
   await click(".side .row", "Fix flaky login test");
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await wait(400);
   await tab("Pull requests");
   await click('button[aria-label="How to create it"]');
@@ -283,7 +283,7 @@ test("where the sidebar and the menus name a pull request", async () => {
 
 test("the line over the pull requests starts where the list does, also in the whole window", async () => {
   await open("scene=reading&github=servo");
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await tab("Pull requests");
   await click("aside .lh .tx", "All pull requests");
   const starts = () => page.run(() => ["aside .lhs span", "aside .prs .mh", "aside .prw svg"].map((css) => {

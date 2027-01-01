@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
-import { click, isLevel, open, page, until, tab } from "./screens";
+import { click, isLevel, open, page, until, tab, showPanel } from "./screens";
 
 const side = async (name: string) => {
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await tab(name);
 };
 

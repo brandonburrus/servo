@@ -284,9 +284,21 @@ test("a command of another session is approved in the session, where all of it i
     await app.box(card);
     await app.click("button", "New");
     await app.click('[role="menu"] .opt', "New Session");
-    await app.click(`${card} button`, "Answer");
+    expect(await app.isThere(card, "touch")).toBe(false);
+    await app.click(`${card} .nm`);
     await app.until("the command is shown", () => [...document.querySelectorAll<HTMLElement>(".ask .cmdp")].some((it) => it.innerText.includes("touch made.txt")));
-    expect(await app.isThere(`${card} button`, "Once")).toBe(false);
     await app.click(".ask button", "Once");
     await app.says("Made.");
+  }));
+
+test("a session that failed says so in the sidebar until it is put away", () =>
+  inApp({ replies: [{ run: ["sleep 3"] }, { refuse: 400 }] }, async (app) => {
+    const card = ".needs.is-error";
+    await app.send("Find it");
+    await app.click("button", "New");
+    await app.click('[role="menu"] .opt', "New Session");
+    await app.box(card);
+    await app.click(`${card} .away`);
+    await app.gone(card);
+    await app.box('nav[aria-label="Sessions"] [data-id]', "The title");
   }));

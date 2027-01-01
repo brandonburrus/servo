@@ -4,11 +4,9 @@ import { click, isLevel, isUnder, open, page, texts, until, tab } from "./screen
 
 /** The screens that no other `screens-*.test.ts` has. A new screen, menu, or dialog gets a line in one of them. */
 
-test("the conversation, in every state", async () => {
-  for (const scene of ["first", "nomodel", "refused", "thought", "working", "files", "agents", "agent-asks", "asking", "question", "failed", "trust", "gfm", "reading", "page", "began", "chat", "woken"]) {
-    await open(`scene=${scene}`);
-    await isLevel(scene);
-  }
+test.each(["first", "nomodel", "refused", "thought", "working", "files", "agents", "agent-asks", "asking", "question", "failed", "trust", "gfm", "reading", "page", "began", "chat", "woken"])("the conversation: %s", async (scene) => {
+  await open(`scene=${scene}`);
+  await isLevel(scene);
 });
 
 test("several questions are answered one after another, and one that waits is opened and closed", async () => {
@@ -375,6 +373,23 @@ test("a plan is read, put aside, sent back, and followed", async () => {
   await open("scene=plan-over");
   await until("it says so", () => document.querySelector(".plq:last-of-type")?.textContent?.startsWith("Plan completed") === true && !document.querySelector(".plc"));
   await isLevel("a plan that is completed");
+});
+
+test("the sessions that call the owner: three cards, and how many more there are", async () => {
+  const cards = () => page.run(() => [...document.querySelectorAll(".needs")].map((it) => /is-(\w+)/.exec(it.className)![1]!).sort().join());
+  await page.size(1440, 1400);
+  await open("scene=thought&github=servo&calls=question,plan,warning,error");
+  expect(await cards()).toBe("permission,plan,question");
+  await isLevel("three cards");
+  await click("nav button", "Show 3 more");
+  await until("all are there", () => document.querySelectorAll(".needs .as button").length === 4);
+  expect(await cards()).toBe("error,error,permission,plan,question,warning");
+  await isLevel("all cards");
+  await click(".needs.is-warning .nm");
+  await until("the pull request is there", () => !!document.querySelector<HTMLElement>("aside")?.innerText.includes("Read the settings once a minute"));
+  await click("nav button", "Show fewer");
+  await until("three are left", () => document.querySelectorAll(".needs").length === 3);
+  await page.size(1440, 900);
 });
 
 test("the conversation slides with the sidebar and the side panel, in line with the message field", async () => {

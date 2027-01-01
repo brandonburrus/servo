@@ -55,6 +55,21 @@ describe("the sidebar", () => {
     expect([whole!.items.length, whole!.more]).toEqual([30, 0]);
   });
 
+  test("has what stopped after what waits, until the owner has seen it", () => {
+    const event = (kind: Servo.LastEventKind, line: string) => now("idle", { event: { at: "2026-12-01T10:00:00Z", kind, line } });
+    const rows = [
+      row("failed", 9, { running: event("error", "Stopped: error") }), row("paused", 8, { running: event("needs_you", "Needs you: Auto-Merge is paused") }),
+      row("goal", 7, { running: event("needs_you", "Needs you: the goal needs input") }), row("asks", 6, { running: now("needs_you", { since: "2026-12-02T09:00:00Z" }) }),
+      row("ran", 5, { running: event("error", "Stopped: error"), source: "automation" }), row("over", 4, { running: event("needs_you", "Needs you: question") }),
+    ];
+    const { waiting, groups } = lists(rows);
+    expect(waiting.map((it) => [it.id, it.mark])).toEqual([["asks", "needsYou"], ["failed", "failed"], ["goal", "paused"], ["paused", "paused"]]);
+    // Only an answer that is needed counts.
+    expect(groups.map((it) => [it.waiting, names(it.items)])).toEqual([[1, ["The ran", "The over"]]]);
+    const seen = new Map(rows.map((it) => [it.id, Date.parse("2026-12-01T11:00:00Z")]));
+    expect(lists(rows, { seen }).waiting.map((it) => it.id)).toEqual(["asks"]);
+  });
+
   test("has what waits first, and moves none of it under the pointer", () => {
     const waits = (since: string) => now("needs_you", { line: "Run it?", since });
     const rows = [

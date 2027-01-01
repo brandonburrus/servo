@@ -17,6 +17,7 @@ import { manage } from "./scene-manage";
 import { pulls } from "./scene-pulls";
 import { commands } from "./scene-commands";
 import { PLANS, planPage } from "./scene-plan";
+import { call } from "./scene-calls";
 import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TESTED, TRUST, type Scene, user } from "./scene-data";
 import { tree } from "./scene-tree";
 import { owned } from "./scene-owned";
@@ -51,6 +52,7 @@ export class SceneHost implements Host {
     Object.assign(window, { ask: this.ask, tell: (method: string, params: unknown) => this.tell(method, params) });
     this.scene = { ...SCENES, ...PLANS }[this.at.get("scene") ?? "thought"] ?? SCENES.thought!;
     localStorage.setItem("session", this.scene.session);
+    call(this.at.get("calls") ?? "");
   }
 
   async start(heard: (lines: string[]) => void) {

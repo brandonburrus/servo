@@ -34,6 +34,10 @@ export interface Details {
   card: Servo.SessionCard | null;
   /** The first question that waits, where the card says what it is about. */
   ask: Ask | null;
+  /** The plan, when that is what waits. */
+  plan?: Servo.PlanFacts | undefined;
+  /** Its newest blocks, when it failed or paused. They say why. */
+  blocks?: Servo.Block[];
 }
 
 const TOAST = 6000;
@@ -326,7 +330,7 @@ export class Manage extends Store {
   private keyOf(id: string): string {
     const row = this.desk.row(id);
     const now = row?.running;
-    return JSON.stringify([row?.updated_at, now?.state, now?.since, now?.line, now?.event?.at]);
+    return JSON.stringify([row?.updated_at, now?.state, now?.since, now?.line, now?.event?.at, row?.ended?.at]);
   }
   known = (id: string): Details | null => this.details.get(id) ?? null;
   /** What is known by now. It is read when it isn't, or when the session has gone on since. */
@@ -355,24 +359,31 @@ export class Manage extends Store {
   private async look(id: string): Promise<Details> {
     const card = this.server.ask("sessions.card", { id }).catch(() => null);
     const waits = () => this.desk.row(id)?.running?.state === "needs_you";
-    let ask = waits() ? await this.asks(id).catch(() => null) : null;
+    const mark = this.desk.item(id)?.mark;
+    if (mark === "failed" || mark === "paused") {
+      const page = await this.server.ask("sessions.read", { id, limit: LOOKED_AT }).catch(() => null);
+      return { card: await card, ask: null, blocks: page?.blocks ?? [] };
+    }
+    let found = waits() ? await this.asks(id).catch(() => null) : null;
     // The list says that a session waits a moment before its log has the question.
     for (const time of AGAIN) {
-      if (ask || !waits()) break;
+      if (found?.ask || !waits()) break;
       await new Promise((done) => setTimeout(done, time));
-      ask = await this.asks(id).catch(() => null);
+      found = await this.asks(id).catch(() => null);
     }
-    return { card: await card, ask };
+    return { card: await card, ask: null, ...found };
   }
   /** The question that waits in a session, read from its log. */
-  private async asks(id: string): Promise<Ask | null> {
+  private async asks(id: string): Promise<Pick<Details, "ask" | "plan"> | null> {
     const page = await this.server.ask("sessions.read", { id, limit: LOOKED_AT });
     const read = new Transcript(false);
     read.show(page.blocks, !!page.older, page.waiting);
     // One that the model goes on without holds nothing up.
     const first = read.waiting.find((it) => !(it.kind === "question" && it.later)) ?? read.waiting[0];
     if (!first) return null;
-    return askOf(first, (call) => read.lastBlock((it) => (it.kind === "command" && it.call_id === call ? it : undefined)));
+    const ask = askOf(first, (call) => read.lastBlock((it) => (it.kind === "command" && it.call_id === call ? it : undefined)));
+    const isPlan = first.kind === "question" && !!first.page?.review;
+    return { ask, ...(isPlan && page.plan ? { plan: page.plan } : {}) };
   }
 
   private models: Map<string, string> | null = null;
@@ -390,10 +401,15 @@ export class Manage extends Store {
   }
 
   /** Answer the question of a session that is not in view. It says whether Servo took it. */
-  async answer(id: string, choice: Pick<Choice, "answer">): Promise<boolean> {
+  answer = (id: string, choice: Pick<Choice, "answer">) => this.asksIn(id, "answer", choice.answer);
+  /** Go on with the turn that failed, in a session that is not in view. It says whether Servo does. */
+  retry = (id: string) => this.asksIn(id, "turn.retry", {});
+
+  private async asksIn(id: string, ...call: ["answer", Servo.Answer] | ["turn.retry", object]): Promise<boolean> {
+    const ask = (handle: string) => (call[0] === "answer" ? this.server.askIn(handle, ...call) : this.server.askIn(handle, ...call));
     try {
       const open = this.desk.openHere(id);
-      if (open) await this.server.askIn(open.handle!, "answer", choice.answer);
+      if (open) await ask(open.handle!);
       else {
         // A preview is nobody being there, so what the session does when it is alone stays as it is.
         const opening = await this.server.ask("sessions.open", { id, as: "preview" });
@@ -403,7 +419,7 @@ export class Manage extends Store {
         }
         const { handle } = opening.opened;
         try {
-          await this.server.askIn(handle, "answer", choice.answer);
+          await ask(handle);
         } finally {
           this.server.call("sessions.close", { handle }, () => {});
         }

@@ -1,17 +1,18 @@
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import guides from "../design/guides.json";
 import { type Desk, PROJECTS } from "../model/desk";
-import { type Details, briefly } from "../model/manage";
+import { type Call, type CallKind, callOf } from "../model/calls";
+import type { Details } from "../model/manage";
 import type { Place } from "../model/place";
 import { lookOf } from "../model/pulls";
-import { short, spelled } from "../model/seen";
+import { short } from "../model/seen";
 import { CHATS, nameOf, type Group, type Item, type Mark, SHOWN, SHOWN_IN_ALL, isFiltered } from "../model/sidebar";
 import { useStore } from "../model/store";
 import { ago, told } from "../model/words";
 import { GAP, edgesOf } from "./below";
 import { CreateFrom } from "./CreateFrom";
 import { useHover } from "./HoverCard";
-import { Icon, Line, SpaceIcon, Ui } from "./icons";
+import { Icon, type IconName, Line, SpaceIcon, Ui } from "./icons";
 import { Lights } from "./Lights";
 import { isNaming, NameField } from "./NameField";
 import { MenuItem, RowMenu } from "./RowMenu";
@@ -26,11 +27,19 @@ export const MARKS: Record<Mark, [icon: ReactNode, words: string]> = {
   working: [<Icon of="SPIN" />, "Working"],
   finished: [<Icon of="CHECK" />, "Finished"],
   failed: [<Icon of="CROSS" />, "Failed"],
+  paused: [<Ui of="triangle-alert" size={14} color="var(--need)" />, "Paused"],
+};
+const CALLS: Record<CallKind, [icon: IconName, words: string]> = {
+  question: ["message-circle-question-mark", "Question"], plan: ["list-todo", "Plan"], permission: ["key-round", "Permission"],
+  warning: ["triangle-alert", "Warning"], error: ["circle-x", "Error"],
 };
 /** What a line of `--row` is higher by when it has a second line. */
 const SECOND = 17;
 /** What the card of a session that waits is high until it was measured, and the gap below it. */
-const CARD = { height: 101, gap: 6 };
+const CARD = { height: 60, gap: 8 };
+/** How many of these cards there are before a line counts the others, and what that line is known by. */
+const CALLED = 3;
+const CALLING = "calling";
 /** Above the name of a section, and from there to its first row. */
 const SECTION = { above: 16, name: 32 };
 
@@ -81,11 +90,13 @@ function layOut(desk: Desk, row: number, tall: Map<string, number>) {
     y += row;
   };
   // What waits needs no heading: the cards say it.
-  for (const item of waiting) {
+  const calling = desk.isWhole(CALLING) ? waiting : waiting.slice(0, CALLED);
+  for (const item of calling) {
     const h = tall.get(item.id) ?? CARD.height;
     cards.push({ item, group: groupOf(item), y, h, where: whereOf(item, view) });
     y += h + CARD.gap;
   }
+  rest(CALLING, waiting.length - calling.length, calling.length, CALLED);
   if (pinned.length) {
     head("Pinned", { icon: "pin" });
     apart(pinned);
@@ -295,7 +306,7 @@ export function Sidebar({ desk, place, hide, search }: {
             );
           })}
           {[...cards].sort((a, b) => (a.item.id < b.item.id ? -1 : 1)).map((it) => (
-            <Waiting key={it.item.id} {...it} {...handles(it.item)} desk={desk} isChosen={it.item.id === now?.session} grew={grew} />
+            <Waiting key={it.item.id} {...it} {...handles(it.item)} desk={desk} place={place} isChosen={it.item.id === now?.session} grew={grew} />
           ))}
           {[...rows].sort((a, b) => (a.item.id < b.item.id ? -1 : 1)).map((it) => (
             <Session key={it.item.id} {...it} {...handles(it.item)} isChosen={it === chosen} showsTime={view.time} />
@@ -435,9 +446,9 @@ interface Handles {
   rename: ((name: string | null) => void) | null;
 }
 
-/** A session that waits for the owner, with what it asks. What is short is answered here, and anything else in the session. */
-function Waiting({ item, group, y, where, desk, isChosen, grew, open, openMenu, over, out, hide, beginName, rename }: Handles & {
-  item: Item; group: Group | undefined; y: number; where: string; desk: Desk; isChosen: boolean; grew: (id: string, height: number) => void;
+/** A session that calls the owner, led by what it needs from them. What is short is answered here, and anything else in the session. */
+function Waiting({ item, group, y, where, desk, place, isChosen, grew, open, openMenu, over, out, hide, beginName, rename }: Handles & {
+  item: Item; group: Group | undefined; y: number; where: string; desk: Desk; place: Place; isChosen: boolean; grew: (id: string, height: number) => void;
 }) {
   const own = useRef<HTMLDivElement>(null);
   const { manage } = desk;
@@ -453,10 +464,15 @@ function Waiting({ item, group, y, where, desk, isChosen, grew, open, openMenu, 
   if (next && (isAnswered ? is !== undefined : !desk.isHeld || was === is)) kept.current = next;
   const details = kept.current;
   const ask = details?.ask ?? null;
-  const brief = briefly(ask);
   /** Nothing is written until it is known what it asks, so that it doesn't change right away. */
   const isKnown = !!details || desk.isHeld;
-  const waits = item.mark === "needsYou";
+  const waits = item.mark === "needsYou" || item.mark === "failed" || item.mark === "paused";
+  const isStopped = waits && item.mark !== "needsYou";
+  // One that is over stays as it looked.
+  const shown = useRef<Call | null>(null);
+  if (waits || !shown.current) shown.current = callOf(item, details, desk.row(id)?.running?.event?.line);
+  const call = shown.current;
+  const { kind, brief } = call;
   // While the pointer is over the list, one that was answered stays as high as it was.
   const last = useRef(0);
   useEffect(() => void (waits && manage.about(id)), [id, waits, manage.version, desk.version]);
@@ -478,9 +494,22 @@ function Waiting({ item, group, y, where, desk, isChosen, grew, open, openMenu, 
     setAnswered(ask.order);
     if (!(await manage.answer(id, choice))) setAnswered(null);
   };
+  const [isTrying, setTrying] = useState(false);
+  const retry = async (event: React.MouseEvent) => {
+    if (event.detail > 1) return;
+    setTrying(true);
+    await manage.retry(id);
+    setTrying(false);
+  };
+  const go = () => {
+    open();
+    if (call.does === "pull") place.toTab("Pull requests");
+  };
+  // Room is kept for buttons until it is known whether there are some.
+  const hasButtons = !!brief || call.does === "retry" || (!isKnown && (kind === "question" || kind === "error"));
   return (
     <div
-      ref={own} className={`glide needs ${isChosen ? "on" : ""}`} role="group" aria-label={`${item.name} needs you`}
+      ref={own} className={`glide needs is-${kind} ${isChosen ? "on" : ""}`} role="group" aria-label={`${CALLS[kind][1]}: ${item.name}`}
       style={at(y, { left: 0, right: 0, minHeight: waits ? undefined : last.current })}
       onMouseLeave={out}
       onContextMenu={(event) => {
@@ -488,29 +517,35 @@ function Waiting({ item, group, y, where, desk, isChosen, grew, open, openMenu, 
         openMenu(event.clientX, event.clientY);
       }}
     >
-      <span className="wh"><Ui of="triangle-alert" size={15} /></span>
+      <span className="wh"><Ui of={CALLS[kind][0]} /></span>
       {rename ? (
         <div className="nmf"><NameField name={item.name} label="Name of the session" done={rename} /></div>
       ) : (
         <button
-          type="button" className="nm cut" data-id={id} aria-current={isChosen} onClick={open} onDoubleClick={beginName} onBlur={out}
+          type="button" className="nm cut" data-id={id} aria-current={isChosen} onClick={go} onDoubleClick={beginName} onBlur={out}
           onMouseEnter={() => over(own.current!)}
           onFocus={(event) => event.currentTarget.matches(":focus-visible") && over(own.current!)}
           onKeyDown={(event) => event.key === "Escape" && hide()}
-          aria-label={[item.name, group && `in ${group.name}`, waits && MARKS.needsYou[1]].filter(Boolean).join(", ")}
+          aria-label={[item.name, group && `in ${group.name}`, waits && MARKS[item.mark!][1]].filter(Boolean).join(", ")}
         >
           {item.name}
         </button>
       )}
+      {isStopped && !rename && <button type="button" className="ib sm away" aria-label={`Put away ${item.name}`} title="Put away" onClick={() => { hide(); desk.putAway(id); }}><Icon of="X" /></button>}
       {where && <span className="cut wr">{where}</span>}
       {!waits ? <p className="cut" style={{ color: "var(--dim)" }}>{item.mark ? MARKS[item.mark][1] : "Answered"}</p> : (
         <>
-          <p className={brief ? "" : "clamp"} style={isKnown ? {} : { visibility: "hidden" }}>{ask?.title ?? spelled(item.line ?? "Needs you")}</p>
-          <div className="as">
-            {brief ? brief.choices.map((it, n) => (
-              <button key={n} type="button" className="ch" disabled={ask!.order === answered} onClick={answer(it)}>{it.name}</button>
-            )) : isKnown && <button type="button" className="ch" onClick={open}>Answer</button>}
+          <div className="asks">
+            <p className={brief ? "" : "clamp"} style={isKnown ? {} : { visibility: "hidden" }}>{call.title}</p>
+            {!hasButtons && <Icon of="CHEV" />}
           </div>
+          {hasButtons && (
+            <div className="as">
+              {brief ? brief.choices.map((it, n) => (
+                <button key={n} type="button" className="ch" disabled={ask!.order === answered} onClick={answer(it)}>{it.name}</button>
+              )) : isKnown && <button type="button" className="ch" disabled={isTrying} onClick={retry}>Try again</button>}
+            </div>
+          )}
         </>
       )}
     </div>
