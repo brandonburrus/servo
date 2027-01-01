@@ -301,11 +301,10 @@ function Answers({ question, picked, setPicked, inView, look, given, choose }: {
                 <span className={`bx ${isOn ? "on" : ""}`} style={{ marginTop: 0 }}>{isOn && <Icon of="TICK" />}</span>
               </span>
             )}
-            <span style={{ flex: 1 }}>
-              {question.takesComment ? capital(spelled(it)) : spelled(it)}
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span className="chn"><span>{question.takesComment ? capital(spelled(it)) : spelled(it)}</span>{n === recommended && <em>Recommended</em>}</span>
               {notes[n] && <span style={{ display: "block", color: "var(--dim)", fontSize: 12.5, lineHeight: "18px" }}>{question.words === null ? notes[n] : <Label text={notes[n]!} />}</span>}
             </span>
-            {n === recommended && <em>Recommended</em>}
             {!takesSeveral && !previews.length && <Icon of="CHEV" />}
           </button>
         );

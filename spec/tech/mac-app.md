@@ -676,11 +676,11 @@ strikethrough, and `#123` as a link in a project on GitHub.
   app's colors, whatever the fence says about its look. The library is part of the app and runs in a worker that can't reach the network, since its script comes with a policy of its own, and gets the
   text of the fence and nothing else. One that takes longer than 8 seconds is given up. `Show source` switches to the text, which is also what is shown
   while the fence is open, when it does not parse, and when it has characters that can't be seen. A diagram wider than its place scrolls and can be opened in a dialog
-  over the whole window.
+  over the whole window, which draws it up to twice as large, and smaller until its text gets hard to read.
   - The page takes only shapes, texts, and their colors from the picture that mermaid makes, and builds its own elements from them. A link in it is only its text, and
     pictures and styles are left out.
   - Its colors are those of the terminal ([ADR-0137](../adr/0137-servo-draws-the-kinds-the-renderer-does-not.md)): boxes and lines are gray, and the kind of a
-    node is in the color of its name. Steps are blue, decisions yellow, starts and ends green, databases teal, and other shapes violet. Members of
+    node is in the color of its name. A box is a step lighter than the ground that the diagram stands on, and a step darker in light mode, also in a card and in the side panel. Steps are blue, decisions yellow, starts and ends green, databases teal, and other shapes violet. Members of
     classes and entities have the colors of code, and words beside the lines that say how something went, such as `valid` or `404`, have theirs.
     `drawing-tones.ts` has the same rules and words as `plugins/tui/src/diagram/`, so a change to one goes into the other. Colors that a diagram
     brings along are left out, as in the terminal.
@@ -739,7 +739,7 @@ shown, the oldest first, with `1 of 3` when more wait.
 ### A question of the model
 
 - **The card has the question as its first line**, the title that the model gave it if there is one, and a button for each choice, one under
-  the other and in the model's order. A click answers. The one that the model recommends says `Recommended` on its button.
+  the other and in the model's order. A click answers. The one that the model recommends says `Recommended` beside its name.
 - **[It is Markdown](questions.md#how-a-question-is-written)**, diagrams included. When it is longer than a line, the sentence at its end that asks is the title, and the rest stands below it and scrolls when the window is too low for it.
 - **[Several questions](questions.md#several-questions)** are one card with a row of their titles. A click takes the answer and goes to the next, `Back` returns, `Skip` leaves one out, and a summary comes before they are sent.
 - **[Previews](questions.md#previews)** stand beside the choices, and below them in a narrow window. A click then only selects, and `Choose` answers.

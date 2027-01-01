@@ -18,7 +18,7 @@ const useIsLight = () => useSyncExternalStore(watchLook, () => !!document.queryS
 const camel = (name: string) => name.replace(/-(\w)/g, (_, it: string) => it.toUpperCase());
 
 /** The picture as the page's own elements. Its names begin with `id`, since a picture can be on the page twice. */
-function Picture({ it, id, label }: { it: Drawing; id: string; label: string }) {
+function Picture({ it, id, label, scale = 1 }: { it: Drawing; id: string; label: string; scale?: number }) {
   const own = (value: string) => value.replace(/(url\(\s*["']?#)/g, `$1${id}`);
   const draw = (shape: Shape | string, at: number): ReactNode => {
     if (typeof shape === "string") return shape;
@@ -29,12 +29,35 @@ function Picture({ it, id, label }: { it: Drawing; id: string; label: string }) 
         key: at, className, ...(name ? { id: id + name } : {}),
         ...Object.fromEntries(Object.entries(rest).map(([key, value]) => [camel(key), own(value)])),
         style: Object.fromEntries(Object.entries(shape.style).map(([key, value]) => [key.startsWith("--") ? key : camel(key), own(value)])),
-        ...(shape === it.root ? { width: it.width, height: it.height, role: "img", "aria-label": label } : {}),
+        ...(shape === it.root ? { width: it.width * scale, height: it.height * scale, role: "img", "aria-label": label } : {}),
       },
       ...shape.inside.map(draw),
     );
   };
   return draw(it.root, 0);
+}
+
+/** The picture as large as the window lets it be. What would get too small to read scrolls. */
+function Whole({ it, id, close }: { it: Drawing; id: string; close: () => void }) {
+  const place = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  useLayoutEffect(() => {
+    const own = place.current!;
+    const measure = () => {
+      const { paddingLeft, paddingTop } = getComputedStyle(own);
+      const fits = Math.min((own.offsetWidth - 2 * parseFloat(paddingLeft)) / it.width, (own.offsetHeight - 2 * parseFloat(paddingTop)) / it.height);
+      setScale(Math.max(0.75, Math.min(2, fits)));
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(own);
+    return () => watch.disconnect();
+  }, [it]);
+  return (
+    <Dialog title="Diagram" className="diabig" width={1400} close={close}>
+      <div className="scroll diaw" ref={place} data-first tabIndex={0} role="group" aria-label="The whole diagram"><div className="dia"><Picture it={it} id={id} label="Diagram" scale={scale} /></div></div>
+    </Dialog>
+  );
 }
 
 /** A `mermaid` fence: its picture, or its text while there is none and when the owner asks for it. */
@@ -94,11 +117,7 @@ export function Diagram({ code, isOpen, children }: { code: string; isOpen: bool
       {/* A search counts the words of the text also while the picture is shown. */}
       <pre hidden={shows} style={now === undefined && !drawing ? { visibility: "hidden" } : {}}>{children}</pre>
       {shows && <div className="scroll diap" ref={place}><div className="dia">{picture}</div></div>}
-      {isWhole && drawing && (
-        <Dialog title="Diagram" className="whole" width={1400} close={() => setWhole(false)}>
-          <div className="scroll paper diaw" data-first tabIndex={0} role="group" aria-label="The whole diagram"><div className="dia"><Picture it={drawing} id={`${id}w`} label="Diagram" /></div></div>
-        </Dialog>
-      )}
+      {isWhole && drawing && <Whole it={drawing} id={`${id}w`} close={() => setWhole(false)} />}
     </fieldset>
   );
 }

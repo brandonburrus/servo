@@ -58,6 +58,19 @@ test("a question in Markdown has its diagram and what it asks in view, also wher
   await open("scene=drawn");
   await until("the preview is a diagram", () => !!document.querySelector(".qpm [data-dia=drawn]"));
   await isLevel("a choice that is drawn");
+  expect(await page.run(() => {
+    const [name, mark] = [".choice .chn>span", ".choice .chn>em"].map((it) => document.querySelector(it)!.getBoundingClientRect());
+    return Math.abs(name!.top + name!.height / 2 - mark!.top - mark!.height / 2);
+  }), "Recommended is on the line of the choice's name").toBeLessThan(2);
+  await page.size(1440, 900);
+  const drawn = await page.run(() => document.querySelector(".qpm svg[role=img]")!.getBoundingClientRect().width);
+  await click('button[aria-label="Show the whole diagram"]');
+  await until("the whole diagram is as large as the window lets it be", () => document.querySelector("dialog .diaw")!.getBoundingClientRect().height > innerHeight * 0.7);
+  expect(await page.run(() => getComputedStyle(document.querySelector("dialog")!).backgroundColor), "it has a ground").not.toBe("rgba(0, 0, 0, 0)");
+  expect(await page.run(() => document.querySelector("dialog svg[role=img]")!.getBoundingClientRect().width)).toBeGreaterThan(drawn);
+  await isLevel("the whole diagram", true);
+  await click('dialog button[aria-label="Close"]');
+  await until("it is closed", () => !document.querySelector("dialog .diaw"));
   await click(".ask .choice", "Begin again");
   await until("the preview is a table", () => !!document.querySelector(".qpm table"));
   await isLevel("a choice with a table");
