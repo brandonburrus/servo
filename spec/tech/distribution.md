@@ -102,8 +102,8 @@ starts the rest, which runs on GitHub:
   CoreAudio, Foundation, and CoreFoundation for voice. `scripts/mac-link.py` passes `-delay_framework` to the linker for each,
   which saves each start 1 to 2 ms on an M1 Pro. A build from source does not, because older linkers refuse the option.
   macOS before 15 is expected to ignore it and load them at the start (not tested).
-- **The `dist` profile builds for size (`opt-level = "s"`), with 4 codegen units and no LTO**, because
-  a hosted Mac takes about 10 minutes for it. A build job may take 15, the owner's
+- **The `dist` profile builds for size (`opt-level = "s"`), with one codegen unit and no LTO**, which
+  keeps an archive within its [limit](#performance-targets). A build job may take 15 minutes, the owner's
   exception to the 10 minute cap of [quality](quality.md). Each group was built from nothing on one machine:
 
   | Machine | Setting | Build | Binary | Archive |
@@ -115,12 +115,15 @@ starts the rest, which runs on GitHub:
   | The same, version 0.18.1 | No LTO, 16 units | 5m 18s | 76.5 MiB | 30.5 MiB |
   | The same | For size, 16 units | 4m 13s | 61.4 MiB | 24.2 MiB |
   | The same | For size, 4 units | 4m 11s | 55.0 MiB | 21.9 MiB |
+  | The same, version 0.34.0 without the web page | For size, 4 units | 6m 03s | 90.9 MiB | 34.3 MiB |
+  | The same | For size, one unit | 7m 05s | 79.5 MiB | 30.5 MiB |
+  | The same | `opt-level = "z"`, one unit | 6m 32s | 77.3 MiB | 28.7 MiB |
 
   Building for size did not change the first frame (18 and 19 ms) or a keypress (3.5 and 3.6 ms) in three
   runs of the TUI bench.
 
-  On GitHub's runners 0.18.1 did not finish for a Mac in 10 minutes with `opt-level = 3`. With today's
-  settings the jobs took 10m 42s for Apple silicon, 11m 35s for Intel Macs, 5m 17s for Linux on arm64, and
+  On GitHub's runners 0.18.1 did not finish for a Mac in 10 minutes with `opt-level = 3`. With `s` and 4 units
+  the jobs took 10m 42s for Apple silicon, 11m 35s for Intel Macs, 5m 17s for Linux on arm64, and
   5m 58s for Linux on x86_64, with archives of 19.6 to 21.9 MiB.
 
 ### The Python package
