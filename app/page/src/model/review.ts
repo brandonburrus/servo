@@ -45,6 +45,14 @@ export class Review extends Store {
     this.tab = Math.min(content.start ?? 0, Math.max(0, (content.tabs?.length ?? 0) - 1));
   }
 
+  /** The same where the owner is in it, without anything to answer. */
+  toRead(): Review {
+    const { title, content: { notes: _, answers: __, ...content }, tab, spots } = this;
+    const it = new Review(title, content, null);
+    it.tab = tab;
+    for (const [name, spot] of spots) it.spots.set(name, spot);
+    return it;
+  }
   get isNoted() {
     return !!this.notes.trim();
   }
@@ -129,10 +137,38 @@ export const tasksIn = (items: Servo.PlanItem[]): Servo.PlanTask[] =>
   items.flatMap((it) => (it.type === "task" ? [it] : it.type === "any_order" ? it.tasks : []))
     .flatMap((it) => (it.below?.length ? tasksIn(it.below) : [it]));
 
+/** The first `most` of these tasks, with what they are below, and those that are left. */
+export function firstTasks(items: Servo.PlanItem[], most: number): { items: Servo.PlanItem[]; left: Servo.PlanTask[] } {
+  const all = tasksIn(items);
+  const kept = new Set(all.slice(0, most));
+  const one = <T extends Servo.PlanTask>(it: T): T[] => {
+    if (!it.below?.length) return kept.has(it) ? [it] : [];
+    const below = cut(it.below);
+    return below.length ? [{ ...it, below }] : [];
+  };
+  const cut = (of: Servo.PlanItem[]): Servo.PlanItem[] =>
+    of.flatMap((it): Servo.PlanItem[] => {
+      if (it.type === "task") return one(it);
+      const tasks = it.type === "any_order" ? it.tasks.flatMap(one) : [];
+      return tasks.length ? [{ ...it, tasks } as Servo.PlanItem] : [];
+    });
+  // What is below a new task is new too.
+  const marks = new Map<Servo.PlanTask, Servo.PlanTask["change"]>();
+  const mark = (it: Servo.PlanTask, above: Servo.PlanTask["change"]) => {
+    const change = it.change ?? above;
+    marks.set(it, change);
+    for (const one of it.below ?? []) marksIn(one, change);
+  };
+  const marksIn = (it: Servo.PlanItem, above?: Servo.PlanTask["change"]) =>
+    it.type === "task" ? mark(it, above) : it.type === "any_order" && it.tasks.forEach((one) => mark(one, above));
+  for (const it of items) marksIn(it);
+  return { items: cut(items), left: all.slice(most).map((it) => ({ ...it, change: marks.get(it) ?? null })) };
+}
+
 /** What a line about a plan says: how it stands, what it is about, what there is to say of that, and the owner's notes. */
 export function planLine(text: string): { head: string; about: string; rest: string; below: string } {
   const [first = "", ...below] = text.split("\n");
   const [start = "", ...rest] = first.split("  ");
-  const head = /^(?:Changed plan|Plan)(?: approved(?: with notes)?| completed| canceled| mode:|(?= ))/u.exec(start)?.[0] ?? "";
+  const head = /^(?:Task:|(?:Changed plan|Plan)(?: approved(?: with notes)?| completed| canceled| mode:|(?= )))/u.exec(start)?.[0] ?? "";
   return { head, about: start.slice(head.length).trim(), rest: rest.join("  ").trim(), below: below.join("\n") };
 }

@@ -176,7 +176,7 @@ fn words(task: &PlanTask, room: usize, palette: &Palette) -> Vec<Row> {
         TaskState::Done | TaskState::Dropped => Role::Dim,
         _ => Role::Prose,
     });
-    if task.change == Some(TaskChange::Removed) {
+    if task.state == TaskState::Done || task.change == Some(TaskChange::Removed) {
         base = palette.style(Role::Dim).add_modifier(Modifier::CROSSED_OUT);
     }
     let lines = markdown::render_styled(&inline(&task.words), room, Chrome::new(palette), base, 0);

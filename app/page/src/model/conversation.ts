@@ -91,7 +91,7 @@ interface Chosen {
 }
 
 /** The parts of the side panel, in their order. The pages of widgets come after them. */
-export const TABS = ["Files", "Changes", "Terminal", "Browser", "Agents", "Workflow", "Pull requests"] as const;
+export const TABS = ["Files", "Changes", "Terminal", "Browser", "Agents", "Workflow", "Plan", "Pull requests"] as const;
 export type Part = (typeof TABS)[number];
 /** The one that is always there. */
 export const LASTING: Part = "Files";
@@ -133,11 +133,23 @@ export class Conversation extends Store {
   private typed = new Map<Servo.QuestionId, string>();
   /** The plan that is written, waits, or is worked on. */
   plan: Servo.PlanFacts | null = null;
-  isPlanOpen = false;
-  /** The plan that waits for the owner's answer, and whether they are reading it. */
+  /** One that was completed while it was in view. It stays there until the owner closes it. */
+  planOver: Servo.PlanFacts | null = null;
+  /** The plan that waits for the owner's answer. */
   review: Review | null = null;
-  isReviewing = false;
-  /** Whether the owner asked for the next one, which then opens over what they typed too. */
+  /** The plan as it was before the owner sent it back, to read while the next one is written. */
+  planSent: Review | null = null;
+  /** The plan that is worked on, to read. How its tasks stand is in `plan`. */
+  planRead: Review | null = null;
+  /** The plan that `planRead` is the text of, or was asked for. It is asked for once, also when that fails. */
+  private readOf: string | null = null;
+  /** Whether the app itself asks for that text now. */
+  private isGettingPlan = false;
+  /** The side panel as it was before the plan. */
+  private beforePlan: { panel: boolean | null; tab: Tab | null } | null = null;
+  /** The plan that there was last, which can be over. */
+  private lastPlan: Pick<Servo.PlanFacts, "id" | "title"> | null = null;
+  /** Whether the owner asked for the next one, which then opens also while they type. */
   private wantsReview = false;
   queue: Servo.QueuedInput[] = [];
   unsent: Servo.UnsentInput[] = [];
@@ -249,7 +261,14 @@ export class Conversation extends Store {
       return { id: next.session!, cwd: next.cwd };
     },
     wentTo: () => this.goesOnIn?.slash ?? null,
-    showsPage: (command) => {
+    showsPage: (command, { title, content }) => {
+      if (content.type === "review") {
+        this.planRead = new Review(title, content.review, null);
+        // The owner can have gone elsewhere while the app read it by itself.
+        if (!this.isGettingPlan) this.toPlan();
+        this.changed();
+        return true;
+      }
       const name = this.widgets.openedBy(command);
       if (name !== null) this.showPanel(true, tabOf(name));
       return name !== null;
@@ -558,7 +577,7 @@ export class Conversation extends Store {
 
   private show(blocks: Servo.Block[], older: boolean, waiting?: Servo.Block[], plan?: Servo.PlanFacts | null) {
     blocks.forEach(this.arrives);
-    this.plan = plan ?? null;
+    this.plans(plan ?? null);
     this.transcript.show(blocks, older, waiting);
     this.isLoaded = true;
     this.isComing = false;
@@ -588,23 +607,98 @@ export class Conversation extends Store {
     this.changed();
   }
 
-  /** Take the plan that waits by now. It opens by itself, unless that would cover what the owner types. */
+  /** Take the plan that waits by now. It opens by itself, unless the owner types. */
   private reviews(block: Reviewed | undefined) {
     const was = this.review;
     if (was?.question === block?.question_id) return;
     this.review = block ? new Review(block.page!.about, block.page!.review!, block.question_id) : null;
-    this.isReviewing = !!block && (this.wantsReview || !this.draft.trim());
-    if (block) this.wantsReview = false;
-    // Somebody else answered it, or it is not asked any more.
-    if (was && !was.isOver && was.unsaved) this.write([this.draft, was.unsaved].filter(Boolean).join("\n\n"), "undone");
-  }
-  /** Show the plan. One that was put aside is asked about again, and one that is worked on has a page. */
-  opensPlan() {
-    if (this.review && !this.review.isOver) this.isReviewing = true;
-    else if (this.plan) {
-      this.wantsReview = this.plan.state === "waiting";
-      void this.slash.run("plan");
+    if (block) {
+      this.forgetsPlan();
+      this.chosenTabs.delete("Plan");
+      if (this.wantsReview || !this.draft.trim()) this.toPlan();
+      this.wantsReview = false;
     }
+    this.planSent = was && !block ? was.toRead() : null;
+    // Somebody else answered it, or it is not asked any more. What the owner answers now has its notes with it.
+    if (was && !was.isOver && !was.isBusy) this.savesNotes(was);
+    if (!this.hasTab("Plan")) this.leavesPlanTab();
+  }
+  /** Take how the plan stands by now. */
+  private plans(plan: Servo.PlanFacts | null) {
+    const state = plan?.state ?? "";
+    const isSeen = this.isPlanInFront;
+    const last = this.lastPlan;
+    if (plan) {
+      this.lastPlan = { id: plan.id, title: plan.title };
+      if (last && last.id !== plan.id) {
+        this.chosenTabs.delete("Plan");
+        this.planSent = null;
+      }
+      if (last && (last.id !== plan.id || last.title !== plan.title)) this.forgetsPlan();
+    }
+    this.plan = ["planning", "waiting", "working"].includes(state) ? plan : null;
+    this.planOver = state === "completed" && isSeen ? plan : null;
+    if (!this.hasTab("Plan")) this.leavesPlanTab();
+  }
+  private forgetsPlan() {
+    this.planRead = null;
+    this.readOf = null;
+  }
+  /** Whether the side panel shows the plan, or would if it had room. */
+  get isPlanInFront() {
+    return this.isPanelOpen && this.panelTab === "Plan";
+  }
+  /** Whether the owner is asked about the plan in front of them. */
+  get isReviewing() {
+    return !!this.review && !this.review.isOver && this.isPlanInFront;
+  }
+  private toPlan() {
+    if (!this.isPlanInFront) this.beforePlan = { panel: this.panel, tab: this.tab };
+    this.showPanel(true, "Plan");
+  }
+  /** Have the side panel as it was before the plan, unless the owner went on to something else in it. */
+  private leavesPlanTab() {
+    const before = this.beforePlan;
+    this.beforePlan = null;
+    if (this.tab !== "Plan") return;
+    this.tab = before?.tab ?? null;
+    // One that the owner hid meanwhile stays hidden.
+    if (before && this.panel !== false) this.panel = before.panel;
+  }
+  /** Show the plan. One that was put aside is asked about again. */
+  opensPlan() {
+    this.toPlan();
+    if (this.review && !this.review.isOver) return;
+    if (this.plan?.state === "waiting") {
+      this.wantsReview = true;
+      void this.slash.run("plan");
+    } else {
+      // One that couldn't be read is asked for again when the owner opens it.
+      if (!this.planRead) this.readOf = null;
+      this.readsPlan();
+    }
+  }
+  /** Get the text of the plan that is worked on. */
+  readsPlan() {
+    const { plan } = this;
+    if (plan?.state !== "working" || this.planRead || this.isGettingPlan || this.slash.running) return;
+    const of = `${plan.id} ${plan.title}`;
+    if (this.readOf === of) return;
+    this.readOf = of;
+    this.isGettingPlan = true;
+    void this.slash.run("plan").finally(() => (this.isGettingPlan = false));
+  }
+  /** Close the tab of the plan. One that waits for an answer is put aside with the notes that there are. */
+  closesPlan() {
+    const { review } = this;
+    if (review?.isBusy && !review.isOver) return;
+    if (review && !review.isOver) {
+      this.settlesPlan(null);
+      if (!review.isOver) return;
+    }
+    this.leavesPlanTab();
+    this.closesTab("Plan");
+    this.planOver = null;
     this.changed();
   }
   /** A picture that a plan shows. It is read from the copy that Servo made for the review. */
@@ -614,10 +708,6 @@ export class Conversation extends Store {
     if (at < 1) throw new Problem("No part of the plan has this name");
     const { root } = await this.server.ask("folders.open", { path: found!.path.slice(0, at) });
     return this.server.ask("files.read", { root, path: found!.path.slice(at + 1) });
-  }
-  foldsPlan() {
-    this.isPlanOpen = !this.isPlanOpen;
-    this.changed();
   }
   /** Answer the plan with the choice `answer`, or put it aside with the notes that there are. */
   settlesPlan(answer: Servo.ReviewChoice | null) {
@@ -630,7 +720,12 @@ export class Conversation extends Store {
     this.server.callIn(this.handle, "answer", { question_id: review.question!, reply: { reviewed: review.reply(answer?.id ?? null) } }, (it) => {
       if (it instanceof Problem) {
         // Somebody else was first, and the plan says so by going.
-        if (it.code === "invalid") return;
+        if (it.code === "invalid" || this.review !== review) {
+          this.savesNotes(review);
+          this.leavesPlan(review);
+          if (it.code !== "invalid") this.fail(it);
+          return;
+        }
         review.isOver = false;
         review.fails(it.message);
         if (!answer) this.fail(it);
@@ -641,9 +736,12 @@ export class Conversation extends Store {
       if (then) this.run(then[1]!, then[2]!);
     });
   }
+  /** Notes that nobody got go on in the message field. */
+  private savesNotes({ unsaved }: Review) {
+    if (unsaved) this.write([this.draft, unsaved].filter(Boolean).join("\n\n"), "undone");
+  }
   private leavesPlan(review: Review) {
     review.isOver = true;
-    if (this.review === review) this.isReviewing = false;
     this.changed();
   }
 
@@ -1113,7 +1211,7 @@ export class Conversation extends Store {
         return this.read();
       case "view.plan": {
         const plan = params as Servo.PlanFacts;
-        this.plan = ["planning", "waiting", "working"].includes(plan.state ?? "") ? plan : null;
+        this.plans(plan);
         return this.changed();
       }
       case "view.queue": {
@@ -1234,7 +1332,7 @@ export class Conversation extends Store {
   }
   /** Whether there is anything to show beside it. A chat has no files, but it can have agents, a workflow, a canvas, or the page of a widget. */
   get hasPanel() {
-    return !this.isChat || this.hasTab("Agents") || this.hasTab("Workflow") || this.widgets.tabs.length > 0 || this.canvases.open.length > 0;
+    return !this.isChat || this.hasTab("Agents") || this.hasTab("Workflow") || this.hasTab("Plan") || this.widgets.tabs.length > 0 || this.canvases.open.length > 0;
   }
   /** Whether the side panel can show `tab` here. */
   hasTab(tab: Tab): boolean {
@@ -1245,6 +1343,7 @@ export class Conversation extends Store {
     switch (tab) {
       case "Agents": return !this.isChat || this.agents.length > 0;
       case "Workflow": return this.hasFlow;
+      case "Plan": return !!(this.review ?? this.plan ?? this.planOver);
       case "Browser": return !!this.browser;
       case "Terminal": return !!this.terminals;
       case "Pull requests": return this.repository.isShown;
@@ -1277,10 +1376,14 @@ export class Conversation extends Store {
   /** Take the tab away, and nothing that is in it. The one before it comes to the front in its place. */
   closeTab(tab: Part) {
     if (tab === LASTING) return;
+    if (tab === "Plan") return this.closesPlan();
+    this.closesTab(tab);
+    this.changed();
+  }
+  private closesTab(tab: Part) {
     const open = this.openTabs;
     if (this.panelTab === tab) this.tab = open[open.indexOf(tab) - 1] ?? open.find((it) => it !== tab) ?? null;
     this.chosenTabs.set(tab, false);
-    this.changed();
   }
   /** Read what the panel can show before it is asked for. That starts no session, and asks GitHub at most once a minute. */
   readsAhead() {

@@ -15,6 +15,8 @@ export interface TabOf {
   icon: ReactNode;
   /** What tells it from another one with the same name. */
   apart?: string;
+  /** What there is to say of it, after the name. */
+  note?: ReactNode;
   /** Where it is, in the list of all. */
   where?: string;
   tip?: string;
@@ -26,7 +28,8 @@ export interface TabOf {
   keep?: () => void;
   /** It is being renamed, and this gets the name, or null when it stays. */
   named?: (name: string | null) => void;
-  close: () => void;
+  /** Without this it can't be closed. */
+  close?: () => void;
 }
 
 const Unsaved = () => <i className="dot" role="img" aria-label="Not saved" style={{ background: "var(--accent)" }} />;
@@ -80,17 +83,18 @@ export function Tabs({ label, all, tabs, children, end, moves }: {
       <div ref={strip} className="tbs scroll" role="group" aria-label={label} onScroll={see}>
         {tabs.map((it) => (
           <span
-            key={it.id} className={`tmt ${it.isOn ? "on" : ""} ${it.isLoose ? "pv" : ""} ${it.isUnsaved ? "uns" : ""}`} title={it.tip}
-            data-tab={it.id} onAuxClick={(event) => event.button === 1 && it.close()}
+            key={it.id} className={`tmt ${it.close ? "" : "stays"} ${it.isOn ? "on" : ""} ${it.isLoose ? "pv" : ""} ${it.isUnsaved ? "uns" : ""}`} title={it.tip}
+            data-tab={it.id} onAuxClick={(event) => event.button === 1 && it.close?.()}
             onPointerDown={(event) => moves && event.button === 0 && !it.named && drags(event, it.id, moves)}
           >
             {it.named ? <span className="tbn">{it.icon}<NameField name={it.name} label="Name of the tab" allowsNone done={it.named} /></span> : (
               <button type="button" className="tbn" aria-pressed={it.isOn} onClick={it.pick} onDoubleClick={it.keep}>
                 {it.icon}<span className="cut">{spelled(it.name)}</span>
                 {it.apart && <span className="cut tdir">{spelled(it.apart)}</span>}
+                {it.note && <span className="tnote">{it.note}</span>}
               </button>
             )}
-            <button type="button" className="tbx" aria-label={`Close ${spelled(it.name)}`} onClick={it.close}>{it.isUnsaved && <Unsaved />}<Icon of="X" /></button>
+            {it.close && <button type="button" className="tbx" aria-label={`Close ${spelled(it.name)}`} onClick={it.close}>{it.isUnsaved && <Unsaved />}<Icon of="X" /></button>}
           </span>
         ))}
       </div>

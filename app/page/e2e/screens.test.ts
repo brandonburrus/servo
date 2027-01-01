@@ -331,17 +331,23 @@ test("what waits for the owner, over the field and at the bottom of a new sessio
 
 test("a plan is read, put aside, sent back, and followed", async () => {
   await open("scene=plan");
-  await until("its tasks are under the title", () => document.querySelectorAll(".plan-text .tasks .tk").length === 9);
+  await until("it has a tab", () => document.querySelector(".panel .tabs .sg.on .nm")?.textContent === "Plan" && document.querySelector(".plan-chip[data-on=true]")?.textContent === "PlanNeeds you");
+  await until("its first tasks are under the title", () => document.querySelectorAll(".plan-text .tasks .tk").length === 7 && document.querySelector(".plan-rest")?.textContent === "Show 2 more");
   await isLevel("a plan to review");
   await page.run(() => document.querySelector(".plan-text button.a")!.scrollIntoView({ block: "center" }));
   await wait(200);
   await click(".plan-text button.a", "measurements");
-  await until("the link leads to the other part", () => document.querySelector(".segs .sg.on")?.textContent === "timings.md");
+  await until("the link leads to the other part", () => document.querySelector(".plan-top .tmt.on .cut")?.textContent === "timings.md");
   await isLevel("a file of a plan");
-  await click(".segs .sg", "startup.png");
+  await click(".plan-top .tbn", "startup.png");
   await until("the picture is there", () => (document.querySelector<HTMLImageElement>(".plan-picture img")?.naturalWidth ?? 0) > 0);
   await isLevel("a picture of a plan");
-  await click(".segs .sg", "Tasks");
+  await click(".plan-top .tbn", "Plan");
+  // The part is where it was left, at the link.
+  await page.run(() => document.querySelector(".plan-rest")!.scrollIntoView({ block: "center" }));
+  await wait(200);
+  await click(".plan-rest");
+  await until("all tasks are there", () => document.querySelector(".plan-top .tmt.on .cut")?.textContent === "Tasks" && document.querySelectorAll(".plan-text .tk").length === 9);
   await click(".plan-arrow");
   await until("the other ways are open", () => document.querySelectorAll(".plan-ways.on .plan-way").length === 2);
   await isLevel("the other ways to approve", true);
@@ -349,29 +355,40 @@ test("a plan is read, put aside, sent back, and followed", async () => {
   await click(".plan-acts .ch", "Send back with notes");
   await until("it asks what to change", () => document.activeElement === document.querySelector(".plan-foot textarea") && document.querySelector<HTMLTextAreaElement>(".plan-foot textarea")!.placeholder === "What should Servo change?");
   await page.type("Keep the old files for a month");
-  await until("the answer says that there are notes", () => document.querySelector(".plan-acts .ch.go")?.textContent === "Approve with notes");
+  await until("the answer says that there are notes", () => document.querySelector(".plan-acts .pbn.go")?.textContent === "Approve with notes");
+  await page.size(1120, 860);
+  await isLevel("a plan where the side panel is narrow");
   await page.size(700, 860);
+  await until("it is over the conversation", () => !!document.querySelector(".plan-over .plan-page") && document.querySelector<HTMLTextAreaElement>(".plan-over textarea")!.value !== "");
   await isLevel("a plan in a narrow window");
   await page.size(1440, 900);
-  await click(".plan-top .tx");
-  await until("it waits above the field", () => !document.querySelector(".plan-page") && document.querySelector(".qlater strong")?.textContent === "A plan is ready");
+  await click(".panel .cvx");
+  await until("it is put aside", () => !document.querySelector(".plan-page") && !!document.querySelector(".plan-chip[data-on=true] .dot"));
   await isLevel("a plan that waits");
 
+  await open("scene=plan");
+  await click(".plan-acts .ch", "Send back with notes");
+  await page.type("Keep the old files for a month");
+  await click(".plan-acts .ch", "Send back with notes");
+  await until("the plan can still be read", () => document.querySelector(".plan-chip")?.textContent === "Planning" && !!document.querySelector(".plan-text .md") && !document.querySelector(".plan-foot"));
+  await until("the notes went with the answer", () => document.querySelector("main .mdin")?.textContent === "");
+  await isLevel("a plan that Servo changes");
+
   await open("scene=plan-changes");
-  await until("what changed is marked", () => document.querySelectorAll(".plan-change").length === 2 && document.querySelectorAll(".tk em.is-new").length === 1);
+  await until("what changed is marked", () => document.querySelectorAll(".plan-change").length === 2 && /^Show \d more, 2 new/.test(document.querySelector(".plan-rest")?.textContent ?? ""));
   await isLevel("a changed plan");
 
   await open("scene=plan-works");
-  await until("the next task is named", () => document.querySelector(".plh strong")?.textContent === "Next: Read from SQLite");
+  await until("it says how far it is", () => document.querySelector(".plan-chip[data-on=true]")?.textContent === "Plan4 of 7, 1 failed");
   await isLevel("a plan at work");
-  await click(".plh");
-  await until("all tasks are there", () => document.querySelectorAll(".pll .tk").length === 9);
-  await isLevel("the tasks of a plan at work");
-  await click(".plo .tx");
-  await until("the plan can be read", () => !!document.querySelector(".plan-page") && !document.querySelector(".plan-arrow"));
+  await click("button.plq");
+  await until("the notes are shown", () => document.querySelector(".grow.on .plb")?.textContent === "Keep the old files for a month.");
+  await click(".plan-chip");
+  await until("the plan can be read", () => !!document.querySelector(".plan-text .md") && document.querySelectorAll(".plan-text .tk").length === 7 && !document.querySelector(".plan-foot"));
+  await until("only what is done is struck through", () => document.querySelectorAll(".plan-text .tk del").length === 5 && !document.querySelector(".plan-text .tkm.failed + span del"));
   await isLevel("a plan at work to read");
   await open("scene=plan-over");
-  await until("it says so", () => document.querySelector(".plq:last-of-type")?.textContent?.startsWith("Plan completed") === true && !document.querySelector(".plc"));
+  await until("it says so", () => document.querySelector(".plq:last-of-type")?.textContent?.startsWith("Plan completed") === true && !document.querySelector(".plan-chip[data-on=true]"));
   await isLevel("a plan that is completed");
 });
 
