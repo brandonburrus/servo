@@ -4,9 +4,9 @@ use super::*;
 use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::{
     Change, HookPoint, Machine, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId,
-    StoppedBy, Transcript, agent_answers, asked_line, ended_caption, hook_caption, is_opening_text,
-    memory_touches, noted_agents, noted_sessions, outside_words, skill_turns, split_mentions,
-    wake_caption,
+    StoppedBy, Transcript, agent_answers, asked_line, ended_caption, held_line, hook_caption,
+    is_opening_text, memory_touches, noted_agents, noted_sessions, outside_words, sending_session,
+    skill_turns, split_mentions, wake_caption, woken_by,
 };
 use servo_agent_sdk::{GrantRequest, ReasoningBlock, TextBlock};
 
@@ -70,6 +70,10 @@ pub(crate) struct Conversation {
     pub(crate) asked: HashMap<PermissionId, permission::Asked>,
     /// The permission mode in force.
     pub(crate) mode: PermissionMode,
+    /// Whether another session that wrote brought it, until the user writes.
+    pub(crate) is_mode_held: bool,
+    /// What the sessions that wrote are called, by ID.
+    senders: BTreeMap<String, Option<String>>,
     /// The mode the project asks for, when it is not the one in force.
     pub(crate) project_mode: Option<PermissionMode>,
     pub(crate) reviews: super::reviewing::Reviews,
@@ -249,6 +253,8 @@ impl Conversation {
             later: VecDeque::new(),
             asked: HashMap::new(),
             mode: PermissionMode::default(),
+            is_mode_held: false,
+            senders: BTreeMap::new(),
             project_mode: None,
             reviews: super::reviewing::Reviews::default(),
             question: None,
@@ -698,6 +704,7 @@ impl Conversation {
                 Self::safe(reason);
             }
             EventPayload::SessionRenamed { title, .. } => Self::safe(title),
+            EventPayload::SessionHeld { title, .. } => Self::safe_option(title),
             EventPayload::SessionAsked {
                 title, question, ..
             } => {
@@ -1338,6 +1345,27 @@ impl Conversation {
                 });
                 true
             }
+            EventPayload::SessionHeld {
+                from,
+                title,
+                limits,
+                instead_of,
+            } => {
+                if let Some(before) = instead_of {
+                    self.mode = limits.mode;
+                    self.is_mode_held = true;
+                    self.push_block(Block::Note {
+                        kind: NoteKind::Feedback,
+                        text: held_line(title.as_deref(), before, limits.mode),
+                    });
+                }
+                self.senders.insert(from.to_string(), title);
+                true
+            }
+            EventPayload::SessionReleased { mode } => {
+                self.is_mode_held = false;
+                self.mode_changed(mode)
+            }
             EventPayload::MessageWithdrawn { queue_id, why } => {
                 self.withdrawn(&queue_id, why);
                 true
@@ -1560,6 +1588,10 @@ impl Conversation {
         if matches!(trigger, Some(WakeTrigger::Workflow { .. })) {
             return false;
         }
+        let brought = trigger
+            .as_ref()
+            .and_then(|trigger| woken_by(trigger, &content));
+        let brought = brought.map(|(title, words)| (title, words.to_owned()));
         let (kind, text) = match trigger {
             Some(trigger) if steered => match ended_caption(&trigger) {
                 Some(text) => (NoteKind::Feedback, text),
@@ -1569,6 +1601,17 @@ impl Conversation {
             None => (NoteKind::Feedback, content),
         };
         self.push_block(Block::Note { kind, text });
+        if let Some((title, words)) = brought {
+            self.push_block(Block::Report {
+                title,
+                words,
+                state: None,
+                took_ms: None,
+                program: None,
+                is_session: true,
+                expanded: false,
+            });
+        }
         true
     }
 
@@ -1651,6 +1694,7 @@ impl Conversation {
                 state: heading.state,
                 took_ms: heading.took_ms,
                 program: heading.program,
+                is_session: false,
                 expanded: false,
             });
         }
@@ -1680,7 +1724,11 @@ impl Conversation {
         let files: Vec<String> = files
             .map(|file| file.name.unwrap_or_else(|| "a file".to_owned()))
             .collect();
-        let mut title = format!("From {from}");
+        let sender = sending_session(from);
+        let mut title = match sender.map(|id| self.senders.get(id).cloned().flatten()) {
+            Some(title) => title.unwrap_or_else(|| "Another session".to_owned()),
+            None => format!("From {from}"),
+        };
         if !files.is_empty() {
             title.push_str(&format!(", with {}", files.join(", ")));
         }
@@ -1690,6 +1738,7 @@ impl Conversation {
             state: None,
             took_ms: None,
             program: None,
+            is_session: sender.is_some(),
             expanded: false,
         });
         self.reply = None;

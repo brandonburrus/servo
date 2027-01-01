@@ -45,6 +45,7 @@ mod suggest;
 mod tools;
 mod walk;
 mod word;
+mod written;
 
 pub(crate) use covering::check_glob;
 #[cfg(test)]
@@ -71,6 +72,7 @@ pub(crate) use sites::files_to_give;
 pub use state::Permissions;
 pub(crate) use state::Remembered;
 pub(crate) use state::plain_error;
+pub(crate) use written::holdable;
 
 /// Whether `line` leaves a process behind that nothing keeps track of. Reading it can
 /// take a while, so this belongs on a thread that may block.

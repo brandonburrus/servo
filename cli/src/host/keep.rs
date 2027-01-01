@@ -101,6 +101,7 @@ pub(super) async fn keep(
             agents: u32::try_from(session.agent_load().running).unwrap_or(u32::MAX),
             surfaces: u32::try_from(shown).unwrap_or(u32::MAX),
             attended: in_view,
+            waits_for: session.waits_for(),
             line: match holding_up(&waiting) {
                 Some(question) => asks(question),
                 None => need.and_then(wants).or_else(|| doing.line(&activity)),

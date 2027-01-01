@@ -130,6 +130,9 @@ pub(crate) struct History {
     /// The session whose messages the owner writes. In a nested run nobody's are.
     top: Option<SessionId>,
     said: VecDeque<Said>,
+    /// Whether another session's limits hold. What the owner is heard to say then is older
+    /// than what that one wrote.
+    held: bool,
     /// The run at work, when what was said before it does not count in it.
     run: Option<OwnRun>,
     sessions: HashMap<SessionId, Own>,
@@ -164,6 +167,8 @@ impl History {
             payload,
             EventPayload::RunStarted { .. }
                 | EventPayload::RunEnded { .. }
+                | EventPayload::SessionHeld { .. }
+                | EventPayload::SessionReleased { .. }
                 | EventPayload::UserMessage { .. }
                 | EventPayload::ModelResponse { .. }
                 | EventPayload::ToolStarted { .. }
@@ -248,12 +253,13 @@ impl History {
                 let text = typed.clone().unwrap_or_else(|| text_of(content));
                 if self.top.as_ref() == Some(session) {
                     // A handoff that they asked for without a word says nothing for them.
-                    if !text.is_empty() {
+                    if !text.is_empty() && !self.held {
                         push(&mut self.said, Said::new(Speaker::Owner, text));
                     }
                     // The task of a run takes back nothing that the owner refused.
                     match &mut self.run {
                         Some(run) if !run.began => run.began = true,
+                        _ if self.held => {}
                         _ => self.forget_flags(),
                     }
                 } else {
@@ -281,6 +287,18 @@ impl History {
             }
             EventPayload::RunEnded { .. } if self.top.as_ref() == Some(session) => {
                 self.run_ends();
+            }
+            // Another session writes here from now on, so what the owner asked for before
+            // excuses nothing.
+            EventPayload::SessionHeld { .. } if self.top.as_ref() == Some(session) => {
+                self.held = true;
+                self.said.clear();
+                if let Some(run) = &mut self.run {
+                    run.before.clear();
+                }
+            }
+            EventPayload::SessionReleased { .. } if self.top.as_ref() == Some(session) => {
+                self.held = false;
             }
             EventPayload::ModelResponse { blocks, .. } => {
                 let own = self.own(session);
@@ -456,15 +474,19 @@ impl History {
     }
 }
 
-/// Where in `events` the owner last said something, which the task of a run is not.
+/// Where in `events` the owner last said something, which the task of a run is not, nor what
+/// they wrote before another session did.
 fn last_message(events: &[Event]) -> usize {
     let mut last = 0;
     let mut task = false;
+    let mut held = false;
     for (at, event) in events.iter().enumerate() {
         match &event.payload {
             EventPayload::RunStarted { terms } => task = terms.permissions.is_some(),
             EventPayload::RunEnded { .. } => task = false,
-            EventPayload::UserMessage { .. } if !std::mem::take(&mut task) => last = at,
+            EventPayload::SessionHeld { .. } => held = true,
+            EventPayload::SessionReleased { .. } => held = false,
+            EventPayload::UserMessage { .. } if !std::mem::take(&mut task) && !held => last = at,
             _ => {}
         }
     }

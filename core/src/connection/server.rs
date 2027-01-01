@@ -24,8 +24,8 @@ use servo_agent_sdk::protocol::connection::{
     ReadFileChanges, ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment,
     Reload, RetryTurn, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, SetBudget,
     ShellStarted, SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput,
-    Steered, Stop, StopHandoff, StoredRequest, SurfaceEnv, TakeQueued, Taken, UNKNOWN_METHOD,
-    ViewClose, ViewOpen, Welcome, WriteHandoff,
+    Steered, Stop, StopHandoff, StoredRequest, SurfaceEnv, TakeQueued, Taken, TellSession,
+    UNKNOWN_METHOD, ViewClose, ViewOpen, WaitForSession, Welcome, WriteHandoff,
 };
 use servo_agent_sdk::protocol::connection::{
     BLOB_PART_MOST, BlobPart, PressWidget, ReadWidgetPage,
@@ -118,6 +118,19 @@ pub(super) struct Shared {
     /// What there was to say of how the session started.
     startup: OnceLock<Vec<Warning>>,
     pub(super) register: Register,
+}
+
+/// Where a message went, for whoever sent it.
+fn steered(delivery: Delivery) -> Result<Steered> {
+    Ok(match delivery {
+        Delivery::Steered(turn) => Steered::new(DeliveryKind::Steered, turn),
+        Delivery::Queued(turn) => Steered::new(DeliveryKind::Queued, turn),
+        _ => {
+            return Err(Error::Other(
+                "the message went somewhere unknown".to_owned(),
+            ));
+        }
+    })
 }
 
 impl Shared {
@@ -1147,15 +1160,7 @@ impl Served {
                     let (session, remote) = shared.takes(turn, typed_in);
                     let delivery = REMOTE.scope(remote, session.steer(input)).await?;
                     shared.place.begun();
-                    Ok(match delivery {
-                        Delivery::Steered(turn) => Steered::new(DeliveryKind::Steered, turn),
-                        Delivery::Queued(turn) => Steered::new(DeliveryKind::Queued, turn),
-                        _ => {
-                            return Err(Error::Other(
-                                "the message went somewhere unknown".to_owned(),
-                            ));
-                        }
-                    })
+                    steered(delivery)
                 })
             }
             TakeQueued::METHOD => self.run(id, params, |asked: TakeQueued| async move {
@@ -1421,6 +1426,15 @@ impl Served {
             }
             AskSession::METHOD => self.run(id, params, |asked: AskSession| async move {
                 session.answer_other(&asked).await
+            }),
+            WaitForSession::METHOD => self.run(id, params, |waits: WaitForSession| async move {
+                session.wait_for_end(&waits).await
+            }),
+            TellSession::METHOD => self.run(id, params, |told: TellSession| async move {
+                let (session, remote) = shared.takes(shared.turn(turnstile).await, None);
+                let delivery = REMOTE.scope(remote, session.tell_other(&told)).await?;
+                shared.place.begun();
+                steered(delivery)
             }),
             StopHandoff::METHOD => Some(answered::<StopHandoff>(
                 id,

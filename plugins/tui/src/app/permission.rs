@@ -32,7 +32,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use servo_agent_sdk::{
     ApprovalBy, AskingAgent, AskingShell, CallId, PermissionAccess, PermissionAnswer,
     PermissionCause, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
-    PermissionMode, PermissionPattern, PermissionReport, ToolCallDelta, is_hidden,
+    PermissionMode, PermissionModeSource, PermissionPattern, PermissionReport, ToolCallDelta,
+    is_hidden,
 };
 
 use servo_agent_sdk::protocol::WorkflowStart;
@@ -584,6 +585,7 @@ impl Conversation {
     /// Take what decides this session's commands from the session itself.
     pub(crate) fn permitted(&mut self, report: &PermissionReport) {
         self.mode = report.mode;
+        self.is_mode_held = report.mode_source == PermissionModeSource::Sender;
         self.project_mode = report.project_mode.as_ref().map(|project| project.mode);
     }
 

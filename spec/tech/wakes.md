@@ -35,6 +35,9 @@ What to wait for:
   all            every job and agent now running; the default
   any            the first of them to end
   <id>...        these ones, once all of them have ended
+  <session id>   once that session has finished, from `session ls`; its last reply
+                 comes with the wake. It doesn't fire while that session waits for the
+                 user. Two sessions can't wait for each other.
 
 `all` and `any` skip jobs started with `job start --exclude`. An id never does. Jobs
 started after the wake was armed are not part of it.
@@ -74,6 +77,8 @@ What it prints:
 | Case | Output |
 |---|---|
 | Armed | `wake armed for 2, agent 3` |
+| Armed for a session | `wake armed for session 01K3TA`, on a line of its own beside jobs |
+| A session that has nothing to do | `session 01K3TA has finished already; no wake armed`, `was stopped already`, `ended with an error already`, or `is saved, not open, so it does nothing` |
 | Armed for a time | `wake armed in 10m`, or `wake armed in 10m, in place of the one for 5m` |
 | A job that has ended | `1 already ended (exited 0); no wake armed`. When others are armed, it has a line of its own below theirs |
 | Nothing runs | `no background jobs are running`, or `no agents are running` and `no background commands are running` with `--only` |
@@ -244,12 +249,13 @@ and so does `/jobs kill wake`. `/jobs list` says `Timed wake in 10m`. While one 
 
 Each is additive. The existing `wake` methods stay.
 
-[`WakeTrigger`](protocols.md) gets three kinds, which an older build reads as unknown ones:
+[`WakeTrigger`](protocols.md) gets these kinds, which an older build reads as unknown ones:
 
 | Kind | When | Terminal note |
 |---|---|---|
 | `{kind:"wake_time", count}` | `--within` was up with `count` jobs still running | `Servo activated with N background job(s) still running` |
 | `{kind:"job_output", job}` | `--on-output` matched | `Servo activated from the output of background job N` |
+| `{kind:"session", id, title?, how}` | A [session that was waited for](session-messages.md#waiting-for-a-session) is done, or the time of `--within` was up | `Servo activated from Rate limiter finishing`, `being stopped`, or `failing`, or `Servo activated with Rate limiter still at work` |
 | `{kind:"timer", seconds}` | The time of `--in` was up | `Servo activated from a wake: 10m is up` |
 
 ## Testing

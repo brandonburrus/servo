@@ -302,7 +302,38 @@ pub(crate) struct World {
     settled: Mutex<Vec<String>>,
     /// Who each agent is when it asks the owner, in the order they opened.
     askers: Mutex<Vec<AskingAgent>>,
+    /// The folder that its sessions work in, and the one that the store is in.
     dir: Mutex<Option<tempfile::TempDir>>,
+    /// The ID of its top session, and what that one reaches the owner's other sessions with.
+    pub(crate) among: Mutex<Option<Among>>,
+}
+
+/// What a session says of a sandbox that lets commands reach the network.
+fn confined() -> servo_agent_sdk::SandboxPosture {
+    servo_agent_sdk::SandboxPosture::new(
+        "sandbox".to_owned(),
+        true,
+        true,
+        String::new(),
+        None,
+        Vec::new(),
+        Vec::new(),
+        servo_agent_sdk::NetworkPolicy::default(),
+        None,
+        false,
+        0,
+    )
+}
+
+/// Where a top session is that has others beside it.
+#[derive(Clone)]
+pub(crate) struct Among {
+    pub(crate) id: SessionId,
+    pub(crate) providers: Arc<dyn crate::session::Providers>,
+    /// The folder in the store.
+    pub(crate) dir: PathBuf,
+    pub(crate) permissions: Arc<crate::Permissions>,
+    pub(crate) read_only: bool,
 }
 
 impl World {
@@ -371,6 +402,7 @@ impl World {
         );
         let emitter = Emitter::new(Arc::clone(&fanout) as Arc<dyn crate::EventSink>);
         let cwd = self.cwd();
+        let among = self.among.lock().expect("among").clone();
         let settings = SessionSettings {
             session_id: id.clone(),
             parent_id: parent,
@@ -389,7 +421,7 @@ impl World {
             params: serde_json::Map::new(),
             retry: RetryPolicy::immediate(),
             blobs: None,
-            providers: None,
+            providers: among.map(|among| among.providers),
             dispatcher: None,
             hooks: vec![
                 RegisteredHook::user_message("delegate", Arc::new(Delegate)),
@@ -613,12 +645,18 @@ impl Top {
 
     /// The top session of `world`, resumed when it has a log.
     pub(crate) async fn over(world: Arc<World>) -> Self {
-        let id = SessionId::from("sess_top");
+        let among = world.among.lock().expect("among").clone();
+        let id = among
+            .as_ref()
+            .map_or_else(|| "sess_top".into(), |it| it.id.clone());
         // A process of its own: the one before it took its children with it.
         CHILDREN.with(|children| *children.borrow_mut() = Children::new());
         let children = children();
         let history = world.events(&id);
-        let place = Place::default();
+        let place = Place {
+            read_only: among.as_ref().is_some_and(|among| among.read_only),
+            ..Place::default()
+        };
         let tree = place.tree.clone();
         let agents = place.agents.clone();
         let (mut session, fanout) = world.session(id.clone(), 0, None, place.clone());
@@ -639,6 +677,18 @@ impl Top {
             let context = crate::SharedContext::default();
             session.share_context(&context);
             hosting = hosting.with_context(context);
+        }
+        if let Some(among) = among {
+            let context = crate::SharedContext::default();
+            session.share_context(&context);
+            session.set_permissions(Arc::clone(&among.permissions));
+            hosting = hosting
+                .with_context(context)
+                .with_permissions(among.permissions)
+                .with_posture(Arc::new(Mutex::new(Some(confined()))))
+                .with_dir(among.dir)
+                .with_commands(vec!["session".to_owned()]);
+            hosting.set_read_denied(Vec::new());
         }
         if let Some(background) = session.background() {
             hosting.set_background(background);

@@ -1,4 +1,5 @@
 use super::*;
+use crate::{HostPort, NetworkMode, canonical_ip};
 
 fn rule(value: &str) -> HostPort {
     HostPort::parse(value).expect("a valid rule")

@@ -555,6 +555,7 @@ impl Host {
             attended: false,
             automation: self.started_by.is_some(),
             no_messages: self.manager.takes_no_messages(),
+            waits_for: Vec::new(),
             news: None,
         };
         let file = {

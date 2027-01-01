@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
-use servo_agent_sdk::SessionControl;
+use servo_agent_sdk::{SessionControl, SessionId, SessionWaits};
 use tokio::time::Instant;
 
 /// How often the host is asked. It reads files for its answer.
@@ -25,11 +25,14 @@ pub(crate) struct Told {
     pub(crate) lines: Vec<String>,
     /// How many of them wait for the person now.
     pub(crate) waiting: usize,
+    /// Who waits for whom around the session on screen.
+    pub(crate) waits: SessionWaits,
+    pub(crate) shown: Option<SessionId>,
 }
 
 impl Elsewhere {
-    /// Ask `host`, once it is time to and no answer is on its way.
-    pub(crate) fn follow(&mut self, host: Option<&Arc<dyn SessionControl>>) {
+    /// Ask `host` about the others and the session that is `shown`, once it is time to and no answer is on its way.
+    pub(crate) fn follow(&mut self, host: Option<&Arc<dyn SessionControl>>, shown: SessionId) {
         let early = self.asked.is_some_and(|asked| asked.elapsed() < EVERY);
         if early || self.waiting.is_some() {
             return;
@@ -40,6 +43,8 @@ impl Elsewhere {
                 Told {
                     lines: host.news().await,
                     waiting: host.waiting().await,
+                    waits: host.waits(&shown).await,
+                    shown: Some(shown),
                 }
             }));
         }

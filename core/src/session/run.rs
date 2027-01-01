@@ -203,6 +203,8 @@ pub(super) struct Run {
     time: RunTime,
     /// Its last turn, and how that went once it is over.
     turn: Option<TurnId>,
+    /// Whether the next message is the task of an automation.
+    awaits_task: bool,
     went: Option<Went>,
     /// The jobs that ran before it, for one that began in a session that goes on. What it
     /// started itself ends with it.
@@ -236,7 +238,7 @@ impl Session {
         let unread = agents.has_unread() && !self.run_given_up;
         let wakes = self.shell.background();
         let wakes = wakes.is_some_and(|background| background.has_pending_wake());
-        let at_work = wakes || unread || agents.live() > 0;
+        let at_work = wakes || unread || agents.live() > 0 || self.place.own.is_waiting();
         if self.run.is_some() || at_work {
             return Err(Error::Busy(
                 "the session is at work, so no run can begin in it".to_owned(),
@@ -318,9 +320,6 @@ impl Session {
         self.approvals.hold_to(&run.terms);
         self.permissions.hold_run(&run.terms, begins);
         self.place.set_automation(run.terms.automation.clone());
-        self.place
-            .offline
-            .store(run.terms.offline, Ordering::SeqCst);
         let lent = self.lend_for_run();
         self.run_note = lent_note(&lent).filter(|_| begins);
         if run.terms.on_ask == Some(OnAsk::Fail) {
@@ -328,6 +327,7 @@ impl Session {
         }
         self.run_at_work.set(begins);
         self.run = Some(Run {
+            awaits_task: begins && run.terms.automation.is_some(),
             held: run,
             time,
             turn: None,
@@ -335,6 +335,7 @@ impl Session {
             others: None,
             is_unwanted: false,
         });
+        self.settle_network();
         Ok(())
     }
 
@@ -558,6 +559,13 @@ impl Session {
         self.run_at_work.set(false);
     }
 
+    /// Whether the message that is read now is the task of an automation, which only the first
+    /// one of its run is.
+    pub(crate) fn takes_task(&mut self) -> bool {
+        let run = self.run.as_mut();
+        run.is_some_and(|run| std::mem::take(&mut run.awaits_task))
+    }
+
     /// Whether limits of a run that is over still hold.
     pub(crate) fn run_limits_stay(&self) -> bool {
         self.run_limits
@@ -568,8 +576,18 @@ impl Session {
             self.place
                 .tree
                 .limit_run(&self.settings.session_id, SpendCap::default());
-            self.place.offline.store(false, Ordering::SeqCst);
+            self.settle_network();
         }
+    }
+
+    /// Have the commands reach the network again, unless a run or another session that wrote
+    /// still keeps them from it.
+    pub(crate) fn settle_network(&self) {
+        let by_run = self.run.as_ref().map(|run| run.held.terms.offline);
+        self.permissions
+            .settle_offline(&self.place.offline, |before| {
+                by_run.unwrap_or(self.run_limits && before)
+            });
     }
 
     /// Why the last reply is not a whole answer. Its text can still be valid JSON, as `12`

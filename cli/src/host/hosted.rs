@@ -7,14 +7,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_core::connection::RemoteSession;
-use servo_agent_core::host::HostState;
+use servo_agent_core::host::{HostRecord, HostState};
 use servo_agent_core::{OnDisconnect, StoreError};
 use servo_agent_sdk::{
     CreateOpts, Dictation, EndReason, Error, FileDiff, ForkChanges, ForkOpts, ForkStart, Forked,
     ListFilter, Listing, ModelNames, Opened, Placed, Presentation, PromptAdornment,
     ReasoningEffort, Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionId,
-    SessionLibrary as _, SessionRef as _, SessionSurfaces, Sessions, SlashCommandEntry,
-    StartupAnswer, StartupStep, StatusContribution, Taken, TurnHold, Warning,
+    SessionLibrary as _, SessionRef as _, SessionSurfaces, SessionWaits, Sessions,
+    SlashCommandEntry, StartupAnswer, StartupStep, StatusContribution, Taken, TurnHold, Warning,
 };
 
 use self::new_mode::NewMode;
@@ -384,6 +384,29 @@ impl SessionControl for Hosted {
             .filter(|host| host.surfaces == 0 && host.state == HostState::NeedsYou)
             .count()
     }
+
+    async fn waits(&self, id: &SessionId) -> SessionWaits {
+        let hosts = self.hosts.all().await.unwrap_or_default();
+        waits_around(id, &hosts)
+    }
+}
+
+fn waits_around(id: &SessionId, hosts: &[HostRecord]) -> SessionWaits {
+    let titled = |host: &HostRecord| {
+        let title = host.title.clone();
+        title.unwrap_or_else(|| "another session".to_owned())
+    };
+    let waits = |host: &HostRecord, on: &SessionId| {
+        let mut waits = host.waits_for.iter();
+        waits.any(|wait| wait.session == *on)
+    };
+    let this = hosts.iter().find(|host| host.session == *id);
+    let on = hosts
+        .iter()
+        .filter(|host| this.is_some_and(|this| waits(this, &host.session)))
+        .map(|host| (titled(host), host.state == HostState::NeedsYou));
+    let by = hosts.iter().filter(|host| waits(host, id)).map(titled);
+    SessionWaits::new(on.collect(), by.collect())
 }
 
 /// What the plugins of the session's host contribute, beside what the terminal's own do for

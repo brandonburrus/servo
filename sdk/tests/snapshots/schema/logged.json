@@ -529,6 +529,77 @@
     {
       "type": "object",
       "properties": {
+        "from": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "instead_of": {
+          "description": "The permission mode that the one in `limits` takes the place of, when that is\nstricter.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limits": {
+          "$ref": "#/$defs/SessionLimits"
+        },
+        "title": {
+          "description": "What that session was called then.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "session.held"
+        }
+      },
+      "required": [
+        "type",
+        "from",
+        "limits"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "to": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "type": {
+          "type": "string",
+          "const": "session.sent"
+        }
+      },
+      "required": [
+        "type",
+        "to"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "description": "The permission mode that is in force from here on.",
+          "$ref": "#/$defs/PermissionMode"
+        },
+        "type": {
+          "type": "string",
+          "const": "session.released"
+        }
+      },
+      "required": [
+        "type",
+        "mode"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
         "fork": {
           "description": "Where a fork went when it was made. Absent when the owner moved the session.",
           "anyOf": [
@@ -4826,6 +4897,29 @@
         }
       ]
     },
+    "HostPort": {
+      "description": "One host and port a network allow or deny rule names.",
+      "type": "object",
+      "properties": {
+        "host": {
+          "description": "Lower-case hostname or IP literal. A leading `*.` matches subdomains.",
+          "type": "string"
+        },
+        "port": {
+          "description": "Destination port; absent means every port.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "host"
+      ]
+    },
     "InvocationId": {
       "description": "Identifies one plugin command invocation. It is minted per invocation, so\ntwo calls of the same command stay apart in the log.",
       "type": "string"
@@ -5036,6 +5130,75 @@
           ]
         }
       ]
+    },
+    "NetworkMode": {
+      "description": "How much network a command may use.",
+      "oneOf": [
+        {
+          "description": "No outbound network at all.",
+          "type": "string",
+          "const": "off"
+        },
+        {
+          "description": "Only hosts named by the allowlist, reached through the session's loopback\negress broker. Direct egress is denied.",
+          "type": "string",
+          "const": "allowlist"
+        },
+        {
+          "description": "Outbound network with no host filter. User-level configuration only.",
+          "type": "string",
+          "const": "open"
+        }
+      ]
+    },
+    "NetworkPolicy": {
+      "description": "The network policy a session runs under.",
+      "type": "object",
+      "properties": {
+        "allow": {
+          "description": "Hosts allowed in [`NetworkMode::Allowlist`].",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/HostPort"
+          }
+        },
+        "connect": {
+          "description": "Ports on this computer that commands may connect to. User configuration\nonly.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "integer",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0
+          }
+        },
+        "deny": {
+          "description": "Hosts denied before the allowlist is consulted.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/HostPort"
+          }
+        },
+        "listen": {
+          "description": "Ports on this computer that jobs may listen on without asking. User\nconfiguration only.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "integer",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0
+          }
+        },
+        "mode": {
+          "description": "The chosen mode.",
+          "$ref": "#/$defs/NetworkMode",
+          "default": "off"
+        }
+      }
     },
     "OnAsk": {
       "description": "What becomes of a question when nobody is there to answer it.",
@@ -5264,6 +5427,29 @@
         }
       ]
     },
+    "PermissionEntry": {
+      "description": "One entry in force, and where it was written.",
+      "type": "object",
+      "properties": {
+        "pattern": {
+          "$ref": "#/$defs/PermissionPattern"
+        },
+        "source": {
+          "description": "The file that holds it, or `-c`. Absent when it is known only to this\nsession.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verdict": {
+          "$ref": "#/$defs/PermissionVerdict"
+        }
+      },
+      "required": [
+        "pattern",
+        "verdict"
+      ]
+    },
     "PermissionId": {
       "description": "Identifies one permission question, so an answer applies to that question\nand no other.",
       "type": "string"
@@ -5366,6 +5552,33 @@
           "type": "string",
           "const": "manual"
         }
+      ]
+    },
+    "PermissionPattern": {
+      "description": "A glob the owner allowed, for a command or for one kind of access to a file.",
+      "type": "object",
+      "properties": {
+        "access": {
+          "description": "Set for a file, absent for a command.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionAccess"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/PermissionKind"
+        },
+        "pattern": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "pattern"
       ]
     },
     "PermissionVerdict": {
@@ -6246,6 +6459,62 @@
     "SessionId": {
       "description": "Identifies a session; also its directory name.",
       "type": "string"
+    },
+    "SessionLimits": {
+      "description": "The limits of a session, as another one is held to them until its owner writes there.\n\nNothing in them loosens anything: they have no `allow` entries, no answers, and nothing that\nthe owner said.",
+      "type": "object",
+      "properties": {
+        "checkout": {
+          "description": "The checkout that relative file entries are read against.",
+          "type": "string"
+        },
+        "closed": {
+          "description": "Paths that the sandbox closes with all that is below them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "entries": {
+          "description": "The entries that ask, flag, or refuse.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PermissionEntry"
+          }
+        },
+        "mode": {
+          "$ref": "#/$defs/PermissionMode"
+        },
+        "network": {
+          "description": "What its commands reach of the network. Absent where nothing holds them to it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NetworkPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "offline": {
+          "description": "Whether its commands have no network at all for now.",
+          "type": "boolean"
+        },
+        "read_only_commands": {
+          "description": "Whether the commands that only read run without a question.",
+          "type": "boolean",
+          "default": false
+        },
+        "sandboxed": {
+          "description": "Whether a sandbox confines its commands.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "mode",
+        "checkout"
+      ]
     },
     "SessionSource": {
       "description": "Where a session was started.",
