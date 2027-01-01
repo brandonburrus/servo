@@ -40,6 +40,9 @@ const SAVED = 1024 * 1024;
 
 const texts = (all: unknown, most: number) => (Array.isArray(all) ? all.slice(-most).map((it) => String(it).slice(0, 4000)) : []);
 
+/** Who hears what a page says. */
+type Hears = Pick<Canvases, "isDrawn" | "failed" | "saves" | "calls" | "links" | "isPlugin" | "draw">;
+
 /** One page in its frame. */
 export class Leaf {
   /** What the page said of itself so far. */
@@ -54,7 +57,7 @@ export class Leaf {
   private waiting = 0;
   private saves: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(readonly id: number, readonly canvas: string, readonly page: Servo.CanvasPage, private readonly of: Canvases) {
+  constructor(readonly id: number, readonly canvas: string, readonly page: Servo.CanvasPage, private readonly of: Hears) {
     this.drawn = new Promise((done) => (this.isDone = done));
     setTimeout(() => {
       if (!this.isDrawn && page.address) this.errors.push("The page of this canvas did not load. The server of its plugin may not answer.");
@@ -311,6 +314,20 @@ export class Canvases extends Store {
     if (this.leavesOf(leaf.canvas).includes(leaf)) this.changed();
   }
 
+  /** The page that the model wrote for one that is closed, to show it small. It keeps nothing, opens nothing, and has nothing done. Null when there is none. */
+  async previews(name: string): Promise<Leaf | null> {
+    try {
+      const page = await this.around.ask("canvas.get", { name });
+      const nothing = () => {};
+      return new Leaf((this.last += 1), name, page, {
+        isDrawn: nothing, failed: nothing, saves: nothing, links: nothing, isPlugin: () => false, calls: () => new Promise(nothing),
+        draw: (_, text, width) => this.drawing(text, width),
+      });
+    } catch {
+      return null;
+    }
+  }
+
   // What Servo asks
 
   asked(method: string, params: unknown, answer: Answering): boolean {
@@ -358,12 +375,17 @@ export class Canvases extends Store {
   }
   /** A diagram of a page, which is kept with it, so that a later version of this app draws it no other way. */
   async draw(leaf: Leaf, text: string, width: number): Promise<{ svg: string } | { problem: string }> {
+    const it = await this.drawing(text, width);
+    if ("svg" in it) {
+      leaf.page.drawings = { ...leaf.page.drawings, [text]: it.svg };
+      this.around.ask("canvas.keep_drawing", { name: leaf.canvas, text, svg: it.svg }).catch(() => {});
+    }
+    return it;
+  }
+  private async drawing(text: string, width: number): Promise<{ svg: string } | { problem: string }> {
     const drawing = await this.diagrams.draw(text, false, width);
     if (!drawing) return { problem: this.diagrams.problemOf(text, false, width) ?? "It can't be drawn." };
-    const svg = svgOf(drawing, `d${(this.drawn += 1)}-`);
-    leaf.page.drawings = { ...leaf.page.drawings, [text]: svg };
-    this.around.ask("canvas.keep_drawing", { name: leaf.canvas, text, svg }).catch(() => {});
-    return { svg };
+    return { svg: svgOf(drawing, `d${(this.drawn += 1)}-`) };
   }
   isPlugin = (leaf: Leaf) => this.of(leaf.canvas)?.kind === "plugin";
   async calls(leaf: Leaf, action: string, input: unknown): Promise<unknown> {

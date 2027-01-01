@@ -47,6 +47,8 @@ This document has all of them but the browser, which has [its own](browser.md).
   is replaced, until they go back to the usual one. It belongs to the canvas in this session.
 - **A `+` beside the tabs** lists what can be opened: [the parts of the panel](mac-app.md#the-panel) without a tab, canvases that were closed,
   and those of plugins. It is there when there is something to open.
+- **Without any tab, the panel shows the closed ones small**, newest version, in the frame that they always have. Such a page keeps nothing and opens no link. One of a
+  plugin has its icon there, since reading its page can start the plugin's server.
 - **The conversation has a line for each**, where it was shown, and a click opens it. In the terminal and on other
   surfaces it is a [note](rpc.md#the-conversation-as-blocks), `Canvas: Costs`, and the surface that shows canvases finds the
   name in the `canvas` of the block.

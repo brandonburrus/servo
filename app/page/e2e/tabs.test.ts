@@ -11,7 +11,6 @@ test("a new session has its files in the panel, and the + opens the other parts"
   inApp({ files: FILES, size: [1500, 860] }, async (app) => {
     await app.click("button", "Show the side panel");
     await are(app, "Files <");
-    expect(await app.isThere('aside button[aria-label="Close Files"]')).toBe(false);
     const open = async (name: string) => {
       await app.click('aside button[aria-label="Open a tab"]');
       await app.click('aside .pop.on [role="menuitem"]', name);
@@ -31,6 +30,11 @@ test("a new session has its files in the panel, and the + opens the other parts"
     // What ran in it goes on, and is there when it is opened again.
     await open("Terminal");
     await app.box('aside [aria-label="Terminals"] .tmt');
+    await app.click('aside button[aria-label="Close Terminal"]');
+    await app.click('aside button[aria-label="Close Files"]');
+    await are(app);
+    await app.click(".emb button", "Files");
+    await are(app, "Files <");
   }));
 
 test("a part comes by itself once there is something in it, and not to the front", () =>

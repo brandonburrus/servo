@@ -192,12 +192,14 @@ test("the send button is flat, and says by its color whether a message steers or
   });
   const key = (type: string, metaKey: boolean) => page.run((type, metaKey) => void window.dispatchEvent(new KeyboardEvent(type, { key: "Meta", metaKey })), type, metaKey);
   await open("scene=thought");
-  await click(".mdin");
+  // A click can miss the field, since the side panel opens by itself and makes it narrower.
+  const hasFocus = () => page.run(() => !!document.activeElement?.matches(".mdin"));
+  await expect.poll(hasFocus).toBe(true);
   await page.type("Go on");
   await expect.poll(send).toEqual({ is: "send", isFlat: true });
   await open("scene=working");
   await expect.poll(send).toMatchObject({ is: "stop" });
-  await click(".mdin");
+  await expect.poll(hasFocus).toBe(true);
   await page.type("Go on");
   await expect.poll(send).toEqual({ is: "steer", isFlat: true });
   await key("keydown", true);
