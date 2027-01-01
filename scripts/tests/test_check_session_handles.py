@@ -32,7 +32,9 @@ class SessionHandlesTest(unittest.TestCase):
             root = Path(temporary)
             (root / "plugin-sdk" / "src").mkdir(parents=True)
             (root / "plugin-sdk" / "src" / "session.rs").write_text(SESSION)
-            (root / "plugin-sdk" / "src" / "frontend.rs").write_text("pub trait FrontendServices {}\n")
+            (root / "plugin-sdk" / "src" / "frontend.rs").write_text(
+                "pub trait FrontendServices {}\n"
+            )
             (root / "it.rs").write_text(f"impl SessionRef for It {{\n{answered}}}\n")
             return checker.gaps(root, {"it.rs::It": {"SessionRef": named}})
 
@@ -54,7 +56,9 @@ class SessionHandlesTest(unittest.TestCase):
             root = Path(temporary)
             (root / "plugin-sdk" / "src").mkdir(parents=True)
             (root / "plugin-sdk" / "src" / "session.rs").write_text(SESSION)
-            (root / "plugin-sdk" / "src" / "frontend.rs").write_text("pub trait FrontendServices {}\n")
+            (root / "plugin-sdk" / "src" / "frontend.rs").write_text(
+                "pub trait FrontendServices {}\n"
+            )
             (root / "it.rs").write_text(inside)
             found = checker.gaps(root, {"it.rs::$it": {"SessionRef": ""}})
         self.assertEqual(len(found), 1)

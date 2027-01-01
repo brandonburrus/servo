@@ -144,7 +144,9 @@ def has_public_field(fields: str) -> bool:
 def offenders(root: Path, allow: dict[str, str]) -> list[str]:
     sources = sorted(path for crate in CRATES for path in (root / crate / "src").rglob("*.rs"))
     if not sources:
-        raise SystemExit(f"check-sdk-non-exhaustive: no sources under {root} in {', '.join(CRATES)}")
+        raise SystemExit(
+            f"check-sdk-non-exhaustive: no sources under {root} in {', '.join(CRATES)}"
+        )
     problems = []
     excused = set()
     for path in sources:

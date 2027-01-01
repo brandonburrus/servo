@@ -42,7 +42,16 @@ GLOBAL_FILES = (
 # app's types, and the checks of its public API come from, the handles in core that
 # forward to a session, the CLI, which has to build without its frontend, and the Python
 # of the action and of `quality/`.
-INVARIANT_PATHS = ("sdk/", "protocol/", "plugin-sdk/", "core/src/", "cli/", "action/", "quality/", "app/page/src/")
+INVARIANT_PATHS = (
+    "sdk/",
+    "protocol/",
+    "plugin-sdk/",
+    "core/src/",
+    "cli/",
+    "action/",
+    "quality/",
+    "app/page/src/",
+)
 
 # What costs less to run than to decide on. `spec:lint` is here because renaming a Rust
 # test can break the list of acceptance tests in `spec/`.
