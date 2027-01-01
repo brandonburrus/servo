@@ -364,3 +364,21 @@ test("the menu of a project low in the window stands above its button, where a s
   await page.size(1440, 900);
   expect(Math.round(top - menu!.bottom)).toBe(6);
 });
+
+test("a pull request that the model opened in its own way", async () => {
+  for (const asks of ["", "&asks"]) {
+    await open(`scene=offered&github=servo${asks}`);
+    await until("it has its title", () => !!document.querySelector(".pof b"));
+    await isLevel("the offer");
+    await click(".pof .ch", "Turn on Auto-Merge");
+    if (asks) {
+      await until("it asks first", () => !!document.querySelector(".pof .pagr"));
+      await isLevel("what it asks first");
+      await click(".pof .ch", "Turn it on");
+    }
+    await until("it is on", () => !!document.querySelector(".pofo"));
+    await isLevel("the offer that was taken");
+  }
+  await click(".poft");
+  await until("it is open beside", () => !!document.querySelector("aside .prt"));
+});

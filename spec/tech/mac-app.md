@@ -935,6 +935,8 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
   wherever its state is shown, the sidebar included: the one for its state, with a bolt.
 - **`More` over the conversation creates the pull request.** A click has [the model prepare it](auto-merge.md#opening-one), and its page opens once it is there. `Pull request options` has `Draft first`,
   Auto-Merge with the same options, and `Create PR`. Once the session has an open one, `More` opens its page, and the options have Auto-Merge and `Mark as ready for review`.
+- **One that the session opened, and that Auto-Merge is not on for, is a line in the conversation** with its title, which opens its page, and `Turn on Auto-Merge`. What the owner has to agree to first is
+  asked below it. Once it is on, the line says so instead of the button.
 - **The same button is at the top right of the view**: `Create PR` over the list, and `Auto-Merge` over the session's own.
 - **Creating one is offered only when the branch has something that its base lacks**, committed or not. After its pull request was merged, only what is not committed counts, since the rest can be there under another commit.
 - **It merges nothing itself**, and changes only what the owner presses ([ADR-0166](../adr/0166-the-app-changes-pull-requests-for-the-owner.md)). Everything else is behind `Open on GitHub`.

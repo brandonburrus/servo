@@ -302,6 +302,14 @@ export const SCENES: Record<string, Scene> = {
     session: "hooks", blocks: BEGAN, isWorking: true, queue: [{ id: "q1", text: "/critic the refund page, once it works", turn_id: "t" }],
     handed: { ...row("support", "api", "Refund page for support", 0.1), created_at: ago(3), handed_off_from: "hooks" }, handedFor: "the refund page for support",
   },
+  /** A pull request that the model opened in its own way, which auto-merge could look after. */
+  offered: {
+    session: "rate", cost: 0.01e12, full: 9,
+    blocks: [
+      user("Open a pull request for the limiter"), reply("The pull request is open. It adds a limit of 100 requests a minute for each API key."),
+      end(140_000), block("note", { about: "other", pull: { number: 412 } }, { text: "Opened #412. To have Servo take it to the merge, run /auto-merge 412" }),
+    ],
+  },
   first: { session: "none", blocks: [], isFirst: true },
   nomodel: { session: "none", blocks: [], hasNoModel: true },
   /** One without a project. */

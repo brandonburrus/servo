@@ -115,7 +115,7 @@ async fn one_that_github_does_not_show_yet_is_left_for_the_owner() {
         "{warning}"
     );
     assert!(
-        world.heard.all().contains("/auto-merge 330 tracks it"),
+        world.heard.all().contains("/auto-merge 330 turns it on"),
         "{}",
         world.heard.all()
     );
@@ -226,8 +226,7 @@ async fn one_can_be_opened_in_a_later_turn_and_another_only_after_a_yes() {
     assert_eq!(world.questions()[1].look.warning, None);
     let kept = track.state().kept.clone();
     assert!(!kept.followed.contains_key(&331), "nobody turned it on");
-    let heard = world.heard.all();
-    assert!(heard.contains(". /auto-merge 331 tracks it"), "{heard}");
+    assert_eq!(world.heard.record(PullNote::KIND)["number"], 331);
 }
 
 /// The model pushes and opens `number` by itself, from a checkout that Servo doesn't look at.
@@ -315,8 +314,7 @@ async fn one_that_the_owner_has_to_agree_to_is_only_offered() {
         track.turn_ended(&TurnId::from("own_1"), TurnReason::Completed);
         world.step().await;
         assert!(track.state().kept.followed.is_empty());
-        let heard = world.heard.all();
-        assert!(heard.contains("/auto-merge 330 tracks it"), "{heard}");
+        assert_eq!(world.heard.record(PullNote::KIND)["number"], 330);
     }
 }
 

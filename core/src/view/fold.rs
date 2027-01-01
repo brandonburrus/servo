@@ -9,7 +9,7 @@ use servo_agent_plugin_sdk::protocol::{
 use servo_agent_plugin_sdk::view::{
     AgentBlock, AnswerBlock, AttachedFile, Block, BlockId, BlockKind, BlockPart, BlockState,
     CanvasNote, CommandBlock, CommandOutput, CommandState, Counts, FailureBlock, GrantBlock,
-    HookBlock, NamedFile, NoteAbout, NoteBlock, OutsideBlock, PermissionBlock, Problem,
+    HookBlock, NamedFile, NoteAbout, NoteBlock, OutsideBlock, PermissionBlock, Problem, PullNote,
     QuestionBlock, ReplyBlock, SandboxBlock, ServoCommand, SkillBlock, ThoughtBlock, TurnEndBlock,
     UserBlock, WarningBlock,
 };
@@ -1141,6 +1141,11 @@ impl Fold {
             EventPayload::PluginEvent { plugin, kind, data } => {
                 if let Some(canvas) = CanvasNote::read(plugin, kind, data) {
                     return self.canvas(canvas);
+                }
+                if let Some(pull) = PullNote::read(plugin, kind, data) {
+                    let note = NoteBlock::new(NoteAbout::Other).with_pull(Some(pull));
+                    self.add(BlockKind::Note(note), pull.text());
+                    return;
                 }
                 match WorkflowNews::read(plugin, kind, data) {
                     Some(WorkflowNews::Asked {

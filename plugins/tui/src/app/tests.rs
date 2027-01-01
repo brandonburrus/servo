@@ -11192,6 +11192,24 @@ fn news_of_a_workflow_does_not_cut_a_reply_in_two() {
     assert_eq!(replies, [("Fixed the blocked step.", false)]);
 }
 
+/// A pull request that auto-merge could look after is one line with the command for it.
+#[test]
+fn a_pull_request_that_was_opened_says_how_to_have_it_looked_after() {
+    use servo_agent_plugin_sdk::view::PullNote;
+    let mut app = app();
+    app.apply(event(CommittedPayload::PluginEvent {
+        plugin: PullNote::PLUGIN.into(),
+        kind: PullNote::KIND.into(),
+        data: serde_json::json!(PullNote::new(644)),
+    }));
+    let says = "Opened #644. To have Servo take it to the merge, run /auto-merge 644";
+    let shown = app.blocks.iter().any(|block| match block {
+        Block::Note { kind, text } => *kind == NoteKind::Feedback && text == says,
+        _ => false,
+    });
+    assert!(shown);
+}
+
 /// The line that asked for a run stands above its start, live and in a session that is opened
 /// again. A command that has shown its line by then does not show it twice.
 #[test]

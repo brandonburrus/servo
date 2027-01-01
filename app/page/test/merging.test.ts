@@ -131,3 +131,16 @@ test("there is something to create a pull request for once the branch has change
   await it.seeksWork();
   expect(it.hasWork).toBe(false);
 });
+
+test("where it stands is asked first when that is not known, and Servo uses its own options", async () => {
+  const { at, it, asked } = session();
+  const known = at.merge;
+  at.mergeOf = (number) => at.merge?.pulls.find((one) => one.number === number) ?? null;
+  at.merge = null as unknown as Servo.AutoMergeStatus;
+  await it.turn(3, true);
+  expect(asked).toEqual([["auto_merge.start", { number: 3, agreed: [] }]]);
+  // One that turns out to be on is not started again.
+  at.readMerge = async () => void (at.merge = { ...known, pulls: [own(3, usual)] });
+  await it.turn(3, true);
+  expect(asked).toHaveLength(1);
+});
