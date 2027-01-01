@@ -261,8 +261,9 @@ for the same text, and their tokenizer is not published, so they were not measur
   `publish = false`, nightly-only, never compiled by the workspace build) with targets for
   the SSE parser, shell framing, JSONC writer, torn-tail repair, context-files parser, and
   the sandbox's egress broker request framing, request parser, and denial log message
-  parser. `.github/workflows/fuzz.yml` runs each target for 180 seconds in a job of its
-  own, nightly and on manual dispatch, never on pull requests. It keeps each
+  parser. `.github/workflows/fuzz.yml` compiles all targets in one job and runs each
+  for 180 seconds in a job of its own, nightly and on manual dispatch, never on pull
+  requests. It keeps each
   target's corpus in the Actions cache and uploads crash artifacts on failure.
   `fuzz/Cargo.lock` is committed, and a new target is added to the workflow's
   matrix.
