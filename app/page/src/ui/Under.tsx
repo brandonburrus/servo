@@ -312,16 +312,17 @@ function Room({ at, desk, place, part, isOpen, bar, close }: {
   useEffect(() => {
     if (isOpen) own.current!.focus({ preventScroll: true });
   }, [isOpen]);
-  const { used, window: all, system_prompt: prompt, tools } = at.context!;
+  const { used, window: all, parts: fixed = [] } = at.context!;
   // The provider counts all of it at once. What each request begins with is known by its size, and the rest is what was said and done.
-  const parts = prompt == null || tools == null ? [] : [["System prompt", prompt], ["Tools", tools], ["Conversation", Math.max(0, used! - prompt - tools)]] as const;
+  const said = { name: "Conversation", tokens: Math.max(0, used! - fixed.reduce((sum, it) => sum + it.tokens, 0)) };
+  const parts = fixed.length ? [...fixed, said] : [];
   return (
     <>
       {isOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={close} />}
       <div ref={own} className={`glass pop brt rmp ${isOpen ? "on" : ""}`} role="group" aria-label="Context" inert={!isOpen} tabIndex={-1} style={{ position: "absolute", ...spot }}>
         <div><h3 className="ph">Context {part}% full</h3><span className="sm2">{tokens(used!)} of {tokens(all!)} tokens</span></div>
         <div className="meter"><span style={{ width: `${part}%`, background: heat(part) }} /></div>
-        {parts.length > 0 && <dl>{parts.map(([name, count]) => <div key={name}><dt>{name}</dt><dd>{tokens(count)}</dd></div>)}</dl>}
+        {parts.length > 0 && <dl>{parts.map((it) => <div key={it.name}><dt>{it.name}</dt><dd>{tokens(it.tokens)}</dd></div>)}</dl>}
         <div>
           <button type="button" className="ch" style={{ flex: 1, textAlign: "center" }} onClick={() => { close(); place.inspect(); }}>Open inspector</button>
           <button type="button" className="ch" onClick={() => { close(); desk.runs(at, "compact", ""); place.toField(); }}>Compact</button>

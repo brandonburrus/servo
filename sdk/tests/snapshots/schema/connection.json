@@ -3792,26 +3792,35 @@
         }
       ]
     },
+    "ContextPart": {
+      "description": "One kind of thing that every request begins with.",
+      "properties": {
+        "name": {
+          "description": "What a person calls it, such as `System prompt`, `Tools`, or `Skills`.",
+          "type": "string"
+        },
+        "tokens": {
+          "description": "The estimated tokens it takes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "tokens"
+      ],
+      "type": "object"
+    },
     "ContextUse": {
       "description": "How full a session's context is.",
       "properties": {
-        "system_prompt": {
-          "description": "The estimated tokens of the system prompt, which every request has.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "tools": {
-          "description": "The estimated tokens of the tool definitions, which every request has.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+        "parts": {
+          "description": "What every request begins with. Empty when it is not known. The rest of\n[`used`](Self::used) is the conversation.",
+          "items": {
+            "$ref": "#/$defs/ContextPart"
+          },
+          "type": "array"
         },
         "used": {
           "description": "The input tokens of the last request, when they are known and nothing was edited\nsince.",

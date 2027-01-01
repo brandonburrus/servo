@@ -26,10 +26,10 @@ use crate::hosted::{HostedJob, HostedWork, JobPost};
 use crate::lines::{LineOutcome, PluginLine, StartRequest};
 use crate::protocol::{
     AgentDefinition, AgentWorktree, ApprovalDecision, ApprovalId, ApprovalPolicy, ChildSpawnSpec,
-    CommandFilter, ContextEdit, ContextInfo, ContextUse, DEFAULT_MAX_DEPTH, Event, ForkTake,
-    GrantDecision, GrantId, ModelRole, PermissionId, PermissionMode, PromptSection, QuestionId,
-    QuestionReply, QuestionRequest, QueueId, QueuedInput, ReasoningEffort, SessionId,
-    SessionSnapshot, SpendLimits, StoppedBy, TurnId, TurnReason, UnsentInput,
+    CommandFilter, ContextEdit, ContextInfo, ContextPart, ContextUse, DEFAULT_MAX_DEPTH, Event,
+    ForkTake, GrantDecision, GrantId, ModelRole, PermissionId, PermissionMode, PromptSection,
+    QuestionId, QuestionReply, QuestionRequest, QueueId, QueuedInput, ReasoningEffort, SessionId,
+    SessionSnapshot, SpendLimits, StoppedBy, TurnId, TurnReason, UnsentInput, prompt_shares,
 };
 use crate::spending::{SpendingReport, SpendingTotals};
 use async_trait::async_trait;
@@ -41,7 +41,7 @@ use futures::stream::BoxStream;
 
 use crate::{
     Error, GlobCheck, PermissionAnswer, PermissionCheck, PermissionPattern, PermissionReport,
-    Result,
+    Result, estimate_tokens,
 };
 
 pub(crate) use crate::paths::PLUGIN_STATE_DIR;
@@ -1873,10 +1873,17 @@ pub trait SessionDriver: SessionOps {
         let Ok(prompt) = self.system_prompt().await else {
             return Ok(used);
         };
+        let contributions = prompt.contributions.iter();
+        let shares = prompt_shares(contributions.map(|it| (it.id.as_str(), it.bytes)));
+        let mut parts: Vec<ContextPart> = shares
+            .into_iter()
+            .map(|(name, bytes)| ContextPart::new(name, estimate_tokens(bytes)))
+            .collect();
         let tools = prompt.tools.iter().map(|tool| tool.tokens).sum();
-        Ok(used
-            .with_system_prompt(Some(prompt.total_tokens))
-            .with_tools(Some(tools)))
+        if tools > 0 {
+            parts.insert(parts.len().min(1), ContextPart::new("Tools", tools));
+        }
+        Ok(used.with_parts(parts))
     }
 
     /// What the command that ended with the event `seq` printed, from byte `offset` on and

@@ -110,15 +110,14 @@ impl ContextInfo {
                 .last_input_tokens
                 .filter(|_| self.edits.len() <= self.measured_edits),
             window: self.limit,
-            system_prompt: None,
-            tools: None,
+            parts: Vec::new(),
         }
     }
 }
 
 /// How full a session's context is.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ContextUse {
     /// The input tokens of the last request, when they are known and nothing was edited
@@ -128,21 +127,79 @@ pub struct ContextUse {
     /// The model's context window in tokens, when anything states it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<u64>,
-    /// The estimated tokens of the system prompt, which every request has.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub system_prompt: Option<u64>,
-    /// The estimated tokens of the tool definitions, which every request has.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tools: Option<u64>,
+    /// What every request begins with. Empty when it is not known. The rest of
+    /// [`used`](Self::used) is the conversation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<ContextPart>,
 }
 
 impl ContextUse {
     with_fields!(
         with_used => used: Option<u64>,
         with_window => window: Option<u64>,
-        with_system_prompt => system_prompt: Option<u64>,
-        with_tools => tools: Option<u64>,
+        with_parts => parts: Vec<ContextPart>,
     );
+}
+
+/// One kind of thing that every request begins with.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ContextPart {
+    /// What a person calls it, such as `System prompt`, `Tools`, or `Skills`.
+    pub name: String,
+    /// The estimated tokens it takes.
+    pub tokens: u64,
+}
+
+impl ContextPart {
+    /// The part `name`, which takes about `tokens`.
+    #[must_use]
+    pub fn new(name: impl Into<String>, tokens: u64) -> Self {
+        Self {
+            name: name.into(),
+            tokens,
+        }
+    }
+}
+
+/// The bytes of a system prompt by what a person calls each part, from the id and the bytes of
+/// its contributions. The system prompt itself comes first and the others in their order.
+/// Those of one plugin are one part, which has the plugin's name.
+#[must_use]
+pub fn prompt_shares<'a>(
+    contributions: impl IntoIterator<Item = (&'a str, usize)>,
+) -> Vec<(String, usize)> {
+    let mut shares = vec![(SYSTEM_PROMPT.to_owned(), 0)];
+    for (id, bytes) in contributions {
+        let name = prompt_part(id);
+        match shares.iter_mut().find(|(known, _)| *known == name) {
+            Some((_, sum)) => *sum += bytes,
+            None => shares.push((name, bytes)),
+        }
+    }
+    shares.retain(|(_, bytes)| *bytes > 0);
+    shares
+}
+
+/// What a person calls the part of the prompt that Servo wrote, or an agent was started with.
+const SYSTEM_PROMPT: &str = "System prompt";
+
+/// What a person calls the contribution `id`, which begins with who made it.
+fn prompt_part(id: &str) -> String {
+    let owner = id.split_once('.').map_or(id, |(owner, _)| owner);
+    match (owner, id) {
+        (_, "core.index") => "Commands".to_owned(),
+        // The skills that an agent was started with.
+        (_, "agent.skills") => "Skills".to_owned(),
+        ("core" | "agent" | "", _) => SYSTEM_PROMPT.to_owned(),
+        _ => {
+            let words = owner.replace(['-', '_'], " ");
+            let mut letters = words.chars();
+            let first = letters.next().into_iter().flat_map(char::to_uppercase);
+            first.chain(letters).collect()
+        }
+    }
 }
 
 #[cfg(test)]

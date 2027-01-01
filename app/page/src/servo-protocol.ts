@@ -2481,12 +2481,21 @@ export type ContextOp =
   | "unpin"
   | NewerWord;
 
+/** One kind of thing that every request begins with. */
+export interface ContextPart {
+  /** What a person calls it, such as `System prompt`, `Tools`, or `Skills`. */
+  name: string;
+  /** The estimated tokens it takes. */
+  tokens: number;
+}
+
 /** How full a session's context is. */
 export interface ContextUse {
-  /** The estimated tokens of the system prompt, which every request has. */
-  system_prompt?: number | null;
-  /** The estimated tokens of the tool definitions, which every request has. */
-  tools?: number | null;
+  /**
+   * What every request begins with. Empty when it is not known. The rest of
+   * `used` is the conversation.
+   */
+  parts?: ContextPart[];
   /**
    * The input tokens of the last request, when they are known and nothing was edited
    * since.

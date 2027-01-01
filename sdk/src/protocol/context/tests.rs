@@ -55,6 +55,39 @@ fn an_empty_context_report_round_trips() {
 
 /// The count is of the last request, so an edit after it makes it one of something else.
 #[test]
+fn a_prompt_is_split_by_who_wrote_each_part() {
+    let shares = prompt_shares([
+        ("core.base", 400),
+        ("core.index", 90),
+        ("skills.index", 80),
+        ("agents.definitions", 70),
+        ("workflows.workflows", 60),
+        ("context_files.files", 50),
+        ("context_files.rules", 5),
+        ("agent.skills", 8),
+        ("agent.about", 20),
+        ("my-notes.recent", 3),
+        ("empty.block", 0),
+        ("core.environment", 30),
+        ("", 1),
+    ]);
+    let shares: Vec<_> = shares.iter().map(|(name, n)| (name.as_str(), *n)).collect();
+    assert_eq!(
+        shares,
+        [
+            ("System prompt", 451),
+            ("Commands", 90),
+            ("Skills", 88),
+            ("Agents", 70),
+            ("Workflows", 60),
+            ("Context files", 55),
+            ("My notes", 3),
+        ]
+    );
+    assert!(prompt_shares([]).is_empty());
+}
+
+#[test]
 fn a_count_from_before_an_edit_is_not_of_what_is_in_use() {
     let mut info = ContextInfo::default()
         .with_last_input_tokens(Some(42_000))
