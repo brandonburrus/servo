@@ -197,6 +197,8 @@ export class Slash extends Store {
   open(sheet: New<Sheet>, answer?: (it: object | Problem) => void) {
     const it = { ...sheet, key: (this.keys += 1) } as Sheet;
     if (answer) this.answers.set(it.key, answer);
+    // The dialog says by itself that the command is at work.
+    this.stopSaying();
     this.sheets = [...this.sheets, it];
     this.changed();
   }
