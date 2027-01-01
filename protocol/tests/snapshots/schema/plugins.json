@@ -740,6 +740,13 @@
           },
           "type": "array"
         },
+        "icon": {
+          "description": "The icon of its tab, by its name in <https://lucide.dev/icons>.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "input": {
           "additionalProperties": true,
           "description": "The JSON Schema of what it can be opened with, which is an object.",

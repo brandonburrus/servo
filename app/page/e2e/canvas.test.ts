@@ -46,6 +46,43 @@ test("the model shows a page, hears how it went, replaces it, and reads what it 
     await app.box(".cv.on iframe");
   }));
 
+const LOOK = `<!doctype html><title>Plan</title><h1 id="head">Plan</h1><pre class="mermaid" id="one">flowchart LR
+  A[First] --> B[Second]</pre><pre class="mermaid">flowchart LR\n  A[</pre><p id="said"></p><script>
+const one = document.getElementById("one");
+const waits = setInterval(() => {
+  const svg = one.querySelector("svg");
+  if (!svg || !one.textContent.includes(one.dataset.next ?? "First")) return;
+  document.getElementById("said").textContent += " drew " + (one.dataset.next ?? "First") + " in " + getComputedStyle(one).fontFamily + " on " + getComputedStyle(document.body).backgroundColor + document.compatMode;
+  if (one.dataset.next) return clearInterval(waits);
+  one.dataset.next = "Third";
+  one.textContent = "flowchart LR\\n  A[Third] --> B[Second]";
+}, 20);</script>`;
+test("a page looks like the app and has its diagrams drawn, unless it is plain, and its tab has an icon", () =>
+  inApp({
+    files: { "plan.html": LOOK },
+    replies: [
+      { run: ["canvas show plan.html --icon map"] }, { text: "One." }, { run: ["canvas read plan"] }, { text: "Two." },
+      { run: ["canvas show plan.html --plain --name plain; canvas open plain; canvas read plain"] }, { text: "Three." },
+    ],
+  }, async (app) => {
+    await app.send("Show the plan");
+    await app.says("One.");
+    expect(heard(app)).toContain("A diagram could not be drawn");
+    const icon = () => app.page.run(() => document.querySelector(".cvt svg")?.innerHTML);
+    const map = await icon();
+    await app.send("Read it");
+    await app.says("Two.");
+    expect(heard(app)).toMatch(/drew First in Geist, .* on rgb\((29, 31, 34|248, 242, 228)\)CSS1Compat drew Third/);
+    await app.click("aside .cvt");
+    await app.click('.cvp .ic[aria-label="Compass"]');
+    await app.gone(".cvp");
+    expect(await icon()).not.toBe(map);
+    await app.send("Show it plain");
+    await app.says("Three.");
+    expect(heard(app)).not.toContain("drew");
+    expect(heard(app)).not.toContain("could not be drawn");
+  }));
+
 test("a page reaches nothing, whatever it tries", { timeout: 60_000 }, async () => {
   const came: string[] = [];
   const outside = createServer((request, response) => {

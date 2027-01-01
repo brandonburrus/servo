@@ -81,6 +81,7 @@ fn plugin() -> PluginBuilder {
                 Ok::<_, Infallible>(json!([asked.service]))
             })
             .title("Board")
+            .icon("rocket")
             .reading_action("double", "Twice", |asked: Asked, context| async move {
                 context.update(json!(asked.replicas)).await?;
                 Ok::<_, Error>(asked.replicas * 2)
@@ -179,6 +180,7 @@ async fn it_says_what_it_adds_and_knows_its_session() {
     assert_eq!(join["tools"][1]["subtools"][0]["asks"], true);
     assert_eq!(join["commands"][0]["usage"], "[service]");
     assert_eq!(join["canvases"][0]["title"], "Board");
+    assert_eq!(join["canvases"][0]["icon"], "rocket");
     assert_eq!(join["canvases"][0]["actions"][0]["reads"], true);
     assert_eq!((session.id(), session.cwd()), ("s", "/w"));
     assert_eq!((session.servo(), session.model()), ("1.0", None));

@@ -6,7 +6,8 @@ use async_trait::async_trait;
 use serde_json::json;
 use servo_agent_plugin_sdk::protocol::connection::{
     CallCanvas, CanvasCalled, CanvasData, CanvasDrawn, CanvasPage, CanvasSeen, Canvases,
-    CloseCanvas, DrawCanvas, KeepForCanvas, LookAtCanvas, OfferCanvases, OpenCanvas, ReadCanvas,
+    CloseCanvas, DrawCanvas, KeepDrawing, KeepForCanvas, LookAtCanvas, OfferCanvases, OpenCanvas,
+    ReadCanvas, SetCanvasIcon,
 };
 use servo_agent_plugin_sdk::{
     CanvasSurface, CanvasesAttached, EmptyResult, Error, FrontendHost, Result, SessionCanvases,
@@ -95,6 +96,16 @@ impl Kept {
 
     pub(super) fn keep(&self, kept: KeepForCanvas) -> Result<EmptyResult> {
         self.canvases.keep(&self.ctx, kept)?;
+        Ok(EmptyResult::default())
+    }
+
+    pub(super) fn keep_drawing(&self, kept: KeepDrawing) -> Result<EmptyResult> {
+        self.canvases.keep_drawing(&self.ctx, kept)?;
+        Ok(EmptyResult::default())
+    }
+
+    pub(super) fn set_icon(&self, asked: SetCanvasIcon) -> Result<EmptyResult> {
+        self.canvases.set_icon(&self.ctx, asked)?;
         Ok(EmptyResult::default())
     }
 

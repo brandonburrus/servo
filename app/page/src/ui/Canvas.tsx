@@ -8,12 +8,15 @@ import { useStore } from "../model/store";
 import { useBelow } from "./below";
 import { Bar, Coming } from "./Coming";
 import { Dialog } from "./Dialog";
-import { Icon, Ui } from "./icons";
+import { IconPicker } from "./IconPicker";
+import { Icon, ListedIcon, PlainSpaces, Ui, isSpaceIcon } from "./icons";
 import { useLight } from "./light";
 import { useCopy } from "./Parts";
 import { useMenuKeys } from "./RowMenu";
 
-export const iconOf = (it: { kind?: Servo.CanvasKind }) => (it.kind === "plugin" ? "puzzle" : "panels-top-left");
+/** Its own icon, from the list that projects have theirs from, or the one of its kind. */
+const iconOf = ({ icon, kind }: Partial<Servo.CanvasFacts>) => (icon && isSpaceIcon(icon) ? icon : kind === "plugin" ? "puzzle" : "panels-top-left");
+export const CanvasIcon = ({ of, size = 15 }: { of: Partial<Servo.CanvasFacts>; size?: number }) => <ListedIcon of={iconOf(of)} size={size} />;
 
 /** The pages of all open canvases, each in a frame that reaches nothing. They go on while another tab is in front. */
 export function CanvasPages({ at, host, front }: { at: Conversation; host: Host; front: string | null }) {
@@ -137,9 +140,39 @@ export function CanvasMenu({ at }: { at: Conversation }) {
       >
         {closed.map((it) => (
           <button key={it.name} type="button" role="menuitem" className="opt" title={it.about ? spelled(it.about) : undefined} onClick={() => { close(); at.canvases.opens(it.name); }}>
-            <Ui of={iconOf(it)} size={15} /><span className="cut">{at.canvases.titleOf(it)}</span>
+            <CanvasIcon of={it} /><span className="cut">{at.canvases.titleOf(it)}</span>
           </button>
         ))}
+      </div>
+    </>
+  );
+}
+
+/** The icon on the tab of a canvas, which can be changed with a click on it once that tab is in front. */
+export const CanvasTabIcon = ({ of, change }: { of: Servo.CanvasFacts; change: (() => void) | null }) =>
+  change ? <span className="cvt" title="Change the icon" onClick={(event) => { event.stopPropagation(); change(); }}><CanvasIcon of={of} size={14} /></span> : <CanvasIcon of={of} size={14} />;
+
+/** The icons under the tab of a canvas, which are those that a project can have. */
+export function CanvasIcons({ canvases, name, tab, close }: { canvases: Canvases; name: string; tab: () => Element | null | undefined; close: () => void }) {
+  const own = useRef<HTMLDivElement>(null);
+  const it = canvases.of(name);
+  useBelow(!!it, tab, own, "left");
+  // It can be closed by the model meanwhile.
+  useEffect(() => {
+    if (!it) close();
+  }, [it]);
+  if (!it) return null;
+  const pick = (icon: string | null) => {
+    close();
+    canvases.setIcon(name, icon);
+  };
+  return (
+    <>
+      <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed", zIndex: 4 }} onClick={close} />
+      <div ref={own} className="glass pop tl2 on cvp" role="dialog" aria-label={`Icon of ${canvases.titleOf(it)}`}>
+        {/* A setting turns the icons of projects off, and not these. */}
+        <PlainSpaces.Provider value={false}><IconPicker icon={iconOf(it)} color="gray" pick={pick} /></PlainSpaces.Provider>
+        {it.has_own_icon && <button type="button" className="ch lt" onClick={() => pick(null)}>Use the usual icon</button>}
       </div>
     </>
   );
@@ -152,7 +185,7 @@ export function CanvasCard({ at, block }: { at: Conversation; block: Servo.Block
   const facts = canvases.all.find((it) => it.name === name);
   return (
     <button type="button" className="cvk" data-b={block.order} onClick={() => canvases.opens(name)}>
-      <span className="cvi"><Ui of={iconOf(facts ?? {})} size={15} /></span><b className="cut">{spelled(title)}</b><span style={{ flex: 1 }} /><Icon of="CHEV" />
+      <span className="cvi"><CanvasIcon of={facts ?? {}} /></span><b className="cut">{spelled(title)}</b><span style={{ flex: 1 }} /><Icon of="CHEV" />
     </button>
   );
 }

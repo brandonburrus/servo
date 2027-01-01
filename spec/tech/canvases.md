@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2027-01-01T00:00:00Z" }
 # Canvases
 
 **Status**: Pages and the canvases of plugins are built. Sites, attaching, notes, going back to an older version, and the views of MCP servers are planned, and marked so · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F68`, `F165`, `F53`) · **Decisions**: [ADR-0085](../adr/0085-pages-and-panels-share-one-locked-frame.md), [ADR-0182](../adr/0182-a-plugin-s-canvas-is-a-page-with-actions.md), [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F68`, `F165`, `F53`) · **Decisions**: [ADR-0085](../adr/0085-pages-and-panels-share-one-locked-frame.md), [ADR-0182](../adr/0182-a-plugin-s-canvas-is-a-page-with-actions.md), [ADR-0187](../adr/0187-each-canvas-keeps-its-own-copy-of-the-styles.md), [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)
 
 Some things are easier to see than to read: a chart, three layouts to choose from, a table that can be
 sorted, a board that somebody moves cards on. A canvas shows them beside the conversation.
@@ -42,6 +42,9 @@ This document has all of them but the browser, which has [its own](browser.md).
 
 - **Each is a tab of [the side panel](mac-app.md#the-panel)**, beside `Changes` and `Agents`, in the Mac app and the
   web interface alike. The tab in front has a × that closes it. What was in it stays.
+- **Each has an icon**, which the model (`--icon`) or its plugin (`icon`) gives it, and otherwise one for its kind. A click on the icon of the tab in
+  front, or a right click on any tab of a canvas, opens [the icons that a project can have](mac-app.md). What the owner chooses stays when the page
+  is replaced, until they go back to the usual one. It belongs to the canvas in this session.
 - **A `+` beside the tabs** lists what can be opened: canvases that were closed, and those of plugins. It is there
   when there is something to open.
 - **The conversation has a line for each**, where it was shown, and a click opens it. In the terminal and on other
@@ -67,7 +70,9 @@ the terminal alone has neither the command nor its line in the prompt. Only the 
 An agent cannot.
 
 ```text
-canvas show <file> [--name N] [--title T]   show an HTML file, or replace the page of that name
+canvas show <file> [--name N] [--title T] [--icon I] [--plain]
+                                            show an HTML file, or replace the page of that name
+canvas style [<name>]                       the CSS that each page gets, or the copy that one has
 canvas ls [<name>]                          the canvases, or what one of a plugin takes and can do
 canvas read <name>                          its text as it is now, its errors, its console, and what it keeps
 canvas close <name>
@@ -99,6 +104,32 @@ canvas do <name> <action> [flags]           an action of a plugin's canvas
 - **Exit codes**: `0` done, also when nobody saw it or the page has errors, `1` failed or refused, `2` used wrongly.
 - **They only touch the session**, so [`manual`](permissions.md) and `auto` do not decide about them. The exception is
   `do` with an action that is not marked `reads`, which is decided like any command that acts.
+
+### How a page looks
+
+A page that the model shows looks like the app, without any CSS of its own
+([ADR-0187](../adr/0187-each-canvas-keeps-its-own-copy-of-the-styles.md)). `plugins/canvas/style/servo.css` has the styles:
+
+- **Plain tags are styled**: text, lists, tables, forms, buttons, `details`, `dialog`, `progress`. A few classes add cards, rows, a grid, tags, notes, and
+  small charts of plain elements, and `<i class="icon-check">` is one of 34 icons. There is no script in it. `canvas style --help` lists all of it
+  for the model.
+- **All of it is in `@layer servo`**, so any rule of the page wins. Colors are variables that hold for light and dark.
+- **Each canvas has its own copy**, made when it is first shown. A page that replaces it uses that copy, and a later version of Servo does not
+  change it. The fonts are in it, cut down to western letters, so it does not follow the fonts that the owner chose for the app.
+- **`--plain` leaves it out**, for a page that is to look like something else.
+- **The page of a plugin gets nothing by itself.** Its author writes the styles beside it, `canvas style > board/servo.css`, and links to them. Pages
+  from a server and extensions for Copilot stay as they are.
+
+**Diagrams and charts**: in a page that has these styles, the app draws each `<pre class="mermaid">` as it draws
+[those of the conversation](mac-app.md), in a worker of its own, and the page gets a picture that only draws.
+
+- **The colors are those of the canvas's copy**, by name, so one drawing is right in light and in dark.
+- **A chart is as wide as its place**, and begins with teal and amber.
+- **The drawing is kept with the canvas**, so it is there at once the next time, and a later engine draws it no other way. At most 100 for each canvas
+  and 4 MB, where the oldest go first.
+- **When a script changes the text, it is drawn again.** The one before stays until then.
+- **One that cannot be drawn shows its text**, and is an error of the page, with what is wrong in it.
+- **`canvas show` answers once they are drawn**, within its 5 seconds.
 
 ### What a page can do
 
@@ -228,6 +259,7 @@ A plugin brings a page and what can be done with it. It is a tab like any other,
 ```ts
 const board = createCanvas<{ team?: string }>({
   name: "board",
+  icon: "list-checks",                   // of its tab
   about: "The team's tasks by state",
   page: "./board",                       // a folder with an index.html, or an HTML file
   input: { type: "object", properties: { team: { type: "string" } } },
@@ -358,9 +390,11 @@ These are calls of the [session connection](protocols.md#session-connection), in
 |---|---|---|---|
 | `sessions.open` and the start of a session | Surface | `canvases`: whether it can show them | As without |
 | `canvas.offer` | Surface | `is_withdrawn?` | `{}` |
-| `canvas.list` | Surface | none | For each: `name`, `kind` (`page` or `plugin`), `title`, `about?`, `version`, `versions`, `is_open` |
-| `canvas.get` | Surface | `name`, `version?` | `version`, `html`, `saved?`, `data?` |
+| `canvas.list` | Surface | none | For each: `name`, `kind` (`page` or `plugin`), `title`, `icon?`, `has_own_icon`, `about?`, `version`, `versions`, `is_open` |
+| `canvas.get` | Surface | `name`, `version?` | `version`, `html`, `styles?`, `drawings`, `saved?`, `data?` |
 | `canvas.keep` | Surface | `name`, `saved` | `{}` |
+| `canvas.keep_drawing` | Surface | `name`, `text`, `svg` | `{}` |
+| `canvas.set_icon` | Surface | `name`, `icon?` | `{}` |
 | `canvas.call` | Surface | `name`, `action`, `input` | `result` |
 | `canvas.open`, `canvas.close` | Surface | `name` | `{}`. `canvas.open` answers once the page is drawn |
 | `canvas.draw` | Host | `name`, `version` | `is_shown`, `errors` |
@@ -410,6 +444,7 @@ None of these is measured yet.
 |---|---|
 | Command, store, and bundle | `plugins/canvas/src/`: shown, replaced, closed, with and without a surface, a relative file, one from outside the folder, one that is guarded, the limits |
 | A plugin's canvas | `cli/src/outside/tests.rs`, and with a real program, page, and app in `app/page/e2e/canvas.test.ts` |
+| Styles, diagrams, and icons | `plugins/canvas/src/command/tests.rs`, `app/page/test/canvas-look.test.ts`, which also holds the help to what is there, and in the app in `app/page/e2e/canvas.test.ts` |
 | Frame | The ways out in `app/page/e2e/canvas.test.ts`, text with a script in a plugin's data, and the policy of both surfaces in `app/page/test/canvases.test.ts` |
 | What the owner sees | `app/page/e2e/screens-panel.test.ts`, and that each click answers at once in `app/page/e2e/feedback.test.ts` |
 | Planned | Attaching, notes, sites, and the standard's own example servers, each with its slice |

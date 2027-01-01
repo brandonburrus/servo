@@ -297,6 +297,9 @@ class Canvas:
     actions: Sequence[Callable[..., Any]] = ()
     #: The JSON Schema of what it can be opened with, when the types of `open` do not say enough.
     input: Optional[Mapping[str, Any]] = None
+    #: The icon of its tab, by its name in https://lucide.dev/icons, such as `rocket`. The app has
+    #: some three hundred of them, and its usual one for any other name.
+    icon: Optional[str] = None
     _open: Optional["_Function"] = field(default=None, init=False, repr=False)
     _actions: Dict[str, _Action] = field(default_factory=dict, init=False, repr=False)
 
@@ -322,6 +325,8 @@ class Canvas:
         }
         if self.page:
             offered["page"] = self.page
+        if self.icon:
+            offered["icon"] = self.icon
         return offered
 
 

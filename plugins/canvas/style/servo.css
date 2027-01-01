@@ -1,0 +1,187 @@
+/* Servo's styles for canvases, version 1. This is a copy that belongs to one canvas, so change what you like.
+   All of it is in a layer, so any rule of the page wins over it.
+   In it are parts of Geist, Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font), and of JetBrains Mono,
+   Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono), both under the SIL Open Font
+   License, Version 1.1 (https://openfontlicense.org). */
+@layer servo {
+  @font-face { font-family: Geist; src: url(geist.woff2); font-weight: 100 900 }
+  @font-face { font-family: "JetBrains Mono"; src: url(mono.woff2) }
+
+  :root {
+    color-scheme: light dark;
+    /* Servo draws the diagrams of a page that has this */
+    --servo: 1;
+    /* Grounds: the panel, what is set into it, a control, what is chosen */
+    --ground: light-dark(#f8f2e4, #1d1f22); --inset: light-dark(#fffcf4, #121315); --up: light-dark(#eee6d5, #2a2c30); --on: light-dark(#e4dac5, #37393e);
+    --ink: light-dark(#26221b, #e6e8ea); --dim: light-dark(#655e52, #a2a5a9); --hair: light-dark(rgb(74 55 20 / .12), rgb(255 255 255 / .08));
+    /* Meaning */
+    --accent: light-dark(#037d71, #5cb2aa); --main: light-dark(#06736a, #1e6d66); --link: light-dark(#006dc7, #46a3e3);
+    --ok: light-dark(#2b7c0e, #84bd5e); --need: light-dark(#a35200, #eab053); --bad: light-dark(#d5180e, #e36764);
+    /* Kinds, in this order: teal, blue, amber, purple, green, pink, red */
+    --c1: light-dark(#049a8b, #5cb2aa); --c2: light-dark(#0089fa, #46a3e3); --c3: light-dark(#d27400, #eab053); --c4: light-dark(#9747ff, #a078e1);
+    --c5: light-dark(#369c11, #84bd5e); --c6: light-dark(#f20dbd, #de5dba); --c7: light-dark(#f01b0f, #e3625e);
+    --text: Geist, system-ui, sans-serif; --code: "JetBrains Mono", ui-monospace, monospace;
+  }
+
+  /* Text */
+  *, ::before, ::after { box-sizing: border-box }
+  body { margin: 0; padding: 24px; background: var(--ground); color: var(--ink); font: 14px/20px var(--text); -webkit-font-smoothing: antialiased; overflow-wrap: break-word }
+  body > :first-child { margin-top: 0 }
+  h1, h2, h3 { margin: 0; font-weight: 600; text-wrap: balance }
+  h1 { font-size: 20px; line-height: 28px }
+  h2 { margin: 32px 0 12px; font-size: 16px; line-height: 24px }
+  h3 { font-size: 14px; line-height: 20px }
+  p { margin: 0 0 12px; text-wrap: pretty }
+  h1 + p, .bar:has(> h1) + p { margin: 4px 0 24px; color: var(--dim) }
+  article { max-width: 680px; font-size: 16px; line-height: 26px }
+  article p { margin-bottom: 16px }
+  ul, ol { margin: 0 0 16px; padding-left: 20px } li { margin: 4px 0 } li::marker { color: var(--dim) }
+  a { color: var(--link); text-decoration: none } a:hover { text-decoration: underline }
+  small, .dim { color: var(--dim) } small { font-size: 12px; line-height: 18px }
+  b, strong { font-weight: 600 }
+  hr { height: 1px; margin: 24px 0; border: 0; background: var(--hair) }
+  blockquote { margin: 0 0 16px; padding-left: 16px; border-left: 2px solid var(--on); color: var(--dim) }
+  code { padding: .14em .32em; border-radius: 6px; background: color-mix(in srgb, var(--ink) 9%, transparent); font: .84em var(--code) }
+  pre { margin: 0 0 16px; padding: 12px 16px; border-radius: 10px; background: var(--inset); font: 12px/21px var(--code); overflow-x: auto } pre code { padding: 0; background: none; font: inherit }
+  kbd { padding: 1px 6px; border-radius: 6px; background: var(--up); font: 12px/18px var(--text); color: var(--dim) }
+  mark { padding: 0 2px; border-radius: 3px; background: color-mix(in srgb, var(--need) 28%, transparent); color: inherit }
+  img, svg, video, canvas { max-width: 100% } figure { margin: 0 0 16px } figcaption { margin-top: 8px; color: var(--dim); font-size: 12px; line-height: 18px }
+
+  /* Controls */
+  button, .button, input, select, textarea { font: 13px/20px var(--text); color: var(--ink); accent-color: var(--accent) }
+  button, .button, select { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 32px; padding: 0 16px; border: 0; border-radius: 16px; background: var(--up); font-weight: 600; white-space: nowrap; cursor: pointer; transition: background-color 90ms linear, transform 140ms cubic-bezier(.2, .8, .2, 1) }
+  button:hover, .button:hover, select:hover { background: var(--on); text-decoration: none } button:active { transform: scale(.96) }
+  button.main { background: var(--main); color: #f2fbf9 } button.main:hover { background: color-mix(in srgb, var(--main) 92%, #fff) }
+  button.plain { background: none; font-weight: 400; color: var(--dim) } button.plain:hover { background: var(--up); color: var(--ink) }
+  button.danger { color: var(--bad) } button.small { height: 28px; padding: 0 12px }
+  button[aria-label] { width: 32px; padding: 0 } button.small[aria-label] { width: 28px }
+  :disabled { opacity: .45; cursor: default; pointer-events: none }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+  input:where(:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file])), textarea { width: 100%; height: 32px; padding: 0 12px; border: 0; border-radius: 16px; background: var(--up) }
+  textarea { display: block; height: auto; min-height: 76px; padding: 8px 12px; border-radius: 14px; resize: vertical; field-sizing: content } ::placeholder { color: var(--dim); opacity: 1 }
+  select { appearance: none; justify-content: start; padding-right: 32px; background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(-45deg, transparent 50%, var(--dim) 50%); background-position: right 17px center, right 12.5px center; background-size: 5px 5px; background-repeat: no-repeat; font-weight: 400 }
+  label { display: block } label:has(> :is([type=checkbox], [type=radio])) { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer }
+  label > :is(input, select, textarea):not([type=checkbox], [type=radio]) { margin-top: 6px }
+  [type=checkbox], [type=radio] { appearance: none; display: grid; place-items: center; flex: none; width: 16px; height: 16px; margin: 0; border-radius: 5px; box-shadow: inset 0 0 0 1.5px var(--dim); cursor: pointer } [type=radio] { border-radius: 50% }
+  :is([type=checkbox], [type=radio]):checked { background: var(--main); box-shadow: none }
+  [type=checkbox]:checked::before { content: ""; width: 9px; height: 5px; margin-top: -2px; border: solid #fff; border-width: 0 0 1.5px 1.5px; rotate: -45deg } [type=radio]:checked::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #fff }
+  [role=switch] { width: 40px; height: 24px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 20%, transparent); box-shadow: none; justify-items: start; transition: background-color 140ms linear }
+  [role=switch]::before, [role=switch]:checked::before { content: ""; width: 20px; height: 20px; margin: 0 2px; border: 0; border-radius: 50%; background: #fff; rotate: none; transition: transform 160ms cubic-bezier(.2, .8, .2, 1) } [role=switch]:checked::before { transform: translateX(16px) }
+  [type=range] { appearance: none; display: block; margin: 0; width: 100%; height: 24px; background: linear-gradient(var(--up) 0 0) center / 100% 6px no-repeat; border-radius: 3px; cursor: pointer }
+  [type=range]::-webkit-slider-thumb { appearance: none; width: 20px; height: 20px; border-radius: 50%; background: light-dark(var(--main), #e6e8ea) } [type=range]::-moz-range-thumb { width: 20px; height: 20px; border: 0; border-radius: 50%; background: light-dark(var(--main), #e6e8ea) }
+  progress, meter { appearance: none; display: block; width: 100%; height: 8px; border: 0; border-radius: 4px; background: var(--up); overflow: hidden }
+  progress::-webkit-progress-bar, meter::-webkit-meter-bar { border: 0; border-radius: 4px; background: var(--up) } progress::-webkit-progress-value, meter::-webkit-meter-optimum-value { border-radius: 4px; background: var(--c1) } progress::-moz-progress-bar { background: var(--c1) }
+
+  /* Tables and lists. Numbers go right. */
+  table { width: 100%; margin: 0 0 16px; border-collapse: collapse; font-variant-numeric: tabular-nums }
+  th { padding: 0 16px 8px 0; color: var(--dim); font-size: 13px; font-weight: 600; text-align: left } td { padding: 8px 16px 8px 0; border-top: 1px solid var(--hair); vertical-align: top } :is(th, td):last-child { padding-right: 0 }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap } caption { padding-bottom: 8px; text-align: left; color: var(--dim) }
+  tbody tr[aria-selected=true] { background: var(--on) }
+  .rows { margin: 0; padding: 0; list-style: none } .rows > * { display: flex; align-items: center; gap: 12px; min-height: 48px; margin: 0; padding: 8px 0 } .rows > * + * { border-top: 1px solid var(--hair) }
+  .rows > * > :first-child:not(i, input, .tag) , .grow { flex: 1; min-width: 0 } .rows small { display: block }
+
+  /* Parts */
+  .card { display: block; padding: 16px; border-radius: 18px; background: var(--inset) } .card.rows, .card > .rows:only-child { padding-block: 0 } .card > :last-child { margin-bottom: 0 }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px } .bar > :is(h1, h2, h3) { flex: 1; margin: 0 }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(var(--min, 200px), 100%), 1fr)); gap: 16px } .stack { display: grid; gap: 16px }
+  .stat { display: block } .stat b { display: block; font-size: 28px; line-height: 36px; font-variant-numeric: tabular-nums }
+  .segs { position: relative; display: inline-flex; padding: 2px; border-radius: 16px; background: var(--up) } .segs > * { display: inline-flex; align-items: center; min-height: 0; height: 28px; padding: 0 12px; border-radius: 14px; background: none; font: 600 13px/20px var(--text); color: var(--ink); white-space: nowrap; cursor: pointer }
+  .segs input { position: absolute; opacity: 0; width: 1px; height: 1px } .segs > :is([aria-pressed=true], [aria-selected=true], :has(:checked)) { background: var(--on) } .segs > :has(:focus-visible) { outline: 2px solid var(--accent) }
+  .card .segs > :has(:checked), .card .segs > [aria-pressed=true] { background: var(--on) }
+  .tag { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border-radius: 10px; background: var(--up); font-size: 12px; line-height: 18px; white-space: nowrap }
+  .ok { --is: var(--ok) } .need { --is: var(--need) } .bad { --is: var(--bad) } .work { --is: var(--accent) }
+  i:is(.ok, .need, .bad, .work) { color: var(--is) } .tag:is(.ok, .need, .bad, .work)::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--is) }
+  .note { display: flex; gap: 8px; margin: 0 0 16px; padding: 10px 14px; border-radius: 14px; background: color-mix(in srgb, var(--is, transparent) 7%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--is, var(--hair)) 48%, transparent) } .note > i { margin-top: 2px; color: var(--is, var(--dim)) }
+  .empty { padding: 48px 24px; color: var(--dim); text-align: center }
+  details { border-top: 1px solid var(--hair) } details:last-of-type { border-bottom: 1px solid var(--hair) } summary { display: flex; align-items: center; gap: 8px; min-height: 40px; font-weight: 600; cursor: pointer; list-style: none } summary::-webkit-details-marker { display: none } summary::before { content: ""; width: 5px; height: 5px; margin: 0 4px 0 3px; border: solid var(--dim); border-width: 1.5px 1.5px 0 0; rotate: 45deg; transition: rotate 160ms } details[open] > summary::before { rotate: 135deg } details > :not(summary) { margin-left: 20px }
+  dialog { width: min(440px, calc(100vw - 48px)); padding: 20px; border: 0; border-radius: 18px; background: light-dark(#fffcf4, #232529); color: inherit; box-shadow: inset 0 0 0 1px var(--hair), 0 10px 28px -12px rgb(0 0 0 / .5) } dialog::backdrop { background: rgb(0 0 0 / .4) } dialog .bar { justify-content: end; margin-top: 20px }
+
+  /* Charts made of HTML. --v is a share from 0 to 1, --c a color. A column is grey, and .on is the one that matters. */
+  .columns { display: flex; align-items: end; gap: 4px; height: var(--height, 140px) } .columns > * { flex: 1; min-width: 2px; height: calc(var(--v) * 100%); min-height: 2px; border-radius: 4px 4px 2px 2px; background: var(--c, color-mix(in srgb, var(--ink) 20%, transparent)); transition: height 260ms cubic-bezier(.32, .72, 0, 1) }
+  .columns > .on { --c: var(--accent) }
+  .share { display: block; height: 8px; border-radius: 4px; background: linear-gradient(var(--c, var(--c1)) 0 0) 0 / calc(var(--v) * 100%) no-repeat, var(--up) }
+  .axis { display: flex; justify-content: space-between; margin-top: 8px; color: var(--dim); font-size: 12px; line-height: 18px } .key { display: inline-flex; align-items: center; gap: 6px } .key::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--c1)) }
+
+  /* Diagrams and charts. Servo draws <pre class="mermaid"> with the engine of the app, and these are the colors. */
+  pre.mermaid { padding: 0; border-radius: 0; background: none; font: 13px/20px var(--text); color: var(--ink); --under: var(--ground); --faint: color-mix(in srgb, var(--dim) 55%, var(--under)); --s0: var(--link); --s1: var(--ok); --s2: var(--need); --s3: light-dark(#6d3be8, #a078e1); --s4: var(--accent); --s5: light-dark(#c23c00, #e57c54); --kt: light-dark(#037a6e, #5cb2aa); --kf: var(--link); --kv: light-dark(#2b7c0e, #90c86a); --kn: light-dark(#6d3be8, #9c88e3); --ka: var(--dim); --mermaid-fontFamily:var(--text);--mermaid-background:transparent;--mermaid-textColor:var(--ink);--mermaid-primaryTextColor:var(--ink);--mermaid-nodeTextColor:var(--ink);--mermaid-titleColor:var(--ink);--mermaid-mainBkg:transparent;--mermaid-nodeBorder:var(--dim);--mermaid-lineColor:var(--dim);--mermaid-arrowheadColor:var(--dim);--mermaid-edgeLabelBackground:var(--under);--mermaid-flowchartEdgeLabelColor:var(--ink);--mermaid-erEdgeLabelColor:var(--ink);--mermaid-erMarkerFill:var(--under);--mermaid-clusterBkg:transparent;--mermaid-clusterBorder:var(--faint);--mermaid-noteBkgColor:var(--under);--mermaid-noteBorderColor:var(--faint);--mermaid-noteTextColor:var(--ink);--mermaid-gridColor:var(--hair);--mermaid-sectionBkgColor:transparent;--mermaid-altSectionBkgColor:transparent;--mermaid-doneTaskBkgColor:var(--faint);--mermaid-doneTaskBorderColor:transparent;--mermaid-activeTaskBkgColor:var(--accent);--mermaid-activeTaskBorderColor:transparent;--mermaid-critBkgColor:var(--bad);--mermaid-critBorderColor:transparent;--mermaid-taskBkgColor:var(--dim);--mermaid-taskBorderColor:transparent;--mermaid-taskTextColor:var(--under);--mermaid-taskTextDarkColor:var(--under);--mermaid-pieStrokeColor:var(--under);--mermaid-pieOuterStrokeColor:transparent;--mermaid-commitLabelColor:var(--dim);--mermaid-commitLabelBackground:var(--under) }
+  .card pre.mermaid { --under: var(--inset) }
+  .mermaid > svg { display: block; margin: 0 auto; max-width: none } .mermaid > svg:is(.m-pie, [class*=pie], [class*=quadrant], [class*=xychart]) { max-width: 100%; height: auto }
+  .mermaid > svg[class*=xychart] { width: 100% } .mermaid > svg[class*=pie] { max-width: min(100%, 400px) }
+  .mermaid [class*=bar-plot] rect { rx: 4px }
+  .mermaid>svg{display:block;max-width:none;user-select:text;-webkit-user-select:text}
+  .mermaid .t-step,.mermaid .t-info,.mermaid .t-s0{fill:var(--s0)}.mermaid .t-terminal,.mermaid .t-good,.mermaid .t-s1{fill:var(--s1)}.mermaid .t-decision,.mermaid .t-caution,.mermaid .t-s2{fill:var(--s2)}
+  .mermaid .t-other,.mermaid .t-s3{fill:var(--s3)}.mermaid .t-store,.mermaid .t-s4{fill:var(--s4)}.mermaid .t-s5{fill:var(--s5)}.mermaid .t-bad{fill:var(--bad)}.mermaid .t-line{fill:var(--dim)}
+  .mermaid .t-type{fill:var(--kt)}.mermaid .t-function{fill:var(--kf)}.mermaid .t-variable{fill:var(--kv)}.mermaid .t-constant{fill:var(--kn)}.mermaid .t-delimiter{fill:var(--ka)}
+  .mermaid .m-cluster-label:not([class*="t-s"]),.mermaid .m-labelText,.mermaid .m-loopText,.mermaid .m-sectionTitle,.mermaid .m-section-label,.mermaid .m-branchLabel text{fill:var(--dim);font-weight:600}
+  .mermaid .m-pieTitleText,.mermaid .m-titleText,.mermaid .m-journey-title,.mermaid .m-timeline-title,.mermaid .m-chart-title text,.mermaid .m-title text{fill:var(--ink);font-weight:600}
+  .mermaid .m-edgeLabel rect{stroke:none;fill:var(--under)}
+  .mermaid :where(svg:not(.m-mermaid-sankey)) .m-node>:is(rect,polygon,circle,path,ellipse){fill:var(--under);stroke:var(--dim)}.mermaid .m-node>path[fill=none],.mermaid .m-node>circle[fill=none]{fill:none}.mermaid .m-node>rect:not([rx],.m-outer-path){rx:9px}.mermaid .m-node.m-note>rect{stroke:var(--faint)}
+  .mermaid .m-node .m-state-start,.mermaid .m-node .m-end-state-inner{fill:var(--s1);stroke:none}.mermaid .m-node .m-state-end{fill:none;stroke:var(--s1)}
+  .mermaid .m-node [class*=m-row-rect]>rect{fill:none}
+  .mermaid .m-edgePaths .m-edge>path:not(.m-marker){stroke:var(--dim)}.mermaid .m-flowchart-link>.m-marker{fill:var(--dim)}
+  .mermaid .m-cluster>rect,.mermaid .m-statediagram-cluster>rect{fill:none;stroke:var(--faint);rx:12px}.mermaid .m-statediagram-cluster>.m-inner{stroke:none}
+  .mermaid rect.m-actor{fill:none;stroke:var(--dim);rx:9px;ry:9px}.mermaid .m-actor-man>g{fill:none;stroke:var(--dim)}.mermaid .m-actor-line{stroke:var(--faint);stroke-dasharray:3 4}
+  .mermaid .m-message>:is(line,path){stroke:var(--dim)}.mermaid .m-message>.m-arrowhead{fill:var(--dim);stroke:var(--dim)}.mermaid .m-messageText{fill:var(--ink)}
+  .mermaid .m-sequenceNumberCircle{fill:var(--dim)}.mermaid .m-sequenceNumber{fill:var(--under)}
+  .mermaid .m-activations rect{fill:var(--under);stroke:var(--dim)}.mermaid .m-loopLine{stroke:var(--faint)}.mermaid .m-labelBox{fill:var(--under);stroke:var(--faint)}.mermaid rect.m-note{rx:7px}
+  .mermaid .m-doneText0,.mermaid .m-doneText1{fill:var(--ink)}
+  .mermaid .m-pieCircle{opacity:1}.mermaid .m-slice{fill:var(--under);font-weight:600}
+  .mermaid .m-branch{stroke:var(--faint)}.mermaid .m-branchLabelBkg{fill:none}.mermaid .m-commit-arrows .m-arrow{stroke:var(--dim);stroke-width:2.5px}.mermaid .m-commit{fill:var(--s1);stroke:var(--s1)}.mermaid .m-commit-merge.m-commit{fill:var(--under);stroke:var(--s1)}
+  .mermaid .m-mindmap-edges .m-edge{stroke:var(--dim);stroke-width:1.4px}.mermaid .m-mindmap-node .m-node-bkg{fill:none}.mermaid .m-mindmap-node>line{stroke:none}
+  .mermaid .m-section-root .m-node-bkg{stroke:var(--dim);stroke-width:1.4px}.mermaid .m-section-root text{fill:var(--s1)}
+  .mermaid .m-section-0 .m-mindmap-node-label,.mermaid .m-section-6 .m-mindmap-node-label{fill:var(--s0)}.mermaid .m-section-1 .m-mindmap-node-label,.mermaid .m-section-7 .m-mindmap-node-label{fill:var(--s1)}.mermaid .m-section-2 .m-mindmap-node-label,.mermaid .m-section-8 .m-mindmap-node-label{fill:var(--s2)}
+  .mermaid .m-section-3 .m-mindmap-node-label,.mermaid .m-section-9 .m-mindmap-node-label{fill:var(--s3)}.mermaid .m-section-4 .m-mindmap-node-label,.mermaid .m-section-10 .m-mindmap-node-label{fill:var(--s4)}.mermaid .m-section-5 .m-mindmap-node-label,.mermaid .m-section-11 .m-mindmap-node-label{fill:var(--s5)}
+  .mermaid .m-timeline-node .m-node-bkg{fill:var(--under);stroke:var(--dim);stroke-width:1.4px}.mermaid .m-timeline-node>line{stroke:none}.mermaid .m-taskWrapper text{fill:var(--s0)}
+  .mermaid .m-eventWrapper .m-node-bkg{stroke:var(--faint)}.mermaid .m-eventWrapper text{fill:var(--ink)}.mermaid .m-lineWrapper line{stroke:var(--faint)}.mermaid .m-lineWrapper path{fill:var(--dim)}
+  .mermaid .m-journey-section rect,.mermaid g.m-task>rect{fill:var(--under);stroke:var(--faint)}.mermaid .m-task-line{stroke:var(--faint)}
+  .mermaid g.m-task .m-face{fill:var(--under);stroke:currentColor}.mermaid g.m-task .m-eye,.mermaid g.m-task .m-mouth{stroke:currentColor}.mermaid g.m-task .m-eye,.mermaid g.m-task .m-mouth:not([fill=none]){fill:currentColor}
+  .mermaid g.m-task.t-good{color:var(--s1)}.mermaid g.m-task.t-caution{color:var(--s2)}.mermaid g.m-task.t-bad{color:var(--bad)}.mermaid .m-activity-line{stroke:var(--dim)}.mermaid .m-activity .m-arrowhead{fill:var(--dim)}
+  .mermaid .m-legend-entry circle,.mermaid .m-task circle[class*=m-actor]{stroke:none}
+  .mermaid .m-actor-0{fill:var(--s0)}.mermaid .m-actor-1{fill:var(--s1)}.mermaid .m-actor-2{fill:var(--s2)}.mermaid .m-actor-3{fill:var(--s3)}.mermaid .m-actor-4{fill:var(--s4)}.mermaid .m-actor-5{fill:var(--s5)}
+  .mermaid .m-bottom-axis path,.mermaid .m-left-axis path{stroke:var(--dim)}.mermaid .m-bottom-axis text,.mermaid .m-left-axis text{fill:var(--dim)}
+  .mermaid .m-quadrant rect{fill:none}.mermaid .m-border line{stroke:var(--faint)}.mermaid .m-data-point circle{fill:var(--s3)}.mermaid .m-data-point text{fill:var(--ink)}.mermaid .m-labels text{fill:var(--dim)}
+  .mermaid .m-radarGraticule{fill:none;stroke:var(--faint)}.mermaid .m-radarAxisLine{stroke:var(--faint)}
+  .mermaid .m-radarCurve-0,.mermaid .m-radarLegendBox-0{fill:var(--s0);stroke:var(--s0)}.mermaid .m-radarCurve-1,.mermaid .m-radarLegendBox-1{fill:var(--s1);stroke:var(--s1)}.mermaid .m-radarCurve-2,.mermaid .m-radarLegendBox-2{fill:var(--s2);stroke:var(--s2)}.mermaid .m-radarCurve-3,.mermaid .m-radarLegendBox-3{fill:var(--s3);stroke:var(--s3)}.mermaid .m-radarCurve-4,.mermaid .m-radarLegendBox-4{fill:var(--s4);stroke:var(--s4)}.mermaid .m-radarCurve-5,.mermaid .m-radarLegendBox-5{fill:var(--s5);stroke:var(--s5)}.mermaid [class*=m-radarCurve]{fill-opacity:.12}
+  .mermaid .m-packetBlock{fill:none;stroke:var(--faint)}.mermaid .m-packetByte{fill:var(--dim)}
+  .mermaid .m-treemapSection>rect,.mermaid .m-treemapLeaf{fill:none;stroke:var(--faint);stroke-opacity:1}.mermaid .m-treemapSectionValue,.mermaid .m-treemapValue{fill:var(--dim)}.mermaid .m-treemapSectionLabel{font-weight:600}
+  .mermaid .m-kanban-priority[stroke=red],.mermaid .m-kanban-priority[stroke=orange]{stroke:var(--bad)}.mermaid .m-kanban-priority[stroke=blue],.mermaid .m-kanban-priority[stroke=lightblue]{stroke:var(--s1)}
+  .mermaid .m-c4-shape .m-label-container{fill:var(--under);stroke:var(--dim)}.mermaid .m-c4-shape .m-c4-type{fill:var(--dim)}.mermaid .m-c4-shape .m-c4-descr{fill:var(--ink)}.mermaid .m-c4-rel{stroke:var(--dim)}.mermaid .m-c4-relation>.m-marker{fill:var(--dim)}
+
+  /* Icons: an i with the class icon-check, for one */
+  [class*=icon-] { display: inline-block; flex: none; width: 16px; height: 16px; background: currentColor; mask: var(--i) center / 16px no-repeat; vertical-align: -3px }
+  .icon-check { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 8.4 3.2 3.2L13 4.8'/%3E%3C/svg%3E") }
+  .icon-x { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 4.5 7 7M11.5 4.5l-7 7'/%3E%3C/svg%3E") }
+  .icon-plus { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.33 8h9.33M8 3.33v9.33'/%3E%3C/svg%3E") }
+  .icon-search { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11.5 7a4.5 4.5 0 1 1-9 0a4.5 4.5 0 0 1 9 0M10.5 10.5l3.3 3.3'/%3E%3C/svg%3E") }
+  .icon-chevron-down { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4l4 -4'/%3E%3C/svg%3E") }
+  .icon-chevron-right { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 3.5 4.5 4.5L6 12.5'/%3E%3C/svg%3E") }
+  .icon-arrow-right { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.33 8h9.33M8 3.33l4.67 4.67l-4.67 4.67'/%3E%3C/svg%3E") }
+  .icon-arrow-up-down { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 10.67l-2.67 2.67l-2.67 -2.67M11.33 13.33V2.67M2 5.33l2.67 -2.67l2.67 2.67M4.67 2.67v10.67'/%3E%3C/svg%3E") }
+  .icon-copy { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.67 5.33h6.67a1.33 1.33 0 0 1 1.33 1.33v6.67a1.33 1.33 0 0 1 -1.33 1.33h-6.67a1.33 1.33 0 0 1 -1.33 -1.33v-6.67a1.33 1.33 0 0 1 1.33 -1.33M2.67 10.67c-0.73 0 -1.33 -0.6 -1.33 -1.33V2.67c0 -0.73 0.6 -1.33 1.33 -1.33h6.67c0.73 0 1.33 0.6 1.33 1.33'/%3E%3C/svg%3E") }
+  .icon-pencil { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14.12 4.54a0.67 0.67 0 0 0 -2.66 -2.66L2.56 10.78a1.33 1.33 0 0 0 -0.33 0.55l-0.88 2.9a0.33 0.33 0 0 0 0.42 0.41l2.9 -0.88a1.33 1.33 0 0 0 0.55 -0.33zM10 3.33l2.67 2.67'/%3E%3C/svg%3E") }
+  .icon-trash { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.67 7.33v4M9.33 7.33v4M12.67 4v9.33a1.33 1.33 0 0 1 -1.33 1.33H4.67a1.33 1.33 0 0 1 -1.33 -1.33V4M2 4h12M5.33 4V2.67a1.33 1.33 0 0 1 1.33 -1.33h2.67a1.33 1.33 0 0 1 1.33 1.33v1.33'/%3E%3C/svg%3E") }
+  .icon-download { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 10V2M14 10v2.67a1.33 1.33 0 0 1 -1.33 1.33H3.33a1.33 1.33 0 0 1 -1.33 -1.33v-2.67M4.67 6.67l3.33 3.33l3.33 -3.33'/%3E%3C/svg%3E") }
+  .icon-external-link { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 2h4v4M6.67 9.33L14 2M12 8.67v4a1.33 1.33 0 0 1 -1.33 1.33H3.33a1.33 1.33 0 0 1 -1.33 -1.33V5.33a1.33 1.33 0 0 1 1.33 -1.33h4'/%3E%3C/svg%3E") }
+  .icon-refresh-cw { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 8a6 6 0 0 1 6 -6a6.5 6.5 0 0 1 4.49 1.83L14 5.33M14 2v3.33h-3.33M14 8a6 6 0 0 1 -6 6a6.5 6.5 0 0 1 -4.49 -1.83L2 10.67M5.33 10.67H2v3.33'/%3E%3C/svg%3E") }
+  .icon-file { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 14.67a1.33 1.33 0 0 1 -1.33 -1.33V2.67a1.33 1.33 0 0 1 1.33 -1.33h5.33a1.6 1.6 0 0 1 1.14 0.47l2.39 2.39A1.6 1.6 0 0 1 13.33 5.33v8a1.33 1.33 0 0 1 -1.33 1.33zM9.33 1.33v3.33a0.67 0.67 0 0 0 0.67 0.67h3.33'/%3E%3C/svg%3E") }
+  .icon-folder { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13.33 13.33a1.33 1.33 0 0 0 1.33 -1.33V5.33a1.33 1.33 0 0 0 -1.33 -1.33h-5.27a1.33 1.33 0 0 1 -1.13 -0.6L6.4 2.6A1.33 1.33 0 0 0 5.29 2H2.67a1.33 1.33 0 0 0 -1.33 1.33v8.67a1.33 1.33 0 0 0 1.33 1.33Z'/%3E%3C/svg%3E") }
+  .icon-git-branch { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 4a6 6 0 0 0 -6 6V2M10 4a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M2 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0'/%3E%3C/svg%3E") }
+  .icon-git-pull-request { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M2 4a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M8.67 4h2a1.33 1.33 0 0 1 1.33 1.33v4.67M4 6L4 14'/%3E%3C/svg%3E") }
+  .icon-terminal { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 12.67h5.33M2.67 11.33l4 -4l-4 -4'/%3E%3C/svg%3E") }
+  .icon-code { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.67 12l4 -4l-4 -4M5.33 4l-4 4l4 4'/%3E%3C/svg%3E") }
+  .icon-clock { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.33 8a6.67 6.67 0 1 0 13.33 0a6.67 6.67 0 1 0 -13.33 0M8 4v4l2.67 1.33'/%3E%3C/svg%3E") }
+  .icon-calendar-clock { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.67 1.33v2M11.33 10.33v1.13l0.67 0.42M14 5.96V3.33a1.33 1.33 0 0 0 -1.33 -1.33H3.33a1.33 1.33 0 0 0 -1.33 1.33v9.33a1.33 1.33 0 0 0 1.33 1.33h2.62M2 6h6.58M5.33 1.33v2M8 11.33a3.33 3.33 0 1 0 6.67 0a3.33 3.33 0 1 0 -6.67 0'/%3E%3C/svg%3E") }
+  .icon-bell { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.85 14a1.33 1.33 0 0 0 2.31 0M2.17 10.22A0.67 0.67 0 0 0 2.67 11.33h10.67a0.67 0.67 0 0 0 0.49 -1.12C12.94 9.3 12 8.33 12 5.33A4 4 0 0 0 4 5.33c0 3 -0.94 3.97 -1.83 4.88'/%3E%3C/svg%3E") }
+  .icon-pin { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 11.33v3.33M6 7.17a1.33 1.33 0 0 1 -0.74 1.19l-1.19 0.6A1.33 1.33 0 0 0 3.33 10.16V10.67a0.67 0.67 0 0 0 0.67 0.67h8a0.67 0.67 0 0 0 0.67 -0.67v-0.51a1.33 1.33 0 0 0 -0.74 -1.19l-1.19 -0.6A1.33 1.33 0 0 1 10 7.17V4.67a0.67 0.67 0 0 1 0.67 -0.67a1.33 1.33 0 0 0 0 -2.67H5.33a1.33 1.33 0 0 0 0 2.67a0.67 0.67 0 0 1 0.67 0.67z'/%3E%3C/svg%3E") }
+  .icon-ellipsis { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.33 8a0.67 0.67 0 1 0 1.33 0a0.67 0.67 0 1 0 -1.33 0M12 8a0.67 0.67 0 1 0 1.33 0a0.67 0.67 0 1 0 -1.33 0M2.67 8a0.67 0.67 0 1 0 1.33 0a0.67 0.67 0 1 0 -1.33 0'/%3E%3C/svg%3E") }
+  .icon-settings { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.45 2.76a1.56 1.56 0 0 1 3.11 0a1.56 1.56 0 0 0 2.21 1.28a1.56 1.56 0 0 1 1.55 2.69a1.56 1.56 0 0 0 0 2.55a1.56 1.56 0 0 1 -1.55 2.69a1.56 1.56 0 0 0 -2.21 1.28a1.56 1.56 0 0 1 -3.11 0a1.56 1.56 0 0 0 -2.21 -1.28a1.56 1.56 0 0 1 -1.55 -2.69a1.56 1.56 0 0 0 0 -2.55A1.56 1.56 0 0 1 4.23 4.03a1.56 1.56 0 0 0 2.21 -1.28M6 8a2 2 0 1 0 4 0a2 2 0 1 0 -4 0'/%3E%3C/svg%3E") }
+  .icon-circle-check { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.33 8a6.67 6.67 0 1 0 13.33 0a6.67 6.67 0 1 0 -13.33 0M10.67 6l-3.67 3.67L5.33 8'/%3E%3C/svg%3E") }
+  .icon-circle-x { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.33 8a6.67 6.67 0 1 0 13.33 0a6.67 6.67 0 1 0 -13.33 0M10 6l-4 4M6 6l4 4'/%3E%3C/svg%3E") }
+  .icon-triangle-alert { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14.49 12l-5.33 -9.33a1.33 1.33 0 0 0 -2.32 0l-5.33 9.33A1.33 1.33 0 0 0 2.67 14h10.67a1.33 1.33 0 0 0 1.15 -2M8 6v2.67M8 11.33h.01'/%3E%3C/svg%3E") }
+  .icon-lightbulb { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 9.33c0.13 -0.67 0.47 -1.13 1 -1.67c0.67 -0.6 1 -1.47 1 -2.33A4 4 0 0 0 4 5.33c0 0.67 0.13 1.47 1 2.33c0.47 0.47 0.87 1 1 1.67M6 12h4M6.67 14.67h2.67'/%3E%3C/svg%3E") }
+  .icon-lock-keyhole { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.33 10.67a0.67 0.67 0 1 0 1.33 0a0.67 0.67 0 1 0 -1.33 0M3.33 6.67h9.33a1.33 1.33 0 0 1 1.33 1.33v5.33a1.33 1.33 0 0 1 -1.33 1.33h-9.33a1.33 1.33 0 0 1 -1.33 -1.33v-5.33a1.33 1.33 0 0 1 1.33 -1.33M4.67 6.67V4.67a3.33 3.33 0 0 1 6.67 0v2'/%3E%3C/svg%3E") }
+  .icon-globe { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.33 8a6.67 6.67 0 1 0 13.33 0a6.67 6.67 0 1 0 -13.33 0M8 1.33a9.67 9.67 0 0 0 0 13.33a9.67 9.67 0 0 0 0 -13.33M1.33 8h13.33'/%3E%3C/svg%3E") }
+  .icon-users { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.67 14v-1.33a2.67 2.67 0 0 0 -2.67 -2.67H4a2.67 2.67 0 0 0 -2.67 2.67v1.33M10.67 2.09a2.67 2.67 0 0 1 0 5.16M14.67 14v-1.33a2.67 2.67 0 0 0 -2 -2.58M3.33 4.67a2.67 2.67 0 1 0 5.33 0a2.67 2.67 0 1 0 -5.33 0'/%3E%3C/svg%3E") }
+  .icon-zap { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.61 2.67a1 1 0 0 0 -1.65 -1.04l-6 6A1 1 0 0 0 3.67 9.33h2.67a0.33 0.33 0 0 1 0.31 0.44L5.39 13.33a1 1 0 0 0 1.65 1.04l6 -6A1 1 0 0 0 12.33 6.67h-2.66a0.33 0.33 0 0 1 -0.31 -0.44z'/%3E%3C/svg%3E") }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important } }
+}
