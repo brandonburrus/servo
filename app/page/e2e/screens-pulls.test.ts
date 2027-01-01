@@ -433,3 +433,28 @@ test("the menu of a project low in the window stands above its button, where a s
   await page.size(1440, 900);
   expect(Math.round(top - menu!.bottom)).toBe(6);
 });
+
+test("a link to a pull request is its number in a sentence, and a row on a line of its own", async () => {
+  await open("scene=links&github=servo");
+  await until("the rows say how they stand", () => [...document.querySelectorAll(".lkr")].some((it) => it.textContent!.includes("3 of 5 checks")));
+  expect(await texts(".lkp")).toEqual(["#409", "#409", "tools#12", "#407"]);
+  expect(await texts(".lkr")).toEqual(["Limit requests per API key #412 1 failed +44 −2", "Log slow queries #405 3 of 5 checks +1 −0", "Update 5 packages website#88", "Say when a webhook delivery is given up #401 Merged +1 −0"]);
+  await isLevel("links to pull requests", true);
+  await page.move(await page.run(() => {
+    const box = document.querySelectorAll(".lkp")[1]!.getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  }));
+  await until("the card opens", () => !!document.querySelector(".lkc dl"));
+  expect((await texts(".lkc"))[0]).toContain("Waits for your review");
+  await isLevel("the card of a link to a pull request", true);
+  await click(".lkr", "Log slow queries");
+  await until("it is in the panel", () => document.querySelector("aside .prt")?.textContent?.includes("#405") ?? false);
+});
+
+test("without a sign-in to GitHub, links to pull requests stay small", async () => {
+  await open("scene=links&github=out");
+  await wait(300);
+  expect(await texts(".lkr")).toEqual([]);
+  expect((await texts(".lkp")).length).toBe(8);
+  await isLevel("links to pull requests without a sign-in", true);
+});

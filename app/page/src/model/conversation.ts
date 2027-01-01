@@ -1823,6 +1823,16 @@ export class Conversation extends Store {
   get repository(): Pulls {
     return this.desk.pullsOf(this.root);
   }
+  /** Those of the repository `name`, its own first. */
+  pullsIn(name: string): Pulls | null {
+    const own = this.repository;
+    return own.isShown && own.name?.toLowerCase() === name.toLowerCase() ? own : this.desk.pullsIn(name);
+  }
+  /** Show one of its repository in the panel. */
+  showsPull(number: number) {
+    this.pulls.show(number);
+    this.showPanel(true, "Pull requests");
+  }
   /** The name that GitHub knows the owner by. */
   get me() {
     return this.desk.me;

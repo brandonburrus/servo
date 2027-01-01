@@ -470,8 +470,7 @@ export function PullRows({ at, here, isSeeking, close }: { at: Conversation; her
   const number = pull && isPending(pull.state) && (own?.pull || at.mergeOf(pull.number)) ? pull.number : undefined;
   const shows = (one: PullMark) => () => {
     close();
-    at.pulls.show(one.number);
-    at.showPanel(true, "Pull requests");
+    at.showsPull(one.number);
   };
   const makes = (isOn: boolean) => () => {
     close();
@@ -517,10 +516,7 @@ export function usePullHere(at: Conversation): { pull: PullMark | null; isMaking
   if (!at.repository.isShown || at.isNew || at.inside || (!pull && !(at.branch && (it.hasWork || it.isMaking)))) return null;
   return pull ? {
     pull, isMaking: false, name: `Show pull request #${pull.number}`, icon: lookOf(pull.state).icon,
-    go: () => {
-      at.pulls.show(pull.number);
-      at.showPanel(true, "Pull requests");
-    },
+    go: () => at.showsPull(pull.number),
   } : { pull, isMaking: it.isMaking, name: nameFor(it.isDraft), icon: iconFor(it.isDraft), go: () => void it.make() };
 }
 

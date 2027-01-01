@@ -37,4 +37,4 @@ change the state where it is shown, between draft, open, and closed.
 
 ## Related
 
-[Calls about workspaces](../tech/rpc.md#about-workspaces) · [The pull requests view](../tech/mac-app.md#the-pull-requests-view) · `S1158`
+[Calls about workspaces](../tech/rpc.md#about-workspaces) · [The pull requests view](../tech/mac-app.md#the-pull-requests-view) · `S1161`
