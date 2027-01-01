@@ -54,6 +54,11 @@ const tells = (blocks: [order: number, kind: string, state: string, more: object
   for (const [order, kind, state, more] of blocks)
     tell("view.block", { id: `${order}.0`, order: order * 4096, at: new Date().toISOString(), kind, state, text: "", folds: kind !== "reply", ...more });
 };
+/** Half a second after the first command the panel opens by itself, and a click that it meets on its way ends on another place than it began. */
+const panelOpens = async () => {
+  await until("the panel opens", () => !!document.querySelector(".slot.panel:not(.shut)"));
+  await until("nothing slides", () => !document.getAnimations().some((it) => it.playState === "running" && it.effect?.getTiming().iterations !== Infinity));
+};
 const LINE = { command: "cargo bench --bench import", counts: { commands: 1 } };
 const MEASURE = { ...LINE, description: "Measure the import", took_ms: 2000, output: { end: "1840 rows/s", bytes: 11, lines: 1 } };
 const WHY = { markdown: "Each row is a transaction of its own.\n", took_ms: 900, counts: { thought_ms: 900 } };
@@ -90,6 +95,7 @@ test("each step of finished work has a row, whose icon turns into its arrow whil
   await open("scene=live");
   await page.run(tells, [[900, "thought", "done", WHY], [901, "command", "done", { ...MEASURE, ran: "ok" }], [902, "reply", "done", { markdown: "It is slow." }]] as never);
   await until("it folds", () => !!document.querySelector("button.fold") && !document.querySelector(".now"));
+  await panelOpens();
   await click("button.fold");
   await until("its steps show", () => document.querySelectorAll(".grow.on .in1").length === 2);
   const rows = () => page.run(() => [...document.querySelectorAll<HTMLElement>(".in1")].map((it) => ({
@@ -111,6 +117,7 @@ test("a command that changed files says by how many lines, and opens to the diff
   const edit = (call_id: string, description: string) => ({ ...MEASURE, description, call_id, ran: "ok" });
   await page.run(tells, [[900, "command", "done", edit("9", "Look around")], [901, "command", "done", edit("2", "Edit the router")], [902, "command", "done", edit("many", "Rename it")], [903, "reply", "done", { markdown: "Done." }]] as never);
   await until("the line says what changed", () => !!document.querySelector(".fold:not(.in1) .lnc"));
+  await panelOpens();
   const line = () => page.run(() => [...document.querySelectorAll(".fold .wp")].map((it) => it.textContent));
   expect(await line()).toEqual(["Ran 3 commands", "Changed 3 files+50−4"]);
   await click("button.fold");
