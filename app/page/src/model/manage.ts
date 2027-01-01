@@ -1,5 +1,5 @@
 import type * as Servo from "servo-protocol";
-import { type Ask, type Choice, askOf } from "./ask";
+import { type Ask, type Choice, askOf, hasMore } from "./ask";
 import type { Desk } from "./desk";
 import { spelled } from "./seen";
 import { Problem } from "./server";
@@ -439,7 +439,7 @@ export interface Brief {
 }
 export function briefly(ask: Ask | null): Brief | null {
   const it = ask?.question;
-  if (!ask || !it || it.takesSeveral || it.previews.length || ask.steps || ask.page || ask.sheet || ask.lines || ask.warning || ask.tells || ask.title.length > BRIEF.text || ask.title.includes("\n")) return null;
+  if (!ask || !it || it.takesSeveral || it.previews.length || ask.steps || ask.page || ask.sheet || ask.lines || ask.warning || hasMore(ask) || ask.title.length > BRIEF.text || ask.title.includes("\n")) return null;
   if (it.choices.length < 2 || it.choices.length > BRIEF.choices) return null;
   const names = it.choices.map(spelled);
   if (names.some((name) => name.length > BRIEF.choice || name.includes("\n"))) return null;

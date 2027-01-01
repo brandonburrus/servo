@@ -8470,6 +8470,10 @@
               },
               "type": "array"
             },
+            "markdown": {
+              "description": "Whether the words of the question, its `details`, and its `previews` are Markdown as\nGitHub reads it in a comment, which keeps line breaks, with `mermaid` fences for\ndiagrams. Otherwise they are plain text.",
+              "type": "boolean"
+            },
             "multiple": {
               "default": false,
               "type": "boolean"
@@ -8506,7 +8510,7 @@
               "type": "array"
             },
             "previews": {
-              "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is shown exactly as it is, but for a\n[fence](preview_of) around all of it.",
+              "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is Markdown where [`markdown`](Self::markdown) says so, and\notherwise shown exactly as it is, but for a [fence](preview_of) around all of it.",
               "items": {
                 "type": "string"
               },
@@ -10842,6 +10846,19 @@
           "type": "object"
         }
       ]
+    },
+    "HarnessPower": {
+      "description": "Something that a [`PackageHarness`] can do in sessions.",
+      "enum": [
+        "commands_before",
+        "commands_after",
+        "requests_before",
+        "turns",
+        "conversation",
+        "agents",
+        "shell"
+      ],
+      "type": "string"
     },
     "Hello": {
       "description": "The first call of an app. Nothing else is answered before it.",
@@ -13569,6 +13586,10 @@
             }
           ],
           "description": "What it means when this app is gone without a word, if not what\n`session.on_disconnect` says."
+        },
+        "reopens": {
+          "description": "Whether this app goes on showing the session when its host has ended, and opens it\nagain when it is needed. Its host then ends as\n[`Present`](super::connection::Present::reopens) says.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -14164,6 +14185,17 @@
           "description": "The repository or the folder that it is from.",
           "type": "string"
         },
+        "harness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PackageHarness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The plugin for Servo itself that is in it."
+        },
         "name": {
           "type": "string"
         },
@@ -14182,7 +14214,7 @@
           "type": "array"
         },
         "runs": {
-          "description": "What it runs or connects to outside the sandbox.",
+          "description": "What else it runs or connects to outside the sandbox.",
           "items": {
             "$ref": "#/$defs/PackageRun"
           },
@@ -14348,6 +14380,53 @@
           "type": "string"
         }
       ]
+    },
+    "PackageHarness": {
+      "description": "A plugin for Servo itself: a program beside each session, outside the sandbox.",
+      "properties": {
+        "can": {
+          "description": "What it can do in sessions, besides what it adds.",
+          "items": {
+            "$ref": "#/$defs/HarnessPower"
+          },
+          "type": "array"
+        },
+        "canvases": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "commands": {
+          "description": "The slash commands, without the slash.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "line": {
+          "description": "The command line that starts it.",
+          "type": "string"
+        },
+        "prompt": {
+          "description": "What the model reads in every session.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tools": {
+          "description": "The commands in the model's shell.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "line"
+      ],
+      "type": "object"
     },
     "PackageInside": {
       "description": "How much of a [`ListedPackage`] is known.",
@@ -17321,6 +17400,10 @@
           },
           "type": "array"
         },
+        "markdown": {
+          "description": "Whether the words of the question, its `details`, and its `previews` are Markdown as\nGitHub reads it in a comment, which keeps line breaks, with `mermaid` fences for\ndiagrams. Otherwise they are plain text.",
+          "type": "boolean"
+        },
         "multiple": {
           "type": "boolean"
         },
@@ -17368,7 +17451,7 @@
           "type": "array"
         },
         "previews": {
-          "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is shown exactly as it is, but for a\n[fence](preview_of) around all of it.",
+          "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is Markdown where [`markdown`](Self::markdown) says so, and\notherwise shown exactly as it is, but for a [fence](preview_of) around all of it.",
           "items": {
             "type": "string"
           },
@@ -17770,6 +17853,10 @@
           },
           "type": "array"
         },
+        "markdown": {
+          "description": "Whether the words of the question, its `details`, and its `previews` are Markdown as\nGitHub reads it in a comment, which keeps line breaks, with `mermaid` fences for\ndiagrams. Otherwise they are plain text.",
+          "type": "boolean"
+        },
         "multiple": {
           "type": "boolean"
         },
@@ -17795,7 +17882,7 @@
           "type": "array"
         },
         "previews": {
-          "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is shown exactly as it is, but for a\n[fence](preview_of) around all of it.",
+          "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is Markdown where [`markdown`](Self::markdown) says so, and\notherwise shown exactly as it is, but for a [fence](preview_of) around all of it.",
           "items": {
             "type": "string"
           },

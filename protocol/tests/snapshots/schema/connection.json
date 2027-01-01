@@ -2506,8 +2506,15 @@
       "type": "object"
     },
     "CanvasPage": {
-      "description": "The page of a canvas, which runs only in a frame that reaches nothing.",
+      "description": "The page of a canvas, which runs only in a frame that reaches nothing, or nothing but its\nown address.",
       "properties": {
+        "address": {
+          "description": "Where the page is, in place of `html`, when it comes from a server of its plugin. The host\npasses on to that server what is sent here, and it is on the computer of the session.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "data": {
           "description": "What its plugin gave it to show."
         },
@@ -7749,6 +7756,10 @@
               },
               "type": "array"
             },
+            "markdown": {
+              "description": "Whether the words of the question, its `details`, and its `previews` are Markdown as\nGitHub reads it in a comment, which keeps line breaks, with `mermaid` fences for\ndiagrams. Otherwise they are plain text.",
+              "type": "boolean"
+            },
             "multiple": {
               "default": false,
               "type": "boolean"
@@ -7785,7 +7796,7 @@
               "type": "array"
             },
             "previews": {
-              "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is shown exactly as it is, but for a\n[fence](preview_of) around all of it.",
+              "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is Markdown where [`markdown`](Self::markdown) says so, and\notherwise shown exactly as it is, but for a [fence](preview_of) around all of it.",
               "items": {
                 "type": "string"
               },
@@ -14398,6 +14409,10 @@
             }
           ],
           "description": "What it means when the connection ends without a word. `session.on_disconnect` says\nso when this does not."
+        },
+        "reopens": {
+          "description": "Whether it goes on showing the session when its host has ended, and has it opened again\nwhen it is needed. A host with nothing to do stays for such a surface only while its\nowner has the session in view, and not when that surface is of another version of Servo.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -15207,6 +15222,10 @@
           },
           "type": "array"
         },
+        "markdown": {
+          "description": "Whether the words of the question, its `details`, and its `previews` are Markdown as\nGitHub reads it in a comment, which keeps line breaks, with `mermaid` fences for\ndiagrams. Otherwise they are plain text.",
+          "type": "boolean"
+        },
         "multiple": {
           "type": "boolean"
         },
@@ -15254,7 +15273,7 @@
           "type": "array"
         },
         "previews": {
-          "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is shown exactly as it is, but for a\n[fence](preview_of) around all of it.",
+          "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is Markdown where [`markdown`](Self::markdown) says so, and\notherwise shown exactly as it is, but for a [fence](preview_of) around all of it.",
           "items": {
             "type": "string"
           },
@@ -15768,6 +15787,10 @@
           },
           "type": "array"
         },
+        "markdown": {
+          "description": "Whether the words of the question, its `details`, and its `previews` are Markdown as\nGitHub reads it in a comment, which keeps line breaks, with `mermaid` fences for\ndiagrams. Otherwise they are plain text.",
+          "type": "boolean"
+        },
         "multiple": {
           "type": "boolean"
         },
@@ -15793,7 +15816,7 @@
           "type": "array"
         },
         "previews": {
-          "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is shown exactly as it is, but for a\n[fence](preview_of) around all of it.",
+          "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is Markdown where [`markdown`](Self::markdown) says so, and\notherwise shown exactly as it is, but for a [fence](preview_of) around all of it.",
           "items": {
             "type": "string"
           },

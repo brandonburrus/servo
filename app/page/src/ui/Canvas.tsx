@@ -34,7 +34,7 @@ export function CanvasPages({ at, host, front }: { at: Conversation; host: Host;
     <>
       <div className={`cv ${now ? "on" : ""}`} inert={!now}>
         {canvases.open.flatMap((it) => canvases.leavesOf(it.name).map((leaf) => (
-          <Frame key={leaf.id} leaf={leaf} address={host.frame!} name={canvases.titleOf(it)} theme={theme} isShown={it === now && leaf.isDrawn} />
+          <Frame key={leaf.id} leaf={leaf} host={host} name={canvases.titleOf(it)} theme={theme} isShown={it === now && leaf.isDrawn} />
         )))}
         {now && !canvases.leavesOf(now.name).some((it) => it.isDrawn) && (
           <Coming label="Opening the canvas" className="cvc"><Bar w="46%" h={20} /><Bar w="30%" /><Bar w="100%" h={120} r={12} /><Bar w="88%" /><Bar w="94%" /><Bar w="70%" /></Coming>
@@ -46,10 +46,15 @@ export function CanvasPages({ at, host, front }: { at: Conversation; host: Host;
   );
 }
 
-function Frame({ leaf, address, name, theme, isShown }: { leaf: Leaf; address: string; name: string; theme: string; isShown: boolean }) {
+function Frame({ leaf, host, name, theme, isShown }: { leaf: Leaf; host: Host; name: string; theme: string; isShown: boolean }) {
+  const live = leaf.page.address;
+  const isAway = !!live && !host.live;
+  useEffect(() => void (isAway && leaf.isAway()), [leaf, isAway]);
+  if (isAway) return isShown && <p className="cvc" style={{ margin: 0, color: "var(--dim)" }}>This canvas can be shown only on the computer that Servo runs on.</p>;
+  // What is in the frame of a live page has the sandbox of this one too, and needs an origin of its own.
   return (
     <iframe
-      title={name} src={address} sandbox="allow-scripts" allow="" referrerPolicy="no-referrer" tabIndex={isShown ? 0 : -1}
+      title={name} src={live ? host.live!(Number(new URL(live).port)) : host.frame} sandbox={live ? "allow-scripts allow-same-origin allow-forms" : "allow-scripts"} allow="" referrerPolicy="no-referrer" tabIndex={isShown ? 0 : -1}
       style={{ colorScheme: theme, visibility: isShown ? "visible" : "hidden" }} onLoad={(event) => leaf.takes(event.currentTarget, theme)}
     />
   );

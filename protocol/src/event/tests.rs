@@ -1591,3 +1591,14 @@ fn a_prompt_with_no_sections_to_trust_is_one_unnamed_piece() {
         );
     }
 }
+
+#[test]
+fn what_the_owner_asked_for_with_a_button_stays_with_the_turn() {
+    for raw in [
+        r#"{"kind":"plugin","plugin":"p","cause":"c","asked":"Open it"}"#,
+        r#"{"kind":"plugin","plugin":"p","cause":"c"}"#,
+    ] {
+        let trigger = serde_json::from_str::<WakeTrigger>(raw).unwrap();
+        assert_eq!(serde_json::to_string(&trigger).unwrap(), raw);
+    }
+}

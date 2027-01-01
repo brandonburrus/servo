@@ -13,18 +13,26 @@ use servo_agent_plugin_sdk::protocol::connection::{
 };
 use servo_agent_plugin_sdk::view::CanvasNote;
 use servo_agent_plugin_sdk::{
-    Canvas, CanvasLink, CanvasSpec, Error, Result, SessionCanvases, SessionCtx,
+    Canvas, CanvasLink, CanvasOpened, CanvasSpec, Error, Result, SessionCanvases, SessionCtx,
 };
 
+use crate::gate::{Gate, Place};
 use crate::store::Store;
 
 /// How long an app has to draw one.
 const TO_DRAW: Duration = Duration::from_secs(5);
 
+/// The ways to the servers of plugins, for the canvases of each session that have their page
+/// from one.
+pub(crate) type Gates = Mutex<HashMap<(SessionId, String), Gate>>;
+
 #[derive(Default)]
 pub(crate) struct Hub {
     link: CanvasLink,
     stores: Mutex<HashMap<SessionId, Arc<Mutex<Store>>>>,
+    gates: Arc<Gates>,
+    /// Held while one is opened again because somebody wants to see it.
+    reviving: tokio::sync::Mutex<()>,
 }
 
 pub(crate) fn locked<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -35,10 +43,15 @@ pub(crate) fn no_canvas(name: &str) -> Error {
     Error::Invalid(format!("there is no canvas {name}"))
 }
 
+fn gone(name: &str) -> Error {
+    Error::Invalid(format!("the plugin of the canvas {name} is gone"))
+}
+
 impl Hub {
-    pub(crate) fn new(link: CanvasLink) -> Self {
+    pub(crate) fn new(link: CanvasLink, gates: Arc<Gates>) -> Self {
         Self {
             link,
+            gates,
             ..Self::default()
         }
     }
@@ -130,22 +143,73 @@ impl Hub {
             self.changed(ctx);
             return Ok(version);
         };
-        let data = canvas.open(ctx, input).await?;
+        // The owner opens one again as it was, and has nothing to say what with.
+        let before = locked(&store).get(name).and_then(|it| it.input.clone());
+        let input = before.filter(|_| input.is_null()).unwrap_or(input);
+        let opened = self.start(ctx, &*canvas, name, input.clone()).await?;
+        let title = opened.title.unwrap_or(spec.title);
         let version = {
             let mut store = locked(&store);
             let version = store.get(name).map_or(0, |it| it.version) + 1;
             store.change(name, |it| {
-                it.title.clone_from(&spec.title);
+                it.title.clone_from(&title);
                 it.kind = CanvasKind::Plugin;
                 it.version = version;
                 it.is_open = true;
-                it.data = Some(data);
+                it.data = Some(opened.data);
+                it.input = Some(input);
+                it.is_live = opened.address.is_some();
             })?;
             version
         };
-        Self::record(ctx, name, &spec.title, version);
+        Self::record(ctx, name, &title, version);
         self.changed(ctx);
         Ok(version)
+    }
+
+    /// Have the plugin open `name`, and lead its page to the server that it says, if it does.
+    async fn start(
+        &self,
+        ctx: &SessionCtx,
+        canvas: &dyn Canvas,
+        name: &str,
+        input: Value,
+    ) -> Result<CanvasOpened> {
+        let opened = canvas.open(ctx, input).await?;
+        let key = (ctx.session_id().clone(), name.to_owned());
+        let Some(address) = &opened.address else {
+            locked(&self.gates).remove(&key);
+            return Ok(opened);
+        };
+        let place = Place::of(address)?;
+        if let Some(gate) = locked(&self.gates).get(&key) {
+            gate.leads_to(place);
+            return Ok(opened);
+        }
+        let gate = Gate::to(place).await?;
+        locked(&self.gates).insert(key, gate);
+        Ok(opened)
+    }
+
+    fn gate(&self, ctx: &SessionCtx, name: &str) -> Option<String> {
+        let gates = locked(&self.gates);
+        let gate = gates.get(&(ctx.session_id().clone(), name.to_owned()));
+        gate.map(Gate::address)
+    }
+
+    /// Where the page of `name` is, which its plugin opens again when nobody saw it since the
+    /// session was there the last time.
+    async fn address(&self, ctx: &SessionCtx, name: &str, input: Option<Value>) -> Result<String> {
+        let _one = self.reviving.lock().await;
+        if let Some(address) = self.gate(ctx, name) {
+            return Ok(address);
+        }
+        let (canvas, _) = self.offered(name).ok_or_else(|| gone(name))?;
+        let input = input.unwrap_or_default();
+        self.start(ctx, &*canvas, name, input).await?;
+        self.gate(ctx, name).ok_or_else(|| {
+            Error::Invalid(format!("the plugin gave no address for the canvas {name}"))
+        })
     }
 
     /// Run `action` of the canvas `name`, for its page or for the model.
@@ -202,15 +266,16 @@ impl SessionCanvases for Hub {
         let kept = kept.ok_or_else(|| no_canvas(&asked.name))?;
         let mut page = CanvasPage::default();
         page.version = asked.version.unwrap_or(kept.version);
-        page.html = match kept.kind {
-            CanvasKind::Plugin => {
-                let (canvas, _) = self
-                    .offered(&asked.name)
-                    .ok_or_else(|| Error::Invalid("the plugin of this canvas is gone".into()))?;
-                canvas.page().await?
+        match kept.kind {
+            CanvasKind::Plugin if kept.is_live => {
+                page.address = Some(self.address(ctx, &asked.name, kept.input).await?);
             }
-            _ => locked(&store).html(&asked.name, page.version)?,
-        };
+            CanvasKind::Plugin => {
+                let (canvas, _) = self.offered(&asked.name).ok_or_else(|| gone(&asked.name))?;
+                page.html = canvas.page().await?;
+            }
+            _ => page.html = locked(&store).html(&asked.name, page.version)?,
+        }
         page.saved = kept.saved;
         page.data = kept.data;
         Ok(page)
@@ -241,6 +306,11 @@ impl SessionCanvases for Hub {
             store.get(name).ok_or_else(|| no_canvas(name))?;
             store.change(name, |it| it.is_open = false)?;
         }
+        let key = (ctx.session_id().clone(), name.to_owned());
+        locked(&self.gates).remove(&key);
+        if let Some((canvas, _)) = self.offered(name) {
+            canvas.closed(ctx);
+        }
         self.changed(ctx);
         Ok(())
     }
@@ -260,5 +330,33 @@ impl SessionCanvases for Hub {
             surface.data(&data);
         }
         Ok(())
+    }
+
+    async fn started_again(&self, ctx: &SessionCtx, names: &[String]) {
+        for name in names {
+            let (Some(_), Some((canvas, _)), Ok(store)) =
+                (self.gate(ctx, name), self.offered(name), self.store(ctx))
+            else {
+                continue;
+            };
+            let input = locked(&store).get(name).and_then(|it| it.input.clone());
+            let input = input.unwrap_or_default();
+            let opened = match self.start(ctx, &*canvas, name, input).await {
+                Ok(opened) => opened,
+                Err(error) => {
+                    let why = format!("the canvas {name} did not open again: {}", error.message());
+                    ctx.warn(&why, "close its tab and open it again");
+                    continue;
+                }
+            };
+            let changed = locked(&store).change(name, |it| {
+                it.version += 1;
+                it.data = Some(opened.data);
+                it.is_live = opened.address.is_some();
+            });
+            if changed.is_ok() {
+                self.changed(ctx);
+            }
+        }
     }
 }

@@ -14,7 +14,7 @@ use servo_agent_plugin_sdk::view::{GrantBlock, PermissionBlock, QuestionBlock, S
 use servo_agent_plugin_sdk::{
     ApprovalDecision, AskingAgent, Escalation, GrantDecision, GrantRequest, NetworkGrant,
     PermissionAccess, PermissionAnswer, PermissionCause, PermissionItem, PermissionKind,
-    PermissionPattern, QuestionReply, is_hidden, preview_of,
+    PermissionPattern, QuestionLook, QuestionReply, is_hidden, preview_of, question_in_brief,
 };
 
 use crate::acp::{ChoiceKind, FormAnswer, PermissionChoice, PermissionOutcome};
@@ -423,11 +423,20 @@ pub(crate) fn waits(asked: &QuestionBlock) -> String {
 
 fn named_question(asked: &QuestionBlock) -> String {
     match asked.steps.is_empty() {
-        true => plain(&asked.question),
+        true => brief(&asked.question, &asked.look),
         false => {
-            let words = asked.steps.iter().map(|step| plain(&step.question));
+            let steps = asked.steps.iter();
+            let words = steps.map(|step| brief(&step.question, &step.look));
             words.collect::<Vec<_>>().join(" ")
         }
+    }
+}
+
+/// The words of a question on one line.
+fn brief(question: &str, look: &QuestionLook) -> String {
+    match look.markdown {
+        true => plain(&question_in_brief(question)),
+        false => plain(question),
     }
 }
 
@@ -442,11 +451,14 @@ pub(crate) fn previews(asked: &QuestionBlock) -> Option<String> {
             let is_word = |c: char| c.is_ascii_alphanumeric() || "+-#".contains(c);
             let language = language.filter(|it| it.chars().all(is_word));
             let lines: Vec<String> = text.lines().map(spelled).collect();
-            format!(
-                "Preview of {}:\n\n{}",
-                code(choice),
-                block(&lines.join("\n"), language.unwrap_or_default())
-            )
+            let lines = lines.join("\n");
+            // Markdown goes into the chat as it is, which shows it.
+            let is_written = part.look.markdown && text.len() == preview.len();
+            let shown = match is_written {
+                true => lines,
+                false => block(&lines, language.unwrap_or_default()),
+            };
+            format!("Preview of {}:\n\n{shown}", code(choice))
         })
     });
     let shown: Vec<String> = shown.collect();

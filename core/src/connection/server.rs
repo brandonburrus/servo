@@ -345,13 +345,14 @@ impl Listener {
                     };
                     self.take_in(stream, &room, &mut clients);
                 }
-                Some(Shut { decide, told }) = self.asked.recv() => {
+                Some(Shut { needs, decide, told }) = self.asked.recv() => {
                     // Whoever has connected already is there, whether or not they were
                     // taken in.
                     while let Some(Ok((stream, _))) = self.listener.accept().now_or_never() {
                         self.take_in(stream, &room, &mut clients);
                     }
-                    if !shared.register.now().anybody() && decide.await {
+                    let now = shared.register.now();
+                    if now.arriving == 0 && !needs(&now) && decide.await {
                         break Some(told);
                     }
                     let _ = told.send(false);
@@ -541,6 +542,8 @@ struct Served {
     role: Role,
     /// Whether it said that it draws what widgets show, as a surface.
     draws_widgets: bool,
+    /// Whether the client is of this host's version.
+    same_version: bool,
     calls: FuturesUnordered<BoxFuture<'static, Done>>,
     /// What there was no room for yet, oldest first.
     due: VecDeque<Due>,
@@ -655,6 +658,7 @@ impl Served {
             greeting: Greeting::Awaited,
             role: Role::Arriving { _counted: arriving },
             draws_widgets: false,
+            same_version: true,
             calls: FuturesUnordered::new(),
             due: VecDeque::new(),
             closing: false,
@@ -1688,13 +1692,14 @@ impl Served {
         } else {
             Greeting::Mismatched
         };
+        self.same_version = hello.version == self.shared.version;
         // The one before is let go of after that, so that it is counted all the time.
         match hello.client {
             _ if greeting != Greeting::Given => self.role = Role::Apart,
             ClientKind::Surface => {
                 self.draws_widgets = hello.widgets;
                 self.role = Role::Surface {
-                    screen: self.shared.register.shows_surface(),
+                    screen: self.shared.register.shows_surface(self.same_version),
                     lends: self.lends(hello.env.clone()),
                 };
             }
@@ -1742,7 +1747,7 @@ impl Served {
         if present.client == ClientKind::Surface {
             if self.role.screen().is_none() {
                 self.role = Role::Surface {
-                    screen: register.shows_surface(),
+                    screen: register.shows_surface(self.same_version),
                     lends: None,
                 };
             }
@@ -1751,7 +1756,7 @@ impl Served {
             let lent = self.lends(env);
             if let Role::Surface { screen, lends } = &mut self.role {
                 screen.asks();
-                screen.says(present.in_view, present.on_lost);
+                screen.says(present.in_view, present.reopens, present.on_lost);
                 *lends = lends.take().or(lent);
             }
         } else {

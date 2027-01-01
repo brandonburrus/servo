@@ -88,6 +88,7 @@ asks! {
         RunSlashCommand => "command.run" -> Done,
         StartCanvas => "canvas.start" -> CanvasResult,
         ActOnCanvas => "canvas.act" -> CanvasResult,
+        StopCanvas => "canvas.stop" -> Done,
     }
 }
 
@@ -415,9 +416,19 @@ message! {
         input: Value,
     }
 
+    /// The canvas with this name was closed, so a server that it has is not needed.
+    StopCanvas { name: String, }
+
     CanvasResult {
         #[serde(skip_serializing_if = "Value::is_null")]
         result: Value,
+        /// Where the plugin's own server has the page, on this computer. Only for a canvas that
+        /// is opened and has no page in the plugin's folder.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        address: Option<String>,
+        /// What a canvas that is opened is called from now on.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
     }
 
     /// The owner ran a slash command.
@@ -427,6 +438,123 @@ message! {
         name: String,
         /// What was typed after the name.
         args: String,
+    }
+}
+
+/// What the `servo` of a plugin's `package.json` says it adds, which the owner approves before
+/// any of it runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+#[non_exhaustive]
+pub struct Adds {
+    /// The commands in the model's shell, by their names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
+    /// The slash commands, by their names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<String>,
+    /// The canvases, by their titles.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub canvases: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hooks: Vec<DescribedHook>,
+    /// What the model reads about it at the start of each session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+}
+
+/// What a plugin asks of sessions that costs money or shows it what the owner works on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Uses {
+    /// Start turns, tell the model something, and ask a model.
+    Turns,
+    /// Read the conversation, and hear each message.
+    Conversation,
+    /// Start agents.
+    Agents,
+    /// Run lines in the sandbox.
+    Shell,
+}
+
+impl Uses {
+    /// As `package.json` writes it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Turns => "turns",
+            Self::Conversation => "conversation",
+            Self::Agents => "agents",
+            Self::Shell => "shell",
+        }
+    }
+
+    /// What the request `method` of a plugin needs. `None` for what every plugin may ask.
+    #[must_use]
+    pub fn of(method: &str) -> Option<Self> {
+        match method {
+            StartTurn::METHOD | TellModel::METHOD | AskModel::METHOD => Some(Self::Turns),
+            ReadContext::METHOD => Some(Self::Conversation),
+            StartAgent::METHOD | WaitForAgent::METHOD | TellAgent::METHOD | StopAgent::METHOD => {
+                Some(Self::Agents)
+            }
+            RunLine::METHOD => Some(Self::Shell),
+            _ => None,
+        }
+    }
+}
+
+impl JoinSession {
+    /// What of it the owner approves.
+    #[must_use]
+    pub fn adds(&self) -> Adds {
+        let prompt = self.prompt.as_deref().map(str::trim);
+        Adds {
+            tools: self.tools.iter().map(|it| it.name.clone()).collect(),
+            commands: self.commands.iter().map(|it| it.name.clone()).collect(),
+            canvases: self.canvases.iter().map(OfferedCanvas::shown).collect(),
+            hooks: self.hooks.clone(),
+            prompt: prompt.filter(|it| !it.is_empty()).map(str::to_owned),
+        }
+    }
+}
+
+impl OfferedCanvas {
+    /// What the owner knows it by.
+    fn shown(&self) -> String {
+        match self.title.trim() {
+            "" => self.name.clone(),
+            title => title.to_owned(),
+        }
+    }
+}
+
+impl Adds {
+    /// What is in here and not in `approved`, in words, or `None` when nothing is.
+    #[must_use]
+    pub fn beyond(&self, approved: &Self) -> Option<String> {
+        let names = |what: &str, these: &[String], those: &[String]| {
+            let new = these.iter().find(|name| !those.contains(name));
+            new.map(|name| format!("{what} {name}"))
+        };
+        names("the command", &self.tools, &approved.tools)
+            .or_else(|| names("the slash command", &self.commands, &approved.commands))
+            .or_else(|| names("the canvas", &self.canvases, &approved.canvases))
+            .or_else(|| {
+                let new = self.hooks.iter().find(|it| !approved.hooks.contains(it));
+                new.map(|hook| {
+                    let name = serde_json::to_value(hook).unwrap_or_default();
+                    format!("the hook {}", name.as_str().unwrap_or_default())
+                })
+            })
+            .or_else(|| {
+                let trimmed = |adds: &Self| adds.prompt.as_deref().map(|it| it.trim().to_owned());
+                let is_new = self.prompt.is_some() && trimmed(self) != trimmed(approved);
+                is_new.then(|| "another text in the prompt".to_owned())
+            })
     }
 }
 

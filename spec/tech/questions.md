@@ -44,6 +44,15 @@ ask-user -t Database  -r SQLite -d "One file, no server" -c Postgres "Which data
 - **`-r` starts the selection on its choice**, wherever it stands. `-s` still needs `-m`.
 - **`--take-back` stands alone.** It exits `0` when the question is withdrawn, and `1` with what became of it when it was answered or declined already, or is unknown.
 
+## How a question is written
+
+- **The question, its details, and its previews are GitHub Flavored Markdown**, with a `mermaid` block drawn as a [diagram](../DESIGN.md#markdown). Line breaks are kept, as in a comment on GitHub. Titles and choices are plain text on one line.
+- **The model is told to write no paragraphs**, since several sentences in a row are hard to read in a question. A long one has a structure, and ends with what it asks, in a sentence on a line of its own. A diagram is better than words wherever one can be drawn. The line in the command list says this in short, and `ask-user --help` has the rest with an example.
+- **The help has the model put a question in single quotes.** In double quotes the shell runs what is between backticks, and a question from `$(cat <<'EOF')` makes the line one that [permissions](permissions.md) ask about first.
+- **What is asked stays in view**, however much there is to read. In a terminal that is too small, what stands before it scrolls with `PageUp`, `PageDown`, and the wheel, over a line that says `Lines 1-8 of 20`. In the Mac app it is the title of the card, and the rest scrolls below it.
+- **Where there is one line for it**, such as in `/sessions` and notifications, a question without a title is its first line that ends with a question mark, or else its first line.
+- **A question of a plugin is plain text**, unless the plugin says that it is Markdown. Questions in [workflows](workflows.md) are.
+
 ## Several questions
 
 They are one request with one ID: all are answered, declined, or withdrawn together, and the first surface that answers wins.
@@ -92,9 +101,9 @@ Do it on Sunday.
 
 ## Previews
 
-- **The preview of the current choice is in view**, and changes with the selection. It stands beside the choices from 100 columns on, and below them in a narrower terminal.
-- **It is shown exactly as it is**, in fixed width. When it is one fenced block of Markdown, the fence is left out and its language colors the text, `diff` included.
-- **At most 100 lines and 8 KiB.** A longer one is refused. What doesn't fit scrolls, and long lines are cut.
+- **The preview of the current choice is in view**, and changes with the selection. It stands beside the choices from 100 columns on, and below them in a narrower terminal. The question has the whole width above both.
+- **It is [Markdown](#how-a-question-is-written).** When it is one fenced block, the fence is left out, the text keeps its spaces, and its language colors it, `diff` included. A `mermaid` block is drawn.
+- **At most 100 lines and 8 KiB.** A longer one is refused. What doesn't fit scrolls, and long lines of code are cut.
 - **It is redacted, and refused with invisible or control characters in it**, line breaks and tabs aside. The check that does this today covers the question, its title, and the choices. It then covers previews, details, and every question of a call.
 - **It stands under the label `Preview`**, which is Servo's and says `1 to 14 of 30` when the preview doesn't fit. A preview can still draw something that looks like a box of Servo's, and the label is what tells them apart. No key or button is ever part of one.
 - **A choice without one leaves the place empty**, so that the box keeps its size.
@@ -134,7 +143,7 @@ the [reviewer's](auto-permissions.md#what-the-reviewer-sees) list of those, the 
 
 ## Contracts
 
-- **SDK:** `QuestionRequest` gets `steps`, each with a title, words, and choices as a request has them. `QuestionLook` gets `recommended`, an index that only sets the label, since `first` sets where the selection starts, and `previews`, in the order of the choices. `asks` is the sentence of a long question that asks, word for word, which only a [workflow](mac-app.md#workflows) says yet. `QuestionReply` gets `AnsweredSteps`, with an answer or nothing
+- **SDK:** `QuestionRequest` gets `steps`, each with a title, words, and choices as a request has them. `QuestionLook` gets `recommended`, an index that only sets the label, since `first` sets where the selection starts, `previews`, in the order of the choices, and `markdown`, which says that the question, its details, and its previews are Markdown. `asks` is the sentence of a long question that asks, word for word, which only a [workflow](mac-app.md#workflows) says yet. `QuestionReply` gets `AnsweredSteps`, with an answer or nothing
   for each. A request with `steps` has their titles, joined, as its `question`, for the places that have one line.
 - **`CommandIo::ask_question`** takes such a request too, so a plugin can ask several. `--later` is for `ask-user` alone.
 - **Events, in a new schema version**, since an older Servo would refuse the new outcome and leave the answers out of the conversation: `question.requested` gets the same fields, and `later` for one that waits. `question.answered` holds the redacted answer to a `later` question and is a message for the model. For the others the answer stays the output of the command.
@@ -161,6 +170,7 @@ the [reviewer's](auto-permissions.md#what-the-reviewer-sees) list of those, the 
 |---|---|
 | Reading the line | One question as before; 2, 4, and 5; a missing title, and the same one twice; `--and` first, last, in the middle of a question, in quotes, as the value of an option, and after `--`; two `-r`; `-r` with `-m`; `-p` before any choice |
 | Several | Back and on with answers and drafts kept; left out; all left out; declined at the start and after an answer; free text, one choice, and several choices in one call; two surfaces that answer at once; the turn interrupted in the middle |
+| Markdown | A list, a table, code, and a diagram in a question, a detail, and a preview; a box too small for it, with and without a sentence at the end that asks; a question of a plugin with marks in it; the one line for a question that begins with a diagram |
 | Recommended | Not first in the order; the selection starts there; `Enter` held down through all questions; a small box, where the choice is cut before the mark |
 | Previews | Each width; 100 lines, 101, and over 8 KiB; one long line; a fence, a language that is not known, and two fences; a secret; control characters; none on one choice |
 | Later | Answered in a turn, after an interrupt, idle, and after a quit and a resume; declined; taken back, and at the moment it is answered; the fourth, also after three were taken back; a fork; an older Servo that opens the log; nobody attached with each value of the setting; a draft in the prompt field; a key that is pressed as it arrives |

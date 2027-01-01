@@ -1040,7 +1040,7 @@ fn a_sessions_and_an_agents_prompt_end_with_the_users_output_instructions() {
             "{}",
             prompt.text()
         );
-        assert!(!prompt.text().contains("mermaid"), "{}", prompt.text());
+        assert!(!prompt.text().contains("ISO 24495"), "{}", prompt.text());
     }
 }
 

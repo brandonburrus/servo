@@ -42,6 +42,12 @@ pub(crate) struct Kept {
     /// What the plugin of a canvas gave it to show last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) data: Option<Value>,
+    /// What the canvas of a plugin was opened with last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) input: Option<Value>,
+    /// Whether its page comes from a server of its plugin, which is another one each time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) is_live: bool,
 }
 
 impl Kept {

@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2027-01-01T00:00:00Z" }
 **Date**: 2027-01-01
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0002](0002-compile-time-plugins-then-jsonrpc.md)
+**Amended by**: [ADR-0185](0185-a-plugin-says-what-it-adds-before-it-runs.md)
 
 ## Context
 

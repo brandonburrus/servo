@@ -740,6 +740,7 @@ shown, the oldest first, with `1 of 3` when more wait.
 
 - **The card has the question as its first line**, the title that the model gave it if there is one, and a button for each choice, one under
   the other and in the model's order. A click answers. The one that the model recommends says `Recommended` on its button.
+- **[It is Markdown](questions.md#how-a-question-is-written)**, diagrams included. When it is longer than a line, the sentence at its end that asks is the title, and the rest stands below it and scrolls when the window is too low for it.
 - **[Several questions](questions.md#several-questions)** are one card with a row of their titles. A click takes the answer and goes to the next, `Back` returns, `Skip` leaves one out, and a summary comes before they are sent.
 - **[Previews](questions.md#previews)** stand beside the choices, and below them in a narrow window. A click then only selects, and `Choose` answers.
 - **[A question that waits](questions.md#asking-and-working-on)** is a closed card above the message field. A click opens it, and `Later` closes it with the question still open.
@@ -1169,7 +1170,7 @@ switches in the settings hold for the terminal as well. Whether the text is show
   and keys are one set.
 - **A menu item adds `servo` to the terminal**, as a link from `~/.local/bin` to the program in the
   app. When another `servo` is on `PATH`, it is named and left alone.
-- **Two versions can meet.** A session that an older `servo` started stays on that version, by the
+- **Two versions can meet.** A session that an older `servo` started stays on that version while it is at work, by the
   rules of [versions and updates](detached-sessions.md#versions-and-updates).
 - **`servo update` leaves the app's copy alone** and says to update the app, since changing a file
   in it would break its signature.
@@ -1203,7 +1204,7 @@ in the sidebar, and a new session in it is in view. Text typed for a new session
 - **It updates itself**, once a day by default and only
   after the owner says yes, from the same releases. An update has to have the owner's Apple
   signature and one of the updater's own. Whether that is Tauri's updater or [Sparkle](https://sparkle-project.org) is decided with the first release. `update.check` in config turns the daily check off here too.
-- **Sessions that work go on through it.** When the new version cannot talk to them, the question
+- **Sessions [move to the new version](detached-sessions.md#moving-to-a-new-version)** once they are idle, and those that work go on through it. When the new version cannot talk to them, the question
   says so first, with their number: they finish their work, and have to be stopped before they can
   be opened again.
 - **Started from the disk image**, the app offers to move itself to Applications, since links to it

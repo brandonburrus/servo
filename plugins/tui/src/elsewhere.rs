@@ -28,6 +28,8 @@ pub(crate) struct Told {
     /// Who waits for whom around the session on screen.
     pub(crate) waits: SessionWaits,
     pub(crate) shown: Option<SessionId>,
+    /// Whether that session is to go on in another version of Servo.
+    pub(crate) moves_on: bool,
 }
 
 impl Elsewhere {
@@ -44,6 +46,7 @@ impl Elsewhere {
                     lines: host.news().await,
                     waiting: host.waiting().await,
                     waits: host.waits(&shown).await,
+                    moves_on: host.moves_on(&shown).await,
                     shown: Some(shown),
                 }
             }));

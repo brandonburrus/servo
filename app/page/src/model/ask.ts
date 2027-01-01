@@ -39,6 +39,8 @@ export interface Question {
   first: number;
   /** What each choice would look like, in their order, and empty where nothing is. Empty when none has any. */
   previews: string[];
+  /** What is asked, as Markdown, when the model says that it is. Its notes and previews are Markdown then too. */
+  words: string | null;
 }
 /** One of several questions that are asked together. */
 export interface Step extends Question {
@@ -136,11 +138,13 @@ const unique = <T>(all: T[]): T[] => {
 const oneLine = (text: string) => spelled(text).replaceAll("\n", " ");
 
 function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
-  const ask = empty(it.order, spelled(it.question));
+  const isMarkdown = !!it.markdown && !it.asks;
+  // Servo has the sentence that stands for a long one on one line.
+  const ask = empty(it.order, spelled((isMarkdown && it.text) || it.question));
   if (it.agent) ask.reasons.push(`Agent ${spelled(it.agent.id)} (${spelled(it.agent.label)})`);
   if (it.workflow) ask.reasons.push(`Asked by the workflow ${flowTitle(it.workflow)}`);
   else if (it.title && it.title !== it.question && !it.steps?.length) ask.reasons.push(spelled(it.title));
-  const tells = tellsOf(it);
+  const tells = isMarkdown ? null : tellsOf(it);
   if (tells) Object.assign(ask, tells);
   if (it.warning) ask.warning = spelled(it.warning);
   const choices = it.choices ?? [];
@@ -176,8 +180,22 @@ function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
 
 /** A question longer than this is not read as one line. */
 const LONG = 240;
+/** Whether `words` need more than the line that is the title of a card. */
+export const isLong = (words: string) => words.length > LONG || words.includes("\n");
+/**
+ * A long question in its parts: what it asks, when that is the sentence on its last line, and all that stands before it. The
+ * first is the title of its card, so that it is in view however much there is to read.
+ */
+export function partsOf(words: string): { asks: string | null; before: string } {
+  const at = words.lastIndexOf("\n") + 1;
+  const last = words.slice(at).trim();
+  const asks = at > 0 && last.length <= LONG && last.endsWith("?") && !/^([-*+>|#]|\d+[.)])\s?/u.test(last);
+  return asks ? { asks: last, before: words.slice(0, at).trim() } : { asks: null, before: words };
+}
+/** Whether only the card of `ask` shows all that it asks. */
+export const hasMore = (ask: Ask) => !!ask.tells || isLong(ask.question?.words ?? "");
 function tellsOf({ question, asks }: Servo.QuestionBlock): Pick<Ask, "title" | "tells"> | null {
-  if (question.length <= LONG && !question.trim().includes("\n")) return null;
+  if (!isLong(question.trim())) return null;
   // What is asked can also stand in what the question quotes, and Servo takes the last that it wrote itself.
   const at = asks ? question.lastIndexOf(asks) : -1;
   if (at < 0) return { title: spelled(question), tells: { before: spelled(question), after: "" } };
@@ -197,6 +215,7 @@ function questionOf(id: Servo.QuestionId, it: Servo.QuestionStep | Servo.Questio
     takesWords: !it.only_choices && !it.secret && (!choices.length || !!it.own_words),
     takesComment: "workflow" in it && !!it.workflow && choices.length > 0 && !it.only_choices && !it.multiple,
     allowsBlank: false,
+    words: it.markdown && !it.asks ? spelled(it.question).trim() : null,
     previews: it.previews?.some(Boolean) ? choices.map((_, n) => it.previews![n] ?? "") : [],
   };
 }

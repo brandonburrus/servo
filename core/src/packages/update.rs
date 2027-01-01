@@ -394,7 +394,7 @@ impl Newer {
                 _ => known == part,
             })
         };
-        let runs = |part: &Approvable| matches!(part.kind, "mcp" | "hook" | "program");
+        let runs = |part: &Approvable| matches!(part.kind, "mcp" | "hook" | "program" | "harness");
         let names: BTreeSet<&String> = before.variables.keys().collect();
         after.is_empty()
             || after.name != self.installed.name

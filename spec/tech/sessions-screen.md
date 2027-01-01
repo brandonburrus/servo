@@ -58,7 +58,7 @@ The owner approved the commands, flags, keys, and config keys below.
   `Finished`, the latest is.
 - **`Finished` holds what ended while nobody was attached**, failures included, until the owner opens it
   or marks it as seen, for at most 7 days. Its host may have ended long ago. Without this, a task
-  that was started in another project would vanish from the screen 10 minutes after it was done. One
+  that was started in another project would vanish from the screen 15 minutes after it was done. One
   whose process crashed is there too, as failed.
 - **Then this project's saved sessions**, the most recently used first. A project is a repository with
   all of its worktrees, so a session that got one is still found here. `Tab` changes between this
@@ -109,7 +109,7 @@ there. `SessionControl::startup_in` asks it for any folder.
 
 **Switching never stops anything and never asks.** It follows the rules that `/new`, `/resume`, and `/fork`
 [have already](detached-sessions.md#leaving-and-coming-back): the session that was left goes on, an empty one
-ends by itself after 10 minutes, and one that was never used ends at once and leaves nothing.
+ends by itself after 15 minutes, and one that was never used ends at once and leaves nothing.
 
 - **The line that says what was left running** names this screen, such as
   `Rate limiter goes on: 1 turn, 1 job. /sessions shows it.`
@@ -271,7 +271,7 @@ End-to-end tests cover each way in, the trust question, and switching with unsen
 | Getting there | Each way; `-s` with nothing running, with `--cwd` and with another flag, without a terminal, and from a `bash` call; `servo session` in a pipe; `Esc` and `Ctrl+C`; both values of `tui.start`; `/resume` with and without an ID |
 | Switching | From a working, waiting, empty, and never used session; unsent text comes back; `/new` and `/fork` during a turn; a project whose config changed |
 | Preview | A message to a working, idle, and saved session; a question; each answer to a permission, also from an agent; two questions; one that arrives while writing, and one that replaces another; answered elsewhere first; a box that does not fit; a host that does not answer |
-| Looking changes nothing | Each value of `on_ask_detached` and `on_disconnect` with a preview open and closed; the 10 minutes; `/quit` in another terminal |
+| Looking changes nothing | Each value of `on_ask_detached` and `on_disconnect` with a preview open and closed; the 15 minutes; `/quit` in another terminal |
 | Starting | Here and in another folder; not trusted; a missing key; a failure later; start and open; `-m` not carried over |
 
 ## Decisions

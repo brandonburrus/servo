@@ -161,6 +161,7 @@ impl App {
             opened,
             stance: Stance {
                 on_lost: asked.on_lost,
+                reopens: asked.reopens,
                 ..Stance::of(asked.shown)
             },
             host: reached.session,

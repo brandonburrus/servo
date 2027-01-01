@@ -334,8 +334,9 @@ comes back to your prompt field unsent.
 
 - **It does not answer.** After 5 seconds the command gives up. End the session with
   [`servo session stop`](#servo-session-stop-id), then resume it.
-- **It runs another version.** A session goes on with the version it started with. After an
-  update that changed how a terminal connects, Servo names that version:
+- **It is at work in another version.** An older session with nothing to do
+  [moves to your version](/docs/use/detach/#when-you-update-servo) as you open it. For one that
+  is at work, after an update that changed how a terminal connects, Servo names its version:
 
   ```text
   Error: session 01K3TA... runs in Servo 0.9.0, which this Servo cannot connect to

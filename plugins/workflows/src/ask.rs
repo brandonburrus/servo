@@ -252,12 +252,14 @@ impl Allowed {
     }
 }
 
-/// Have the model go on with the start that `line` asked for, after `first`.
+/// Have the model go on with the start that `line` asked for, after `first`. `asked` is what the
+/// owner just chose.
 pub(crate) async fn hand_over(
     session: &dyn SessionOps,
     workflow: &str,
     line: &str,
     first: &str,
+    asked: &'static str,
 ) -> Result<()> {
     let text = format!(
         "The user wants the workflow {workflow} to run, and asked with this line:\n\n{line}\n\n\
@@ -265,7 +267,7 @@ pub(crate) async fn hand_over(
          said yes to that start already, so they are not asked again. Change nothing else, and \
          no setting."
     );
-    let turn = OwnTurn::new(ID, "the check of a workflow", text);
+    let turn = OwnTurn::new(ID, "the check of a workflow", text).with_asked(Some(asked));
     session.start_turn(turn).await?;
     Ok(())
 }

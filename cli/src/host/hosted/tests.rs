@@ -1,6 +1,7 @@
 mod environment;
 mod library;
 mod moving;
+mod renewing;
 
 use std::path::Path;
 use std::time::Duration;

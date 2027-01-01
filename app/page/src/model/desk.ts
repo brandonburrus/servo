@@ -40,6 +40,7 @@ const draftOfNew = (root: string) => `new:${root}`;
 const MOST_KEPT = 6;
 /** So long saving the owner's files may hold up the end of the app, in milliseconds. */
 const SAVES = 5000;
+const A_MINUTE = 60_000;
 
 /** All that the app knows: the sessions there are, and those it has open. */
 export class Desk extends Store implements Listener {
@@ -181,6 +182,7 @@ export class Desk extends Store implements Listener {
 
   async leave() {
     this.notices.leave();
+    clearInterval(this.sweep);
     // What could not be saved is kept with the rest, for the next start.
     await within(SAVES, this.edits.save());
     await this.saveAll();
@@ -296,6 +298,7 @@ export class Desk extends Store implements Listener {
     this.readWidgets();
     void this.automations.read();
     this.attention.begin();
+    this.sweeps();
     for (const it of this.everyone) {
       if (it.viewers > 0) it.look();
       // What was on its way is sent again, in the same words and once.
@@ -305,6 +308,7 @@ export class Desk extends Store implements Listener {
 
   lost() {
     this.listing += 1;
+    clearInterval(this.sweep);
     // Also the ones that nobody looks at. What was open has no handle any more, and the next Servo gives the same ones again.
     for (const it of this.everyone) it.wasLost();
   }
@@ -845,6 +849,22 @@ export class Desk extends Store implements Listener {
       this.recent = this.recent.filter((one) => one !== old);
       if (old.session) this.conversations.delete(old.session);
     }
+  }
+
+  /** Nothing of `it` is stored, so nobody can come back to it. */
+  forgets(it: Conversation, session: string) {
+    if (this.conversations.get(session) === it) this.conversations.delete(session);
+    this.recent = this.recent.filter((one) => one !== it);
+  }
+
+  private sweep: ReturnType<typeof setInterval> | undefined;
+  /** Look every minute for sessions that were left open. */
+  private sweeps() {
+    clearInterval(this.sweep);
+    this.sweep = setInterval(() => this.closesLeft(), A_MINUTE);
+  }
+  closesLeft() {
+    for (const it of this.everyone) it.closeIfLeft();
   }
 
   private sees(it: Conversation) {

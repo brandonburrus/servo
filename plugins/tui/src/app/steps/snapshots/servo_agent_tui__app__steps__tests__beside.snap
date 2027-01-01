@@ -9,16 +9,16 @@ expression: "box_of(&drawn(&mut app, 110, 30))"
 
 
 
-
-
   ◜ Waiting for your answer
  ╭─ Retry ──────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ How should a failed upload be tried again?      Preview  1 to 14 of 30                                   │
- │                                                 let line = 1;                                            │
- │ A loop in upload()                              let line = 2;                                            │
- │ Not at all                                      let line = 3;                                            │
+ │ How should a failed upload be tried again?                                                               │
+ │                                                                                                          │
+ │ A loop in upload()                              Preview  1 to 14 of 30                                   │
+ │ Not at all                                      let line = 1;                                            │
+ │                                                 let line = 2;                                            │
+ │ Tab to add additional context.                  let line = 3;                                            │
  │                                                 let line = 4;                                            │
- │ Tab to add additional context.                  let line = 5;                                            │
+ │                                                 let line = 5;                                            │
  │                                                 let line = 6;                                            │
  │                                                 let line = 7;                                            │
  │                                                 let line = 8;                                            │

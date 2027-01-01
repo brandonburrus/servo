@@ -187,12 +187,17 @@ async fn a_slash_command_is_counted_while_it_runs_whoever_is_there() {
     drop(now);
 }
 
+/// Any surface needs the session.
+fn shows(now: &Attendance) -> bool {
+    now.surfaces > 0
+}
+
 #[tokio::test]
 async fn a_door_shuts_while_nobody_is_there_and_who_is_connected_hears_the_end() {
     let at = Listening::start();
     let script = at.connect(ClientKind::Script).await;
     let (asked, yes) = at_once(true);
-    assert!(soon("it shuts", at.door.shut(yes)).await);
+    assert!(soon("it shuts", at.door.shut(shows, yes)).await);
     assert!(asked.load(Ordering::Relaxed));
     assert!(!at.socket.exists(), "nobody finds it any more");
     assert!(at.turned_away().await);
@@ -212,13 +217,13 @@ async fn a_door_stays_open_for_a_surface_and_when_it_is_told_to() {
     let at = Listening::start();
     let surface = at.connect(ClientKind::Surface).await;
     let (asked, yes) = at_once(true);
-    assert!(!soon("it answers", at.door.shut(yes)).await);
+    assert!(!soon("it answers", at.door.shut(shows, yes)).await);
     assert!(!asked.load(Ordering::Relaxed), "there is nothing to decide");
 
     drop(surface);
     at.until(|now| now.surfaces == 0).await;
     let (_, no) = at_once(false);
-    assert!(!soon("it answers", at.door.shut(no)).await);
+    assert!(!soon("it answers", at.door.shut(shows, no)).await);
     drop(at.connect(ClientKind::Surface).await);
 }
 
@@ -228,7 +233,7 @@ async fn a_door_stays_open_for_whoever_has_not_said_what_they_are() {
     let at = Listening::start();
     let silent = UnixStream::connect(&at.socket).await.expect("it connects");
     let (asked, yes) = at_once(true);
-    assert!(!soon("it answers", at.door.shut(yes)).await);
+    assert!(!soon("it answers", at.door.shut(shows, yes)).await);
     assert!(!asked.load(Ordering::Relaxed));
     at.until(|now| now.arriving == 1).await;
 
@@ -236,7 +241,7 @@ async fn a_door_stays_open_for_whoever_has_not_said_what_they_are() {
     let now = at.until(|now| now.arriving == 0).await;
     assert_eq!(now.left, None, "no surface was there");
     let (_, yes) = at_once(true);
-    assert!(soon("it shuts", at.door.shut(yes)).await);
+    assert!(soon("it shuts", at.door.shut(shows, yes)).await);
 }
 
 #[tokio::test]
@@ -247,7 +252,7 @@ async fn whoever_connects_while_it_is_decided_is_served_or_turned_away_whole() {
         let (asked, was_asked) = tokio::sync::oneshot::channel();
         let door = at.door.clone();
         let shutting = tokio::spawn(async move {
-            door.shut(async move {
+            door.shut(shows, async move {
                 let _ = asked.send(());
                 decided.await.unwrap_or(false)
             })
@@ -274,7 +279,7 @@ async fn a_door_is_shut_once_nobody_listens() {
     script.call(Stop::default()).await.expect("it stops");
     soon("nobody is served any more", at.serving).await.unwrap();
     let (asked, yes) = at_once(true);
-    assert!(soon("it answers", at.door.shut(yes)).await);
+    assert!(soon("it answers", at.door.shut(shows, yes)).await);
     assert!(!asked.load(Ordering::Relaxed));
 }
 
@@ -297,4 +302,13 @@ async fn a_session_that_ended_is_not_connected_to_while_its_clients_are_told() {
     assert!(at.turned_away().await);
     tokio::io::AsyncWriteExt::shutdown(&mut slow).await.unwrap();
     soon("nobody is served any more", at.serving).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_door_shuts_on_a_surface_that_does_not_need_the_session() {
+    let at = Listening::start();
+    let _surface = at.connect(ClientKind::Surface).await;
+    at.until(|now| now.surfaces == 1).await;
+    let (_, yes) = at_once(true);
+    assert!(soon("it shuts", at.door.shut(|_| false, yes)).await);
 }

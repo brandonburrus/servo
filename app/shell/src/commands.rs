@@ -261,6 +261,12 @@ pub async fn open_link(url: String) -> Answer<()> {
     open(&[&url])
 }
 
+/// Let the frame of a canvas go to the server of its plugin.
+#[tauri::command]
+pub async fn reach_canvas(address: String) -> Answer<()> {
+    crate::canvases::reach(&address)
+}
+
 #[tauri::command]
 pub async fn reveal(path: String) -> Answer<()> {
     if !path.starts_with('/') {

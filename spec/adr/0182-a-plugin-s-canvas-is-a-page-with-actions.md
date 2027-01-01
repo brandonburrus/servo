@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2027-01-01T00:00:00Z" }
 **Date**: 2027-01-01
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0085](0085-pages-and-panels-share-one-locked-frame.md)
+**Amended by**: [ADR-0184](0184-the-page-of-a-plugin-s-server-comes-through-a-gate.md)
 
 ## Context
 

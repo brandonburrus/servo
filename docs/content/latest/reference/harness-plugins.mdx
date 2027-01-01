@@ -51,7 +51,8 @@ finds its types there too. For other packages, add a `package.json` and install 
 it `"type": "module"` if your editor complains about the `await` outside a function.
 
 `--plugin` is for this start only. Pass it again when you resume the session, and repeat it
-for several plugins. [`servo run`](/reference/commands/run/) takes it too.
+for several plugins. [`servo run`](/reference/commands/run/) takes it too. To have a plugin in
+every session, install it with `servo plugin add ./deploys`.
 
 ## Know what it may do
 
@@ -171,6 +172,72 @@ changed in the meantime, because a command of the model could have changed them.
   with a letter. Rename the folder, or set `name` in `package.json`.
 - **You see no output of `console.log`**: Servo shows the last of it only when the plugin ends. Use
   `session.log` while it runs.
+
+## Share it
+
+Somebody else can install your plugin from its folder or its repository, and then has it in
+every session:
+
+```sh
+servo plugin add acme/deploys
+```
+
+Servo first shows what the plugin can do and what it adds, and runs nothing of it before they
+agree. It reads that from `servo` in your `package.json`:
+
+```json
+{
+  "name": "deploys",
+  "version": "1.0.0",
+  "description": "What runs where",
+  "type": "module",
+  "main": "plugin.ts",
+  "servo": {
+    "env": ["DEPLOYS_TOKEN"],
+    "uses": ["turns"],
+    "adds": { "tools": ["deploys"], "commands": ["deploy"], "hooks": ["tool_before"] }
+  }
+}
+```
+
+[`servo plugin check`](/reference/commands/plugin/) starts your plugin and writes `adds` for you:
+
+```sh
+servo plugin check ./deploys --write
+```
+
+You write `uses` yourself. It names what your plugin asks of a session:
+
+| `uses` | Lets it |
+|---|---|
+| `turns` | Start turns, tell the model something, and ask a model |
+| `conversation` | Read the conversation, and hear each message |
+| `agents` | Start agents |
+| `shell` | Run commands in the sandbox |
+
+Servo holds a plugin with `adds` to both. One that adds more does not start, and a call that `uses`
+does not name fails with an error that names it. When a new version can do more, people are
+asked again before it is installed.
+
+- Other skills, agents, or MCP servers can be in the same folder, as in any
+  [Agent Plugin](/docs/customize/agent-plugins/).
+- People are asked about each variable in `env`.
+- Packages that your plugin imports have to be pinned by a lockfile. Servo brings its own SDK.
+
+`servo plugin new deploys` starts a plugin with all of this in place.
+
+## Run an extension for Copilot
+
+The folder of an extension for GitHub Copilot, with its `extension.mjs`, is a plugin too:
+
+```sh
+servo --plugin .github/extensions/deploys
+```
+
+Its tools and slash commands are there under names with lower-case letters, digits, and hyphens,
+so `countUp` becomes `count-up`. Servo brings what the extension imports from
+`@github/copilot-sdk/extension`, and needs Node for it. Its hooks are not called, and you get a
+warning that names them. If it uses something else that Servo does not have, the error names that.
 
 ## Use another language
 

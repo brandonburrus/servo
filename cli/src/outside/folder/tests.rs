@@ -27,11 +27,7 @@ fn a_plugin_is_called_as_its_package_or_else_as_its_folder() {
         (bare.id.as_str(), bare.version.as_str()),
         ("deploys", "0.0.0")
     );
-    assert!(
-        bare.command
-            .expect("a script")
-            .ends_with("deploys/plugin.ts")
-    );
+    assert_eq!(bare.program, HarnessProgram::Script("plugin.ts".to_owned()));
 
     let package = r#"{"name": "@acme/roll-outs", "version": "1.2.0", "main": "main.js"}"#;
     let (_scratch, path) = plugin("deploys", &[("package.json", package), ("main.js", "")]);
@@ -40,7 +36,7 @@ fn a_plugin_is_called_as_its_package_or_else_as_its_folder() {
         (named.id.as_str(), named.version.as_str()),
         ("roll_outs", "1.2.0")
     );
-    assert!(named.command.expect("a script").ends_with("main.js"));
+    assert_eq!(named.program, HarnessProgram::Script("main.js".to_owned()));
 }
 
 #[test]

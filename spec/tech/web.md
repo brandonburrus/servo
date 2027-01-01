@@ -296,7 +296,7 @@ A browser can have a passkey: Touch ID, Face ID, Windows Hello, or a security ke
   watched any more.
 - **A page that nobody looks at is a preview.** After 60 seconds hidden, its sessions change from
   `surface` to `preview`, and back when it is shown. That counts as leaving, as with `/detach`, so
-  `session.on_ask_detached` then applies. A host that only previews watch ends after its 10 minutes,
+  `session.on_ask_detached` then applies. A host that only previews watch ends after its 15 minutes,
   and the page goes on showing the stored session.
 - **Files are uploaded over the connection**, with the kinds and limits of [terminal
   attachments](terminal-attachments.md#what-can-be-attached). A browser tells no path, so a text goes as

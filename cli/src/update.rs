@@ -7,16 +7,19 @@
 pub(crate) mod admin;
 pub(crate) mod daily;
 pub(crate) mod installed;
+mod moving;
 mod release;
 mod replace;
 pub(crate) mod version;
 
 use std::io::{self, IsTerminal as _};
+use std::path::Path;
 
 use serde_json::json;
 use servo_agent_plugin_sdk::signals::SignalWatcher;
 
 use crate::args::{Fail, UpdateArgs};
+use crate::host::newest;
 use crate::out::Out;
 use crate::sessions::running::Running;
 use crate::table::printable_json;
@@ -162,6 +165,12 @@ async fn install(releases: &Releases, installed: &Installed, version: Version) -
     new.replace(installed)
 }
 
+/// Have the sessions of `home` go on in `version` once they have nothing to do, if it is newer
+/// than theirs. Where that cannot be written, the next start of it does.
+fn installed_now(home: &Path, version: Version) {
+    let _ = newest::installed(home, version);
+}
+
 /// The first signal that asks this process to end.
 async fn interrupted() {
     if let Some(mut signals) = SignalWatcher::install()
@@ -172,12 +181,19 @@ async fn interrupted() {
     std::future::pending().await
 }
 
-/// What is said of the sessions that run on.
-fn open_sessions(count: usize, old: Version) -> Option<String> {
+/// What is said of the sessions that run.
+fn open_sessions(count: usize, old: Version, new: Version) -> Option<String> {
     match count {
         0 => None,
-        1 => Some(format!("1 open session goes on with {old}.")),
-        many => Some(format!("{many} open sessions go on with {old}.")),
+        // An older one may not be able to open them.
+        1 if new < old => Some(format!("1 open session goes on with {old}.")),
+        many if new < old => Some(format!("{many} open sessions go on with {old}.")),
+        1 => Some(format!(
+            "1 open session moves to {new} the next time it is idle."
+        )),
+        many => Some(format!(
+            "{many} open sessions move to {new} the next time they are idle."
+        )),
     }
 }
 
@@ -254,6 +270,7 @@ pub(crate) fn run(args: &UpdateArgs, needs: Needs) -> Result<u8, Fail> {
         return Ok(INTERRUPTED);
     };
     done?;
+    installed_now(&home, wanted);
     if args.json {
         say(versions.json(&installed.by, true))?;
         return Ok(0);
@@ -261,7 +278,7 @@ pub(crate) fn run(args: &UpdateArgs, needs: Needs) -> Result<u8, Fail> {
     say(format!("Updated servo {current} to {wanted}."))?;
     // What cannot be counted is no reason to call the update a failure.
     let count = Running::read(&home).map_or(0, |running| running.len());
-    if let Some(line) = open_sessions(count, current) {
+    if let Some(line) = open_sessions(count, current, wanted) {
         say(line)?;
     }
     Ok(0)

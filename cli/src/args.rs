@@ -910,6 +910,8 @@ pub(crate) enum PluginArgs {
     Add(AddPackage),
     Update(UpdatePackages),
     Rm { name: String, yes: bool },
+    New { name: String },
+    Check { folder: PathBuf, write: bool },
 }
 
 /// `servo plugin update [<name>]`: Agent Plugins to bring to another version.
@@ -1187,6 +1189,8 @@ pub(crate) enum HelpTopic {
     PluginAdd,
     PluginUpdate,
     PluginRm,
+    PluginNew,
+    PluginCheck,
     Sandbox,
     SandboxStatus,
     Doctor,
@@ -4519,6 +4523,45 @@ pub(crate) fn plugin_add(line: &mut Line<'_>) -> Result<Command, Fail> {
     })))
 }
 
+/// `servo plugin new <name>`.
+pub(crate) fn plugin_new(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut name = None;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Value(value) if name.is_none() => name = Some(value.to_string_lossy().into_owned()),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let name = name.ok_or_else(|| {
+        Fail::new(
+            "plugin new needs a name",
+            "such as servo plugin new deploys",
+        )
+    })?;
+    Ok(Command::Plugin(PluginArgs::New { name }))
+}
+
+/// `servo plugin check <folder>`.
+pub(crate) fn plugin_check(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let (mut folder, mut write) = (None, false);
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("write") => write = true,
+            Value(value) if folder.is_none() => folder = Some(PathBuf::from(value)),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let folder = folder.ok_or_else(|| {
+        Fail::new(
+            "plugin check needs the folder of a plugin",
+            "such as servo plugin check ./deploys",
+        )
+    })?;
+    Ok(Command::Plugin(PluginArgs::Check { folder, write }))
+}
+
 /// `servo plugin update [<name>]`.
 pub(crate) fn plugin_update(line: &mut Line<'_>) -> Result<Command, Fail> {
     let mut asked = UpdatePackages::default();
@@ -5320,7 +5363,8 @@ Usage: servo update [options]
 
 Install the newest release of Servo in place of this one. The download comes from
 GitHub, is checked against the release's checksum, and has to start here before it
-takes the place of the old one. Open sessions go on with the version they run.
+takes the place of the old one. An open session moves to it the next time it is
+idle, unless the release is older than the one it runs.
 
 A servo that Cargo installed or that was built from source is not replaced: the
 command says what to run for it.
@@ -6468,6 +6512,8 @@ Sub-commands:
   rm <name> [options]      Remove an Agent Plugin (aliases: remove, delete)
   enable <name> [options]  Turn a plugin on in the user config
   disable <name> [options] Turn a plugin off in the user config
+  new <name>               Start a harness plugin of your own
+  check <folder> [--write] See what a harness plugin adds, and write it down
 ";
 
 pub(crate) const PLUGIN_LS_HELP: &str = "\
@@ -6502,6 +6548,9 @@ When the source is a list of plugins, <name> says which one.
 
 Servo asks separately about each variable of your environment that the plugin
 names, and about fetching the npm packages it needs.
+
+A plugin can also have a harness plugin in it, which is a program beside each session.
+Servo shows what that says it can do. It runs as you, outside the sandbox.
 
 Options:
   -y, --yes             Install without asking. It gives the plugin no variable and
@@ -6538,6 +6587,23 @@ Servo asks whether to delete those too. Aliases: `remove`, `delete`.
 
 Options:
   -y, --yes    Delete the files its programs saved without asking
+";
+
+pub(crate) const PLUGIN_NEW_HELP: &str = "\
+Usage: servo plugin new <name>
+
+Make a folder with a harness plugin in TypeScript, which gives the model one command.
+Start Servo with it: servo --plugin ./<name>
+";
+
+pub(crate) const PLUGIN_CHECK_HELP: &str = "\
+Usage: servo plugin check <folder> [options]
+
+Start a harness plugin, outside the sandbox, and show what it adds. Its `package.json`
+has to say the same before anybody can install it. Without that, the status is 1.
+
+Options:
+  --write    Write what it adds into its `package.json`
 ";
 
 pub(crate) const PLUGIN_ENABLE_HELP: &str = "\

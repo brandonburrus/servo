@@ -67,6 +67,7 @@ export class Out extends Error {
 export class WebHost implements Host {
   readonly isAway = true;
   readonly frame = "/frame.html";
+  readonly live = /^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname) ? (port: number) => `/live.html?port=${port}` : undefined;
   readonly triesAgain = true;
   /** How often it was tried since a connection held, and when the last one began. */
   private tried = 0;

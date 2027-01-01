@@ -337,6 +337,9 @@ impl InheritedPolicy {
 struct InheritedSaid {
     /// The owner said it, and otherwise a model did.
     by_owner: bool,
+    /// They did it with a button or command, and the words are Servo's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    by_action: bool,
     text: String,
     question: Option<String>,
 }
@@ -386,6 +389,7 @@ impl InheritedReview {
             .iter()
             .map(|said| InheritedSaid {
                 by_owner: said.by != Speaker::Model,
+                by_action: said.by == Speaker::OwnerAction,
                 text: said.text.clone(),
                 question: said.question.clone(),
             })
@@ -413,6 +417,7 @@ impl InheritedReview {
             .iter()
             .map(|said| match (&said.question, said.by_owner) {
                 (Some(question), true) => Said::answer(question, &said.text),
+                (_, true) if said.by_action => Said::new(Speaker::OwnerAction, &said.text),
                 (_, true) => Said::new(Speaker::Owner, &said.text),
                 (_, false) => Said::new(Speaker::Model, &said.text),
             })

@@ -35,7 +35,7 @@ docs archive, manifests, publish, and tagging in one repeatable procedure.
 
 ## Decision
 
-Release through the `release` skill at `.claude/skills/release/SKILL.md` and
+Release through the `release` skill at `.servo/skills/release/SKILL.md` and
 remove `.github/workflows/release.yml`.
 
 - **Clean and synced:** every phase starts only from a clean checkout with `HEAD`

@@ -60,11 +60,14 @@ disabled.
   | `-s`, `--selected <choice>`, `--selected=<choice>` | Offers a choice that starts selected. Requires `--multiple`. |
   | `-d`, `--detail <text>`, `--detail=<text>` | Says more about the choice before it. The person sees it while they are on that choice. |
   | `-r`, `--recommend <choice>`, `--recommend=<choice>` | Offers a choice that is marked as recommended, where the selection starts. One for each question, and not with `--multiple`. |
-  | `-p`, `--preview <text>`, `--preview=<text>` | Shows what the choice before it looks like, up to 100 lines and 8 KiB. When it is one fenced block of Markdown, its language colors the text. |
+  | `-p`, `--preview <text>`, `--preview=<text>` | Shows what the choice before it looks like, up to 100 lines and 8 KiB. When it is one fenced block of Markdown, its language colors the text. A `mermaid` block is drawn. |
   | `-m`, `--multiple` | Makes the question multi-select. Requires at least one choice. |
   | `--and` | Starts another question with options of its own. Up to 4 in one call, and each needs a title that no other has. |
   | `--later` | Prints an ID and returns at once. See [Questions that wait](#questions-that-wait). Goes before the first question. |
   | `--take-back <id>` | Withdraws a question that waits. Stands alone. |
+
+  The question, its details, and its previews are GitHub Flavored Markdown, and a `mermaid`
+  block in them is drawn as a diagram. Line breaks are kept. Titles and choices are plain text.
 
   Titles and choices are trimmed, must be non-blank and single-line, and choices
   must be distinct. Options come before the first positional argument. A

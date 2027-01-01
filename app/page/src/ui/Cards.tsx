@@ -1,16 +1,16 @@
 import type * as Servo from "servo-protocol";
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { type Ask, type Question, type Rule, covers, lead, lookName } from "../model/ask";
+import { type CSSProperties, Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type Ask, type Question, type Rule, covers, isLong, lead, lookName, partsOf } from "../model/ask";
 import { colored } from "../model/colors";
 import type { Conversation } from "../model/conversation";
 import { SIZES, commandsOf, linesOf } from "../model/flow-drawing";
 import { type Range, short, spelled } from "../model/seen";
-import { type Steps, chosenIn, previewOf, saidIn, wordsIn } from "../model/steps";
-import { capital, lined, sentence } from "../model/words";
+import { type Steps, chosenIn, isWritten, previewOf, saidIn, wordsIn } from "../model/steps";
+import { capital, lined, noted, sentence } from "../model/words";
 import { FlowDiagram } from "./FlowDiagram";
 import { Icon, Ui } from "./icons";
 import { Pane } from "./Parts";
-import { Rich } from "./Rich";
+import { Label, Line, Rich } from "./Rich";
 import { QuestionLines } from "./QuestionLines";
 import { Sections } from "./Sections";
 
@@ -20,7 +20,7 @@ const once = (act: () => void) => (event: React.MouseEvent) => {
 };
 
 const Shell = ({ name, title, hint, why, count, skip, later, over, children }: {
-  name: string; title: string | null; hint?: string | undefined; why: string[]; count?: number; skip?: (() => void) | undefined; children: ReactNode;
+  name: string; title: ReactNode; hint?: string | undefined; why: string[]; count?: number; skip?: (() => void) | undefined; children: ReactNode;
   /** Closes a question that goes on waiting. */
   later?: (() => void) | undefined;
   /** What stands above the title, when it is several questions. */
@@ -139,6 +139,11 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
   const { bar } = ask;
   const [comment, setComment] = useState("");
   const { tells } = ask;
+  const words = shown?.words ?? null;
+  const parts = words === null ? null : isLong(words) ? partsOf(words) : { asks: words, before: "" };
+  const title = parts ? parts.asks && <Line text={parts.asks} />
+    : steps ? (ask.steps![steps.at]?.text ?? null)
+    : tells?.before === ask.title ? null : ask.title;
   const pick = (choice: string) => once(() => at.choose(question!, [choice]));
   const areGood = edits.every((it) => it.isChecked && !it.objection);
   const [no, ...others] = ask.choices;
@@ -159,7 +164,7 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
   return (
     <div ref={own}>
       <Shell
-        name="Servo is asking" title={steps ? (ask.steps![steps.at]?.text ?? null) : tells?.before === ask.title ? null : ask.title} hint={tells?.after} why={showsFirst ? first!.reasons : ask.reasons} count={count}
+        name="Servo is asking" title={title} hint={tells?.after} why={showsFirst ? first!.reasons : ask.reasons} count={count}
         later={ask.isLater ? () => at.closesLater(ask) : undefined}
         over={steps && (
           <div className="qts" role="group" aria-label="Questions">
@@ -173,6 +178,11 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
         skip={question && !bar && !ask.sheet ? () => at.decline(question) : undefined}
       >
         {tells?.before && <div className="qlong"><Pane most={96} label="What to know before you answer"><div><Rich text={lined(tells.before)} /></div></Pane></div>}
+        {parts?.before && (
+          <div className="qmd" key={steps?.at} style={{ "--rest": `${roomOf(shown!, !!steps)}px` } as CSSProperties}>
+            <Pane most={96} isCommand label="What to know before you answer"><div><Rich text={noted(parts.before)} /></div></Pane>
+          </div>
+        )}
         {ask.old && <div className="aold"><Ui of="newer" size={15} />{ask.old}</div>}
         {ask.warning && <span style={{ color: "var(--need)", lineHeight: "19px" }}>{ask.warning}</span>}
         {showsFirst ? <QuestionLines lines={first!.lines!} /> : ask.lines && <QuestionLines lines={ask.lines} />}
@@ -260,6 +270,10 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
   );
 }
 
+/** About how high the answers to `question` are, which stay in view below it. */
+const roomOf = ({ choices, notes, previews, takesSeveral }: Question, isOneOfSeveral: boolean) =>
+  Math.max(choices.length * (notes.some(Boolean) ? 58 : 42), previews.length ? 250 : 0) + (isOneOfSeveral || takesSeveral || previews.length ? 46 : 0);
+
 /** The choices of a question, and what they would look like when it says so. */
 function Answers({ question, picked, setPicked, inView, look, given, choose }: {
   question: Question; picked: string[]; setPicked: (to: string[]) => void; inView: number; look: (at: number) => void;
@@ -289,7 +303,7 @@ function Answers({ question, picked, setPicked, inView, look, given, choose }: {
             )}
             <span style={{ flex: 1 }}>
               {question.takesComment ? capital(spelled(it)) : spelled(it)}
-              {notes[n] && <span style={{ display: "block", color: "var(--dim)", fontSize: 12.5, lineHeight: "18px" }}>{notes[n]}</span>}
+              {notes[n] && <span style={{ display: "block", color: "var(--dim)", fontSize: 12.5, lineHeight: "18px" }}>{question.words === null ? notes[n] : <Label text={notes[n]!} />}</span>}
             </span>
             {n === recommended && <em>Recommended</em>}
             {!takesSeveral && !previews.length && <Icon of="CHEV" />}
@@ -300,17 +314,19 @@ function Answers({ question, picked, setPicked, inView, look, given, choose }: {
   );
   return (
     <>
-      {previews.length ? <div className="qcols">{list}<Preview text={previews[inView] ?? ""} /></div> : list}
+      {previews.length ? <div className="qcols">{list}<Preview text={previews[inView] ?? ""} isMarkdown={question.words !== null} /></div> : list}
       {words && <div className="qpv"><small>Your answer</small><p>{spelled(words)}</p></div>}
     </>
   );
 }
 
-function Preview({ text }: { text: string }) {
+function Preview({ text, isMarkdown }: { text: string; isMarkdown: boolean }) {
+  const isRich = isMarkdown && isWritten(text);
   const lines = useMemo(() => {
     const it = previewOf(text);
-    return colored(spelled(it.text), it.language);
-  }, [text]);
+    return isRich ? [] : colored(spelled(it.text), it.language);
+  }, [text, isRich]);
+  if (isRich) return <div className="qpv"><small>Preview</small><div className="qpm scroll" tabIndex={0} role="group" aria-label="Preview"><Rich text={noted(text)} /></div></div>;
   return (
     <div className="qpv">
       <small>Preview</small>

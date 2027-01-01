@@ -262,5 +262,5 @@ fn a_question_that_does_not_fit_says_so() {
         said.contains("Turn it on") && said.contains("No  "),
         "{said}"
     );
-    assert!(said.contains('…'), "{said}");
+    assert!(said.contains("Lines 1-3 of 6"), "{said}");
 }

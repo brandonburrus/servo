@@ -101,6 +101,35 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
       },
     ));
 
+  test("closes what was left open, and a session that was never used for good", () =>
+    inWorld([{ text: "Hello." }], async (world) => {
+      const { desk, it } = await begin(world, "Hi");
+      await ends(it);
+      await until("it is idle", () => !it.isWorking);
+      desk.leaves(it);
+      // Opened with nobody there, as when the owner goes elsewhere before it is open.
+      await it.open();
+      expect(it.stage.is).toBe("open");
+      desk.closesLeft();
+      expect(it.stage.is).toBe("open");
+      desk.closesLeft();
+      expect(it.stage.is).toBe("stored");
+
+      const unused = desk.newConversation(it.root);
+      desk.shows(unused);
+      await unused.open();
+      const { session } = unused;
+      desk.closesLeft();
+      desk.closesLeft();
+      expect(unused.stage.is).toBe("open");
+      desk.leaves(unused);
+      desk.closesLeft();
+      desk.closesLeft();
+      expect(unused.stage.is).toBe("stored");
+      expect(desk.conversation(session!)).toBe(null);
+      expect(desk.newConversation(it.root)).not.toBe(unused);
+    }));
+
   test("sends files with a message, takes them back, and shows them once they are stored", () =>
     inWorld(
       [{ run: ["sleep 2"] }, { text: "Seen." }, { text: "Seen too." }],

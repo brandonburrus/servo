@@ -1,5 +1,5 @@
 import type * as Servo from "servo-protocol";
-import { type Ask, askOf } from "./ask";
+import { type Ask, askOf, hasMore } from "./ask";
 import type { Desk } from "./desk";
 import type { Host, Notice, NoticeAct, Standing } from "./host";
 import { waits } from "./rows";
@@ -83,7 +83,7 @@ export function saidOf(row: { title?: string | null; running: Servo.Now }, event
     id: "words", name, hint: "Your answer", send: "Answer", deed: { does: "words" as const, question: id, hasChoices: choices.length > 0 },
   });
   // What the notice can't show whole is answered where it can be read.
-  const isWhole = !ask.steps && !question.previews.length && !ask.warning && !ask.page && !ask.sheet && !ask.lines && !ask.tells && !question.takesSeveral && choices.length <= MOST_CHOICES && !question.notes.some(Boolean) && ask.title.length <= MOST_TEXT &&
+  const isWhole = !ask.steps && !question.previews.length && !ask.warning && !ask.page && !ask.sheet && !ask.lines && !hasMore(ask) && !question.takesSeveral && choices.length <= MOST_CHOICES && !question.notes.some(Boolean) && ask.title.length <= MOST_TEXT &&
     choices.every((it) => [...oneLine(it)].length <= MOST_NAME);
   const own = question.takesWords ? [words(choices.length ? "Something else…" : "Answer…")] : [];
   if (!isWhole) return { title, body, acts: [open], ask: ask.order };
