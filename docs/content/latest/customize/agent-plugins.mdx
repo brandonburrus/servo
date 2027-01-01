@@ -50,6 +50,9 @@ Not loaded:
   the PostToolUse hook for Edit|Write: it is for tools that Servo does not have, so it would never run
 ```
 
+An Agent Plugin can also hold a [harness plugin](/reference/harness-plugins/), which changes what
+Servo itself does. Servo then lists what it can do in your sessions, such as stopping a command.
+
 Read what its MCP servers and hooks run. They start with your rights and outside
 the sandbox, so install only what you would run yourself. After you agree, new
 sessions have the plugin, and a running one has it after `/reload`.

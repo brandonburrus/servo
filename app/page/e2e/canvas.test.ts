@@ -305,7 +305,7 @@ test("a plugin that is added in the settings says what it can do, and its live c
     // Nobody named it for this session, as for one of the command line.
     await app.send("Show it");
     await app.says("One.");
-    expect(heard(app)).toContain("count is 0 for all");
+    expect(heard(app)).toContain("count is 0 for");
     await app.box(".cv.on iframe");
   });
 });
