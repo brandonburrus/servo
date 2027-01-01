@@ -109,10 +109,10 @@ export function memberOf(text: string): Toned[] {
 // The parts of a drawing
 
 const isShape = (it: Shape | string): it is Shape => typeof it !== "string";
-const shapes = (it: Shape) => it.inside.filter(isShape);
-const all = (it: Shape): Shape[] => [it, ...shapes(it).flatMap(all)];
-const has = (it: Shape, name: string) => ` ${it.attributes.class ?? ""} `.includes(` m-${name} `);
-const textOf = (it: Shape | string): string => (isShape(it) ? it.inside.map(textOf).join("") : it);
+export const shapes = (it: Shape) => it.inside.filter(isShape);
+export const all = (it: Shape): Shape[] => [it, ...shapes(it).flatMap(all)];
+export const has = (it: Shape, name: string) => ` ${it.attributes.class ?? ""} `.includes(` m-${name} `);
+export const textOf = (it: Shape | string): string => (isShape(it) ? it.inside.map(textOf).join("") : it);
 
 function give(it: Shape, tone: Tone) {
   it.attributes.class = `${it.attributes.class ?? ""} t-${tone}`.trim();
@@ -136,7 +136,7 @@ function split(it: Shape, tonesOf: (text: string) => Toned[]) {
   });
 }
 
-const number = (it: Shape, name: string) => Number(it.attributes[name] ?? 0);
+export const number = (it: Shape, name: string) => Number(it.attributes[name] ?? 0);
 
 /** What a node of a flowchart is by its shape, as the terminal reads it. */
 function kindOf(node: Shape): Tone {
@@ -177,7 +177,8 @@ function fieldOf(text: string): Toned[] {
   if (at < 0) return [];
   const risk = /^risk:\s*(\w+)/i.exec(text)?.[1]?.toLowerCase();
   const tone = risk && ({ high: "bad", medium: "caution", low: "good" } as const)[risk];
-  return [[0, at, "variable"], [at, at + 1, "delimiter"], ...(tone ? [[at + 1, text.length, tone] as Toned] : [])];
+  // WebKit leaves an uneven gap before a colon that is a part of its own.
+  return [[0, at + 1, "variable"], ...(tone ? [[at + 1, text.length, tone] as Toned] : [])];
 }
 
 /** The colors that mermaid gives the nodes of a sankey diagram, which no setting changes. */
@@ -217,7 +218,7 @@ export function toned(root: Shape): Shape {
       for (const it of [...those("treemapSection"), ...those("treemapNode")].filter((one) => one.name === "g")) {
         const { fill } = (all(it).find((one) => one.name === "rect" && one.attributes.fill?.startsWith("#")) ?? it).attributes;
         if (fill && !colors.includes(fill)) colors.push(fill);
-        for (const one of shapes(it)) if (has(one, "treemapSectionLabel") || has(one, "treemapLabel")) give(one, series(Math.max(colors.indexOf(fill ?? ""), 0)));
+        for (const one of shapes(it)) if (has(one, "treemapSectionLabel") || has(one, "treemapLabel")) give(one, series(colors.includes(fill ?? "") ? colors.indexOf(fill!) : colors.length));
       }
       break;
     }
