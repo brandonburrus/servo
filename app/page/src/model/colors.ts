@@ -23,12 +23,20 @@ const ENTITIES: Record<string, string> = {
 };
 /** Longer code would hold up the page. */
 const MOST = 60_000;
+const MARKDOWN = new Set(["markdown", "md", "mkdown", "mkd"]);
 
 /** The lines of `code` in colors. The highlighter's markup is read here and never becomes HTML. */
 export function colored(code: string, language: string | null | undefined): Colored[][] {
   const name = language?.toLowerCase();
   if (!name || code.length > MOST || !hljs.getLanguage(name)) return linesOf([{ text: code, color: null }]);
-  const { value } = hljs.highlight(code, { language: name, ignoreIllegals: true });
+  // The highlighter takes the line under a file's settings for one that makes a heading of them.
+  const settings = MARKDOWN.has(name) ? /^---[ \t]*\n([\s\S]*?\n)?---[ \t]*(?=\n|$)/u.exec(code)?.[0] : undefined;
+  if (settings) return linesOf([...partsOf(settings, "yaml"), ...partsOf(code.slice(settings.length), name)]);
+  return linesOf(partsOf(code, name));
+}
+
+function partsOf(code: string, language: string): Colored[] {
+  const { value } = hljs.highlight(code, { language, ignoreIllegals: true });
   const parts: Colored[] = [];
   const open: (string | null)[] = [null];
   for (const [token] of value.matchAll(/<span class="[^"]*">|<\/span>|[^<]+/g)) {
@@ -42,7 +50,7 @@ export function colored(code: string, language: string | null | undefined): Colo
       parts.push({ text, color: open.at(-1)! });
     }
   }
-  return linesOf(parts);
+  return parts;
 }
 
 function linesOf(parts: Colored[]): Colored[][] {

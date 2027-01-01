@@ -318,14 +318,14 @@ A row over `Settings` in the sidebar opens the page, with an amber number when s
 - **The list** has what all of them cost today, and the automations in three groups: `Needs you`, `On`, and `Off`. A row says when it runs, in which workspace, and what it did last. It has a switch, or `Look at it` for one that is no longer what the owner approved.
 - **The page of one** has its task or workflow, its scripts, its last runs, and beside them the facts that `/automation` shows. `Run now` asks first when a limit of the day is reached. `Test it` says what its checks find, and starts nothing.
 - **One that changed** says so at the top of its page, with what is different and the hosts that are new. Only from there, or from the sheet with all of it, can it be turned on again.
-- **Making or changing one** begins a message to Servo, which proposes it on a card.
-- **A run** is a session that begins with a card: which automation started it, and what set it off.
+- **Making or changing one** begins a message to Servo in plain words, since `/automation` takes nothing after it. Servo proposes it on a card.
+- **A run** is a session that begins with a card: which automation started it, what set it off, and what it asked for. That is never drawn as a message of the owner's. What the last run said stands folded below it.
 
 ### Workflows
 
 The row below opens the [workflows](workflows.md), by the folder that they are in. The page of one has its steps as a diagram, and below it what each step does, or its file. `Start…` asks for its inputs and its project, and starts it in a new session.
 
-While one runs, its line in the conversation is a card with a bar for each step. The tab `Workflow` of the [panel](#the-panel) has every step, with the chosen one in full, and in the whole window the diagram with a row for each entry. A step that failed can run again or be skipped there, and the run can be stopped, continued, and saved. A question of a step is a card over the message field, as every question is.
+While one runs, its line in the conversation is a card with a bar for each step. The tab `Workflow` of the [panel](#the-panel) has every step, with the chosen one in full, and in the whole window the diagram with a row for each entry. A step that failed can run again or be skipped there, and the run can be stopped, continued, and saved: to the project, or for the owner in a chat, which has none. What an agent said is drawn as the Markdown that it is. A question of a step is a card over the message field, as every question is.
 
 ### Search everything
 

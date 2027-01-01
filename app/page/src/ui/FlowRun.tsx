@@ -12,6 +12,7 @@ import { ComingText } from "./Coming";
 import { Dot, FlowDiagram, KindIcon } from "./FlowDiagram";
 import { Icon } from "./icons";
 import { FlowIcon, Used, Wrong, once } from "./OwnPages";
+import { Rich } from "./Rich";
 
 const costOf = (run: Servo.WorkflowRun) => (run.cost_micros == null ? "" : micros(run.cost_micros));
 
@@ -88,7 +89,7 @@ export function FlowPanel({ at, isOpen, isWide, open }: { open: (agent: string) 
     <div className={`fl-run ${isWide ? "wide" : ""}`}>
       <header className="fl-h">
         <b className="fl-n">{flowTitle(run.workflow)}</b><span className="cut">{stateOf(run)}</span><span style={{ flex: 1 }} />
-        {run.can_save && !isLive(run) && <button type="button" className="ch lt" disabled={busy !== null} title="Servo wrote this workflow for this session. Save it to use it again" onClick={once(() => void flow.save(false))}>Save</button>}
+        {run.can_save && !isLive(run) && <button type="button" className="ch lt" disabled={busy !== null} title="Servo wrote this workflow for this session. Save it to use it again" onClick={once(() => void flow.save(at.isChat))}>Save</button>}
         {canResume(run) && <button type="button" className="ch lt" disabled={busy !== null} onClick={once(() => void flow.resume())}>Go on</button>}
         {(isLive(run) || canResume(run)) && <button type="button" className="ch lt" disabled={busy !== null} onClick={once(() => void flow.stop())}>Stop</button>}
       </header>
@@ -157,6 +158,9 @@ function Tree({ at, flow, run, open }: { open: (agent: string) => void; at: Conv
   );
 }
 
+/** What a step gave has a value on each line, which stays so. */
+const Gave = ({ text }: { text: string }) => <Rich text={text.replace(/(?<!\n)\n(?!\n)/gu, "  \n")} />;
+
 /** What the step does now or did, and what the owner can do about it. */
 function Look({ at, flow, step, open, isBeside = false }: { open: (agent: string) => void; at: Conversation; flow: FlowRun; step: Servo.RunStep; isBeside?: boolean }) {
   const id = step.id!;
@@ -164,14 +168,17 @@ function Look({ at, flow, step, open, isBeside = false }: { open: (agent: string
   const { busy } = flow;
   const isCode = step.kind === "command";
   const tail = known?.tail?.trimEnd();
-  const text = [isCode && known?.line ? `$ ${known.line}` : "", tail ?? "", !isBeside && !isCode && signOf(step) === "ok" && !tail ? known?.gave ?? "" : ""].filter(Boolean).join("\n");
+  const isAtWork = signOf(step) === "live";
+  const printed = isCode && [known?.line && `$ ${known.line}`, tail].filter(Boolean).join("\n");
+  const gave = !isBeside && signOf(step) === "ok" ? known?.gave : null;
+  const said = isCode ? printed && spelled(printed) : tail ? <Rich text={tail} isLive={isAtWork} /> : gave ? <Gave text={gave} /> : null;
   const waits = step.kind === "ask" && signOf(step) === "need" ? "Its question is above the message field. Your answer decides how it goes on." : signOf(step) === "wait" ? "Waits for the step before it." : null;
   const agent = step.agent ? at.agents.find((it) => it.id === step.agent) : null;
   return (
     <div className="fl-look">
       {!known && !waits ? <ComingText label="Reading the step" lines={2} /> : (
         <div className={`paper ${isCode ? "code" : ""}`}>
-          {text ? spelled(text) : <span className="dim">{waits ?? (known?.why ? "It said nothing before it failed." : signOf(step) === "live" ? "Nothing to see yet." : "It said nothing.")}</span>}
+          {said || <span className="dim">{waits ?? (known?.why ? "It said nothing before it failed." : isAtWork ? "Nothing to see yet." : "It said nothing.")}</span>}
         </div>
       )}
       {known?.why && <Wrong of={spelled(sentence(known.why))} />}
@@ -198,8 +205,8 @@ function Beside({ at, flow, step, open }: { open: (agent: string) => void; at: C
       <h3><span className="fl-k"><KindIcon of={step.kind} size={16} /></span><span className="cut">{spelled(step.name)}{step.input ? `: ${spelled(step.input)}` : ""}</span></h3>
       <p className="fl-sum"><span>{kindName(step.kind)}, {signName(step).toLowerCase()}</span></p>
       <Look at={at} flow={flow} step={step} open={open} isBeside />
-      {known?.task && <><h4>What it was told</h4><p className="fl-task">{spelled(known.task)}</p></>}
-      {known?.gave && <><h4>What it gave</h4><p className="fl-task">{spelled(known.gave)}</p></>}
+      {known?.task && <><h4>What it was told</h4><div className="fl-task"><Rich text={known.task} /></div></>}
+      {known?.gave && <><h4>What it gave</h4><div className="fl-task"><Gave text={known.gave} /></div></>}
     </aside>
   );
 }

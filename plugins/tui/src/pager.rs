@@ -1200,7 +1200,9 @@ fn lay(body: Body<'_>, width: usize) -> Vec<Laid> {
                     named(inked(text, width, Ink::Prose), marker.as_deref(), width)
                 }
                 PagePart::Source { text, .. } => inked(text, width, Ink::Prose),
-                PagePart::Note { text } => inked(text, width, Ink::Note),
+                PagePart::Note { text } | PagePart::KeyHint { text } => {
+                    inked(text, width, Ink::Note)
+                }
                 PagePart::Rule => inked(&"─".repeat(width.max(1)), width, Ink::Rule),
                 // A kind of part a later SDK adds.
                 _ => inked(UNKNOWN, width, Ink::Note),
@@ -1358,6 +1360,7 @@ fn spelled(part: PagePart) -> PagePart {
             line,
         },
         PagePart::Note { text } => PagePart::Note { text: spell(&text) },
+        PagePart::KeyHint { text } => PagePart::KeyHint { text: spell(&text) },
         other => other,
     }
 }
