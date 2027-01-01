@@ -82,7 +82,7 @@ test("auto-merge of the one to come goes along, with its options", async () => {
 });
 
 test("auto-merge goes on only once the owner agreed to what it asks", async () => {
-  const says = "Anybody can comment";
+  const says = "It has commits by @sam";
   const { it, asked } = session({ "auto_merge.start": ({ agreed }: Servo.StartAutoMerge) => (agreed?.includes(says) ? {} : { asks: [says] }) });
   await it.turn(3, true);
   expect(it.asks).toEqual({ number: 3, all: [says] });
