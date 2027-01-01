@@ -527,4 +527,6 @@ fn needs(need: &Need) -> Error {
 }
 
 #[cfg(test)]
+mod scripted;
+#[cfg(test)]
 mod tests;
