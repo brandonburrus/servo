@@ -14,6 +14,7 @@ import { Files } from "./Files";
 import { FlowPanel } from "./FlowRun";
 import { dragEdge } from "./grip";
 import { Icon, Line, Ui } from "./icons";
+import { PlanTab } from "./PlanReview";
 import { Pulls } from "./Pulls";
 import { TabIcon } from "./TabIcon";
 import { TabMenu } from "./TabMenu";
@@ -186,7 +187,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
               <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", marginBottom: 2, padding: `0 9px 0 ${isWide && !hasSide ? "var(--clear)" : "12px"}` }}>
                 <Segments label="Show" className="segs tabs">
                   {tabs.map(({ id: it, name, icon, canvas: page }) => {
-                    const close = page ? () => canvases.closes(page.name) : icon && icon !== LASTING && !at.isChat ? () => at.closeTab(icon) : null;
+                    const close = page ? () => canvases.closes(page.name) : icon && icon !== LASTING && (icon === "Plan" || !at.isChat) ? () => at.closeTab(icon) : null;
                     const isNew = (it === "Browser" && at.hasNewBrowser) || (page && canvases.hasNews(page.name));
                     return (
                       <Fragment key={it}>
@@ -221,6 +222,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
             : tab === "Files" ? <Files at={at} host={host} isOpen={isOpen} {...{ opensFormatted, showsIgnored, showIgnored }} />
             : tab === "Agents" ? <Agents at={at} place={place} isOpen={isOpen} leaveWide={() => isWide && flipWide()} />
             : tab === "Workflow" ? <FlowPanel at={at} place={place} isOpen={isOpen} isWide={isWide} open={(agent) => { if (isWide) flipWide(); place.enter(agent); }} />
+            : tab === "Plan" ? <PlanTab at={at} isOpen={isOpen} />
             : tab === "Pull requests" ? <Pulls {...{ at, place, host, isOpen, isWide }} />
             : tab === "Terminal" && terminals ? <TerminalPane at={at} terminals={terminals} look={look} />
             : tab === "Browser" && browser ? <Web at={at} browser={browser} host={host} isInView={isOpen && !isCovered && isClear} isWide={isWide} flipWide={flipWide} />

@@ -17,6 +17,7 @@ test("a line about a plan is told apart from what it is about", () => {
   expect(planLine("Changed plan Move it  1 new, 1 removed\nBecause")).toEqual({ head: "Changed plan", about: "Move it", rest: "1 new, 1 removed", below: "Because" });
   expect(planLine("Plan approved with notes")).toMatchObject({ head: "Plan approved with notes", about: "" });
   expect(planLine("Plan mode: Creating a plan")).toMatchObject({ head: "Plan mode:", about: "Creating a plan" });
+  expect(planLine("Task: Write `a.sql`  1 of 7")).toMatchObject({ head: "Task:", about: "Write `a.sql`", rest: "1 of 7" });
   expect(planLine("Planted trees")).toMatchObject({ head: "", about: "Planted trees" });
 });
 
@@ -57,8 +58,9 @@ describe.skipIf(!SERVO)("a plan", { timeout: 40_000 }, () => {
       expect([review!.tabs.map((tab) => tab.name), review!.tabs[1]!.parts.flatMap((part) => (part.type === "tasks" ? tasksIn(part.tasks) : [])).map((one) => one.words)]).toEqual([["Plan", "Tasks", "notes.md"], ["Write the greeting", "Translate it"]]);
       expect(it.asks).toEqual([]);
       review!.write("Say it politely");
-      it.settlesPlan(null);
-      expect(it.isReviewing).toBe(false);
+      expect([it.isPanelOpen, it.panelTab]).toEqual([true, "Plan"]);
+      it.closesPlan();
+      expect([it.isReviewing, it.isPanelOpen, it.openTabs.includes("Plan")]).toEqual([false, false, false]);
       await until("it waits no more", () => !it.review && !it.isWorking);
       expect(it.plan!.state).toBe("waiting");
       it.write("typed meanwhile");
@@ -66,8 +68,15 @@ describe.skipIf(!SERVO)("a plan", { timeout: 40_000 }, () => {
       await until("it is there again", () => it.isReviewing && !!it.review);
       expect([it.review!.notes, it.draft]).toEqual(["Say it politely", "typed meanwhile"]);
       it.settlesPlan(it.review!.answers[0]!);
+      // The tab stays, to follow the work in.
+      await until("the plan is worked on", () => it.plan?.state === "working" || !it.plan);
+      it.readsPlan();
       await until("it is completed", () => notesOf(it).some((line) => line.startsWith("Plan completed")) && !it.plan);
       expect([it.plan, it.review, it.isReviewing]).toEqual([null, null, false]);
+      expect([it.panelTab, it.planOver?.done]).toEqual(["Plan", 2]);
+      await until("no command is held up by it", () => !it.slash.running);
+      it.closesPlan();
+      expect([it.hasTab("Plan"), it.isPanelOpen]).toEqual([false, false]);
       expect(world.requests().at(-1)).toContain("Say it politely");
     }));
 
@@ -79,6 +88,7 @@ describe.skipIf(!SERVO)("a plan", { timeout: 40_000 }, () => {
       expect([it.review!.wants, it.isReviewing]).toEqual([true, true]);
       it.settlesPlan(answer("cancel"));
       await until("it is gone", () => !it.review && !it.plan);
+      expect([it.hasTab("Plan"), it.isPanelOpen]).toEqual([false, false]);
       expect(notesOf(it).at(-1)).toContain("canceled");
     }));
 

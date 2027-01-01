@@ -48,8 +48,8 @@ export interface Around extends Asks {
   switches(to: Servo.SwitchTo): Promise<Servo.Switched>;
   /** The dialogs of the session that the command changed to, which is the one on screen. */
   wentTo(): Slash | null;
-  /** Show the page that a widget's own command opens, which has a tab. It answers whether there is one. */
-  showsPage(command: string): boolean;
+  /** Show the page that a command opens in a tab of its own, as a plan or that of a widget. It answers whether there is one. */
+  showsPage(command: string, page: Servo.ShowPage): boolean;
   /** Settles when nothing else of the app has Servo run a command. */
   free(): Promise<unknown>;
   ended(): void;
@@ -290,8 +290,9 @@ export class Slash extends Store {
   asked(method: string, params: unknown, answer: Answering): boolean {
     switch (method) {
       case "ui.page": {
-        const { page_id, title, content, open } = params as Servo.ShowPage;
-        if (this.running && this.around.showsPage(this.running.name)) {
+        const page = params as Servo.ShowPage;
+        const { page_id, title, content, open } = page;
+        if (this.running && this.around.showsPage(this.running.name, page)) {
           answer({});
           return true;
         }

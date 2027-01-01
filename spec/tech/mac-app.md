@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Mac app
 
-**Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-28. Being built in `app/`, and not released: [what comes first](#what-comes-first) says which part is there · **Owner**: @brandonburrus
+**Status**: Asked for by the owner on 2026-12-24 and, as changed since, on 2026-12-28. Being built in `app/`, and not released: [what comes first](#what-comes-first) says which part is there · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F66`, `F67`, `F86`, `F158`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0150](../adr/0150-the-mac-app-is-a-tauri-app.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0108](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md), [ADR-0109](../adr/0109-an-edit-in-an-app-keeps-trust.md), [ADR-0110](../adr/0110-servo-signs-in-to-github.md), [ADR-0136](../adr/0136-terminals-in-the-mac-app-are-the-owners.md)
 
 The terminal shows one session well. It cannot keep every session in view, tell the owner about one
@@ -908,6 +908,17 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
   owner attaches them, [marked as from outside](github.md#the-reference-block).
 - **It is read when it is shown**, again after 1 minute while it is in view, and with a button. When GitHub does not answer, what was
   read before stays, with its age.
+
+### The plan
+
+A [plan](plans.md) has a tab of its own, which comes with it. Approved by the owner on 2027-01-01, in place of a page over the conversation and a bar above the message field.
+
+- **It opens by itself when a plan waits for an answer**, unless the owner is typing. The conversation stays beside it, and the message field asks about the plan.
+- **The answers are below the plan**, with the notes. The `×` of the tab puts the plan aside with those notes, and the panel is as it was before.
+- **While Servo works, the tab is only read.** Its tasks follow the work, and the message field takes what the owner wants to change. A plan that is completed while it is in view stays until the owner closes it.
+- **A button beside those of the workflow and the agents** says how the plan stands: `Planning`, `Plan  Needs you`, or `Plan  4 of 7, 1 failed`. It opens the tab.
+- **A line in the conversation about a task** has the icon and the color that the task has in the plan.
+- **In a window without room for the panel**, the plan is over the conversation until it is answered or closed.
 
 ### Background jobs
 

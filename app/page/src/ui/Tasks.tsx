@@ -6,9 +6,10 @@ import { Ui } from "./icons";
 
 const STATES: Record<string, string> = { open: "To do", done: "Done", failed: "Failed", waiting: "Waiting", dropped: "Dropped" };
 
-const Mark = ({ state }: { state: string }) => (
+/** How a task stands. */
+export const Mark = ({ state, size = 17 }: { state: string; size?: number }) => (
   <span className={`tkm ${state}`} role="img" aria-label={STATES[state] ?? STATES.open}>
-    {state === "done" ? <Ui of="circle-check" size={17} /> : state === "failed" ? <Ui of="circle-x" size={17} /> : state === "dropped" ? <Ui of="circle-minus" size={17} />
+    {state === "done" ? <Ui of="circle-check" size={size} /> : state === "failed" ? <Ui of="circle-x" size={size} /> : state === "dropped" ? <Ui of="circle-minus" size={size} />
     : <i />}
   </span>
 );

@@ -417,7 +417,7 @@ The owner asked for it on the whole screen, because a plan can be long.
 
 | Other surface | What it does |
 |---|---|
-| Mac app | Notes on a running plan go into the message field, below the tasks. The same review in the whole window, with the notes and the answers as buttons below it, the two other ways to approve in a menu beside `Approve`, and the tasks folded above the message field |
+| Mac app | The same review in a [tab of the side panel](mac-app.md#the-plan), with the notes and the answers as buttons below it, and the two other ways to approve in a menu beside `Approve`. Notes on a running plan go into the message field beside it |
 | [Editors](editors.md) | The tasks as the plan of the Agent Client Protocol, the plan in the chat, and the answer as a form. Handing off is not offered, because an editor can't follow to a new session |
 | `servo rpc` | The plan, its state, its tasks, and the question, which `session.answer` takes the answer to |
 

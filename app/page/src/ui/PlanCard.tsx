@@ -1,46 +1,39 @@
 import type * as Servo from "servo-protocol";
+import { useRef } from "react";
 import type { Conversation } from "../model/conversation";
-import { planLine, tasksIn } from "../model/review";
+import { planLine } from "../model/review";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { Icon, Ui } from "./icons";
 import { Line } from "./Rich";
-import { Tasks } from "./Tasks";
+import { Mark } from "./Tasks";
 
-/** Above the message field while a plan waits. */
-export const PlanReady = ({ at }: { at: Conversation }) => (
-  <section className="glass ask qlater" aria-label="A plan waits for you">
-    <strong>{at.plan?.changed ? "The changed plan is ready" : "A plan is ready"}</strong>
-    <button type="button" className="ch go" onClick={() => at.opensPlan()}>Review</button>
-  </section>
-);
-
-/** Above the message field while a plan is worked on: the next task, or all of them. */
-export function PlanCard({ at, plan }: { at: Conversation; plan: Servo.PlanFacts }) {
-  const { tasks = [], done = 0, total = 0, failed = 0, title = "" } = plan;
-  const isOpen = at.isPlanOpen;
-  const next = tasksIn(tasks).find((it) => (it.state ?? "open") === "open");
+/** How the plan stands, beside the buttons of the workflow and the agents. */
+export function PlanButton({ at }: { at: Conversation }) {
+  const { plan, review, isWorking } = useStore(at);
+  const waits = !!review || plan?.state === "waiting";
+  const isOn = waits || !!plan;
+  const now = { waits, isPlanning: plan?.state === "planning", done: plan?.done ?? 0, total: plan?.total ?? 0, failed: plan?.failed ?? 0 };
+  // While it fades out it keeps its last words.
+  const last = useRef<typeof now | null>(null);
+  if (isOn) last.current = now;
+  const it = last.current;
+  if (!it) return null;
   return (
-    <section className="glass ask plc" aria-label="The plan that Servo works on">
-      <button type="button" className="plh" aria-expanded={isOpen} onClick={() => at.foldsPlan()}>
-        <strong className="cut">{isOpen || !next ? spelled(title) : <>Next: <Line text={next.words} /></>}</strong>
-        <span className="sm2">{done} of {total}{failed > 0 && <b>, {failed} failed</b>}</span>
-        <Ui of={isOpen ? "chevron-down" : "chevron-up"} size={14} color="var(--dim)" />
-      </button>
-      {isOpen && (
-        <>
-          <div className="scroll pll"><Tasks of={tasks} /></div>
-          <div className="plo"><button type="button" className="tx tink" onClick={() => at.opensPlan()}>Read the plan</button></div>
-        </>
-      )}
-    </section>
+    <button type="button" className="glass agents plan-chip" data-on={isOn} inert={!isOn} title="Show the plan" onClick={() => at.opensPlan()}>
+      {it.waits ? <i className="dot" role="img" aria-label="Needs you" /> : <Ui of="list-todo" size={14} />}
+      {it.waits ? <><b>Plan</b>Needs you</>
+      : it.isPlanning ? <span className="tink">Planning</span>
+      : <><b>Plan</b><span>{it.done} of {it.total}{it.failed > 0 && <>, <span className="bad">{it.failed} failed</span></>}</span></>}
+      {!it.waits && isWorking && <Icon of="SPIN" />}
+    </button>
   );
 }
 
-const DRAWN: Record<string, React.ComponentProps<typeof Ui>["of"]> = {
-  approved: "circle-check", completed: "circle-check", task_done: "circle-check", task_failed: "circle-x", task_dropped: "circle-minus", not_enforced: "triangle-alert",
-};
-const COLORS: Record<string, string> = { approved: "var(--ok)", completed: "var(--ok)", task_failed: "var(--bad)", not_enforced: "var(--need)" };
+const DRAWN: Record<string, React.ComponentProps<typeof Ui>["of"]> = { approved: "circle-check", completed: "circle-check", not_enforced: "triangle-alert" };
+const COLORS: Record<string, string> = { approved: "var(--ok)", completed: "var(--ok)", not_enforced: "var(--need)" };
+/** How a task stands that a line is about, which is drawn as it is in the plan. */
+const STANDS: Record<string, string> = { task_done: "done", task_failed: "failed", task_waits: "waiting", task_dropped: "dropped", task_added: "open", task_open: "open" };
 
 /** What became of a plan. One that is proposed is a row that leads to it, as long as it can be read. */
 export function PlanNote({ at, block }: { at: Conversation; block: Servo.BlockCommon & Servo.NoteBlock }) {
@@ -61,7 +54,7 @@ export function PlanNote({ at, block }: { at: Conversation; block: Servo.BlockCo
   }
   return (
     <div className="plq" data-b={block.order}>
-      <span className="plm"><Ui of={DRAWN[kind] ?? "list-todo"} size={15} color={COLORS[kind] ?? "var(--dim)"} /></span>
+      {STANDS[kind] ? <Mark state={STANDS[kind]} size={15} /> : <span className="plm"><Ui of={DRAWN[kind] ?? "list-todo"} size={15} color={COLORS[kind] ?? "var(--dim)"} /></span>}
       <span>
         {head && <b>{spelled(head)} </b>}<Line text={about} />{rest && <span className="sm2">  {spelled(rest)}</span>}
         {below && <span className={kind === "mode" ? "plw" : "plb"}>{spelled(below)}</span>}

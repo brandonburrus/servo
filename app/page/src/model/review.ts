@@ -133,6 +133,6 @@ export const tasksIn = (items: Servo.PlanItem[]): Servo.PlanTask[] =>
 export function planLine(text: string): { head: string; about: string; rest: string; below: string } {
   const [first = "", ...below] = text.split("\n");
   const [start = "", ...rest] = first.split("  ");
-  const head = /^(?:Changed plan|Plan)(?: approved(?: with notes)?| completed| canceled| mode:|(?= ))/u.exec(start)?.[0] ?? "";
+  const head = /^(?:Task:|(?:Changed plan|Plan)(?: approved(?: with notes)?| completed| canceled| mode:|(?= )))/u.exec(start)?.[0] ?? "";
   return { head, about: start.slice(head.length).trim(), rest: rest.join("  ").trim(), below: below.join("\n") };
 }
