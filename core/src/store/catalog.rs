@@ -663,6 +663,15 @@ impl SessionStore {
         self.list_where(None, among(cwd, resume::checkouts(Path::new(cwd))))
     }
 
+    /// Those of `entries` that [`list_repository`](Self::list_repository) finds.
+    pub(crate) fn of_repository<'a>(
+        cwd: &str,
+        entries: &'a [SessionMeta],
+    ) -> impl Iterator<Item = &'a SessionMeta> {
+        let mut wanted = among(cwd, resume::checkouts(Path::new(cwd)));
+        entries.iter().filter(move |meta| wanted(&meta.cwd))
+    }
+
     /// The walk behind every listing, over the sessions whose directory is `wanted`. What is in
     /// `known` and has not changed is not read again, and what was found takes its place there.
     fn list_where(

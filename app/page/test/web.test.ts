@@ -211,12 +211,11 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
         await new Promise((done) => setTimeout(done, 30));
       }
     };
-    /** Drag from the middle of one element to that of another. */
+    /** Drag from the middle of one element to that of another, once both are there. */
     const drag = async (from: string, to: string) => {
-      const spot = (it: string) => run(`(() => { const { left, top, width, height } = (${it}).getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })()`) as Promise<{ x: number; y: number }>;
-      // The lines are drawn anew once their colors are known.
-      await becomes("both ends are there", `!!(${from}) && !!(${to})`);
-      const [a, b] = [await spot(from), await spot(to)];
+      await becomes("both ends of the drag are there", `!!(${from}) && !!(${to})`);
+      const middle = `(it) => { const { left, top, width, height } = it.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; }`;
+      const [a, b] = (await run(`[${from}, ${to}].map(${middle})`)) as [{ x: number; y: number }, { x: number; y: number }];
       for (const [type, at] of [["mousePressed", a], ["mouseMoved", { x: a.x + 8, y: a.y }], ["mouseMoved", b], ["mouseReleased", b]] as const)
         await ask("Input.dispatchMouseEvent", { type, ...at, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
     };

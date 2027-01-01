@@ -6899,7 +6899,7 @@ fn block_rows(
             marks,
             agents,
         } => {
-            // A line has one or the other: a command names no agent.
+            // A line has one or the other: a command names no agent and no session.
             let mut marks: Vec<_> = match agents.is_empty() {
                 true => marks
                     .iter()
@@ -6908,8 +6908,12 @@ fn block_rows(
                 false => agents
                     .iter()
                     .map(|at| {
-                        let name = text[at.clone()].trim_start_matches('@');
-                        (at.clone(), ink.agent(name))
+                        let named = &text[at.clone()];
+                        let style = match named.starts_with('&') {
+                            true => ink.session,
+                            false => ink.agent(named.trim_start_matches('@')),
+                        };
+                        (at.clone(), style)
                     })
                     .collect(),
             };

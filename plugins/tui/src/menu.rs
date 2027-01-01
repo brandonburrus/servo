@@ -1,6 +1,6 @@
 //! The list the field opens while a line is still naming something it can finish:
 //! a command or skill at the start of the line, a skill after a later `/`, a file in a
-//! mention, or an issue after a `#`.
+//! mention, an issue after a `#`, or another session after an `&`.
 //!
 //! It is not a floating panel: its rows sit on the field's own border language,
 //! under a top edge of their own that names where the rows come from, and the
@@ -19,6 +19,7 @@ use ratatui::widgets::Paragraph;
 use crate::files::Files;
 use crate::list;
 use crate::mention::number_end;
+use crate::naming::OtherSessions;
 use crate::numbers::Numbers;
 use crate::palette_style::PaletteStyle;
 use servo_agent_sdk::palette::{Palette, Role};
@@ -26,6 +27,9 @@ use servo_agent_sdk::{GithubState, NameSign};
 
 /// What the list of issues says while GitHub is asked, with a wedge that turns after it.
 const FETCHING: &str = "Fetching from GitHub...";
+
+/// The row that lists the sessions of all projects.
+const EVERYWHERE: &str = "Look in all projects";
 
 /// The row that has the person's own words take the misspelled one.
 const LEARN: &str = "Add to my words";
@@ -46,6 +50,10 @@ pub(crate) enum Kind {
     Dir,
     /// An issue or a pull request, by its number.
     Number,
+    /// Another session, by its title in quotes or its ID.
+    Session,
+    /// To look for one in all projects.
+    Everywhere,
     /// What a command offers for the text after its name.
     Argument,
     /// An input of the command, as its name with an `=`.
@@ -66,6 +74,7 @@ pub(crate) enum Source {
     Skills,
     Files,
     Numbers,
+    Sessions,
     Arguments,
     Spelling,
 }
@@ -78,6 +87,7 @@ impl Source {
             Self::Skills => "Skills",
             Self::Files => "Files",
             Self::Numbers => "Issues and PRs",
+            Self::Sessions => "Sessions",
             Self::Arguments => "Arguments",
             Self::Spelling => "Spelling",
         }
@@ -90,6 +100,7 @@ impl Source {
             Self::Skills => "no skill matches",
             Self::Files => "no file matches",
             Self::Numbers => "no issue or PR matches",
+            Self::Sessions => "no session matches",
             Self::Arguments | Self::Spelling => "nothing matches",
         }
     }
@@ -98,6 +109,7 @@ impl Source {
     fn scanning(self) -> &'static str {
         match self {
             Self::Numbers => FETCHING,
+            Self::Sessions => "reading the sessions",
             _ => "reading the workspace",
         }
     }
@@ -105,7 +117,7 @@ impl Source {
     /// What it says that `Enter` does with a line that it has no row for.
     fn sends(self) -> &'static str {
         match self {
-            Self::Numbers => "enter sends it as typed",
+            Self::Numbers | Self::Sessions => "enter sends it as typed",
             _ => "enter sends it as text",
         }
     }
@@ -114,7 +126,7 @@ impl Source {
 /// One row the list can offer: what it is called and what it does.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Candidate {
-    /// The name, without the slash, the `@`, or the `#`; a path for a file.
+    /// The name, without the slash, the `@`, the `#`, or the `&`; a path for a file.
     pub(crate) name: String,
     /// The one line `/help` gives it.
     pub(crate) summary: String,
@@ -289,6 +301,29 @@ pub(crate) struct Mention {
 /// address with an `@` in the middle of a word is not one. It ends at the next
 /// whitespace, or when it is quoted (`@"a path with spaces"`) at the closing quote.
 pub(crate) fn mention_at(text: &str, cursor: usize) -> Option<Mention> {
+    signed_at('@', text, cursor)
+}
+
+/// The name of a session that the cursor is inside, after an `&`, if it is inside one: a word, or
+/// a title in quotes that is not closed before the cursor. What cannot begin a name, such as the
+/// second `&` of two, begins none.
+pub(crate) fn session_at(text: &str, cursor: usize) -> Option<Mention> {
+    if text.starts_with(['/', '!']) {
+        return None;
+    }
+    let named = signed_at('&', text, cursor)?;
+    // One in a quoted path is part of the path.
+    let path = mention_at(text, cursor).filter(|path| path.range.start < named.range.start);
+    if path.is_some_and(|path| text[path.range.start..].starts_with("@\"")) {
+        return None;
+    }
+    let begins = |query: &str| !query.starts_with(|ch: char| !ch.is_alphanumeric());
+    let quoted = text[named.range.start + 1..].starts_with('"');
+    (quoted || begins(&named.query)).then_some(named)
+}
+
+/// What the cursor is inside of that begins with `sign`: see [`mention_at`].
+fn signed_at(sign: char, text: &str, cursor: usize) -> Option<Mention> {
     let cursor = cursor.min(text.len());
     let before = text.get(..cursor)?;
     let begins = |at: usize| {
@@ -299,7 +334,7 @@ pub(crate) fn mention_at(text: &str, cursor: usize) -> Option<Mention> {
                 .is_some_and(char::is_whitespace)
     };
     // A quote opened and not yet closed holds whitespace in the path.
-    if let Some(open) = before.rfind("@\"") {
+    if let Some(open) = before.rfind(&format!("{sign}\"")) {
         let typed = &before[open + 2..];
         if begins(open) && !typed.contains(['"', '\n']) {
             // To the quote that closes it on this line, or to the cursor when none
@@ -324,7 +359,7 @@ pub(crate) fn mention_at(text: &str, cursor: usize) -> Option<Mention> {
         .find(|(_, ch)| ch.is_whitespace())
         .map_or(0, |(at, ch)| at + ch.len_utf8());
     let word = &before[start..];
-    let query = word.strip_prefix('@')?;
+    let query = word.strip_prefix(sign)?;
     if query.starts_with('"') {
         return None;
     }
@@ -384,6 +419,7 @@ impl Candidate {
     fn is(&self, typed: &str) -> bool {
         self.names().any(|name| match self.kind {
             Kind::Command | Kind::Skill | Kind::Workflow => name.eq_ignore_ascii_case(typed),
+            Kind::Everywhere => false,
             _ => name == typed,
         })
     }
@@ -589,6 +625,21 @@ impl Menu {
         })
     }
 
+    /// The other sessions, once the session has said that there are some.
+    pub(crate) fn sessions(named: &OtherSessions, text: &str, cursor: usize) -> Option<Self> {
+        let typing = session_at(text, cursor).filter(|_| named.are_named())?;
+        let rows = named.matching(&typing.query);
+        Some(Self {
+            rows: unfinished(rows, &typing.query)?,
+            typed: typing.query.to_ascii_lowercase(),
+            marked: true,
+            source: Source::Sessions,
+            scanning: named.reading(&typing.query),
+            range: typing.range,
+            ..Self::default()
+        })
+    }
+
     /// Whether it says that GitHub is being asked.
     pub(crate) fn fetches(&self) -> bool {
         let first = self.rows.first();
@@ -666,7 +717,11 @@ impl Menu {
         self.picked().is_some_and(|row| match self.source {
             Source::Commands => row.kind == Kind::Command && !row.needs_more,
             Source::Arguments => true,
-            Source::Skills | Source::Files | Source::Numbers | Source::Spelling => false,
+            Source::Skills
+            | Source::Files
+            | Source::Numbers
+            | Source::Sessions
+            | Source::Spelling => false,
         })
     }
 
@@ -707,13 +762,18 @@ impl Menu {
                     text: format!("/{}{}", row.name, if spaced { "" } else { " " }),
                 }
             }
-            Source::Numbers => {
+            Source::Sessions if row.kind == Kind::Everywhere => return None,
+            Source::Numbers | Source::Sessions => {
+                let sign = match self.source {
+                    Source::Sessions => '&',
+                    _ => '#',
+                };
                 let spaced = text
                     .get(self.range.end..)
                     .is_some_and(|rest| rest.starts_with(char::is_whitespace));
                 Completion {
                     range: self.range.clone(),
-                    text: format!("#{}{}", row.name, if spaced { "" } else { " " }),
+                    text: format!("{sign}{}{}", row.name, if spaced { "" } else { " " }),
                 }
             }
             Source::Files => {
@@ -871,7 +931,7 @@ fn line(
         Kind::Command | Kind::Skill | Kind::Workflow => inner.saturating_sub(4).max(2),
         Kind::File | Kind::Agent | Kind::Dir => inner.saturating_sub(2).max(2),
         // A long title leaves the room for what it is of.
-        Kind::Number => inner
+        Kind::Number | Kind::Session | Kind::Everywhere => inner
             .saturating_sub(2 + list::GAP + list::cells(&row.summary))
             .max(2),
         // A title can fill the row, and what it says about itself still shows.
@@ -886,6 +946,11 @@ fn line(
             list::fit(row.label.as_deref().unwrap_or(&row.name), room)
         }
         Kind::InputFile => list::mid(row.label.as_deref().unwrap_or(&row.name), room),
+        Kind::Session => list::fit(
+            &format!("&{}", row.label.as_deref().unwrap_or(&row.name)),
+            room,
+        ),
+        Kind::Everywhere => list::fit(EVERYWHERE, room),
         Kind::Word | Kind::Learn => list::fit(&row.name, room),
     };
     // The marker came with the row, not from the list: only what was typed after
@@ -917,8 +982,8 @@ fn line(
                 None => (1, 1),
             }
         }
-        Kind::Word | Kind::Learn => (0, 0),
-        Kind::Argument | Kind::Input | Kind::InputFile => name
+        Kind::Word | Kind::Learn | Kind::Everywhere => (0, 0),
+        Kind::Session | Kind::Argument | Kind::Input | Kind::InputFile => name
             .to_ascii_lowercase()
             .find(typed)
             .map_or((0, 0), |at| (at, at + typed.len())),
@@ -930,7 +995,8 @@ fn line(
         Kind::Number => number_role(row.state),
         Kind::Agent => Role::of_agent(&row.name),
         Kind::Word => Role::Prose,
-        Kind::Learn => Role::Dim,
+        Kind::Session => Role::Session,
+        Kind::Learn | Kind::Everywhere => Role::Dim,
     };
     let role = palette.style(tone);
     let head = &name[..from];

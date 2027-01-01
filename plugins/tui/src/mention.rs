@@ -1,5 +1,5 @@
-//! The names a person types in a line: agents and files with `@`, issues with `#`, and skills with
-//! a `/` after its first word.
+//! The names a person types in a line: agents and files with `@`, issues with `#`, other sessions
+//! with `&`, and skills with a `/` after its first word.
 //!
 //! The session reads them, wherever it runs, and is told where they are: only here is it
 //! known what was typed and what was pasted. Nothing a model writes is ever read for
@@ -59,15 +59,37 @@ pub(crate) fn numbers(draft: &Draft) -> Vec<Range<usize>> {
         return Vec::new();
     }
     let text = draft.text.as_str();
-    let files = ranges(draft);
+    let mut files = ranges(draft);
+    files.extend(sessions(draft));
     let found = text.match_indices('#').filter_map(|(at, _)| {
         let begins = !text[..at].ends_with(|ch: char| !ch.is_whitespace());
-        // One in a quoted path is part of the path.
+        // One in a quoted path or in a title is part of that.
         let named = begins && draft.typed_at(at) && !files.iter().any(|file| file.contains(&at));
         let end = named.then(|| number_end(text, at))??;
         NameSign::number(&text[at..end]).map(|_| at..end)
     });
     found.collect()
+}
+
+/// Where `draft` names another session, in order: an `&` that begins a word and was typed, and
+/// the title in quotes or the ID after it.
+pub(crate) fn sessions(draft: &Draft) -> Vec<Range<usize>> {
+    if draft.text.starts_with(['/', '!']) || !draft.text.contains('&') {
+        return Vec::new();
+    }
+    let text = draft.text.as_str();
+    let files = ranges(draft);
+    let mut found: Vec<Range<usize>> = Vec::new();
+    for (at, _) in text.match_indices('&') {
+        let begins = !text[..at].ends_with(|ch: char| !ch.is_whitespace());
+        // One in a quoted path or in a title is part of that.
+        let inside = |names: &[Range<usize>]| names.iter().any(|name| name.contains(&at));
+        if !begins || !draft.typed_at(at) || inside(&found) || inside(&files) {
+            continue;
+        }
+        found.extend(NameSign::session(&text[at..]).map(|length| at..at + length));
+    }
+    found
 }
 
 /// Where the digits after the `#` at `at` end, unless a letter goes on from there.
@@ -78,8 +100,8 @@ pub(crate) fn number_end(text: &str, at: usize) -> Option<usize> {
     (!text[end..].starts_with(goes_on)).then_some(end)
 }
 
-/// Where `draft` names what the session is to read for the model, in order: files, issues, and
-/// the skills among `candidates`. They are places in the words of the draft, which are what
+/// Where `draft` names what the session is to read for the model, in order: files, issues,
+/// other sessions, and the skills among `candidates`. They are places in the words of the draft, which are what
 /// the session is sent.
 ///
 /// A line that opens with a `/` or a `!` mentions no file, as the list offers none for it,
@@ -90,13 +112,24 @@ pub(crate) fn names(draft: &Draft, candidates: &[Candidate]) -> Vec<Range<usize>
         false => ranges(draft),
     };
     names.append(&mut numbers(draft));
+    let mut sessions = sessions(draft);
+    // What looks like a name in a title is part of the title.
+    names.retain(|name| !sessions.iter().any(|title| title.contains(&name.start)));
+    names.append(&mut sessions);
     let mut skills = inline_skills(draft, candidates);
     skills.retain(|skill| !names.iter().any(|file| file.contains(&skill.start)));
     names.append(&mut skills);
     names.sort_by_key(|name| name.start);
     let sent = names.iter().map(|name| draft.in_words(name));
+    let words = draft.words();
+    // Without the label of a file after it, a number or an ID can go on into the next word.
+    let ends = |name: &Range<usize>| match words.as_bytes().get(name.start) {
+        Some(b'#') => number_end(&words, name.start) == Some(name.end),
+        Some(b'&') => NameSign::session(&words[name.start..]) == Some(name.len()),
+        _ => true,
+    };
     // An `@` right before the label of a file has no name left.
-    sent.filter(|name| name.len() > 1).collect()
+    sent.filter(|name| name.len() > 1 && ends(name)).collect()
 }
 
 /// Where the agents that `draft` names are in its text, and what they are called, of those in
@@ -126,6 +159,18 @@ pub(crate) fn words_that_name(text: &str, agents: &[&str]) -> Vec<Range<usize>> 
     let names: Vec<String> = agents.iter().map(|name| (*name).to_owned()).collect();
     let found = self::agents(&sent, &names).into_iter();
     found.map(|(range, _)| range).collect()
+}
+
+/// The words of `text`, a message that was sent, that name a session as one of `names` does.
+pub(crate) fn words_that_name_sessions(text: &str, names: &[&str]) -> Vec<Range<usize>> {
+    let sent = Draft {
+        text: text.to_owned(),
+        ..Draft::default()
+    };
+    let found = sessions(&sent).into_iter();
+    found
+        .filter(|range| names.contains(&&text[range.clone()]))
+        .collect()
 }
 
 /// A file that a line names, to be read before the line is sent.

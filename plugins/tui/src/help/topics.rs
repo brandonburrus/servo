@@ -73,7 +73,7 @@ pub(super) struct Sign {
     pub(super) role: Role,
 }
 
-pub(super) const SIGNS: [Sign; 5] = [
+pub(super) const SIGNS: [Sign; 6] = [
     Sign {
         sign: "@",
         does: "Mention a file, anywhere in a message",
@@ -91,6 +91,12 @@ pub(super) const SIGNS: [Sign; 5] = [
         does: "Mention a GitHub issue or PR by its number",
         also: "pull request reference",
         role: Role::GithubOpen,
+    },
+    Sign {
+        sign: "&",
+        does: "Mention another session by its title",
+        also: "ask message sessions",
+        role: Role::Session,
     },
     Sign {
         sign: "!",

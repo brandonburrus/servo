@@ -1,0 +1,20 @@
+---
+source: plugins/tui/src/view/tests.rs
+expression: "drawn_at(&open, 80, 16)"
+---
+ ~/src/servo ⤷ agents/tui-visual-design
+
+
+
+
+
+ ╭─ Sessions ─────────────────────────────────────────────────────────────────╮
+ │ &"Rename the flag"                                        working · 01K3TA │
+ │ &"Find out why the release for Linux on ARM takes twice a…  saved · 01K3SB │
+ │ &01K3RC                                                      idle · 01K3RC │
+ │ Look in all projects                                                2 more │
+ ├────────────────────────────────────────────────────────────────────────────┤
+ │ ask &                                                                    → │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+ Sonnet 5                                      ↑↓ Move  Enter Select  Esc Close
