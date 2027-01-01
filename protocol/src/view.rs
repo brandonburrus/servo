@@ -823,6 +823,10 @@ pub struct NoteBlock {
     /// say about it stand apart by two spaces.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<PlanNote>,
+    /// What had the session go on by itself, when the line says that: the `kind` of the
+    /// [`WakeTrigger`](crate::protocol::WakeTrigger), or the id of the plugin that did it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub woken_by: Option<String>,
 }
 
 impl NoteBlock {
@@ -833,6 +837,7 @@ impl NoteBlock {
             models: Vec::new(),
             workflow: None,
             plan: None,
+            woken_by: None,
         }
     }
 
@@ -842,7 +847,10 @@ impl NoteBlock {
         self
     }
 
-    with_fields!(with_plan => plan: Option<PlanNote>);
+    with_fields!(
+        with_plan => plan: Option<PlanNote>,
+        with_woken_by => woken_by: Option<String>,
+    );
 }
 
 /// What a line of a [`NoteBlock`] about a workflow says, besides its text.

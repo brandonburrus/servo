@@ -2705,8 +2705,8 @@ fn user_message(text: &str, steered: bool) -> StreamItem {
 #[test]
 fn a_wake_is_shown_as_what_activated_the_harness() {
     for (count, caption) in [
-        (1, "Servo activated from 1 background job completing"),
-        (2, "Servo activated from 2 background jobs completing"),
+        (1, "Servo continued after 1 background job finished"),
+        (2, "Servo continued after 2 background jobs finished"),
     ] {
         let mut app = app();
         assert!(app.apply(event(CommittedPayload::DeveloperMessage {
@@ -2746,7 +2746,7 @@ fn a_session_that_was_waited_for_is_named_and_its_reply_follows() {
         steered: false,
         quiet: false
     })));
-    assert_eq!(notes(&app), ["Servo activated from Rate limiter finishing"]);
+    assert_eq!(notes(&app), ["Servo continued after Rate limiter finished"]);
     let Some(Block::Report {
         title,
         words,
@@ -2778,7 +2778,7 @@ fn an_unknown_wake_trigger_is_shown_generically() {
         steered: false,
         quiet: false
     })));
-    assert_eq!(notes(&app), ["Servo activated"]);
+    assert_eq!(notes(&app), ["Servo continued by itself"]);
     assert!(matches!(
         &app.blocks[..],
         [Block::Note {
@@ -8650,7 +8650,7 @@ fn a_notice_read_by_a_running_turn_claims_no_activation() {
             agents(2),
             false,
             NoteKind::Wake,
-            "Servo activated from 2 agents ending",
+            "Servo continued after 2 agents finished",
         ),
         (
             WakeTrigger::BackgroundJobs { count: 2 },

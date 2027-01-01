@@ -1049,7 +1049,7 @@ fn what_another_session_said_has_its_title_and_a_mode_that_it_brought_is_a_note(
             "note: auto instead of all until you write here, because Rate limiter uses auto",
             "outside: From Rate limiter: The type changed.",
             "turn_end: The turn ended",
-            "note: Servo activated from Rate limiter finishing",
+            "note: Servo continued after Rate limiter finished",
             "outside: Rate limiter finished: 31 tests pass.",
         ]
     );

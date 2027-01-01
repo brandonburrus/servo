@@ -421,11 +421,7 @@ impl Track {
         let base = base.ok_or("GitHub did not say which branch is the default one")?;
         let session = self.ctx.session().ok_or("the session is over")?;
         let text = to_open(&way.repository, &base, settings.is_some());
-        let title = match settings {
-            Some(_) => "Auto-Merge, to open a pull request",
-            None => "To open a pull request",
-        };
-        let turn = OwnTurn::new(ID, title, text);
+        let turn = OwnTurn::new(ID, "because you asked for a pull request", text);
         let turn = session.start_turn(turn).await;
         let turn = turn.map_err(|error| error.to_string())?;
         self.state().opening = Some(Opening::new(turn, settings, draft));

@@ -27,7 +27,7 @@ const FILE: &str = "goal.json";
 const MOST: u64 = 32 * 1024 * 1024;
 
 /// What Servo's turns are about, for the owner.
-const CAUSE: &str = "the goal: it is still open";
+const CAUSE: &str = "because the goal is still open";
 
 /// How many turns of Servo in a row may run no command.
 const IDLE: u32 = 2;

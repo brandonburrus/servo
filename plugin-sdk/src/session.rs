@@ -1334,8 +1334,9 @@ impl ProjectHold {
 pub struct OwnTurn {
     /// The plugin's id.
     pub plugin: String,
-    /// What it is about, for the owner, such as `a failed check on #312: macOS`. A surface
-    /// writes it after `Servo activated from`.
+    /// What it is about, for the owner. A surface writes it after `Servo continued after`, such
+    /// as `a failed check on #312: macOS`, or after `Servo continued` when it starts with
+    /// `because `.
     pub cause: String,
     /// What the model reads, in the plugin's words.
     pub text: String,

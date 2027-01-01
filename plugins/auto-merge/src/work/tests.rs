@@ -562,7 +562,7 @@ async fn an_outdated_branch_wakes_it_once_nothing_else_is_in_the_way() {
     checks_run(&world, &[], &[]);
     world.step().await;
     let turns = world.turns();
-    assert_eq!(turns[0].cause, "an outdated branch on #312");
+    assert_eq!(turns[0].cause, "because the branch of #312 is outdated");
     assert!(turns[0].text.contains(MERGE_BASE), "{}", turns[0].text);
     begin(&track, "own_1");
     merge_base(&world);

@@ -148,6 +148,7 @@ impl Brief<'_> {
                     place: Some(place),
                     ..
                 } => format!("a comment by @{by} on #{number}: {place}"),
+                Cause::Outdated => format!("because the branch of #{number} is outdated"),
                 other => format!("{} on #{number}", other.says()),
             };
         }

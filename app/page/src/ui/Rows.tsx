@@ -18,7 +18,8 @@ import { FullOutputDialog } from "./FullOutputDialog";
 import { FixCard } from "./FixCard";
 import { PlanNote } from "./PlanCard";
 import { FlowNote } from "./FlowRun";
-import { Icon, Ui, WorkIcon } from "./icons";
+import { wakeIcon } from "../model/commands";
+import { Icon, Line, Ui, WorkIcon } from "./icons";
 import { SaidText } from "./Mention";
 import { Grow, Pane, useCopy } from "./Parts";
 import { Rich } from "./Rich";
@@ -303,10 +304,15 @@ function End({ it, cost, reply }: { it: Servo.TurnEndBlock; cost: string | null;
   );
 }
 
-const Note = ({ text, hint, order, isWarning = false }: { text: string; hint?: string | null | undefined; order?: number; isWarning?: boolean }) => (
+const Note = ({ text, hint, order, icon, isWarning = false }: {
+  text: string; hint?: string | null | undefined; order?: number; isWarning?: boolean;
+  /** How what it is about is drawn. */
+  icon?: string | undefined;
+}) => (
   <div data-b={order} style={{ display: "flex", gap: 9, fontSize: 13, lineHeight: "20px", color: isWarning ? "var(--ink)" : "var(--dim)" }}>
     {isWarning && <span style={{ display: "flex", height: 20, alignItems: "center" }}><Ui of="triangle-alert" size={15} color="var(--need)" /></span>}
-    {isWarning ? <Told text={text} hint={hint} /> : spelled(sentence(text))}
+    {icon && <span className="plm"><Line d={icon} size={15} /></span>}
+    {isWarning ? <Told text={text} hint={hint} /> : <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{spelled(sentence(text))}</span>}
   </div>
 );
 
@@ -421,7 +427,7 @@ export const RowView = memo(
       case "note":
         if (block.workflow) return <FlowNote at={at} block={block} />;
         if (block.plan) return <PlanNote at={at} block={block} />;
-        return <Note text={block.text} order={block.order} />;
+        return <Note text={block.text} order={block.order} icon={block.about === "wake" ? wakeIcon(block.woken_by) : undefined} />;
       default: return <Note text={block.text} order={block.order} />;
     }
   },

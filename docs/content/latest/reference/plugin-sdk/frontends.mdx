@@ -896,7 +896,7 @@ The last five of `SessionOps` are for a plugin that sees to something in the bac
 | Method | Does |
 |---|---|
 | `plugin_ctx` | Gives a plugin's slash command the `SessionCtx` that its hooks get. |
-| `start_turn` | Queues a turn that nobody typed. `OwnTurn::new(plugin, cause, text)` holds the words for the model, and `with_outside` adds text that somebody else wrote, which the model reads as theirs. The terminal shows `Servo activated from <cause>`. |
+| `start_turn` | Queues a turn that nobody typed. `OwnTurn::new(plugin, cause, text)` holds the words for the model, and `with_outside` adds text that somebody else wrote, which the model reads as theirs. The terminal shows `Servo continued after <cause>`, or `Servo continued <cause>` for one that starts with `because `. |
 | `ask_owner` | Asks the person something outside of any command. `None` means that nobody was there. Dropping the future takes the question back. |
 | `tell_owner` | Sends a notification with a fixed line. |
 | `stay_open` | Keeps a session that nobody has open from ending, until the returned value is dropped. |
