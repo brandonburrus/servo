@@ -979,7 +979,7 @@ fn check_from(input: &Input) -> Result<()> {
         return Ok(());
     };
     check_outside_name(from)?;
-    if crate::others::sender(from).is_some() {
+    if servo_agent_sdk::sending_session(from).is_some() {
         return Err(Error::Invalid(
             "text from another session comes by `session send`".to_owned(),
         ));

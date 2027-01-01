@@ -6,7 +6,7 @@ use async_trait::async_trait;
 
 use crate::error::Result;
 use crate::frontend::Completions;
-use crate::protocol::SessionId;
+use crate::protocol::{PermissionMode, SessionId};
 
 /// The sessions that a session can ask. See
 /// [`SessionOps::other_sessions`](crate::SessionOps::other_sessions).
@@ -89,6 +89,24 @@ pub fn asked_line(title: Option<&str>, question: &str) -> String {
     }
     format!("{} asked: {question}", title.unwrap_or("Another session"))
 }
+
+/// The line about the permission mode `now`, which the session called `title` brought with its
+/// message in place of the mode `before`.
+#[must_use]
+pub fn held_line(title: Option<&str>, before: PermissionMode, now: PermissionMode) -> String {
+    let (before, now) = (before.as_str(), now.as_str());
+    let title = title.unwrap_or("the session that sent this");
+    format!("{now} instead of {before} until you write here, because {title} uses {now}")
+}
+
+/// The ID of the session that wrote what came `from` there, when one did.
+#[must_use]
+pub fn sending_session(from: &str) -> Option<&str> {
+    from.strip_prefix(SENT_BY)
+}
+
+/// What stands before the ID of a session in the name of where its message came from.
+pub const SENT_BY: &str = "session:";
 
 /// One of the owner's sessions, as another one sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]

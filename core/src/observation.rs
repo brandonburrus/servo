@@ -476,7 +476,9 @@ impl<'a> Observation<'a> {
             EventPayload::SessionSent { to } => {
                 new("session.sent", LogLevel::Info).log("to", to.as_str())
             }
-            EventPayload::SessionReleased {} => new("session.released", LogLevel::Info),
+            EventPayload::SessionReleased { mode } => {
+                new("session.released", LogLevel::Info).log("mode", mode.as_str())
+            }
             EventPayload::ContextEdit {
                 edit: ContextEdit { op, msg_ids, .. },
                 ..

@@ -4494,7 +4494,7 @@ impl Session {
             pass.name(&mut from);
         }
         self.place.outside.store(true, Ordering::SeqCst);
-        let note = others::sender(&from).map(others::arrived);
+        let note = servo_agent_sdk::sending_session(&from).map(others::arrived);
         self.record_message(CommittedPayload::OutsideMessage {
             msg_id: MsgId::from(self.mint("msg")),
             content: outside::fenced(&from, attachments, text.clone()),

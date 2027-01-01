@@ -6997,8 +6997,12 @@ fn block_rows(
             state,
             took_ms,
             program,
+            is_session,
             expanded,
         } => {
+            if *is_session {
+                return message_lines(out, title, words, *expanded, width, ink);
+            }
             let took = took_ms.filter(|_| !hide_timers);
             let title = (title.as_str(), *state, took, program.as_ref());
             return report_lines(out, title, words, *expanded, width, ink);
@@ -7089,6 +7093,41 @@ fn report_lines(
         out.push(Line::from(spans).style(row.style));
     }
     1 + total
+}
+
+/// What another session of the user's wrote, after its title and folded as output is.
+fn message_lines(
+    out: &mut Vec<Line<'static>>,
+    title: &str,
+    words: &str,
+    expanded: bool,
+    width: usize,
+    ink: Ink,
+) -> usize {
+    /// How many rows are shown of a folded one.
+    const SHOWN: usize = 4;
+    let room = width.saturating_sub(MARK).max(1);
+    let named = format!("{}:", clip(title, room.saturating_sub(1)));
+    let text = format!("{named} {words}");
+    let rows = prompt_lines(&text, room);
+    let total = rows.len();
+    let marks = [(0..named.len(), ink.session)];
+    let starts = prompt_offsets(&text, room);
+    for (at, (row, start)) in rows.into_iter().zip(starts).enumerate() {
+        let mut spans = match at {
+            0 => lead(SESSION, ink.session),
+            _ => vec![Span::raw(" ".repeat(MARK))],
+        };
+        if !expanded && total > SHOWN && at == SHOWN - 1 {
+            let head: Vec<(char, Style)> = row.chars().map(|ch| (ch, ink.prose)).collect();
+            spans.extend(with_more(&head, room, total - SHOWN, ink));
+            out.push(Line::from(spans));
+            break;
+        }
+        spans.extend(leading(&row, start, &marks, ink.prose));
+        out.push(Line::from(spans));
+    }
+    total
 }
 
 /// The words of a turn the person typed, and what it carried.

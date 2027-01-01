@@ -313,7 +313,7 @@ pub(super) fn told(step: &InspectedStep, names: &ModelNames) -> Told {
             Told::new(format!("The limits of session {from} hold here too"))
         }
         EventPayload::SessionSent { to } => Told::new(format!("Wrote to session {to}")),
-        EventPayload::SessionReleased {} => {
+        EventPayload::SessionReleased { .. } => {
             Told::new("The limits of other sessions hold no longer")
         }
         EventPayload::ForkTaken { to, files, .. } => Told::new(match files.len() {

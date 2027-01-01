@@ -17,9 +17,10 @@ use servo_agent_sdk::{
     MemoryCounts, ModelNames, MsgId, NoticeKind, PERMISSIONS_ID, PermissionAccess, PermissionId,
     PermissionMode, QuestionId, QuestionOutcome, QuestionStep, ReapOutcome, ReportedAgent, ReqId,
     ReviewResult, StoppedBy, ToolCall, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage,
-    WakeTrigger, agent_answers, asked_line, display_safe, ended_caption, format_usd, hook_caption,
-    hook_words, is_memory_alone, is_opening_text, is_skill_name, memory_sentence, memory_touches,
-    model_error_hint, noted_agents, outside_words, skill_turns, split_mentions, wake_caption,
+    WakeTrigger, agent_answers, asked_line, display_safe, ended_caption, format_usd, held_line,
+    hook_caption, hook_words, is_memory_alone, is_opening_text, is_skill_name, memory_sentence,
+    memory_touches, model_error_hint, noted_agents, outside_words, sending_session, skill_turns,
+    split_mentions, wake_caption,
 };
 
 use super::{Entry, output};
@@ -105,6 +106,8 @@ pub(crate) struct Fold {
     agents: HashMap<String, Agent>,
     /// The owner's last message.
     user: Option<u64>,
+    /// What the sessions that wrote to this one are called, by ID.
+    senders: BTreeMap<String, Option<String>>,
     /// The owner's message that set the newest goal, and the line that started the newest workflow.
     goal: Option<u64>,
     workflow: Option<u64>,
@@ -525,6 +528,19 @@ impl Fold {
                 let line = asked_line(title.as_deref(), question);
                 self.note(NoteAbout::Other, safe(&format!("{line}{unanswered}")));
             }
+            EventPayload::SessionHeld {
+                from,
+                title,
+                limits,
+                instead_of,
+            } => {
+                self.senders
+                    .insert(from.to_string(), title.as_deref().map(safe));
+                if let Some(before) = instead_of {
+                    let line = held_line(title.as_deref(), *before, limits.mode);
+                    self.note(NoteAbout::Other, safe(&line));
+                }
+            }
             EventPayload::UserMessage {
                 msg_id,
                 content,
@@ -561,7 +577,11 @@ impl Fold {
                 let content = outside_words(content);
                 let mut outside = OutsideBlock::default();
                 outside.msg_id = Some(msg_id.clone());
-                outside.from = safe(from);
+                outside.from = match sending_session(from) {
+                    Some(id) => self.senders.get(id).cloned().flatten(),
+                    None => None,
+                }
+                .unwrap_or_else(|| safe(from));
                 outside.message = words(content);
                 outside.attachments = content.iter().filter_map(AttachedFile::of).collect();
                 outside.steered = *steered;

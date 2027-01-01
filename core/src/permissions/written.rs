@@ -45,7 +45,7 @@ impl Written {
         for limits in &self.0 {
             if limits.mode > policy.mode {
                 policy.mode = limits.mode;
-                policy.mode_source = PermissionModeSource::Parent;
+                policy.mode_source = PermissionModeSource::Sender;
             }
             policy.read_only_commands &= limits.read_only_commands;
             // Each was read when the limits were taken in, or the message was refused.

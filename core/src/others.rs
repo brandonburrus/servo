@@ -42,7 +42,7 @@ pub(crate) use answering::answer;
 pub(crate) use command::{COMMAND, Sessions};
 pub(crate) use finding::title_of;
 pub(crate) use naming::Named;
-pub(crate) use sending::{Taking, arrived, sender, take_in};
+pub(crate) use sending::{Taking, arrived, take_in};
 
 use finding::{Finder, Scope};
 

@@ -210,7 +210,7 @@ impl Remembered {
                 EventPayload::RunEnded { .. } if own => remembered.end_run(),
                 // A fork has the message too, so it is held as well.
                 EventPayload::SessionHeld { limits, .. } => remembered.hold(limits.clone()),
-                EventPayload::SessionReleased {} => remembered.written = Written::default(),
+                EventPayload::SessionReleased { .. } => remembered.written = Written::default(),
                 // They were given for other files. The mode stays.
                 EventPayload::SessionMoved { .. } => {
                     remembered.forget(|_| true);
@@ -658,11 +658,13 @@ impl Permissions {
         limits: SessionLimits,
     ) -> Result<()> {
         let mut state = self.change();
+        let before = state.as_policy().mode;
         state.chose.hold(limits.clone());
         state.written_at = Some(Instant::now());
         state.commit(CommittedPayload::SessionHeld {
             from,
             title,
+            instead_of: (limits.mode > before).then_some(before),
             limits,
         })
     }
@@ -676,8 +678,9 @@ impl Permissions {
             return false;
         }
         state.chose.written = Written::default();
+        let mode = state.as_policy().mode;
         // The caller stops on a log that cannot be written, whoever found out.
-        let _ = state.commit(CommittedPayload::SessionReleased {});
+        let _ = state.commit(CommittedPayload::SessionReleased { mode });
         true
     }
 

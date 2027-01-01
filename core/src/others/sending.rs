@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use servo_agent_sdk::protocol::connection::{DeliveryKind, TellSession};
 use servo_agent_sdk::{
-    CommittedPayload, Error, Event, EventPayload, Input, Logged, Result, SandboxPosture, SessionId,
-    SessionLimits, session_of_note, visit_committed,
+    CommittedPayload, Error, Event, EventPayload, Input, Logged, Result, SENT_BY, SandboxPosture,
+    SessionId, SessionLimits, session_of_note, visit_committed,
 };
 
 use super::finding::Scope;
@@ -18,8 +18,6 @@ use crate::permissions::{Permissions, holdable};
 use crate::session::blocking;
 use crate::store::EVENTS_FILE;
 
-/// What stands before the ID in the name of where such a message came from.
-const SIGN: &str = "session:";
 /// The most characters that a message has.
 const LONGEST: usize = 8_000;
 
@@ -44,11 +42,6 @@ pub(crate) fn arrived(id: &str) -> String {
          \"<message>\". Until the user writes here, the limits of that session hold here too, so \
          a command may be refused that was allowed before."
     )
-}
-
-/// The ID of the session that wrote what came `from` there, when one did.
-pub(crate) fn sender(from: &str) -> Option<&str> {
-    from.strip_prefix(SIGN)
 }
 
 /// What the session that gets a message knows of itself.
@@ -76,7 +69,7 @@ pub(crate) fn take_in(told: &TellSession, taking: &Taking<'_>) -> Result<Input> 
         return Err(Error::Invalid(too_many(limit)));
     }
     hold(&told.from, told.title.clone(), told.limits.clone(), taking)?;
-    Ok(Input::new(told.text.clone()).with_from(Some(format!("{SIGN}{}", told.from))))
+    Ok(Input::new(told.text.clone()).with_from(Some(format!("{SENT_BY}{}", told.from))))
 }
 
 /// Hold the session to `limits` of the session `from`, or refuse where it cannot be.
@@ -265,6 +258,7 @@ mod tests {
             CommittedPayload::SessionHeld {
                 from: SessionId::new(from),
                 title: None,
+                instead_of: None,
                 limits: SessionLimits::new(PermissionMode::All, "/w"),
             },
         )

@@ -388,6 +388,8 @@ pub(crate) enum Block {
         took_ms: Option<u64>,
         /// The other program that answered, whose name comes first in `title`.
         program: Option<ProgramVersion>,
+        /// Whether another session of the user's wrote it, whose title `title` then is.
+        is_session: bool,
         expanded: bool,
     },
     /// Markdown a slash command printed.

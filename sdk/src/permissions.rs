@@ -163,6 +163,8 @@ pub enum PermissionModeSource {
     Session,
     /// The session that started this one.
     Parent,
+    /// A session that wrote to this one. It holds until the owner writes here.
+    Sender,
 }
 
 /// One entry in force, and where it was written.

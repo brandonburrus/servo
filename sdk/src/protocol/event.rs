@@ -1877,6 +1877,10 @@ event_payload! {
         @serde(default, skip_serializing_if = "Option::is_none")
         title: Option<String>,
         limits: SessionLimits,
+        /// The permission mode that the one in `limits` takes the place of, when that is
+        /// stricter.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        instead_of: Option<PermissionMode>,
     },
     /// This session's model wrote to the session `to`. How many messages went between the two
     /// is counted by these and by `session.held`.
@@ -1884,7 +1888,10 @@ event_payload! {
         to: SessionId,
     },
     /// The owner wrote, so no other session's limits hold any more.
-    SessionReleased("session.released") {},
+    SessionReleased("session.released") {
+        /// The permission mode that is in force from here on.
+        mode: PermissionMode,
+    },
     /// The owner gave a stored, closed session another folder. Its folder is the
     /// `to` of the last one, else that of `session.created`, which is never
     /// rewritten. A move is not activity: a listing does not date a session by it.

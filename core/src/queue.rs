@@ -126,7 +126,7 @@ impl Board {
         let lists = self.lists();
         let waiting = lists.steered.iter().chain(&lists.queued);
         let mut from = waiting.filter_map(|message| lists.outside.get(&message.id));
-        from.any(|from| crate::others::sender(from).is_some())
+        from.any(|from| servo_agent_sdk::sending_session(from).is_some())
     }
 
     /// The turn that the message its sender called `id` was to be read in, and whether it was
