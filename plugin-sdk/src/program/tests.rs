@@ -92,6 +92,29 @@ fn plugin() -> PluginBuilder {
             let address = Address::new("http://127.0.0.1:1/").with_title("Now");
             Ok::<_, Infallible>(address)
         }))
+        .provider(
+            Provider::new("acme", |request, at, answer| async move {
+                if at.api_key.is_none() {
+                    return Err(ProviderProblem::new("no key").with_status(401));
+                }
+                if request.model == "broken" {
+                    return Err(std::io::Error::other("it broke").into());
+                }
+                answer.text("Hello");
+                let mut said = ProviderSaid::default();
+                said.usage.input = 3;
+                Ok(said)
+            })
+            .models(|_| async { Ok::<_, Infallible>(vec![ProviderModel::new("m1")]) }),
+        )
+        .provider(
+            Provider::speaking("corp", "messages").connect(|at| async move {
+                let mut there = ProviderAt::default();
+                there.headers.insert("x-team".to_owned(), "blue".to_owned());
+                at.base_url.map(|_| there).ok_or("where?")
+            }),
+        )
+        .provider(Provider::speaking("plain", "messages"))
 }
 
 /// Servo, as a plugin sees it.
@@ -423,4 +446,51 @@ async fn events_come_in_order_and_end_with_the_session() {
 async fn a_program_that_servo_did_not_start_is_told_so() {
     let error = join_session(PluginBuilder::new("")).await.unwrap_err();
     assert!(error.message().contains("servo --plugin"), "{error}");
+}
+
+#[tokio::test]
+async fn a_provider_answers_lists_and_signs_in() {
+    let (mut servo, join, _session) = Servo::joined().await;
+    assert_eq!(
+        join["providers"],
+        json!([
+            { "api": "acme", "lists": true },
+            { "api": "corp", "speaks": "messages", "lists": false },
+            { "api": "plain", "speaks": "messages", "lists": false },
+        ])
+    );
+    let asked = |api: &str, model: &str, at: Value| json!({ "call": 7, "api": api, "at": at, "request": { "model": model } });
+    let about = |api: &str, at: Value| json!({ "call": 8, "api": api, "at": at });
+    let key = json!({ "api_key": "k", "base_url": "http://here" });
+    servo
+        .ask("provider.ask", asked("acme", "m1", key.clone()))
+        .await;
+    let part = servo.hear().await;
+    assert_eq!(part["method"], "provider.part");
+    assert_eq!(
+        part["params"],
+        json!({ "call": 7, "part": { "type": "text", "text": "Hello" } })
+    );
+    let said = servo.hear().await;
+    assert_eq!(said["result"]["usage"]["input"], 3);
+
+    let said = servo.gets("provider.ask", asked("acme", "broken", key.clone()));
+    assert_eq!(said.await["problem"], json!({ "message": "it broke" }));
+    let said = servo.gets("provider.ask", asked("acme", "m1", json!({})));
+    assert_eq!(said.await["problem"]["status"], 401);
+    let said = servo.gets("provider.ask", asked("corp", "m1", json!({})));
+    assert_eq!(said.await, "the provider answers nothing");
+
+    let models = servo.gets("provider.models", about("acme", json!({})));
+    assert_eq!(models.await["models"], json!([{ "id": "m1" }]));
+    let models = servo.gets("provider.models", about("corp", json!({})));
+    assert_eq!(models.await["models"], json!([]));
+    let there = servo.gets("provider.connect", about("corp", key));
+    assert_eq!(there.await["headers"]["x-team"], "blue");
+    let there = servo.gets("provider.connect", about("corp", json!({})));
+    assert_eq!(there.await, "where?");
+    let there = servo.gets("provider.connect", about("plain", json!({})));
+    assert_eq!(there.await, json!({}));
+    let said = servo.gets("provider.ask", asked("other", "m1", json!({})));
+    assert_eq!(said.await, "the plugin has no other");
 }

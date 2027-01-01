@@ -44,9 +44,9 @@ while read -r line; do
 done
 "#;
 
-struct Setup {
+pub(super) struct Setup {
     temp: tempfile::TempDir,
-    held: Arc<Held>,
+    pub(super) held: Arc<Held>,
     state: SessionState,
     warned: Arc<Mutex<Vec<String>>>,
 }
@@ -62,7 +62,7 @@ fn folder(temp: &Path, program: &str) -> PathBuf {
 }
 
 impl Setup {
-    fn new(program: &str) -> Self {
+    pub(super) fn new(program: &str) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let path = folder(temp.path(), program);
         let state = SessionState::new();
@@ -85,7 +85,7 @@ impl Setup {
             .ctx(&id, &self.temp.path().join("work"), "ship_it")
     }
 
-    async fn register(&self, how: Registering) -> Result<Registry> {
+    pub(super) async fn register(&self, how: Registering) -> Result<Registry> {
         let host = HostContext::new()
             .with_cwd(self.temp.path().join("work"))
             .with_extension(how);
@@ -97,7 +97,7 @@ impl Setup {
     }
 
     /// What the program wrote into `name` once it has `text`.
-    fn wait(&self, name: &str, text: &str) -> String {
+    pub(super) fn wait(&self, name: &str, text: &str) -> String {
         let file = self.temp.path().join("work").join(name);
         for _ in 0..400 {
             let held = fs::read_to_string(&file).unwrap_or_default();

@@ -202,6 +202,95 @@ The model reads the change from its next request on. You still see every message
 keeps them. Turn Servo's own summaries off with `/compact auto off`, or both will work on the
 same conversation.
 
+## Add models of your own
+
+A plugin can answer for models that Servo doesn't know: a gateway of your company, or a service with
+a format of its own. You name the provider in your config, with the `api` that the plugin gives it:
+
+```json title="~/.servo/config.json"
+{
+  "providers": {
+    "acme": { "api": "acme" }
+  }
+}
+```
+
+If the service speaks a format that Servo knows and only signs in differently, name that format in
+`speaks`. Servo sends each request, and asks `connect` first where it goes. This plugin gets a token
+from a program of the company, and keeps it for half an hour:
+
+```ts
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { joinSession } from "servo-agent-plugin-sdk";
+
+let token = "";
+let until = 0;
+
+await joinSession({
+  about: "Models behind Acme's gateway",
+  providers: [{
+    api: "acme",
+    speaks: "chat_completions",
+    async connect() {
+      if (Date.now() > until) {
+        const { stdout } = await promisify(execFile)("acme-login", ["--print-token"]);
+        token = stdout.trim();
+        until = Date.now() + 30 * 60 * 1000;
+      }
+      return { baseUrl: "https://models.acme.example/v1", apiKey: token };
+    },
+  }],
+});
+```
+
+`speaks` can be `chat_completions`, `responses`, `messages`, `generate_content`, or `interactions`.
+
+For any other format, leave `speaks` out and write `ask`. It gets the whole conversation, and yields
+the answer in pieces as the service sends them:
+
+```ts
+import { joinSession, ProviderError } from "servo-agent-plugin-sdk";
+
+await joinSession({
+  about: "The models of Acme",
+  providers: [{
+    api: "acme",
+    async *ask({ model, system, messages }, { apiKey, signal }) {
+      const answer = await fetch("https://models.acme.example/say", {
+        method: "POST",
+        headers: { authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({ model, system, messages }),
+        signal,
+      });
+      if (!answer.ok) throw new ProviderError(await answer.text(), { status: answer.status });
+      const { text, calls = [], tokens } = await answer.json();
+      yield { type: "text", text };
+      for (const { id, name, input } of calls) {
+        yield { type: "call", id, name, arguments: JSON.stringify(input) };
+      }
+      yield { type: "usage", input: tokens.read, output: tokens.written };
+    },
+    async models() {
+      return [{ id: "acme-large", contextWindow: 200_000 }];
+    },
+  }],
+});
+```
+
+- **Calls.** The model runs commands through the `tools` of the request, so your service has to take
+  them. Without calls, a model can only talk.
+- **Errors.** Throw a `ProviderError` with the `status` of the service. Servo waits and asks again after
+  one that can pass, such as 429 or 503, and after a connection that broke.
+- **What the service wants back.** Some services sign what the model thought and need that again. Put it
+  into `keep` of the piece, and it is there in each later request.
+- **Keys.** A provider of a plugin needs no key in the config. If you give it one with `api_key_env` or
+  `api_key_secret`, the plugin gets it as `apiKey`.
+
+Then start a session with `--model acme/acme-large`. Install the plugin if your config names its
+provider for good: a plain `servo` refuses a config with an `api` that no installed plugin has. If an
+installed one doesn't start, only its own models are missing.
+
 ## Change it while Servo runs
 
 Edit the file, then type `/reload`. Servo starts the new version and ends the old one. A plugin

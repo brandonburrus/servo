@@ -1646,9 +1646,15 @@ resume take it too, and so do `servo web` and `servo rpc` for the sessions that 
 - **A context policy from outside** is a plugin that edits: it reads the conversation when a turn ends and drops, summarizes, or pins messages. The edits
   are in the log as those of the model and of compaction are, so a resume and a replay build the same requests without the plugin.
 
+- **A provider from outside** answers for every entry of `providers` in the owner's config that has its `api`, which cannot be one of Servo's. Servo writes the
+  request in a form of its own, and the program sends it on. Those bytes are what the log has the hash of, so a replay needs no plugin. One that `speaks` a format
+  of Servo's is encoded and sent by Servo, and the program only says where to and with which headers. Servo hands the program the key and the
+  address of that entry and of no other. An entry with such an `api` needs neither. A `keep` on a piece of an answer goes back to the program with that piece.
+- **A config can name the `api` of an installed plugin that did not start.** Only a request to that provider fails then. An `api` that nothing installed and nothing loaded has stays an error.
+
 `servo plugin new` makes the folder of one, and `servo plugin check` starts one and compares what it adds with what its `package.json` says.
 
-Not there yet: providers and sandboxes from outside (`F53`).
+Not there yet: sandboxes from outside (`F53`).
 
 ## Crate features
 

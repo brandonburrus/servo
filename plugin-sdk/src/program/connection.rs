@@ -20,7 +20,8 @@ use super::adds::Plugin;
 use super::session::Session;
 use crate::protocol::connection::{CancelCommand, RunCommand, RunHook};
 use crate::protocol::plugins::{
-    ActOnCanvas, Ask, CANCEL, HAPPENED, Happened, RunSlashCommand, StartCanvas, StopCanvas,
+    ActOnCanvas, Ask, AskProvider, CANCEL, ConnectProvider, HAPPENED, Happened, ListProviderModels,
+    RunSlashCommand, StartCanvas, StopCanvas,
 };
 use crate::{CancellationToken, Error, Result, RpcError};
 
@@ -139,6 +140,11 @@ impl Connection {
         let _ = self.out.send(format!("{message}\n"));
     }
 
+    /// Say something that Servo does not answer.
+    pub(super) fn tell(&self, method: &str, params: &Value) {
+        self.say(&json!({"jsonrpc": "2.0", "method": method, "params": params}));
+    }
+
     pub(super) async fn ask<A: Ask>(&self, asked: A) -> Result<A::Reply> {
         let number = self.last.fetch_add(1, Ordering::Relaxed) + 1;
         let (answer, answered) = oneshot::channel();
@@ -250,6 +256,15 @@ fn work(method: &str, params: Value, session: &Session, plugin: &Arc<Plugin>) ->
         }),
         StopCanvas::METHOD => read(params, |it| async move {
             plugin.close_canvas(it, session).await
+        }),
+        AskProvider::METHOD => read(params, |it: AskProvider| async move {
+            plugin.provider(&it.api)?.run_ask(it, session).await
+        }),
+        ConnectProvider::METHOD => read(params, |it: ConnectProvider| async move {
+            plugin.provider(&it.api)?.run_connect(it).await
+        }),
+        ListProviderModels::METHOD => read(params, |it: ListProviderModels| async move {
+            plugin.provider(&it.api)?.run_models(it).await
         }),
         other => {
             let why = format!("the plugin has no {other}");

@@ -36,6 +36,7 @@ macro_rules! filled {
 
 mod adds;
 mod connection;
+mod provider;
 mod session;
 
 use std::io;
@@ -50,7 +51,14 @@ pub use adds::{
     Address, Before, Canvas, CanvasContext, CommandContext, HookContext, ModelRequest,
     PluginBuilder, SlashCommand, Tool, ToolCall, ToolContext, ToolResult,
 };
+pub use provider::{Provider, ProviderAnswer};
 pub use session::{Agent, Events, Session, Store};
+
+/// What a [`Provider`] is asked, and what it answers.
+pub use crate::protocol::plugins::{
+    ProviderAt, ProviderEnd, ProviderMessage, ProviderModel, ProviderPart, ProviderProblem,
+    ProviderRequest, ProviderSaid, ProviderTool, ProviderUsage,
+};
 
 /// What a session is asked for, and what it answers.
 pub use crate::protocol::plugins::{

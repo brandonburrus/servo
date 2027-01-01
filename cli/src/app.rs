@@ -529,7 +529,8 @@ pub(crate) fn prepare_from(
                 .map_err(fail_plugin)?
         }
     }
-    .with_session_messages(config.session.messages);
+    .with_session_messages(config.session.messages)
+    .with_other_apis(crate::outside::provider_apis(sources));
     plugins.validate_config(&config).map_err(fail_plugin)?;
     if plugins.contributions().reviewers().is_empty() {
         config.permissions.without_reviewer();
@@ -616,7 +617,8 @@ async fn render_prompt_from(
         Load::Full,
     )
     .map_err(fail_plugin)?
-    .with_session_messages(setup.messages);
+    .with_session_messages(setup.messages)
+    .with_other_apis(crate::outside::provider_apis(loaded.sources()));
     plugins
         .validate_runtime(&setup.runtime)
         .map_err(fail_plugin)?;

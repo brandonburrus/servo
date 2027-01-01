@@ -101,6 +101,36 @@
       },
       "type": "object"
     },
+    "AskProvider": {
+      "additionalProperties": false,
+      "description": "Have a model answer. Each piece of the answer is a [`ProviderTold`], and the reply is\nwhat is known at its end.",
+      "properties": {
+        "api": {
+          "default": "",
+          "type": "string"
+        },
+        "at": {
+          "$ref": "#/$defs/ProviderAt",
+          "default": {}
+        },
+        "call": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "request": {
+          "$ref": "#/$defs/ProviderRequest",
+          "default": {
+            "messages": [],
+            "model": "",
+            "system": "",
+            "tools": []
+          }
+        }
+      },
+      "type": "object"
+    },
     "CanvasResult": {
       "additionalProperties": false,
       "properties": {
@@ -142,6 +172,27 @@
         "text": {
           "description": "What the model reads.",
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ConnectProvider": {
+      "additionalProperties": false,
+      "description": "Say where the next request to a provider that [speaks](OfferedProvider::speaks) a format\nof Servo's goes. What the reply leaves out stays as it is in `at`, and its headers are\nadded.",
+      "properties": {
+        "api": {
+          "default": "",
+          "type": "string"
+        },
+        "at": {
+          "$ref": "#/$defs/ProviderAt",
+          "default": {}
+        },
+        "call": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"
@@ -566,6 +617,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "providers": {
+          "description": "Services with models, which the owner names in their config.",
+          "items": {
+            "$ref": "#/$defs/OfferedProvider"
+          },
+          "type": "array"
+        },
         "tools": {
           "default": [],
           "description": "Commands in the model's shell.",
@@ -649,6 +707,26 @@
         "stdout": {
           "default": "",
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ListProviderModels": {
+      "additionalProperties": false,
+      "properties": {
+        "api": {
+          "default": "",
+          "type": "string"
+        },
+        "at": {
+          "$ref": "#/$defs/ProviderAt",
+          "default": {}
+        },
+        "call": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"
@@ -792,6 +870,30 @@
       },
       "type": "object"
     },
+    "OfferedProvider": {
+      "additionalProperties": false,
+      "description": "What answers for the providers whose `api` in the config is this one.",
+      "properties": {
+        "api": {
+          "default": "",
+          "description": "Lower-case letters, digits, hyphens, and underscores.",
+          "type": "string"
+        },
+        "lists": {
+          "default": false,
+          "description": "Whether it can say which models there are.",
+          "type": "boolean"
+        },
+        "speaks": {
+          "description": "The format of Servo's that it speaks, such as `chat_completions`. The plugin then\nonly says where a request goes and with which headers. Without it, the plugin is\ngiven each request and sends it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "OpenCanvas": {
       "additionalProperties": false,
       "description": "Open a canvas of the plugin with `input`.",
@@ -875,6 +977,424 @@
         "index": {
           "description": "Which one, counted from 0. Absent when the owner went back.",
           "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProviderAt": {
+      "additionalProperties": false,
+      "description": "Where a provider is, from the owner's config or from the plugin.",
+      "properties": {
+        "api_key": {
+          "description": "The key that the owner keeps for this provider.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "base_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "ProviderEnd": {
+      "description": "How the answer of a model ended.",
+      "oneOf": [
+        {
+          "const": "done",
+          "description": "It said all it wanted, or waits for the results of its calls.",
+          "type": "string"
+        },
+        {
+          "const": "length",
+          "description": "It reached the most tokens that it may write.",
+          "type": "string"
+        },
+        {
+          "const": "refused",
+          "description": "The service or the model refused.",
+          "type": "string"
+        }
+      ]
+    },
+    "ProviderMessage": {
+      "additionalProperties": false,
+      "properties": {
+        "call": {
+          "description": "The `id` of the call that this is the result of.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "failed": {
+          "description": "Whether that call failed.",
+          "type": "boolean"
+        },
+        "parts": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ProviderPart"
+          },
+          "type": "array"
+        },
+        "role": {
+          "default": "",
+          "description": "`user`, `assistant`, or `tool` for the result of a call.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ProviderModel": {
+      "additionalProperties": false,
+      "properties": {
+        "context_window": {
+          "description": "In tokens.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "efforts": {
+          "description": "How much it can be asked to think. An empty list says that it cannot be.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "id": {
+          "default": "",
+          "type": "string"
+        },
+        "images": {
+          "description": "Whether it reads images.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "max_output_tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProviderModels": {
+      "additionalProperties": false,
+      "properties": {
+        "models": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ProviderModel"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ProviderPart": {
+      "description": "A piece of a message, as a model wrote it or is to read it.\n\n`keep` is for whatever the service needs to get back with a piece, such as a signature.\nServo keeps it, and hands it over with the piece in each later request.",
+      "oneOf": [
+        {
+          "properties": {
+            "keep": true,
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "keep": true,
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "thinking",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One whole call of a tool.",
+          "properties": {
+            "arguments": {
+              "description": "The JSON that the model wrote, as text.",
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "keep": true,
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "const": "call",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "name",
+            "arguments"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An image, a document, or a recording, which only a request has.",
+          "properties": {
+            "data": {
+              "description": "In base64.",
+              "type": "string"
+            },
+            "media_type": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "const": "file",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "media_type",
+            "name",
+            "data"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ProviderProblem": {
+      "additionalProperties": false,
+      "description": "Why there is no answer, or only a part of one.",
+      "properties": {
+        "code": {
+          "description": "`context_length_exceeded` has Servo shorten the conversation.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "default": "",
+          "type": "string"
+        },
+        "retry_after_s": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "The HTTP status. Servo tries again after one that can pass, and without any, when\nthe connection broke.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProviderRequest": {
+      "additionalProperties": false,
+      "description": "The conversation so far, as the model is to read it.",
+      "properties": {
+        "effort": {
+          "description": "How much it is to think, such as `high`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max_output_tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "messages": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ProviderMessage"
+          },
+          "type": "array"
+        },
+        "model": {
+          "default": "",
+          "type": "string"
+        },
+        "schema": {
+          "description": "The JSON Schema of the answer, when it has to be JSON."
+        },
+        "settings": {
+          "additionalProperties": true,
+          "description": "What else the owner set in the `extra_body` and `request` of the config.",
+          "type": "object"
+        },
+        "system": {
+          "default": "",
+          "type": "string"
+        },
+        "tools": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ProviderTool"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ProviderSaid": {
+      "additionalProperties": false,
+      "description": "The end of an answer.",
+      "properties": {
+        "end": {
+          "$ref": "#/$defs/ProviderEnd",
+          "default": "done"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderProblem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usage": {
+          "$ref": "#/$defs/ProviderUsage",
+          "default": {
+            "input": 0,
+            "output": 0
+          }
+        }
+      },
+      "type": "object"
+    },
+    "ProviderTool": {
+      "additionalProperties": false,
+      "properties": {
+        "about": {
+          "default": "",
+          "type": "string"
+        },
+        "input": {
+          "default": null,
+          "description": "The JSON Schema of its arguments."
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ProviderUsage": {
+      "additionalProperties": false,
+      "description": "The tokens of one request.",
+      "properties": {
+        "cache_written": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cached": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cost_micros": {
+          "description": "In millionths of a US dollar, when the service says what it took.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "input": {
+          "default": 0,
+          "description": "All of them, with those that were cached.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output": {
+          "default": 0,
+          "description": "All of them, with those for thinking.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "thinking": {
+          "format": "uint64",
           "minimum": 0,
           "type": [
             "integer",
@@ -1382,6 +1902,33 @@
       },
       "reply": {
         "$ref": "#/$defs/ModelSaid"
+      }
+    },
+    "provider.ask": {
+      "from": "servo",
+      "params": {
+        "$ref": "#/$defs/AskProvider"
+      },
+      "reply": {
+        "$ref": "#/$defs/ProviderSaid"
+      }
+    },
+    "provider.connect": {
+      "from": "servo",
+      "params": {
+        "$ref": "#/$defs/ConnectProvider"
+      },
+      "reply": {
+        "$ref": "#/$defs/ProviderAt"
+      }
+    },
+    "provider.models": {
+      "from": "servo",
+      "params": {
+        "$ref": "#/$defs/ListProviderModels"
+      },
+      "reply": {
+        "$ref": "#/$defs/ProviderModels"
       }
     },
     "session.context": {

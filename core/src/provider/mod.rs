@@ -70,6 +70,11 @@ pub(crate) fn reserved_headers(api: &str) -> (&'static [&'static str], &'static 
     })
 }
 
+/// Whether `api` is one of Servo's own, and not of a plugin.
+pub(crate) fn is_built_in(api: &str) -> bool {
+    built_in(api).is_some() || api == crate::config::SYSTEMONE_API
+}
+
 /// How the prompt cache of an endpoint that speaks `api` is fed when the config
 /// does not say.
 pub(crate) fn default_cache_mode(api: &str) -> CacheMode {

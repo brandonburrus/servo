@@ -200,7 +200,7 @@ as `session.on_ask_detached` says.
 | `preset` | Yes | string | The [built-in provider](#built-in-providers) this entry takes its API, URL, and caching from. Any key beside it wins. Without `preset` and `api`, an entry whose `base_url` is a built-in provider's gets the same defaults. |
 | `api` | Yes | string | The API the endpoint speaks, from [the list below](#api-values). `chat_completions` is the default when no built-in provider is involved. |
 | `api_by_model` | Yes | object | The API of the models a pattern matches, over `api`; see [An API for each model](#an-api-for-each-model). |
-| `base_url` | Yes | string | Endpoint root, including its API prefix. Required for a resolved role unless `preset` names a built-in provider or `SERVO_BASE_URL` overrides it. |
+| `base_url` | Yes | string | Endpoint root, including its API prefix. Required for a resolved role unless `preset` names a built-in provider, `SERVO_BASE_URL` overrides it, or `api` is that of a [harness plugin](/reference/harness-plugins/#add-models-of-your-own). |
 | `base_url_by_api` | Yes | object | The endpoint root of one API, for a provider that serves each API at its own URL. The other APIs use `base_url`. |
 | `api_key_env` | Yes | string | Name of the environment variable holding the key, never the key itself. Mutually exclusive with `api_key_secret`. |
 | `api_key_secret` | Yes | string | Logical secret name in the `secrets` plugin's keychain store, 1 to 200 characters from letters, digits, `.`, `_`, `/`, and `-`. Mutually exclusive with `api_key_env`. See [Where the key comes from](#where-the-key-comes-from). |

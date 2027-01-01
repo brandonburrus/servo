@@ -182,6 +182,12 @@ impl ProgramLink {
         answer
     }
 
+    /// A number for a call that goes to the program another way, which no other call has.
+    #[must_use]
+    pub fn number(&self) -> u64 {
+        self.lock().number()
+    }
+
     /// A call to the program that came last.
     fn begin(&self) -> Result<Run> {
         let mut linked = self.lock();

@@ -63,12 +63,30 @@ def several(): "Some"
 def guard(call):
     return "not an answer" if call.line == "odd" else None
 
+def answers(request, at):
+    if request.model == "busy":
+        raise ProviderError("later", status=429, retry_after=7)
+    if request.model == "broken":
+        raise OSError("it broke")
+    yield {"type": "text", "text": f"{request.messages[0]['role']} {at.api_key}"}
+    yield {"type": "usage", "input": 3, "output": 2}
+    yield {"type": "end", "reason": "length"}
+
+async def slowly(request, at):
+    yield {"type": "text", "text": "slowly"}
+
+async def signed(at):
+    return ProviderAt(headers={"x-team": "blue"})
+
 async def main():
     session = await join_session(
         tools=[everything, waits, sleeps, told, several], hooks=Hooks(tool_before=guard),
         canvases=[Canvas(name="live", about="Live", open=opened, actions=[double]),
                   Canvas(name="page", about="Page", page="page", icon="star",
                          open=lambda: {"a": 1})],
+        providers=[Provider("acme", ask=answers, models=lambda at: ["a", ProviderModel("b")]),
+                   Provider("slow", ask=slowly),
+                   Provider("corp", speaks="messages", connect=signed)],
     )
     session.on("turn.ended", lambda it: 1 / 0)
     await session.closed()
@@ -191,6 +209,37 @@ class PythonPluginSdk(unittest.TestCase):
         said = self.answer(self.plugin.ask("canvas.start", {"name": "page", "input": None}))
         self.assertEqual(said["result"], {"a": 1})
         self.assertEqual(self.answer(self.plugin.ask("canvas.stop", {"name": "page"})), {})
+
+    def test_a_provider_answers_lists_and_signs_in(self) -> None:
+        offered = self.join["params"]["providers"]
+        self.assertEqual(offered[0], {"api": "acme", "lists": True})
+        self.assertEqual(offered[2], {"api": "corp", "speaks": "messages", "lists": False})
+
+        def asked(api: str, model: str) -> int:
+            request = {"model": model, "system": "", "messages": [{"role": "user"}], "tools": []}
+            params = {"call": 5, "api": api, "at": {"api_key": "k"}, "request": request}
+            return self.plugin.ask("provider.ask", params)
+
+        number = asked("acme", "a")
+        part = self.plugin.hear()
+        self.assertEqual(part["method"], "provider.part")
+        told = {"call": 5, "part": {"type": "text", "text": "user k"}}
+        self.assertEqual(part["params"], told)
+        said = self.answer(number)
+        self.assertEqual(said, {"usage": {"input": 3, "output": 2}, "end": "length"})
+        problem = self.answer(asked("acme", "busy"))["problem"]
+        self.assertEqual((problem["status"], problem["retry_after_s"]), (429, 7))
+        self.assertIn("it broke", self.answer(asked("acme", "broken"))["problem"]["message"])
+        number = asked("slow", "a")
+        self.assertEqual(self.plugin.hear()["params"]["part"]["text"], "slowly")
+        self.assertEqual(self.answer(number), {})
+
+        at = {"call": 6, "api": "acme", "at": {}}
+        models = self.answer(self.plugin.ask("provider.models", at))["models"]
+        self.assertEqual([it["id"] for it in models], ["a", "b"])
+        there = self.answer(self.plugin.ask("provider.connect", {**at, "api": "corp"}))
+        self.assertEqual(there["headers"], {"x-team": "blue"})
+        self.assertEqual(self.answer(self.plugin.ask("provider.connect", at)), {})
 
     def test_a_guard_that_answers_something_else_lets_nothing_through(self) -> None:
         for line, answer in (("fine", {"answer": "continue"}), ("odd", None)):

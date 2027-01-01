@@ -1647,7 +1647,7 @@
             "type": "string"
           },
           "api_key_secret": {
-            "description": "The secret name holding the key. Default: `provider/<name>` when `api_key_env` is unset too, and no key for a built-in provider on this machine.",
+            "description": "The secret name holding the key. Default: `provider/<name>` when `api_key_env` is unset too, and no key for a built-in provider on this machine or the `api` of a harness plugin.",
             "type": "string"
           },
           "base_url": {

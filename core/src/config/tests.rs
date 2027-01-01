@@ -2651,6 +2651,20 @@ fn an_api_this_build_does_not_ship_is_rejected_after_registration() {
 }
 
 #[test]
+fn a_provider_of_a_plugin_needs_neither_an_address_nor_a_key() {
+    let dir = tree(&[(
+        "home/config.json",
+        r#"{"providers": {"acme": {"api": "acme"}, "ours": {"api": "messages"}}}"#,
+    )]);
+    let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+    let config = load(&sources, Some("acme/large")).expect("the plugin knows both");
+    assert_eq!(config.endpoint.base_url, "");
+    assert_eq!(config.endpoint.key, KeySource::Unneeded);
+    let error = load(&sources, Some("ours/large")).expect_err("nobody knows where it is");
+    assert!(error.problem().contains("base_url"), "{error}");
+}
+
+#[test]
 fn a_default_timeout_above_the_maximum_is_rejected() {
     let dir = tree(&[(
         "home/config.json",

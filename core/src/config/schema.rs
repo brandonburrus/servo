@@ -519,7 +519,7 @@ const PROVIDER: Node = Node::Object(&[
         doc(
             Text(
                 "`provider/<name>` when `api_key_env` is unset too, and no key for a \
-                 built-in provider on this machine",
+                 built-in provider on this machine or the `api` of a harness plugin",
             ),
             "The secret name holding the key.",
         ),

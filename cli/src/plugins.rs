@@ -645,7 +645,8 @@ fn load_settings(
     enabling: bool,
 ) -> Result<PluginSet, PluginError> {
     let load = if enabling { Load::Full } else { Load::Listing };
-    let set = register(settings, pricing, sources, load)?;
+    let set = register(settings, pricing, sources, load)?
+        .with_other_apis(crate::outside::provider_apis(sources));
     set.validate_runtime(runtime)?;
     Ok(set)
 }

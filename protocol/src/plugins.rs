@@ -5,6 +5,8 @@
 //! tools and hooks are asked with the messages that the program of an
 //! [agent in code](crate::rpc::DescribedAgent) gets.
 
+use std::collections::BTreeMap;
+
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -90,8 +92,14 @@ asks! {
         StartCanvas => "canvas.start" -> CanvasResult,
         ActOnCanvas => "canvas.act" -> CanvasResult,
         StopCanvas => "canvas.stop" -> Done,
+        AskProvider => "provider.ask" -> ProviderSaid,
+        ConnectProvider => "provider.connect" -> ProviderAt,
+        ListProviderModels => "provider.models" -> ProviderModels,
     }
 }
+
+/// The name of [`ProviderTold`] on the wire. It is not answered.
+pub const PROVIDER_TOLD: &str = "provider.part";
 
 /// The name of [`Happened`] on the wire. It is not answered.
 pub const HAPPENED: &str = "event";
@@ -130,9 +138,162 @@ message! {
         /// Pages beside the conversation.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         canvases: Vec<OfferedCanvas>,
+        /// Services with models, which the owner names in their config.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        providers: Vec<OfferedProvider>,
         /// What the model reads about it at the start of each session.
         #[serde(skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
+    }
+
+    /// What answers for the providers whose `api` in the config is this one.
+    OfferedProvider {
+        /// Lower-case letters, digits, hyphens, and underscores.
+        api: String,
+        /// The format of Servo's that it speaks, such as `chat_completions`. The plugin then
+        /// only says where a request goes and with which headers. Without it, the plugin is
+        /// given each request and sends it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        speaks: Option<String>,
+        /// Whether it can say which models there are.
+        lists: bool,
+    }
+
+    /// Where a provider is, from the owner's config or from the plugin.
+    ProviderAt {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        base_url: Option<String>,
+        /// The key that the owner keeps for this provider.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        api_key: Option<String>,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        headers: BTreeMap<String, String>,
+    }
+
+    /// Have a model answer. Each piece of the answer is a [`ProviderTold`], and the reply is
+    /// what is known at its end.
+    AskProvider {
+        call: u64,
+        api: String,
+        at: ProviderAt,
+        request: ProviderRequest,
+    }
+
+    /// The conversation so far, as the model is to read it.
+    ProviderRequest {
+        model: String,
+        system: String,
+        messages: Vec<ProviderMessage>,
+        tools: Vec<ProviderTool>,
+        /// How much it is to think, such as `high`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        max_output_tokens: Option<u64>,
+        /// The JSON Schema of the answer, when it has to be JSON.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        schema: Option<Value>,
+        /// What else the owner set in the `extra_body` and `request` of the config.
+        #[serde(skip_serializing_if = "Map::is_empty")]
+        settings: Map<String, Value>,
+    }
+
+    ProviderMessage {
+        /// `user`, `assistant`, or `tool` for the result of a call.
+        role: String,
+        parts: Vec<ProviderPart>,
+        /// The `id` of the call that this is the result of.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        call: Option<String>,
+        /// Whether that call failed.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        failed: bool,
+    }
+
+    ProviderTool {
+        name: String,
+        about: String,
+        /// The JSON Schema of its arguments.
+        input: Value,
+    }
+
+    /// A piece of the answer to the [`AskProvider`] with the same `call`.
+    ProviderTold {
+        call: u64,
+        part: Option<ProviderPart>,
+    }
+
+    /// The end of an answer.
+    ProviderSaid {
+        end: ProviderEnd,
+        usage: ProviderUsage,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        problem: Option<ProviderProblem>,
+    }
+
+    /// The tokens of one request.
+    ProviderUsage {
+        /// All of them, with those that were cached.
+        input: u64,
+        /// All of them, with those for thinking.
+        output: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cached: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cache_written: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        thinking: Option<u64>,
+        /// In millionths of a US dollar, when the service says what it took.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cost_micros: Option<u64>,
+    }
+
+    /// Why there is no answer, or only a part of one.
+    ProviderProblem {
+        message: String,
+        /// The HTTP status. Servo tries again after one that can pass, and without any, when
+        /// the connection broke.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        status: Option<u16>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        retry_after_s: Option<u64>,
+        /// `context_length_exceeded` has Servo shorten the conversation.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
+    }
+
+    /// Say where the next request to a provider that [speaks](OfferedProvider::speaks) a format
+    /// of Servo's goes. What the reply leaves out stays as it is in `at`, and its headers are
+    /// added.
+    ConnectProvider {
+        call: u64,
+        api: String,
+        at: ProviderAt,
+    }
+
+    ListProviderModels {
+        call: u64,
+        api: String,
+        at: ProviderAt,
+    }
+
+    ProviderModels { models: Vec<ProviderModel>, }
+
+    ProviderModel {
+        id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// In tokens.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        context_window: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        max_output_tokens: Option<u64>,
+        /// How much it can be asked to think. An empty list says that it cannot be.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        efforts: Option<Vec<String>>,
+        /// Whether it reads images.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        images: Option<bool>,
     }
 
     /// A slash command of the owner.
@@ -473,6 +634,9 @@ pub struct Adds {
     /// The canvases, by their titles.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub canvases: Vec<String>,
+    /// The providers, by their `api`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub providers: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hooks: Vec<DescribedHook>,
     /// What the model reads about it at the start of each session.
@@ -539,6 +703,7 @@ impl JoinSession {
             tools: self.tools.iter().map(|it| it.name.clone()).collect(),
             commands: self.commands.iter().map(|it| it.name.clone()).collect(),
             canvases: self.canvases.iter().map(OfferedCanvas::shown).collect(),
+            providers: self.providers.iter().map(|it| it.api.clone()).collect(),
             hooks: self.hooks.clone(),
             prompt: prompt.filter(|it| !it.is_empty()).map(str::to_owned),
         }
@@ -566,6 +731,7 @@ impl Adds {
         names("the command", &self.tools, &approved.tools)
             .or_else(|| names("the slash command", &self.commands, &approved.commands))
             .or_else(|| names("the canvas", &self.canvases, &approved.canvases))
+            .or_else(|| names("the provider", &self.providers, &approved.providers))
             .or_else(|| {
                 let new = self.hooks.iter().find(|it| !approved.hooks.contains(it));
                 new.map(|hook| {
@@ -579,6 +745,93 @@ impl Adds {
                 is_new.then(|| "another text in the prompt".to_owned())
             })
     }
+}
+
+impl ProviderProblem {
+    #[must_use]
+    pub fn new(message: impl Into<String>) -> Self {
+        let message = message.into();
+        Self {
+            message,
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn with_status(mut self, status: u16) -> Self {
+        self.status = Some(status);
+        self
+    }
+}
+
+/// So that `?` makes one of any error, which Servo takes for a broken connection.
+impl<E: std::error::Error> From<E> for ProviderProblem {
+    fn from(error: E) -> Self {
+        Self::new(error.to_string())
+    }
+}
+
+impl ProviderModel {
+    #[must_use]
+    pub fn new(id: impl Into<String>) -> Self {
+        let id = id.into();
+        Self {
+            id,
+            ..Self::default()
+        }
+    }
+}
+
+/// A piece of a message, as a model wrote it or is to read it.
+///
+/// `keep` is for whatever the service needs to get back with a piece, such as a signature.
+/// Servo keeps it, and hands it over with the piece in each later request.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ProviderPart {
+    Text {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keep: Option<Value>,
+    },
+    Thinking {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keep: Option<Value>,
+    },
+    /// One whole call of a tool.
+    Call {
+        id: String,
+        name: String,
+        /// The JSON that the model wrote, as text.
+        arguments: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keep: Option<Value>,
+    },
+    /// An image, a document, or a recording, which only a request has.
+    File {
+        media_type: String,
+        name: String,
+        /// In base64.
+        data: String,
+    },
+}
+
+/// How the answer of a model ended.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ProviderEnd {
+    /// It said all it wanted, or waits for the results of its calls.
+    #[default]
+    Done,
+    /// It reached the most tokens that it may write.
+    Length,
+    /// The service or the model refused.
+    Refused,
 }
 
 /// Who shares what a plugin keeps.

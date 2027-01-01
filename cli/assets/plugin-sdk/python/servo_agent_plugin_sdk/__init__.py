@@ -40,6 +40,11 @@ __all__ = [
     "ModelRequest",
     "OpenCanvas",
     "PluginError",
+    "Provider",
+    "ProviderAt",
+    "ProviderError",
+    "ProviderModel",
+    "ProviderRequest",
     "Ran",
     "Refuse",
     "Session",
@@ -58,6 +63,27 @@ _PROTOCOL = 1
 
 class PluginError(Exception):
     """What a tool, a hook, or a slash command may raise to have only its message shown."""
+
+
+class ProviderError(PluginError):
+    """Why the service of a provider did not answer.
+
+    Servo tries again after a `status` that can pass, such as 429 or 503, and without any. With
+    `code="context_length_exceeded"` it shortens the conversation.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status: Optional[int] = None,
+        retry_after: Optional[int] = None,
+        code: Optional[str] = None,
+    ) -> None:
+        super().__init__(message)
+        self.status = status
+        self.retry_after = retry_after
+        self.code = code
 
 
 # ---------------------------------------------------------------------------------------------
@@ -865,6 +891,90 @@ def _made(kind: Any, said: Mapping[str, Any]) -> Any:
 
 
 # ---------------------------------------------------------------------------------------------
+# Providers
+
+
+@dataclass
+class ProviderAt:
+    """Where a provider is, from the config of whoever uses it."""
+
+    base_url: Optional[str] = None
+    api_key: Optional[str] = None
+    headers: Dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class ProviderRequest:
+    """The conversation so far, as the model is to read it.
+
+    A message is a dictionary with a `role` (`user`, `assistant`, or `tool`), its `parts`, and for
+    the result of a call the `call` with its id, and `failed`. A part is `{"type": "text", "text"}`,
+    `{"type": "thinking", "text"}`, `{"type": "call", "id", "name", "arguments"}`, or
+    `{"type": "file", "media_type", "name", "data"}` with `data` in base64. A tool has a `name`, an
+    `about`, and its `input` as a JSON Schema.
+    """
+
+    model: str
+    system: str
+    messages: List[Dict[str, Any]]
+    tools: List[Dict[str, Any]]
+    effort: Optional[str] = None
+    max_output_tokens: Optional[int] = None
+    #: The JSON Schema of the answer, when it has to be JSON.
+    schema: Optional[Dict[str, Any]] = None
+    #: What else the config sets for the request.
+    settings: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ProviderModel:
+    id: str
+    name: Optional[str] = None
+    #: In tokens.
+    context_window: Optional[int] = None
+    max_output_tokens: Optional[int] = None
+    #: How much it can be asked to think. An empty list says that it cannot be.
+    efforts: Optional[List[str]] = None
+    #: Whether it reads images.
+    images: Optional[bool] = None
+
+
+@dataclass
+class Provider:
+    """What answers for the providers whose `api` in the config is this one.
+
+    - `ask` gets a `ProviderRequest` and a `ProviderAt`, and yields the answer in pieces: parts
+      like those of a message, `{"type": "usage", "input", "output"}`, and
+      `{"type": "end", "reason"}` with `length` or `refused` when it is not done. What a part has
+      as `keep` comes back with it in later requests.
+    - With `speaks`, a format of Servo's such as `chat_completions`, Servo sends the requests.
+      `connect` then gets a `ProviderAt` and returns another with what to change, such as a header.
+    - `models` gets a `ProviderAt` and returns ids, or a `ProviderModel` for each.
+
+    Each can be a plain function, which runs in a thread, or an asynchronous one.
+    """
+
+    api: str
+    ask: Optional[Callable[..., Any]] = None
+    speaks: Optional[str] = None
+    connect: Optional[Callable[..., Any]] = None
+    models: Optional[Callable[..., Any]] = None
+
+
+async def _pieces(answer: Any) -> Any:
+    if hasattr(answer, "__aiter__"):
+        async for piece in answer:
+            yield piece
+        return
+    pieces, over = iter(answer), object()
+    while True:
+        piece = await asyncio.to_thread(next, pieces, over)
+        if piece is over:
+            return
+        yield piece
+
+
+# ---------------------------------------------------------------------------------------------
 # The plugin
 
 
@@ -877,6 +987,7 @@ class _Plugin:
         hooks: Hooks,
         commands: Sequence[Any],
         canvases: Sequence[Canvas],
+        providers: Sequence[Provider] = (),
     ) -> None:
         self.connection = connection
         self.session = session
@@ -889,6 +1000,7 @@ class _Plugin:
                 raise TypeError(f"{one!r} is no slash command: it needs @command")
             self.commands[made.name] = made
         self.canvases = {one.name: one for one in canvases}
+        self.providers = {one.api: one for one in providers}
         # What comes before the plugin has its session waits until the code after
         # `await join_session` ran, which is where it makes what its tools use.
         self.held: Optional[List[Dict[str, Any]]] = []
@@ -904,7 +1016,8 @@ class _Plugin:
                 running.cancel()
             elif self.held:
                 self.held = [one for one in self.held if _call_of(one) != call]
-        elif self.held is not None:
+        # A list of models can be wanted before there is a session.
+        elif self.held is not None and not method.startswith("provider."):
             self.held.append(message)
         elif method == "event":
             self._happened(dict(params))
@@ -1034,6 +1147,53 @@ class _Plugin:
             await _run(functools.partial(canvas.close, *given), context)
         return {}
 
+    async def _ask_provider(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        provider = self.providers[params["api"]]
+        answer: Dict[str, Any] = {}
+        try:
+            if provider.ask is None:
+                raise PluginError(f"the provider {provider.api} has no ask")
+            request = _made(ProviderRequest, params["request"])
+            asked = provider.ask(request, _made(ProviderAt, params.get("at", {})))
+            async for piece in _pieces(asked):
+                kind = piece.get("type")
+                if kind == "end":
+                    answer["end"] = piece.get("reason", "done")
+                elif kind == "usage":
+                    answer["usage"] = {name: of for name, of in piece.items() if name != "type"}
+                else:
+                    told = {"call": params["call"], "part": piece}
+                    self.connection.send({"method": "provider.part", "params": told})
+        except ProviderError as error:
+            answer["problem"] = {
+                "message": str(error),
+                "status": error.status,
+                "retry_after_s": error.retry_after,
+                "code": error.code,
+            }
+        except PluginError:
+            raise
+        except Exception as error:
+            # Such as a connection that broke, which can pass.
+            answer["problem"] = {"message": _shown(error)}
+        return answer
+
+    async def _connect_provider(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        provider = self.providers[params["api"]]
+        if provider.connect is None:
+            return {}
+        at = _made(ProviderAt, params.get("at", {}))
+        there = await _run(functools.partial(provider.connect, at), self._context())
+        return asdict(there) if there else {}
+
+    async def _provider_models(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        provider = self.providers[params["api"]]
+        assert provider.models is not None
+        at = _made(ProviderAt, params.get("at", {}))
+        models = await _run(functools.partial(provider.models, at), self._context())
+        made = (ProviderModel(one) if isinstance(one, str) else one for one in models)
+        return {"models": [asdict(one) for one in made]}
+
     _METHODS: Dict[str, Callable[["_Plugin", Dict[str, Any]], Any]] = {
         "tool.run": _tool,
         "hook.run": _hook,
@@ -1041,6 +1201,9 @@ class _Plugin:
         "canvas.start": _open,
         "canvas.act": _act,
         "canvas.stop": _close,
+        "provider.ask": _ask_provider,
+        "provider.connect": _connect_provider,
+        "provider.models": _provider_models,
     }
 
 
@@ -1079,6 +1242,7 @@ async def join_session(
     hooks: Optional[Hooks] = None,
     commands: Sequence[Any] = (),
     canvases: Sequence[Canvas] = (),
+    providers: Sequence[Provider] = (),
     prompt: Optional[str] = None,
 ) -> Session:
     """Add this plugin to the session that started the program.
@@ -1099,7 +1263,7 @@ async def join_session(
     hooks = hooks or Hooks()
     connection = _Connection()
     session = Session(connection)
-    plugin = _Plugin(connection, session, tools, hooks, commands, canvases)
+    plugin = _Plugin(connection, session, tools, hooks, commands, canvases, providers)
 
     def ended() -> None:
         # Servo is done with it, and whatever it still does is not wanted.
@@ -1132,6 +1296,14 @@ async def join_session(
             for one in plugin.commands.values()
         ],
         canvases=[one._offered() for one in canvases],
+        providers=[
+            {
+                "api": one.api,
+                "lists": one.models is not None,
+                **({"speaks": one.speaks} if one.speaks else {}),
+            }
+            for one in providers
+        ],
         prompt=prompt,
     )
     opened = start["session"]
