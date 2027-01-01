@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::changes::{FileDiff, Hunk};
 use crate::SessionId;
+use crate::changes::{FileDiff, Hunk};
 use crate::workflow_runs::PlannedStep;
 
 /// Ask what reflection made of the finished sessions.
