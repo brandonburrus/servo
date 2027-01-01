@@ -309,7 +309,7 @@ impl Shown {
                 // A narrow terminal has no room for the hint.
                 if self.writes && reviewers {
                     sheet.push(PagePart::note(""));
-                    sheet.push(PagePart::note("r chooses another reviewer"));
+                    sheet.push(PagePart::key_hint("r chooses another reviewer"));
                 }
             }
             let mut actions = Vec::new();

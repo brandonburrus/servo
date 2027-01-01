@@ -51,7 +51,9 @@ describe.skipIf(!SERVO)("a chat", { timeout: 30_000 }, () => {
     expect(it.isPanelOpen).toBe(false);
     expect(knownOf(desk).fresh).toMatchObject([{ root: CHATS, name: "Chats" }]);
 
-    // Another window has it too, without the first start.
+    // Another window has it too, without the first start. It reads which sessions are the
+    // app's as it starts, and this one writes that down a moment after it changed.
+    await desk.saveAll();
     const again = await world.desk();
     expect(again.first).toBe(null);
     await until("it is there too", () => again.lists.chats.items.length === 1);
@@ -111,6 +113,20 @@ describe.skipIf(!SERVO)("a chat", { timeout: 30_000 }, () => {
     await until("it is no chat here either", () => !it.isChat);
     expect(it.root).toBe(`${world.home}/plain`);
     expect(desk.lists.chats.items).toEqual([]);
+  }));
+
+  test("is followed also when the list was read before it had moved", () => World.with([{ text: "Yes." }], "all", async (world) => {
+    const { desk, it } = await begun(world);
+    const other = await world.desk("other");
+    const [ask, before] = [desk.server.ask.bind(desk.server), await desk.server.ask("sessions.list", { after: null })];
+    // Its host is gone by then.
+    for (const one of before.sessions) one.running = null;
+    let early = 0;
+    desk.server.ask = ((method: string, asked: never) => (method === "sessions.list" && early++ === 0 ? Promise.resolve(before) : ask(method as never, asked))) as typeof desk.server.ask;
+    await other.server.ask("sessions.make_project", { id: it.session!, path: `${world.home}/plain`, name: "Plain", git: false });
+    await until("it is no chat here either", () => !it.isChat);
+    expect(early).toBeGreaterThan(1);
+    expect(it.root).toBe(`${world.home}/plain`);
   }));
 
   test("is searched for among the chats, and never as a folder", () => World.with([{ text: "A pail holds water." }], "all", async (world) => {

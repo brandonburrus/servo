@@ -66,7 +66,7 @@ function OnSwitch({ it, all, isOff = false }: { it: Servo.OwnAutomation; all: Mo
 }
 
 /** Begin a message that has Servo write one, which it then asks to save. */
-const asks = (place: Place, text = "") => place.writes(`/automation new ${text}`);
+const asks = (place: Place, text = "") => place.writes(`Make an automation: ${text}`);
 
 export function Automations({ desk, place, name }: { desk: Desk; place: Place; name: string | null }) {
   const all = useStore(desk.automations);
