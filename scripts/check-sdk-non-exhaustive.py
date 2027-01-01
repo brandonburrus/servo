@@ -28,7 +28,7 @@ ALLOW: dict[str, str] = {
     "sdk/src/protocol/dispatch.rs::Request": ENVELOPE,
     "sdk/src/protocol/dispatch.rs::Notification": ENVELOPE,
     "sdk/src/protocol/dispatch.rs::Response": ENVELOPE,
-    "sdk/src/sandbox.rs::HostPort": PAIR,
+    "sdk/src/protocol/network.rs::HostPort": PAIR,
     "sdk/src/theme.rs::Role": THEME,
     "sdk/src/theme.rs::Code": THEME,
     "sdk/src/theme.rs::Tone": THEME,

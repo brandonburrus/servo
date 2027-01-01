@@ -33,6 +33,7 @@ mod log;
 mod memories;
 mod message;
 mod named;
+mod network;
 mod permission;
 mod pick;
 mod plugin_host;
@@ -97,11 +98,14 @@ pub use message::{
     Usage, WireRequest, outside_words,
 };
 pub use named::{Excerpt, GithubState, LineRange, MentionKind, NamedFile};
+pub use network::{
+    DEFAULT_WEB_PORT, HostPort, NOT_ON_ALLOWLIST, NetworkMode, NetworkPolicy, canonical_ip,
+};
 pub use permission::{
     Allowance, AllowedBy, AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, PERMISSIONS_ID,
-    PermissionAccess, PermissionCause, PermissionDecision, PermissionId, PermissionItem,
-    PermissionKind, PermissionMode, PermissionPattern, PermissionVerdict, ReviewAnswer,
-    ReviewContext, ReviewResult,
+    PermissionAccess, PermissionCause, PermissionDecision, PermissionEntry, PermissionId,
+    PermissionItem, PermissionKind, PermissionMode, PermissionPattern, PermissionVerdict,
+    ReviewAnswer, ReviewContext, ReviewResult,
 };
 pub use pick::PickItem;
 pub use plugin_host::{

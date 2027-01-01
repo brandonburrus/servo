@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{NetworkPolicy, PermissionEntry, PermissionMode};
+use crate::protocol::{NetworkPolicy, PermissionEntry, PermissionMode};
 
 /// The limits of a session, as another one is held to them until its owner writes there.
 ///
