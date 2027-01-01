@@ -194,9 +194,9 @@ impl LateAnswer {
 
     /// What the question is called on one line.
     #[must_use]
-    pub fn name(&self) -> &str {
-        let first = || self.asked.lines().next().unwrap_or_default();
-        self.title.as_deref().unwrap_or_else(first)
+    pub fn name(&self) -> String {
+        let brief = || question_in_brief(&self.asked);
+        self.title.clone().unwrap_or_else(brief)
     }
 
     /// The line that tells a person about a question that has no answer. `None` for one
@@ -386,8 +386,8 @@ pub struct QuestionLook {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended: Option<usize>,
     /// What each choice looks like, such as code or a layout, in the order of the choices.
-    /// An empty one is none. It is shown exactly as it is, but for a
-    /// [fence](preview_of) around all of it.
+    /// An empty one is none. It is Markdown where [`markdown`](Self::markdown) says so, and
+    /// otherwise shown exactly as it is, but for a [fence](preview_of) around all of it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub previews: Vec<String>,
     /// What there is to know before answering, under the question's words.
@@ -401,6 +401,11 @@ pub struct QuestionLook {
     /// elsewhere in it can pass for what is asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asks: Option<String>,
+    /// Whether the words of the question, its `details`, and its `previews` are Markdown as
+    /// GitHub reads it in a comment, which keeps line breaks, with `mermaid` fences for
+    /// diagrams. Otherwise they are plain text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub markdown: bool,
     /// Whether it waits on when the turn that runs beside it ends, because no call of that
     /// turn asked it. The host says so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -441,6 +446,7 @@ impl QuestionLook {
             lines,
             workflow,
             asks,
+            markdown: _,
             is_beside: _,
         } = self;
         warning
@@ -482,6 +488,58 @@ pub fn preview_of(preview: &str) -> (&str, Option<&str>) {
         is_one.then_some((body, language))
     };
     fenced().unwrap_or((preview, None))
+}
+
+/// The sentence of a question in Markdown that stands for it on one line, without its marks.
+///
+/// It is the first line that ends with a question mark, or else the first one, and never one
+/// of a fence or a table while there are others.
+#[must_use]
+pub fn question_in_brief(markdown: &str) -> String {
+    let mut fence: Option<&str> = None;
+    let mut first = None;
+    for line in markdown.lines() {
+        let line = line.trim();
+        let ticks = line.len() - line.trim_start_matches('`').len();
+        match fence {
+            Some(open) => {
+                if line.len() == ticks && ticks >= open.len() {
+                    fence = None;
+                }
+                continue;
+            }
+            None if ticks >= 3 => {
+                fence = Some(&line[..ticks]);
+                continue;
+            }
+            None => {}
+        }
+        if line.starts_with('|') {
+            continue;
+        }
+        let words = line.trim_start_matches(|c: char| c.is_whitespace() || "#>*-+".contains(c));
+        let words = match words.len() == line.len() || line.starts_with("**") {
+            true => line,
+            false => words,
+        };
+        let words = words.replace("**", "").replace('`', "");
+        let words = words.trim();
+        if words.is_empty() {
+            continue;
+        }
+        if words.ends_with('?') {
+            return words.to_owned();
+        }
+        first.get_or_insert_with(|| words.to_owned());
+    }
+    first.unwrap_or_else(|| {
+        markdown
+            .trim()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    })
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -862,6 +920,13 @@ impl QuestionRequest {
     #[must_use]
     pub fn with_asks(mut self, asks: Option<String>) -> Self {
         self.look.asks = asks;
+        self
+    }
+
+    /// Show the question, its details, and its previews as Markdown, with diagrams.
+    #[must_use]
+    pub fn with_markdown(mut self) -> Self {
+        self.look.markdown = true;
         self
     }
 

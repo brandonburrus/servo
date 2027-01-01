@@ -440,3 +440,19 @@ fn every_text_of_a_question_can_be_changed() {
         assert!(!json.contains(left), "{left} is still in {json}");
     }
 }
+
+#[test]
+fn a_question_in_markdown_has_a_sentence_for_one_line() {
+    let brief = question_in_brief;
+    assert_eq!(brief("Which one?"), "Which one?");
+    assert_eq!(
+        brief("## Uploads\n\n```mermaid\nA --> B?\n```\n\nWhich **way** for `upload()`?"),
+        "Which way for upload()?"
+    );
+    assert_eq!(
+        brief("| a | b? |\n|---|---|\n- Say how\n- Or why"),
+        "Say how"
+    );
+    assert_eq!(brief("```\nonly code\n```"), "```");
+    assert_eq!(brief("````\n```\nWhy?\n````\nAnd now"), "And now");
+}

@@ -162,7 +162,7 @@ async fn arguments_are_joined_with_spaces_and_trimmed() {
     assert_eq!(err, "");
     assert_eq!(
         host.asked(),
-        [QuestionRequest::new("which file   line\nbreak")]
+        [QuestionRequest::new("which file   line\nbreak").with_markdown()]
     );
 }
 
@@ -175,7 +175,10 @@ async fn a_double_dash_permits_a_leading_dash_question() {
     )
     .await;
     assert_eq!(code.unwrap(), 0);
-    assert_eq!(host.asked(), [QuestionRequest::new("-h please")]);
+    assert_eq!(
+        host.asked(),
+        [QuestionRequest::new("-h please").with_markdown()]
+    );
 }
 
 #[tokio::test]
@@ -205,7 +208,8 @@ async fn a_title_and_choices_reach_the_host() {
         [QuestionRequest::new("Pick one")
             .with_title("Which check?")
             .with_choices(vec!["Lint".to_owned(), "Tests".to_owned()], false)
-            .with_own_words(true)]
+            .with_own_words(true)
+            .with_markdown()]
     );
 
     let host = FakeHost::reply(Ok(QuestionReply::AnsweredChoices {
@@ -237,7 +241,8 @@ async fn a_title_and_choices_reach_the_host() {
         [QuestionRequest::new("Which checks?")
             .with_title("Checks")
             .with_choices(vec!["Lint".to_owned(), "Docs".to_owned()], true)
-            .with_own_words(true)]
+            .with_own_words(true)
+            .with_markdown()]
     );
 
     let host = FakeHost::reply(Ok(QuestionReply::AnsweredChoices {
@@ -352,7 +357,8 @@ async fn choices_can_start_selected_and_say_more() {
         .with_own_words(true)
         .with_choices(choices, true)
         .with_picked(vec![0, 2])
-        .with_details(details);
+        .with_details(details)
+        .with_markdown();
     assert_eq!(host.asked(), [expected]);
 }
 

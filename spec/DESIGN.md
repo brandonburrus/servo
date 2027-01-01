@@ -1209,8 +1209,10 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
 
 - **The question shares the box with its answer or choices.** The question is
   drawn in the prose tone after terminal instructions are stripped and is wrapped
-  to the inner width; later lines are cut with `…` when the box cannot show them
-  all. It keeps at least one row, and the answer or choice list gets at least half
+  to the inner width. One of the model's is [Markdown](#markdown), diagrams included. When the
+  box cannot show all of it, it scrolls over a dim `Lines 1-8 of 20, PageUp/PageDown to scroll`,
+  and the sentence that asks, when it ends the question, stays in view below that line.
+  It keeps at least one row, and the answer or choice list gets at least half
   the body rows when space allows, so the thing being answered is never hidden
   behind the question. A blank row separates question and answer when the box has
   at least three rows and both have content.

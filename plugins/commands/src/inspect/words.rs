@@ -511,7 +511,8 @@ pub(super) fn said(step: &InspectedStep, task: bool, agent: impl Fn(&str) -> Str
                 said.mark = BrowserCell::new("↵", Role::Dim);
             }
             EventPayload::QuestionAnswered { said: late, .. } => {
-                let name = display_safe(late.name());
+                let name = late.name();
+                let name = display_safe(&name);
                 said.title = match late.answer {
                     Some(_) => format!("You answered {name}"),
                     None => format!("{name} has no answer"),

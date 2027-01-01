@@ -21,8 +21,8 @@ use servo_agent_plugin_sdk::{
     ReviewResult, StoppedBy, ToolCall, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage,
     WakeTrigger, agent_answers, asked_line, display_safe, ended_caption, format_usd, held_line,
     hook_caption, hook_words, is_memory_alone, is_opening_text, is_skill_name, memory_sentence,
-    memory_touches, model_error_hint, noted_agents, outside_words, sending_session, skill_turns,
-    split_mentions, wake_caption, woken_by,
+    memory_touches, model_error_hint, noted_agents, outside_words, question_in_brief,
+    sending_session, skill_turns, split_mentions, wake_caption, woken_by,
 };
 
 use super::{Entry, output};
@@ -892,7 +892,10 @@ impl Fold {
                 // As it is written: a surface has to show what would mislead the owner.
                 asked.page = page.as_deref().cloned();
                 asked.agent.clone_from(agent);
-                let text = line(&asked.question);
+                let text = match asked.look.markdown {
+                    true => line(&question_in_brief(&asked.question)),
+                    false => line(&asked.question),
+                };
                 let before = self.entries.last().map(|entry| entry.order);
                 let order = self.ask(BlockKind::Question(Box::new(asked)), text);
                 if let Some(asks) = self.workflow_asks.as_mut()
@@ -929,7 +932,7 @@ impl Fold {
                 said,
             } => {
                 if let Some(answer) = &said.answer {
-                    let name = safe(said.name());
+                    let name = safe(&said.name());
                     let text = format!("Your answer to {name}");
                     let answer =
                         AnswerBlock::new(msg_id.clone(), question_id.clone(), name, safe(answer));

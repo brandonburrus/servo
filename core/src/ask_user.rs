@@ -8,14 +8,13 @@ use servo_agent_plugin_sdk::{
 use tokio::io::AsyncWriteExt as _;
 
 pub(crate) const SPEC_NAME: &str = "ask-user";
-const SUMMARY: &str = "Ask the user one or more questions, with choices if you like. Use it for a decision that is theirs. It waits for the answer, unless you say --later. An answer is not permission to run a command.";
+const SUMMARY: &str = "Ask the user one or more questions, with choices if you like. Use it for a decision that is theirs. Questions are shown as GFM with mermaid diagrams: prefer a diagram or a short list, never a paragraph. It waits for the answer, unless you say --later. An answer is not permission to run a command.";
 const USAGE: &str = "\
 usage: ask-user [--later] <question> [--and <question>]...
        ask-user --take-back <id>
 <question>: [-t <title>] [-m] [-c|-s|-r <choice> [-d <detail>] [-p <preview>]]... [--] <words>...
 ";
-const HELP: &str = "\
-Usage: ask-user [--later] <question> [--and <question>]...
+const HELP: &str = r#"Usage: ask-user [--later] <question> [--and <question>]...
        ask-user --take-back <id>
 <question>: [-t <title>] [-m] [-c|-s|-r <choice> [-d <detail>] [-p <preview>]]... [--] <words>...
 
@@ -29,8 +28,9 @@ Options:
   -s, --selected <choice>   Offer a choice that starts selected. Needs --multiple.
   -d, --detail <text>       Say more about the choice before it. The user sees it while they
                             are on that choice.
-  -p, --preview <text>      Show what the choice before it looks like, such as code, a diff, or a
-                            layout, up to 100 lines. A fenced block gets the colors of its language.
+  -p, --preview <text>      Show what the choice before it looks like, up to 100 lines. Put code, a
+                            diff, or a layout in a fenced block, which keeps its spaces and gets the
+                            colors of its language. A mermaid block is drawn.
   -m, --multiple            Let the user select more than one choice.
   --and                     Start another question, with options of its own. At most 4 in one call,
                             each with a title. Ask together what you need to know together.
@@ -40,7 +40,29 @@ Options:
 
 A choice question may include optional additional context after the choices. The user can also answer it in their own words, and the output says so.
 
-Arguments after `--` may begin with a dash. With no `--`, the arguments are joined with single spaces; newlines inside a quoted argument are kept.";
+Writing a question:
+  The question, details, and previews are GitHub Flavored Markdown, and mermaid blocks are drawn as
+  diagrams. Titles and choices are plain text on one line.
+  - Never write a paragraph. Several sentences in a row are hard to read in a question.
+  - A long question is fine when it has a structure: a diagram, a table, or a list of short points,
+    and then what you ask, in one sentence on its own line at the end.
+  - Show it instead of describing it. Prefer a mermaid diagram wherever a flow, a structure, or a
+    choice between designs can be drawn, also as the preview of each choice.
+  - Say what sets the choices apart in their details and previews, not in the question.
+  - Put it in single quotes, over as many lines as it needs. In double quotes the shell runs what is
+    between backticks. Write an apostrophe in it as ’. Do not build it with cat or printf, which
+    can need approval.
+
+  ask-user -t Uploads -r "Through the API" -d "It can check every file" \
+    -c "Straight to storage" -d "Large files do not pass through the API" '```mermaid
+  flowchart LR
+    Browser -->|file| API -->|file| Storage
+    Browser -.->|signed link| Storage
+  ```
+
+  Which way should an upload take?'
+
+Arguments after `--` may begin with a dash. With no `--`, the arguments are joined with single spaces; newlines inside a quoted argument are kept."#;
 
 async fn usage_error(mut io: CommandIo, message: &str) -> Result<i32> {
     let text = format!("ask-user: {message}\n{USAGE}");
@@ -294,7 +316,8 @@ impl AskUser {
         let mut request = QuestionRequest::new(question.to_owned())
             .with_own_words(!choices.is_empty())
             .with_choices(choices, multiple)
-            .with_picked(picked);
+            .with_picked(picked)
+            .with_markdown();
         request.title = title;
         if details.iter().any(|detail| !detail.is_empty()) {
             request = request.with_details(details);

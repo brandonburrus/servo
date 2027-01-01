@@ -1506,6 +1506,9 @@ pub(crate) struct Question {
     /// Whether no call waits for the answer, so that it can be closed and stays.
     pub(crate) later: bool,
     pub(crate) preview: steps::PreviewScroll,
+    /// How far the question itself is scrolled, when it does not fit.
+    pub(crate) scrolled: steps::Scrolled,
+    pub(crate) laid: steps::Laid,
     pub(crate) standing: Standing,
 }
 
@@ -1541,6 +1544,8 @@ impl Question {
             several: None,
             later: false,
             preview: steps::PreviewScroll::default(),
+            scrolled: steps::Scrolled::default(),
+            laid: steps::Laid::default(),
             standing: Standing::default(),
         }
     }
@@ -2984,6 +2989,9 @@ impl App {
                 if read && !paged && question.is_preview_at(column, row) {
                     return Some(question.scroll_preview(down, WHEEL));
                 }
+                if read && !paged && question.scrolled.is_at(column, row) {
+                    return Some(question.scrolled.by(down, WHEEL));
+                }
                 read.then(|| question.wheel(down)).flatten()
             }
             _ => None,
@@ -4256,6 +4264,12 @@ impl App {
         if let Some(action) = self.step_key(keymap, key) {
             return action;
         }
+        if let Some(scroll) = keymap.scroll(key, Context::Question)
+            && let Some(question) = &mut self.question
+            && question.scroll_words(scroll)
+        {
+            return Action::None;
+        }
         if self.scroll_behind(keymap, key, Context::Question) {
             return Action::None;
         }
@@ -5355,7 +5369,7 @@ pub(crate) mod proofing;
 mod queue;
 pub(crate) mod recall;
 mod reviewing;
-mod steps;
+pub(crate) mod steps;
 pub(crate) mod vim;
 mod widgets;
 

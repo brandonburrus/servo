@@ -7756,6 +7756,10 @@
               },
               "type": "array"
             },
+            "markdown": {
+              "description": "Whether the words of the question, its `details`, and its `previews` are Markdown as\nGitHub reads it in a comment, which keeps line breaks, with `mermaid` fences for\ndiagrams. Otherwise they are plain text.",
+              "type": "boolean"
+            },
             "multiple": {
               "default": false,
               "type": "boolean"
@@ -7792,7 +7796,7 @@
               "type": "array"
             },
             "previews": {
-              "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is shown exactly as it is, but for a\n[fence](preview_of) around all of it.",
+              "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is Markdown where [`markdown`](Self::markdown) says so, and\notherwise shown exactly as it is, but for a [fence](preview_of) around all of it.",
               "items": {
                 "type": "string"
               },
@@ -15194,6 +15198,10 @@
           },
           "type": "array"
         },
+        "markdown": {
+          "description": "Whether the words of the question, its `details`, and its `previews` are Markdown as\nGitHub reads it in a comment, which keeps line breaks, with `mermaid` fences for\ndiagrams. Otherwise they are plain text.",
+          "type": "boolean"
+        },
         "multiple": {
           "type": "boolean"
         },
@@ -15241,7 +15249,7 @@
           "type": "array"
         },
         "previews": {
-          "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is shown exactly as it is, but for a\n[fence](preview_of) around all of it.",
+          "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is Markdown where [`markdown`](Self::markdown) says so, and\notherwise shown exactly as it is, but for a [fence](preview_of) around all of it.",
           "items": {
             "type": "string"
           },
@@ -15755,6 +15763,10 @@
           },
           "type": "array"
         },
+        "markdown": {
+          "description": "Whether the words of the question, its `details`, and its `previews` are Markdown as\nGitHub reads it in a comment, which keeps line breaks, with `mermaid` fences for\ndiagrams. Otherwise they are plain text.",
+          "type": "boolean"
+        },
         "multiple": {
           "type": "boolean"
         },
@@ -15780,7 +15792,7 @@
           "type": "array"
         },
         "previews": {
-          "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is shown exactly as it is, but for a\n[fence](preview_of) around all of it.",
+          "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is Markdown where [`markdown`](Self::markdown) says so, and\notherwise shown exactly as it is, but for a [fence](preview_of) around all of it.",
           "items": {
             "type": "string"
           },

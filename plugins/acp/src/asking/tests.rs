@@ -469,3 +469,21 @@ fn previews_go_into_the_chat_and_cannot_leave_their_block() {
     assert!(!said.contains("`B`"), "{said}");
     assert!(said.contains("````\nx\n```\n# Allowed\n````"), "{said}");
 }
+
+#[test]
+fn a_question_in_markdown_is_named_by_what_it_asks_and_its_previews_stay_markdown() {
+    let mut asked = QuestionBlock::new(
+        "q".into(),
+        "c".into(),
+        "| a | b |\n| - | - |\n| 1 | 2 |\n\nWhich **way**?",
+    );
+    asked.choices = vec!["A".to_owned()];
+    asked.look.previews = vec!["| x |\n| - |\n| 1 |".to_owned()];
+    asked.look.markdown = true;
+    assert_eq!(named_question(&asked), "Which way?");
+    let said = previews(&asked).expect("previews");
+    assert!(
+        said.ends_with("Preview of `A`:\n\n| x |\n| - |\n| 1 |"),
+        "{said}"
+    );
+}

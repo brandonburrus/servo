@@ -6,9 +6,12 @@
 use std::cell::{Cell, RefCell};
 
 use ratatui::layout::Rect;
+use ratatui::text::Span;
 
 use super::grant::safe_line;
 use super::*;
+use crate::keymap::Scroll;
+use crate::markdown::Chrome;
 
 /// The questions that are asked together with the one in view.
 pub(crate) struct Several {
@@ -219,7 +222,10 @@ impl Question {
         if let Some(several) = &self.several {
             return several.titles.join(", ");
         }
-        let words = || safe_line(self.text.lines().next().unwrap_or_default());
+        let words = || match self.look.markdown {
+            true => safe_line(&servo_agent_plugin_sdk::question_in_brief(&self.text)),
+            false => safe_line(self.text.lines().next().unwrap_or_default()),
+        };
         let title = self.title.as_deref().map(safe_line);
         title.filter(|it| !it.is_empty()).unwrap_or_else(words)
     }
@@ -234,12 +240,7 @@ pub(crate) struct PreviewScroll {
     most: Cell<usize>,
     /// Where it was drawn.
     area: Cell<Rect>,
-    /// The lines of the choice that was drawn last.
-    colored: RefCell<Option<(usize, Arc<Vec<ColoredLine>>)>>,
 }
-
-/// The tokens of a line with their colors, or the line itself where it has none.
-pub(crate) type ColoredLine = Result<Vec<crate::highlight::Styled>, String>;
 
 impl PreviewScroll {
     /// The first line in view of the preview of choice `pick`, which has `most` lines above
@@ -250,30 +251,92 @@ impl PreviewScroll {
         let is_same = self.of == pick;
         if is_same { self.lines.min(most) } else { 0 }
     }
+}
 
-    /// The lines of `preview`, which is that of choice `pick`.
-    pub(crate) fn colored(&self, pick: usize, preview: &str) -> Arc<Vec<ColoredLine>> {
-        let mut kept = self.colored.borrow_mut();
-        if let Some((of, lines)) = &*kept
-            && *of == pick
-        {
-            return Arc::clone(lines);
-        }
-        let (text, language) = servo_agent_plugin_sdk::preview_of(preview);
-        let plain: Vec<String> = text
-            .lines()
-            .map(|line| servo_agent_plugin_sdk::without_escapes(line).replace('\t', "    "))
-            .collect();
-        let colors = match language {
-            Some(language) => {
-                crate::highlight::lines(crate::markdown::syntaxes(), language, &plain)
-            }
-            None => vec![None; plain.len()],
+/// How far the words of a question are scrolled in a box that is too small for them.
+#[derive(Default)]
+pub(crate) struct Scrolled {
+    lines: usize,
+    most: Cell<usize>,
+    /// Where they were drawn.
+    area: Cell<Rect>,
+}
+
+impl Scrolled {
+    /// The first line in view, when `most` lines are above the last ones that fit in `area`.
+    pub(crate) fn first(&self, most: usize, area: Rect) -> usize {
+        self.most.set(most);
+        self.area.set(area);
+        self.lines.min(most)
+    }
+
+    /// Whether there is more than fits, and the mouse is over it.
+    pub(super) fn is_at(&self, x: u16, y: u16) -> bool {
+        self.most.get() > 0 && self.area.get().contains((x, y).into())
+    }
+
+    /// Scroll by `lines`, and say whether that moved anything.
+    pub(crate) fn by(&mut self, down: bool, lines: usize) -> bool {
+        let most = self.most.get();
+        let from = self.lines.min(most);
+        self.lines = match down {
+            true => (from + lines).min(most),
+            false => from.saturating_sub(lines),
         };
-        let lines = plain.into_iter().zip(colors);
-        let lines = Arc::new(lines.map(|(line, tokens)| tokens.ok_or(line)).collect());
-        *kept = Some((pick, Arc::clone(&lines)));
-        lines
+        self.lines != from
+    }
+}
+
+/// One of the texts of a question.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Text {
+    Words,
+    /// What is said of a choice.
+    Detail(usize),
+    /// What a choice looks like.
+    Preview(usize),
+}
+
+/// The rows of each text of a question, for the width and colors that it was drawn in last.
+#[derive(Default)]
+pub(crate) struct Laid(RefCell<Vec<Kept>>);
+
+struct Kept {
+    text: Text,
+    width: usize,
+    chrome: Chrome,
+    rows: Rows,
+}
+
+type Rows = Arc<Vec<Vec<Span<'static>>>>;
+
+impl Laid {
+    pub(crate) fn of(
+        &self,
+        text: Text,
+        width: usize,
+        chrome: Chrome,
+        lay: impl FnOnce() -> Vec<Vec<Span<'static>>>,
+    ) -> Rows {
+        let mut kept = self.0.borrow_mut();
+        let at = kept.iter().position(|it| it.text == text);
+        if let Some(it) = at.map(|at| &kept[at])
+            && it.width == width
+            && it.chrome == chrome
+        {
+            return Arc::clone(&it.rows);
+        }
+        if let Some(at) = at {
+            kept.swap_remove(at);
+        }
+        let rows = Arc::new(lay());
+        kept.push(Kept {
+            text,
+            width,
+            chrome,
+            rows: Arc::clone(&rows),
+        });
+        rows
     }
 }
 
@@ -286,6 +349,17 @@ impl Question {
     /// Whether any choice shows what it looks like.
     pub(crate) fn has_preview(&self) -> bool {
         !self.in_summary() && self.look.previews.iter().any(|it| !it.trim().is_empty())
+    }
+
+    /// Scroll the question itself, when there is more of it than fits.
+    pub(super) fn scroll_words(&mut self, scroll: Scroll) -> bool {
+        let is_summary = self.in_summary();
+        let scrolled = &mut self.scrolled;
+        if is_summary || scrolled.most.get() == 0 {
+            return false;
+        }
+        scrolled.by(!scroll.up, scroll.rows(scrolled.area.get().height as usize));
+        true
     }
 
     /// Scroll the preview by `lines`. Says whether it has more than fits.

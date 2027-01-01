@@ -369,6 +369,9 @@ export const Line = memo(function Line({ text }: { text: string }) {
   return only?.type === "paragraph" && !rest.length ? <Spans of={only.children} /> : spelled(text);
 });
 
+/** One line of Markdown on a button, where nothing in it is a button of its own. */
+export const Label = ({ text }: { text: string }) => <InLink.Provider value><Line text={text} /></InLink.Provider>;
+
 const Spans = ({ of }: { of: PhrasingContent[] }) => of.map((it, at) => <Span key={at} it={it} />);
 
 function Span({ it }: { it: PhrasingContent }): ReactNode {
