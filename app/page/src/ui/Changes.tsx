@@ -42,7 +42,7 @@ export const Counts = ({ of }: { of: Servo.LineCounts | null | undefined }) => (
 export function Changes({ at, place, host, isWide, isOpen }: { at: Conversation; place: Place; host: Host; isWide: boolean; isOpen: boolean }) {
   useStore(at);
   const it = useStore(at.changes);
-  const canRead = isOpen && !at.isNew && at.stage.is !== "needs";
+  const canRead = isOpen && at.hasFolder && at.stage.is !== "needs";
   useEffect(() => (canRead ? it.watch() : undefined), [it, canRead]);
   const [hasTree, flipTree] = useTree();
   const [menu, setMenu] = useState(false);
@@ -61,8 +61,8 @@ export function Changes({ at, place, host, isWide, isOpen }: { at: Conversation;
   useBelow(menu, () => which.current, list, side === "right" ? "left" : "right");
 
   const { set, problem } = it;
-  const files = set?.files ?? [];
-  const byPath = useMemo(() => new Map(files.map((one) => [one.path, one])), [set]);
+  const files = (at.hasFolder && set?.files) || [];
+  const byPath = useMemo(() => new Map(files.map((one) => [one.path, one])), [set, at.hasFolder]);
   const nodes = useMemo(() => treeOf(byPath.keys(), it.shut), [byPath, it.shut]);
   const sum = files.reduce((all, one) => ({ added: all.added + (one.counts?.added ?? 0), removed: all.removed + (one.counts?.removed ?? 0) }), { added: 0, removed: 0 });
   const markOf = (node: Node) =>
@@ -75,8 +75,9 @@ export function Changes({ at, place, host, isWide, isOpen }: { at: Conversation;
   const options = [...it.views, ...agents.map((one): Servo.ChangeView => ({ kind: "agent", id: one.id }))];
   const words =
     at.stage.is === "needs" ? "Answer Servo’s question first. The changes stand here after that."
-    : problem ? told(problem)
-    : at.isNew || files.length || !it.isRead ? null
+    : problem && at.hasFolder ? told(problem)
+    : files.length || (at.hasFolder && !it.isRead) ? null
+    : at.isNew ? "What this session changes stands here."
     : !set ? "Servo can’t tell what changes here. It needs a Git repository, or its checkpoints plugin."
     : set.notes?.length ? set.notes.map(sentence).join(" ")
     : "No file is different.";
@@ -96,7 +97,7 @@ export function Changes({ at, place, host, isWide, isOpen }: { at: Conversation;
         {!at.isNew && (it.views.some((one) => one.kind === "session" || one.kind === "turn")) && (
           <button type="button" className="ib sm" aria-label="Undo changes to files" title="Undo changes to files" onClick={() => at.openUndo()}><Icon of="UNDO" /></button>
         )}
-        {options.length > 0 && (
+        {options.length > 0 && (!at.isNew || files.length > 0) && (
           <button ref={which} type="button" className="tx" aria-expanded={menu} title={set?.about} onClick={() => setMenu(!menu)}>
             <span className="cut">{spelled(viewName(it.view, at.agents))}</span><Icon of="DOWN" />
           </button>
@@ -142,7 +143,7 @@ export function Changes({ at, place, host, isWide, isOpen }: { at: Conversation;
           />}
           <File at={at} place={place} isWide={isWide} hasTree={hasTree} pull={pull} />
         </div>
-      ) : words ? <p className="none">{words}</p> : at.isNew ? <p className="none">What this session changes stands here.</p>
+      ) : words ? <p className="none">{words}</p>
       : <ComingFiles label="Reading what changed" side={side} hasTree={hasTree} />}
     </>
   );

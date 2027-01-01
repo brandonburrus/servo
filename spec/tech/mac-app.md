@@ -750,6 +750,8 @@ shown, the oldest first, with `1 of 3` when more wait.
   What reviewers of the session's pull request wrote stands under its line too, while its folder is on that branch, with `Ask to fix`. A menu goes back
   to an earlier state with [`Undo`](#undo). An agent that works in its own worktree has its changes in the same menu
   of views.
+- **Before the first message, `Changes` shows what is not committed** in the folder, which is also what keeps its branch from being switched. Once the session begins, it shows the session's own.
+  With `Work in a new worktree`, in a project that is not trusted, and when everything is committed, it says that the session's changes will stand there.
 - **The changes are read again** after each command, when the window gets the focus, and when the owner comes back to `Changes`. Reading them takes about a second in a repository of 60,000 files, so nothing reads them at intervals.
 - **Unchanged lines are folded**, wherever the app draws a change that it has the whole file of, such as in `Changes` and in [`Undo`](#undo). Three stay before and after each change, and
   a row stands for the others with their number and the function that follows. A click shows 20 more beside the change, and a button shows the whole file.

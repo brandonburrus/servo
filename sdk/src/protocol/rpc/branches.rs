@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::SessionId;
+use crate::{ChangedFile, SessionId};
 
 /// List the branches that the checkout around `folder` could switch to.
 ///
@@ -156,6 +156,51 @@ impl SwitchBranch {
     }
 
     with_fields!(with_new => new: bool);
+}
+
+/// Read what is not committed in the checkout around `folder`, where no session has to be.
+///
+/// It is refused with `untrusted` in a project that is not trusted, and with `invalid` outside
+/// of a repository.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadUncommitted {
+    pub folder: PathBuf,
+}
+
+impl ReadUncommitted {
+    #[must_use]
+    pub fn new(folder: PathBuf) -> Self {
+        Self { folder }
+    }
+}
+
+/// Read how one file differs, as it was when [`ReadUncommitted`] was answered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadUncommittedFile {
+    pub folder: PathBuf,
+    /// One of the files that [`ReadUncommitted`] answered with.
+    pub file: ChangedFile,
+    /// How many unchanged lines to have before and after each change, 3 when absent. A
+    /// number larger than any file gives all of its lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub around: Option<u32>,
+}
+
+impl ReadUncommittedFile {
+    #[must_use]
+    pub fn new(folder: PathBuf, file: ChangedFile) -> Self {
+        Self {
+            folder,
+            file,
+            around: None,
+        }
+    }
+
+    with_fields!(with_around => around: Option<u32>);
 }
 
 /// Have a session go on in a new worktree of its project, with the files as they are now.

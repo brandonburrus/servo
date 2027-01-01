@@ -7,7 +7,7 @@ import { Branches } from "./branches";
 import { type Ask, type Choice, type Question, type Rule, type Step, answerWith, askOf, widgetIn } from "./ask";
 import { toldIn } from "./told";
 import { type Steps, answered, begun, inWords, wordsIn } from "./steps";
-import { Changes } from "./changes";
+import { Changes, withoutSession } from "./changes";
 import type { Desk, Handoff } from "./desk";
 import { FlowRun } from "./flow-run";
 import { Files, isElsewhere, plainPath } from "./files";
@@ -153,7 +153,9 @@ export class Conversation extends Store {
   private readonly inSession: Asks = {
     ask: async (method, params) => this.server.askIn(await this.open(), method, params),
   };
-  readonly changes = new Changes(this.inSession);
+  readonly changes = new Changes({
+    ask: (method, params) => (this.isNew ? withoutSession(this.server, this.cwd, method, params) as Promise<never> : this.inSession.ask(method, params)),
+  });
   readonly branches = new Branches((method, params) => this.server.ask(method, params as Servo.ListBranches & Servo.SwitchBranch), () => (this.isChat ? null : this.cwd));
   readonly files: Files;
   /** What the model and the owner browse beside it, in an app that can. A chat has none. */
@@ -813,7 +815,9 @@ export class Conversation extends Store {
   }
 
   private stands(stage: Stage) {
+    const wasNew = this.isNew;
     this.stage = stage;
+    if (wasNew !== this.isNew) this.changes.starts();
     this.changed();
   }
 
@@ -959,7 +963,8 @@ export class Conversation extends Store {
   private hasMoved() {
     void this.branches.read();
     this.files.touch();
-    this.changes.touch();
+    if (this.isNew) this.changes.starts();
+    else this.changes.touch();
     this.changed();
   }
 
@@ -1294,6 +1299,10 @@ export class Conversation extends Store {
   /** Whether the first message gets a new worktree. */
   get makesWorktree() {
     return this.isNew && this.worktree !== null && typeof this.worktree === "object";
+  }
+  /** Whether the files it works on are there to be compared. A new worktree is not made yet, and starts from a commit. */
+  get hasFolder() {
+    return !this.isChat && !this.makesWorktree;
   }
   /** What the branch button says, or null where there is no branch. */
   get branchLabel(): string | null {
@@ -2275,6 +2284,7 @@ export class Conversation extends Store {
     this.base = null;
     void this.branches.read();
     this.files.touch();
+    this.changes.starts();
     this.usualMode = null;
     this.attachments.moves();
     if (this.draft) return this.wrote(this.draft);
