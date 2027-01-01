@@ -57,26 +57,31 @@ fn an_empty_context_report_round_trips() {
 #[test]
 fn a_prompt_is_split_by_who_wrote_each_part() {
     let shares = prompt_shares([
-        ("core.base", 400),
-        ("core.index", 90),
-        ("skills.index", 80),
-        ("agents.definitions", 70),
-        ("workflows.workflows", 60),
-        ("context_files.files", 50),
-        ("context_files.rules", 5),
-        ("agent.skills", 8),
-        ("agent.about", 20),
-        ("my-notes.recent", 3),
-        ("empty.block", 0),
-        ("core.environment", 30),
-        ("", 1),
+        ("core.base", 400, ""),
+        (
+            "core.index",
+            90,
+            "Run them\n\n- jobs: x\n- mcp-db: Ask it\n- servo: y",
+        ),
+        ("skills.index", 80, ""),
+        ("agents.definitions", 70, ""),
+        ("workflows.workflows", 60, ""),
+        ("context_files.files", 50, ""),
+        ("context_files.rules", 5, ""),
+        ("agent.skills", 8, ""),
+        ("agent.about", 20, ""),
+        ("my-notes.recent", 3, ""),
+        ("empty.block", 0, ""),
+        ("core.environment", 30, ""),
+        ("", 1, ""),
     ]);
     let shares: Vec<_> = shares.iter().map(|(name, n)| (name.as_str(), *n)).collect();
     assert_eq!(
         shares,
         [
             ("System prompt", 451),
-            ("Commands", 90),
+            ("Commands", 73),
+            ("MCP servers", 17),
             ("Skills", 88),
             ("Agents", 70),
             ("Workflows", 60),

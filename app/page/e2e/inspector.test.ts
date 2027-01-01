@@ -111,7 +111,8 @@ test("the context ring says what fills it, and opens the inspector", () =>
     await app.says("Completed in");
     await app.click('[data-room]');
     const shown = () => app.page.run(() => document.querySelector<HTMLElement>(".rmp.on")?.innerText.replace(/\s+/g, " ").trim() ?? "");
-    await expect.poll(shown).toMatch(/^Context \d+% full 1k of 200k tokens System prompt \S+ Tools \S+ Commands \S+ (\S.* )?Messages \S+ (Command output \S+ )?Open inspector Compact$/);
+    await expect.poll(shown).toMatch(/^\d+% used 1(\.\d)?k \/ 200k (.+ [\d.]+k? <?[\d.]+% )+Open inspector Compact$/);
+    for (const part of ["Conversation", "System prompt", "Tools", "Commands"]) expect(await shown()).toContain(`${part} `);
     await app.page.press("Escape");
     await expect.poll(shown).toBe("");
     await app.click('[data-room]');
