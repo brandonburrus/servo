@@ -807,6 +807,10 @@ pub struct OpenSession {
     /// offers it to each host too, with [`OfferBrowser`](super::connection::OfferBrowser).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub browser: bool,
+    /// Whether this app can show canvases, for a host that starts for this. The app offers that
+    /// to each host too, with [`OfferCanvases`](super::connection::OfferCanvases).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub canvases: bool,
     /// The agent that the session is, for a program that builds its own. The program gives it
     /// each time it opens the session, since only its instructions are stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -823,6 +827,7 @@ impl OpenSession {
             answers: Answers::default(),
             mcp_servers: None,
             browser: false,
+            canvases: false,
             agent: None,
         }
     }
@@ -833,6 +838,7 @@ impl OpenSession {
         with_answers => answers: Answers,
         with_mcp_servers => mcp_servers: Option<Vec<GivenServer>>,
         with_browser => browser: bool,
+        with_canvases => canvases: bool,
         with_agent => agent: Option<DescribedAgent>,
     );
 }

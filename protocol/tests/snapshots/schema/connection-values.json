@@ -74,6 +74,10 @@
       "1h",
       "5m"
     ],
+    "CanvasKind": [
+      "page",
+      "plugin"
+    ],
     "ChangeStatus": [
       "added",
       "deleted",

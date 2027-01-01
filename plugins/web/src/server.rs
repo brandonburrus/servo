@@ -47,7 +47,15 @@ const SENT_MOST: usize = 64 * 1024;
 /// Only the page's own files, and only from here.
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; \
     img-src 'self' blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; \
-    base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+    frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/// What a canvas is shown in. The page around it gives it what a model or a plugin wrote, so it is no part of this
+/// address, reaches nothing, and takes that only from a page that is from here.
+const FRAME: &str = "/frame.html";
+/// The same as of the Mac app's frame, in `app/shell/frame-policy.txt`.
+const FRAME_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline' blob:; worker-src 'none'; \
+    style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; \
+    base-uri 'none'; sandbox allow-scripts; frame-ancestors 'self'";
 
 /// Where the one connection is.
 const CONNECT: &str = "/connect";
@@ -288,6 +296,11 @@ impl Web {
 /// that of the site.
 async fn guard(State(here): State<Arc<Here>>, request: Request, next: Next) -> Response {
     let asked = one(request.headers(), &header::HOST);
+    let policy = if request.uri().path() == FRAME {
+        FRAME_POLICY
+    } else {
+        POLICY
+    };
     let mut answer = if asked == Some(here.host.as_str()) {
         next.run(request).await
     } else if asked.is_some_and(|it| is_number(it, here.port))
@@ -305,7 +318,7 @@ async fn guard(State(here): State<Arc<Here>>, request: Request, next: Next) -> R
     };
     let headers = answer.headers_mut();
     for (name, value) in [
-        ("content-security-policy", POLICY),
+        ("content-security-policy", policy),
         ("x-content-type-options", "nosniff"),
         ("referrer-policy", "no-referrer"),
         ("cross-origin-opener-policy", "same-origin"),

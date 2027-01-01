@@ -138,8 +138,8 @@ const LETS_GO: Duration = Duration::from_secs(5);
 const ENDS: Duration = Duration::from_secs(30);
 
 /// Serve the app at standard input and output until it goes.
-pub(crate) fn run(overrides: Vec<ConfigOverride>) -> Result<u8, Fail> {
-    let app = app(overrides, At::Process)?;
+pub(crate) fn run(overrides: Vec<ConfigOverride>, plugins: Vec<PathBuf>) -> Result<u8, Fail> {
+    let app = app(overrides, plugins, At::Process)?;
     let runtime = crate::driving_runtime()?;
     let served = runtime.block_on(app.serve(tokio::io::stdin(), tokio::io::stdout()));
     // An app that is gone can have left its end of the input open, and a read of it never ends.
@@ -150,7 +150,7 @@ pub(crate) fn run(overrides: Vec<ConfigOverride>) -> Result<u8, Fail> {
 /// Serve the editor at standard input and output until it goes. The plugin that speaks its
 /// protocol is an app of this same process.
 pub(crate) fn run_acp(overrides: Vec<ConfigOverride>) -> Result<u8, Fail> {
-    let app = app(overrides, At::Process)?;
+    let app = app(overrides, Vec::new(), At::Process)?;
     let runtime = crate::driving_runtime()?;
     let served = runtime.block_on(async {
         let (near, far) = tokio::io::duplex(PIPE);
@@ -179,10 +179,11 @@ const PIPE: usize = 64 * 1024;
 #[cfg(feature = "web")]
 pub(crate) fn piped(
     overrides: Vec<ConfigOverride>,
+    plugins: Vec<PathBuf>,
     apps: &tokio_util::task::TaskTracker,
 ) -> tokio::io::DuplexStream {
     let (near, far) = tokio::io::duplex(PIPE);
-    match app(overrides, At::Page) {
+    match app(overrides, plugins, At::Page) {
         Ok(app) => {
             apps.spawn(async move {
                 let (from_app, to_app) = tokio::io::split(far);
@@ -197,10 +198,12 @@ pub(crate) fn piped(
     near
 }
 
-fn app(overrides: Vec<ConfigOverride>, at: At) -> Result<Arc<App>, Fail> {
+fn app(overrides: Vec<ConfigOverride>, plugins: Vec<PathBuf>, at: At) -> Result<Arc<App>, Fail> {
     let home = sessions::home()?;
     let hosts = host::hosts()?;
-    Ok(Arc::new(App::new(home, hosts, Given::from(overrides), at)))
+    let mut app = App::new(home, hosts, Given::from(overrides), at);
+    app.plugins = plugins;
+    Ok(Arc::new(app))
 }
 
 /// Where an app is, seen from this process.
@@ -228,6 +231,8 @@ struct App {
     previews: Hosts,
     library: Library,
     projects: Projects,
+    /// The folders of the plugins that the sessions it starts have.
+    plugins: Vec<PathBuf>,
     listing: Listing,
     places: Arc<Places>,
     pulling: Pulling,
@@ -296,6 +301,7 @@ impl App {
             library: Library::new(Arc::clone(&hosts), projects.clone()),
             listing: Listing::new(home.clone(), Arc::clone(&index)),
             places: Arc::new(Places::new(home.clone(), index, projects.clone())),
+            plugins: Vec::new(),
             pulling: Pulling::default(),
             signing: Signing::default(),
             signing_in: SigningIn::default(),

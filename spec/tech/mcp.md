@@ -650,7 +650,7 @@ Planned (`F165`): a server can bring pages for its tools ([MCP
 Apps](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx)). Today
 the client says nothing about them in its handshake, and does not read `_meta`, which this
 needs. How they are shown, and how a call from one is decided, is in
-[canvases](canvases.md#from-an-mcp-server).
+[canvases](canvases.md#views-of-mcp-servers-planned).
 
 ## SDK seams
 

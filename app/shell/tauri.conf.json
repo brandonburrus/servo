@@ -15,6 +15,7 @@
         "font-src": "'self'",
         "img-src": "'self' blob:",
         "connect-src": "ipc: http://ipc.localhost",
+        "frame-src": "servo-canvas:",
         "base-uri": "'none'",
         "form-action": "'none'"
       },

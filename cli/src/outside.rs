@@ -5,10 +5,11 @@
 //! built-in plugin makes. It runs with the rights of the person, outside the sandbox.
 
 mod calls;
+mod canvases;
 mod folder;
 mod program;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak, mpsc};
@@ -22,11 +23,12 @@ use servo_agent_plugin_sdk::protocol::plugins::{
     PROTOCOL, Pick, Picked, RunSlashCommand, SetStatus, ShowPage, ShowText,
 };
 use servo_agent_plugin_sdk::{
-    CommandActivity, Error, FrontendServices, Manifest, Page, PickItem, Plugin, PluginConfig,
-    ProgramAttached, ProgramLink, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
-    PromptAdornmentSpan, PromptBlock, PromptContribution, PromptEnv, RegisteredHook, Registering,
-    Registry, Result, SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput, SessionHandle,
-    SessionOps, SessionStartAnswer, SessionStartHook, SessionStartInput, Sha256Hex, SlashCommand,
+    Canvas, CanvasLink, CommandActivity, Error, FrontendServices, Manifest, Page, PickItem, Plugin,
+    PluginConfig, ProgramAttached, ProgramLink, PromptAdornment, PromptAdornmentEnv,
+    PromptAdornmentSlot, PromptAdornmentSpan, PromptBlock, PromptContribution, PromptEnv,
+    RegisteredHook, Registering, Registry, Result, ServiceHandle, SessionCanvases, SessionCtx,
+    SessionEndAnswer, SessionEndHook, SessionEndInput, SessionHandle, SessionOps,
+    SessionStartAnswer, SessionStartHook, SessionStartInput, Sha256Hex, SlashCommand,
     StatusContribution, TurnEndAnswer, TurnEndHook, TurnEndInput, TurnStartAnswer, TurnStartHook,
     TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, display_safe,
 };
@@ -134,6 +136,10 @@ struct Held {
     status: Mutex<Option<String>>,
     /// Who shows what the slash command with this number says.
     slash: Mutex<HashMap<u64, tasks::UnboundedSender<Said>>>,
+    /// The pages of its canvases by their names, as they were when it was started.
+    pages: Mutex<BTreeMap<String, String>>,
+    /// What keeps the canvases of the session.
+    canvases: Mutex<Option<ServiceHandle<dyn SessionCanvases>>>,
     last: AtomicU64,
     /// The registration that the session goes by, 0 for its first.
     used: AtomicU64,
@@ -144,6 +150,7 @@ struct Current {
     number: u64,
     running: Arc<Running>,
     joined: JoinSession,
+    pages: BTreeMap<String, String>,
     /// What `joinSession` waits for, until the session is open.
     join: Option<Value>,
     cwd: PathBuf,
@@ -170,6 +177,8 @@ impl Held {
             opened: Mutex::default(),
             status: Mutex::default(),
             slash: Mutex::default(),
+            pages: Mutex::default(),
+            canvases: Mutex::default(),
             last: AtomicU64::new(0),
             used: AtomicU64::new(0),
         }
@@ -229,10 +238,12 @@ impl Held {
                 joined.protocol
             )));
         }
+        let pages = canvases::pages(&self.folder.path, &joined.canvases)?;
         Ok(Current {
             number,
             running,
             joined,
+            pages,
             join: said.id,
             cwd: cwd.to_path_buf(),
             digest,
@@ -246,6 +257,7 @@ impl Held {
         let number = current.number;
         current.attached = Some(self.link.attach(Arc::clone(&current.running) as _));
         *locked(&self.joined) = Some(current.joined.clone());
+        *locked(&self.pages) = std::mem::take(&mut current.pages);
         *locked(&self.status) = None;
         let running = Arc::clone(&current.running);
         let before = locked(&self.current).replace(current);
@@ -349,6 +361,23 @@ impl Held {
             return running.answer(&id, Err(Error::Invalid(why.to_owned())));
         };
         let calls = Arc::clone(&opened.calls);
+        if canvases::is_of_canvas(&method) {
+            let held = Arc::clone(self);
+            opened.runtime.spawn(async move {
+                let own = locked(&held.joined).clone().unwrap_or_default().canvases;
+                let keeps = locked(&held.canvases).clone().and_then(|it| it.get());
+                let done = match keeps {
+                    Some(it) => {
+                        canvases::answer(&*it, &calls.ctx, &own, &method, said.params).await
+                    }
+                    None => Err(Error::Invalid(
+                        "no app that shows canvases is open".to_owned(),
+                    )),
+                };
+                running.answer(&id, done);
+            });
+            return;
+        }
         opened.runtime.spawn(async move {
             running.answer(&id, calls.answer(&method, said.params).await);
         });
@@ -471,6 +500,34 @@ impl Plugin for Outside {
         let number = self.0.last.fetch_add(1, Ordering::Relaxed) + 1;
         let held = Arc::clone(&self.0);
         registry.on_used(move || held.used.store(number, Ordering::Relaxed));
+        let offer = {
+            let boards = joined.canvases.iter().map(|offered| {
+                Arc::new(canvases::Board {
+                    held: Arc::downgrade(&self.0),
+                    offered: offered.clone(),
+                }) as Arc<dyn Canvas>
+            });
+            let boards: Vec<_> = boards.collect();
+            let (held, keeps) = (Arc::clone(&self.0), host.service::<dyn SessionCanvases>());
+            let link = host.extension::<CanvasLink>().cloned();
+            move || {
+                if let Some(link) = &link {
+                    link.offer(held.id(), boards.clone());
+                }
+                *locked(&held.canvases) = Some(keeps.clone());
+                let calls = locked(&held.opened)
+                    .as_ref()
+                    .map(|it| Arc::clone(&it.calls));
+                if let (Some(calls), Some(link), Some(keeps)) = (calls, &link, keeps.get()) {
+                    canvases::tell(&*keeps, &calls.ctx, link);
+                }
+            }
+        };
+        // The first registration is used by itself, and an agent's never is.
+        if locked(&self.0.canvases).is_none() {
+            offer();
+        }
+        registry.on_used(offer);
         let watch = Arc::new(Watch {
             held: Arc::clone(&self.0),
             number,

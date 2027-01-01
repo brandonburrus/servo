@@ -34,10 +34,10 @@ use servo_agent_core::{
 use servo_agent_plugin_sdk::packages::{PackageWarning, Packages};
 use servo_agent_plugin_sdk::protocol::connection::ReadLimits;
 use servo_agent_plugin_sdk::{
-    AuditSink, BrowserLink, BuildInfo, ClosedFiles, CommittedPayload, GivenAgent, GivenServers,
-    HostContext, ModelNames, NetworkDenial, PathMatcher, PathPlaces, PermissionAccess,
-    PermissionVerdict, ProjectApproval, PromptEnv, SecretStore, SessionId, SpendLimit,
-    TextRedactor, Warning, resolve_links,
+    AuditSink, BrowserLink, BuildInfo, CanvasLink, ClosedFiles, CommittedPayload, GivenAgent,
+    GivenServers, HostContext, ModelNames, NetworkDenial, PathMatcher, PathPlaces,
+    PermissionAccess, PermissionVerdict, ProjectApproval, PromptEnv, SecretStore, SessionId,
+    SpendLimit, TextRedactor, Warning, resolve_links,
 };
 
 /// What the command line says about every config read of this process, which the
@@ -58,6 +58,9 @@ pub(crate) struct Given {
     /// Whether an app has a browser for it.
     #[serde(default)]
     pub(crate) browser: BrowserLink,
+    /// Whether an app shows its canvases.
+    #[serde(default)]
+    pub(crate) canvases: CanvasLink,
     /// The agent that a program described, which is then all the config there is.
     #[serde(default)]
     pub(crate) agent: Option<GivenAgent>,
@@ -75,6 +78,7 @@ impl From<Vec<ConfigOverride>> for Given {
             simple: false,
             servers: GivenServers::default(),
             browser: BrowserLink::default(),
+            canvases: CanvasLink::default(),
             agent: None,
             plugins: GivenPlugins::default(),
         }
@@ -417,6 +421,7 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
         .with_extension(closed)
         .with_extension(sources.given_servers.clone())
         .with_extension(sources.browser.clone())
+        .with_extension(sources.canvases.clone())
 }
 
 /// The files that the config of `sources` keeps from being read, in the project at `root`.
@@ -650,7 +655,8 @@ pub(crate) fn sources_at(
         .with_overrides(&overrides.entries.now())
         .with_run_trust(overrides.trust.clone())
         .with_given_servers(overrides.servers.clone())
-        .with_browser(overrides.browser.clone()))
+        .with_browser(overrides.browser.clone())
+        .with_canvases(overrides.canvases.clone()))
 }
 
 /// Add what the project at `folder` asks about or refuses to `permissions`. One that is

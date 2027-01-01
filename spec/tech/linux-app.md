@@ -143,7 +143,7 @@ the first start says so.
 
 ### Canvases
 
-[Pages and panels](canvases.md) are there from the start, since the page has them. In the app each
+[Canvases](canvases.md) are there from the start, since the page has them. In the app each
 gets a view of its own, as in the Mac app and unlike in a browser: its own store that is thrown
 away, and a proxy that refuses what was not allowed, this computer included. Chromium is told to
 connect directly to nobody (WebRTC). So the two gaps that the web interface has should be closed

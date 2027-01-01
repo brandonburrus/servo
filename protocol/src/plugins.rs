@@ -7,7 +7,7 @@
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::rpc::{DescribedHook, DescribedTool};
 use crate::{PickItem, SessionId};
@@ -78,11 +78,16 @@ asks! {
         StopAgent => "agents.stop" -> Done,
         ReadStore => "store.get" -> Stored,
         WriteStore => "store.set" -> Done,
+        OpenCanvas => "canvas.open" -> Done,
+        UpdateCanvas => "canvas.update" -> Done,
+        CloseCanvas => "canvas.close" -> Done,
     }
     "servo" {
         crate::connection::RunCommand => "tool.run" -> crate::connection::CommandDone,
         crate::connection::RunHook => "hook.run" -> crate::connection::HookAnswer,
         RunSlashCommand => "command.run" -> Done,
+        StartCanvas => "canvas.start" -> CanvasResult,
+        ActOnCanvas => "canvas.act" -> CanvasResult,
     }
 }
 
@@ -120,6 +125,9 @@ message! {
         hooks: Vec<DescribedHook>,
         /// Slash commands of the owner.
         commands: Vec<OfferedCommand>,
+        /// Pages beside the conversation.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        canvases: Vec<OfferedCanvas>,
         /// What the model reads about it at the start of each session.
         #[serde(skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
@@ -133,6 +141,32 @@ message! {
         /// The arguments that it takes, as `[branch]`.
         #[serde(skip_serializing_if = "Option::is_none")]
         usage: Option<String>,
+    }
+
+    /// A page beside the conversation, in an app that shows them.
+    OfferedCanvas {
+        /// Lower-case letters, digits, and hyphens.
+        name: String,
+        title: String,
+        /// One line on what it is for, for the owner and the model.
+        about: String,
+        /// A folder with an `index.html`, or an HTML file, in the folder of the plugin.
+        page: String,
+        /// The JSON Schema of what it can be opened with, which is an object.
+        #[serde(skip_serializing_if = "Map::is_empty")]
+        input: Map<String, Value>,
+        actions: Vec<OfferedAction>,
+    }
+
+    /// Something that the page of a canvas and the model can have it do.
+    OfferedAction {
+        name: String,
+        about: String,
+        /// The JSON Schema of its input, which is an object.
+        #[serde(skip_serializing_if = "Map::is_empty")]
+        input: Map<String, Value>,
+        /// Whether it changes nothing, so that the model's use of it is not asked about.
+        reads: bool,
     }
 
     /// The session is open.
@@ -351,6 +385,39 @@ message! {
         key: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         value: Option<Value>,
+    }
+
+    /// Open a canvas of the plugin with `input`.
+    OpenCanvas {
+        name: String,
+        #[serde(skip_serializing_if = "Value::is_null")]
+        input: Value,
+    }
+
+    /// Have the page of a canvas that is open show `data`.
+    UpdateCanvas {
+        name: String,
+        data: Value,
+    }
+
+    CloseCanvas { name: String, }
+
+    /// A canvas is opened. Its page shows the result.
+    StartCanvas {
+        name: String,
+        input: Value,
+    }
+
+    /// The page of a canvas, or the model, runs an action of it.
+    ActOnCanvas {
+        name: String,
+        action: String,
+        input: Value,
+    }
+
+    CanvasResult {
+        #[serde(skip_serializing_if = "Value::is_null")]
+        result: Value,
     }
 
     /// The owner ran a slash command.

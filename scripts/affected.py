@@ -100,6 +100,8 @@ APP_PATHS = (
     ".github/workflows/ci.yml",
     "Taskfile.yml",
     "plugins/checkpoints/",
+    # A test of the app holds the policy of its frame for canvases against the one here.
+    "plugins/web/src/server.rs",
 )
 # These scripts decide what CI runs and what passes.
 CI_SCRIPTS = ("scripts/affected.py", "scripts/check-coverage.py", "scripts/dependency-key.py")

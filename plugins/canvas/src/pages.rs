@@ -263,3 +263,105 @@ pub(crate) const PAGES: [(&str, &str); 21] = [
     ("upload", UPLOAD),
     ("hand-over", HAND_OVER),
 ];
+
+/// How `canvas` and each of its subcommands is used.
+pub(crate) mod canvas {
+    pub(crate) const HELP: &str = concat!(
+        "\
+usage: canvas show <file> [--name N] [--title T]
+       canvas ls [<name>]
+       canvas read <name>
+       canvas close <name>
+       canvas open <name> [flags]
+       canvas do <name> <action> [flags]
+
+Run `canvas <subcommand> --help` for one of them.
+
+Show the user a page beside the conversation in their Servo app. Use it where looking or trying
+says more than text: a chart, a table to sort, a diagram, a design to choose from. Write one HTML
+file, and show it again under the same name after you change it.
+
+The page has no network. Scripts, styles, and pictures are in the file or are files in its folder.
+In the page:
+  servo.saved        what it kept the last time, or null
+  servo.save(value)  keep up to 1 MB as JSON, which is there again after a restart
+It follows light and dark with the CSS function light-dark(). Plugins can have canvases too, which
+`canvas ls` lists, and you use them with `open` and `do`.
+
+",
+        exit_codes!()
+    );
+
+    const SHOW: &str = concat!(
+        "\
+usage: canvas show <file> [--name N] [--title T]
+
+Show an HTML file, or replace the canvas of that name with it. It keeps what it saved. Without
+--name it has the name of the file, and without --title that of the page. The last 10 versions are
+kept. Scripts, styles, and pictures that the page names must be in the folder of the file, and all
+of it is at most 10 MB. It prints the errors that the page had while it loaded.
+
+",
+        exit_codes!()
+    );
+
+    const LS: &str = concat!(
+        "\
+usage: canvas ls [<name>]
+
+List the canvases of this session, or say what one of a plugin takes and can do.
+
+",
+        exit_codes!()
+    );
+
+    const READ: &str = concat!(
+        "\
+usage: canvas read <name>
+
+Print the text that the user sees on a canvas now, its errors, and what it keeps.
+
+",
+        exit_codes!()
+    );
+
+    const CLOSE: &str = concat!(
+        "\
+usage: canvas close <name>
+
+Close a canvas. The user can open it again, and so can `canvas open`.
+
+",
+        exit_codes!()
+    );
+
+    const OPEN: &str = concat!(
+        "\
+usage: canvas open <name> [flags]
+
+Open a canvas of a plugin, or one that was closed. `canvas ls <name>` lists the flags that one of a
+plugin takes.
+
+",
+        exit_codes!()
+    );
+
+    const DO: &str = concat!(
+        "\
+usage: canvas do <name> <action> [flags]
+
+Run an action of a plugin's canvas. `canvas ls <name>` lists them with their flags.
+
+",
+        exit_codes!()
+    );
+
+    pub(crate) const PAGES: [(&str, &str); 6] = [
+        ("show", SHOW),
+        ("ls", LS),
+        ("read", READ),
+        ("close", CLOSE),
+        ("open", OPEN),
+        ("do", DO),
+    ];
+}

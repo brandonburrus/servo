@@ -1417,7 +1417,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `budgeting` | servo-agent-plugin-budgeting | `ModelResponse` reply recorder always, plus `TurnStart`/`ModelRequest` gates, which stop nothing while no limit is set, because one can come with a reload, from a session above, or from an app (`SessionDriver::set_budget`); the gates judge requests, tokens, and cost from the account the host keeps for the tree (`SessionCtx::spending`), and `Registry::limit_spending` tells the host what the config sets; none touches a tool result or the transcript, so the model is never told its budget. A public `usage` module (`Query`, `Scope`, `SessionSource`, `Day`, `report`, `Tally`, and the `Report`/`Row`/`Figures` types with typed accessors they return, rendered as text or JSON) that `servo usage` calls with the stored sessions' log paths and the configured `PriceTable` (the catalog included); `Query::cache_visible` is false for a bash tool call, which strips the cache counts from every request before it is tallied, so the report shows none and prices all input at the input rate; it reads the logs through the same reader the budget is rebuilt with and depends on nothing but the SDK |
 | `hooks` | servo-agent-plugin-hooks | Configured command and HTTP user handlers at the lifecycle events (`F51`, [ADR-0040](../adr/0040-user-hooks-and-mcp-elicitation.md)); records `hook.completed` for each invocation |
 | `reviewer` | servo-agent-plugin-reviewer | The questions and the verdict of the `auto` permission mode ([auto permissions](auto-permissions.md)) |
-| `canvas` | servo-agent-plugin-canvas | The `browser` command, in a session that an app offered a browser to. It passes each line to that app ([browser canvas](browser.md#how-it-is-held-to-this)). Planned (`F68`, `F165`): the `canvas` command, `/canvas`, pages and panels, and the sites a page may reach ([canvases](canvases.md)) |
+| `canvas` | servo-agent-plugin-canvas | The `browser` command, in a session that an app offered a browser to. It passes each line to that app ([browser canvas](browser.md#how-it-is-held-to-this)). The `canvas` command, in a session that an app shows [canvases](canvases.md) of: the pages that the model writes, which it keeps, and those of plugins. Planned (`F68`): the sites that a page may reach |
 | `acp` | servo-agent-plugin-acp | `servo acp`: Servo in an editor, through the Agent Client Protocol. It registers nothing in a session, and the CLI starts it ([editors](editors.md)) |
 | `auto_merge` | servo-agent-plugin-auto-merge | `/auto-merge`, the `auto-merge` command of the model, and what follows a pull request until it is merged ([auto-merge](auto-merge.md)) |
 | `goals` | servo-agent-plugin-goals | `/goal`, the `goal` command of the model, and the turns that keep a session working until the goal is met ([goals](goals.md)) |
@@ -1614,7 +1614,7 @@ Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-p
 ## Plugins that are programs
 
 `servo --plugin <folder>` adds the plugin in a folder to one session ([ADR-0181](../adr/0181-a-plugin-from-outside-is-a-program-beside-its-session.md)). `servo run` and a
-resume take it too. The code is in `cli/src/outside/`, and the messages are in [protocols](protocols.md#external-plugin-protocol).
+resume take it too, and so do `servo web` and `servo rpc` for the sessions that they open. The code is in `cli/src/outside/`, and the messages are in [protocols](protocols.md#external-plugin-protocol).
 
 - **The folder.** `package.json` can name the plugin, its version, and its file (`main`). Without it, the plugin is called as its folder and its
   file is the first of `plugin.ts`, `plugin.mts`, `plugin.js`, `plugin.mjs`, `index.ts`, and `index.js`. `servo.command` names a program in another
@@ -1627,6 +1627,7 @@ resume take it too. The code is in `cli/src/outside/`, and the messages are in [
 - **Who can start one.** Only the owner, by the flag. A project's config cannot name one, and a command of the model is refused the flag.
 - **What it adds** becomes the registrations of a built-in plugin: commands, hooks, slash commands, one prompt block after the index, and one status.
   A tool's command and the hooks share their code with [agents in code](agent-sdk.md#hooks).
+- **Its [canvases](canvases.md#the-canvas-of-a-plugin)** are pages beside the conversation, which an app shows. Each page is read when the program starts.
 - **Agents** of the session have its tools and hooks, and go to the same program.
 - **`joinSession` resolves** when a surface shows the session, or else at the first turn.
 - **A reload** starts the program anew and ends the old one once the reload has succeeded. A config that changed leaves it running.
@@ -1636,7 +1637,7 @@ resume take it too. The code is in `cli/src/outside/`, and the messages are in [
   a text is the plugin's and never the owner's. What it keeps for a project or for the owner is in `~/.servo/plugin-data/<plugin>/`, at most 16 MiB in
   one file, and for a session in the session's own folder.
 
-Not there yet: canvases, installing, Rust and Python, and providers, context policies, and sandboxes from outside (`F53`, `F85`).
+Not there yet: installing, Rust and Python, and providers, context policies, and sandboxes from outside (`F53`, `F85`).
 
 ## Crate features
 

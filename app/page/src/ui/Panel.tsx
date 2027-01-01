@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type * as Servo from "servo-protocol";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import guides from "../design/guides.json";
-import { type Conversation, type Tab, TABS, tabOf, widgetOf } from "../model/conversation";
+import { type Conversation, type Tab, TABS, canvasOf, canvasTab, tabOf, widgetOf } from "../model/conversation";
 import type { Host } from "../model/host";
 import type { Place } from "../model/place";
 import { hasRoomForPanel, QUESTION, type Room, panelBeside, panelMost } from "../model/room";
@@ -8,6 +9,7 @@ import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { sentence } from "../model/words";
 import { Agents, liveCount } from "./Agents";
+import { CanvasMenu, CanvasPages, iconOf } from "./Canvas";
 import { Changes } from "./Changes";
 import { Files } from "./Files";
 import { FlowPanel } from "./FlowRun";
@@ -71,10 +73,13 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
   const { panelTab: tab, browser, terminals } = useStore(at);
   useStore(at.repository);
   const widgets = useStore(at.widgets);
-  const tabs: { id: Tab; name: string; icon: keyof typeof ICONS | null }[] = [
+  const canvases = useStore(at.canvases);
+  const tabs: { id: Tab; name: string; icon: keyof typeof ICONS | null; canvas?: Servo.CanvasFacts }[] = [
     ...TABS.filter((it) => at.hasTab(it)).map((it) => ({ id: it, name: it, icon: it })),
     ...widgets.tabs.map((it) => ({ id: tabOf(it.name), name: sentence(spelled(it.page!.title)), icon: null })),
+    ...canvases.open.map((it) => ({ id: canvasTab(it.name), name: canvases.titleOf(it), icon: null, canvas: it })),
   ];
+  const canvas = canvasOf(tab);
   const widget = widgetOf(tab);
   const isRunning = useSyncExternalStore(terminals ? terminals.subscribe : nobody, () => !!terminals?.running.length);
   const count = liveCount(at);
@@ -136,17 +141,22 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
             <div className="ptop" ref={top}>
               <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", marginBottom: 2, padding: `0 9px 0 ${isWide && !hasSide ? "var(--clear)" : "12px"}` }}>
                 <Segments label="Show" className="segs tabs">
-                  {tabs.map(({ id: it, name, icon }) => (
-                    <button key={it} type="button" title={name} className={`sg ${tab === it ? "on" : ""} ${it === "Browser" && at.hasNewBrowser ? "isnew" : ""}`} aria-pressed={tab === it} onClick={() => {
+                  {tabs.map(({ id: it, name, icon, canvas: page }) => (
+                    <Fragment key={it}>
+                    <button type="button" title={name} className={`sg ${tab === it ? "on" : ""} ${(it === "Browser" && at.hasNewBrowser) || (page && canvases.hasNews(page.name)) ? "isnew" : ""} ${page && tab === it ? "hasx" : ""}`}
+                      onAuxClick={(event) => page && event.button === 1 && canvases.closes(page.name)} aria-pressed={tab === it} onClick={() => {
                       // Once more, and it goes from one of them to the list.
                       if (it === "Pull requests" && it === tab) at.pulls.show(null);
                       at.showPanel(true, it);
                     }}>
-                      <span style={{ display: "flex", marginRight: 5 }}>{it === "Terminal" && isRunning ? <Runs name="Something runs in it" /> : <TabIcon of={icon} />}</span><span className="nm">{name}</span>
+                      <span style={{ display: "flex", marginRight: 5 }}>{it === "Terminal" && isRunning ? <Runs name="Something runs in it" /> : page ? <Ui of={iconOf(page)} size={14} /> : <TabIcon of={icon} />}</span><span className="nm">{name}</span>
                       {it === "Agents" && count > 0 && <span className="cnt" style={{ marginLeft: 6 }}>{count}</span>}
                     </button>
+                    {page && tab === it && <button type="button" className="cvx" aria-label={`Close ${name}`} title="Close" onClick={() => canvases.closes(page.name)}><Icon of="X" /></button>}
+                    </Fragment>
                   ))}
                 </Segments>
+                <CanvasMenu at={at} />
                 <span style={{ flex: 1 }} data-tauri-drag-region />
                 {isWide && <Attached at={at} press={flipWide} />}
                 <button type="button" className={`ib ${isWide ? "on" : ""}`} aria-label={wideName} title={wideName} aria-pressed={isWide} data-wide onClick={flipWide} style={{ margin: "0 -6px 0 -4px" }}>
@@ -155,7 +165,8 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
                 <button type="button" className="ib" aria-label="Hide the side panel" title="Hide the side panel  ⌥⌘B" aria-pressed onClick={hide}><Icon of="PANEL" /></button>
               </div>
             </div>
-            {widget !== null ? <WidgetPage key={widget} at={at} name={widget} />
+            {canvas !== null ? null
+            : widget !== null ? <WidgetPage key={widget} at={at} name={widget} />
             : tab === "Files" ? <Files at={at} host={host} isOpen={isOpen} {...{ opensFormatted, showsIgnored, showIgnored }} />
             : tab === "Agents" ? <Agents at={at} place={place} isOpen={isOpen} leaveWide={() => isWide && flipWide()} />
             : tab === "Workflow" ? <FlowPanel at={at} place={place} isOpen={isOpen} isWide={isWide} open={(agent) => { if (isWide) flipWide(); place.enter(agent); }} />
@@ -165,6 +176,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
             : <Changes at={at} place={place} host={host} isWide={isWide} isOpen={isOpen} />}
           </>
         )}
+        <CanvasPages at={at} host={host} front={wasOpen.current ? canvas : null} />
       </aside>
       {isOpen && !isWide && !isCovered && <div className="grip" onPointerDown={drag} onDoubleClick={() => {
         localStorage.removeItem("panel");

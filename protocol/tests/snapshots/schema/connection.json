@@ -2324,6 +2324,25 @@
       ],
       "type": "string"
     },
+    "CallCanvas": {
+      "description": "The page of a plugin's canvas runs one of its actions. Nobody is asked about it, because the\nplugin could do it without.",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "input": {
+          "default": null
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "action"
+      ],
+      "type": "object"
+    },
     "CallId": {
       "description": "Identifies a tool call, and names its saved output file.",
       "type": "string"
@@ -2358,6 +2377,197 @@
     },
     "CancelSlash": {
       "description": "Cancel the slash command this client is running. One that does not allow it is\nrefused and goes on.",
+      "type": "object"
+    },
+    "CanvasCalled": {
+      "description": "What an action came to.",
+      "properties": {
+        "result": {
+          "default": null
+        }
+      },
+      "type": "object"
+    },
+    "CanvasData": {
+      "description": "The plugin of a canvas has something new for its page.",
+      "properties": {
+        "data": true,
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "data"
+      ],
+      "type": "object"
+    },
+    "CanvasDrawn": {
+      "description": "What came of showing a canvas.",
+      "properties": {
+        "errors": {
+          "description": "What went wrong in the page so far, in its own words.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "is_shown": {
+          "default": false,
+          "description": "Whether the session is in view, so that the owner can see it.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "CanvasFacts": {
+      "description": "One canvas of the session, or one that a plugin can open.",
+      "properties": {
+        "about": {
+          "description": "What it is for, in one line, of a plugin's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_open": {
+          "description": "Whether it has a tab.",
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/$defs/CanvasKind",
+          "default": "page"
+        },
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "version": {
+          "description": "How often its page was replaced, from 1. 0 for one that was never open.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "versions": {
+          "description": "The versions of a page that are still there, oldest first.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "version",
+        "is_open"
+      ],
+      "type": "object"
+    },
+    "CanvasKind": {
+      "description": "Who made a canvas.",
+      "oneOf": [
+        {
+          "const": "page",
+          "description": "The model wrote it as a file.",
+          "type": "string"
+        },
+        {
+          "const": "plugin",
+          "description": "It came with a plugin.",
+          "type": "string"
+        }
+      ]
+    },
+    "CanvasNote": {
+      "description": "Which canvas a [`NoteBlock`] is about, and how often its page had been replaced then.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "version": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "version"
+      ],
+      "type": "object"
+    },
+    "CanvasPage": {
+      "description": "The page of a canvas, which runs only in a frame that reaches nothing.",
+      "properties": {
+        "data": {
+          "description": "What its plugin gave it to show."
+        },
+        "html": {
+          "type": "string"
+        },
+        "saved": {
+          "description": "What the page kept for the next time."
+        },
+        "version": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "html"
+      ],
+      "type": "object"
+    },
+    "CanvasSeen": {
+      "properties": {
+        "errors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "log": {
+          "description": "The last lines that it wrote to its console.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text": {
+          "description": "The text of the page, when it is there.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Canvases": {
+      "description": "The canvases of the session. It is also sent whenever one of them is not what it was.",
+      "properties": {
+        "canvases": {
+          "description": "In the order they were first opened, and then what plugins have.",
+          "items": {
+            "$ref": "#/$defs/CanvasFacts"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "canvases"
+      ],
       "type": "object"
     },
     "Capabilities": {
@@ -2960,6 +3170,18 @@
       },
       "required": [
         "aside_id"
+      ],
+      "type": "object"
+    },
+    "CloseCanvas": {
+      "description": "The owner closes the tab of a canvas. What was in it stays, so it can be opened again.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -4298,6 +4520,24 @@
       "required": [
         "side",
         "text"
+      ],
+      "type": "object"
+    },
+    "DrawCanvas": {
+      "description": "Show this version of a canvas, and answer once it is drawn.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "version"
       ],
       "type": "object"
     },
@@ -10646,6 +10886,19 @@
         }
       ]
     },
+    "KeepForCanvas": {
+      "description": "Keep what a page wants to have the next time it is shown. Nothing drops it.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "saved": true
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "KeyNames": {
       "description": "How the terminal names the keys it teaches.",
       "oneOf": [
@@ -10785,6 +11038,9 @@
         }
       ]
     },
+    "ListCanvases": {
+      "type": "object"
+    },
     "LocalPortGrants": {
       "description": "Local ports the owner allowed jobs to listen on.",
       "properties": {
@@ -10830,6 +11086,18 @@
           "type": "string"
         }
       ]
+    },
+    "LookAtCanvas": {
+      "description": "Read what the owner sees in a canvas.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
     },
     "MemoryCounts": {
       "description": "How many memories were loaded, saved, changed, and removed. What is left out is 0.",
@@ -11457,6 +11725,17 @@
         "about": {
           "$ref": "#/$defs/NoteAbout"
         },
+        "canvas": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CanvasNote"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The canvas that was shown, when the line says that."
+        },
         "models": {
           "description": "The models that the line names, as `provider/model`.",
           "items": {
@@ -11557,6 +11836,15 @@
       "properties": {
         "is_withdrawn": {
           "description": "The browser was turned off, so the commands lose it.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "OfferCanvases": {
+      "description": "This client can show canvases, for as long as it is connected or until it takes that back.",
+      "properties": {
+        "is_withdrawn": {
           "type": "boolean"
         }
       },
@@ -11841,6 +12129,18 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "OpenCanvas": {
+      "description": "The owner opens a canvas, as with the + of the side panel.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
       "type": "object"
     },
     "OpenOwnPull": {
@@ -15711,6 +16011,27 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ReadCanvas": {
+      "description": "Read what a canvas shows.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "description": "An older version of a page.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
       "type": "object"
     },
     "ReadChangeViews": {
@@ -21821,6 +22142,99 @@
       "from": "client",
       "params": {
         "$ref": "#/$defs/SetBudget"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "canvas.call": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/CallCanvas"
+      },
+      "reply": {
+        "$ref": "#/$defs/CanvasCalled"
+      }
+    },
+    "canvas.changed": {
+      "from": "host",
+      "params": {
+        "$ref": "#/$defs/Canvases"
+      }
+    },
+    "canvas.close": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/CloseCanvas"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "canvas.data": {
+      "from": "host",
+      "params": {
+        "$ref": "#/$defs/CanvasData"
+      }
+    },
+    "canvas.draw": {
+      "from": "host",
+      "params": {
+        "$ref": "#/$defs/DrawCanvas"
+      },
+      "reply": {
+        "$ref": "#/$defs/CanvasDrawn"
+      }
+    },
+    "canvas.get": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadCanvas"
+      },
+      "reply": {
+        "$ref": "#/$defs/CanvasPage"
+      }
+    },
+    "canvas.keep": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/KeepForCanvas"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "canvas.list": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ListCanvases"
+      },
+      "reply": {
+        "$ref": "#/$defs/Canvases"
+      }
+    },
+    "canvas.look": {
+      "from": "host",
+      "params": {
+        "$ref": "#/$defs/LookAtCanvas"
+      },
+      "reply": {
+        "$ref": "#/$defs/CanvasSeen"
+      }
+    },
+    "canvas.offer": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/OfferCanvases"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "canvas.open": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/OpenCanvas"
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"

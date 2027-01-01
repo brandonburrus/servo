@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use servo_agent_plugin_sdk::{BrowserLink, GivenAgent, GivenServers, SiteRule};
+use servo_agent_plugin_sdk::{BrowserLink, CanvasLink, GivenAgent, GivenServers, SiteRule};
 
 use super::*;
 use crate::store::is_in_chats;
@@ -2234,6 +2234,8 @@ pub struct Sources {
     pub given_servers: GivenServers,
     /// The browser that a client offered them, which is no config either.
     pub browser: BrowserLink,
+    /// The apps that show their canvases, which are no config either.
+    pub canvases: CanvasLink,
     /// The agent that a program described, when these are for a session of one.
     pub agent: Option<GivenAgent>,
     /// The trust review one operation shares (see [`Sources::review`]).
@@ -2330,6 +2332,7 @@ impl Sources {
             run_trust: None,
             given_servers: GivenServers::default(),
             browser: BrowserLink::default(),
+            canvases: CanvasLink::default(),
             agent: None,
             held: None,
             walk: ProjectWalk::default(),
@@ -2367,6 +2370,7 @@ impl Sources {
             run_trust: None,
             given_servers: GivenServers::default(),
             browser: BrowserLink::default(),
+            canvases: CanvasLink::default(),
             agent: None,
             held: None,
             walk: ProjectWalk::default(),
@@ -2528,6 +2532,13 @@ impl Sources {
     #[must_use]
     pub fn with_agent(mut self, agent: Option<GivenAgent>) -> Self {
         self.agent = agent;
+        self
+    }
+
+    /// Have `canvases` be the apps that show them.
+    #[must_use]
+    pub fn with_canvases(mut self, canvases: CanvasLink) -> Self {
+        self.canvases = canvases;
         self
     }
 

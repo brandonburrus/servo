@@ -57,8 +57,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F161 — Windows app** (M21) (P5) (after `F160`, `F41`)
   - [ ] **S731** — Offer the same app on Windows, once Servo runs there.
 - [ ] **F68 — Canvases and pages** (M17) (P3) (after `F66`, `F71`) ([ADR-0085](../../adr/0085-pages-and-panels-share-one-locked-frame.md), [spec](../../tech/canvases.md))
-  - [ ] **S185** — Run a page in a locked frame in the Mac app and the web interface, and prove in a test that no known way out works beyond those the design names.
-  - [ ] **S186** — Show, replace, read, and close a page with `canvas`, answered once it is drawn, and bring it back with its session.
+  - [ ] **S185** — Run a page in a locked frame in the Mac app and the web interface, and prove in a test that no known way out works beyond those the design names. Built, and [tested](../../../app/page/e2e/canvas.test.ts) in WebKit with about 30 ways. Left is to try them in the window of the Mac app, by hand.
+  - [x] **S186** — Show, replace, read, and close a page with `canvas`, answered once it is drawn, and bring it back with its session. ([tests](../../../plugins/canvas/src/command/tests.rs), [app](../../../app/page/e2e/canvas.test.ts))
   - [ ] **S741** — Ask the owner about each site a page wants, for that page and session, with entries in config.
   - [ ] **S742** — Put what a page says at the message field as the page's own, and let the owner point at something and add a note.
 - [ ] **F164 — Browser canvas** (M17) (P3) (after `F68`, `F166`) ([ADR-0086](../../adr/0086-a-browser-the-model-drives-asks-for-each-site.md), [ADR-0112](../../adr/0112-the-browser-is-a-part-of-the-mac-app.md), [spec](../../tech/browser.md))
@@ -82,10 +82,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S1123** — Draw the steps of a [workflow](../../tech/mac-app.md#workflows) over their list in the narrow panel, and ask where to save it. ([tests](../../../app/page/e2e/screens-automate.test.ts))
   - [x] **S1131** — After the owner tried a build: a session is called by the [workflow](../../tech/mac-app.md#workflows) it began with, a step at work shows what its agent does, its task and a long question are cards that can be read, and what an early end left out is drawn and not counted. ([app](../../../app/page/test/told.test.ts), [screens](../../../app/page/e2e/screens-automate.test.ts), [title](../../../core/src/title/tests.rs))
   - [ ] **S1110** — Try both on a Mac by hand, in the window of the app.
-- [ ] **F165 — Panels** (M17) (P3) (after `F68`) ([ADR-0085](../../adr/0085-pages-and-panels-share-one-locked-frame.md), [spec](../../tech/canvases.md#panels))
-  - [ ] **S747** — Show the pages of MCP servers (MCP Apps), with their calls decided by the permission rules.
-  - [ ] **S748** — Let a plugin add a panel through the SDK that calls the plugin, follows the session, and keeps data.
-  - [ ] **S749** — Let a panel start, message, and stop sessions of its project, once the owner approved that plugin.
+- [ ] **F165 — Views of MCP servers, and what canvases of plugins lack** (M17) (P3) (after `F68`) ([ADR-0182](../../adr/0182-a-plugin-s-canvas-is-a-page-with-actions.md), [spec](../../tech/canvases.md#views-of-mcp-servers-planned))
+  - [ ] **S747** — Show the pages of MCP servers (MCP Apps) in the conversation, and pin them above the message field, with their calls decided by the permission rules.
+  - [x] **S748** — Let a [plugin in Rust](../../tech/canvases.md#the-canvas-of-a-plugin) add a canvas through the SDK that calls the plugin, follows the session, and keeps data. ([tests](../../../plugins/canvas/src/command/tests.rs))
+  - [ ] **S1143** — Let a plugin give the address of a server of its own on this computer in place of a page, which then reaches that server and nothing else.
+  - [ ] **S749** — Let the canvas of a plugin start, message, and stop sessions of its project, once the owner approved that plugin.
 - [ ] **F229 — Workspaces (proposed)** (M22) (P5) (after `F66`, `F68`, `F230`). The owner asked for it on 2026-12-31 and put it at the back of the roadmap. A workspace is one chat with a coordinator that hands work to sessions, and an Inbox of what needs the owner. It can work across several projects, where a project is one folder. Nothing is designed yet.
   - [ ] **S1089** — Call what the Mac app names a [workspace](../../tech/mac-app.md#workspaces) today a project, in the app, the web interface, and [`servo rpc`](../../tech/rpc.md#about-workspaces), before anything here is built. The owner chose the word on 2026-12-31: everywhere in Servo a project is one folder, with the worktrees of its repository, as the terminal has it.
   - [ ] **S1090** — Design it, with a mock that the owner approves: what a workspace holds, how projects are added to it and which one a session works in, how the coordinator and its sessions message each other, what it may start and spend unasked, and which surfaces have it.

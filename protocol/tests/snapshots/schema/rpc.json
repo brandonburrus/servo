@@ -2579,6 +2579,28 @@
       "description": "Stop listening and drop the words that are not settled, or stop a download, which goes on\nfrom there another time.",
       "type": "object"
     },
+    "CanvasNote": {
+      "description": "Which canvas a [`NoteBlock`] is about, and how often its page had been replaced then.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "version": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "version"
+      ],
+      "type": "object"
+    },
     "Capabilities": {
       "description": "What one run may do on top of the executor's policy.",
       "properties": {
@@ -12929,6 +12951,17 @@
         "about": {
           "$ref": "#/$defs/NoteAbout"
         },
+        "canvas": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CanvasNote"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The canvas that was shown, when the line says that."
+        },
         "models": {
           "description": "The models that the line names, as `provider/model`.",
           "items": {
@@ -13490,6 +13523,10 @@
         },
         "browser": {
           "description": "Whether this app has a browser for the model, for a host that starts for this. The app\noffers it to each host too, with [`OfferBrowser`](super::connection::OfferBrowser).",
+          "type": "boolean"
+        },
+        "canvases": {
+          "description": "Whether this app can show canvases, for a host that starts for this. The app offers that\nto each host too, with [`OfferCanvases`](super::connection::OfferCanvases).",
           "type": "boolean"
         },
         "mcp_servers": {

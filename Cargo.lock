@@ -4182,8 +4182,10 @@ version = "0.35.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
+ "serde",
  "serde_json",
  "servo-agent-plugin-sdk",
+ "tempfile",
  "tokio",
 ]
 

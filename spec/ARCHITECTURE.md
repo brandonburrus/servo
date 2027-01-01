@@ -128,7 +128,7 @@ flowchart LR
 | `plugins/acp` | `servo-agent-plugin-acp` | FSL | yes | `servo acp`: turns the Agent Client Protocol of an editor into the messages of `servo rpc`, and holds no session ([F73](ROADMAP.md), [editors](tech/editors.md), [ADR-0132](adr/0132-editors-reach-servo-through-a-translator.md)) | plugin-sdk |
 | `plugins/auto-merge` | `servo-agent-plugin-auto-merge` | FSL | yes | Takes a pull request of the session to a merge: wakes the model for what is new, pushes and answers for it from outside the sandbox, and merges as the owner chose ([auto-merge](tech/auto-merge.md), [ADR-0147](adr/0147-the-model-looks-after-its-pull-request.md)) | plugin-sdk |
 | `plugins/automations` | `servo-agent-plugin-automations` | FSL | yes | Tasks that start at set times or by a check: the file of each and the page that turns it on, the limits, the log, the loop of the service, `automation`, and `/automation`. It asks the CLI for sessions through `RunHost` ([automations](tech/automations.md), [F100](ROADMAP.md), [ADR-0083](adr/0083-automations-run-from-a-small-service.md)) | plugin-sdk |
-| `plugins/canvas` | `servo-agent-plugin-canvas` | FSL | yes | Empty placeholder that holds the name for the planned [canvas](tech/canvases.md) plugin ([F68, F165](ROADMAP.md)) | — |
+| `plugins/canvas` | `servo-agent-plugin-canvas` | FSL | yes | The `browser` command, and the [canvases](tech/canvases.md) of a session with the `canvas` command | — |
 | `plugins/goals` | `servo-agent-plugin-goals` | FSL | yes | `/goal`: starts the session's next turn until what the owner asked for is true, by their check and a second model ([goals](tech/goals.md), [ADR-0135](adr/0135-a-goal-is-judged-by-a-second-model.md)) | plugin-sdk |
 | `plugins/plan` | `servo-agent-plugin-plan` | FSL | yes | `/plan`: holds the project until the owner has approved a plan, then keeps its tasks ([plans](tech/plans.md), [ADR-0175](adr/0175-plan-mode-holds-what-git-would-show.md)) | plugin-sdk |
 | `plugins/github` | `servo-agent-plugin-github` | FSL | yes | Issues and pull requests that a prompt names with `#`, read through the owner's `gh` ([GitHub](tech/github.md)) | plugin-sdk |
@@ -206,5 +206,5 @@ session connection has a loopback suite in one process and an end-to-end one acr
 
 ## Technical open questions
 
-- **Canvas interfaces:** designed and not built ([canvases](tech/canvases.md)), but for the [browser](tech/browser.md) of the Mac app. The contract for a plugin's own panel is tried on built-in plugins before external ones get it.
+- **Canvas interfaces:** pages and the canvases of plugins are built ([canvases](tech/canvases.md)), and so is the [browser](tech/browser.md) of the Mac app. Sites, notes, and the views of MCP servers are not.
 - **WASM plugins:** deferred (PRD). Revisit only if subprocess plugins, themselves deferred, prove too slow or hard to distribute.

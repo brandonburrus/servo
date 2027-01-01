@@ -25,6 +25,8 @@ export interface Setup {
   config?: object;
   /** Files of the project, by their paths. */
   files?: Record<string, string>;
+  /** The folder of a plugin that its sessions have, in the project. */
+  plugin?: string;
   /** Without it, the app opens as for somebody who never used it. */
   hasProject?: boolean;
   size?: [width: number, height: number];
@@ -59,8 +61,8 @@ export async function inApp(setup: Setup, test: (app: App) => Promise<void>) {
 export class App {
   private constructor(readonly world: World, readonly shell: Shell, readonly page: Browser, private readonly host: NodeHost, private readonly url: string) {}
 
-  static async open(world: World, { hasProject = true, size = [1280, 860] }: Setup): Promise<App> {
-    const host = new NodeHost(SERVO!, world.env, join(world.home, "app"));
+  static async open(world: World, { hasProject = true, size = [1280, 860], plugin }: Setup): Promise<App> {
+    const host = new NodeHost(SERVO!, world.env, join(world.home, "app"), plugin ? ["--plugin", join(world.project, plugin)] : []);
     if (hasProject) await addProject(world, host);
     const shell = new Shell(host);
     const url = await shell.open();

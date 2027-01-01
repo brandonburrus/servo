@@ -8,10 +8,10 @@ use servo_agent_plugin_sdk::protocol::{
 };
 use servo_agent_plugin_sdk::view::{
     AgentBlock, AnswerBlock, AttachedFile, Block, BlockId, BlockKind, BlockPart, BlockState,
-    CommandBlock, CommandOutput, CommandState, Counts, FailureBlock, GrantBlock, HookBlock,
-    NamedFile, NoteAbout, NoteBlock, OutsideBlock, PermissionBlock, Problem, QuestionBlock,
-    ReplyBlock, SandboxBlock, ServoCommand, SkillBlock, ThoughtBlock, TurnEndBlock, UserBlock,
-    WarningBlock,
+    CanvasNote, CommandBlock, CommandOutput, CommandState, Counts, FailureBlock, GrantBlock,
+    HookBlock, NamedFile, NoteAbout, NoteBlock, OutsideBlock, PermissionBlock, Problem,
+    QuestionBlock, ReplyBlock, SandboxBlock, ServoCommand, SkillBlock, ThoughtBlock, TurnEndBlock,
+    UserBlock, WarningBlock,
 };
 use servo_agent_plugin_sdk::{
     AgentState, ApprovalId, AssistantBlock, CallId, Composing, ContentPart, ErrorKind, Event,
@@ -1136,6 +1136,9 @@ impl Fold {
                 self.add(BlockKind::Note(note), safe(message));
             }
             EventPayload::PluginEvent { plugin, kind, data } => {
+                if let Some(canvas) = CanvasNote::read(plugin, kind, data) {
+                    return self.canvas(canvas);
+                }
                 match WorkflowNews::read(plugin, kind, data) {
                     Some(WorkflowNews::Asked {
                         workflow,
@@ -1891,6 +1894,14 @@ impl Fold {
         user.message.clone_from(&line);
         user.command = Some(facts);
         self.add(BlockKind::User(user), line)
+    }
+
+    /// A canvas was shown.
+    fn canvas(&mut self, mut canvas: CanvasNote) {
+        canvas.title = safe(&canvas.title);
+        let text = format!("Canvas: {}", canvas.title);
+        let note = NoteBlock::new(NoteAbout::Other).with_canvas(Some(canvas));
+        self.add(BlockKind::Note(note), text);
     }
 
     fn command_news(&mut self, news: Option<CommandNews>) {
