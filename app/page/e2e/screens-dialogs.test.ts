@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { ROOTS } from "../src/host/scene-data";
 import { look, wait } from "./app";
-import { click, isLevel, open, page, tab } from "./screens";
+import { click, isLevel, open, page, tab, until } from "./screens";
 
 /** The settings, the dialogs, and what stands where something loads. */
 
@@ -84,6 +84,14 @@ test("signing in to GitHub, in the settings and at the first start", async () =>
   await isLevel("signed in at the first start");
 });
 
+/** Run a command. The field has the focus from the start. A click on it can miss, since the panel opens by itself and makes it narrower. */
+async function run(command: string) {
+  await until("the field has the focus", () => !!document.activeElement?.matches(".mdin"));
+  await page.type(command);
+  await until("the command is in the list", () => !!document.querySelector(".lst.open"));
+  await page.press("Enter");
+}
+
 /** Open the menu of one of the sessions in the sidebar. */
 const menuOf = (n: number) =>
   page.run((n) => {
@@ -108,10 +116,7 @@ test("each dialog", async () => {
     await isLevel(name, true);
   }
   await open("scene=thought");
-  await click('[aria-label="Message"]');
-  await page.type("/goal");
-  await wait(200);
-  await page.press("Enter");
+  await run("/goal");
   await wait(500);
   expect(await page.run(look, "dialog[open]", null, false)).toBeTruthy();
   await isLevel("/goal", true);
@@ -121,12 +126,6 @@ test("what loads has the shape of what comes, and no spinner", async () => {
   const side = async (name: string) => {
     await click('button[aria-label="Show the side panel"]');
     await tab(name);
-  };
-  const run = async (command: string) => {
-    await click(".mdin");
-    await page.type(command);
-    await wait(250);
-    await page.press("Enter");
   };
   const all: [query: string, name: string, go?: () => Promise<void>][] = [
     ["scene=reading&github=servo&wait=pulls.read", "Reading the pull request", () => side("Pull requests")],
