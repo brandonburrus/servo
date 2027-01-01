@@ -313,6 +313,8 @@ The branch's button in the group at the right says in its tip which branch the s
 - **`New branch`** asks for a name in its row, makes the branch, and keeps what is not committed.
 - **`Work in a new worktree`**, in a session that has not begun, gives it one with its first message. Choosing a branch then says where the worktree starts, and switches nothing.
 - **`Move to a new worktree`**, in one that has begun, [moves it](rpc.md#about-sessions) with the changes that are not committed. The folder it leaves stays as it is.
+- **The session's pull request is there too.** While it has an open one, a row opens its page and a switch turns Auto-Merge on or off, with what the owner has to agree to first under it. Otherwise
+  the menu has `Create PR` and `Create PR with Auto-Merge`, when [there is something to create one for](#the-pull-requests-view).
 - **While Servo does one of these**, the button says so and can't be pressed.
 
 ### A new session
@@ -904,6 +906,7 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
 - **One of them has GitHub's layout**, without copying its look: the title, the state, and `sam wants to merge 2 commits into main from webhook-retry`, then the
   tabs `Overview`, `Files changed`, `Artifacts`, `Comments`, `Checks`, and `Commits`, each but the first with its count. The title has one size on all of them. The tabs stay where they are when another
   one is chosen, and a row that is too narrow for all moves only to show the next one. People have [their picture](github.md#pictures-of-people), its round shape while it is read, and their first letter when there is none.
+- **The state is a button until it is merged**: its menu makes the pull request a draft, open, or closed ([ADR-0188](../adr/0188-the-app-closes-and-reopens-pull-requests.md)). Until GitHub has done it the button says `Closing`, and why it refused stands beside it.
 - **`Overview` has the text and then what stands in the way of merging**, both always at the top: reviews, checks, a draft or a conflict, and Auto-Merge.
 - **`Activity` follows, the newest first**, with a button that turns the order around: the commits, reviews, comments, and changes of state. What one person did several times in
   a row is one line, such as `You pushed 3 commits`, and opens on a click.

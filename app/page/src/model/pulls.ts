@@ -25,6 +25,9 @@ const LOOKS: Record<PullState, Look> = {
   merged: { icon: "git-merge", color: "var(--c3)", name: "Merged" },
   closed: { icon: "git-pull-request-closed", color: "var(--bad)", name: "Closed" },
 };
+/** What the owner can make of one that is not merged. */
+export const TURNS = ["draft", "open", "closed"] as const;
+export type Turned = (typeof TURNS)[number];
 export const isPending = (state: string) => state === "open" || state === "draft";
 /** How a pull request looks wherever it is named. One that auto-merge is on for has a bolt in its icon. */
 export function lookOf(state: Servo.PullState, isMerging = false): Look {
@@ -174,6 +177,12 @@ export class Pulls extends Store {
   async change(number: number, what: Omit<Servo.ChangePull, "root" | "number">) {
     await this.server().ask("pulls.change", { root: this.root, number, ...what });
     await this.reads(number, true);
+  }
+  /** Make one a draft, open, or closed. The list and the branches say so too. */
+  async turn(number: number, state: Turned) {
+    await this.change(number, { state });
+    this.readOpen(true);
+    this.readBranches(true, true);
   }
   log = (job: number) => this.server().ask("pulls.log", { root: this.root, job });
   /** Have a check run again. */

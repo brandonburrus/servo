@@ -11,6 +11,8 @@ use super::*;
 #[derive(Clone, Default)]
 struct Hub {
     body: Value,
+    /// Whether it is closed, a draft, and merged.
+    is: (bool, bool, bool),
     /// What it refuses, by the start of the request.
     refuses: Option<(&'static str, u16, Value)>,
     log: String,
@@ -44,7 +46,9 @@ impl GitHubReader for Hub {
 
     async fn get(&self, path: &str) -> std::result::Result<Value, GitHubProblem> {
         Ok(match path {
-            "pulls/7" => json!({"node_id": "PR_7", "body": self.body}),
+            "pulls/7" => json!({"node_id": "PR_7", "body": self.body,
+                "state": if self.is.0 { "closed" } else { "open" },
+                "draft": self.is.1, "merged": self.is.2}),
             "assignees?per_page=100&page=1" => (0..100)
                 .map(|at| json!({"login": format!("p{at}")}))
                 .collect(),
@@ -115,11 +119,12 @@ async fn does(hub: &Hub, asked: ChangePull) -> Result<()> {
 async fn each_change_is_one_request() {
     let hub = Hub {
         body: json!("Old\r\ntext"),
+        is: (false, true, false),
         ..Hub::default()
     };
     let asked = seven()
         .with_text(Some(NewPullText::new("New", "Old\ntext")))
-        .with_ready(true)
+        .with_state(Some(PullState::Open))
         .with_label(vec!["bug".to_owned()])
         .with_unlabel(vec!["good first/issue".to_owned()])
         .with_ask(vec!["sam".to_owned()])
@@ -136,6 +141,48 @@ async fn each_change_is_one_request() {
             r#"Delete pulls/7/requested_reviewers {"reviewers":["mara"]}"#,
         ]
     );
+}
+
+#[tokio::test]
+async fn it_becomes_a_draft_open_or_closed_with_only_what_that_takes() {
+    let close = r#"Patch pulls/7 {"state":"closed"}"#;
+    let open = r#"Patch pulls/7 {"state":"open"}"#;
+    let draft = r#"convertPullRequestToDraft {"id":"PR_7"}"#;
+    let ready = r#"markPullRequestReadyForReview {"id":"PR_7"}"#;
+    for (closed, is_draft, to, takes) in [
+        (false, false, PullState::Open, vec![]),
+        (false, false, PullState::Draft, vec![draft]),
+        (false, false, PullState::Closed, vec![close]),
+        (false, true, PullState::Open, vec![ready]),
+        (false, true, PullState::Draft, vec![]),
+        (false, true, PullState::Closed, vec![close]),
+        (true, false, PullState::Open, vec![open]),
+        (true, false, PullState::Draft, vec![open, draft]),
+        (true, true, PullState::Open, vec![open, ready]),
+        (true, true, PullState::Draft, vec![open]),
+        (true, true, PullState::Closed, vec![]),
+    ] {
+        let hub = Hub {
+            is: (closed, is_draft, false),
+            ..Hub::default()
+        };
+        let asked = seven().with_state(Some(to));
+        does(&hub, asked).await.expect("done");
+        assert_eq!(hub.got(), takes, "{closed} {is_draft} {to:?}");
+    }
+    for (is, to) in [
+        ((true, false, true), PullState::Open),
+        ((false, false, false), PullState::Merged),
+    ] {
+        let hub = Hub {
+            is,
+            ..Hub::default()
+        };
+        let asked = seven().with_state(Some(to));
+        let refused = does(&hub, asked).await.expect_err("refused");
+        assert_eq!(refused.data.expect("a code").code, ErrorCode::Invalid);
+        assert!(hub.got().is_empty());
+    }
 }
 
 #[tokio::test]
