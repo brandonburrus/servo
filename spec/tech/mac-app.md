@@ -459,7 +459,7 @@ How these pages work:
   the right edge, or always when the system's setting says so.
 - **Work is folded**: commands, thoughts, and skills next to each other are one line until a click
   opens it. A setting shows everything. How long it took is at the right under the pointer.
-- **Each step in an open fold has a row of its own** (`S1150`): its icon, what it was, and in quieter letters the command. A row opens in place to the thought, or to the
+- **Each step in an open fold has a row of its own** (`S1151`): its icon, what it was, and in quieter letters the command. A row opens in place to the thought, or to the
   command and its output. Its icon turns into an arrow under the pointer and while it is open, and a thin line down the side says what belongs to it. A thought is in italics.
 - **Finished work says what changed in files** (`S1148`): the line ends with `Changed 5 files +29 −6`, or `Created` or `Deleted` when that is all of them. A file counts
   once, and the lines are those of each command added up. A command that changed one file has the name of the file beside its description, and one that changed more has their number, each
@@ -474,7 +474,7 @@ How these pages work:
 - **How much shows is a setting**: [`app.bash_verbosity` and `app.transcript_verbosity`](config.md), with the values that the terminal's have.
   By default a command has its first line beside its description. With `output` its output is open from the
   start, in as much room as a thought has. With `full` nothing folds. The app reads them again when the owner comes back to it.
-- **What goes on now is one line that stays** (`S1150`), from the first step until there is something to read or to answer. It always has the same height, and only its
+- **What goes on now is one line that stays** (`S1151`), from the first step until there is something to read or to answer. It always has the same height, and only its
   words change, which fade into each other. A step shows for at least 1.2 seconds, and then the newest takes its place. One that is over stays until another comes. Its time
   shows after two seconds.
 - **What is short or not ready does not show there**: a thought of less than 0.8 seconds between two commands, and a command while the model writes it, which is
