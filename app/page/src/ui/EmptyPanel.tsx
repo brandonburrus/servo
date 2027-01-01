@@ -100,8 +100,8 @@ function Preview({ at, host, it, isOpen }: { at: Conversation; host: Host; it: S
   return (
     <button ref={own} type="button" title={it.about ? spelled(it.about) : undefined} aria-label={name} onClick={() => at.canvases.opens(it.name)}>
       <span className="pv">
-        {/* One of a plugin has no page before it was open once. */}
-        {it.version > 0 && host.frame ? isSeen && isOpen && <Page key={it.version} canvases={at.canvases} address={host.frame} name={it.name} />
+        {/* To read that of a plugin can start its server, which is for the owner to ask for. */}
+        {it.kind !== "plugin" && host.frame ? isSeen && isOpen && <Page key={it.version} canvases={at.canvases} address={host.frame} name={it.name} />
           : <span className="no"><Ui of={iconOf(it)} size={22} />{it.about && <span>{spelled(it.about)}</span>}</span>}
       </span>
       <span className="nm"><Ui of={iconOf(it)} size={15} /><span className="cut">{name}</span>{shown && <span className="ago">{capital(longAgo(Date.parse(shown) / 1000))}</span>}</span>

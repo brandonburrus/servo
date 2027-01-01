@@ -298,14 +298,13 @@ export class Canvases extends Store {
     if (this.leavesOf(leaf.canvas).includes(leaf)) this.changed();
   }
 
-  /** The page of one that is closed, to show it small. It keeps nothing, opens nothing, and has nothing done. Null when there is none. */
+  /** The page that the model wrote for one that is closed, to show it small. It keeps nothing, opens nothing, and has nothing done. Null when there is none. */
   async previews(name: string): Promise<Leaf | null> {
     try {
       const page = await this.around.ask("canvas.get", { name });
-      const isPlugin = this.all.find((it) => it.name === name)?.kind === "plugin";
       const nothing = () => {};
       return new Leaf((this.last += 1), name, page, {
-        isDrawn: nothing, failed: nothing, saves: nothing, links: nothing, isPlugin: () => isPlugin, calls: () => new Promise(nothing),
+        isDrawn: nothing, failed: nothing, saves: nothing, links: nothing, isPlugin: () => false, calls: () => new Promise(nothing),
       });
     } catch {
       return null;

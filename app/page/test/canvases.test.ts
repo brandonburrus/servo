@@ -129,7 +129,7 @@ test("what a page keeps, asks, and opens", async () => {
 test("the small page of a closed one keeps, opens, and does nothing", async () => {
   const to = around();
   const canvases = canvasesIn(to);
-  canvases.changes({ canvases: [facts("a", 1, { is_open: false, kind: "plugin" })] });
+  canvases.changes({ canvases: [facts("a", 1, { is_open: false })] });
   const leaf = (await canvases.previews("a"))!;
   const { says } = plays(leaf);
   says({ saves: 1 });

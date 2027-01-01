@@ -142,7 +142,7 @@ test("a panel without tabs shows the canvases, ideas for more, and the parts, an
     await click("aside .tabs .sg", name);
     await click(`aside button[aria-label="Close ${name}"]`);
   }
-  await until("the pages are drawn small", () => [...document.querySelectorAll<HTMLElement>(".emc iframe")].filter((it) => it.style.opacity === "1").length === 3);
+  await until("the pages are drawn small", () => [...document.querySelectorAll<HTMLElement>(".emc iframe")].filter((it) => it.style.opacity === "1").length === 2);
   expect(await page.run(() => document.querySelectorAll("aside .ptop :is(.tabs,[aria-label='Open a tab'])").length)).toBe(0);
   await isLevel("a panel without tabs");
   const middle = await page.run(look, 'aside button[aria-label="What is a canvas?"]', null, false);
