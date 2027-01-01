@@ -330,7 +330,7 @@ While one runs, its line in the conversation is a card with a bar for each step.
 
 A step at work shows the last things that its agent did and what it does now, a line for each, from the agent's own conversation. Over the message field a chip has the name of the workflow and how far it is, beside the one for the agents. Both look alike, stay for as long as something runs, and end with a spinner, or begin with a dot when one needs the owner.
 
-When a group [ends early](workflows.md#dynamic-groups), the entries that it left out are one box in the diagram, and none of them counts as done.
+When a group [ends early](workflows.md#choosing-among-many), the entries that it left out are one box in the diagram, and none of them counts as done.
 
 **A question of a step** that is long has the sentence that asks as its title, with what the file says after it. All that stands before it is below, as Markdown in normal weight, and scrolls. Servo names that sentence (`asks`) and takes it only from the file, so no step can write what the owner is asked. A field takes the comment that goes with the choice.
 

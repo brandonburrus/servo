@@ -281,7 +281,7 @@ pub enum BlockKind {
     Agent(AgentBlock),
     /// What a hook had the model read.
     Hook(HookBlock),
-    Question(QuestionBlock),
+    Question(Box<QuestionBlock>),
     /// What the owner answered to a question that waited while the model worked.
     Answer(AnswerBlock),
     Permission(PermissionBlock),
