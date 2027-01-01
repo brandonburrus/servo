@@ -154,6 +154,8 @@ pub(crate) struct View<'a> {
     pub(crate) logo: Option<u64>,
     /// How many sessions that no terminal shows wait for the person.
     pub(crate) sessions_waiting: usize,
+    /// For which sessions this one waits, and which wait for it.
+    pub(crate) waits: &'a servo_agent_sdk::SessionWaits,
     /// Whether a call waits for the permission reviewer, and whether that has stopped
     /// answering.
     pub(crate) reviewing: bool,
@@ -661,6 +663,7 @@ impl<'a> From<&'a App> for View<'a> {
                 }
             }),
             sessions_waiting: app.sessions_waiting,
+            waits: &app.waits,
             reviewing: app.mode == PermissionMode::Auto && app.reviews.waits(),
             reviewer_silent: app.mode == PermissionMode::Auto && app.reviews.is_silent(),
             model: &app.model,
@@ -1624,6 +1627,8 @@ const GOAL: char = '◎';
 
 /// The mark of another session of the user's: `&` (AMPERSAND, U+0026), in its own pink.
 const SESSION: char = '&';
+/// The most of a session's title in the row above the prompt, in cells.
+const TITLE_SHOWN: usize = 40;
 
 /// The mark the surface takes when it is waiting on the person: `?` (QUESTION
 /// MARK, U+003F), ASCII and one cell.
@@ -3696,6 +3701,10 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let programs = (!is_busy && !view.on_a_screen())
         .then(|| waits_for_programs(view))
         .flatten();
+    let others = match view.on_a_screen() {
+        true => Vec::new(),
+        false => waits_around(view, is_busy),
+    };
     let above_left = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveLeft);
     let above_right = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveRight);
     if !kept
@@ -3703,6 +3712,7 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         && waiting.is_none()
         && activity.is_none()
         && programs.is_none()
+        && others.is_empty()
         && above_left.is_empty()
         && above_right.is_empty()
         && (view.turn_ms.is_none() || view.hide_timers)
@@ -3745,6 +3755,7 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         ]);
     }
     left.extend(programs);
+    left.extend(others);
     left.extend(above_left);
     // What goes on beside the turn reads as one thing where there is room for all of it. Where
     // there is not, each part can give way by itself.
@@ -3778,6 +3789,56 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         }
     }
     draw_row_inner(frame, area, GAP, left, right);
+}
+
+/// Which sessions this one waits for, which a turn that runs says better than this, and which
+/// wait for it.
+fn waits_around(view: &View<'_>, is_busy: bool) -> Vec<Piece> {
+    let palette = view.palette;
+    let dim = palette.style(Role::Dim);
+    let piece = |said: String| {
+        vec![
+            Span::raw(" "),
+            Span::styled(SESSION.to_string(), palette.style(Role::Session)),
+            Span::styled(format!(" {said}"), dim),
+        ]
+    };
+    let listed = |titles: Vec<String>| match titles.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, more @ ..] => format!("{first} and {} more", more.len()),
+    };
+    let short = |title: &String| clip(&one_line(title, usize::MAX), TITLE_SHOWN);
+    let mut pieces = Vec::new();
+    let on = &view.waits.on;
+    if !is_busy && !on.is_empty() {
+        // The one that needs the person is what there is to do something about.
+        let needs = on.iter().find(|(_, needs_you)| *needs_you);
+        let titles = match needs {
+            Some((title, _)) => vec![short(title)],
+            None => on.iter().map(|(title, _)| short(title)).collect(),
+        };
+        let mut waits = piece(format!("Waiting for {}", listed(titles)));
+        if needs.is_some() {
+            waits.push(Span::styled(", ", dim));
+            waits.push(Span::styled("which needs you", palette.style(Role::Warn)));
+            // Below the field stands the same key when no terminal shows that session.
+            if view.sessions_waiting == 0
+                && let Some(key) = view.keys.first(KeyAction::Sessions)
+            {
+                let key = Span::styled(key.caps().join("+"), palette.style(Role::Prose));
+                waits.extend([Span::raw("  "), key, Span::styled(" Sessions", dim)]);
+            }
+        }
+        pieces.push(waits);
+    }
+    let by = &view.waits.by;
+    if !by.is_empty() {
+        let verb = if by.len() == 1 { "waits" } else { "wait" };
+        let titles = listed(by.iter().map(short).collect());
+        pieces.push(piece(format!("{titles} {verb} for this")));
+    }
+    pieces
 }
 
 /// Which agents an idle session waits for, when another program is one of them. Nothing else on
@@ -7027,8 +7088,12 @@ fn block_rows(
             state,
             took_ms,
             program,
+            is_session,
             expanded,
         } => {
+            if *is_session {
+                return message_lines(out, title, words, *expanded, width, ink);
+            }
             let took = took_ms.filter(|_| !hide_timers);
             let title = (title.as_str(), *state, took, program.as_ref());
             return report_lines(out, title, words, *expanded, width, ink);
@@ -7119,6 +7184,41 @@ fn report_lines(
         out.push(Line::from(spans).style(row.style));
     }
     1 + total
+}
+
+/// What another session of the user's wrote, after its title and folded as output is.
+fn message_lines(
+    out: &mut Vec<Line<'static>>,
+    title: &str,
+    words: &str,
+    expanded: bool,
+    width: usize,
+    ink: Ink,
+) -> usize {
+    /// How many rows are shown of a folded one.
+    const SHOWN: usize = 4;
+    let room = width.saturating_sub(MARK).max(1);
+    let named = format!("{}:", clip(title, room.saturating_sub(1)));
+    let text = format!("{named} {words}");
+    let rows = prompt_lines(&text, room);
+    let total = rows.len();
+    let marks = [(0..named.len(), ink.session)];
+    let starts = prompt_offsets(&text, room);
+    for (at, (row, start)) in rows.into_iter().zip(starts).enumerate() {
+        let mut spans = match at {
+            0 => lead(SESSION, ink.session),
+            _ => vec![Span::raw(" ".repeat(MARK))],
+        };
+        if !expanded && total > SHOWN && at == SHOWN - 1 {
+            let head: Vec<(char, Style)> = row.chars().map(|ch| (ch, ink.prose)).collect();
+            spans.extend(with_more(&head, room, total - SHOWN, ink));
+            out.push(Line::from(spans));
+            break;
+        }
+        spans.extend(leading(&row, start, &marks, ink.prose));
+        out.push(Line::from(spans));
+    }
+    total
 }
 
 /// The words of a turn the person typed, and what it carried.

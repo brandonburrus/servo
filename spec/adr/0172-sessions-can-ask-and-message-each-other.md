@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0172: Sessions can ask and message each other"
 description: The model of one session can ask a copy of another, message it, and wait for it. A message is never the owner's word, and the stricter session's limits hold after it.
 tags: [spec, adr, sessions, permissions]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
 ---
 
 # ADR-0172: Sessions can ask and message each other
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-31
 **Deciders**: @brandonburrus
 

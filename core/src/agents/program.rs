@@ -104,6 +104,13 @@ pub(super) async fn admit(
 
 /// Refuse to give `program` work of a run that has no network, also when it runs already.
 pub(super) fn refuse_offline(lineage: &Lineage, program: AgentProgram) -> Result<()> {
+    if lineage.hosting.permissions().is_held() {
+        return Err(Error::Invalid(format!(
+            "another session wrote to this one, and nothing can hold {} to the limits of that \
+             one: wait until the user has written",
+            program.title()
+        )));
+    }
     if !lineage.hosting.is_offline() {
         return Ok(());
     }

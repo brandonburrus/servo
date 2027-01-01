@@ -461,6 +461,40 @@ fn what_needs_the_person_is_said_over_the_status_line() {
 }
 
 #[test]
+fn who_waits_for_whom_is_said_above_the_prompt() {
+    let mut app = plain();
+    let mut said = |on: &[(&str, bool)], by: &[&str]| {
+        let on = on
+            .iter()
+            .map(|(title, needs)| ((*title).to_owned(), *needs));
+        let by = by.iter().map(|title| (*title).to_owned());
+        app.waits = servo_agent_sdk::SessionWaits::new(on.collect(), by.collect());
+        let rows = frame(&mut app, 100, 20);
+        let row = rows.iter().find(|row| row.contains('&'));
+        row.map(|row| row.trim().to_owned()).unwrap_or_default()
+    };
+    assert_eq!(said(&[], &[]), "");
+    assert_eq!(said(&[("Limiter", false)], &[]), "& Waiting for Limiter");
+    assert_eq!(
+        said(&[("Limiter", false), ("Docs", false)], &[]),
+        "& Waiting for Limiter and 1 more"
+    );
+    let needs = said(&[("Docs", false), ("Limiter", true)], &[]);
+    assert!(
+        needs.starts_with("& Waiting for Limiter, which needs you  "),
+        "{needs}"
+    );
+    assert_eq!(
+        said(&[], &["Billing export"]),
+        "& Billing export waits for this"
+    );
+    assert_eq!(
+        said(&[], &["Billing export", "Docs", "Site"]),
+        "& Billing export and 2 more wait for this"
+    );
+}
+
+#[test]
 fn a_recording_is_shown_on_the_edge_of_the_prompt() {
     let mut app = plain();
     app.begin_dictation(None);

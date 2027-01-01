@@ -124,8 +124,8 @@ An agent has [states of its own](/reference/built-in-plugins/agents/#ids-and-sta
 
 ## Wakes
 
-`wake` has the session start a new turn when background jobs or agents end, or
-after a time. It does not block: it arms a watch and returns, so the model can end its turn.
+`wake` has the session start a new turn when background jobs or agents end, when
+another session is done, or after a time. It does not block: it arms a watch and returns, so the model can end its turn.
 
 ```text
 wake [all | any | <id>...] [--only agents|commands] [--within TIME]
@@ -142,6 +142,7 @@ read-only session has it too. It runs without a question in `manual`.
 | `all`, or nothing | Every job and agent running now has ended. |
 | `any` | The first of them ends. |
 | `<id>...` | All the named jobs have ended. |
+| A session's ID | [That session](/docs/use/sessions/#wait-for-another-session) has finished, was stopped, or failed. It is a wake of its own beside jobs. |
 
 | Option | What it does |
 |---|---|
@@ -190,6 +191,7 @@ The terminal shows a cyan `↵` note instead of a user message:
 | Jobs ended | `Servo activated from N background job(s) completing` |
 | `--within` was up | `Servo activated with N background job(s) still running` |
 | `--on-output` matched | `Servo activated from the output of background job N` |
+| Another session is done | `Servo activated from TITLE finishing`, `being stopped`, or `failing` |
 | The time of `--in` was up | `Servo activated from a wake: 10m is up` |
 
 - **Each end is reported once**, however many wakes cover the job.

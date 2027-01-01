@@ -391,6 +391,8 @@ pub(crate) enum Block {
         took_ms: Option<u64>,
         /// The other program that answered, whose name comes first in `title`.
         program: Option<ProgramVersion>,
+        /// Whether another session of the user's wrote it, whose title `title` then is.
+        is_session: bool,
         expanded: bool,
     },
     /// Markdown a slash command printed.
@@ -1741,6 +1743,8 @@ pub(crate) struct App {
     pub(crate) logo: bool,
     /// How many sessions that no terminal shows wait for the person.
     pub(crate) sessions_waiting: usize,
+    /// For which sessions this one waits, and which wait for it.
+    pub(crate) waits: servo_agent_sdk::SessionWaits,
     /// The live status a plugin reports, ready to show above the prompt.
     ///
     /// Sampled from the installed statuses on every draw rather than held by the
@@ -2007,6 +2011,7 @@ impl App {
             tips: Default::default(),
             logo: false,
             sessions_waiting: 0,
+            waits: servo_agent_sdk::SessionWaits::default(),
             plugin_status: None,
             dictation: None,
             dictation_note: None,

@@ -175,6 +175,34 @@ This session asked another one something.
 |---|---|
 | `to` | The session that it asked. |
 
+#### `session.sent`
+
+This session sent another one a message.
+
+| Field | Meaning |
+|---|---|
+| `to` | The session that got it. |
+
+#### `session.held`
+
+Words of another session came, and its limits hold here until you write. The words follow as an
+[`outside.message`](#outsidemessage) or as a `developer.message` with the trigger `session`.
+
+| Field | Meaning |
+|---|---|
+| `from` | The session that wrote. |
+| `title?` | What that session was called then. |
+| `limits` | What it is held to: its permission mode, its rules, its sandbox, and its network. |
+| `instead_of?` | The permission mode from before, when the other session's is stricter. |
+
+#### `session.released`
+
+You wrote, so only the session's own limits hold again.
+
+| Field | Meaning |
+|---|---|
+| `mode` | The permission mode from here on. |
+
 #### `session.moved`
 
 [`servo session move`](/reference/commands/session/#servo-session-move-id-dir) gave the
@@ -278,6 +306,7 @@ The terminal draws a message with a `trigger` as an activation note:
 | `{"kind":"wake_time","count":N}` | The `--within` time of a `wake` was up, with `N` jobs still running. |
 | `{"kind":"job_output","job":"ID"}` | `--on-output` matched. |
 | `{"kind":"timer","seconds":N}` | The time of `wake --in` was up. |
+| `{"kind":"session","id":"ID","title":"TITLE","how":"finished"}` | A session that `wake` waited for is done. `how` can also be `stopped` or `failed`, or `working` when the `--within` time was up. |
 | `{"kind":"agents","count":N}` | Agents ended. |
 | `{"kind":"workflow","name":"NAME"}` | A step of a workflow failed, or its run ended. |
 | `{"kind":"plugin","plugin":"ID","cause":"TEXT"}` | A plugin has work for the model, such as a fix of [Auto-Merge](/docs/use/auto-merge/). |

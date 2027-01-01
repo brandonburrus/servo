@@ -124,7 +124,7 @@ The rule: **no command of the model makes a change that git would show.** The [s
 - **No question opens the project.** A refused write there is never offered as a grant, and an unsandboxed rerun stays held, as in a read-only session.
 - **Servo's own commands** are held as in a read-only session: one that doesn't honor read-only is refused, and [MCP tools go by their tags](subagents.md#read-only-agents). `context`, `memory`, `job`, `wake`, `ask-user`, and `goal` change nothing in the project and work.
 - **An agent that starts now is read-only**, and stays so after the plan is approved. Claude Code and Codex [can't be held](program-agents.md), so they are refused.
-- **No new work for an old agent.** `agent send` to one that can write is refused, and so are `workflow redo` and `resume`. A workflow that runs already goes on, its later steps included.
+- **No new work for an old agent.** `agent send` to one that can write is refused, and so are `workflow redo` and `resume`. So is `session send`, as in every [read-only session](session-messages.md). A workflow that runs already goes on, its later steps included.
 - **A project's MCP server that runs already** keeps the access it was started with, so only the tags of its tools hold it. One that starts during plan mode is held, and starts again when it is used after that.
 - **What Servo runs for a plugin** is held as well: the check of a goal, hooks, and the programs that read a proposed plan. Each can run a file that the model wrote in an opened folder.
 - **The owner isn't held.** Their `!` lines, slash commands such as `/undo`, and editor work as always.

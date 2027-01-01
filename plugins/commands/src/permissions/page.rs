@@ -284,6 +284,9 @@ impl Shown {
                     }
                     PermissionModeSource::Session => "you, for this session".to_owned(),
                     PermissionModeSource::Parent => "the session that started this one".to_owned(),
+                    PermissionModeSource::Sender => {
+                        "a session that wrote to this one, until you write here".to_owned()
+                    }
                     _ => "nobody, it is what Servo starts with".to_owned(),
                 };
                 sheet.push(PagePart::field("Set by", by));

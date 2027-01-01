@@ -1021,6 +1021,41 @@ fn the_owners_words_are_told_from_those_of_others() {
 }
 
 #[test]
+fn what_another_session_said_has_its_title_and_a_mode_that_it_brought_is_a_note() {
+    let mut script = Script::new();
+    script.turn("t");
+    script.log(json!({
+        "type": "session.held", "from": "01K3TA", "title": "Rate limiter",
+        "limits": {"mode": "auto", "checkout": "/w"}, "instead_of": "all",
+    }));
+    script.log(json!({
+        "type": "outside.message", "msg_id": "m1", "from": "session:01K3TA",
+        "content": [
+            {"type": "text", "text": "begins"},
+            {"type": "text", "text": "The type changed."},
+            {"type": "text", "text": "ends"},
+        ],
+    }));
+    script.over("t");
+    script.log(json!({
+        "type": "developer.message", "msg_id": "m2",
+        "content": "Session 01K3TA finished.\n\nMarked t1.\n\n[t1 text from session:01K3TA \
+                    begins]\n31 tests pass.\n[t1 text from session:01K3TA ends]",
+        "trigger": {"kind": "session", "id": "01K3TA", "title": "Rate limiter", "how": "finished"},
+    }));
+    assert_eq!(
+        script.lines(),
+        [
+            "note: auto instead of all until you write here, because Rate limiter uses auto",
+            "outside: From Rate limiter: The type changed.",
+            "turn_end: The turn ended",
+            "note: Servo activated from Rate limiter finishing",
+            "outside: Rate limiter finished: 31 tests pass.",
+        ]
+    );
+}
+
+#[test]
 fn what_is_set_is_a_note_once_the_conversation_has_begun() {
     let mut script = Script::new();
     let changed = |to: &str, reason: &str| {

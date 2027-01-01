@@ -266,6 +266,10 @@ pub(crate) struct Moment {
 }
 
 impl Moment {
+    pub(crate) fn at(self) -> Instant {
+        self.at
+    }
+
     pub(crate) fn now() -> Self {
         Self {
             at: Instant::now(),
@@ -383,7 +387,7 @@ impl Watch {
         let waited_for = match &self.background {
             Some(background) => background.has_more_to_say(),
             None => self.agents.live() > 0 || self.agents.has_unread(),
-        };
+        } || self.own.is_waiting();
         let jobs = self
             .background
             .as_ref()

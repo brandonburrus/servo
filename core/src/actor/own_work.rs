@@ -6,22 +6,26 @@
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
     CallId, ContentPart, Error, OwnTurn, OwnerNews, QuestionReply, QuestionRequest, Result,
-    StayOpen, TurnId, WakeTrigger,
+    SessionId, SessionWait, StayOpen, TurnId, WakeTrigger,
 };
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
-use super::{Call, Counted, Idle, off_the_runtime};
+use super::{Call, Counted, Driven, Idle, off_the_runtime};
 use crate::background::Background;
 use crate::events::Emitter;
 use crate::outside::{check_outside_name, fenced};
 use crate::plugins::RedactionBoundary;
 use crate::sealed::Sealed;
 use crate::session::{Approvals, Ids, OwnerAsked as Asked, SessionRefresher, ask_owner};
+
+/// How often a session that waits for another is looked at again.
+const RECHECK: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Shared by a session and the handles of whatever runs inside it. It works from the moment
 /// the session is driven.
@@ -32,6 +36,33 @@ pub(crate) struct OwnWork {
     held: Arc<AtomicUsize>,
     /// How many of a plugin's questions wait for the owner.
     asking: Arc<AtomicUsize>,
+    /// The other sessions of the owner's that it waits for.
+    waits: Arc<Mutex<Vec<Wait>>>,
+}
+
+/// One session that is waited for.
+struct Wait {
+    number: usize,
+    on: SessionWait,
+    /// Ends the wait, which another for the same session does.
+    over: CancellationToken,
+}
+
+/// Has the session wait for another one for as long as this lives.
+pub(crate) struct Waiting {
+    own: OwnWork,
+    number: usize,
+    pub(crate) on: SessionWait,
+    pub(crate) over: CancellationToken,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.own.waits().retain(|wait| wait.number != self.number);
+        if let Some(wired) = self.own.wired.get() {
+            wired.idle.notify.notify_waiters();
+        }
+    }
 }
 
 /// The parts of a driven session that it works with.
@@ -43,6 +74,8 @@ pub(super) struct Wired {
     /// The jobs and agents of the session.
     pub(super) background: Weak<Background>,
     pub(super) refresher: Option<Weak<dyn SessionRefresher>>,
+    /// The session's own driver, from the moment there is one.
+    pub(super) driven: OnceLock<Weak<Driven>>,
 }
 
 impl fmt::Debug for OwnWork {
@@ -64,6 +97,76 @@ impl OwnWork {
         self.held.load(Ordering::Acquire) > 0
     }
 
+    fn waits(&self) -> MutexGuard<'_, Vec<Wait>> {
+        self.waits.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Wait for `session` from now on, in place of a wait for it that began before.
+    pub(crate) fn wait_for(&self, session: SessionId) -> Waiting {
+        static NUMBER: AtomicUsize = AtomicUsize::new(0);
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let on = SessionWait::new(session, crate::rfc3339_millis(std::time::SystemTime::now()));
+        let over = CancellationToken::new();
+        let mut waits = self.waits();
+        waits.retain(|wait| {
+            let is_other = wait.on.session != on.session;
+            if !is_other {
+                wait.over.cancel();
+            }
+            is_other
+        });
+        waits.push(Wait {
+            number,
+            on: on.clone(),
+            over: over.clone(),
+        });
+        drop(waits);
+        Waiting {
+            own: self.clone(),
+            number,
+            on,
+            over,
+        }
+    }
+
+    pub(crate) fn waits_for(&self) -> Vec<SessionWait> {
+        self.waits().iter().map(|wait| wait.on.clone()).collect()
+    }
+
+    pub(crate) fn is_waiting(&self) -> bool {
+        !self.waits().is_empty()
+    }
+
+    /// The driver of the session, unless that has ended.
+    pub(crate) fn driven(&self) -> Result<Arc<Driven>> {
+        let driven = self.wired()?.driven.get().and_then(Weak::upgrade);
+        driven
+            .filter(|driven| !driven.idle.ended())
+            .ok_or_else(over)
+    }
+
+    pub(super) fn is_driven_by(&self, driven: Weak<Driven>) {
+        if let Some(wired) = self.wired.get() {
+            let _ = wired.driven.set(driven);
+        }
+    }
+
+    /// Resolves once the session has ended.
+    pub(crate) async fn ended(&self) {
+        let Some(wired) = self.wired.get() else {
+            return;
+        };
+        loop {
+            let notified = wired.idle.notify.notified();
+            futures::pin_mut!(notified);
+            notified.as_mut().enable();
+            if wired.idle.ended() {
+                return;
+            }
+            let _ = tokio::time::timeout(RECHECK, notified).await;
+        }
+    }
+
     /// Whether a plugin waits for the owner's answer.
     pub(crate) fn is_asking(&self) -> bool {
         self.asking.load(Ordering::Acquire) > 0
@@ -78,7 +181,10 @@ impl OwnWork {
             background.is_some_and(|background| background.has_more_to_say())
                 || wired.idle.at_work().turns > 1
         };
-        self.is_held() || self.is_asking() || self.wired.get().is_some_and(more)
+        self.is_held()
+            || self.is_asking()
+            || self.is_waiting()
+            || self.wired.get().is_some_and(more)
     }
 
     pub(crate) fn stay_open(&self) -> Option<StayOpen> {
@@ -118,6 +224,11 @@ impl OwnWork {
             plugin: turn.plugin,
             cause: redaction.redact_text(&turn.cause),
         };
+        self.queue(input, trigger)
+    }
+
+    /// Queue a turn that begins with `input`, which `trigger` is the cause of.
+    pub(crate) fn queue(&self, input: String, trigger: WakeTrigger) -> Result<TurnId> {
         let Wired {
             calls, idle, ids, ..
         } = self.wired()?;

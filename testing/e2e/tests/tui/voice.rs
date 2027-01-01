@@ -176,8 +176,7 @@ fn wait_for_end(desk: &Desk, surface: &Surface, name: &str) {
     wait_until(surface, &format!("{name} ends"), || !desk.runs(name));
 }
 
-/// Every file below `dir`, less what was there before anyone spoke.
-/// The files in `dir`. A link is left out: those to `servo` itself take a minute to search.
+/// Every file below `dir`. A link is left out: those to `servo` itself take a minute to search.
 fn files(dir: &Path, into: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).expect("a directory").flatten() {
         let path = entry.path();

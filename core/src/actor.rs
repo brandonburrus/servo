@@ -23,7 +23,8 @@ use futures::future::BoxFuture;
 use servo_agent_sdk::BackgroundEntryState;
 use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::protocol::connection::{
-    AskSession, HandoffDraft, HandoffTo, OUTPUT_PART_MOST, OutputPart, SessionAnswer,
+    AskSession, HandoffDraft, HandoffTo, OUTPUT_PART_MOST, OutputPart, SessionAnswer, SessionReply,
+    SessionWaited, TellSession, WaitForSession,
 };
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AnswerResult, Attachment, BTW_PURPOSE, BackgroundProcesses,
@@ -31,9 +32,9 @@ use servo_agent_sdk::{
     ConfigApplied, ContentPart, Delivery, EndReason, Error, Event, EventPayload, EventStream,
     FileDiff, HistoryPage, HostedJob, HostedWork, Input, JobPost, LineOutcome, ModelInfo,
     PluginLine, Provider, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result,
-    RunTerms, SessionDriver, SessionError, SessionHandle, SessionOps, SessionRef, Spawned,
-    SpendingReport, Standing, StartRequest, TurnOutcome, Viewed, WakeTrigger, WatchFrom, Watched,
-    Withdrawal, display_safe,
+    RunTerms, SessionDriver, SessionEnd, SessionError, SessionHandle, SessionOps, SessionRef,
+    SessionWait, Spawned, SpendingReport, Standing, StartRequest, TurnOutcome, Viewed, WakeTrigger,
+    WatchFrom, Watched, Withdrawal, display_safe,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -71,7 +72,7 @@ use crate::spending::Budget;
 use crate::steer::{Accepted, NotTaken, Steering, handed_over, typed_in};
 
 mod held;
-mod own_work;
+pub(crate) mod own_work;
 
 pub use held::Held;
 pub(crate) use own_work::OwnWork;
@@ -632,6 +633,7 @@ pub(crate) fn launch(
             .map(|background| Arc::downgrade(&background))
             .unwrap_or_default(),
         refresher: refresher.clone(),
+        driven: std::sync::OnceLock::new(),
     });
     let watch = Watch {
         own,
@@ -647,6 +649,7 @@ pub(crate) fn launch(
     // the session, so it is supervised where the parent's close and the watcher
     // that answers ctrl-c are polled rather than beside them.
     let attached = session.place().tree.attached_env();
+    let offline = Arc::clone(&session.place().offline);
     let driver = children.spawn_driver(drive(
         session,
         ids,
@@ -681,8 +684,11 @@ pub(crate) fn launch(
         fanout,
         idle,
         watch,
+        telling: tokio::sync::Mutex::new(()),
+        offline,
     });
     let driven: Weak<Driven> = Arc::downgrade(&driver_handle);
+    driver_handle.watch.own.is_driven_by(driven.clone());
     names.skills.load_for(driven);
     let started = Started {
         session: driver_handle.clone(),
@@ -707,7 +713,7 @@ fn reach_owner(session: &Session, approvals: &Arc<Approvals>) -> Attention {
 }
 
 /// A session driven by a task, as the frontend sees it.
-struct Driven {
+pub(crate) struct Driven {
     /// Answered here rather than through the mailbox: the turn that asked is
     /// the one holding the session.
     approvals: Arc<Approvals>,
@@ -739,6 +745,10 @@ struct Driven {
     fanout: Option<Arc<Fanout>>,
     idle: Arc<Idle>,
     watch: Watch,
+    /// Held while a message of another session is taken in.
+    telling: tokio::sync::Mutex<()>,
+    /// Whether the commands of the session have no network for now.
+    offline: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl fmt::Debug for Driven {
@@ -877,6 +887,10 @@ impl SessionRef for Driven {
     fn standing(&self) -> Standing {
         self.watch.standing(|| self.idle.at_work())
     }
+
+    fn waits_for(&self) -> Vec<SessionWait> {
+        self.watch.own.waits_for()
+    }
 }
 
 /// The answer a finished turn gave, with how that answer ended.
@@ -976,6 +990,11 @@ fn check_from(input: &Input) -> Result<()> {
         return Ok(());
     };
     check_outside_name(from)?;
+    if servo_agent_sdk::sending_session(from).is_some() {
+        return Err(Error::Invalid(
+            "text from another session comes by `session send`".to_owned(),
+        ));
+    }
     if input.expand.is_empty() && input.excerpts.is_empty() {
         return Ok(());
     }
@@ -1070,6 +1089,102 @@ impl Driven {
         let call = Call::Send {
             message,
             count,
+            reply,
+        };
+        if self.calls.send(call).is_err() {
+            return Err(gone(&"the session"));
+        }
+        handed_over();
+        match answer.await {
+            Ok(answered) => answered,
+            Err(_) => Err(gone(&"the session")),
+        }
+    }
+
+    /// How messages go between this session and the one called `from`, if they do.
+    fn messages_with(&self, from: &SessionId) -> Option<crate::config::SessionMessages> {
+        let messages = self.aside.get()?.providers?.session_messages();
+        let is_owners = self.hosted.depth() == 0 && self.hosted.automation().is_none();
+        (!messages.is_off() && is_owners && *from != self.hosted.id()).then_some(messages)
+    }
+
+    fn taking<'a>(
+        &'a self,
+        committed: &'a [Event],
+        messages: crate::config::SessionMessages,
+    ) -> crate::others::Taking<'a> {
+        crate::others::Taking {
+            permissions: &self.permissions,
+            posture: self.hosted.sandbox(),
+            denied: self.hosted.read_denied(),
+            committed,
+            limit: messages.limit,
+            offline: &self.offline,
+        }
+    }
+
+    /// The last reply `text` for a session that waited for this one and that `closed` keeps
+    /// from reading something. An error when it could quote that.
+    fn reply_to(
+        &self,
+        closed: &servo_agent_sdk::protocol::connection::ReadLimits,
+        text: &str,
+        message_limit: u64,
+    ) -> Result<SessionReply> {
+        // The other one could write for it.
+        if self.hosted.read_only() {
+            return Err(Error::Invalid("that session is read-only".to_owned()));
+        }
+        let posture = self.hosted.sandbox();
+        let is_confined = posture.as_ref().is_some_and(|posture| posture.sandboxed);
+        let denied = self.hosted.read_denied();
+        let there = crate::others::limits(&self.permissions, denied.clone(), is_confined)?;
+        crate::others::may_be_told(closed, &there)?;
+        let held = crate::others::Held {
+            permissions: &self.permissions,
+            posture,
+            denied,
+            folder: &self.hosted.cwd().unwrap_or_default(),
+            is_offline: self.hosted.is_offline(),
+        };
+        Ok(SessionReply::new(
+            crate::others::cut(text),
+            held.limits()?,
+            crate::others::owner_wrote(&self.said_so_far()),
+            message_limit,
+        ))
+    }
+
+    /// Have a turn read what became of a session that this one waited for. That one's last
+    /// reply is a message, so it is taken in as one, and left out where it cannot be.
+    pub(crate) async fn hear_of(&self, news: crate::others::News) -> Result<()> {
+        // A run of an automation is held to less than the session is.
+        while self.watch.run.get() {
+            if self.idle.ended() {
+                return Err(gone(&self.hosted.id()));
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+        let _taking = self.telling.lock().await;
+        let messages = self.messages_with(&news.from);
+        let committed = self.said_so_far();
+        let taking = messages.map(|messages| self.taking(&committed, messages));
+        let (input, trigger) = news.into_turn(taking.as_ref());
+        self.watch
+            .own
+            .queue(self.hosted.redact_text(&input), trigger)?;
+        Ok(())
+    }
+
+    /// Leave `input` for the turn that runs, or for one of its own.
+    async fn hand_in(&self, input: Input) -> Result<Delivery> {
+        let message = self.accept(input).await?;
+        let (reply, answer) = oneshot::channel();
+        // Counted for the reasons a send is, and let go of when the input is steered, because
+        // the turn it joins holds the one that keeps the session busy.
+        let call = Call::Steer {
+            message,
+            count: Counted::by(&self.idle),
             reply,
         };
         if self.calls.send(call).is_err() {
@@ -1411,9 +1526,6 @@ impl SessionDriver for Driven {
     }
 
     async fn steer(&self, input: Input) -> Result<Delivery> {
-        // Refused and counted for the reasons a send is. The count is let go of when the
-        // input is steered, because the turn it joins holds the one that keeps the session
-        // busy.
         reached_itself(&self.hosted.id())?;
         check_from(&input)?;
         if input.terms.is_some() {
@@ -1421,21 +1533,7 @@ impl SessionDriver for Driven {
                 "a run begins with a turn of its own, so send its message instead".to_owned(),
             ));
         }
-        let message = self.accept(input).await?;
-        let (reply, answer) = oneshot::channel();
-        let call = Call::Steer {
-            message,
-            count: Counted::by(&self.idle),
-            reply,
-        };
-        if self.calls.send(call).is_err() {
-            return Err(gone(&"the session"));
-        }
-        handed_over();
-        match answer.await {
-            Ok(answered) => answered,
-            Err(_) => Err(gone(&"the session")),
-        }
+        self.hand_in(input).await
     }
 
     async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>> {
@@ -1479,6 +1577,60 @@ impl SessionDriver for Driven {
         let denied = self.hosted.read_denied();
         let closed = crate::others::limits(&self.permissions, denied, is_confined)?;
         crate::others::answer(&self.aside, &self.said_so_far(), asked, &closed).await
+    }
+
+    async fn tell_other(&self, told: &TellSession) -> Result<Delivery> {
+        let id = self.hosted.id();
+        reached_itself(&id)?;
+        if self.idle.ended() {
+            return Err(gone(&id));
+        }
+        let messages = self.messages_with(&told.from);
+        let messages = messages.ok_or_else(|| Error::Invalid("it takes no messages".to_owned()))?;
+        if self.watch.run.get() {
+            return Err(Error::Invalid(
+                "a run is at work in it: send the message once that is over".to_owned(),
+            ));
+        }
+        // Two at once must not both find the last place free.
+        let _taking = self.telling.lock().await;
+        let input = crate::others::take_in(told, &self.taking(&self.said_so_far(), messages))?;
+        self.hand_in(input).await
+    }
+
+    async fn wait_for_end(&self, waits: &WaitForSession) -> Result<SessionWaited> {
+        reached_itself(&self.hosted.id())?;
+        let messages = self.messages_with(&waits.from);
+        let messages =
+            messages.ok_or_else(|| Error::Invalid("it can't be waited for".to_owned()))?;
+        let how = loop {
+            let notified = self.idle.notify.notified();
+            futures::pin_mut!(notified);
+            notified.as_mut().enable();
+            let (ended, last) = {
+                let state = self.idle.state();
+                (state.ended, state.last.as_ref().map(|last| last.reason))
+            };
+            if ended || self.standing().finished {
+                break match last {
+                    Some(TurnReason::Error) => SessionEnd::Failed,
+                    Some(TurnReason::Interrupted | TurnReason::Stopped) => SessionEnd::Stopped,
+                    _ => SessionEnd::Finished,
+                };
+            }
+            if waits.at_once {
+                return Ok(SessionWaited::new(SessionEnd::Working, None));
+            }
+            let _ = tokio::time::timeout(RECHECK, notified).await;
+        };
+        let text = self.idle.state().reply.as_ref().map(|it| it.text.clone());
+        let Some(text) = text.filter(|text| !waits.at_once && !text.trim().is_empty()) else {
+            return Ok(SessionWaited::new(how, None));
+        };
+        Ok(match self.reply_to(&waits.closed, &text, messages.limit) {
+            Ok(reply) => SessionWaited::new(how, Some(reply)),
+            Err(why) => SessionWaited::new(how, None).with_left_out(Some(why.to_string())),
+        })
     }
 
     // The same published cell as the context: what the next request carries is
@@ -2007,8 +2159,25 @@ impl Queue {
                     None => Ok(()),
                 }));
         steering.post_on(board.clone());
+        let turns: Arc<Mutex<VecDeque<Pending>>> = Arc::default();
+        let waiting = Arc::downgrade(&turns);
+        board.brought_by(move || {
+            let Some(turns) = waiting.upgrade() else {
+                return false;
+            };
+            let turns = turns.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut sources = turns.iter().map(|pending| &pending.source);
+            sources.any(|source| {
+                matches!(
+                    source,
+                    TurnSource::Developer {
+                        trigger: Some(WakeTrigger::Session { .. })
+                    }
+                )
+            })
+        });
         Self {
-            turns: Arc::default(),
+            turns,
             steering,
             board,
             unrecorded: Arc::default(),

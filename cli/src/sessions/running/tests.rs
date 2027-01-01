@@ -26,6 +26,7 @@ pub(crate) fn host(session: &str, state: HostState) -> HostRecord {
         attended: false,
         automation: false,
         no_messages: false,
+        waits_for: Vec::new(),
         news: None,
     }
 }

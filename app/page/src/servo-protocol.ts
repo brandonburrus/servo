@@ -3253,6 +3253,30 @@ export interface EventSessionQuestioned {
   to: SessionId;
 }
 
+export interface EventSessionHeld {
+  type: "session.held";
+  from: SessionId;
+  /**
+   * The permission mode that the one in `limits` takes the place of, when that is
+   * stricter.
+   */
+  instead_of?: PermissionMode | null;
+  limits: SessionLimits;
+  /** What that session was called then. */
+  title?: string | null;
+}
+
+export interface EventSessionSent {
+  type: "session.sent";
+  to: SessionId;
+}
+
+export interface EventSessionReleased {
+  type: "session.released";
+  /** The permission mode that is in force from here on. */
+  mode: PermissionMode;
+}
+
 export interface EventSessionMoved {
   type: "session.moved";
   /** Where a fork went when it was made. Absent when the owner moved the session. */
@@ -4394,6 +4418,9 @@ export type Event = EventCommon & (
   | EventSessionRenamed
   | EventSessionAsked
   | EventSessionQuestioned
+  | EventSessionHeld
+  | EventSessionSent
+  | EventSessionReleased
   | EventSessionMoved
   | EventForkTaken
   | EventForkUntaken
@@ -7768,7 +7795,8 @@ export type PermissionModeSource =
   | "default"
   | PermissionModeSourceConfig
   | "session"
-  | "parent";
+  | "parent"
+  | "sender";
 
 /** A glob the owner allowed, for a command or for one kind of access to a file. */
 export interface PermissionPattern {
@@ -10445,6 +10473,18 @@ export interface SessionCard {
   text?: CardText | null;
 }
 
+/** How a session stands that another one waits for. */
+export type SessionEnd =
+  /** It has nothing left to do. */
+  | "finished"
+  /** Somebody or something stopped its last turn, or its process ended. */
+  | "stopped"
+  /** Its last turn or its process ended with an error. */
+  | "failed"
+  /** It is not done. Also what this build does not know. */
+  | "working"
+  | NewerWord;
+
 /** An open session is over, or its host is gone. Its handle is good for nothing after. */
 export interface SessionEnded {
   handle: string;
@@ -10460,6 +10500,30 @@ export interface SessionExported {
 
 /** Identifies a session; also its directory name. */
 export type SessionId = string;
+
+/**
+ * The limits of a session, as another one is held to them until its owner writes there.
+ *
+ * Nothing in them loosens anything: they have no `allow` entries, no answers, and nothing that
+ * the owner said.
+ */
+export interface SessionLimits {
+  /** The checkout that relative file entries are read against. */
+  checkout: string;
+  /** Paths that the sandbox closes with all that is below them. */
+  closed?: string[];
+  /** The entries that ask, flag, or refuse. */
+  entries?: PermissionEntry[];
+  mode: PermissionMode;
+  /** What its commands reach of the network. Absent where nothing holds them to it. */
+  network?: NetworkPolicy | null;
+  /** Whether its commands have no network at all for now. */
+  offline?: boolean;
+  /** Whether the commands that only read run without a question. */
+  read_only_commands?: boolean;
+  /** Whether a sandbox confines its commands. */
+  sandboxed?: boolean;
+}
 
 /** One page of the stored sessions. */
 export interface SessionList {
@@ -10491,6 +10555,20 @@ export interface SessionMoved {
 export interface SessionRenamed {
   /** The name as it is kept. */
   title: string;
+}
+
+/**
+ * The last reply of a session that another one waited for. It is a message to that one, so
+ * it comes with what one holds the reader to, as in `TellSession`.
+ */
+export interface SessionReply {
+  /** What the session is held to. */
+  limits: SessionLimits;
+  /** As `TellSession::message_limit`. */
+  message_limit: number;
+  /** When the owner last wrote there, as its log says it. */
+  owner_wrote?: string | null;
+  text: string;
 }
 
 /** A stored session. */
@@ -10599,6 +10677,15 @@ export type SessionStatus =
   /** The last turn ended in a model or store failure. */
   | "error"
   | NewerWord;
+
+/** What came of `WaitForSession`. */
+export interface SessionWaited {
+  how: SessionEnd;
+  /** Why its last reply is left out, when it is. */
+  left_out?: string | null;
+  /** Its last reply, unless it has none or is not done. */
+  reply?: SessionReply | null;
+}
 
 /** What changed among the sessions that run, after `WatchSessions`. */
 export interface SessionsChanged {
@@ -11698,6 +11785,28 @@ export interface TellOwner {
   on: boolean;
 }
 
+/**
+ * Have the session take a message from another one of the owner's. It is in the log before
+ * the answer, holds the session to `limits` until the owner writes there, and approves
+ * nothing. `Steered` says whether the turn that runs reads it.
+ */
+export interface TellSession {
+  /** The session that writes. */
+  from: SessionId;
+  /** What that one is held to. */
+  limits: SessionLimits;
+  /**
+   * The most messages that go between the two without a word from the owner. The lower
+   * one of both sessions counts.
+   */
+  message_limit: number;
+  /** When the owner last wrote there, as its log says it. */
+  owner_wrote?: string | null;
+  text: string;
+  /** What that one is called. */
+  title?: string | null;
+}
+
 /** Look once what an automation would start for. Nothing starts, and nothing counts as seen. */
 export interface TestAutomation {
   /**
@@ -12253,6 +12362,19 @@ export interface VoiceText {
  */
 export interface VoiceWarned {
   warning: Warning;
+}
+
+/**
+ * Wait until the session has nothing left to do, for another one of the owner's that `wake`
+ * has wait for it. A client that leaves takes the wait back.
+ */
+export interface WaitForSession {
+  /** Answer at once with how it stands. */
+  at_once?: boolean;
+  /** What that one may not read. A reply that could quote it is left out. */
+  closed: ReadLimits;
+  /** The session that waits. */
+  from: SessionId;
 }
 
 /** Something that waits for the owner until they open it, as a `PromptAdornment` says. */
@@ -13037,6 +13159,8 @@ export interface SessionCalls {
   "session.handoff.stop": { params: StopHandoff; reply: EmptyResult };
   "session.models": { params: ReadModels; reply: ModelOffers };
   "session.take": { params: ForkTake; reply: EmptyResult };
+  "session.tell": { params: TellSession; reply: Steered };
+  "session.wait": { params: WaitForSession; reply: SessionWaited };
   "set": { params: Set; reply: EmptyResult };
   "shell": { params: RunShell; reply: ShellStarted };
   "slash.cancel": { params: CancelSlash; reply: EmptyResult };
