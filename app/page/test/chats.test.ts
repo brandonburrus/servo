@@ -51,7 +51,9 @@ describe.skipIf(!SERVO)("a chat", { timeout: 30_000 }, () => {
     expect(it.isPanelOpen).toBe(false);
     expect(knownOf(desk).fresh).toMatchObject([{ root: CHATS, name: "Chats" }]);
 
-    // Another window has it too, without the first start.
+    // Another window has it too, without the first start. It reads which sessions are the
+    // app's as it starts, and this one writes that down a moment after it changed.
+    await desk.saveAll();
     const again = await world.desk();
     expect(again.first).toBe(null);
     await until("it is there too", () => again.lists.chats.items.length === 1);
