@@ -9,6 +9,7 @@ import { isShell } from "../model/typed";
 import { MODES, cost, effortName } from "../model/words";
 import { shareOf, tokensFine } from "../model/usage";
 import { GAP, edgesOf } from "./below";
+import { Bar, Coming } from "./Coming";
 import { Icon, Logo, SpaceIcon, Ui } from "./icons";
 import { ModelCard } from "./ModelCard";
 import { Heading, More, Search, useLit } from "./menus";
@@ -57,8 +58,10 @@ const EDGE = 10;
 /** How high the field over a long list is. */
 const FIND = 44;
 
-export function Under({ at, desk, place, offers, load }: {
+export function Under({ at, desk, place, offers, isReading, load }: {
   at: Conversation; desk: Desk; place: Place; offers: Servo.ModelOffers | null; load: () => void;
+  /** The models are asked for, and nothing is known of them yet. */
+  isReading: boolean;
 }) {
   const [open, setOpen] = useState<Kind | null>(null);
   /** Whether the menu of the context is open. */
@@ -153,6 +156,12 @@ export function Under({ at, desk, place, offers, load }: {
   const button = (kind: Kind, className: string, children: ReactNode) => (
     <button type="button" className={`tx ${className}`} aria-label={kind} aria-expanded={open === kind} title={kind} onClick={toggle(kind)}>
       {children}<Icon of="DOWN" />
+    </button>
+  );
+  /** What stands in the place of a button until Servo has said what it shows. */
+  const coming = (kind: Kind, ...wide: number[]) => (
+    <button type="button" className="tx" aria-label={kind} aria-busy disabled>
+      <Coming label={`Reading the ${kind.toLowerCase()}`} style={{ display: "flex", alignItems: "center", gap: 6 }}>{wide.map((w, n) => <Bar key={n} w={w} h={w < 20 ? w : 10} />)}</Coming>
     </button>
   );
   const width = WIDTHS[last];
@@ -259,9 +268,9 @@ export function Under({ at, desk, place, offers, load }: {
         {/* An agent keeps the model and the effort that it was started with. */}
         {inside && info?.model && <span className="tx" title="The model of this agent"><Logo provider={provider} /><span style={{ color: "var(--ink)" }}>{modelName}</span></span>}
         {inside && info?.effort && <span className="tx" title="The effort of this agent">{effortName(info.effort)}</span>}
-        {!inside && button("Model", "", <><Logo provider={provider} /><span style={{ color: "var(--ink)" }}>{modelName}</span></>)}
-        {!inside && efforts.length > 0 && button("Effort", "", effortName(effort ?? "effort"))}
-        {button("Permission mode", "", mode?.[1] ?? "Mode")}
+        {!inside && (isReading ? coming("Model", 14, 92) : button("Model", "", <><Logo provider={provider} /><span style={{ color: "var(--ink)" }}>{modelName}</span></>))}
+        {!inside && (isReading ? coming("Effort", 40) : efforts.length > 0 && button("Effort", "", effortName(effort ?? "effort")))}
+        {home.isModeComing ? coming("Permission mode", 36) : button("Permission mode", "", mode?.[1] ?? "Mode")}
         <span style={{ flex: 1 }} />
         {at.isNew ? (
           button("Project", "tink", <><SpaceIcon icon={space.icon ?? null} color={space.color ?? null} size={15} />{desk.nameOf(at.root)}</>)

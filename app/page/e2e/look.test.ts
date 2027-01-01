@@ -74,3 +74,10 @@ test("in dark, code and the terminal stand on a darker ground than the side pane
     expect(light(own!), `${name}: ${own} on ${panel}`).toBeLessThan(light(panel!));
   }
 });
+
+test("the projects' own icons in the sidebar have a thinner line than all others", async () => {
+  await open("scene=reading");
+  const lines = (css: string) => page.run((css) => [...new Set([...document.querySelectorAll(css)].map((it) => getComputedStyle(it).strokeWidth))], css);
+  expect(await lines(".wsh:not(.chh) .wfo .a path")).toEqual(["1.25px"]);
+  expect(await lines(".wsh.chh .wfo .a path")).toEqual(["1.71px"]);
+});
