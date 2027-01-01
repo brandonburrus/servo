@@ -14,11 +14,6 @@ servo-agent-plugin-context-files = { path = "../plugins/context-files", features
 servo-agent-plugin-sandbox = { path = "../plugins/sandbox", features = ["fuzz"] }
 tempfile = "3"
 
-# Core is most of the nightly build, so it is optimized less. The one target measured
-# both ways, `sse_parser`, ran no slower.
-[profile.release.package.servo-agent-core]
-opt-level = 1
-
 [[bin]]
 name = "sse_parser"
 path = "fuzz_targets/sse_parser.rs"

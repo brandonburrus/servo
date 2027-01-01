@@ -49,10 +49,13 @@ jobs:
       - name: Install cargo-fuzz
         if: steps.cargo-fuzz.outputs.cache-hit != 'true'
         run: cargo install --locked cargo-fuzz@0.13.2
-      # cargo-fuzz compiles a crate in one piece unless told otherwise, and core alone
-      # then takes longer than the whole job may.
+      # The hint leaves a function out until something calls it. The targets call little
+      # of core and its dependencies, and compiling all of it with the sanitizer takes
+      # longer than the whole job may. So does a crate in one piece, cargo-fuzz's default.
       - name: Build
         working-directory: fuzz
+        env:
+          RUSTFLAGS: -Zhint-mostly-unused
         run: cargo +nightly fuzz build --codegen-units 16
       # In an archive, because an artifact does not keep the executable bit.
       - name: Pack the targets
