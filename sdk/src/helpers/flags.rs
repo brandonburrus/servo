@@ -6,14 +6,40 @@
 //! JSON inside a shell.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use serde_json::{Map, Number, Value};
 
-use crate::error::McpError;
+/// A command line that says no arguments, and how to write one that does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Misuse {
+    problem: String,
+    hint: String,
+}
+
+impl Misuse {
+    fn new(problem: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self {
+            problem: problem.into(),
+            hint: hint.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn problem(&self) -> &str {
+        &self.problem
+    }
+
+    #[must_use]
+    pub fn hint(&self) -> &str {
+        &self.hint
+    }
+}
 
 /// What a flag's value is converted to, most specific first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
+#[non_exhaustive]
+pub enum Kind {
     Boolean,
     Integer,
     Number,
@@ -56,7 +82,8 @@ impl Kind {
 
 /// A top-level property of the input schema that can be set with a flag.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Flag {
+#[non_exhaustive]
+pub struct Flag {
     /// The property name, and the flag is `--<name>`.
     pub name: String,
     /// The types its value may be, most specific first.
@@ -71,7 +98,8 @@ pub(crate) struct Flag {
 
 impl Flag {
     /// How help writes the value: `<integer>` or `<open|closed>`.
-    pub(crate) fn placeholder(&self) -> String {
+    #[must_use]
+    pub fn placeholder(&self) -> String {
         match &self.choices {
             Some(choices) => {
                 let words: Vec<String> = choices.iter().map(choice_text).collect();
@@ -96,7 +124,8 @@ fn choice_text(value: &Value) -> String {
 ///
 /// Only top-level properties whose type is a scalar, or an enumeration of scalars,
 /// become flags. `json` is left out because `--json` is the whole-object form.
-pub(crate) fn flags(schema: &Map<String, Value>) -> Vec<Flag> {
+#[must_use]
+pub fn flags(schema: &Map<String, Value>) -> Vec<Flag> {
     let required: Vec<&str> = schema
         .get("required")
         .and_then(Value::as_array)
@@ -148,7 +177,8 @@ pub(crate) fn flags(schema: &Map<String, Value>) -> Vec<Flag> {
 ///
 /// Such a property (an object, an array, an untyped one, or one named `json`) can
 /// still be set through `--json`, but help prints the schema so the model sees it.
-pub(crate) fn has_unflag_reachable_property(schema: &Map<String, Value>) -> bool {
+#[must_use]
+pub fn has_unflag_reachable_property(schema: &Map<String, Value>) -> bool {
     let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
         return false;
     };
@@ -190,18 +220,22 @@ fn scalar_kinds(declared: Option<&Value>) -> Vec<Kind> {
 /// The tool arguments a command line asks for.
 ///
 /// `stdin` is what the caller piped, for `--json -`. An empty line is `{}`.
-pub(crate) fn parse(
+///
+/// # Errors
+///
+/// When the line is not made of the flags of `schema`, or a value does not fit its flag.
+pub fn parse(
     schema: &Map<String, Value>,
     argv: &[String],
     stdin: Option<&[u8]>,
-) -> Result<Map<String, Value>, McpError> {
+) -> Result<Map<String, Value>, Misuse> {
     let offered = flags(schema);
     let mut json: Option<String> = None;
     let mut set: Map<String, Value> = Map::new();
     let mut tokens = argv.iter();
     while let Some(token) = tokens.next() {
         let Some(flag) = token.strip_prefix("--").filter(|flag| !flag.is_empty()) else {
-            return Err(McpError::usage(
+            return Err(Misuse::new(
                 format!("{token} is not a flag"),
                 "arguments are --json '<object>' or --<property> <value>; run with --help for the tool's flags",
             ));
@@ -213,7 +247,7 @@ pub(crate) fn parse(
         let value = match inline {
             Some(value) => value,
             None => tokens.next().cloned().ok_or_else(|| {
-                McpError::usage(
+                Misuse::new(
                     format!("--{name} needs a value"),
                     format!("write --{name} <value> or --{name}=<value>"),
                 )
@@ -221,7 +255,7 @@ pub(crate) fn parse(
         };
         if name == "json" {
             if json.replace(value).is_some() {
-                return Err(McpError::usage(
+                return Err(Misuse::new(
                     "--json was given twice",
                     "give the whole object once",
                 ));
@@ -232,7 +266,7 @@ pub(crate) fn parse(
             return Err(unknown_flag(name, &offered));
         };
         if set.contains_key(name) {
-            return Err(McpError::usage(
+            return Err(Misuse::new(
                 format!("--{name} was given twice"),
                 "give each flag once",
             ));
@@ -240,7 +274,7 @@ pub(crate) fn parse(
         set.insert(name.to_owned(), convert(flag, &value)?);
     }
     match json {
-        Some(_) if !set.is_empty() => Err(McpError::usage(
+        Some(_) if !set.is_empty() => Err(Misuse::new(
             "--json cannot be combined with property flags",
             "put every property in the JSON object, or use only flags",
         )),
@@ -249,16 +283,16 @@ pub(crate) fn parse(
     }
 }
 
-fn whole_object(text: &str, stdin: Option<&[u8]>) -> Result<Map<String, Value>, McpError> {
+fn whole_object(text: &str, stdin: Option<&[u8]>) -> Result<Map<String, Value>, Misuse> {
     let source = if text == "-" {
         let bytes = stdin.filter(|bytes| !bytes.is_empty()).ok_or_else(|| {
-            McpError::usage(
+            Misuse::new(
                 "--json - needs a JSON object on stdin",
                 "pipe it in, for example echo '{}' | mcp-name tool --json -",
             )
         })?;
         String::from_utf8(bytes.to_vec()).map_err(|_| {
-            McpError::usage(
+            Misuse::new(
                 "the JSON on stdin is not UTF-8",
                 "write the object as UTF-8 text",
             )
@@ -268,18 +302,18 @@ fn whole_object(text: &str, stdin: Option<&[u8]>) -> Result<Map<String, Value>, 
     };
     match serde_json::from_str::<Value>(&source) {
         Ok(Value::Object(object)) => Ok(object),
-        Ok(_) => Err(McpError::usage(
+        Ok(_) => Err(Misuse::new(
             "--json must be a JSON object",
             "wrap the arguments in { }",
         )),
-        Err(error) => Err(McpError::usage(
+        Err(error) => Err(Misuse::new(
             format!("--json is not valid JSON: {error}"),
             "check the quoting; single-quote the whole object in the shell",
         )),
     }
 }
 
-fn unknown_flag(name: &str, offered: &[Flag]) -> McpError {
+fn unknown_flag(name: &str, offered: &[Flag]) -> Misuse {
     let hint = if offered.is_empty() {
         "this tool takes no flags; pass its arguments with --json '<object>'".to_owned()
     } else {
@@ -289,17 +323,17 @@ fn unknown_flag(name: &str, offered: &[Flag]) -> McpError {
             .collect();
         format!("this tool takes {}, or --json '<object>'", names.join(", "))
     };
-    McpError::usage(format!("--{name} is not a flag this tool takes"), hint)
+    Misuse::new(format!("--{name} is not a flag this tool takes"), hint)
 }
 
-fn convert(flag: &Flag, text: &str) -> Result<Value, McpError> {
+fn convert(flag: &Flag, text: &str) -> Result<Value, Misuse> {
     if let Some(choices) = &flag.choices {
         return choices
             .iter()
             .find(|choice| choice_text(choice) == text)
             .cloned()
             .ok_or_else(|| {
-                McpError::usage(
+                Misuse::new(
                     format!("--{} does not take {text}", flag.name),
                     format!("it takes one of {}", flag.placeholder()),
                 )
@@ -309,7 +343,7 @@ fn convert(flag: &Flag, text: &str) -> Result<Value, McpError> {
         .iter()
         .find_map(|kind| kind.convert(text))
         .ok_or_else(|| {
-            McpError::usage(
+            Misuse::new(
                 format!(
                     "--{} takes a {}, not {text}",
                     flag.name,
@@ -321,6 +355,55 @@ fn convert(flag: &Flag, text: &str) -> Result<Value, McpError> {
                 ),
             )
         })
+}
+
+/// What a text in the [`help`] of a tool is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Part {
+    /// A flag with what it takes.
+    Head,
+    /// What the schema says of a flag, which is shown on one line.
+    About,
+    Json,
+}
+
+/// The part of a tool's help that says what it takes: its flags, and the whole schema when no
+/// flag reaches a part of that. `show` cuts and escapes what the schema says.
+#[must_use]
+pub fn help(schema: &Map<String, Value>, show: impl Fn(Part, &str) -> String) -> String {
+    let mut out = String::new();
+    let flags = flags(schema);
+    if !flags.is_empty() {
+        out.push_str("\nFlags:\n");
+        let head = |flag: &Flag| {
+            let head = format!("--{} {}", flag.name, flag.placeholder());
+            show(Part::Head, &head)
+        };
+        let heads: Vec<String> = flags.iter().map(head).collect();
+        let widths = heads.iter().map(|head| head.chars().count());
+        let width = widths.max().unwrap_or(0);
+        for (flag, head) in flags.iter().zip(heads) {
+            let mut line = format!("  {head:<width$}");
+            if flag.required {
+                line.push_str("  (required)");
+            }
+            let about = show(Part::About, flag.description.as_deref().unwrap_or_default());
+            if !about.is_empty() {
+                let _ = write!(line, "  {about}");
+            }
+            let _ = writeln!(out, "{}", line.trim_end());
+        }
+    }
+    if has_unflag_reachable_property(schema) {
+        let whole = Value::Object(schema.clone());
+        let _ = write!(
+            out,
+            "\nInput schema:\n{}\n",
+            show(Part::Json, &format!("{whole:#}"))
+        );
+    }
+    out
 }
 
 #[cfg(test)]

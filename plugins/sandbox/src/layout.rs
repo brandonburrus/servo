@@ -5,12 +5,12 @@ use std::path::{Component, Path, PathBuf};
 use crate::ahead::Followed;
 use crate::caches::Caches;
 use servo_agent_sdk::{
-    AUTOMATIONS_CHECKS, CACHE_DIR, CHATS_DIR, CONFIG_FILE, CURSOR_MCP_FILE, Error, ExecutorContext,
-    GIT_STEERS, HOME_PROTECTED, HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR,
-    PROJECT_FILES, ReadScope, Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SERVO_HOME_READABLE,
-    SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSION_WRITABLE_DIRS, SESSIONS_DIR,
-    SSH_DIR, SSH_READABLE, TURN_LOCK_FILE, WIDGET_STATE_DIR, WORKTREES_DIR, follow_links,
-    lock_beside,
+    AUTOMATIONS_CHECKS, BIN_DIR, CACHE_DIR, CHATS_DIR, CONFIG_FILE, CURSOR_MCP_FILE, Error,
+    ExecutorContext, GIT_STEERS, HOME_PROTECTED, HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX,
+    OUTPUTS_DIR, PLUGIN_STATE_DIR, PROJECT_FILES, ReadScope, Result, SERVO_HOME_DIR,
+    SERVO_HOME_PROTECTED, SERVO_HOME_READABLE, SESSION_STATE_DIRS, SESSION_STATE_FILES,
+    SESSION_TMP_DIR, SESSION_WRITABLE_DIRS, SESSIONS_DIR, SSH_DIR, SSH_READABLE, TURN_LOCK_FILE,
+    WIDGET_STATE_DIR, WORKTREES_DIR, follow_links, lock_beside,
 };
 
 /// The paths one session's profiles name, resolved from its context.
@@ -54,10 +54,48 @@ pub(crate) struct Only {
     pub(crate) paths: Vec<PathBuf>,
     /// The links that lead to them.
     pub(crate) links: Vec<PathBuf>,
+    /// What of the session's own folder can be read.
+    pub(crate) of_session: Vec<PathBuf>,
+    /// Whether commands work in the workspace and call the commands of the session, and do not
+    /// only write their temporary files.
+    pub(crate) in_workspace: bool,
 }
 
 impl Only {
-    fn new(reads: &[PathBuf]) -> Self {
+    /// What `context` lets commands read, when that is a list.
+    fn of(
+        context: &ExecutorContext,
+        (workspace, session, servo_home): (&PathBuf, Option<&PathBuf>, Option<&PathBuf>),
+        writable: &[PathBuf],
+    ) -> Option<Self> {
+        match &context.reads {
+            ReadScope::Only(reads) => {
+                let mut only = Self::new(reads);
+                only.of_session.extend(session.cloned());
+                Some(only)
+            }
+            ReadScope::Workspace(reads) => {
+                let work = [workspace.clone()];
+                let mut only = Self::new(reads.iter().chain(&work).chain(writable));
+                let shown = [OUTPUTS_DIR, BIN_DIR];
+                only.of_session.extend(
+                    session
+                        .iter()
+                        .flat_map(|dir| shown.map(|name| dir.join(name))),
+                );
+                // One that is in the Servo home is closed with that, and only a writable one is
+                // opened again as such.
+                let in_home = servo_home.and_then(|home| own_folder(workspace, home));
+                only.of_session
+                    .extend(in_home.filter(|_| context.read_only));
+                only.in_workspace = true;
+                Some(only)
+            }
+            _ => None,
+        }
+    }
+
+    fn new<'a>(reads: impl IntoIterator<Item = &'a PathBuf>) -> Self {
         let mut only = Self::default();
         for path in reads {
             let (path, links) = follow_links(path);
@@ -531,6 +569,10 @@ impl Layout {
         let own_session = context.session_dir.as_ref().map(|path| normalized(path));
         let (history, project) = if context.read_only {
             (Vec::new(), project_roots(&workspace))
+        } else if matches!(context.reads, ReadScope::Workspace(_)) {
+            // Whoever writes in the workspace is a stranger, who can write a repository there
+            // that points anywhere.
+            (Vec::new(), Vec::new())
         } else {
             (linked_worktree_writes(&workspace), Vec::new())
         };
@@ -550,6 +592,20 @@ impl Layout {
                 let path = session.join(name);
                 write_denied.push(path.clone());
                 push_entry_with_ancestors(&mut write_denied_entries, &path);
+            }
+        }
+        // What is read besides the workspace can be inside of it. The next session reads that
+        // again, and must find the same there.
+        if let ReadScope::Workspace(reads) = &context.reads {
+            for read in reads {
+                let (path, links) = follow_links(read);
+                let within = links.into_iter().chain([path.clone()]);
+                for place in within.filter(|place| place.starts_with(&workspace)) {
+                    push_entry_with_ancestors(&mut write_denied_entries, &place);
+                }
+                if path.starts_with(&workspace) {
+                    write_denied.push(path);
+                }
             }
         }
         if let Some(home) = &context.home {
@@ -623,6 +679,11 @@ impl Layout {
         if let Some(parent) = workspace.parent() {
             push_entry_with_ancestors(&mut write_denied_entries, parent);
         }
+        // Closed as a whole where a list says what can be read, and what is open in it is named.
+        let in_workspace = matches!(context.reads, ReadScope::Workspace(_));
+        let closed_home = servo_home.as_ref().filter(|_| in_workspace);
+        let closed_home = closed_home.map(|home| normalized(home));
+        protected.extend(closed_home.clone());
         write_denied.dedup();
         write_denied_entries.sort();
         write_denied_entries.dedup();
@@ -644,10 +705,11 @@ impl Layout {
                 sessions_root,
                 own_of(AUTOMATIONS_CHECKS),
                 own_of(WIDGET_STATE_DIR),
+                closed_home,
             ];
             // What can read only a list writes nothing but its temporary files.
             let own = match context.reads {
-                ReadScope::Only(_) => &[SESSION_TMP_DIR],
+                ReadScope::Only(_) | ReadScope::Workspace(_) => &[SESSION_TMP_DIR],
                 _ => SESSION_WRITABLE_DIRS,
             };
             for name in own {
@@ -689,6 +751,11 @@ impl Layout {
         let caches = Caches::new(context, servo_home.as_deref());
         writable.extend(caches.own.clone());
         writable.dedup();
+        let only = Only::of(
+            context,
+            (&workspace, own_session.as_ref(), servo_home.as_ref()),
+            &writable,
+        );
         let mut write_denied_patterns = git_write_patterns(&workspace);
         write_denied_patterns.extend(project_file_pattern(&workspace));
         let own_locks: Vec<PathBuf> = own_session
@@ -723,10 +790,7 @@ impl Layout {
             write_denied_entries,
             write_denied_patterns,
             locks,
-            only: match &context.reads {
-                ReadScope::Only(reads) => Some(Only::new(reads)),
-                _ => None,
-            },
+            only,
         }
     }
 }

@@ -5,7 +5,7 @@ import { useStore } from "../model/store";
 import { Icon } from "./icons";
 import { useCopy } from "./Parts";
 import { Rich } from "./Rich";
-import { Told } from "./Rows";
+import { Told } from "./Told";
 
 /**
  * A question beside the conversation, in a column of its own at the right. Without room for one it covers the side panel, or when it

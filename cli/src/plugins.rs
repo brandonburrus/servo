@@ -77,13 +77,17 @@ pub(crate) const SIMPLE_NOTICE: &str =
 /// The settings of a `--simple` start: every plugin off but those of [`SIMPLE`], the ones
 /// that register a provider, and those in `needed`, which another option uses.
 pub(crate) fn simple(needed: &[&str]) -> Vec<ConfigOverride> {
+    others(&[&SIMPLE, needed].concat())
+}
+
+/// The settings that turn every plugin off but those in `kept` and the ones that register a
+/// provider.
+pub(crate) fn others(kept: &[&str]) -> Vec<ConfigOverride> {
     builtins()
         .iter()
         .filter_map(|plugin| {
             let id = plugin.manifest().id.to_string();
-            let kept = SIMPLE.contains(&id.as_str())
-                || needed.contains(&id.as_str())
-                || registers_provider(plugin.as_ref(), &id);
+            let kept = kept.contains(&id.as_str()) || registers_provider(plugin.as_ref(), &id);
             (!kept).then(|| ConfigOverride {
                 key: vec![id, "disabled".to_owned()],
                 value: Value::Bool(true),
@@ -579,7 +583,12 @@ pub(crate) fn register(
     sources: &Sources,
     load: Load,
 ) -> Result<PluginSet, PluginError> {
-    register_from(&builtins(), settings, pricing, sources, load)
+    let mut plugins = builtins();
+    // First, so that the program's own commands lead the list.
+    if let Some(agent) = &sources.agent {
+        plugins.insert(0, crate::described::plugin(agent));
+    }
+    register_from(&plugins, settings, pricing, sources, load)
 }
 
 /// Check plugin settings a config edit would produce: every plugin's own

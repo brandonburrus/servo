@@ -54,6 +54,8 @@ pub(crate) struct Surroundings {
     pub(crate) confined: bool,
     /// The commands this session hosts, by name.
     pub(crate) hosted: Arc<BTreeMap<String, Arc<dyn Command>>>,
+    /// Whether a program offered them to the model, which needs no yes to call one then.
+    pub(crate) offered: bool,
     /// The named shell it runs in.
     pub(crate) shell: Option<InShell>,
 }
@@ -555,6 +557,22 @@ impl<'a> Check<'a> {
                 .is_some_and(|verb| matches!(verb, "start" | "send"))
     }
 
+    /// Whether a command is one that a program offered to the model, and does nothing else. A
+    /// word that is known only once the line runs is held to the rules when it is invoked.
+    fn is_offered(&self, command: &LineCommand, words: &[Option<String>]) -> bool {
+        let named = |hosted: &Arc<dyn Command>| {
+            let words = words[1..].iter().cloned().map(Option::unwrap_or_default);
+            hosted.starts(&words.collect::<Vec<_>>()).is_none()
+        };
+        self.around.offered
+            && command.quiet
+            && self.is_servos(command)
+            && !self.around.commands_altered()
+            && !self.tools.on_changed_path()
+            && !crate::plugins::is_shell_word(command.name())
+            && self.around.hosted.get(command.name()).is_some_and(named)
+    }
+
     /// Whether the line gives a function the name of a command it then uses. What
     /// is said about the command would not be about what runs.
     fn shadowed(&self) -> bool {
@@ -588,7 +606,7 @@ impl<'a> Check<'a> {
         };
         let mut git_reads = false;
         if matches!(cause, PermissionCause::Mode { .. }) {
-            if self.only_hands_on(command) {
+            if self.only_hands_on(command) || self.is_offered(command, &words) {
                 examined.allow(self.policy.allowance(AllowedBy::Mode));
                 return;
             }

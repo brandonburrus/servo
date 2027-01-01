@@ -33,6 +33,8 @@ const SETTINGS: [PageId, string, string][] = [
   ["browser", "Browser", "Sites, cookies, on and off"],
   ["models", "Models", "Defaults, backup"], ["providers", "Providers", "Keys, sign in"],
   ["permissions", "Permissions", "Rules, modes, reviewer"], ["budgets", "Budgets", "Limits on cost and turns"], ["github", "GitHub", "Sign in, repositories"],
+  ["widgets", "Widgets", "Yours, and where each stands"], ["agents", "Agents", "Yours, and how many at once"], ["plugins", "Plugins", "What is on"],
+  ["mcp", "MCP servers", "Tools from other programs"], ["storage", "Storage", "Limits, largest sessions"],
 ];
 
 /** What `⌘K` finds: sessions, what was said in them, files, commands, and settings. */

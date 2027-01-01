@@ -23,7 +23,7 @@ use crate::{memory, sessions, usage};
 /// The programs of the system and what they are made of. A widget can start any of them, in
 /// the same sandbox.
 #[cfg(target_os = "macos")]
-const SYSTEM: [&str; 20] = [
+pub(crate) const SYSTEM: [&str; 20] = [
     "/bin",
     "/sbin",
     "/usr/bin",
@@ -47,7 +47,7 @@ const SYSTEM: [&str; 20] = [
 ];
 /// The sandbox of Linux has them in every view.
 #[cfg(not(target_os = "macos"))]
-const SYSTEM: [&str; 0] = [];
+pub(crate) const SYSTEM: [&str; 0] = [];
 
 /// When a program last changed, where it is, and what it needs.
 type Program = (Option<SystemTime>, PathBuf, Needs);

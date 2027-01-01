@@ -65,9 +65,28 @@ pub(crate) const CLOSED_SYSTEM: &str = "\
 (allow file-read-metadata (literal \"/private/var\") (literal \"/private/var/db\"))
 ";
 
+/// What a shell opens besides, such as for the output of one command as a file of another.
+const CLOSED_STREAMS: &str = "\
+(allow file-read* (literal \"/dev\") (subpath \"/dev/fd\") (literal \"/dev/zero\"))
+(allow file-read* (literal \"/dev/stdin\") (literal \"/dev/stdout\") (literal \"/dev/stderr\"))
+";
+
 pub(crate) fn quote(value: &str) -> String {
     let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
     format!("\"{escaped}\"")
+}
+
+/// Say `verb` of `operation` on what `filter` makes of `path`, in a profile. A refusal is logged
+/// as `tagged` says.
+fn rule(out: &mut String, tagged: &str, verb: &str, operation: &str, filter: &str, path: &Path) {
+    if let Some(text) = path.to_str() {
+        let tagged = match verb {
+            "deny" => format!(" {tagged}"),
+            _ => String::new(),
+        };
+        let text = quote(text);
+        out.push_str(&format!("({verb} {operation} ({filter} {text}){tagged})\n"));
+    }
 }
 
 /// Every folder above `paths`, once each, since each rule adds to what a spawn
@@ -95,6 +114,35 @@ pub(crate) struct Own<'a> {
     pub(crate) offline: bool,
 }
 
+/// The way to the session's `socket`, for the commands that it brings.
+fn to_session(socket: &str, tagged: &str) -> String {
+    let mut out = String::new();
+    let path = socket.trim();
+    out.push_str(&format!(
+        "(deny file-write* (literal {}) {tagged})\n",
+        quote(path)
+    ));
+    if let Some(parent) = Path::new(path).parent()
+        && parent != Path::new("/")
+        && is_shared_temp(parent)
+        && let Some(parent) = parent.to_str()
+    {
+        out.push_str(&format!(
+            "(deny file-write* (subpath {}) {tagged})\n",
+            quote(parent)
+        ));
+        out.push_str(&format!(
+            "(deny file-write* (literal {}) {tagged})\n",
+            quote(parent)
+        ));
+    }
+    out.push_str(&format!(
+        "(allow network-outbound (remote unix-socket (path {})))\n",
+        quote(path)
+    ));
+    out
+}
+
 impl Profile {
     /// The profile of one spawn: every refusal is logged with `tag`, and
     /// `grant` adds to what the policy allows without lifting a protection.
@@ -113,7 +161,7 @@ impl Profile {
         } = own;
         let tagged = format!("(with message {})", quote(tag));
         if let Some(only) = &self.layout.only {
-            return self.closed(only, &tagged);
+            return self.closed(only, socket, &tagged, offline);
         }
         let open = !offline
             && matches!(
@@ -235,32 +283,7 @@ impl Profile {
                 ));
             }
         }
-        for path in &self.layout.write_denied {
-            if let Some(text) = path.to_str() {
-                let mut filter = format!("(subpath {})", quote(text));
-                // An exception in the deny itself, not a later allow, which would
-                // also lift every other rule about what the worktree holds.
-                let held = self.layout.own_folder.iter().chain(&self.layout.opened);
-                let held: String = held
-                    .filter(|folder| folder.starts_with(path))
-                    .filter_map(|folder| folder.to_str())
-                    .map(|folder| format!(" (require-not (subpath {}))", quote(folder)))
-                    .collect();
-                if !held.is_empty() {
-                    filter = format!("(require-all {filter}{held})");
-                }
-                // A hard link would be a name of the same file that no rule here matches.
-                out.push_str(&format!("(deny file-write* file-link {filter} {tagged})\n"));
-            }
-        }
-        for path in &self.layout.write_denied_entries {
-            if let Some(text) = path.to_str() {
-                out.push_str(&format!(
-                    "(deny file-write* (literal {}) {tagged})\n",
-                    quote(text)
-                ));
-            }
-        }
+        self.deny_writes(&mut out, &tagged);
         let own_cache = own_cache.filter(|_| !offline);
         // The session's private scratch, and what a plugin's own process may write of its
         // state, are carved out of the whole-home and coarse parent protections.
@@ -351,29 +374,7 @@ impl Profile {
             }
         }
         if let Some(socket) = socket {
-            let path = socket.trim();
-            out.push_str(&format!(
-                "(deny file-write* (literal {}) {tagged})\n",
-                quote(path)
-            ));
-            if let Some(parent) = Path::new(path).parent()
-                && parent != Path::new("/")
-                && is_shared_temp(parent)
-                && let Some(parent) = parent.to_str()
-            {
-                out.push_str(&format!(
-                    "(deny file-write* (subpath {}) {tagged})\n",
-                    quote(parent)
-                ));
-                out.push_str(&format!(
-                    "(deny file-write* (literal {}) {tagged})\n",
-                    quote(parent)
-                ));
-            }
-            out.push_str(&format!(
-                "(allow network-outbound (remote unix-socket (path {})))\n",
-                quote(path)
-            ));
+            out.push_str(&to_session(socket, &tagged));
         }
         if open || (!offline && self.policy.mode == NetworkMode::Open) {
             out.push_str(&format!(
@@ -416,6 +417,36 @@ impl Profile {
         out
     }
 
+    /// Refuse writes to what no command may write, whatever was opened before.
+    fn deny_writes(&self, out: &mut String, tagged: &str) {
+        for path in &self.layout.write_denied {
+            if let Some(text) = path.to_str() {
+                let mut filter = format!("(subpath {})", quote(text));
+                // An exception in the deny itself, not a later allow, which would
+                // also lift every other rule about what the worktree holds.
+                let held = self.layout.own_folder.iter().chain(&self.layout.opened);
+                let held: String = held
+                    .filter(|folder| folder.starts_with(path))
+                    .filter_map(|folder| folder.to_str())
+                    .map(|folder| format!(" (require-not (subpath {}))", quote(folder)))
+                    .collect();
+                if !held.is_empty() {
+                    filter = format!("(require-all {filter}{held})");
+                }
+                // A hard link would be a name of the same file that no rule here matches.
+                out.push_str(&format!("(deny file-write* file-link {filter} {tagged})\n"));
+            }
+        }
+        for path in &self.layout.write_denied_entries {
+            if let Some(text) = path.to_str() {
+                out.push_str(&format!(
+                    "(deny file-write* (literal {}) {tagged})\n",
+                    quote(text)
+                ));
+            }
+        }
+    }
+
     /// The way to the broker, when the policy has one.
     fn to_broker(&self) -> String {
         let port = self.broker_port;
@@ -425,9 +456,10 @@ impl Profile {
         })
     }
 
-    /// The profile of a spawn that can read `only` that, and write only its temporary files.
-    /// Nothing is granted to one, and it reaches no host but through the broker.
-    fn closed(&self, only: &Only, tagged: &str) -> String {
+    /// The profile of a spawn that can read `only` that, and write its temporary files and, when
+    /// that is where it works, the workspace. Nothing is granted to one, and it reaches no host
+    /// but through the broker.
+    fn closed(&self, only: &Only, socket: Option<&str>, tagged: &str, offline: bool) -> String {
         let mut out = format!(
             "(version 1)\n\
              (deny default {tagged})\n\
@@ -454,49 +486,88 @@ impl Profile {
             ));
         }
         out.push_str(CLOSED_SYSTEM);
-        let mut rule = |verb: &str, operation: &str, filter: &str, path: &Path| {
-            if let Some(text) = path.to_str() {
-                let tagged = match verb {
-                    "deny" => format!(" {tagged}"),
-                    _ => String::new(),
-                };
-                out.push_str(&format!(
-                    "({verb} {operation} ({filter} {}){tagged})\n",
-                    quote(text)
-                ));
-            }
-        };
+        if only.in_workspace {
+            out.push_str(CLOSED_STREAMS);
+        }
+        let own_folder = self.layout.own_folder.iter();
+        let opened: Vec<&PathBuf> = own_folder.filter(|_| only.in_workspace).collect();
+        let works_in = self.layout.writable.iter().filter(|_| only.in_workspace);
+        let works_in: Vec<&PathBuf> = works_in.collect();
         for path in &only.paths {
-            rule("allow", "file-read*", "subpath", path);
+            rule(&mut out, tagged, "allow", "file-read*", "subpath", path);
         }
         for link in &only.links {
-            rule("allow", "file-read*", "literal", link);
+            rule(&mut out, tagged, "allow", "file-read*", "literal", link);
+        }
+        for path in &works_in {
+            rule(&mut out, tagged, "allow", "file-write*", "subpath", path);
         }
         let kept = self.layout.protected.iter().chain(&self.layout.readable);
         for path in kept.chain(&self.layout.read_deny) {
-            rule("deny", "file-read*", "subpath", path);
+            rule(&mut out, tagged, "deny", "file-read*", "subpath", path);
+            if only.in_workspace {
+                rule(&mut out, tagged, "deny", "file-write*", "subpath", path);
+            }
         }
-        if let Some(path) = &self.layout.own_session {
-            rule("allow", "file-read*", "subpath", path);
+        if only.in_workspace {
+            self.deny_writes(&mut out, tagged);
+        }
+        for path in &opened {
+            rule(&mut out, tagged, "allow", "file-read*", "subpath", path);
+            rule(
+                &mut out,
+                tagged,
+                "allow",
+                "file-write* file-link",
+                "subpath",
+                path,
+            );
+        }
+        for path in &only.of_session {
+            rule(&mut out, tagged, "allow", "file-read*", "subpath", path);
         }
         for path in &self.layout.scratch {
-            rule("allow", "file-read*", "subpath", path);
-            rule("allow", "file-write*", "subpath", path);
+            rule(&mut out, tagged, "allow", "file-read*", "subpath", path);
+            rule(&mut out, tagged, "allow", "file-write*", "subpath", path);
             // Not to be moved, or swapped for a link that the next spawn would follow.
-            rule("deny", "file-write*", "literal", path);
+            rule(&mut out, tagged, "deny", "file-write*", "literal", path);
+        }
+        if only.in_workspace {
+            for path in &opened {
+                rule(&mut out, tagged, "deny", "file-write*", "literal", path);
+            }
+            for pattern in &self.layout.write_denied_patterns {
+                let pattern = quote(pattern);
+                out.push_str(&format!("(deny file-write* (regex {pattern}) {tagged})\n"));
+            }
         }
         // A program looks up each folder above the file that it opens. That one is there says
         // nothing of what it holds.
         let named = only.paths.iter().chain(&only.links);
-        let named = named.chain(&self.layout.own_session);
+        let named = named.chain(&only.of_session).chain(opened);
         for folder in folders_above(named.chain(&self.layout.scratch)) {
-            rule("allow", "file-read-metadata", "literal", folder);
+            rule(
+                &mut out,
+                tagged,
+                "allow",
+                "file-read-metadata",
+                "literal",
+                folder,
+            );
         }
         for pattern in &self.layout.locks {
             let pattern = quote(pattern);
             out.push_str(&format!("(deny file-read* (regex {pattern}) {tagged})\n"));
+            if only.in_workspace {
+                out.push_str(&format!("(deny file-write* (regex {pattern}) {tagged})\n"));
+            }
         }
-        out.push_str(&self.to_broker());
+        if let Some(socket) = socket.filter(|_| only.in_workspace) {
+            out.push_str(&to_session(socket, tagged));
+        }
+        if !offline || !only.in_workspace {
+            out.push_str(&self.to_broker());
+        }
         out
     }
 }

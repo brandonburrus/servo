@@ -1140,6 +1140,10 @@ impl SessionDriver for RemoteSession {
         self.interrupt_as(Interrupt::default()).await
     }
 
+    async fn interrupt_run(&self) -> Result<()> {
+        self.interrupt_as(Interrupt::default().with_run(true)).await
+    }
+
     async fn wait_idle(&self) -> Result<TurnOutcome> {
         let mut seen = self.seen.subscribe();
         let seen = seen

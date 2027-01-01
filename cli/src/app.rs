@@ -17,6 +17,7 @@ pub(crate) use following::InForce;
 
 use crate::args::Fail;
 use crate::blocking::block_on;
+use crate::described::Offered;
 use crate::hint;
 use crate::plugins;
 use crate::verbs::{Load, Needs, Owner, Verb};
@@ -25,17 +26,17 @@ use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
     Emitter, HeldExecutors, Hold, Holding, HostBlock, IndexEntry, KeySource, LoadedConfig,
     LocalExecutor, Offline, PermissionsConfig, PluginError, PluginSet, ProjectConfigPolicy,
-    ProjectWalk, Prompt, PromptSetup, ReadLimitsIn, RedactionBoundary, ReviewSource, RunTrust,
-    Said, Shell, ShellSettings, Sources, TuiConfig, closing, given_server_secrets,
+    ProjectWalk, Prompt, PromptSetup, Reach, ReadLimitsIn, RedactionBoundary, ReviewSource,
+    RunTrust, Said, Shell, ShellSettings, Sources, TuiConfig, closing, given_server_secrets,
     load_permissions_config, load_tui_config, render_with_blocks,
 };
 use servo_agent_sdk::packages::{PackageWarning, Packages};
 use servo_agent_sdk::protocol::connection::ReadLimits;
 use servo_agent_sdk::{
-    AuditSink, BrowserLink, BuildInfo, ClosedFiles, CommittedPayload, GivenServers, HostContext,
-    ModelNames, NetworkDenial, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict,
-    ProjectApproval, PromptEnv, SecretStore, SessionId, SpendLimit, TextRedactor, Warning,
-    resolve_links,
+    AuditSink, BrowserLink, BuildInfo, ClosedFiles, CommittedPayload, GivenAgent, GivenServers,
+    HostContext, ModelNames, NetworkDenial, PathMatcher, PathPlaces, PermissionAccess,
+    PermissionVerdict, ProjectApproval, PromptEnv, SecretStore, SessionId, SpendLimit,
+    TextRedactor, Warning, resolve_links,
 };
 
 /// What the command line says about every config read of this process, which the
@@ -56,6 +57,9 @@ pub(crate) struct Given {
     /// Whether an app has a browser for it.
     #[serde(default)]
     pub(crate) browser: BrowserLink,
+    /// The agent that a program described, which is then all the config there is.
+    #[serde(default)]
+    pub(crate) agent: Option<GivenAgent>,
 }
 
 impl From<Vec<ConfigOverride>> for Given {
@@ -67,6 +71,7 @@ impl From<Vec<ConfigOverride>> for Given {
             simple: false,
             servers: GivenServers::default(),
             browser: BrowserLink::default(),
+            agent: None,
         }
     }
 }
@@ -296,8 +301,8 @@ fn installed_packages(sources: &Sources, host: &HostContext) -> Packages {
     let Some(home) = host.servo_home() else {
         return Packages::default();
     };
-    // A simple start has nothing of an Agent Plugin.
-    if sources.simple() {
+    // A simple start has nothing of an Agent Plugin, and neither has the agent of a program.
+    if sources.simple() || sources.agent.is_some() {
         return Packages::default();
     }
     let config = match servo_agent_core::load_packages_config(sources) {
@@ -345,7 +350,9 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
     let mut host = HostContext::new()
         .with_cwd(&sources.cwd)
         .with_build_info(build);
-    if let Some(home) = sources.env.get("HOME").filter(|home| !home.is_empty()) {
+    // What the owner keeps there is not for the agent of a program.
+    let own = sources.env.get("HOME").filter(|_| sources.agent.is_none());
+    if let Some(home) = own.filter(|home| !home.is_empty()) {
         let home = PathBuf::from(home);
         host = host.with_home(crate::sessions::absolute_home(&home).unwrap_or(home));
     }
@@ -356,6 +363,7 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
         host = host.with_servo_home(servo_home);
     }
     match sources.review() {
+        _ if sources.agent.is_some() => {}
         _ if sources.in_chats() => host = host.with_chat(),
         Ok(review) => {
             let root = review.content().root();
@@ -396,6 +404,9 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
     let packages = installed_packages(sources, &host);
     let programs = crate::program::found(sources.env.get("PATH"), &host);
     let closed = closed_files(sources, host.project_root());
+    if let Some(agent) = &sources.agent {
+        host = host.with_extension(agent.clone());
+    }
     host.with_extension(packages)
         .with_extension(programs)
         .with_extension(closed)
@@ -507,7 +518,8 @@ pub(crate) fn prepare_from(
     let redaction = plugins
         .redaction()
         .with_seeds(config.credential_values_from_env(&sources.env))
-        .with_seeds(given_server_secrets(&sources.given_servers));
+        .with_seeds(given_server_secrets(&sources.given_servers))
+        .with_seeds(sources.agent.iter().flat_map(crate::described::secrets));
     redaction.withhold(config.secret_env_names());
     let secret_env = plugins.contributions().secret_env();
     redaction.withhold(secret_env.iter().cloned());
@@ -616,7 +628,12 @@ pub(crate) fn sources_at(
     policy: ProjectConfigPolicy,
     overrides: &Given,
 ) -> Result<Sources, Fail> {
-    Ok(with_cwd(process_sources().map_err(fail_from)?, cwd)
+    let sources = with_cwd(process_sources().map_err(fail_from)?, cwd);
+    if let Some(agent) = &overrides.agent {
+        let sources = crate::described::sources(sources, agent)?;
+        return Ok(sources.with_given_servers(overrides.servers.clone()));
+    }
+    Ok(sources
         .with_project_config(policy)
         .with_simple(overrides.simple)
         .with_overrides(&overrides.overrides)
@@ -822,6 +839,14 @@ pub(crate) struct Reader {
 }
 
 impl Prepared {
+    /// What a line of `bash` can run in a session of this config, and in its agents.
+    pub(crate) fn reach(&self) -> Reach {
+        match self.overrides.agent {
+            Some(_) => Reach::Offered,
+            None => Reach::Any,
+        }
+    }
+
     /// The prompt, rendered for a workspace other than this process's.
     ///
     /// A resumed session keeps the directory it was started in, so the prompt it
@@ -855,7 +880,12 @@ impl Prepared {
         // What the index lists is what the child's socket hosts, not what it asked
         // for: a command the index advertises but the dispatcher did not install is
         // an invitation to a failure the child cannot see coming.
-        let index = with_program(self.plugins.index_of(reader.owner, hosted));
+        let index = self.plugins.index_of(reader.owner, hosted);
+        let index = match self.reach() {
+            Reach::Any => with_program(index),
+            // Nobody it talks to has to know of Servo.
+            Reach::Offered => index,
+        };
         block_on(render_with_blocks(
             &env_for(cwd, &index).with_step(reader.step),
             self.plugins.contributions(),
@@ -866,6 +896,7 @@ impl Prepared {
                 added,
                 output_instructions: self.config.session.output_instructions.as_deref(),
                 bare: reader.bare,
+                reach: self.reach(),
             },
         ))
     }
@@ -1050,6 +1081,15 @@ impl Prepared {
     ) -> Shell {
         let mut settings = ShellSettings::from_config(&self.config, workspace);
         settings.home = user_home(&self.env);
+        let agent = self.overrides.agent.as_ref();
+        // Its home is a folder that the sandbox closes.
+        if agent.is_some_and(|agent| Offered::of(agent).has_sandbox())
+            && let Some(temporary) = session.map(servo_agent_core::OpenSession::temp_dir)
+        {
+            let home = temporary.display().to_string();
+            settings.extra_env.push(("HOME".to_owned(), home));
+            settings.home = Some(temporary);
+        }
         settings.outputs_dir = session.map(servo_agent_core::OpenSession::outputs_dir);
         settings.guard_dir = session.map(servo_agent_core::OpenSession::run_dir);
         // `$SESSION` is the directory those two live in: a result names a spilled
@@ -1118,8 +1158,17 @@ impl Prepared {
             .executor_context_with_redaction(workspace, session, emitter, boundary)
             .with_file_rules(held.file_rules)
             .with_read_only(held.read_only);
+        let context = match &self.overrides.agent {
+            Some(agent) => crate::described::shell::held(context, agent.described()),
+            None => context,
+        };
         let mode = &self.config.sandbox.mode;
-        let first = create_executor(&self.plugins, mode, &context)?;
+        let first = create_executor(&self.plugins, mode, &context);
+        // The program that described the agent has no sandbox.mode to set.
+        let first = first.map_err(|fail| match &self.overrides.agent {
+            Some(_) => fail.hinting(crate::described::shell::WITHOUT_SANDBOX),
+            None => fail,
+        })?;
         let Some(registered) = self.plugins.executor(mode) else {
             return Ok(Arc::new(Offline::new(first, held.offline)));
         };
@@ -1201,7 +1250,10 @@ impl Prepared {
                 redactor: std::sync::Arc::clone(&redactor),
             }) as std::sync::Arc<dyn AuditSink>
         });
-        let home = user_home(&self.env);
+        // The home of an agent is a folder for its sessions, and has nothing to protect.
+        let agent = self.overrides.agent.as_ref();
+        let home = agent.and_then(|agent| agent.described().shell.home.clone());
+        let home = home.or_else(|| user_home(&self.env));
         let read_deny =
             servo_agent_sdk::resolve_read_deny(home.as_deref(), &self.config.sandbox.read_deny);
         servo_agent_sdk::ExecutorContext::new(

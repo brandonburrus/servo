@@ -1692,6 +1692,12 @@ pub trait SessionDriver: SessionOps {
     /// Interrupting an idle session is not an error: a frontend's cancel button and
     /// a signal both land here without knowing what the session was doing.
     async fn interrupt(&self) -> Result<()>;
+    /// [`interrupt`](Self::interrupt), and end the run that began with a message's terms, with
+    /// the agents and jobs that it started. Only the turn is stopped where a session has no
+    /// such runs.
+    async fn interrupt_run(&self) -> Result<()> {
+        self.interrupt().await
+    }
     /// Wait for the session to be idle and report the turn that last ended.
     async fn wait_idle(&self) -> Result<TurnOutcome>;
     /// Set the effort the next turns ask for, or clear the override so the

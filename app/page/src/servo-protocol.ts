@@ -1528,6 +1528,11 @@ export interface CancelBrowser {
   run: number;
 }
 
+/** Nobody waits for this call any more: stop it. */
+export interface CancelCommand {
+  call: number;
+}
+
 /** Wait for the code no longer, if one was given. */
 export interface CancelGitHubSignIn {
 }
@@ -1903,6 +1908,8 @@ export interface CloseRecords {
 
 /** Let go of a session, which goes on without this app. Its handle is good for nothing after. */
 export interface CloseSession {
+  /** Delete the session once it has ended, with the folder it had for itself. */
+  delete?: boolean;
   /**
    * End the session too when nobody else has it open, and otherwise only interrupt its
    * turn.
@@ -2005,6 +2012,14 @@ export interface CommandDoc {
   topic?: HelpTopic | null;
   /** The arguments it takes, without the name: `[session-id]`. */
   usage?: string;
+}
+
+/** What a command of a program came to. */
+export interface CommandDone {
+  /** Whether it failed, so that the command exits with `1`. */
+  is_error?: boolean;
+  /** What the model reads. */
+  text?: string;
 }
 
 export interface CommandFactsCritic extends CriticFacts {
@@ -2613,6 +2628,155 @@ export interface Denial {
   operation: string;
   /** The path or address it was refused on. */
   target: string;
+}
+
+/**
+ * What a session is when a program builds it: nothing of the config, skills, hooks, memory, and
+ * MCP servers of the person or of a project is read, and a command is there because it is on a
+ * list of this.
+ */
+export interface DescribedAgent {
+  /**
+   * The commands of Servo that it has, by name. Those that need to know more are not among
+   * them: they come with `memory`, `subagents`, `web`, and `mcp_servers`.
+   */
+  commands?: string[];
+  /** Whether it reads the `AGENTS.md` of its workspace first. */
+  context_files?: boolean;
+  /** What the model reads first, in place of Servo's own introduction. */
+  instructions?: string;
+  /** The key of its provider. */
+  key?: SecretKey | null;
+  /** The MCP servers whose tools it has, each as one command. */
+  mcp_servers?: GivenServer[];
+  /** Whose notes its `memory` command has. */
+  memory?: DescribedMemory | null;
+  /** The model it runs on, as `provider/model`. */
+  model: string;
+  /** Settings by their key, such as `memory.approve`. They are all the config there is. */
+  settings?: { [key: string]: JsonValue };
+  /** The shell it has, whose folder is an empty one when nothing is said of it. */
+  shell?: DescribedShell;
+  /** The folders that its skills are in, each with one folder for a skill. */
+  skills?: string[];
+  /** The agents that it can start with its `agent` command. */
+  subagents?: DescribedSubagent[];
+  /**
+   * The commands of the program, which run in it. The app offers to run them with
+   * `OfferCommands`.
+   */
+  tools?: DescribedTool[];
+  /** What it reads of the web with `fetch` and `search`. */
+  web?: DescribedWeb | null;
+}
+
+/**
+ * Which notes the `memory` command of an agent has: those of one user, or those that all its
+ * sessions share. No session sees any other.
+ */
+export interface DescribedMemory {
+  /**
+   * Who the notes are about, by any text that the program knows them by. Without it all
+   * sessions share them.
+   */
+  user?: string | null;
+}
+
+export interface DescribedSearchExa {
+  service: "exa";
+  key: SecretKey;
+}
+
+export interface DescribedSearchFirecrawl {
+  service: "firecrawl";
+  key: SecretKey;
+}
+
+export interface DescribedSearchTavily {
+  service: "tavily";
+  key: SecretKey;
+}
+
+/** A server of the program's own. */
+export interface DescribedSearchSearxng {
+  service: "searxng";
+  url: string;
+}
+
+/** A service that searches the web. */
+export type DescribedSearch =
+  | DescribedSearchExa
+  | DescribedSearchFirecrawl
+  | DescribedSearchTavily
+  | DescribedSearchSearxng;
+
+/**
+ * What a shell of an agent reaches: the programs of the system, the folder it works in, and one
+ * for temporary files.
+ */
+export interface DescribedShell {
+  /** The hosts it reaches, as `example.com`, `example.com:443`, or `*.example.com`. */
+  allow_hosts?: string[];
+  /**
+   * The home folder of whoever runs the program, where keys and the like stay closed also
+   * when the workspace is above them.
+   */
+  home?: string | null;
+  /** Whether it cannot write there. */
+  read_only?: boolean;
+  /** Whether it runs without a sandbox, with everything that the user of the program can do. */
+  unsandboxed?: boolean;
+  /**
+   * The folder it works in, which is also that of the session. Without one the session is a
+   * chat, with an empty folder of its own.
+   */
+  workspace?: string | null;
+}
+
+/**
+ * An agent that another one can start. It works with the tools and the shell of the one that
+ * starts it, in a conversation of its own.
+ */
+export interface DescribedSubagent {
+  /** What it is for, which the model reads to choose one. */
+  about: string;
+  /** The commands it has of those that the agent above it has. Absent for all but `agent`. */
+  commands?: string[] | null;
+  /** What it reads first. */
+  instructions: string;
+  /** The most that each may use. The limits of the run hold for all agents together. */
+  limits?: SpendLimits;
+  /** The model it runs on, as `provider/model`, when it is another one. */
+  model?: string | null;
+  /** What the model starts it by. */
+  name: string;
+  /** Whether its shell cannot write in the workspace. */
+  read_only?: boolean;
+}
+
+/** A command that runs in the program that described the agent. */
+export interface DescribedTool {
+  /** What it is for, in one line for the list and the rest for its help. */
+  about: string;
+  /** Whether the user is asked before each call. */
+  asks?: boolean;
+  /** The JSON Schema of what it takes, which is an object. */
+  input?: { [key: string]: JsonValue };
+  /** Its name in `bash`: `^[a-z][a-z0-9-]{1,31}$`. */
+  name: string;
+  /** Its subcommands. With any, it takes nothing itself. */
+  subtools?: DescribedTool[];
+}
+
+/** What an agent reads of the web. */
+export interface DescribedWeb {
+  /**
+   * The hosts that `fetch` opens, as `example.com`, `example.com:443`, or `*.example.com`.
+   * Absent for every public one.
+   */
+  allow_hosts?: string[] | null;
+  /** Who answers `search`. Without it there is no such command. */
+  search?: DescribedSearch | null;
 }
 
 /** The text behind a row. */
@@ -5389,6 +5553,11 @@ export interface InstalledPackages {
 export interface Interrupt {
   /** Whether every background job is stopped too. */
   jobs?: boolean;
+  /**
+   * Whether the run that began with a message's [terms](MessageBody::terms) ends too, with
+   * the agents and jobs that it started. It can wait for those while no turn is running.
+   */
+  run?: boolean;
 }
 
 /**
@@ -6308,6 +6477,13 @@ export interface OfferBrowser {
   is_withdrawn?: boolean;
 }
 
+/**
+ * This client runs the commands that the session's description has as its tools, for as long as
+ * it is connected.
+ */
+export interface OfferCommands {
+}
+
 /** One model a session could ask. */
 export interface OfferedModel {
   /** The most tokens a conversation may hold. */
@@ -6507,6 +6683,11 @@ export interface OpenSessionNew {
 
 /** What every form of OpenSession has. */
 export interface OpenSessionCommon {
+  /**
+   * The agent that the session is, for a program that builds its own. The program gives it
+   * each time it opens the session, since only its instructions are stored.
+   */
+  agent?: DescribedAgent | null;
   /** The replies to what the last answer said it [needs](Need). */
   answers?: Answers;
   /** How much it counts that this app has it open. */
@@ -9810,6 +9991,15 @@ export interface RunBrowser {
   run: number;
 }
 
+/** Run one command in the program of this client. Its arguments fit the schema. */
+export interface RunCommand {
+  arguments: { [key: string]: JsonValue };
+  /** What a `CancelCommand` names it by. */
+  call: number;
+  command: string;
+  subcommand?: string | null;
+}
+
 /** Check the install, the config, the credentials, and what else Servo needs. */
 export interface RunDoctor {
   /** The folder to check it for. Left out, the home folder. */
@@ -10064,6 +10254,9 @@ export interface SearchSessions {
  * not show it.
  */
 export type SecretAnswer = string;
+
+/** A key, which no debug output shows. */
+export type SecretKey = string;
 
 /** Remember that the owner has seen what the work in a session came to. */
 export interface SeeSession {
@@ -12804,6 +12997,7 @@ export interface SessionCalls {
   "changes": { params: ReadChanges; reply: ChangeSet };
   "changes.file": { params: ReadFileChanges; reply: FileDiff };
   "changes.views": { params: ReadChangeViews; reply: ChangeViews };
+  "commands.offer": { params: OfferCommands; reply: EmptyResult };
   "complete": { params: Complete; reply: Completions };
   "context.use": { params: ReadContextUse; reply: ContextUse };
   "data": { params: ReadData; reply: Data };
@@ -12872,6 +13066,7 @@ export interface SessionNotifications {
   "agent.closed": AgentClosed;
   "auto_merge.changed": AutoMergeStatus;
   "browser.cancel": CancelBrowser;
+  "command.cancel": CancelCommand;
   "event": StreamItem;
   "state": State;
   "ui.aside": Aside;
@@ -12898,6 +13093,7 @@ export interface AgentNotifications {
 /** What a session asks an app. Sent as `session.<method>` with {@link InSession}. */
 export interface SessionQuestions {
   "browser.run": { params: RunBrowser; reply: BrowserDone };
+  "command.run": { params: RunCommand; reply: CommandDone };
   "ui.agent": { params: ShowAgent; reply: EmptyResult };
   "ui.ask": { params: AskParams; reply: AskResult };
   "ui.form": { params: FillIn; reply: FilledInputs };

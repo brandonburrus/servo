@@ -2034,6 +2034,12 @@ const SHELL_KEYWORDS: &[&str] = &[
     "select", "then", "time", "until", "while",
 ];
 
+/// Whether a shell answers `name` itself, so that no command of that name is reached in one.
+#[must_use]
+pub fn is_shell_word(name: &str) -> bool {
+    SHELL_BUILTINS.contains(&name) || SHELL_KEYWORDS.contains(&name)
+}
+
 /// Commands whose name the shell answers before it reaches `PATH`.
 fn builtin_warnings(contributions: &Contributions) -> Vec<Warning> {
     contributions
@@ -2650,12 +2656,26 @@ impl Plugin for CorePlugin {
         registry.decision_provider(std::sync::Arc::new(crate::provider::SystemOneFactory));
         registry.context_policy(std::sync::Arc::new(servo_agent_sdk::IdentityContextPolicy));
         registry.prompt(base());
-        registry.command(std::sync::Arc::new(crate::ask_user::AskUser));
-        registry.command(std::sync::Arc::new(crate::view_image::ViewImage));
-        registry.command(std::sync::Arc::new(crate::wake::Wake));
-        let home = config.host().servo_home().map(Path::to_path_buf);
-        registry.command(std::sync::Arc::new(crate::others::Sessions::new(home)));
-        registry.name_source(std::sync::Arc::new(crate::others::Named));
+        // The agent of a program has only what is on its list, and can have its own of a name
+        // that is not.
+        let agent = config.host().extension::<servo_agent_sdk::GivenAgent>();
+        let described = agent.as_ref().map(|agent| agent.described());
+        if described.is_none_or(|agent| agent.has_command(crate::ask_user::SPEC_NAME)) {
+            registry.command(std::sync::Arc::new(crate::ask_user::AskUser {
+                always_waits: described.is_some(),
+            }));
+        }
+        if described.is_none() {
+            registry.command(std::sync::Arc::new(crate::view_image::ViewImage));
+        }
+        if described.is_none_or(servo_agent_sdk::protocol::rpc::DescribedAgent::has_to_wait) {
+            registry.command(std::sync::Arc::new(crate::wake::Wake));
+        }
+        if described.is_none() {
+            let home = config.host().servo_home().map(Path::to_path_buf);
+            registry.command(std::sync::Arc::new(crate::others::Sessions::new(home)));
+            registry.name_source(std::sync::Arc::new(crate::others::Named));
+        }
         Ok(())
     }
 

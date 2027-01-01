@@ -64,6 +64,20 @@ impl Tree {
         .with_policy(policy)
     }
 
+    /// [`portable`](Self::portable) for a profile with a list of what can be read, which names the
+    /// folders above for a look at them too.
+    fn closed(&self, profile: &str) -> String {
+        let above: Vec<_> = self.root.ancestors().skip(1).collect();
+        let lines = profile.lines().filter(|line| {
+            let is = |folder: &&Path| {
+                (line.contains("file-read-metadata") || line.contains("(deny file-write* (literal"))
+                    && line.contains(&format!("\"{}\"", folder.display()))
+            };
+            !above.iter().any(is) || CLOSED_SYSTEM.contains(line)
+        });
+        self.root_named(&lines.collect::<Vec<_>>().join("\n"))
+    }
+
     /// The profile with the tree's location, which differs by machine, replaced
     /// by `<root>`. The folders above the tree are pinned too, but how many
     /// there are depends on the platform, so their rules are checked and left
@@ -326,20 +340,41 @@ fn the_profile_of_a_check_that_reads_only_what_it_is_given_matches_its_snapshot(
 
     let profile = render(&context, Some(4242), None, Some(&grant));
 
-    // Only where its folder is depends on the machine.
-    let above: Vec<_> = tree.root.ancestors().skip(1).collect();
-    let lines = profile.lines().filter(|line| {
-        let is = |folder: &&Path| {
-            line.contains("file-read-metadata")
-                && line.contains(&format!("\"{}\"", folder.display()))
-        };
-        !above.iter().any(is) || CLOSED_SYSTEM.contains(line)
-    });
-    let profile = lines.collect::<Vec<_>>().join("\n");
-    let in_pattern = regex_escape(tree.root.to_str().expect("utf-8")).replace('\\', "\\\\");
-    let profile = profile.replace(&in_pattern, "<root>");
-    let profile = profile.replace(tree.root.to_str().expect("utf-8"), "<root>");
-    insta::assert_snapshot!("closed_check", profile);
+    insta::assert_snapshot!("closed_check", tree.closed(&profile));
+}
+
+#[test]
+fn the_profile_of_the_shell_of_an_agent_in_a_workspace_matches_its_snapshot() {
+    let tree = Tree::new();
+    tree.write("work/file", "");
+    tree.write("given/SKILL.md", "");
+    let session = "home/.servo/sessions/s";
+    tree.write(&format!("{session}/tmp/notes"), "");
+    let context = tree
+        .context("work", NetworkPolicy::default())
+        .with_session_dir(Some(tree.root.join(session)))
+        .with_reads(ReadScope::Workspace(vec![tree.root.join("given")]));
+
+    let profile = render(&context, None, Some("/run/servo/socket"), None);
+
+    insta::assert_snapshot!("agent_in_workspace", tree.closed(&profile));
+}
+
+#[test]
+fn the_profile_of_the_shell_of_an_agent_without_a_workspace_matches_its_snapshot() {
+    let tree = Tree::new();
+    let chat = "home/.servo/app/chats/s";
+    tree.write(&format!("{chat}/file"), "");
+    let session = "home/.servo/sessions/s";
+    tree.write(&format!("{session}/tmp/notes"), "");
+    let context = tree
+        .context(chat, NetworkPolicy::default())
+        .with_session_dir(Some(tree.root.join(session)))
+        .with_reads(ReadScope::Workspace(Vec::new()));
+
+    let profile = render(&context, None, None, None);
+
+    insta::assert_snapshot!("agent_in_its_own_folder", tree.closed(&profile));
 }
 
 #[test]

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import { spelled } from "../model/seen";
 import { Problem } from "../model/server";
+import { SOON } from "../model/soon";
 import { useStore } from "../model/store";
 import { type Outcome, type Restored, type Undo, filesOf } from "../model/undo";
 import { ComingRows } from "./Coming";
@@ -22,7 +23,7 @@ function Dialog({ undo }: { undo: Undo }) {
   // Opening a session can take a moment, and most of the time it does not.
   const [isLate, setLate] = useState(false);
   useEffect(() => {
-    const timer = setTimeout(() => setLate(true), 300);
+    const timer = setTimeout(() => setLate(true), SOON);
     return () => clearTimeout(timer);
   }, []);
   const isShown = !!points || isLate;

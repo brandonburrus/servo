@@ -14,7 +14,8 @@ import { Icon, Logo } from "./icons";
 import { Cell, PageParts, Spans, toneOf } from "./PageParts";
 import { useCopy } from "./Parts";
 import { OpenLink, Rich } from "./Rich";
-import { RowView, Told, wholes } from "./Rows";
+import { RowView, wholes } from "./Rows";
+import { Told } from "./Told";
 import { UsageDialog } from "./Usage";
 import { Segments } from "./Segments";
 

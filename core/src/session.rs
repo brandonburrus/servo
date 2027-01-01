@@ -85,7 +85,7 @@ use phase::SessionPhase;
 use reasoning::ReasoningMemory;
 use reply::{Reply, ReplyBlock, ToolCallSlots};
 pub(crate) use review::Reviews;
-pub use run::{AnswerCheck, HeldRun};
+pub use run::{AnswerCheck, AnswerForm, HeldRun};
 pub(crate) use run::{RunAtWork, RunTime};
 use standing_prompt::{MARKERS_CHANGED, PROMPT_CHANGED, Reopened, StandingPrompt};
 use stream_redaction::{RedactingTap, StreamedReply, delta_event, redacted_tool_call_events};
@@ -1180,6 +1180,8 @@ pub struct Session {
     run_at_work: RunAtWork,
     /// Whether the spend limits of a run that is over still hold.
     run_limits: bool,
+    /// Whether the last run was given up, and nobody said anything since.
+    run_given_up: bool,
     /// What the model is to read with the first message, and the name of where that is from.
     beside_first: Vec<(String, String)>,
     /// What the model is told of the run that begins with the next message.
@@ -1222,6 +1224,8 @@ pub struct Session {
     /// Whether every request asks for no `response_format`. See
     /// [`Session::omit_response_format`].
     response_format_omitted: bool,
+    /// How a run that begins here answers in a schema. See [`Session::answer_with`].
+    answer_form: Option<AnswerForm>,
     /// The served models this session has already named in a `served_model`
     /// warning, so a gateway that always answers with the same alias says so once.
     /// In memory only: a resume names an alias again.
@@ -1374,6 +1378,7 @@ impl Session {
             run: None,
             run_at_work: RunAtWork::default(),
             run_limits: false,
+            run_given_up: false,
             beside_first: Vec::new(),
             run_note: None,
             place,
@@ -1389,6 +1394,7 @@ impl Session {
             rejected_for_length: false,
             tools: ToolMode::default(),
             response_format_omitted: false,
+            answer_form: None,
             served_models_noted: BTreeSet::new(),
             last_fingerprint: None,
             effort_noted: Mutex::default(),
@@ -2844,6 +2850,7 @@ impl Session {
             hooks: self.hooks.clone(),
             read_only: self.place.writes(),
             only: self.place.only_command.clone(),
+            reach: self.place.reach,
             reviews: Reviews {
                 session: self.settings.session_id.clone(),
                 tree: self.place.tree.clone(),
@@ -3786,7 +3793,7 @@ impl Session {
     fn interrupt_source(&self) -> &'static str {
         match self.cancel_source.get() {
             CancelCause::SessionEnd => "session_end",
-            CancelCause::Interrupt | CancelCause::OutOfTime => "turn",
+            CancelCause::Interrupt | CancelCause::RunInterrupted | CancelCause::OutOfTime => "turn",
         }
     }
 
@@ -4405,7 +4412,9 @@ impl Session {
         }
         match self.cancel_source.get() {
             CancelCause::SessionEnd => {}
-            CancelCause::Interrupt => self.withdraw(origin.queue_id(), Withdrawal::Interrupted),
+            CancelCause::Interrupt | CancelCause::RunInterrupted => {
+                self.withdraw(origin.queue_id(), Withdrawal::Interrupted);
+            }
             CancelCause::OutOfTime => self.withdraw(origin.queue_id(), Withdrawal::Refused),
         }
         self.turn_started(turn_id);
@@ -5988,6 +5997,7 @@ impl Session {
         let mut writable = posture.writable_paths;
         writable.extend(settings.temp_dir.clone());
         Surroundings {
+            offered: false,
             checkout: permission::checkout_of(&dir, &settings.workspace_root),
             workspace: permission::checkout_of(&settings.workspace_root, &settings.workspace_root),
             owners: self.permissions.checkout().map(Path::to_path_buf),

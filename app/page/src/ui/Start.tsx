@@ -9,9 +9,9 @@ import { Checkers } from "./Checkers";
 import { Awaited } from "./Coming";
 import { GitHubStep } from "./GitHub";
 import { Icon, Ui } from "./icons";
-import { Told } from "./Rows";
+import { Told } from "./Told";
 import { KeyAndModel, ProviderForm, Providers, Wrong, leadOf } from "./ProviderForm";
-import { Lights } from "./Sidebar";
+import { Lights } from "./Lights";
 
 /** The first start, in place of the whole window. */
 export function StartPage({ start, server, isShellSilent, newProject }: { start: Start; server: Server; isShellSilent: boolean; newProject: () => void }) {

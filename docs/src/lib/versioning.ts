@@ -306,6 +306,24 @@ export function sectionLandingHref(groups: NavGroup[]): string {
   return first.href;
 }
 
+/** Reference pages that have a heading of their own in the sidebar, below the others. */
+const REFERENCE_GROUPS: readonly DocTabGroup[] = [
+  { label: 'Programmatic Use', pages: ['reference/programmatic-agents', 'reference/plugin-sdk'] },
+];
+
+/** The current edition's sidebar of Reference, from its top-level entries. A group without a page here is left out. */
+export function referenceGroups(items: NavEntry[]): NavGroup[] {
+  const own = new Set(REFERENCE_GROUPS.flatMap(({ pages }) => pages));
+  const groups = [
+    { label: SECTION_LABELS.reference, items: items.filter(({ slug }) => !own.has(slug)) },
+    ...REFERENCE_GROUPS.map(({ label, pages }) => ({
+      label,
+      items: pages.flatMap((page) => items.filter(({ slug }) => slug === page)),
+    })),
+  ];
+  return groups.filter((group) => group.items.length > 0).map((group) => ({ area: 'reference', ...group }));
+}
+
 /** Nests entries beneath the closest existing ancestor slug, preserving sorted order. */
 export function nestNavEntries(entries: NavEntry[]): NavEntry[] {
   const nodes = new Map(entries.map((entry) => [entry.slug, { ...entry }]));

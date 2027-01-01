@@ -58,7 +58,7 @@ impl From<Problem> for Refusal {
             Problem::Unknown | Problem::NothingBefore => "there is no such memory".to_owned(),
             Problem::Changed(_) => "somebody changed it at the same time; try again".to_owned(),
             Problem::Full(Scope::Project, most) => format!(
-                "this project has {most} memories, which is the limit; remove some, or join \
+                "there are {most} memories here, which is the limit; remove some, or join \
                  several in one"
             ),
             Problem::Full(Scope::Everywhere, most) => format!(
@@ -74,6 +74,13 @@ impl From<Problem> for Refusal {
 type Outcome = std::result::Result<String, Refusal>;
 
 pub(crate) struct MemoryCommand(pub(crate) Arc<Memory>);
+
+fn misused(problem: &str) -> Refusal {
+    Refusal {
+        code: 2,
+        text: format!("{problem}\nhint: memory --help says how it is used"),
+    }
+}
 
 /// One call, in the session it came from.
 struct Call<'a> {
@@ -309,7 +316,10 @@ impl Call<'_> {
             return Ok("there are no memories yet\n".to_owned());
         }
         self.memory.sessions.saw(self.session, &entries);
-        let text = choose::grouped(entries.iter());
+        let text = match self.memory.store.is_alone() {
+            true => choose::lines(entries.iter()),
+            false => choose::grouped(entries.iter()),
+        };
         Ok(self.session.redact_text(text.trim_start()))
     }
 
@@ -392,8 +402,12 @@ pub(crate) fn found_lines(found: &[Entry], text: &str) -> String {
 #[async_trait]
 impl Command for MemoryCommand {
     fn spec(&self) -> CommandSpec {
-        let whole = CommandSpec::new(NAME, SUMMARY, pages::HELP);
-        pages::PAGES
+        let (help, pages) = match self.0.store.is_alone() {
+            true => (pages::AGENT_HELP, pages::AGENT_PAGES),
+            false => (pages::HELP, pages::PAGES),
+        };
+        let whole = CommandSpec::new(NAME, SUMMARY, help);
+        pages
             .into_iter()
             .fold(whole, |spec, (name, help)| spec.with_subcommand(name, help))
     }
@@ -423,10 +437,10 @@ impl Command for MemoryCommand {
 
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         let outcome = match arguments::read(&invocation.argv) {
-            Err(problem) => Err(Refusal {
-                code: 2,
-                text: format!("{problem}\nhint: memory --help says how it is used"),
-            }),
+            Err(problem) => Err(misused(&problem)),
+            Ok(request) if self.0.store.is_alone() && request.is_everywhere() => {
+                Err(misused("memory has no --everywhere"))
+            }
             Ok(request) => match invocation.session.clone() {
                 None => Err(Refusal::new("memory works only in a session")),
                 Some(session) => {

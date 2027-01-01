@@ -672,6 +672,7 @@ async fn the_owners_own_critic_wins_and_a_projects_does_not() {
         catalog,
         programs: Vec::new(),
         started_program: AtomicBool::new(false),
+        is_fixed: false,
     };
     assert_eq!(
         agents.catalog.find(CRITIC).unwrap().instructions.as_deref(),

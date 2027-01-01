@@ -101,10 +101,7 @@ impl Runs {
     /// there can be none.
     async fn from(home: &Path, program: PathBuf, what: &'static str) -> Result<Self, Fail> {
         if FROM_ITSELF.load(Ordering::Relaxed) {
-            return Ok(Self {
-                program,
-                _copy: None,
-            });
+            return Ok(Self::itself(program));
         }
         let copies = ProgramCopies::new(home);
         let copy = blocking(what, move || copies.prepare(&program, SERVO_VERSION)).await?;
@@ -112,6 +109,14 @@ impl Runs {
             program: copy.path().to_path_buf(),
             _copy: Some(copy),
         })
+    }
+
+    /// `program` itself, where no copy of it is made.
+    fn itself(program: PathBuf) -> Self {
+        Self {
+            program,
+            _copy: None,
+        }
     }
 }
 
@@ -267,7 +272,11 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
     let program = std::env::current_exe()
         .map_err(|error| failure("the session's process could not find its program", &error))?;
     let what = "the session's process could not keep its program";
-    let runs = Runs::from(&home, program, what).await?;
+    let described = start.given.agent.is_some();
+    let runs = match described {
+        true => Runs::itself(program),
+        false => Runs::from(&home, program, what).await?,
+    };
     let copies = ProgramCopies::new(&home);
     let run = start.run.as_ref();
     let started_by = run.and_then(|run| run.started_by.clone());
@@ -293,6 +302,7 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
         stop,
         started_by,
         has_workflow,
+        described,
     });
     let mut serving = match host.announce(opened, task).await {
         Ok(serving) => serving,
@@ -448,6 +458,8 @@ struct Host {
     started_by: Option<StartedBy>,
     /// Whether that begins with a workflow.
     has_workflow: bool,
+    /// Whether the session is the agent of a program, and ends with it.
+    described: bool,
 }
 
 /// A session that clients can find, and nobody answers yet.
@@ -606,7 +618,10 @@ impl Host {
             beside,
             self.telling(&session),
         ));
-        let mut patience = Patience::default();
+        let mut patience = match self.described {
+            true => Patience::OF_A_PROGRAM,
+            false => Patience::default(),
+        };
         if let Some(empty) = EMPTY_STAYS.get() {
             patience.empty = *empty;
         }

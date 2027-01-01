@@ -2324,6 +2324,20 @@
       ],
       "type": "object"
     },
+    "CancelCommand": {
+      "description": "Nobody waits for this call any more: stop it.",
+      "properties": {
+        "call": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "call"
+      ],
+      "type": "object"
+    },
     "CancelSlash": {
       "description": "Cancel the slash command this client is running. One that does not allow it is\nrefused and goes on.",
       "type": "object"
@@ -3143,6 +3157,20 @@
         "name",
         "summary"
       ],
+      "type": "object"
+    },
+    "CommandDone": {
+      "description": "What a command of a program came to.",
+      "properties": {
+        "is_error": {
+          "description": "Whether it failed, so that the command exits with `1`.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "What the model reads.",
+          "type": "string"
+        }
+      },
       "type": "object"
     },
     "CommandFacts": {
@@ -8721,6 +8749,10 @@
           "default": false,
           "description": "Whether every background job is stopped too.",
           "type": "boolean"
+        },
+        "run": {
+          "description": "Whether the run that began with a message's [terms](MessageBody::terms) ends too, with\nthe agents and jobs that it started. It can wait for those while no turn is running.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -10224,6 +10256,10 @@
           "default": false,
           "description": "Whether every background job is stopped too.",
           "type": "boolean"
+        },
+        "run": {
+          "description": "Whether the run that began with a message's [terms](MessageBody::terms) ends too, with\nthe agents and jobs that it started. It can wait for those while no turn is running.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -11260,6 +11296,10 @@
           "type": "boolean"
         }
       },
+      "type": "object"
+    },
+    "OfferCommands": {
+      "description": "This client runs the commands that the session's description has as its tools, for as long as\nit is connected.",
       "type": "object"
     },
     "OfferedModel": {
@@ -16673,6 +16713,36 @@
       ],
       "type": "object"
     },
+    "RunCommand": {
+      "description": "Run one command in the program of this client. Its arguments fit the schema.",
+      "properties": {
+        "arguments": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "call": {
+          "description": "What a [`CancelCommand`] names it by.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "command": {
+          "type": "string"
+        },
+        "subcommand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "call",
+        "command",
+        "arguments"
+      ],
+      "type": "object"
+    },
     "RunShell": {
       "description": "Run a command for the person, outside any turn.",
       "properties": {
@@ -21227,6 +21297,30 @@
       },
       "reply": {
         "$ref": "#/$defs/ChangeViews"
+      }
+    },
+    "command.cancel": {
+      "from": "host",
+      "params": {
+        "$ref": "#/$defs/CancelCommand"
+      }
+    },
+    "command.run": {
+      "from": "host",
+      "params": {
+        "$ref": "#/$defs/RunCommand"
+      },
+      "reply": {
+        "$ref": "#/$defs/CommandDone"
+      }
+    },
+    "commands.offer": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/OfferCommands"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
       }
     },
     "complete": {

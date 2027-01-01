@@ -218,7 +218,7 @@ fn a_turn_with_nothing_waiting_on_it_ends_open() {
     let (calls, mut mailbox) = mpsc::unbounded_channel();
     let (reply, _answered) = oneshot::channel();
     calls
-        .send(Call::Interrupt { reply })
+        .send(Call::Interrupt { run: false, reply })
         .expect("the mailbox is open");
     assert!(!closing(&mut Mailbox {
         deferred: &mut held,
@@ -432,7 +432,7 @@ fn an_interrupt_during_a_command_cancels_it() {
     let cancel = CancellationToken::new();
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
-        Call::Interrupt { reply },
+        Call::Interrupt { run: false, reply },
         &cancel,
         &CancelSource::default(),
         desk(&Ids::new(), &Queue::default(), &Arc::default()),

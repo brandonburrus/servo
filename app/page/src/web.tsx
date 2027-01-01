@@ -1,12 +1,13 @@
 import { createRoot, type Root } from "react-dom/client";
 import { hasOwn, offered, uses, wasOffered } from "./host/passkey";
 import { type AsksPasskey, type Gives, Out, WRITES, settingsPage, type WebHost } from "./host/web";
-import type { Desk, Own } from "./model/desk";
+import type { Desk } from "./model/desk";
 import { Folders } from "./model/folders";
 import type { Looks } from "./model/look";
 import type { Place } from "./model/place";
 import { Problem, type Server } from "./model/server";
 import { Settings } from "./model/settings";
+import type { Own } from "./model/sidebar";
 import { FolderLayer } from "./ui/FolderSheet";
 import { SettingsLayer } from "./ui/SettingsLayer";
 import { OfferPasskey, Password, SignIn, Stopped, UsePasskey, WithoutPasskey } from "./ui/SignIn";

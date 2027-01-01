@@ -15,7 +15,7 @@ class Sheet {
   fit = () => {};
   now = 0;
   room = 0;
-  heard: Record<string, () => void> = {};
+  heard: Record<string, (event?: never) => void> = {};
   readonly column = this.element({
     height: () => this.rows.reduce((sum, it) => sum + it.height + 22, 0),
     more: { children: this.rows },
@@ -29,6 +29,7 @@ class Sheet {
     Object.defineProperties(this.column, { lastElementChild: { get: () => this.rows.at(-1) ?? null } });
     Object.defineProperties(this.box, {
       scrollTop: { get: () => this.top, set: (it: number) => (this.y = it) },
+      scrollHeight: { get: () => this.column.offsetHeight + this.room },
       addEventListener: { value: (name: string, run: () => void) => (this.heard[name] = run) },
     });
   }
@@ -40,7 +41,7 @@ class Sheet {
   }
 
   private element({ height, more }: { height: () => number; more: object }): HTMLElement {
-    const it = { offsetWidth: 700, getBoundingClientRect: () => ({ top: 0, bottom: height() }), ...more };
+    const it = { offsetWidth: 700, closest: () => null, getBoundingClientRect: () => ({ top: 0, bottom: height() }), ...more };
     for (const name of ["offsetHeight", "clientHeight"]) Object.defineProperty(it, name, { get: height });
     return it as unknown as HTMLElement;
   }
@@ -234,4 +235,62 @@ test("stays where the owner scrolled to", () => {
   read.toEnd();
   change(() => {}, 100);
   expect(under()).toBeCloseTo(0, 0);
+});
+
+/** The wheel turns by `by`, and the page hears of the new place only `late` or not. */
+const wheel = (by: number, isLate = false) => {
+  sheet.heard.wheel!({ deltaY: by, target: { closest: () => null } } as never);
+  sheet.y = sheet.top + by;
+  if (!isLate) sheet.heard.scroll!();
+};
+
+test("a first small turn up is not pulled back while a reply comes", () => {
+  change(() => {}, 100);
+  const reply = sheet.rows.at(-1)!;
+  let was = sheet.top;
+  for (const by of [-2, -2, -3, -6, -20]) {
+    wheel(by);
+    change(() => (reply.height += 26), 2);
+    expect(sheet.top).toBe(was + by);
+    was = sheet.top;
+  }
+});
+
+test("text that comes before the page hears of a scroll does not take it back", () => {
+  sheet.scroll(700);
+  for (let n = 0; n < 5; n++) {
+    const was = sheet.top;
+    wheel(-30, true);
+    change(() => (sheet.rows.at(-1)!.height += 26), 1);
+    expect(sheet.top).toBe(was - 30);
+    sheet.heard.scroll!();
+  }
+});
+
+test("follows again once the owner is back at the end", () => {
+  change(() => {}, 100);
+  wheel(-40);
+  sheet.now += 300;
+  wheel(40);
+  change(() => sheet.add(200), 100);
+  expect(under()).toBeCloseTo(0, 0);
+});
+
+test("back at the end right after a turn up, it follows again", () => {
+  change(() => {}, 100);
+  const reply = sheet.rows.at(-1)!;
+  wheel(-40);
+  sheet.now += 60;
+  wheel(40);
+  for (let n = 0; n < 10; n++) change(() => (reply.height += 26), 4);
+  change(() => {}, 100);
+  expect(under()).toBeCloseTo(0, 0);
+});
+
+test("what is read stays when something above it folds, also as far down as it goes", () => {
+  sheet.scroll(1e6);
+  const row = sheet.rows.at(-1)!;
+  const at = row.getBoundingClientRect().top;
+  change(() => (sheet.rows[3]!.height -= 60), 20);
+  expect(row.getBoundingClientRect().top).toBe(at);
 });

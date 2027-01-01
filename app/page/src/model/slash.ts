@@ -2,6 +2,7 @@ import type * as Servo from "servo-protocol";
 import { Problem } from "./server";
 import { Store } from "./store";
 import type { Answering, Asks } from "./undo";
+import { SOON } from "./soon";
 import { capital, sentence } from "./words";
 
 /** One dialog. The newest one is on top. */
@@ -108,7 +109,7 @@ export class Slash extends Store {
     // A command that is quick says nothing of itself.
     const slow = setTimeout(() => {
       if (this.running === mine && !this.said && !this.sheets.length && !this.isSideOpen) this.say(`Running /${name}`, true);
-    }, 700);
+    }, SOON);
     let problem: Problem | null = null;
     let isDone = false;
     try {
@@ -196,6 +197,8 @@ export class Slash extends Store {
   open(sheet: New<Sheet>, answer?: (it: object | Problem) => void) {
     const it = { ...sheet, key: (this.keys += 1) } as Sheet;
     if (answer) this.answers.set(it.key, answer);
+    // The dialog says by itself that the command is at work.
+    this.stopSaying();
     this.sheets = [...this.sheets, it];
     this.changed();
   }

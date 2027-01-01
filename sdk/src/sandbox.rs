@@ -748,6 +748,11 @@ pub enum ReadScope {
     /// is below one of them. Commands write to their temporary folder and nowhere else, and
     /// nothing can be granted to one of them.
     Only(Vec<PathBuf>),
+    /// The workspace, which commands also write unless the context is
+    /// [read-only](ExecutorContext::read_only), and these files and folders as with
+    /// [`Only`](Self::Only). Of the session they see what its commands put out and the
+    /// programs it brings, and nothing else in the servo home.
+    Workspace(Vec<PathBuf>),
 }
 
 impl fmt::Debug for ExecutorContext {
@@ -847,7 +852,7 @@ pub trait ExecutorFactory: Send + Sync {
         false
     }
 
-    /// Whether an executor built with [`ReadScope::Only`] holds to it.
+    /// Whether an executor built with a [`ReadScope`] other than [`ReadScope::Open`] holds to it.
     fn enforces_read_scope(&self) -> bool {
         false
     }

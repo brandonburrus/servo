@@ -13,6 +13,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use changes::Piece;
 use servo_agent_sdk::PromptEnv;
+
+use crate::child::Reach;
 use servo_agent_sdk::{
     Contributions, InstructionSource, PromptBlock, PromptContribution, PromptEntry, PromptLayout,
     PromptSection,
@@ -642,6 +644,9 @@ pub struct Said<'a> {
     pub output_instructions: Option<&'a str>,
     /// Whether the blocks of plugins are left out, but for those of the host itself.
     pub bare: bool,
+    /// What a line of the session's `bash` can run. An agent of a program has a base of its own
+    /// and is told of the machine all the same.
+    pub reach: Reach,
 }
 
 /// Render the prompt as [`render_with`] does, with everything the host says itself.
@@ -657,6 +662,7 @@ pub async fn render_with_blocks(
         added,
         output_instructions,
         bare,
+        reach,
     } = said;
     let mut replaced = false;
     let mut sources = Vec::new();
@@ -726,7 +732,8 @@ pub async fn render_with_blocks(
     // Stable, so blocks that share an order and a priority keep registration order.
     blocks.sort_by_key(|block| (block.order, block.priority));
     // A base a caller chose says itself what the model needs to know.
-    if base.is_none() && blocks.iter().any(|block| block.id == CORE_BASE) {
+    let wants_environment = base.is_none() || reach == Reach::Offered;
+    if wants_environment && blocks.iter().any(|block| block.id == CORE_BASE) {
         blocks.push(Block {
             order: i32::MAX,
             priority: i32::MAX,

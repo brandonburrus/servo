@@ -4,7 +4,8 @@ import type { Given } from "../model/attach";
 import type { Chromium, Told } from "../model/browser/views";
 import type { Host, Notice, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
-import type { Brought, KeyRefusal, PanelHost, Shows } from "../model/quick";
+import type { Brought, PanelHost, Shows } from "../model/quick";
+import type { KeyRefusal } from "../model/shortcut";
 import { Problem, within } from "../model/server";
 import type { Heard, Pty, Shells } from "../model/terminals";
 
@@ -125,6 +126,12 @@ export class TauriHost implements Host {
   }
   openSettings(page?: string) {
     void invoke("open_settings", { page });
+  }
+  async opens(heard: (page: string | null) => void) {
+    await getCurrentWebviewWindow().listen<string | null>("opens", (it) => heard(it.payload));
+    // It can have been opened before the page could hear of it.
+    const page = await invoke<string | null>("settings_opened");
+    if (page !== null) heard(page);
   }
   notifying() {
     return invoke<Standing | null>("notifying");

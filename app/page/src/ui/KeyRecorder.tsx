@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useEffect, useState } from "react";
-import { KEY_HINT, type PanelHost, drawnKey, keyOf, whyNot } from "../model/quick";
+import type { PanelHost } from "../model/quick";
+import { KEY_HINT, drawnKey, keyOf, whyNot } from "../model/shortcut";
 
 /** The state of a button that takes the next shortcut that is pressed. `said` is what to say beside it. */
 export function useRecorder(panel: PanelHost, taken: () => void = () => {}) {

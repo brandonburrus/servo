@@ -150,6 +150,7 @@ fn a_new_session_waits_a_while_for_its_first_surface() {
         |root| async move {
             let first = Duration::from_millis(1500);
             let short = Patience {
+                owned: false,
                 first,
                 ..patience(NEVER)
             };
@@ -202,6 +203,7 @@ fn a_stored_session_ends_when_nobody_ever_came() {
         |root| async move {
             store_session(&root, STORED, &root.join("project").to_string_lossy());
             let short = Patience {
+                owned: false,
                 first: A_WHILE,
                 empty: A_WHILE,
             };
@@ -269,6 +271,30 @@ fn a_lost_surface_ends_the_session_where_the_user_wants_that() {
                         hosting.ends("it was stopped").await;
                     }
                 }
+            }
+        },
+    );
+}
+
+/// Nobody comes back to the session of a program, whatever the user has theirs do.
+#[test]
+fn the_session_of_a_program_ends_with_whoever_has_it() {
+    at_home(
+        "host::staying::tests::the_session_of_a_program_ends_with_whoever_has_it",
+        |root| async move {
+            configured(&root, "detach");
+            for says_so in [true, false] {
+                let session = new_in(root.join("project"));
+                let hosting = Hosting::of(session, Patience::OF_A_PROGRAM).await;
+                let surface = hosting.joined_by(ClientKind::Surface).await;
+                surface.run_shell("sleep 600").await.expect("it runs");
+                hosting.stays(A_WHILE, "it is there").await;
+                if says_so {
+                    surface.leave().await.expect("it leaves");
+                }
+                drop(surface);
+                let reason = hosting.ends("nobody has it").await;
+                assert_eq!(reason, EndReason::Interrupted);
             }
         },
     );

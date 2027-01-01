@@ -8,40 +8,16 @@ import type { KeptTabs } from "./files";
 import { Flows } from "./flows";
 import type { Host, StoreFile } from "./host";
 import { Notices } from "./notices";
+import { Prompts } from "./prompts";
 import { Pulls } from "./pulls";
 import type { Detail } from "./rows";
 import { setHome } from "./seen";
 import { type Listener, Problem, Server, within } from "./server";
-import { CHATS, CHATS_SPACE, type Item, type Lists, NO_CHATS, VIEW, type View, byUse, heldAs, isAgent, itemOf, listsOf, nameOf, rootOf } from "./sidebar";
+import { CHATS, CHATS_SPACE, type Item, type Lists, NO_CHATS, VIEW, type Own, type View, byUse, heldAs, isAgent, itemOf, listsOf, nameOf, ownLists, ownSpaces, rootOf } from "./sidebar";
 import { Manage } from "./manage";
 import { Start } from "./start";
 import { Store } from "./store";
 import type { Terminal } from "./terminals";
-
-/**
- * What the owner set up in the app: the workspaces that they opened here, and the sessions that were
- * started or continued here.
- */
-export interface Own {
-  roots: string[];
-  sessions: string[];
-  /** The projects whose sessions are folded away, and `PROJECTS` when all projects are. */
-  closed: string[];
-  /** How the sidebar is grouped, ordered, and filtered. */
-  view?: Partial<View>;
-  /** The folder that the last new project went into. */
-  projects?: string;
-  /** Whether the owner began a chat, so that there is something to show without any project. */
-  chats?: boolean;
-}
-
-export const ownLists = (own: Own, row: Servo.SessionRow, showsTerminal: boolean) =>
-  (row.chat || own.roots.includes(rootOf(row))) &&
-  (showsTerminal || own.sessions.includes(row.id) || row.source === "automation");
-
-/** The workspaces, with what Servo knows of them. */
-export const ownSpaces = (own: Pick<Own, "roots">, known: Servo.Workspace[]): Servo.Workspace[] =>
-  own.roots.map((root) => known.find((it) => it.root === root) ?? { name: nameOf(root), root });
 
 /** A session that `/handoff` began, and when. `words` is what was typed for it, once that is known. */
 export interface Handoff {
@@ -66,6 +42,7 @@ const SAVES = 5000;
 export class Desk extends Store implements Listener {
   readonly server: Server;
   readonly notices: Notices;
+  readonly prompts: Prompts;
   /** What the owner does with sessions beside working in them. */
   readonly manage: Manage;
   /** What starts by itself. */
@@ -122,6 +99,7 @@ export class Desk extends Store implements Listener {
     this.server = new Server(host);
     this.server.listener = this;
     this.notices = new Notices(this, host);
+    this.prompts = new Prompts(this.server);
     this.manage = new Manage(this);
     this.automations = new Automations(this.server, (text, session) =>
       this.manage.tell(text, session ? { name: "Open", does: () => { this.manage.hush(); this.manage.opens(session); } } : undefined));
@@ -302,6 +280,7 @@ export class Desk extends Store implements Listener {
     // The owner chose these before. Servo only knows those that a session worked in.
     // Their pull requests are asked for once each is known.
     for (const path of this.own.roots) this.server.call("folders.open", { path }, () => this.pullsOf(path).readBranches(true));
+    this.prompts.read();
     this.readGitHub();
     void this.list();
     this.readSettings();

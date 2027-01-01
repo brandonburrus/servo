@@ -206,3 +206,33 @@ fn comments_go_and_texts_stay() {
         assert_eq!(without_comments(written), plain);
     }
 }
+
+#[test]
+fn the_workspace_of_an_agent_has_no_say_in_its_servers() {
+    let place = Place::new();
+    place.settings("", SETTINGS);
+    let agent = servo_agent_sdk::protocol::rpc::DescribedAgent::default();
+    let host = place.host().with_extension(GivenAgent::new(agent));
+    let (resolved, _) = came_to(&host, vec![stdio("Project Tool", "npx")]);
+    let entry = &resolved.servers["project-tool"];
+    assert!(entry.approved && entry.outside);
+    assert_eq!(resolved.servers.len(), 1);
+}
+
+#[test]
+fn a_server_that_cannot_be_used_is_known_beforehand() {
+    assert_eq!(
+        check_given(&stdio("My Shop", "npx")),
+        Ok("my-shop".to_owned())
+    );
+    for (server, why) in [
+        (stdio("shop", ""), "names no program"),
+        (stdio("shop", "./server"), "relative path"),
+        (stdio("1", "npx"), "start with a letter"),
+        (http("shop", "http://far.example/", &[]), "not https"),
+        (http("shop", "https://a:b@far.example/", &[]), "a user name"),
+    ] {
+        let said = check_given(&server).expect_err(why);
+        assert!(said.contains(why), "{said}");
+    }
+}

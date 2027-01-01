@@ -6,7 +6,7 @@ import { APIS, type Chosen, Key, Setup, fits, freeName, hostOf, isReady, offered
 import { useStore } from "../model/store";
 import { Awaited, ComingRows } from "./Coming";
 import { price, room } from "./ModelCard";
-import { Told } from "./Rows";
+import { Told } from "./Told";
 import { Icon, Logo, NoLogo } from "./icons";
 import { Grow } from "./Parts";
 

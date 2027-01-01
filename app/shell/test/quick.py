@@ -128,6 +128,9 @@ def goes_through(app: App, editor: Editor, theme: str) -> None:
     check("the window is there", app.find("Message", "AXTextArea", seconds=60) is not None)
     check("the item is in the menu bar", until(lambda: item(app) is not None))
     editor.front()
+    # By then the app has made the window of its settings, which nobody sees.
+    time.sleep(3)
+    check("the other app stays in front while the settings are made ready", "TextEdit" in app_in_front())
     key(A, COMMAND)
     key(DELETE)
 

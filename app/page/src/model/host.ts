@@ -55,6 +55,11 @@ export interface Host {
   fonts(): Promise<{ text: string[]; code: string[] }>;
   /** Open the settings, on `page` if there is one. */
   openSettings(page?: string): void;
+  /**
+   * Hear when the window of the settings is opened, on a page if one was asked for, and `null` when it is closed. It is
+   * made before anybody asks for it, and stays when it is closed. Without this, a window is there only while it is seen.
+   */
+  opens?(heard: (page: string | null) => void): void;
   /** Whether macOS lets the app show notices. `null` when the app can't show any. */
   notifying(): Promise<Standing | null>;
   /** Have macOS ask the owner for that. It does so once, and later only its settings change it. */

@@ -8,7 +8,7 @@ import { cost } from "../model/words";
 import { Bar, Coming } from "./Coming";
 import { Dialog } from "./Dialog";
 import { Icon } from "./icons";
-import { Told } from "./Rows";
+import { Told } from "./Told";
 import { Segments } from "./Segments";
 
 const SCOPES = ["This session", "This project", "All sessions"] as const;

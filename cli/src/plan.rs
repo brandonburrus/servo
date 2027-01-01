@@ -34,6 +34,7 @@ use crate::assemble::{
     held::RunApproval, store_prompt, validate_reasoning,
 };
 use crate::child::HeadlessPolicy;
+use crate::described::Offered;
 
 use crate::version::VERSION as SERVO_VERSION;
 
@@ -58,6 +59,8 @@ pub(crate) enum Role {
         /// The one command that its model can run, when it was started like that. Nothing
         /// that plugins add to a session is in it either.
         only_command: Option<String>,
+        /// What it has, when a program described it.
+        described: Option<Offered>,
     },
     /// A session a plugin spawned, or a resume of one.
     Child {
@@ -106,6 +109,9 @@ impl Role {
         if let Some(only) = self.only_command() {
             return only == name;
         }
+        if let Some(described) = self.described() {
+            return described.has(name);
+        }
         match self {
             Self::Top { run_as, .. } => run_as
                 .as_ref()
@@ -121,7 +127,24 @@ impl Role {
         }
     }
 
+    /// What it has, when a program described it.
+    fn described(&self) -> Option<&Offered> {
+        match self {
+            Self::Top { described, .. } => described.as_ref(),
+            Self::Child { .. } => None,
+        }
+    }
+
     fn prompt(&self, prepared: &app::Prepared, workspace: &str, hosted: &[String]) -> Prompt {
+        if let Some(described) = self.described() {
+            let reader = Reader {
+                owner: self.owner(),
+                step: false,
+                bare: false,
+            };
+            let base = Some(described.instructions.as_str());
+            return prepared.child_prompt(workspace, hosted, reader, base, &[]);
+        }
         match self {
             Self::Top {
                 owner,
@@ -232,6 +255,7 @@ impl Role {
     ) -> &'a [Registered<dyn ChangeSource>] {
         match self.only_command() {
             Some(_) => &[],
+            None if self.described().is_some() => &[],
             None => prepared.plugins.change_sources(),
         }
     }

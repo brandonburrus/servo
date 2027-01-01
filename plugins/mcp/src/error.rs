@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use servo_agent_sdk::helpers::flags::Misuse;
+
 use crate::escape::{escape, flatten};
 
 /// A failure the plugin reports, as a problem and the hint that fixes it.
@@ -214,6 +216,12 @@ impl McpError {
     /// Whether the hint names another command, which is none for a question on a page.
     pub(crate) fn hints_at_command(&self) -> bool {
         self.session_hint.is_some()
+    }
+}
+
+impl From<Misuse> for McpError {
+    fn from(misuse: Misuse) -> Self {
+        Self::usage(misuse.problem(), misuse.hint())
     }
 }
 

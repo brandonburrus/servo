@@ -78,6 +78,16 @@ pub struct ChildRequest<'a> {
     pub place: Place,
 }
 
+/// What a line of `bash` can run in a session.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Reach {
+    /// What its permissions let through, as in a session of a person who codes.
+    #[default]
+    Any,
+    /// The same, and without a question the commands of the session, which a program offered.
+    Offered,
+}
+
 /// Where a session sits: the tree it is part of, its slot there, and its own agents.
 #[derive(Clone, Debug, Default)]
 pub struct Place {
@@ -95,6 +105,8 @@ pub struct Place {
     pub hold: Arc<Hold>,
     /// The one command that its model can run, when it was started like that.
     pub only_command: Option<Arc<str>>,
+    /// What a line of its `bash` can run.
+    pub reach: Reach,
     /// The depth it was itself held to when it was started. `None` for a top session.
     pub max_depth: Option<u8>,
     /// What the top session calls it, when it is an agent with only agents above it.
@@ -2685,6 +2697,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         read_only: above.is_read_only(),
         hold: Arc::default(),
         only_command: above.only_command.clone(),
+        reach: above.reach,
         max_depth: above.max_depth,
         agent: None,
         top: Some(lineage.hosting.top()),

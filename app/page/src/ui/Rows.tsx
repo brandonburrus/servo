@@ -22,6 +22,7 @@ import { Icon, Ui, WorkIcon } from "./icons";
 import { SaidText } from "./Mention";
 import { Grow, Pane, useCopy } from "./Parts";
 import { Rich } from "./Rich";
+import { Told } from "./Told";
 
 type Blocked = Extract<Row, { kind: "block" }>;
 type Folded = Extract<Row, { kind: "fold" }>;
@@ -304,15 +305,6 @@ const Note = ({ text, hint, order, isWarning = false }: { text: string; hint?: s
     {isWarning && <span style={{ display: "flex", height: 20, alignItems: "center" }}><Ui of="triangle-alert" size={15} color="var(--need)" /></span>}
     {isWarning ? <Told text={text} hint={hint} /> : spelled(sentence(text))}
   </div>
-);
-
-/** What is wrong and what helps, labeled as in the terminal, with both texts in one column. */
-export const Told = ({ text, hint, isError = false }: { text: string; hint?: string | null | undefined; isError?: boolean }) => (
-  <span className="told">
-    <b style={{ color: isError ? "var(--bad)" : "var(--need)" }}>{isError ? "Error:" : "Warning:"}</b>
-    <span>{spelled(sentence(text))}</span>
-    {hint && <><span className="hint">Hint:</span><span className="hint">{spelled(sentence(hint))}</span></>}
-  </span>
 );
 
 /** A command that the owner ran, with what it printed. */
