@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { click, open, page } from "./screens";
+import { click, open, page, tab } from "./screens";
 
 /** What lets something through: a ground that is not whole on a window, a menu, or a dialog, and any blur. It runs in the page. */
 const seeThrough = (grounds: string) => {
@@ -67,10 +67,10 @@ test("in dark, code and the terminal stand on a darker ground than the side pane
   const light = (color: string) => color.match(/[\d.]+/g)!.slice(0, 3).reduce((all, it) => all + Number(it), 0);
   await open("scene=thought");
   await page.run(() => document.querySelector(".sv")!.classList.remove("light"));
-  for (const [tab, ground] of [["Files", ".codec>.paper"], ["Changes", ".codec>.paper"], ["Terminal", ".paper.term"]] as const) {
-    await click("aside .segs .sg", tab);
+  for (const [name, ground] of [["Files", ".codec>.paper"], ["Changes", ".codec>.paper"], ["Terminal", ".paper.term"]] as const) {
+    await tab(name);
     await expect.poll(() => page.run((ground) => !!document.querySelector(`.pane ${ground}`), ground)).toBe(true);
     const [own, panel] = await page.run((ground) => [`.pane ${ground}`, ".pane"].map((it) => getComputedStyle(document.querySelector(it)!).backgroundColor), ground);
-    expect(light(own!), `${tab}: ${own} on ${panel}`).toBeLessThan(light(panel!));
+    expect(light(own!), `${name}: ${own} on ${panel}`).toBeLessThan(light(panel!));
   }
 });

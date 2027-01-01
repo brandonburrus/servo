@@ -181,14 +181,21 @@ export class Pulls extends Store {
     setTimeout(() => void this.reads(number, true), AFTER);
   }
 
+  /** When each was last asked for ahead, so that GitHub is left alone for a while also where it did not answer. */
+  private askedAt = new Map<number | "open", number>();
+  private mayAsk(it: number | "open", readAt: number): boolean {
+    if (!isOld(readAt) || !isOld(this.askedAt.get(it) ?? 0)) return false;
+    this.askedAt.set(it, Date.now());
+    return true;
+  }
   /** Read the list and the one that would be shown before somebody looks, unless that was done just now. */
   ahead(number: number | null) {
     if (!this.isShown) return;
-    if (isOld(this.openAt)) this.readOpen();
+    if (this.mayAsk("open", this.openAt)) this.readOpen();
     if (number !== null) this.readAhead(number);
   }
   readAhead(number: number) {
-    if (isOld(this.page(number).readAt)) this.read(number);
+    if (this.mayAsk(number, this.page(number).readAt)) this.read(number);
   }
 
   /** Keep the list, or one of them, up to date for as long as it is in view. */
@@ -218,6 +225,7 @@ export class Pulls extends Store {
     this.branches = [];
     this.branchesAt = this.openAt = 0;
     this.pages.clear();
+    this.askedAt.clear();
     this.says();
   }
 

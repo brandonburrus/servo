@@ -12,7 +12,7 @@ import { CanvasPages, iconOf } from "./Canvas";
 import { Changes } from "./Changes";
 import { Files } from "./Files";
 import { FlowPanel } from "./FlowRun";
-import { dragEdge } from "./grip";
+import { DRAGGED, dragEdge } from "./grip";
 import { Icon, Line, Ui } from "./icons";
 import { Pulls } from "./Pulls";
 import { TabIcon } from "./TabIcon";
@@ -126,10 +126,15 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
     if (!isDrawn) return;
     const sizes = new ResizeObserver(() => fit());
     sizes.observe(top.current!);
+    // Names may have room again, whichever edge it was.
+    const over = () => fit();
+    window.addEventListener(DRAGGED, over);
     void document.fonts.ready.then(() => fit(true));
-    return () => sizes.disconnect();
+    return () => {
+      sizes.disconnect();
+      window.removeEventListener(DRAGGED, over);
+    };
   }, [isDrawn]);
-  // The sidebar was dragged, and names may have room again.
   useLayoutEffect(() => fit(), [side]);
 
   const ownPull = at.pull?.number;
@@ -149,7 +154,6 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
     }, (last) => {
       localStorage.setItem("panel", String(last));
       setWidth(last);
-      fit();
     });
   // As wide as at first, it is the same with the sidebar and without it.
   const left = width === null ? `var(--sw) - ${TALK.usual}px` : `${hasSide ? "var(--sw)" : "0px"} - ${TALK.least}px`;

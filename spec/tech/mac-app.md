@@ -112,7 +112,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   where it was left. The window is as large as the screen lets it be until the owner gives it another size or place, which is kept.
 - **Every click and key shows something within 40 ms**, a skeleton where the rest takes longer. That holds for windows, pages, menus, folders, sessions, and commands,
   and however slow Servo is. An answer that comes within 20 ms has no skeleton before it.
-- **The main window appears with the shape of its sidebar and conversation**, and with the logo when its sessions take longer than 0.7 s. It is seen once that is painted, and after 5 s at the latest.
+- **The main window appears empty, in its own color**, and with the logo when its sessions take longer than 0.12 s. It is seen once that is painted, and after 5 s at the latest.
 - **The windows of the settings and of the quick window are made before anybody asks for them**, since macOS needs most of the time to make one. That of the settings is made a second after the main window is there,
   opens without a movement, and stays ready when it is closed. The first time it shows the shape of its page while its `servo rpc` starts. That one goes on, so later all of it is there at once. Closing the
   settings takes them back to their first page and drops what was typed. They load only what they draw, not the whole app.

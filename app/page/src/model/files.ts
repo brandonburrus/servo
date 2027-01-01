@@ -227,8 +227,8 @@ export class Files extends Store {
     const place = await this.branches.read();
     if (mine !== this.reading) return;
     if (!place) {
-      this.problem = this.branches.problem;
-      // It is read once Servo is back.
+      this.problem = this.isWatched ? this.branches.problem : null;
+      // It is read once Servo is back, or somebody looks.
       if (!this.problem) this.isStale = true;
       return this.changed();
     }
@@ -268,7 +268,8 @@ export class Files extends Store {
     } catch (error) {
       if (mine !== this.reading) return;
       const problem = Problem.of(error);
-      if (problem.code === "gone") this.isStale = true;
+      // Who looks later sees what is then, and not why it could not be read ahead.
+      if (problem.code === "gone" || !this.isWatched) this.isStale = true;
       else this.problem = problem;
     }
     this.changed();

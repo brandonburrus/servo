@@ -42,7 +42,7 @@ const at = (y: number, more?: CSSProperties): CSSProperties => ({
   position: "absolute", top: 0, transform: `translateY(${y}px)`, ...more,
 });
 
-type Menu = { x: number; y: number } & ({ group: Group } | { item: Item } | { from: string });
+type Menu = { x: number; y: number } & ({ group: Group } | { item: Item } | { from: string; above: number });
 
 /** `Servo · main`, as far as the owner wants to see it. */
 function whereOf(item: Item, view: Desk["view"]): string {
@@ -277,7 +277,7 @@ export function Sidebar({ desk, place, hide, search }: {
               createFrom={(button) => {
                 hover.hide();
                 const edges = edgesOf(button);
-                setMenu({ from: group.root, x: edges.left, y: edges.bottom + GAP });
+                setMenu({ from: group.root, x: edges.left, y: edges.bottom + GAP, above: edges.top - GAP });
                 pressed.current = { at: performance.now(), root: group.root, edges };
               }}
               isFrom={typeof menu === "object" && !!menu && "from" in menu && menu.from === group.root}
@@ -340,7 +340,7 @@ export function Sidebar({ desk, place, hide, search }: {
     <ViewMenu desk={desk} isOpen={menu === "view"} button={() => filter.current} close={closeMenu} />
     {menu && typeof menu !== "string" && ("item" in menu
       ? <RowMenu desk={desk} place={place} item={menu.item} x={menu.x} y={menu.y} at="sidebar" close={closeMenu} />
-      : "from" in menu ? <CreateFrom key={menu.from} root={menu.from} x={menu.x} y={menu.y} close={closeMenu} desk={desk} place={place} />
+      : "from" in menu ? <CreateFrom key={menu.from} root={menu.from} x={menu.x} y={menu.y} above={menu.above} close={closeMenu} desk={desk} place={place} />
       : <SpaceMenu menu={menu} close={closeMenu} desk={desk} place={place} />)}
     {hover.card(desk)}
     </>

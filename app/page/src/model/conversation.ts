@@ -211,6 +211,8 @@ export class Conversation extends Store {
   /** What the side panel shows, once the owner or a command said so. */
   private tab: Tab | null = null;
   private hasChanged = false;
+  /** Something ran, and whether it changed files is asked once the panel shows something else. */
+  private owesLook = false;
   private looksForChanges: ReturnType<typeof setTimeout> | null = null;
   /** The dialog that puts files back, while it is open. */
   undo: Undo | null = null;
@@ -1275,12 +1277,13 @@ export class Conversation extends Store {
     this.tab = tab ?? this.tab;
     if (is && tab && isPart(tab)) this.chosenTabs.set(tab, true);
     if (is && tab === "Terminal") this.terminals?.opened();
+    if (is && this.owesLook && this.looksForChanges === null && this.panelTab !== "Files" && this.panelTab !== "Changes") this.looksAtChanges();
     this.changed();
   }
   /** It has no side panel until there is a reason for one again. */
   shutPanel() {
     this.panel = null;
-    this.hasChanged = false;
+    this.hasChanged = this.owesLook = false;
     this.changed();
   }
   /** The model opened its first page, or needs the owner in one. Only for that the browser opens by itself. */
@@ -1334,8 +1337,13 @@ export class Conversation extends Store {
     this.files.touch();
     this.seeksWork();
     // Somebody who closed the panel needs to know nothing, and who looks at the files in it is told by them.
-    const isSeen = this.isPanelOpen && (this.panelTab === "Files" || this.panelTab === "Changes");
-    if (this.panel === false || isSeen || this.hasChanged || this.looksForChanges !== null) return;
+    const isSeen = this.isPanelOpen && this.changes.view.kind === "session" && (this.panelTab === "Files" || this.panelTab === "Changes");
+    if (this.hasChanged || this.looksForChanges !== null) return;
+    this.owesLook = this.panel === false || isSeen;
+    if (!this.owesLook) this.looksAtChanges();
+  }
+  private looksAtChanges() {
+    this.owesLook = false;
     this.looksForChanges = setTimeout(async () => {
       const { handle } = this;
       this.hasChanged = !!handle && (await Changes.hasAny({ ask: (method, params) => this.server.askIn(handle, method, params) }));
