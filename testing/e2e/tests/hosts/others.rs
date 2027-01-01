@@ -132,7 +132,7 @@ fn a_saved_session_is_read_from_its_log_and_stays_saved() {
 #[test]
 fn a_question_too_many_is_refused_until_the_user_writes() {
     let home = Home::new();
-    let config = r#"{"experimental": {"session_message_limit": 1}}"#;
+    let config = r#"{"session_message_limit": 1}"#;
     std::fs::write(home.servo().join("config.json"), config).expect("a config");
     let theirs = Mock::start(vec![says("Redis it is.")]);
     let (there, id) = knows(&home, &theirs);
@@ -245,7 +245,7 @@ fn a_question_that_is_given_up_still_counts_here() {
 fn a_user_who_turned_messages_off_has_no_command_and_is_not_found() {
     let home = Home::new();
     let config = home.servo().join("config.json");
-    std::fs::write(&config, r#"{"experimental": {"session_messages": "off"}}"#).expect("a config");
+    std::fs::write(&config, r#"{"session_messages": "off"}"#).expect("a config");
     let theirs = Mock::start(vec![says("Redis it is.")]);
     let (there, id) = knows(&home, &theirs);
     let prompt = theirs.requests()[0].to_string();
@@ -376,7 +376,7 @@ fn a_message_holds_the_other_session_to_the_limits_of_this_one_until_the_user_wr
 #[test]
 fn a_message_too_many_and_one_to_a_saved_session_are_refused() {
     let home = Home::new();
-    let config = r#"{"experimental": {"session_message_limit": 1}}"#;
+    let config = r#"{"session_message_limit": 1}"#;
     std::fs::write(home.servo().join("config.json"), config).expect("a config");
     let theirs = Mock::start(vec![says("Redis it is."), says("I see.")]);
     let (mut there, id) = knows(&home, &theirs);

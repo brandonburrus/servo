@@ -7,6 +7,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.0] - 2027-01-01
+
+### Added
+
+- **Plan before your files change.** `/plan <what>` has Servo look around, ask what is unclear, and
+  show you a plan with its tasks. Until you approve it, commands can't change anything that git
+  would show. Builds still run in the folders that git ignores. Without a sandbox, Servo is only
+  asked to leave your files alone, and says so.
+- **Several ways to answer a plan.** Approve it, hand it off to a new session, run it as a goal
+  until every task is done, or send it back with the notes you typed while you read. The row over
+  the prompt then counts the tasks, and `/plan` lists them.
+- **Servo can start a plan by itself.** It does so before work that isn't trivial. `/plan cancel`
+  has it go on without one. To be asked first, or to turn this off, set `plan.model_starts` to `ask`
+  or `never`.
+- **Sessions can message each other.** Tell the model to pass something on to another open session.
+  Until you write there, the stricter limits of the two sessions hold in it. After 20 messages
+  without a word from you, the next one is refused.
+- **Wait for another session.** Ask for something to happen once another session is done. When that
+  one has finished, was stopped, or failed, a turn starts here with its last reply.
+- **A scratch folder for each session.** The model keeps notes and files there that don't belong in
+  your project. They are still there when you resume, and a fork gets a copy.
+- **Pull requests from `/reflect`.** Press `p` on an accepted suggestion to push its branch and open
+  a pull request.
+- **Hooks and helpers for agents in Rust.** With `servo-agent-sdk`, your functions can check or
+  change each command and what it printed, and an agent can hand tasks to other agents.
+
+### Changed
+
+- **Breaking: plugins use a crate of their own.** A plugin built against `servo-agent-sdk` now
+  depends on `servo-agent-plugin-sdk` 0.35 and has to be rebuilt.
+- **Breaking: agents in Rust have a new API.** `servo-agent-sdk` is now only for agents in your own
+  programs. An agent has a name, and all its tools go into one list. Programs written for 0.34 need
+  changes.
+- **Breaking: accepting in `/reflect` makes a branch.** In a git repository, `Enter` commits the
+  suggestion to a new branch and leaves your open files as they are. Press `b` first to change your
+  open files instead.
+- **Breaking: a newer log format.** Older versions of Servo cannot open a session this one wrote.
+- **Breaking: stop background sessions first.** This version can't open a session that an older one
+  still runs in the background. Stop it with `servo session stop`, then open it again. For sessions
+  over SSH, update Servo on both machines.
+- **Session messages are ordinary settings.** `session_messages` and `session_message_limit` no
+  longer have to be under `experimental` in your config. They still work there.
+- **Agents stand under their workflow.** `/agents` groups the agents of a workflow under its name,
+  each with its step. `Enter` on the workflow opens it, and `x` stops all of it.
+- **Clearer words when Servo goes on by itself.** The line in the conversation now says what
+  happened, such as `Servo continued after 2 agents finished`.
+- **Undo in `/reflect` covers suggestions.** `u` takes an accepted suggestion back together with its
+  commit or its change to your files. A branch with a pull request stays.
+
+### Fixed
+
+- **The model can look up your automations.** When it ran `servo automation ls` or `servo doctor` in
+  the sandbox, it was told that the file with their state was broken. It now learns which command to
+  use instead.
+
 ## [0.34.0] - 2027-01-01
 
 ### Added
@@ -2964,7 +3019,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.34.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.35.0...HEAD
+[0.35.0]: https://github.com/brandonburrus/servo/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/brandonburrus/servo/compare/v0.33.2...v0.34.0
 [0.33.2]: https://github.com/brandonburrus/servo/compare/v0.33.1...v0.33.2
 [0.33.1]: https://github.com/brandonburrus/servo/compare/v0.33.0...v0.33.1

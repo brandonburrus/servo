@@ -240,15 +240,12 @@ session is an ordinary character, and so is one that you paste.
 
 ### Turn it off or limit it
 
-Two settings go under [`experimental`](/reference/configuration/config-json/#experimental) in your own config
-until this is released in full:
+Two settings in your own config do that:
 
-```json
+```jsonc title="~/.servo/config.json"
 {
-  "experimental": {
-    "session_messages": "off",
-    "session_message_limit": 5
-  }
+  "session_messages": "named",
+  "session_message_limit": 5
 }
 ```
 

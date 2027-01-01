@@ -1932,8 +1932,9 @@ const ROOTS: &[Entry] = &[
         doc(
             Json(r#""on""#),
             "Whether the model of one session can reach your other sessions. `on` lets it ask \
-             them. `named` does that too. With `off` a session has no `session` command, and no \
-             other session can find or ask it.",
+             them, write to them, and wait for them. With `named` it writes only to a session that \
+             you named with `&` in your latest message. With `off` a session has no `session` \
+             command, and no other session can find, ask, or write to it.",
         ),
         Node::OneOf(&["on", "named", "off"]),
     ),
@@ -1943,7 +1944,8 @@ const ROOTS: &[Entry] = &[
         Reload,
         doc(
             Json("20"),
-            "How often a session can ask another one without a message from you, from 1 to 1,000.",
+            "How many questions to one session, or messages between two, before you have to write \
+             again, from 1 to 1,000.",
         ),
         Node::Integer,
     ),

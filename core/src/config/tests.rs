@@ -3168,11 +3168,10 @@ fn the_sites_of_the_browser_are_the_owners_and_a_project_can_only_deny() {
     assert_eq!(config.sites[3], rule("d.test", false));
 }
 
-/// Until a release has them, they are read under `experimental` alone.
 #[test]
 fn messages_between_sessions_are_on_unless_the_user_says_otherwise() {
     let messages = |settings: serde_json::Value| {
-        let (_dir, sources) = with_experimental(settings);
+        let (_dir, sources) = with_settings(settings);
         load(&sources, None).expect("loads").session.messages
     };
     let normal = messages(json!({}));
@@ -3188,18 +3187,12 @@ fn messages_between_sessions_are_on_unless_the_user_says_otherwise() {
     }
 }
 
-fn with_experimental(settings: serde_json::Value) -> (tempfile::TempDir, Sources) {
-    let dir = tree(&[(
-        "home/config.json",
-        &json!({
-            "model": {"default": "openai/gpt-5"},
-            "providers": {
-                "openai": { "base_url": "https://x.test/v1", "api_key_env": "K" }
-            },
-            "experimental": settings
-        })
-        .to_string(),
-    )]);
+fn with_settings(mut settings: serde_json::Value) -> (tempfile::TempDir, Sources) {
+    settings["model"] = json!({"default": "openai/gpt-5"});
+    settings["providers"] = json!({
+        "openai": { "base_url": "https://x.test/v1", "api_key_env": "K" }
+    });
+    let dir = tree(&[("home/config.json", &settings.to_string())]);
     let sources = Sources::new(dir.path())
         .with_user_config(dir.path().join("home/config.json"))
         .with_env("K", "v");
