@@ -2,7 +2,7 @@ import type * as Servo from "servo-protocol";
 import { type Sign, signOf, topsOf } from "./flow-run";
 
 /** A step in the drawing. */
-export interface Box { name: string; note: string; kind: Servo.WorkflowStepKind; sign?: Sign; id?: string | undefined }
+export interface Box { name: string; note: string; kind: Servo.WorkflowStepKind; sign?: Sign; id?: string | undefined; /** The others that it stands for. */ also?: string[] }
 /** What stands in a row from left to right: a step, or a group with a row for each that runs at the same time. */
 export type Part = { box: Box } | { name: string; note: string; rows: Box[][]; repeats: boolean; sign?: Sign };
 
@@ -10,7 +10,7 @@ export type Part = { box: Box } | { name: string; note: string; rows: Box[][]; r
 export interface Sizes { box: [width: number, height: number]; gap: number; between: number; pad: number; head: number }
 export const SIZES = {
   page: { box: [140, 48], gap: 38, between: 10, pad: 16, head: 30 },
-  card: { box: [90, 34], gap: 24, between: 10, pad: 10, head: 26 },
+  card: { box: [90, 34], gap: 24, between: 10, pad: 10, head: 28 },
   run: { box: [126, 46], gap: 26, between: 12, pad: 14, head: 30 },
 } as const satisfies Record<string, Sizes>;
 
@@ -142,5 +142,30 @@ export function runOf(run: Servo.WorkflowRun): Part[] {
     const rows = isInRows ? trees.map((one) => leaves([one]).map((it) => box(it, step.entries ? one.it.input ?? "" : ""))) : [leaves(trees).map((it) => box(it))];
     const isBack = !!planned && "rows" in planned && planned.repeats;
     return { name: step.name, note: `${planned && "rows" in planned ? planned.note : ""}${done}`.replace(/^, /u, ""), rows, repeats: isBack && !isInRows, sign };
+  });
+}
+
+/** The same for a narrow place: the steps that run for each of several entries stand there once, for all of them. */
+export function briefOf(run: Servo.WorkflowRun): Part[] {
+  const plan = planOf(run.plan);
+  const parts = runOf(run);
+  return topsOf(run.steps).map(({ step, inside }, n): Part => {
+    const part = parts[n]!;
+    const planned = plan[n];
+    if (!step.entries || "box" in part) return part;
+    const note = `${step.entries.ended} of ${step.entries.all}`;
+    const [steps = []] = planned && "rows" in planned ? planned.rows : [];
+    const all = leaves(treeOf(inside.map((it) => ({ ...it, depth: it.depth - 1 }))));
+    const { ended, all: count } = step.entries;
+    const row = steps.map((box): Box => {
+      const own = all.filter((it) => it.name === box.name && it.id != null);
+      const by = (...signs: Sign[]) => own.findLast((it) => signs.includes(signOf(it)));
+      const now = by("bad") ?? by("need") ?? by("live");
+      const at = now ?? by("ok") ?? own.at(-1);
+      const isOver = own.length > 0 && (ended === count || own.filter((it) => ["ok", "off"].includes(signOf(it))).length === count);
+      const sign = now ? signOf(now) : isOver ? signOf(at!) : "wait";
+      return { ...box, sign, id: at?.id ?? undefined, also: own.flatMap((it) => (it.id ? [it.id] : [])) };
+    });
+    return row.length ? { ...part, note, rows: [row] } : part;
   });
 }

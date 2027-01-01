@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use servo_agent_sdk::protocol::RunOfWorkflow;
 use servo_agent_sdk::{
     AgentOutcome, AgentState, AgentWorkspace, Assigner, Assignment, Attachment, ChildHandle,
     ChildSpec, HandBackError, Invocation, Result, SessionOps, StepAgent,
@@ -121,6 +122,7 @@ impl Live {
         let spec = spec
             .with_label(Some(session.redact_text(&label)))
             .with_step(Some(name))
+            .with_workflow(Some(RunOfWorkflow::new(&self.name, self.number)))
             .with_job(Some(job))
             .with_workspace(tree.map_or(AgentWorkspace::Given, |tree| {
                 AgentWorkspace::Shared(tree.worktree)

@@ -2899,6 +2899,10 @@ impl App {
                 Action::None
             }
             crate::agents::Outcome::Ask(ask) => Action::Agents(ask),
+            crate::agents::Outcome::ShowRun => {
+                self.leave_agents();
+                Action::Slash(format!("/{}", crate::commands::WORKFLOWS))
+            }
             crate::agents::Outcome::Copy(copying) => Action::Copy(copying),
         }
     }

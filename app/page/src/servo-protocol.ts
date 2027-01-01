@@ -211,10 +211,14 @@ export interface AgentInfo {
   /** When it was started, in milliseconds since the Unix epoch. */
   started_at_ms: number;
   state: AgentState;
+  /** That step, as `Test#3`. */
+  step?: string | null;
   /** What it was last told to do. */
   task: string;
   /** Input and output tokens, by it and everything below it. */
   tokens: number;
+  /** The run of a workflow that it does a step of. */
+  workflow?: RunOfWorkflow | null;
 }
 
 /** How many agents of a tree are working and how many wait for a slot. */
@@ -806,6 +810,15 @@ export interface AutoMergeStatus {
   problem?: string | null;
   /** Drafts, then other open ones, then those that are merged or closed. */
   pulls: AutoMergePull[];
+}
+
+/** What became of a `CreateAutomation`. */
+export interface AutomationCreated {
+  name: string;
+  /** When it runs, as a sentence without its full stop. Absent for one that is off. */
+  says?: string | null;
+  /** Why it is off, when it was to be on. */
+  trouble?: string | null;
 }
 
 /** What runs came to in a day. */
@@ -1890,6 +1903,8 @@ export interface ChildSpawnSpec {
   task?: string;
   /** Whether nothing held it to `read_only`: the owner allowed that. */
   unenforced?: boolean;
+  /** The run that the step is of. Absent in a log from before this was written. */
+  workflow?: RunOfWorkflow | null;
   worktree?: AgentWorktree | null;
 }
 
@@ -2508,6 +2523,24 @@ export interface Counts {
   thought_ms?: number;
   /** Web pages that were read with `fetch`. */
   web_pages?: number;
+}
+
+/**
+ * Write an automation from what a person filled in. One that needs a script, several starts, or
+ * other settings is written as a file.
+ */
+export interface CreateAutomation {
+  /** What one run may cost, in millionths of a dollar. */
+  cost_micros?: number | null;
+  /** The folder that it works in. */
+  cwd: string;
+  start: NewAutomationStart;
+  /** What a run is told to do. Its name and its line in a list come from its first sentence. */
+  task: string;
+  /** Whether the person also said yes to turning it on. */
+  turn_on?: boolean;
+  /** Whether each run has a worktree of its own. */
+  worktree?: boolean;
 }
 
 /**
@@ -6368,6 +6401,69 @@ export interface NetworkPolicy {
   mode?: NetworkMode;
 }
 
+/** What happens on GitHub that starts an automation. */
+export type NewAutomationEvent =
+  /** What happens on GitHub that starts an automation. */
+  | "ci_failed"
+  /** What happens on GitHub that starts an automation. */
+  | "review_requested"
+  /** What happens on GitHub that starts an automation. */
+  | "assigned"
+  /** What happens on GitHub that starts an automation. */
+  | "labeled"
+  /** What happens on GitHub that starts an automation. */
+  | "commented"
+  | NewerWord;
+
+/** Each time that a cron line of five fields names, in the time zone of this computer. */
+export interface NewAutomationStartCron {
+  is: "cron";
+  line: string;
+}
+
+/** Again and again, such as `1h`. */
+export interface NewAutomationStartEvery {
+  is: "every";
+  every: string;
+}
+
+/** Once, at a local time such as `2027-01-04T09:00`. */
+export interface NewAutomationStartOnce {
+  is: "once";
+  at: string;
+}
+
+/** New commits on a branch. */
+export interface NewAutomationStartGit {
+  is: "git";
+  branch: string;
+}
+
+/** Files that change, as patterns below the folder. */
+export interface NewAutomationStartFiles {
+  is: "files";
+  paths: string[];
+}
+
+/** Something in the repository that the folder has on GitHub. */
+export interface NewAutomationStartGithub {
+  is: "github";
+  event: NewAutomationEvent;
+  /** Which label, for `NewAutomationEvent::Labeled`. */
+  label?: string | null;
+  /** Whether only what the owner opened counts. */
+  mine?: boolean;
+}
+
+/** What starts a `CreateAutomation`. */
+export type NewAutomationStart =
+  | NewAutomationStartCron
+  | NewAutomationStartEvery
+  | NewAutomationStartOnce
+  | NewAutomationStartGit
+  | NewAutomationStartFiles
+  | NewAutomationStartGithub;
+
 /** A session that was made by forking another. */
 export interface NewFork {
   branch?: string | null;
@@ -10080,6 +10176,14 @@ export interface RunDoctor {
   cwd?: string | null;
 }
 
+/** The run of a workflow that an agent was started for. */
+export interface RunOfWorkflow {
+  /** What the workflow is started by. */
+  name: string;
+  /** Which run of the session it is, counted from 1. */
+  number: number;
+}
+
 /** Run a command for the person, outside any turn. */
 export interface RunShell {
   command: string;
@@ -12771,6 +12875,8 @@ export interface WorkflowRan {
 
 /** A run of a workflow, as it is now. */
 export interface WorkflowRun {
+  /** What the workflow is for, in one line. */
+  about?: string;
   /** Whether it was written in the session and is kept nowhere else yet. */
   can_save?: boolean;
   /** In millionths of a dollar. Absent while no price is known. */
@@ -12997,6 +13103,7 @@ export interface AppCalls {
   "agents.read": { params: ReadAgent; reply: AgentText };
   "agents.write": { params: WriteAgent; reply: AgentWritten };
   "attention.read": { params: ReadAttention; reply: Attention };
+  "automations.create": { params: CreateAutomation; reply: AutomationCreated };
   "automations.list": { params: ListAutomations; reply: OwnAutomations };
   "automations.look": { params: LookAtAutomation; reply: AutomationOffer };
   "automations.news": { params: ReadAutomationNews; reply: AutomationNews };

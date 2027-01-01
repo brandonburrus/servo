@@ -77,6 +77,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F234 — Automations and workflows in the Mac app** (M17) (P3) (after `F68`, `F100`, `F58`) ([spec](../../tech/mac-app.md#automations)). The owner approved the mocks on 2026-12-31.
   - [x] **S1108** — List, read, try, turn on and off, run, and delete [automations](../../tech/mac-app.md#automations) in the app, with what changed shown before one is on again.
   - [x] **S1109** — List, read, and start [workflows](../../tech/mac-app.md#workflows), and show and change the one that runs.
+  - [x] **S1121** — Group agents under their [workflow](../../tech/subagents.md#the-owners-side), with their step, in `/agents` and in the app. ([terminal](../../../plugins/tui/src/agents/tests.rs), [app](../../../app/page/test/automate.test.ts))
+  - [x] **S1122** — Make an [automation](../../tech/mac-app.md#automations) with a form, which `automations.create` writes. ([tests](../../../plugins/automations/src/form/tests.rs))
+  - [x] **S1123** — Draw the steps of a [workflow](../../tech/mac-app.md#workflows) over their list in the narrow panel, and ask where to save it. ([tests](../../../app/page/e2e/screens-automate.test.ts))
   - [ ] **S1110** — Try both on a Mac by hand, in the window of the app.
 - [ ] **F165 — Panels** (M17) (P3) (after `F68`) ([ADR-0085](../../adr/0085-pages-and-panels-share-one-locked-frame.md), [spec](../../tech/canvases.md#panels))
   - [ ] **S747** — Show the pages of MCP servers (MCP Apps), with their calls decided by the permission rules.

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { click, isLevel, open, page, texts, until } from "./screens";
+import { click, isLevel, isUnder, open, page, texts, until } from "./screens";
 
 const foot = (name: string) => click(".at-foot button", name);
 /** Open the page of `name` from the list that the foot of the sidebar leads to. */
@@ -18,6 +18,8 @@ test("the automations, before the first one and after", async () => {
   await foot("Automations");
   await isLevel("no automations");
   await click(".at-none .choice");
+  await until("the form has the idea", () => !!document.querySelector<HTMLTextAreaElement>("dialog textarea")?.value);
+  await click("dialog button", "Ask Servo instead");
   await until("a message to Servo begins", () => !!document.querySelector(".mdin"));
   // Servo refuses /automation with words after it.
   expect((await texts(".mdin"))[0]).toMatch(/^Make an automation: \S/u);
@@ -107,4 +109,58 @@ test("a workflow while it asks to start, runs, fails, waits, and is done", async
     await until("they are drawn", () => !!document.querySelector(".fl-run.wide .fl-dia"));
     await isLevel(`${scene} in the whole window`);
   }
+});
+
+test("a new automation is filled in", async () => {
+  await open("scene=thought");
+  await foot("Automations");
+  await click(".at-top button", "New automation");
+  await isLevel("a new automation", true);
+  expect(await page.run(() => document.querySelector<HTMLButtonElement>("dialog .go")!.disabled), "nothing to do yet").toBe(true);
+  await page.run(() => document.querySelector<HTMLTextAreaElement>("dialog textarea")!.focus());
+  await page.type("Tell me what changed overnight. Keep it short.");
+  for (const by of ["On GitHub", "New commits", "Files change", "At a time"]) {
+    await click("dialog .sg", by);
+    await isLevel(`a new automation, ${by}`, true);
+  }
+  await click("dialog .go");
+  await until("its page is there", () => document.querySelector(".at-hd h2")?.textContent === "Tell me what changed overnight");
+  await open("scene=thought&refused");
+  await foot("Automations");
+  await click(".at-top button", "New automation");
+  await page.run(() => document.querySelector<HTMLTextAreaElement>("dialog textarea")!.focus());
+  await page.type("Look");
+  await click("dialog button", "Save, but leave it off");
+  await until("it says why not", () => !!document.querySelector("dialog .serr")?.textContent?.includes("no repository"));
+  await isLevel("an automation that was not saved", true);
+});
+
+test("the agents of a workflow, its chip, and where it is saved", async () => {
+  await open("scene=flowworks");
+  await until("both chips are there", () => document.querySelectorAll(".pills>.in,.pills>[data-on=true]").length === 2);
+  expect(await texts(".pills>*")).toEqual(["Convert 3 of 6", "Agents 2"]);
+  await isLevel("a workflow and its agents over the message field");
+  await click(".pills .agents");
+  await until("the agents are there", () => document.querySelectorAll(".fl-ar").length === 7);
+  expect(await texts(".fl-agh")).toEqual(["Convert Workflow, 3 of 6 $1.84"]);
+  expect((await texts(".fl-ag .fl-ar b"))[0]).toBe("Rewrite: export.rs");
+  expect(await texts(".fl-ags .ph")).toEqual(["Other agents"]);
+  await isLevel("the agents of a workflow");
+  await click(".fl-ag .fl-ar");
+  await until("its name is over it", () => document.querySelector("nav h1")?.textContent === "Rewrite: export.rs");
+  expect((await texts("nav .crumb")).filter(Boolean).at(-1)).toBe("Convert");
+  await isLevel("an agent of a workflow");
+  await click(".fl-agh");
+  await until("the steps are there", () => !!document.querySelector(".fl-thin .fl-dia"));
+  await click(".fl-thin .fl-nd", "Rewrite");
+  await until("the step is open in the list", () => document.querySelector(".fl-tree .fl-r.on")?.textContent?.startsWith("export.rs") === true);
+  await isLevel("a step chosen in the diagram");
+
+  await open("scene=flowdone");
+  await click(".fl-card");
+  await isUnder('.fl-h .ch[aria-haspopup="menu"]');
+  await click(".fl-h button", "Save");
+  expect(await texts(".pop.on .fl-to")).toEqual(["This project ~/api/.servo/workflows", "Only for you ~/.servo/workflows, for every project"]);
+  await isLevel("where a workflow is saved", true);
+  await click(".pop.on .fl-to");
 });

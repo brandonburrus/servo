@@ -1,6 +1,7 @@
 //! The owner's automations, for the page of an app that lists them.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -741,6 +742,120 @@ impl AutomationFound {
             is_new,
         }
     }
+}
+
+/// Write an automation from what a person filled in. One that needs a script, several starts, or
+/// other settings is written as a file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct CreateAutomation {
+    /// What a run is told to do. Its name and its line in a list come from its first sentence.
+    pub task: String,
+    /// The folder that it works in.
+    pub cwd: PathBuf,
+    pub start: NewAutomationStart,
+    /// Whether each run has a worktree of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub worktree: bool,
+    /// What one run may cost, in millionths of a dollar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_micros: Option<u64>,
+    /// Whether the person also said yes to turning it on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turn_on: bool,
+}
+
+impl CreateAutomation {
+    #[must_use]
+    pub fn new(
+        task: impl Into<String>,
+        cwd: impl Into<PathBuf>,
+        start: NewAutomationStart,
+    ) -> Self {
+        Self {
+            task: task.into(),
+            cwd: cwd.into(),
+            start,
+            worktree: false,
+            cost_micros: None,
+            turn_on: false,
+        }
+    }
+
+    with_fields!(
+        with_worktree => worktree: bool,
+        with_cost_micros => cost_micros: Option<u64>,
+        with_turn_on => turn_on: bool,
+    );
+}
+
+/// What starts a [`CreateAutomation`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "is", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum NewAutomationStart {
+    /// Each time that a cron line of five fields names, in the time zone of this computer.
+    Cron { line: String },
+    /// Again and again, such as `1h`.
+    Every { every: String },
+    /// Once, at a local time such as `2027-01-04T09:00`.
+    Once { at: String },
+    /// New commits on a branch.
+    Git { branch: String },
+    /// Files that change, as patterns below the folder.
+    Files { paths: Vec<String> },
+    /// Something in the repository that the folder has on GitHub.
+    Github {
+        event: NewAutomationEvent,
+        /// Which label, for [`NewAutomationEvent::Labeled`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        /// Whether only what the owner opened counts.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        mine: bool,
+    },
+}
+
+/// What happens on GitHub that starts an automation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum NewAutomationEvent {
+    CiFailed,
+    ReviewRequested,
+    Assigned,
+    Labeled,
+    Commented,
+}
+
+/// What became of a [`CreateAutomation`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct AutomationCreated {
+    pub name: String,
+    /// When it runs, as a sentence without its full stop. Absent for one that is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
+    /// Why it is off, when it was to be on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trouble: Option<String>,
+}
+
+impl AutomationCreated {
+    #[must_use]
+    pub fn new(name: impl Into<String>, says: Option<String>) -> Self {
+        Self {
+            name: name.into(),
+            says,
+            trouble: None,
+        }
+    }
+
+    with_fields!(with_trouble => trouble: Option<String>);
 }
 
 /// Delete an automation, with its scripts and its log. Its sessions stay.

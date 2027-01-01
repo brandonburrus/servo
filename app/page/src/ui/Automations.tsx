@@ -1,7 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { type ReactNode, useEffect } from "react";
 import { areDrawn } from "../model/ask";
-import { type Automations as Model, type Trial, isChanged, titleOf } from "../model/automations";
+import { type Automations as Model, type Draft, type Trial, isChanged, titleOf } from "../model/automations";
 import type { Desk } from "../model/desk";
 import { flowTitle } from "../model/flows";
 import { limitOf, micros, tokens } from "../model/flow-run";
@@ -23,10 +23,11 @@ const ICONS: Record<string, React.ComponentProps<typeof Ui>["of"]> = {
 };
 const TriggerIcon = ({ of, size }: { of: string | undefined; size: number }) => <Ui of={ICONS[of ?? ""] ?? "alarm-clock"} size={size} />;
 
-const IDEAS = [
-  ["Every weekday at 9, tell me what changed overnight", "alarm-clock"], ["When CI fails on my pull requests, fix it", "git-pull-request"],
-  ["When someone asks for my review, read the change first", "eye"],
-] as const;
+const IDEAS: [string, React.ComponentProps<typeof Ui>["of"], Partial<Draft>][] = [
+  ["Every weekday at 9, tell me what changed overnight", "alarm-clock", { task: "Tell me what changed overnight" }],
+  ["When CI fails on my pull requests, fix it", "git-pull-request", { task: "Find out why CI failed, fix it, and push to the same branch", by: "github", event: "ci_failed", hasWorktree: true }],
+  ["When someone asks for my review, read the change first", "eye", { task: "Read the change and tell me what matters in it. Change nothing", by: "github", event: "review_requested" }],
+];
 
 const agoOf = (iso: string) => {
   const it = ago(Date.parse(iso));
@@ -65,9 +66,6 @@ function OnSwitch({ it, all, isOff = false }: { it: Servo.OwnAutomation; all: Mo
   );
 }
 
-/** Begin a message that has Servo write one, which it then asks to save. */
-const asks = (place: Place, text = "") => place.writes(`Make an automation: ${text}`);
-
 export function Automations({ desk, place, name }: { desk: Desk; place: Place; name: string | null }) {
   const all = useStore(desk.automations);
   useEffect(() => all.view(name), [all, name]);
@@ -86,15 +84,15 @@ function List({ all, desk, place }: { all: Model; desk: Desk; place: Place }) {
       <div className="at-none">
         <span className="at-big"><Ui of="alarm-clock" size={26} /></span>
         <h2>Nothing runs by itself yet</h2>
-        <p>An automation starts work at a set time, when something happens on GitHub, or when a script finds something new. Tell Servo what you want, and it writes one for you to approve.</p>
+        <p>An automation starts work at a set time, when something happens on GitHub, or when a script finds something new. Fill one in, or tell Servo what you want and it writes one for you to approve.</p>
         <div className="at-ideas">
-          {IDEAS.map(([text, icon]) => (
-            <button key={text} type="button" className="choice" onClick={() => asks(place, text)}>
+          {IDEAS.map(([text, icon, draft]) => (
+            <button key={text} type="button" className="choice" onClick={() => all.fills(draft)}>
               <span className="at-ic"><Ui of={icon} size={16} /></span><span style={{ flex: 1 }}>{text}</span><Icon of="CHEV" />
             </button>
           ))}
         </div>
-        <button type="button" className="ch go" onClick={() => asks(place)}>New automation</button>
+        <button type="button" className="ch go" onClick={() => all.fills({})}>New automation</button>
       </div>
     </Page>
   );
@@ -104,7 +102,7 @@ function List({ all, desk, place }: { all: Model; desk: Desk; place: Place }) {
       <div className="at-top">
         <div className="at-day"><span>Today</span><b>{micros(today.cost_micros)}</b><span>of {limitOf(most)}</span><Used part={today.cost_micros / Math.max(1, most)} label={day} /></div>
         <span style={{ flex: 1 }} />
-        <button type="button" className="ch lt" onClick={() => asks(place)}>New automation</button>
+        <button type="button" className="ch lt" onClick={() => all.fills({})}>New automation</button>
       </div>
       <Wrong of={all.problem} />
       {all.groups.map((group) => (

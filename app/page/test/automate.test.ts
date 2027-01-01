@@ -1,8 +1,9 @@
 import type * as Servo from "servo-protocol";
 import { expect, test, vi } from "vitest";
 import { askOf, answerWith } from "../src/model/ask";
-import { Automations } from "../src/model/automations";
-import { SIZES, commandsOf, drawn, linesOf, planOf, runOf } from "../src/model/flow-drawing";
+import { flowOf, groupsOf } from "../src/model/agents";
+import { Automations, DRAFT, type Draft, askedOf, costOf, startOf } from "../src/model/automations";
+import { SIZES, briefOf, commandsOf, drawn, linesOf, planOf, runOf } from "../src/model/flow-drawing";
 import { FlowRun, firstOf, stateOf, topsOf } from "../src/model/flow-run";
 import { Flows, flowTitle } from "../src/model/flows";
 import { Problem } from "../src/model/server";
@@ -177,4 +178,49 @@ test("names and times are as the app says them", () => {
   expect(withHours("every weekday at 09:00; every day at 16:30")).toBe("every weekday at 9:00 AM; every day at 4:30 PM");
   const now = new Date(2026, 0, 5, 8);
   expect([5, 6, 7, 15].map((day) => coming(new Date(2026, 0, day, 9).toISOString(), now))).toEqual(["today at 9:00 AM", "tomorrow at 9:00 AM", "Wednesday at 9:00 AM", "Jan 15 at 9:00 AM"]);
+});
+
+test("in a narrow place the steps for each entry are drawn once", () => {
+  const entry = (name: string, rewrite: Servo.WorkflowStepState, test: Servo.WorkflowStepState) => [
+    step(1, "Convert", "running", { kind: "group", input: name }), step(2, "Rewrite", rewrite, { input: name }), step(2, "Test", test, { input: name, kind: "command" }),
+  ];
+  const at = (ended: number, ...entries: Servo.RunStep[][]) => briefOf(run([step(0, "Convert", "running", { kind: "group", id: null, entries: { all: 2, ended } }), ...entries.flat(), step(0, "Merge", "waiting", { id: null })]))[0];
+  expect(at(1, entry("a", "finished", "finished"), entry("b", "finished", "running"))).toMatchObject({ name: "Convert", note: "1 of 2", rows: [[{ name: "Rewrite", sign: "ok", id: "Rewrite#b" }, { name: "Test", sign: "live", id: "Test#b", also: ["Test#a", "Test#b"] }]] });
+  expect(at(2, entry("a", "finished", "finished"), entry("b", "finished", "finished"))).toMatchObject({ rows: [[{ sign: "ok" }, { sign: "ok" }]] });
+});
+
+test("a form says what starts a new automation", () => {
+  const now = new Date(2026, 0, 5, 10);
+  const of = (more: Partial<Draft>) => startOf({ ...DRAFT, ...more }, now);
+  expect([of({}), of({ repeats: "hour" }), of({ repeats: "monday", time: "07:30" }), of({ repeats: "once" }), of({ repeats: "once", time: "18:05" }), of({ time: "" })]).toEqual([
+    { is: "cron", line: "0 9 * * 1-5" }, { is: "every", every: "1h" }, { is: "cron", line: "30 7 * * 1" }, { is: "once", at: "2026-01-06T09:00" }, { is: "once", at: "2026-01-05T18:05" }, null,
+  ]);
+  expect([of({ by: "github" }), of({ by: "github", event: "review_requested" }), of({ by: "github", event: "labeled" }), of({ by: "github", event: "labeled", label: " bug ", isMine: false })]).toEqual([
+    { is: "github", event: "ci_failed", mine: true }, { is: "github", event: "review_requested" }, null, { is: "github", event: "labeled", label: "bug" },
+  ]);
+  expect([of({ by: "git", branch: " " }), of({ by: "files", files: "docs/**, *.md" })]).toEqual([null, { is: "files", paths: ["docs/**", "*.md"] }]);
+  expect(["$2", "0.50", "1,5", "0", "two", "$1.234"].map(costOf)).toEqual([2_000_000, 500_000, 1_500_000, null, null, null]);
+  expect([askedOf({ ...DRAFT, root: "/api" }), askedOf({ ...DRAFT, task: " Look ", root: "/api", hasWorktree: true })]).toEqual([null, { task: "Look", cwd: "/api", start: { is: "cron", line: "0 9 * * 1-5" }, cost_micros: 2_000_000, worktree: true }]);
+});
+
+test("a new automation is saved once, and one that could not be turned on says why", async () => {
+  const asked: unknown[] = [];
+  const told: string[] = [];
+  const own = new Automations({ ask: async (method: string, params: unknown) => {
+    if (method !== "automations.create") return { automations: [], today: {}, day_cost_micros: 0 };
+    asked.push(params);
+    return { name: "look", trouble: "no service" };
+  } } as never, (text) => told.push(text));
+  own.fills({});
+  const it = askedOf({ ...DRAFT, task: "Look", root: "/api" })!;
+  expect(await Promise.all([own.create(it, true), own.create(it, true)])).toEqual(["look", null]);
+  expect([asked.length, own.form, own.refusal("look")?.message, told]).toEqual([1, null, "No service", []]);
+});
+
+test("agents stand under the workflow that they work for, what works first", () => {
+  const agent = (id: string, state: Servo.AgentState, number?: number) => ({ id, state, label: id, ...(number ? { workflow: { name: "convert", number } } : {}) }) as Servo.AgentInfo;
+  const all = [agent("1", "finished", 1), agent("2", "running", 2), agent("2.1", "finished"), agent("3", "finished", 2), agent("4", "running"), agent("5", "running", 2)];
+  const { flows, others } = groupsOf(all);
+  expect(flows.map((it) => [it.of.number, it.all.map((one) => one.id)])).toEqual([[2, ["5", "2", "2.1", "3"]], [1, ["1"]]]);
+  expect([others.map((it) => it.id), flowOf(all[2]!, all)?.number, flowOf(all[4]!, all)]).toEqual([["4"], 2, null]);
 });

@@ -1,4 +1,5 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import { type App, FIELD, inApp, wait } from "./app";
 import { cramped, crooked, cutRings } from "./level";
@@ -78,3 +79,19 @@ for (const half of [ALL.slice(0, 2), ALL.slice(2)]) {
       expect(wrong).toEqual([]);
     }));
 }
+
+test("an automation that is filled in is a file that Servo reads back", () =>
+  inApp({ mode: "auto", replies: [], config: { providers: { mock: { pricing: { input_per_mtok: 1, output_per_mtok: 5 } } } } }, async (app) => {
+    await app.click(".at-foot button", "Automations");
+    await app.click(".at button, .at-top button, .at-none button", "New automation");
+    await app.page.run(() => document.querySelector<HTMLTextAreaElement>("dialog textarea")!.focus());
+    await app.page.type('Say what "changed" overnight: keep it short.');
+    await app.click("dialog .sg", "Files change");
+    await app.page.run(() => document.querySelector<HTMLInputElement>('dialog input[aria-label="Files"]')!.focus());
+    await app.page.type("docs/**, *.md");
+    await app.click("dialog button", "Save, but leave it off");
+    await app.until("its page is open", () => document.querySelector(".at-hd h2")?.textContent?.startsWith("Say what") === true);
+    const text = readFileSync(join(app.world.project, "../.servo/automations/say-what-changed-overnight-keep.md"), "utf8");
+    expect(text).toContain('files: { paths: ["docs/**","*.md"] }');
+    expect(text.endsWith('Say what "changed" overnight: keep it short.\n')).toBe(true);
+  }));

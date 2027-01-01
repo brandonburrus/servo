@@ -42,6 +42,16 @@ fn an_app_lists_reads_and_removes_the_automations_of_the_owner() {
             let removed = other.call("automations.remove", name).await;
             assert_eq!(removed["result"], json!({}), "{removed}");
             assert!(!at.join("news.md").exists());
+
+            let asked = json!({
+                "task": "Say what changed.",
+                "cwd": root.join("home"),
+                "start": {"is": "github", "event": "ci_failed"},
+                "cost_micros": 500_000,
+            });
+            let refused = other.call("automations.create", asked).await;
+            assert!(refused["error"]["message"].is_string(), "{refused}");
+            assert_eq!(std::fs::read_dir(&at).expect("a folder").count(), 0);
         },
     );
 }

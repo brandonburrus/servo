@@ -3147,6 +3147,9 @@ pub struct ChildSpawnSpec {
     /// also when this process no longer has that run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,
+    /// The run that the step is of. Absent in a log from before this was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<crate::protocol::RunOfWorkflow>,
     /// The program that it is, in place of a session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<crate::protocol::ProgramVersion>,
@@ -3179,6 +3182,7 @@ impl ChildSpawnSpec {
             limits: crate::protocol::SpendLimits::default(),
             worktree: None,
             step: None,
+            workflow: None,
             max_running: None,
             program: None,
         }

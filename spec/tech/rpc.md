@@ -408,6 +408,7 @@ The owner's [automations](automations.md), as `/automation` has them, and the [w
 | `automations.news` | none | How many runs ended since this was last asked, as `ran`, and how many of them are `unfinished`. It is told once, to an app or to a terminal that starts, whichever is first. Runs that the owner started do not count |
 | `automations.look` | `name` | The page that the owner has to see before it is on, the hosts that it did not reach before, and the `digest` of all of it |
 | `automations.turn_on` | `name`, `digest?` | What happens next, as a sentence. One that is not what was approved needs the digest of what was looked at |
+| `automations.create` | `task`, `cwd`, `start`, `worktree?`, `cost_micros?`, `turn_on?` | The `name` of the new one. `start` is a time (`cron`, `every`, `once`), new commits of a branch (`git`), `files` that change, or something on `github`, in the repository of `cwd`. With `turn_on` it is approved as the owner filled it in, and the answer has what happens next in `says`, or in `trouble` why it is saved and not on |
 | `automations.turn_off`, `automations.remove` | `name` | `{}` |
 | `automations.run` | `name`, `past_limits?` | `started` with the session, or `full` with why, when a limit of the day is in the way |
 | `automations.test` | `name`, `digest?` | What its checks find now, and which of it is new. It starts nothing. A script that is not approved needs the digest |

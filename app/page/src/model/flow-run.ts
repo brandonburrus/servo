@@ -1,5 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { cost } from "./words";
+import { flowTitle } from "./flows";
 import { Problem } from "./server";
 import { Store } from "./store";
 import type { Asks } from "./undo";
@@ -62,6 +63,9 @@ export function stateOf(run: Servo.WorkflowRun): string {
   if (failed) return `${failed} ${failed === 1 ? "step" : "steps"} failed${working ? `, ${working} at work` : ""}`;
   return "Working";
 }
+
+/** How far a step is that says `Convert 3 of 6`, beside the name of its workflow. */
+export const farOf = (step: string) => /\d+ of \d+$/u.exec(step)?.[0] ?? step;
 
 /** The one that is worth a look first: what needs the owner, what works, or what came last. */
 export function firstOf(steps: Servo.RunStep[]): Servo.RunStep | null {
@@ -173,7 +177,7 @@ export class FlowRun extends Store {
   stop = () => this.does("stop", this.asks.ask("workflow.stop", {}));
   resume = () => this.does("resume", this.asks.ask("workflow.resume", {}));
   save = (global: boolean) =>
-    this.does("save", this.asks.ask("workflow.save", global ? { global } : {}).then(({ folder }) => this.tell(`Saved in ${folder}`)));
+    this.does("save", this.asks.ask("workflow.save", global ? { global } : {}).then(({ folder }) => this.tell(`Saved ${flowTitle(this.run?.workflow ?? "")} in ${folder}. Start it with /${this.run?.workflow}`)));
 
   private async does(what: string, it: Promise<unknown>) {
     this.busy = what;

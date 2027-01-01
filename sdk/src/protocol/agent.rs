@@ -103,6 +103,27 @@ impl ReportedAgent {
     }
 }
 
+/// The run of a workflow that an agent was started for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct RunOfWorkflow {
+    /// What the workflow is started by.
+    pub name: String,
+    /// Which run of the session it is, counted from 1.
+    pub number: u32,
+}
+
+impl RunOfWorkflow {
+    #[must_use]
+    pub fn new(name: impl Into<String>, number: u32) -> Self {
+        Self {
+            name: name.into(),
+            number,
+        }
+    }
+}
+
 /// The definition an agent was started from, as it read then.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

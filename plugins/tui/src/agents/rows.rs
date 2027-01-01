@@ -1,13 +1,15 @@
 //! What the `/agents` screen says of each agent: its row, and the details beside it.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use servo_agent_sdk::palette::Role;
+use servo_agent_sdk::protocol::{RunOfWorkflow, WorkflowState, workflow_title};
 use servo_agent_sdk::{
     AgentInfo, AgentState, AssistantBlock, Browser, BrowserCell, BrowserColumn, BrowserRow,
     BrowserRowKind, BrowserSource, BrowserView, Event, EventPayload, HelpEntry, Page, PageAction,
-    PageKey, PagePart, ProgramVersion, Sheet, read_only_mark,
+    PageKey, PagePart, ProgramVersion, PromptAdornmentSpan, RunStep, Sheet, WorkflowRun,
+    WorkflowStepKind, WorkflowStepState, read_only_mark,
 };
 
 /// What can be done to a row: open the conversation of an agent, stop it, or start one that
@@ -31,9 +33,11 @@ pub(super) struct Listed {
 
 impl Listed {
     /// The list of `agents`, which are not known yet when there are none, and of the ones a
-    /// person can start. `answers` are what those that have ended said last.
+    /// person can start. Those of a workflow stand under it, and `run` is the newest run.
+    /// `answers` are what those that have ended said last.
     pub(super) fn of(
         agents: Option<&[AgentInfo]>,
+        run: Option<&WorkflowRun>,
         starts: &[HelpEntry],
         answers: &HashMap<String, Option<String>>,
         now_ms: u64,
@@ -49,31 +53,23 @@ impl Listed {
             PagePart::note(super::NONE_HOW),
         ];
         let ordered = in_order(agents);
+        let flows = Flow::all(&ordered, agents, run);
+        let (apart, alone): (Vec<_>, Vec<_>) = ordered
+            .into_iter()
+            .partition(|agent| workflow_of(agent, agents).is_some());
         for (live, title) in [(true, "Running"), (false, "Ended")] {
-            let group = ordered.iter().filter(|agent| agent.state.is_live() == live);
-            list.group(title, group, |agent| {
-                let answer = answers.get(&agent.id).and_then(Option::as_deref);
-                let mut actions = vec![PageAction::new(OPEN, Some(PageKey::Enter), "Conversation")];
-                if live {
-                    actions.push(PageAction::new(STOP, stop, "Stop"));
-                }
-                let words = [
-                    Some(agent.label.as_str()),
-                    Some(agent.task.as_str()),
-                    agent.activity.as_deref(),
-                    agent.reason.as_deref(),
-                    agent.branch.as_deref(),
-                    agent.model.as_deref(),
-                    answer,
-                ];
-                (
-                    row(agent, agents, now_ms)
-                        .with_id(agent_id(&agent.id))
-                        .with_actions(actions),
-                    details(agent, agents, answer, now_ms),
-                    words.into_iter().flatten().collect::<Vec<_>>().join("\n"),
-                )
-            });
+            let flows = flows.iter().filter(|flow| flow.is_live() == live);
+            let mut group = Vec::new();
+            for flow in flows {
+                group.push(flow.listed(now_ms, stop));
+                let own = apart
+                    .iter()
+                    .filter(|agent| workflow_of(agent, agents).as_ref() == Some(&flow.of));
+                group.extend(own.map(|agent| listed(agent, agents, answers, now_ms, stop)));
+            }
+            let alone = alone.iter().filter(|agent| agent.state.is_live() == live);
+            group.extend(alone.map(|agent| listed(agent, agents, answers, now_ms, stop)));
+            list.group(title, group.into_iter(), |item| item);
         }
         let own = starts.iter().filter(|entry| entry.group.is_empty());
         list.group("You can start", own, startable);
@@ -152,6 +148,206 @@ impl BrowserSource for Listed {
     }
 }
 
+/// The row of `agent`, what stands beside it, and what finds it.
+fn listed(
+    agent: &AgentInfo,
+    agents: &[AgentInfo],
+    answers: &HashMap<String, Option<String>>,
+    now_ms: u64,
+    stop: Option<PageKey>,
+) -> (BrowserRow, Vec<PagePart>, String) {
+    let answer = answers.get(&agent.id).and_then(Option::as_deref);
+    let mut actions = vec![PageAction::new(OPEN, Some(PageKey::Enter), "Conversation")];
+    if agent.state.is_live() {
+        actions.push(PageAction::new(STOP, stop, "Stop"));
+    }
+    let flow = workflow_of(agent, agents).map(|flow| workflow_title(&flow.name));
+    let words = [
+        Some(agent.label.as_str()),
+        Some(agent.task.as_str()),
+        agent.activity.as_deref(),
+        agent.reason.as_deref(),
+        agent.branch.as_deref(),
+        agent.model.as_deref(),
+        flow.as_deref(),
+        answer,
+    ];
+    (
+        row(agent, agents, now_ms)
+            .with_id(agent_id(&agent.id))
+            .with_actions(actions),
+        details(agent, agents, answer, now_ms),
+        words.into_iter().flatten().collect::<Vec<_>>().join("\n"),
+    )
+}
+
+/// The run of a workflow that `agent` works for, itself or through the agent above it.
+fn workflow_of(agent: &AgentInfo, agents: &[AgentInfo]) -> Option<RunOfWorkflow> {
+    if agent.workflow.is_some() {
+        return agent.workflow.clone();
+    }
+    let (above, _) = agent.id.rsplit_once('.')?;
+    workflow_of(agents.iter().find(|agent| agent.id == above)?, agents)
+}
+
+/// A run of a workflow that has agents on the list.
+struct Flow<'a> {
+    of: RunOfWorkflow,
+    /// The run itself, when it is the newest one.
+    run: Option<&'a WorkflowRun>,
+    /// Whether an agent of it is at work.
+    works: bool,
+    /// When its first agent started.
+    started_at_ms: u64,
+}
+
+impl<'a> Flow<'a> {
+    /// The runs that `ordered` work for, the newest first.
+    fn all(
+        ordered: &[&AgentInfo],
+        agents: &[AgentInfo],
+        run: Option<&'a WorkflowRun>,
+    ) -> Vec<Self> {
+        let mut flows: BTreeMap<u32, Self> = BTreeMap::new();
+        for agent in ordered {
+            let Some(of) = workflow_of(agent, agents) else {
+                continue;
+            };
+            let flow = flows.entry(of.number).or_insert_with(|| Self {
+                run: run.filter(|run| run.number == of.number),
+                of,
+                works: false,
+                started_at_ms: agent.started_at_ms,
+            });
+            flow.works |= agent.state.is_live();
+            flow.started_at_ms = flow.started_at_ms.min(agent.started_at_ms);
+        }
+        flows.into_values().rev().collect()
+    }
+
+    /// Whether it is at work, or waits for the owner.
+    fn is_live(&self) -> bool {
+        let goes_on =
+            |run: &WorkflowRun| run.state.is_live() || run.state == WorkflowState::Blocked;
+        self.works || self.run.is_some_and(goes_on)
+    }
+
+    /// How far it is, in few words: the entries of the step that is at work, when it has some.
+    fn so_far(&self, now_ms: u64) -> String {
+        let steps = self.run.map_or(&[][..], |run| &run.steps);
+        let now = steps
+            .iter()
+            .filter(|step| step.state == WorkflowStepState::Running);
+        match now.clone().find_map(|step| step.entries) {
+            Some(entries) => format!("{} of {}", entries.ended, entries.all),
+            None => ago(self.started_at_ms, now_ms),
+        }
+    }
+
+    fn listed(&self, now_ms: u64, stop: Option<PageKey>) -> (BrowserRow, Vec<PagePart>, String) {
+        let title = workflow_title(&self.of.name);
+        let mut actions = Vec::new();
+        // The page of the workflows opens on the newest run.
+        if self.run.is_some() {
+            actions.push(PageAction::new(OPEN, Some(PageKey::Enter), "Workflow"));
+            if self.is_live() {
+                actions.push(PageAction::new(STOP, stop, "Stop"));
+            }
+        }
+        let row = BrowserRow::new(&title, BrowserCell::new("❯", Role::Workflow), vec![0])
+            .with_id(run_id(self.of.number))
+            .with_cells(vec![BrowserCell::new(self.so_far(now_ms), Role::Dim)])
+            .with_actions(actions);
+        (row, self.details(now_ms), title)
+    }
+
+    fn details(&self, now_ms: u64) -> Vec<PagePart> {
+        let started = format!("{} ago", ago(self.started_at_ms, now_ms));
+        let Some(run) = self.run else {
+            return vec![
+                PagePart::text("An earlier run of this session."),
+                PagePart::text(""),
+                PagePart::field("Started", started),
+            ];
+        };
+        let mut parts = Vec::new();
+        if !run.about.is_empty() {
+            parts.extend([PagePart::text(&run.about), PagePart::text("")]);
+        }
+        let (says, tone) = run_says(run.state);
+        parts.push(PagePart::Field {
+            name: "State".to_owned(),
+            value: says.to_owned(),
+            tone,
+        });
+        if let Some(why) = &run.reason {
+            parts.push(PagePart::field("Why", why));
+        }
+        parts.push(PagePart::field(
+            "Started",
+            format!("{} ago", ago(run.started_at_ms, now_ms)),
+        ));
+        if let Some(cost) = run.cost_micros {
+            let cost = super::cost(cost);
+            let most = run.limits.cost_micros.map(super::cost);
+            parts.push(PagePart::field(
+                "Cost",
+                most.map_or(cost.clone(), |most| format!("{cost} of {most}")),
+            ));
+        }
+        parts.push(PagePart::text(""));
+        parts.extend(
+            run.steps
+                .iter()
+                .filter(|step| step.depth == 0)
+                .map(step_line),
+        );
+        parts
+    }
+}
+
+/// How a run stands, in words.
+fn run_says(state: WorkflowState) -> (&'static str, Role) {
+    match state {
+        WorkflowState::Preparing => ("Getting ready", Role::Workflow),
+        WorkflowState::Running => ("Running", Role::Workflow),
+        WorkflowState::Blocked => ("Needs you", Role::Warn),
+        WorkflowState::Interrupted => ("Cut off", Role::Warn),
+        WorkflowState::Limited => ("Stopped by a limit", Role::Warn),
+        WorkflowState::Finished => ("Finished", Role::User),
+        WorkflowState::Failed => ("Failed", Role::Alert),
+        WorkflowState::Stopped => ("Stopped", Role::Faint),
+        // A state a later SDK adds.
+        _ => ("Unknown", Role::Dim),
+    }
+}
+
+/// One step of a run, with how it stands.
+fn step_line(step: &RunStep) -> PagePart {
+    let (mark, tone) = match step.state {
+        WorkflowStepState::Running if step.kind == WorkflowStepKind::Ask => ("?", Role::Warn),
+        WorkflowStepState::Running => ("◆", Role::Workflow),
+        WorkflowStepState::Finished => ("✓", Role::User),
+        WorkflowStepState::Failed => ("✗", Role::Alert),
+        WorkflowStepState::Interrupted => ("▲", Role::Warn),
+        WorkflowStepState::Skipped | WorkflowStepState::LeftOut => ("–", Role::Faint),
+        _ => ("◇", Role::Faint),
+    };
+    let waits = step.state == WorkflowStepState::Waiting;
+    let more = match step.entries {
+        Some(entries) => format!("  {} of {}", entries.ended, entries.all),
+        None if waits && step.kind == WorkflowStepKind::Ask => "  asks you".to_owned(),
+        None => String::new(),
+    };
+    PagePart::Spans {
+        spans: vec![
+            PromptAdornmentSpan::new(format!("{mark} "), tone),
+            PromptAdornmentSpan::new(&step.name, if waits { Role::Dim } else { Role::Prose }),
+            PromptAdornmentSpan::new(more, Role::Dim),
+        ],
+    }
+}
+
 /// The row of an agent, which can be called what one that can be started is.
 fn agent_id(id: &str) -> String {
     format!("agent:{id}")
@@ -159,6 +355,11 @@ fn agent_id(id: &str) -> String {
 
 pub(super) fn agent_of(row: &str) -> Option<&str> {
     row.strip_prefix("agent:")
+}
+
+/// The row of the run `number` of a workflow.
+pub(super) fn run_id(number: u32) -> String {
+    format!("run:{number}")
 }
 
 pub(super) fn start_id(entry: &HelpEntry) -> String {
@@ -228,8 +429,8 @@ fn newest(left: &str, right: &str) -> Ordering {
     }
 }
 
-/// How many of the agents above `agent` stand in the same group as it, which is how far in
-/// its row is.
+/// How many of the agents above `agent` stand in the same group as it, with the workflow that
+/// it works for, which is how far in its row is.
 fn depth(agent: &AgentInfo, agents: &[AgentInfo]) -> usize {
     agents
         .iter()
@@ -239,6 +440,7 @@ fn depth(agent: &AgentInfo, agents: &[AgentInfo]) -> usize {
             rest.is_some_and(|rest| rest.starts_with('.'))
         })
         .count()
+        + usize::from(workflow_of(agent, agents).is_some())
 }
 
 /// How long ago `at_ms` was, in its largest whole unit.
@@ -263,7 +465,10 @@ pub(super) fn row(agent: &AgentInfo, agents: &[AgentInfo], now_ms: u64) -> Brows
         BrowserCell::new(mark, tone),
         vec![0],
     )
-    .with_name(Some(agent.label.clone()))
+    .with_name(Some(match workflow_of(agent, agents) {
+        Some(flow) => format!("{} › {}", workflow_title(&flow.name), agent.label),
+        None => agent.label.clone(),
+    }))
     .with_title(Some(agent.label.clone()))
     .with_cells(vec![BrowserCell::new(
         ago(agent.started_at_ms, now_ms),
@@ -282,6 +487,15 @@ pub(super) fn details(
     let (_, says, tone) = standing(agent.state);
     let live = agent.state.is_live();
     let mut parts = vec![PagePart::text(&agent.task), PagePart::text("")];
+    if let Some(flow) = workflow_of(agent, agents) {
+        let title = workflow_title(&flow.name);
+        let step = agent.step.as_ref();
+        parts.push(PagePart::Field {
+            name: "Workflow".to_owned(),
+            value: step.map_or(title.clone(), |step| format!("{title}, step {step}")),
+            tone: Role::Workflow,
+        });
+    }
     if let Some(doing) = agent
         .activity
         .as_ref()

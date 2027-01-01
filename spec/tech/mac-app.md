@@ -318,14 +318,17 @@ A row over `Settings` in the sidebar opens the page, with an amber number when s
 - **The list** has what all of them cost today, and the automations in three groups: `Needs you`, `On`, and `Off`. A row says when it runs, in which workspace, and what it did last. It has a switch, or `Look at it` for one that is no longer what the owner approved.
 - **The page of one** has its task or workflow, its scripts, its last runs, and beside them the facts that `/automation` shows. `Run now` asks first when a limit of the day is reached. `Test it` says what its checks find, and starts nothing.
 - **One that changed** says so at the top of its page, with what is different and the hosts that are new. Only from there, or from the sheet with all of it, can it be turned on again.
-- **Making or changing one** begins a message to Servo in plain words, since `/automation` takes nothing after it. Servo proposes it on a card.
+- **`New automation` opens a form**: what Servo should do, when (at a time, on GitHub, for new commits, or when files change), in which project, in a worktree or not, and what one run may cost. It writes the file with [`automations.create`](rpc.md#about-automations-and-workflows). `Save and turn on` is the owner's yes to what the form says, `Save, but leave it off` only writes it. The ideas on the empty page fill the form.
+- **`Ask Servo instead`, and changing one**, begin a message to Servo in plain words. Servo proposes it on a card. Scripts, workflows, and limits that the form has no field for are made this way.
 - **A run** is a session that begins with a card: which automation started it, what set it off, and what it asked for. That is never drawn as a message of the owner's. What the last run said stands folded below it.
 
 ### Workflows
 
 The row below opens the [workflows](workflows.md), by the folder that they are in. The page of one has its steps as a diagram, and below it what each step does, or its file. `Start…` asks for its inputs and its project, and starts it in a new session.
 
-While one runs, its line in the conversation is a card with a bar for each step. The tab `Workflow` of the [panel](#the-panel) has every step, with the chosen one in full, and in the whole window the diagram with a row for each entry. A step that failed can run again or be skipped there, and the run can be stopped, continued, and saved: to the project, or for the owner in a chat, which has none. What an agent said is drawn as the Markdown that it is. A question of a step is a card over the message field, as every question is.
+While one runs, its line in the conversation is a card with a bar for each step. The tab `Workflow` of the [panel](#the-panel) has the diagram over every step, with the chosen one in full. In the narrow panel the steps that run for each entry are drawn once, and a click on a step chooses the entry that is there now. In the whole window the diagram has a row for each entry. Lines, frames, and finished steps are gray, and a step at work has a border in the accent color. A step that failed can run again or be skipped there, and the run can be stopped, continued, and saved. `Save` asks whether it is for this project or only for the owner. In a chat, which has no project, it is for the owner.
+
+While it works, a button with its name and how far it is stands over the message field, left of `Agents`. What an agent said is drawn as the Markdown that it is. A question of a step is a card over the message field, as every question is.
 
 ### Search everything
 
@@ -765,7 +768,7 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **What can be done with a selection stands right by it**, in `Files` and in `Changes`: under it, or over it where there is no room below. It scrolls along, and stays in view while a long selection does.
 - **Files are always a tree, as they are in the project**, in `Changes`, `Files`, and a [pull request](#the-pull-requests-view): folders with their files, and never
   only a flat list or a menu. The tree is right of the code, and above it when the panel is narrow. A button folds it away, and the setting `File tree` puts it at the left or above. Its edge can be dragged, a double click there gives back the usual width, and the app keeps the width for all three. Each folder has a row of its own, and what is in it stands further in.
-- **`Agents`** has the tree of [`/agents`](subagents.md) with what each does and costs. One opens in
+- **`Agents`** has the tree of [`/agents`](subagents.md) with what each does and costs. The agents of a workflow stand under its name with their step, what works first, and the others under `Other agents`. One opens in
   the place of the conversation, where it can be messaged and stopped, and the toolbar shows the way
   back. An agent that ended says how, and goes on when it is written to.
 - **While agents work, `Agents` and their number stand over the right end of the message field**, whether the panel is open or not. A click

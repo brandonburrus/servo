@@ -1,4 +1,5 @@
 import type * as Servo from "servo-protocol";
+import { CONVERTING } from "./scene-agents";
 import { SCENES, type Scene, block, command, reply, row, user } from "./scene-data";
 
 /** The automations and workflows that the design's boards show, as `servo rpc` would tell of them. */
@@ -254,7 +255,7 @@ Object.assign(SCENES, {
       } } }],
     }, { state: "live" }),
   ]),
-  flowworks: scene("hooks", [...MOVE, START, SAYS], { isWorking: true, cost: 1.84e12 }),
+  flowworks: scene("hooks", [...MOVE, START, SAYS], { isWorking: true, hasOthers: true, cost: 1.84e12 }),
   flowfails: scene("hooks", [
     ...MOVE, START, SAYS, note("Convert workflow: Test failed for export.rs. 1 of 9 tests failed", { name: "Convert", run: 1, is_wrong: true }),
     reply("The code is right. The test still waits for the old callback, so I'm changing the test and running that step again."),
@@ -281,6 +282,8 @@ export function automate(at: URLSearchParams) {
     return {};
   };
   return {
+    agents: run === "works" ? CONVERTING : undefined,
+    activity: run === "works" ? { name: "convert", at: { step: "Convert 3 of 6" } } satisfies Servo.ActivityState["workflow"] : undefined,
     answer(method: string, params: Record<string, unknown>): unknown {
       const name = String(params.name ?? "");
       const it = all.find((one) => one.name === name);
@@ -297,6 +300,12 @@ export function automate(at: URLSearchParams) {
         case "automations.look": return { digest: "d", page: page(it!, it!.is_approved ? [] : [CHANGED]), ...(it!.is_approved ? {} : { new_hosts: ["api.example.net"] }) } satisfies Servo.AutomationOffer;
         case "automations.turn_on": set(name, { state: "on", is_approved: true, needs_you: false, why: null }); return { says: "turned on the automation. It waits for new commits" };
         case "automations.turn_off": return set(name, { state: "off" });
+        case "automations.create": {
+          if (at.has("refused")) throw new Error("/Users/sam/api has no repository on GitHub");
+          const { task, cwd, turn_on } = params as unknown as Servo.CreateAutomation;
+          all = [...all, one("new-one", task.split(/[.\n]/u)[0]!, "every weekday at 09:00", "time", cwd.split("/").at(-1)!, 0, 0, { state: turn_on ? "on" : "off", is_approved: !!turn_on, next: coming(9) })];
+          return { name: "new-one", ...(turn_on ? { says: "It runs next tomorrow at 09:00" } : {}) } satisfies Servo.AutomationCreated;
+        }
         case "automations.remove": all = all.filter((one) => one.name !== name); return {};
         case "automations.run": return name === "dependencies" && !params.past_limits ? { is: "full", why: "it used $2.00 of the $3 that it may use in a day, and this run may use $2" } : { is: "started", session: "hooks" };
         case "automations.test": return { found: [{ title: "CX22 went from 4.51 to 3.79", is_new: true }, { title: "CX32 went from 7.05 to 6.80", is_new: false }], problems: [] } satisfies Servo.AutomationTrial;

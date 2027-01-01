@@ -33,10 +33,11 @@ use servo_agent_sdk::{
     EventStream, FileDiff, ForkTake, GlobCheck, GrantDecision, GrantId, HistoryPage, Input,
     ModelInfo, ModelOffers, PermissionAnswer, PermissionCheck, PermissionId, PermissionMode,
     PermissionPattern, PermissionReport, PromptAdornment, PromptReport, QuestionId, QuestionReply,
-    QueueId, ReasoningInfo, ReloadReport, Result, SandboxPosture, SessionDriver, SessionId,
-    SessionOps, SessionRef, SessionSnapshot, SlashCommandEntry, Spawned, SpendingReport,
-    SpendingTotals, Standing, StatusContribution, StoredSession, StreamItem, SwitchTo, Switched,
-    TransientPayload, TurnId, TurnOutcome, TurnReason, WarnParams, WatchFrom, Watched,
+    QueueId, ReadWorkflowRun, ReasoningInfo, ReloadReport, Result, SandboxPosture, SessionDriver,
+    SessionId, SessionOps, SessionRef, SessionSnapshot, SlashCommandEntry, Spawned, SpendingReport,
+    SpendingTotals, Standing, StatusContribution, StopWorkflow, StoredSession, StreamItem,
+    SwitchTo, Switched, TransientPayload, TurnId, TurnOutcome, TurnReason, WarnParams, WatchFrom,
+    Watched, WorkflowLook,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 use tokio::task::JoinHandle;
@@ -1225,6 +1226,14 @@ impl SessionDriver for RemoteSession {
 
     async fn spending_report(&self) -> Result<Option<SpendingReport>> {
         Ok(self.call(ReadSpending::default()).await?.report)
+    }
+
+    async fn workflow(&self) -> Result<Option<WorkflowLook>> {
+        self.call(ReadWorkflowRun::default()).await.map(Some)
+    }
+
+    async fn stop_workflow(&self) -> Result<bool> {
+        self.call(StopWorkflow::default()).await.map(|_| true)
     }
 
     async fn spending_totals(&self) -> Result<Option<SpendingTotals>> {

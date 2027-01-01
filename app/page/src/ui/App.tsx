@@ -8,6 +8,7 @@ import { SILENT } from "../model/server";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { titleOf } from "../model/automations";
+import { flowOf } from "../model/agents";
 import { flowTitle } from "../model/flows";
 import { useDrawn } from "./drawn";
 import { useLight } from "./light";
@@ -41,6 +42,7 @@ import { StartPage } from "./Start";
 import { places, slip } from "./slip";
 import { UndoDialog } from "./UndoDialog";
 import { FlowIcon } from "./OwnPages";
+import { NewAutomation } from "./NewAutomation";
 import { StartForm, Workflows } from "./Workflows";
 
 /** What the app opens with again. */
@@ -283,6 +285,7 @@ export function App({ desk, place, looks, shellAnswered }: {
         <ManageSheet desk={desk} />
         <AutomationDialogs automations={desk.automations} removed={() => place.toPage({ is: "automations" })} />
         <StartForm desk={desk} place={place} />
+        <NewAutomation desk={desk} place={place} />
         {project && <ProjectSheet project={project} close={() => place.projects(false)} />}
         {at && <UndoDialog key={keyOf(at)} at={at} />}
         {quits && <Quit {...quits} desk={desk} close={() => setQuits(null)} />}
@@ -473,7 +476,7 @@ function Header({ desk, place, hasSide, show, showPanel }: {
 }
 
 /** A part of the way to what is in view, which goes back there. */
-interface Over { name: string; isAgent?: boolean; go: () => void }
+interface Over { name: string; isAgent?: boolean; isShort?: boolean; go: () => void }
 
 function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["conversation"]>; place: Place }) {
   useStore(at);
@@ -492,12 +495,14 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
   const way = inspector?.way ?? [];
   const isAgent = inspector ? way.length > 0 : !!agent;
   const name = inspector ? spelled(way.at(-1)?.name ?? "Inspector") : agent ? spelled(agent.title ?? "Agent") : session;
-  // Where it is in: the session, and the agents above the one that is shown.
+  const info = agent && at.agents.find((it) => it.id === agent.inside?.id);
+  const flow = info ? flowOf(info, at.agents) : null;
+  // Where it is in: the session, the workflow that it works for, and the agents above the one that is shown.
   const over: Over[] = inspector ? [
     { name: session, go: () => place.enter(null) },
     ...(isAgent ? [{ name: "Inspector", go: () => place.inspectAgent("") }] : []),
     ...way.slice(0, -1).map((it) => ({ name: spelled(it.name), isAgent: true, go: () => place.inspectAgent(inspector.keyOf(it.at)) })),
-  ] : agent ? [{ name: session, go: () => place.enter(null) }, ...agent.above.map((it) => ({ name: spelled(it.label), isAgent: true, go: () => place.enter(it.id) }))] : [];
+  ] : agent ? [{ name: session, go: () => place.enter(null) }, ...(flow ? [{ name: flowTitle(flow.name), isShort: true, go: () => place.toTab("Workflow") }] : []), ...agent.above.map((it) => ({ name: spelled(it.label), isAgent: true, go: () => place.enter(it.id) }))] : [];
   const middle = over.length > 1 ? "hide-m" : "";
   return (
     <>
@@ -509,7 +514,7 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
         <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
         {over.map((it, n) => (
           <Fragment key={n}>
-            <button type="button" className={`crumb cut ${middle}`} title={it.name} onClick={it.go}>{it.isAgent && <Diamond />}{it.name}</button>
+            <button type="button" className={`crumb cut ${it.isShort ? "fixed" : ""} ${middle}`} title={it.name} onClick={it.go}>{it.isAgent && <Diamond />}{it.name}</button>
             <span className={middle} style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
           </Fragment>
         ))}

@@ -1,7 +1,8 @@
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
+use servo_agent_sdk::protocol::{RunOfWorkflow, WorkflowState};
 use servo_agent_sdk::{
-    AssistantBlock, CommittedPayload, FinishReason, MsgId, ReqId, SessionHandle, TurnId,
-    TurnReason, Usage,
+    AssistantBlock, CommittedPayload, FinishReason, MsgId, ReqId, RunStep, SessionHandle, TurnId,
+    TurnReason, Usage, WorkflowEntries, WorkflowLimits, WorkflowStepKind, WorkflowStepState,
 };
 
 use super::fake::{FakeTree, agent, event, frame, said};
@@ -47,7 +48,7 @@ impl Surface {
 
     /// One pass of the loop: wait for whatever is next, and put it on the screen.
     async fn turn(&mut self) -> bool {
-        self.watch.follow(&self.app, &self.session);
+        self.watch.follow(&self.app, &self.session, None);
         let news = tokio::time::timeout(std::time::Duration::from_secs(5), self.watch.next())
             .await
             .expect("something is waited for");
@@ -79,7 +80,7 @@ impl Surface {
         self.frame(120, 24);
         self.app.caught_up();
         if let Action::Agents(ask) = self.app.key(KeyEvent::new(code, modifiers)) {
-            self.watch.ask(ask, &self.session);
+            self.watch.ask(ask, &self.session, None);
         }
     }
 
@@ -694,7 +695,7 @@ async fn escape_goes_back_a_level_and_then_closes() {
     assert!(surface.app.agents.is_none());
 
     // The next thing to read is the session's own, with nothing left over.
-    surface.watch.follow(&surface.app, &surface.session);
+    surface.watch.follow(&surface.app, &surface.session, None);
     assert!(
         futures::FutureExt::now_or_never(surface.watch.next()).is_none(),
         "a closed screen waits for nothing"
@@ -1110,4 +1111,86 @@ async fn a_click_in_an_open_conversation_does_what_it_does_in_the_main_one() {
     assert_eq!(written(&surface), "ab");
     surface.app.clicks_on("Back", 80, 24);
     assert_eq!(surface.mode(), Mode::List);
+}
+
+/// A run that converts six files, with the agent that found them, one at work, one below
+/// that, and an agent of the session's own.
+fn converting() -> Arc<FakeTree> {
+    let works = |info: AgentInfo, step: &str| {
+        info.with_workflow(Some(RunOfWorkflow::new("convert", 1)))
+            .with_step(Some(step.to_owned()))
+            .with_started_at_ms(NOW - 300_000)
+    };
+    let tree = FakeTree::of([
+        works(agent("1", "Find", AgentState::Finished), "Find"),
+        works(
+            agent("2", "Rewrite: export.rs", AgentState::Running),
+            "Rewrite",
+        )
+        .with_activity(Some("Writing the handler".to_owned())),
+        agent("2.1", "callers", AgentState::Running),
+        agent("3", "docs", AgentState::Running),
+    ]);
+    let step = |name: &str, kind, state| RunStep::new(0, name, kind, state);
+    let (agent, ask) = (WorkflowStepKind::Agent, WorkflowStepKind::Ask);
+    let waits = WorkflowStepState::Waiting;
+    let run = WorkflowRun::new(1, "convert", WorkflowState::Running, NOW - 300_000, 300_000)
+        .with_about("Moves handlers to the new API".to_owned())
+        .with_cost_micros(Some(1_840_000))
+        .with_limits(WorkflowLimits::new().with_cost_micros(Some(10_000_000)))
+        .with_steps(vec![
+            step("Find", agent, WorkflowStepState::Finished),
+            step(
+                "Convert",
+                WorkflowStepKind::Group,
+                WorkflowStepState::Running,
+            )
+            .with_entries(Some(WorkflowEntries::new(3, 6))),
+            step("Approve", ask, waits),
+            step("Merge", agent, waits),
+        ]);
+    *tree.run.lock().unwrap() = Some(run);
+    tree
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_agents_of_a_workflow_stand_under_it() {
+    let mut surface = Surface::over(&converting()).await;
+    surface.until("3 of 6").await;
+    surface.press(KeyCode::Home);
+    insta::assert_snapshot!(surface.frame(120, 24));
+    surface.press(KeyCode::Down);
+    assert_eq!(surface.at(), "2");
+    let frame = surface.frame(120, 24);
+    assert!(frame.contains("Convert, step Rewrite"), "{frame}");
+    surface.press(KeyCode::Down);
+    assert_eq!(surface.at(), "2.1");
+    let frame = surface.frame(120, 24);
+    assert!(frame.contains("Convert"), "{frame}");
+}
+
+/// The run has its own page, which Enter goes to, and stopping it asks first.
+#[tokio::test(start_paused = true)]
+async fn a_workflow_on_the_list_opens_its_page_and_stops() {
+    let tree = converting();
+    let mut surface = Surface::over(&tree).await;
+    surface.until("3 of 6").await;
+    surface.press(KeyCode::Home);
+    surface.press(KeyCode::Char('x'));
+    assert_eq!(surface.mode(), Mode::Asks);
+    let frame = surface.frame(120, 24);
+    assert!(frame.contains("Stop Convert?"), "{frame}");
+    surface.press(KeyCode::Down);
+    surface.press(KeyCode::Enter);
+    surface.until("Convert stopped").await;
+    let heard = tree.heard.lock().unwrap().clone();
+    assert!(heard.contains(&"stop workflow".to_owned()), "{heard:?}");
+
+    surface.frame(120, 24);
+    surface.app.caught_up();
+    let opened = surface
+        .app
+        .key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(matches!(opened, Action::Slash(line) if line == "/workflows"));
+    assert!(surface.app.agents.is_none());
 }

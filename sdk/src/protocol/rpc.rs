@@ -53,12 +53,13 @@ pub use agents::{
 };
 pub use attention::{Attention, ReadAttention};
 pub use automations::{
-    AutomationDay, AutomationDetail, AutomationFound, AutomationLimits, AutomationNews,
-    AutomationOf, AutomationOffer, AutomationOutcome, AutomationRan, AutomationScript,
-    AutomationStart, AutomationTrial, AutomationTrigger, AutomationTurnedOn, AutomationWork,
-    ListAutomations, LookAtAutomation, OwnAutomation, OwnAutomationState, OwnAutomations,
-    ReadAutomation, ReadAutomationNews, ReadAutomationOf, RemoveAutomation, RunAutomation,
-    TestAutomation, TurnOffAutomation, TurnOnAutomation,
+    AutomationCreated, AutomationDay, AutomationDetail, AutomationFound, AutomationLimits,
+    AutomationNews, AutomationOf, AutomationOffer, AutomationOutcome, AutomationRan,
+    AutomationScript, AutomationStart, AutomationTrial, AutomationTrigger, AutomationTurnedOn,
+    AutomationWork, CreateAutomation, ListAutomations, LookAtAutomation, NewAutomationEvent,
+    NewAutomationStart, OwnAutomation, OwnAutomationState, OwnAutomations, ReadAutomation,
+    ReadAutomationNews, ReadAutomationOf, RemoveAutomation, RunAutomation, TestAutomation,
+    TurnOffAutomation, TurnOnAutomation,
 };
 pub use branches::{
     BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, SwitchBranch, WorktreeRow,
@@ -315,6 +316,7 @@ methods! {
         RunAutomation => "automations.run" -> AutomationStart,
         TestAutomation => "automations.test" -> AutomationTrial,
         RemoveAutomation => "automations.remove" -> EmptyResult,
+        CreateAutomation => "automations.create" -> AutomationCreated,
         ListWorkflows => "workflows.list" -> OwnWorkflows,
         ReadWorkflow => "workflows.read" -> WorkflowDetail,
         ListWidgets => "widgets.list" -> OwnWidgets,
