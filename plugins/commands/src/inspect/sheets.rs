@@ -852,7 +852,7 @@ impl Book {
         let tools: usize = sent.tools.iter().map(tool_size).sum();
         let pieces = PromptSection::pieces(&sent.system_prompt, &sent.sections).into_iter();
         let mut shares: Vec<_> =
-            prompt_shares(pieces.map(|(id, text)| (id.unwrap_or_default(), text.len())))
+            prompt_shares(pieces.map(|(id, text)| (id.unwrap_or_default(), text.len(), text)))
                 .into_iter()
                 .map(|(name, bytes)| (name, bytes, Role::Steer))
                 .collect();

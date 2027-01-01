@@ -3796,7 +3796,7 @@
       "description": "One kind of thing that the context holds.",
       "properties": {
         "name": {
-          "description": "What a person calls it, such as `System prompt`, `Skills`, or `Messages`.",
+          "description": "What a person calls it, such as `System prompt`, `Skills`, or `Conversation`.",
           "type": "string"
         },
         "tokens": {
@@ -3816,7 +3816,7 @@
       "description": "How full a session's context is.",
       "properties": {
         "parts": {
-          "description": "What the context is made of: what every request begins with, then `Messages` and\n`Command output` when [`used`](Self::used) is known. Empty when the prompt is not.",
+          "description": "What the context is made of: what every request begins with, then `Conversation` and\n`Command output` when [`used`](Self::used) is known. Empty when the prompt is not.",
           "items": {
             "$ref": "#/$defs/ContextPart"
           },

@@ -2483,7 +2483,7 @@ export type ContextOp =
 
 /** One kind of thing that the context holds. */
 export interface ContextPart {
-  /** What a person calls it, such as `System prompt`, `Skills`, or `Messages`. */
+  /** What a person calls it, such as `System prompt`, `Skills`, or `Conversation`. */
   name: string;
   /** The estimated tokens it takes. */
   tokens: number;
@@ -2492,7 +2492,7 @@ export interface ContextPart {
 /** How full a session's context is. */
 export interface ContextUse {
   /**
-   * What the context is made of: what every request begins with, then `Messages` and
+   * What the context is made of: what every request begins with, then `Conversation` and
    * `Command output` when `used` is known. Empty when the prompt is not.
    */
   parts?: ContextPart[];

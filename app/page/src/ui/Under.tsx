@@ -7,7 +7,7 @@ import type { Place } from "../model/place";
 import { CHATS_SPACE } from "../model/sidebar";
 import { isShell } from "../model/typed";
 import { MODES, cost, effortName } from "../model/words";
-import { tokens } from "../model/usage";
+import { shareOf, tokensFine } from "../model/usage";
 import { GAP, edgesOf } from "./below";
 import { Icon, Logo, SpaceIcon, Ui } from "./icons";
 import { ModelCard } from "./ModelCard";
@@ -290,6 +290,13 @@ export function Under({ at, desk, place, offers, load }: {
   );
 }
 
+/** A part keeps its color wherever its size puts it. One of a plugin that is not known here is grey. */
+const PARTS: Record<string, string> = {
+  Conversation: "--c2", "Command output": "--c1", "System prompt": "--c3", Tools: "--c5", Commands: "--c6", "MCP servers": "--c8",
+  Skills: "--c9", Agents: "--c7", Workflows: "--c4",
+};
+const colorOf = (name: string) => `var(${PARTS[name] ?? "--c0"})`;
+
 /** What fills the context, with the way to each step and to more room. */
 function Room({ at, desk, place, part, isOpen, bar, close }: {
   at: Conversation; desk: Desk; place: Place; part: number; isOpen: boolean; bar: RefObject<HTMLDivElement | null>; close: () => void;
@@ -312,14 +319,18 @@ function Room({ at, desk, place, part, isOpen, bar, close }: {
   useEffect(() => {
     if (isOpen) own.current!.focus({ preventScroll: true });
   }, [isOpen]);
-  const { used, window: all, parts = [] } = at.context!;
+  const { used, window: all } = at.context!;
+  const parts = (at.context!.parts ?? []).filter((it) => it.tokens > 0).sort((a, b) => b.tokens - a.tokens);
+  // A segment of its own for each tiny part would make the bar look fuller than it is, so they share one.
+  const large = parts.filter((it) => it.tokens / all! >= 0.005);
+  const small = parts.reduce((sum, it) => sum + (large.includes(it) ? 0 : it.tokens), 0);
   return (
     <>
       {isOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={close} />}
       <div ref={own} className={`glass pop brt rmp ${isOpen ? "on" : ""}`} role="group" aria-label="Context" inert={!isOpen} tabIndex={-1} style={{ position: "absolute", ...spot }}>
-        <div><h3 className="ph">Context {part}% full</h3><span className="sm2">{tokens(used!)} of {tokens(all!)} tokens</span></div>
-        <div className="meter"><span style={{ width: `${part}%`, background: heat(part) }} /></div>
-        {parts.length > 0 && <dl>{parts.map((it) => <div key={it.name}><dt>{it.name}</dt><dd>{tokens(it.tokens)}</dd></div>)}</dl>}
+        <div><h3 className="ph">{part}% used</h3><span className="sm2">{tokensFine(used!)} / {tokensFine(all!)}</span></div>
+        <div className="seg" aria-hidden="true">{large.map((it) => <span key={it.name} style={{ width: `${(it.tokens / all!) * 100}%`, background: colorOf(it.name) }} />)}{small > 0 && <span style={{ width: `${(small / all!) * 100}%`, background: "var(--c0)" }} />}</div>
+        {parts.length > 0 && <dl>{parts.map((it) => <div key={it.name}><dt><i style={{ background: colorOf(it.name) }} />{it.name}</dt><dd>{tokensFine(it.tokens)}</dd><dd>{shareOf(it.tokens, all!)}</dd></div>)}</dl>}
         <div>
           <button type="button" className="ch" style={{ flex: 1, textAlign: "center" }} onClick={() => { close(); place.inspect(); }}>Open inspector</button>
           <button type="button" className="ch" onClick={() => { close(); desk.runs(at, "compact", ""); place.toField(); }}>Compact</button>

@@ -58,6 +58,15 @@ export function tokens(count: number): string {
   return `${unit !== "k" && part < 100 ? part.toFixed(1).replace(/\.0$/, "") : Math.round(part)}${unit}`;
 }
 
+/** The same with a tenth, where sizes stand under each other. */
+export function tokensFine(count: number): string {
+  if (count < 1000 || count >= 999_950) return tokens(count);
+  return `${(count / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+}
+
+/** A part of a whole in percent, with a tenth. Something is never `0%`. */
+export const shareOf = (part: number, whole: number) => (part > 0 && part / whole < 0.0005 ? "<0.1%" : `${((part / whole) * 100).toFixed(1)}%`);
+
 export const share = (it: Used) => (it.input ? `${Math.round((it.cached / it.input) * 100)}%` : "0%");
 
 /** `Today`, `Yesterday`, or `Dec 24`. */
