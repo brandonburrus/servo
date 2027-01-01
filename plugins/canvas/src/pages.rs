@@ -268,7 +268,8 @@ pub(crate) const PAGES: [(&str, &str); 21] = [
 pub(crate) mod canvas {
     pub(crate) const HELP: &str = concat!(
         "\
-usage: canvas show <file> [--name N] [--title T]
+usage: canvas show <file> [--name N] [--title T] [--icon I] [--plain]
+       canvas style [<name>]
        canvas ls [<name>]
        canvas read <name>
        canvas close <name>
@@ -285,8 +286,10 @@ The page has no network. Scripts, styles, and pictures are in the file or are fi
 In the page:
   servo.saved        what it kept the last time, or null
   servo.save(value)  keep up to 1 MB as JSON, which is there again after a restart
-It follows light and dark with the CSS function light-dark(). Plugins can have canvases too, which
-`canvas ls` lists, and you use them with `open` and `do`.
+Plain HTML looks like the app by itself, in light and dark, so write little or no CSS, with
+light-dark() for a color of your own. Read `canvas style --help` before your first page: it has the
+classes, icons, and colors, and how to get diagrams and charts from Mermaid. Plugins can have
+canvases too, which `canvas ls` lists, and you use them with `open` and `do`.
 
 ",
         exit_codes!()
@@ -294,12 +297,53 @@ It follows light and dark with the CSS function light-dark(). Plugins can have c
 
     const SHOW: &str = concat!(
         "\
-usage: canvas show <file> [--name N] [--title T]
+usage: canvas show <file> [--name N] [--title T] [--icon I] [--plain]
 
 Show an HTML file, or replace the canvas of that name with it. It keeps what it saved. Without
---name it has the name of the file, and without --title that of the page. The last 10 versions are
-kept. Scripts, styles, and pictures that the page names must be in the folder of the file, and all
-of it is at most 10 MB. It prints the errors that the page had while it loaded.
+--name it has the name of the file, and without --title that of the page. --icon gives its tab an
+icon that `canvas style --help` lists, unless the user chose one. --plain leaves Servo's styles out,
+for a page that is to look like something else, such as the design of a website. The last 10
+versions are kept. Scripts, styles, and pictures that the page names must be in the folder of the
+file, and all of it is at most 10 MB. It prints the errors that the page had while it loaded.
+
+",
+        exit_codes!()
+    );
+
+    const STYLE: &str = concat!(
+        "\
+usage: canvas style [<name>]
+
+Print the CSS that Servo gives to each page, or the copy that one canvas has. A canvas keeps the
+copy that it began with. For the page of a plugin, write it beside the page and link to it:
+canvas style > board/servo.css
+
+Plain tags are styled: headings, text, lists, tables, forms, buttons, details, dialog, progress. Any
+CSS of yours wins over it. What else there is:
+  Button   class main, plain, danger, or small. With only an icon: <button aria-label=\"Copy\">
+  Switch   <input type=checkbox role=switch>
+  Layout   card  rows  bar  grid (style=\"--min:200px\")  stack  grow  article for long text
+  Choice   <div class=segs><label><input type=radio name=a checked>Day</label>...</div>
+  Parts    stat (<b>12</b> with a label)  tag and note, each with ok, need, bad, or work  empty
+  Text     dim  num for a number in a table, which goes right
+  Chart    columns, of elements with style=\"--v:.6\" from 0 to 1, and class on for the main one
+           share, a bar with --v    axis    key, a dot with --c
+  Colors   --ground --inset --up --on --ink --dim --hair --accent --link --ok --need --bad, and
+           --c1 to --c7 to tell things apart
+  Icon     <i class=\"icon-check\"></i>
+
+Icons: arrow-right arrow-up-down bell calendar-clock check chevron-down chevron-right circle-check
+circle-x clock code copy download ellipsis external-link file folder git-branch git-pull-request
+globe lightbulb lock-keyhole pencil pin plus refresh-cw search settings terminal trash
+triangle-alert users x zap
+Icons for the tab: bell blocks book bug calculator calendar chart-column chart-line chart-pie
+clock code compass database flag folder gauge globe image layers list-checks map palette rocket
+shield star table terminal trophy users workflow
+
+Mermaid: <pre class=\"mermaid\">flowchart LR ...</pre> is drawn for you, in the colors of the app and
+without a script, and so are its charts (pie, xychart-beta, gantt, quadrantChart). It is drawn again
+when a script changes its text. Use it for diagrams and simple charts, and SVG of your own where the
+user should point at values.
 
 ",
         exit_codes!()
@@ -356,8 +400,9 @@ Run an action of a plugin's canvas. `canvas ls <name>` lists them with their fla
         exit_codes!()
     );
 
-    pub(crate) const PAGES: [(&str, &str); 6] = [
+    pub(crate) const PAGES: [(&str, &str); 7] = [
         ("show", SHOW),
+        ("style", STYLE),
         ("ls", LS),
         ("read", READ),
         ("close", CLOSE),

@@ -1,3 +1,4 @@
+import type { CallKind } from "./calls";
 import type { Given } from "./attach";
 import type { Chromium } from "./browser/views";
 import type { BrowsersHost } from "./browsers";
@@ -114,6 +115,8 @@ export interface Notice {
   id: string;
   title: string;
   body: string;
+  /** What the session calls the owner for. The shell has a picture for each of these. */
+  kind?: Exclude<CallKind, "warning">;
   isLoud: boolean;
   acts: NoticeAct[];
 }

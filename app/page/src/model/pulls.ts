@@ -25,6 +25,9 @@ const LOOKS: Record<PullState, Look> = {
   merged: { icon: "git-merge", color: "var(--c3)", name: "Merged" },
   closed: { icon: "git-pull-request-closed", color: "var(--bad)", name: "Closed" },
 };
+/** What the owner can make of one that is not merged. */
+export const TURNS = ["draft", "open", "closed"] as const;
+export type Turned = (typeof TURNS)[number];
 export const isPending = (state: string) => state === "open" || state === "draft";
 /** How a pull request looks wherever it is named. One that auto-merge is on for has a bolt in its icon. */
 export function lookOf(state: Servo.PullState, isMerging = false): Look {
@@ -71,6 +74,8 @@ export class Pulls extends Store {
   problem: string | null = null;
   /** Why there is nothing to show, once GitHub or Servo has said so. */
   why: Servo.NoPulls | null = null;
+  /** `owner/name`, once Servo has said so. */
+  name: string | null = null;
   private isKnown = false;
   private branches: Servo.BranchPull[] = [];
   private branchesAt = 0;
@@ -107,6 +112,7 @@ export class Pulls extends Store {
       if (mine !== this.since) return;
       // It is asked again at the next chance, and nothing is said about it here.
       if (it instanceof Problem) return void (this.branchesAt = 0);
+      this.name = it.repository ?? this.name;
       this.knows(it.why);
       if (!it.why) this.branches = it.pulls;
       this.says();
@@ -127,6 +133,7 @@ export class Pulls extends Store {
         if (!(it instanceof Problem)) this.knows(it.why);
         return this.says();
       }
+      this.name = it.repository ?? this.name;
       this.knows(it.why);
       this.problem = null;
       this.open = it.pulls;
@@ -175,6 +182,12 @@ export class Pulls extends Store {
     await this.server().ask("pulls.change", { root: this.root, number, ...what });
     await this.reads(number, true);
   }
+  /** Make one a draft, open, or closed. The list and the branches say so too. */
+  async turn(number: number, state: Turned) {
+    await this.change(number, { state });
+    this.readOpen(true);
+    this.readBranches(true, true);
+  }
   log = (job: number) => this.server().ask("pulls.log", { root: this.root, job });
   /** Have a check run again. */
   async rerun(number: number, job: number) {
@@ -200,6 +213,23 @@ export class Pulls extends Store {
     if (this.mayAsk(number, this.page(number).readAt)) this.read(number);
   }
 
+  /** What is known of one without asking, by whatever was read last. */
+  mark(number: number): PullMark | null {
+    const all = [this.open, this.branches].flatMap((some) => some.filter((it) => it.number === number));
+    const page = this.pages.get(number);
+    if (page?.pull && (!all.length || page.readAt > Math.max(this.openAt, this.branchesAt))) return page.pull.summary;
+    return all[0] ?? null;
+  }
+  /** Read one that is in view, and read it again for as long as `goesOn` says that it can still change. */
+  follow(number: number, goesOn: () => boolean): () => void {
+    const look = () => {
+      if (!document.hidden && this.isShown && (!this.page(number).pull || goesOn())) this.readAhead(number);
+    };
+    look();
+    const timer = setInterval(look, AGAIN / 4);
+    return () => clearInterval(timer);
+  }
+
   /** Keep the list, or one of them, up to date for as long as it is in view. */
   watch(number: number | null): () => void {
     const look = () => {
@@ -222,7 +252,7 @@ export class Pulls extends Store {
     this.since += 1;
     this.isReading = false;
     this.isKnown = false;
-    this.why = this.problem = null;
+    this.why = this.problem = this.name = null;
     this.open = [];
     this.branches = [];
     this.branchesAt = this.openAt = 0;
@@ -400,6 +430,8 @@ export interface Gate {
   text: string;
 }
 export const named = (who: string, me: string | null) => (me && who.toLowerCase() === me.toLowerCase() ? "you" : spelled(who));
+/** The same at the beginning of a line. */
+export const nameIn = (who: string, me: string | null) => (named(who, me) === "you" ? "You" : spelled(who));
 const list = (names: string[]) => (names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 export function gatesOf(pull: Servo.Pull, me: string | null): Gate[] {

@@ -209,9 +209,15 @@ pub(super) fn of_package(
     let harness = Harness::read(root, Some(manifest))?;
     if let Some(adds) = &harness.adds {
         // The owner reads them one beside the other, so none may look like something else.
-        let mut names = [&adds.tools, &adds.commands, &adds.canvases, &adds.providers]
-            .into_iter()
-            .flatten();
+        let mut names = [
+            &adds.tools,
+            &adds.commands,
+            &adds.canvases,
+            &adds.providers,
+            &adds.sandboxes,
+        ]
+        .into_iter()
+        .flatten();
         if let Some(odd) = names.find(|name| display_safe(name) != **name || name.contains('\n')) {
             return Err(format!(
                 "it adds {odd:?}, which is no name that can be shown"

@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use super::provider::Provider;
+use super::sandbox::{Inside, Sandbox};
 use super::session::Session;
 use crate::Result;
 use crate::protocol::arguments::{input_of, read};
@@ -441,6 +442,14 @@ impl Canvas {
         }
     }
 
+    /// The icon of its tab, by its name in <https://lucide.dev/icons>, such as `rocket`. The app
+    /// has some three hundred of them, and its usual one for any other name.
+    #[must_use]
+    pub fn icon(mut self, icon: impl Into<String>) -> Self {
+        self.offered.icon = Some(icon.into());
+        self
+    }
+
     /// What its tab says.
     #[must_use]
     pub fn title(mut self, title: impl Into<String>) -> Self {
@@ -533,6 +542,8 @@ pub(super) struct Plugin {
     commands: Vec<SlashCommand>,
     canvases: Vec<Canvas>,
     providers: Vec<Provider>,
+    sandboxes: Vec<Sandbox>,
+    pub(super) inside: Inside,
 }
 
 impl fmt::Debug for Plugin {
@@ -543,6 +554,7 @@ impl fmt::Debug for Plugin {
             .field("commands", &self.commands)
             .field("canvases", &self.canvases)
             .field("providers", &self.providers)
+            .field("sandboxes", &self.sandboxes)
             .finish()
     }
 }
@@ -643,12 +655,19 @@ impl PluginBuilder {
         self
     }
 
+    #[must_use]
+    pub fn sandbox(mut self, sandbox: Sandbox) -> Self {
+        self.plugin.sandboxes.push(sandbox);
+        self
+    }
+
     pub(super) fn offered(self) -> (JoinSession, Plugin) {
         let plugin = self.plugin;
         let tools = plugin.tools.iter().map(|it| it.told.clone());
         let commands = plugin.commands.iter().map(|it| it.offered.clone());
         let canvases = plugin.canvases.iter().map(|it| it.offered.clone());
         let providers = plugin.providers.iter().map(|it| it.offered.clone());
+        let sandboxes = plugin.sandboxes.iter().map(|it| it.offered.clone());
         let offered = filled!(JoinSession {
             about: self.about,
             prompt: self.prompt,
@@ -656,7 +675,8 @@ impl PluginBuilder {
             hooks: plugin.hooks(),
             commands: commands.collect(),
             canvases: canvases.collect(),
-            providers: providers.collect()
+            providers: providers.collect(),
+            sandboxes: sandboxes.collect()
         });
         (offered, plugin)
     }
@@ -768,6 +788,10 @@ impl Plugin {
 
     pub(super) fn provider(&self, api: &str) -> Answer<&Provider> {
         find(&self.providers, |it| it.offered.api == api, api)
+    }
+
+    pub(super) fn sandbox(&self, mode: &str) -> Answer<&Sandbox> {
+        find(&self.sandboxes, |it| it.offered.mode == mode, mode)
     }
 
     fn canvas(&self, name: &str) -> Answer<&Canvas> {

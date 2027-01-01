@@ -70,8 +70,6 @@ export function App({ desk, place, looks, shellAnswered }: {
   const project = useSyncExternalStore(place.subscribe, () => place.project);
   const inspects = useSyncExternalStore(place.subscribe, () => !!place.inspector);
   const isPanelOpen = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at?.isPanelOpen);
-  // A chat has one only while there is something to show in it.
-  const canHavePanel = useSyncExternalStore(at ? hearsBoth(at) : nobody, () => !!at?.hasPanel);
   const isSideOpen = useSyncExternalStore(at ? at.slash.subscribe : nobody, () => !!at?.slash.isSideOpen);
   // The inspector has the place of the conversation and of what is beside it, which are as they were after it.
   const [hasPanel, hasQuestion] = [isPanelOpen && !inspects, isSideOpen && !inspects];
@@ -274,7 +272,7 @@ export function App({ desk, place, looks, shellAnswered }: {
               </div>
               <Main
                 desk={desk} place={place} hasSide={hasSide} hasTips={look.tips !== false} isGone={isOver} show={() => showSide(true)}
-                {...(canHavePanel && !hasPanel && !inspects ? { showPanel: () => panelIs(true) } : {})}
+                {...(at && !hasPanel && !inspects ? { showPanel: () => panelIs(true) } : {})}
               />
               {at && (
                 <Panel
@@ -302,15 +300,6 @@ export function App({ desk, place, looks, shellAnswered }: {
 }
 
 const nobody = () => () => {};
-const heardBoth = new WeakMap<Conversation, (heard: () => void) => () => void>();
-/** Hears of a conversation and of its widgets, always in the same way, so that React doesn't begin anew. */
-const hearsBoth = (at: Conversation) => {
-  if (!heardBoth.has(at)) heardBoth.set(at, (heard) => {
-    const ends = [at.subscribe(heard), at.widgets.subscribe(heard)];
-    return () => ends.forEach((end) => end());
-  });
-  return heardBoth.get(at)!;
-};
 const resized = (heard: () => void) => {
   window.addEventListener("resize", heard);
   return () => window.removeEventListener("resize", heard);

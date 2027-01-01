@@ -8,6 +8,7 @@ import { Store, useStore } from "../model/store";
 import { LeadText } from "./Began";
 import { iconUrlsOf } from "./FileIcon";
 import { Ui } from "./icons";
+import { Plain } from "./Rich";
 
 /** Longer names may go on in the next line. */
 const LONG = 40;
@@ -91,12 +92,12 @@ export function SaidText({ text, names, open, lead = null, size = 16 }: { text: 
         const { mention } = it;
         return (
           <Fragment key={n}>
-            {spelled(text.slice(names[n - 1]?.to ?? lead?.length ?? 0, it.from))}
+            <Plain text={text.slice(names[n - 1]?.to ?? lead?.length ?? 0, it.from)} />
             {mention ? <Named text={own} name={it} mention={mention} open={open} /> : <span className={it.isMark ? "at onpage" : "at"}>{spelled(own)}</span>}
           </Fragment>
         );
       })}
-      {spelled(text.slice(names.at(-1)?.to ?? lead?.length ?? 0))}
+      <Plain text={text.slice(names.at(-1)?.to ?? lead?.length ?? 0)} />
     </>
   );
 }

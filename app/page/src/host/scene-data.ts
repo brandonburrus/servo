@@ -77,6 +77,7 @@ export const block = <Kind extends Servo.Block["kind"]>(
   last += 1;
   return { id: `${last}.0`, order: last * 4096, state: "done", text: "", kind, ...it, ...common } as unknown as Servo.Block;
 };
+const PULL = "https://github.com/acme/api/pull/";
 export const user = (message: string, more: Partial<Said<"user">> = {}) => block("user", { message, ...more });
 export const reply = (markdown: string) => block("reply", { markdown });
 const thought = (ms: number, markdown: string) =>
@@ -547,6 +548,16 @@ export const SCENES: Record<string, Scene> = {
   gfm: {
     session: "hooks", cost: 0.46e12, full: 12,
     blocks: [user("Show me everything."), reply(GFM), end(3000)],
+  },
+  /** Links to pull requests, in sentences and alone. */
+  links: {
+    session: "hooks", cost: 0.21e12, full: 9,
+    blocks: [
+      user(`Does this one have to go in before mine? ${PULL}409`),
+      reply(`No, the two don’t touch the same files. ${PULL}409 only waits for your review.\n\nYours is up as a draft:\n${PULL}412`), end(14_000),
+      user("What else is open, and what went in this week?"),
+      reply(`Two more are open, and one went in:\n\n- ${PULL}405\n- https://github.com/acme/website/pull/88\n- ${PULL}401\n\nOne is of a project that isn’t here, https://github.com/acme/tools/pull/12, and [this one](${PULL}407) reads the settings. Opened #407: ${PULL}407`), end(8000),
+    ],
   },
   /** Each kind of line that Servo says of the session. */
   /** Code in several languages, in the colors of the terminal. */

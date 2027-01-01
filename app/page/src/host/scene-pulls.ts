@@ -184,13 +184,13 @@ export function pulls(at: URLSearchParams, tell: (method: string, params: unknow
       };
     }) : [],
   });
-  const change = ({ number, text: to, label = [], unlabel = [], ask = [], unask = [], ready }: Servo.ChangePull) => {
+  const change = ({ number, text: to, label = [], unlabel = [], ask = [], unask = [], state }: Servo.ChangePull) => {
     const it = find(number)!;
     if (at.get("refuses") === "pulls.change") throw new Problem("The description was changed on GitHub meanwhile", "Copy your text, and start from the new one");
     if (to) it.text = text(to.text);
     it.labels = [...it.labels.filter((one) => !unlabel.includes(one.name)), ...LABELS.filter((one) => label.includes(one.name))];
     it.asked = [...it.asked.filter((one) => !unask.includes(one)), ...ask];
-    if (ready) it.summary.state = "open";
+    if (state) it.summary.state = state;
     return {};
   };
   const changed = () => tell("session.auto_merge.changed", { handle: "h", params: status() });

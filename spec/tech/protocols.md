@@ -549,7 +549,7 @@ has their JSON Schemas.
 
 | Method | Does |
 |---|---|
-| `join` | Says what the plugin adds: `protocol`, `about`, `tools`, `hooks`, `commands`, `canvases`, `providers`, `prompt?`. It is the first message, and is answered with the `session` once that is open |
+| `join` | Says what the plugin adds: `protocol`, `about`, `tools`, `hooks`, `commands`, `canvases`, `providers`, `sandboxes`, `prompt?`. It is the first message, and is answered with the `session` once that is open |
 | `session.send`, `session.tell` | Starts a turn with a text, or has the model read it with its next request. The model reads both as the plugin's |
 | `session.context`, `session.rename`, `session.log` | Reads the conversation, names the session, and leaves a line or a warning in it |
 | `session.context.edit` | Drops, summarizes, pins, or unpins (`op`) the `messages` with these ids in what the model reads from its next request on, as `SessionOps::edit_context` does |
@@ -571,6 +571,14 @@ Servo asks about the [providers](plugin-system.md#plugins-that-are-programs) in 
 | `provider.models` | Lists the models |
 
 A `problem` with a `status` is taken as that HTTP status, one with only a `code` as a refusal, and one with neither as a connection that broke.
+
+These are about the [sandboxes](plugin-system.md#plugins-that-are-programs) in `join`, and can come before the answer to it too:
+
+| Request | What the plugin does |
+|---|---|
+| `sandbox.open` | Gets a sandbox ready for `at`: the `workspace`, the `temp` folder, the `paths` that commands need, and what the config says of files and the network. It is answered with the `command` that leads into it, and has a `call` that `cancel` ends |
+| `sandbox.stop` | Ends the command whose processes have `run` as the variable `SERVO_RUN`. Sent without an `id`, as the next one is, and only when the answer to `sandbox.open` said `stops` |
+| `sandbox.close` | Takes the sandbox down. A program with sandboxes has 20 seconds to do that after its input ends, and any other has one second to end |
 
 A refused request has an error with a `message` for whoever reads it. A line that is no message ends the program, and so does one above 64 MiB.
 A hook has 60 seconds, and so has a canvas to open or to act. Nothing else has a limit here.

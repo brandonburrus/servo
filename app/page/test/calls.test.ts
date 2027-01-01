@@ -1,7 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { expect, test } from "vitest";
 import { askOf } from "../src/model/ask";
-import { callOf } from "../src/model/calls";
+import { callOf, kindOf } from "../src/model/calls";
 import type { Item } from "../src/model/sidebar";
 
 const item = (more: Partial<Item> = {}) => ({ id: "s", name: "Export", mark: "needsYou", line: null, pull: null, ...more }) as Item;
@@ -44,4 +44,7 @@ test("what stopped says why, and what can be done", () => {
 test("what waits has its kind before its log is read", () => {
   const kind = (event: string) => callOf(item(), null, event).kind;
   expect(["permission", "keychain", "a plan to approve", "question"].map((it) => kind(`Needs you: ${it}`))).toEqual(["permission", "permission", "plan", "question"]);
+  // A later Servo can wait for something that has no name here. What it asks then says more.
+  const asks = (question: object | null) => ({ question }) as never;
+  expect([kindOf("Needs you: more", asks(null)), kindOf("Needs you: more", asks({})), kindOf("Needs you: a plan to approve", asks({}))]).toEqual(["permission", "question", "plan"]);
 });

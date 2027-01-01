@@ -242,10 +242,10 @@ svg[aria-hidden]{rotate:0deg}
 .sv{--ask:rgba(234,176,83,.075)}.sv.light{--ask:rgba(210,116,0,.075)}
 .side1{background:var(--side);box-shadow:inset 0 0 0 1px var(--hair)}
 /* A session that calls the owner, led by what it needs from them, and with no more than that. Each kind has an icon of its own color, and only trouble colors the card. Its name covers the card, so that a click anywhere opens it, and the buttons lie over that. */
-.needs{--call:var(--blue);box-sizing:border-box;padding:10px 8px 8px;border-radius:14px;background:var(--up);font-size:13px;line-height:18px}.needs:not(:has(.as)){padding-bottom:10px}.needs:hover{background:color-mix(in srgb,var(--ink) 4%,var(--up))}.needs.on{background:var(--on1)}
-.needs.is-plan{--call:var(--accent)}.needs.is-permission{--call:var(--kn)}.needs.is-warning{--call:var(--need)}.needs.is-error{--call:var(--bad)}
+.is-question{--call:var(--blue)}.is-plan{--call:var(--accent)}.is-permission{--call:var(--kn)}.is-warning{--call:var(--need)}.is-error{--call:var(--bad)}.calls{display:flex;flex:none;color:var(--call)}
+.needs{box-sizing:border-box;padding:10px 8px 8px;border-radius:14px;background:var(--up);font-size:13px;line-height:18px}.needs:not(:has(.as)){padding-bottom:10px}.needs:hover{background:color-mix(in srgb,var(--ink) 4%,var(--up))}.needs.on{background:var(--on1)}
 .needs:is(.is-warning,.is-error){background:color-mix(in srgb,var(--call) 8%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--call) 46%,transparent)}.needs:is(.is-warning,.is-error):is(:hover,.on){background:color-mix(in srgb,var(--call) 12%,transparent)}
-.needs .wh{position:absolute;left:8px;top:10px;height:18px;display:flex;align-items:center;color:var(--call)}
+.needs .wh{position:absolute;left:8px;top:10px;height:18px;display:flex;align-items:center}
 .needs .nm{display:block;width:100%;box-sizing:border-box;padding-left:24px;color:var(--dim);text-align:left}.needs .nm::after{content:"";position:absolute;inset:0;border-radius:inherit}.needs:has(.away) .nm{padding-right:26px}
 .sv .needs .nm:focus-visible{outline:none}.needs .nm:focus-visible::after{border-radius:14px;outline:2px solid var(--accent);outline-offset:-1px}
 .needs .nmf{position:relative;display:flex;height:18px;margin:0 -4px 0 20px}.needs .nmf .renm{margin-top:-4px}

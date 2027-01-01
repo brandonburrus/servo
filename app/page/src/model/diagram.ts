@@ -9,8 +9,11 @@ interface Job {
   id: number;
   text: string;
   isLight: boolean;
+  width: number | null;
   done: (it: Drawing | null) => void;
 }
+
+const keyOf = (text: string, isLight: boolean, width: number | null) => `${width ?? isLight} ${text}`;
 
 /** Draws diagrams one after another, in a worker so that the page never waits, and keeps those drawn last. */
 export class Diagrams {
@@ -21,16 +24,24 @@ export class Diagrams {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private worker: Worker | null = null;
   private last = 0;
+  /** Why those that are not drawn are not, in the words of mermaid. */
+  private problems = new Map<string, string>();
 
   constructor(private readonly make: () => Worker) {}
 
   /** The picture when it is drawn already, `null` when there is none, and `undefined` before that is known. */
   drawn(text: string, isLight: boolean): Drawing | null | undefined {
-    return this.kept.get(`${isLight} ${text}`);
+    return this.kept.get(keyOf(text, isLight, null));
   }
 
-  draw(text: string, isLight: boolean): Promise<Drawing | null> {
-    const key = `${isLight} ${text}`;
+  /** Why there is no picture of a diagram that was asked for. */
+  problemOf(text: string, isLight: boolean, width: number | null = null): string | null {
+    return this.problems.get(keyOf(text, isLight, width)) ?? null;
+  }
+
+  /** `width` is that of the place on a canvas, which has a look of its own in light and dark. */
+  draw(text: string, isLight: boolean, width: number | null = null): Promise<Drawing | null> {
+    const key = keyOf(text, isLight, width);
     const known = this.kept.get(key);
     if (known !== undefined) return Promise.resolve(known);
     const asked = this.asked.get(key);
@@ -39,12 +50,16 @@ export class Diagrams {
     const isPlain = spelled(text.replace(/\t/g, " ")) === text.replace(/\t/g, " ");
     const one = new Promise<Drawing | null>((done) => {
       if (!isPlain) return done(null);
-      this.todo.push({ id: (this.last += 1), text, isLight, done });
+      this.todo.push({ id: (this.last += 1), text, isLight, width, done });
       this.next();
     }).then((it) => {
       this.asked.delete(key);
       this.kept.set(key, it);
-      if (this.kept.size > KEPT) this.kept.delete(this.kept.keys().next().value!);
+      if (this.kept.size > KEPT) {
+        const oldest = this.kept.keys().next().value!;
+        this.kept.delete(oldest);
+        this.problems.delete(oldest);
+      }
       return it;
     });
     this.asked.set(key, one);
@@ -58,30 +73,35 @@ export class Diagrams {
     this.timer = setTimeout(() => this.fail(), PATIENCE);
     if (!this.worker) {
       const worker = (this.worker = this.make());
-      worker.onmessage = ({ data }: MessageEvent<{ id: number; drawing: Drawing | null }>) => {
-        if (data.id === this.now?.id) this.end(data.drawing);
+      worker.onmessage = ({ data }: MessageEvent<{ id: number; drawing: Drawing | null; problem?: string | null }>) => {
+        if (data.id !== this.now?.id) return;
+        this.end(data.drawing, data.problem);
       };
       worker.onerror = () => worker === this.worker && this.fail();
     }
-    const { id, text, isLight } = job;
-    this.worker.postMessage({ id, text, isLight });
+    const { id, text, isLight, width } = job;
+    this.worker.postMessage({ id, text, isLight, width });
   }
   private fail() {
     this.worker?.terminate();
     this.worker = null;
-    this.end(null);
+    this.end(null, "It took too long.");
   }
-  private end(it: Drawing | null) {
+  private end(it: Drawing | null, problem?: string | null) {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     const job = this.now;
     this.now = null;
+    if (job && problem) this.problems.set(keyOf(job.text, job.isLight, job.width), problem);
     job?.done(it);
     this.next();
   }
 }
 
-export const diagrams = new Diagrams(() => new Worker(new URL("./diagram-worker.ts", import.meta.url), { type: "module", name: "diagrams" }));
+const make = () => new Worker(new URL("./diagram-worker.ts", import.meta.url), { type: "module", name: "diagrams" });
+export const diagrams = new Diagrams(make);
+/** Those of canvases have a worker of their own, since a page can ask for as many as it likes. */
+export const canvasDiagrams = new Diagrams(make);
 
 /** Whether the fence that ends `source` is closed. */
 export const isClosed = (source: string) => /\n[ \t>]*(?:`{3,}|~{3,})[ \t]*\n*$/.test(source);

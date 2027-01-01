@@ -11,7 +11,7 @@ document.getElementById("all").innerHTML=rows.map(([name,ms])=>'<div class="b"><
 </script></body></html>`;
 const WRONG = PAGE.replace("</body>", `<script>console.error("No data for /webhooks");console.error("No data for /webhooks");rows.find(it=>it[0]==="/export")[1]</script></body>`);
 
-const SLOW: Servo.CanvasFacts = { name: "slow-requests", title: "Slow requests", kind: "page", version: 2, is_open: true };
+const SLOW: Servo.CanvasFacts = { name: "slow-requests", title: "Slow requests", kind: "page", version: 2, is_open: true, icon: "chart-column" };
 const OTHERS: Servo.CanvasFacts[] = [
   { name: "layouts", title: "Three layouts", kind: "page", version: 1, is_open: false },
   { name: "board", title: "Release board", kind: "plugin", version: 1, is_open: false, about: "What goes into the next release" },
@@ -30,14 +30,19 @@ export function canvases(at: URLSearchParams, tell: (method: string, params: unk
     note: (order: number): Servo.Block[] => (shown
       ? [{ id: "canvas", order, kind: "note", about: "other", text: "Canvas: Slow requests", canvas: { name: "slow-requests", title: "Slow requests", version: 2 } } as Servo.Block]
       : []),
-    answer(method: string, { name }: { name?: string }) {
+    answer(method: string, { name, icon }: { name?: string; icon?: string }) {
       if (!shown) return method === "session.canvas.list" ? { canvases: [] } satisfies Servo.Canvases : null;
       switch (method) {
         case "session.canvas.list": return { canvases: all } satisfies Servo.Canvases;
         case "session.canvas.get": return { version: 2, html: shown === "errors" ? WRONG : PAGE } satisfies Servo.CanvasPage;
         case "session.canvas.open": return change(name, true);
         case "session.canvas.close": return change(name, false);
-        case "session.canvas.offer": case "session.canvas.keep": return {};
+        case "session.canvas.set_icon": {
+          all = all.map((it) => (it.name === name ? { ...it, icon: icon ?? null, has_own_icon: !!icon } : it));
+          queueMicrotask(() => tell("canvas.changed", { canvases: all } satisfies Servo.Canvases));
+          return {};
+        }
+        case "session.canvas.offer": case "session.canvas.keep": case "session.canvas.keep_drawing": return {};
         default: return null;
       }
     },

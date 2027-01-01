@@ -684,6 +684,11 @@ export class Desk extends Store implements Listener {
     if (!it) this.repositories.set(root, (it = new Pulls(() => this.server, root, () => this.regroupSoon())));
     return it;
   }
+  /** Those of the repository `name`, when it is a project here whose pull requests Servo can see. */
+  pullsIn(name: string): Pulls | null {
+    const isIt = (it: Pulls) => it.isShown && it.name?.toLowerCase() === name.toLowerCase();
+    return [...this.repositories.values()].find(isIt) ?? null;
+  }
   /** The name that GitHub knows the owner by. */
   get me() {
     return this.github?.login ?? null;

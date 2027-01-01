@@ -2430,6 +2430,17 @@
             "null"
           ]
         },
+        "has_own_icon": {
+          "description": "Whether the owner chose that icon.",
+          "type": "boolean"
+        },
+        "icon": {
+          "description": "The name of its icon, as the app's list of icons has it. An app that has none of that\nname shows its usual one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "is_open": {
           "description": "Whether it has a tab.",
           "type": "boolean"
@@ -2518,11 +2529,25 @@
         "data": {
           "description": "What its plugin gave it to show."
         },
+        "drawings": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The diagrams that were drawn for it, as SVG by their text.",
+          "type": "object"
+        },
         "html": {
           "type": "string"
         },
         "saved": {
           "description": "What the page kept for the next time."
+        },
+        "styles": {
+          "description": "The canvas's own copy of Servo's styles, which go before those of the page. A page that\nwants none, and that of a plugin, has none.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "version": {
           "format": "uint64",
@@ -10930,6 +10955,27 @@
         }
       ]
     },
+    "KeepDrawing": {
+      "description": "Keep a diagram that the app drew for a canvas, so that it stays as it is.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "svg": {
+          "type": "string"
+        },
+        "text": {
+          "description": "What the diagram was drawn from.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "text",
+        "svg"
+      ],
+      "type": "object"
+    },
     "KeepForCanvas": {
       "description": "Keep what a page wants to have the next time it is shown. Nothing drops it.",
       "properties": {
@@ -18597,6 +18643,25 @@
       },
       "type": "object"
     },
+    "SetCanvasIcon": {
+      "description": "The owner gives a canvas another icon.",
+      "properties": {
+        "icon": {
+          "description": "Without one it has the icon again that the model or its plugin gave it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "SetUpProvider": {
       "description": "Lead the person through setting a provider up, for a slash command that offers its models\nnext.",
       "type": "object"
@@ -22321,6 +22386,15 @@
         "$ref": "#/$defs/EmptyResult"
       }
     },
+    "canvas.keep_drawing": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/KeepDrawing"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
     "canvas.list": {
       "from": "client",
       "params": {
@@ -22352,6 +22426,15 @@
       "from": "client",
       "params": {
         "$ref": "#/$defs/OpenCanvas"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "canvas.set_icon": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/SetCanvasIcon"
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"

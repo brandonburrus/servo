@@ -2774,12 +2774,19 @@
           "minimum": 0,
           "type": "integer"
         },
-        "ready": {
-          "description": "Mark a draft as ready for a review.",
-          "type": "boolean"
-        },
         "root": {
           "type": "string"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PullState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Make it a draft, open, or closed, whatever it is now. A merged one stays merged."
         },
         "text": {
           "anyOf": [
@@ -14482,6 +14489,13 @@
         },
         "providers": {
           "description": "The providers of models, by their `api`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sandboxes": {
+          "description": "The places for commands to run in, by their `sandbox.mode`.",
           "items": {
             "type": "string"
           },

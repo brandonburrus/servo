@@ -1,4 +1,6 @@
 import type * as Servo from "servo-protocol";
+import { svgOf, widthOf } from "./canvas-look";
+import { type Diagrams, canvasDiagrams } from "./diagram";
 import { spelled } from "./seen";
 import { Problem } from "./server";
 import { Store } from "./store";
@@ -13,6 +15,7 @@ interface Says {
   saves?: unknown;
   calls?: { id?: unknown; action?: unknown; input?: unknown };
   opens?: unknown;
+  draws?: { id?: unknown; text?: unknown; width?: unknown };
 }
 
 /** An error of a page, and how often it came. */
@@ -29,10 +32,16 @@ const DRAWS = 4500;
 const SAYS = 2000;
 /** The last time that a page saves something is kept after so long. */
 const KEEPS = 300;
+/** So many diagrams of a page wait at once, and so long is the text of one. */
+const WAITING = 50;
+const DIAGRAM = 50_000;
 const ERRORS = 50;
 const SAVED = 1024 * 1024;
 
 const texts = (all: unknown, most: number) => (Array.isArray(all) ? all.slice(-most).map((it) => String(it).slice(0, 4000)) : []);
+
+/** Who hears what a page says. */
+type Hears = Pick<Canvases, "isDrawn" | "failed" | "saves" | "calls" | "links" | "isPlugin" | "draw">;
 
 /** One page in its frame. */
 export class Leaf {
@@ -44,9 +53,11 @@ export class Leaf {
   private port: MessagePort | null = null;
   private isDone: () => void = () => {};
   private looks: ((it: NonNullable<Says["seen"]> | null) => void)[] = [];
+  /** How many of its diagrams are not drawn yet. */
+  private waiting = 0;
   private saves: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(readonly id: number, readonly canvas: string, readonly page: Servo.CanvasPage, private readonly of: Canvases) {
+  constructor(readonly id: number, readonly canvas: string, readonly page: Servo.CanvasPage, private readonly of: Hears) {
     this.drawn = new Promise((done) => (this.isDone = done));
     setTimeout(() => {
       if (!this.isDrawn && page.address) this.errors.push("The page of this canvas did not load. The server of its plugin may not answer.");
@@ -60,9 +71,9 @@ export class Leaf {
     const { port1, port2 } = new MessageChannel();
     this.port = port1;
     port1.onmessage = ({ data }: MessageEvent<Says>) => this.hears(data);
-    const { html, saved = null, data = null, address } = this.page;
+    const { html, styles = null, drawings = {}, saved = null, data = null, address } = this.page;
     // It has no origin that could be named. Only the document that the app put there is listening.
-    frame.contentWindow.postMessage(address ? { address, theme } : { html, saved, data, theme, isPlugin: this.of.isPlugin(this) }, "*", [port2]);
+    frame.contentWindow.postMessage(address ? { address, theme } : { html, styles, drawings, saved, data, theme, isPlugin: this.of.isPlugin(this) }, "*", [port2]);
   }
 
   gives(data: unknown) {
@@ -120,6 +131,12 @@ export class Leaf {
         (result) => this.port?.postMessage({ answer: { id, result } }),
         (error: unknown) => this.port?.postMessage({ answer: { id, problem: Problem.of(error).message } }),
       );
+    } else if (it.draws) {
+      const { id, text, width } = it.draws;
+      const answers = (drawn: object) => this.port?.postMessage({ drawn: { id, ...drawn } });
+      if (typeof text !== "string" || text.length > DIAGRAM || this.waiting >= WAITING) return answers({ problem: "It is too long, or there are too many at once." });
+      this.waiting += 1;
+      void this.of.draw(this, text, widthOf(width)).then(answers).finally(() => (this.waiting -= 1));
     } else if (typeof it.opens === "string") {
       this.of.links(it.opens);
     }
@@ -154,6 +171,8 @@ export class Canvases extends Store {
   /** The pages in frames: the one that is shown, and the one that takes its place once it is drawn. */
   private leaves = new Map<string, Leaf[]>();
   private last = 0;
+  /** Counts the diagrams, whose names must not meet on one page. Those that were kept have names from another time. */
+  private drawn = Date.now();
   /** Counts how often the frames went, since a page that was asked for before is for none of them. */
   private round = 0;
   private reading = new Map<string, Promise<Leaf | null>>();
@@ -167,7 +186,7 @@ export class Canvases extends Store {
   /** An address that a page wants to open, until the owner says. */
   link: string | null = null;
 
-  constructor(private readonly around: Around) {
+  constructor(private readonly around: Around, private readonly diagrams: Diagrams = canvasDiagrams) {
     super();
   }
 
@@ -295,6 +314,20 @@ export class Canvases extends Store {
     if (this.leavesOf(leaf.canvas).includes(leaf)) this.changed();
   }
 
+  /** The page that the model wrote for one that is closed, to show it small. It keeps nothing, opens nothing, and has nothing done. Null when there is none. */
+  async previews(name: string): Promise<Leaf | null> {
+    try {
+      const page = await this.around.ask("canvas.get", { name });
+      const nothing = () => {};
+      return new Leaf((this.last += 1), name, page, {
+        isDrawn: nothing, failed: nothing, saves: nothing, links: nothing, isPlugin: () => false, calls: () => new Promise(nothing),
+        draw: (_, text, width) => this.drawing(text, width),
+      });
+    } catch {
+      return null;
+    }
+  }
+
   // What Servo asks
 
   asked(method: string, params: unknown, answer: Answering): boolean {
@@ -340,6 +373,20 @@ export class Canvases extends Store {
     leaf.page.saved = saved as never;
     this.around.ask("canvas.keep", { name: leaf.canvas, saved: saved as never }).catch(() => {});
   }
+  /** A diagram of a page, which is kept with it, so that a later version of this app draws it no other way. */
+  async draw(leaf: Leaf, text: string, width: number): Promise<{ svg: string } | { problem: string }> {
+    const it = await this.drawing(text, width);
+    if ("svg" in it) {
+      leaf.page.drawings = { ...leaf.page.drawings, [text]: it.svg };
+      this.around.ask("canvas.keep_drawing", { name: leaf.canvas, text, svg: it.svg }).catch(() => {});
+    }
+    return it;
+  }
+  private async drawing(text: string, width: number): Promise<{ svg: string } | { problem: string }> {
+    const drawing = await this.diagrams.draw(text, false, width);
+    if (!drawing) return { problem: this.diagrams.problemOf(text, false, width) ?? "It can't be drawn." };
+    return { svg: svgOf(drawing, `d${(this.drawn += 1)}-`) };
+  }
   isPlugin = (leaf: Leaf) => this.of(leaf.canvas)?.kind === "plugin";
   async calls(leaf: Leaf, action: string, input: unknown): Promise<unknown> {
     if (!this.isPlugin(leaf)) throw new Error("This page has no plugin that could do something.");
@@ -371,6 +418,17 @@ export class Canvases extends Store {
     }).finally(() => opening.ends());
     this.changed();
     this.around.goes(name);
+  }
+  /** The owner gives one another icon, or none of their own. It is there at once. */
+  setIcon(name: string, icon: string | null) {
+    const was = this.all;
+    this.all = was.map((it) => (it.name === name ? { ...it, icon, has_own_icon: icon !== null } : it));
+    this.changed();
+    this.around.ask("canvas.set_icon", { name, ...(icon ? { icon } : {}) }).catch((error: unknown) => {
+      this.all = was;
+      this.changed();
+      this.around.fails(Problem.of(error));
+    });
   }
   /** Servo answers once the page is drawn, and the page is read as soon as Servo has it open. */
   private begun(name: string): Opening {
