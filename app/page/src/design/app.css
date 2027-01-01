@@ -51,7 +51,7 @@ body,#root{background:transparent}html,body,#root{height:100%;overflow:hidden;ov
 .page .ch.go{height:32px;font-size:13px!important;padding:0 18px!important;margin-top:6px}
 mark{background:color-mix(in srgb,var(--need) 30%,transparent);color:inherit;border-radius:3px}
 /* As far from the background as the terminal draws it. */
-.load{--a:#ffffff;--b:#9ed3dc}.load canvas{opacity:.18}.sv.light .load{--a:#241f2e;--b:#1b7f78}.sv.light .load canvas{opacity:.31}
+.load{--a:#ffffff;--b:#9ed3dc;animation:loads calc(var(--t)*160ms) linear}@keyframes loads{from{opacity:0}}.load canvas{opacity:.18}.sv.light .load{--a:#241f2e;--b:#1b7f78}.sv.light .load canvas{opacity:.31}
 /* `slip` moves what is beside the sidebar, so that the conversation is laid out once and not in each frame. */
 .slot{transition:none}
 /* The design hides the side panel below 1180, which is wider than the window opens. */
@@ -263,7 +263,7 @@ svg[aria-hidden]{rotate:0deg}
 .side1 .scroll{font-size:13px;line-height:18px}
 .sech{position:absolute;top:0;left:8px;margin:0;height:26px;display:flex;align-items:center;gap:8px;font-size:12px;line-height:18px;font-weight:600;color:var(--dim)}.sic,.sfo,.sfo .a{display:flex!important;align-items:center;justify-content:center}.sic{width:16px}.sfo{color:inherit!important}.sech .hgo svg{opacity:0}.sech .hgo:hover svg,.sech .hgo:focus-visible svg{opacity:1}
 .wsh{border-radius:8px}.wfo{padding:0 4px 0 8px!important}.wsn{padding-top:1px!important;padding-right:7px!important}.wnote{flex:none;margin-left:auto;font-size:12px;font-weight:400;color:var(--dim)}.wsh:is(:hover,:focus-within) .wnote{visibility:hidden}.wsh .renm{margin-left:-3px;font-weight:400!important}
-.wsh .acts .ib{width:22px;height:22px;border-radius:8px}.wsh .acts{position:absolute;right:3px;top:3px;gap:2px;padding:0}.wsh:not(.gone):is(:hover,:focus-within) .wsn{padding-right:78px!important}
+.wsh .acts .ib{width:22px;height:22px;border-radius:8px}.wsh .acts{position:absolute;right:3px;top:3px;gap:2px;padding:0}.wsh:not(.gone):is(:hover,:focus-within) .wsn{padding-right:56px!important}
 /* The chats are a section of their own, and fold like a project. */
 .wsh.chh{height:26px;color:var(--dim)}.wsh.chh:not(.sel):hover{background:none}.chh .wfo,.chh .wsn{height:26px}.chh .wsn{font-size:12px;line-height:18px;font-weight:600!important}.chh .swap svg{width:14px;height:14px;margin:1px}.wsh.chh .acts{top:2px}
 .side1 .row[aria-current=true] .ttl{font-weight:600}

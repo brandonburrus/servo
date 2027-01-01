@@ -1,13 +1,13 @@
 import { expect, test } from "vitest";
 import { look, wait } from "./app";
-import { ask, click, isLevel, open, page, until } from "./screens";
+import { ask, click, isLevel, open, page, until, tab } from "./screens";
 
 /** The side panel beside a session. */
 
 test("the terminals: one, two of them, what is pointed at, what is selected, and the question before one closes", async () => {
   await open("scene=files");
   await click('button[aria-label="Show the side panel"]');
-  await click("aside .segs .sg", "Terminal");
+  await tab("Terminal");
   await isLevel("a terminal");
   const area = await page.run(() => {
     const { left: x, top: y } = document.querySelector(".tscr")!.getBoundingClientRect();
@@ -29,12 +29,12 @@ test("each part of the side panel", async () => {
     await open(`scene=${scene}`);
     if (scene === "files") await click('button[aria-label="Show the side panel"]');
     else if (await page.run(look, 'button[aria-label="Show the side panel"]', null, false)) await click('button[aria-label="Show the side panel"]');
-    for (const n of [1, 2, 3, 4, 5]) {
-      await click(`aside .segs .sg:nth-of-type(${n})`);
-      await isLevel(`part ${n} of the panel in ${scene}`);
+    for (const name of ["Files", "Changes", "Terminal", "Browser", "Agents"]) {
+      await tab(name);
+      await isLevel(`${name} in the panel in ${scene}`);
     }
     if (scene !== "files") continue;
-    await click("aside .segs .sg:nth-of-type(1)");
+    await tab("Files");
     await click('aside button[aria-label="More"]');
     await isLevel("the menu of the files", true);
     await click("aside .pop .opt:nth-of-type(1)");
@@ -51,7 +51,7 @@ test("a side question beside each part of the panel", async () => {
   await click('button[aria-label="Show the side panel"]');
   await ask();
   for (const name of ["Files", "Changes", "Agents"]) {
-    await click("aside .segs .sg", name);
+    await tab(name);
     await isLevel(`a side question beside ${name}`);
   }
   for (const [width, name] of [[1300, "without the sidebar"], [1100, "over the panel"], [780, "over the conversation"]] as const) {
@@ -91,14 +91,14 @@ test("a button under the pointer stands out from its card in light", async () =>
   await over(".srow .ch", "Copy and open GitHub");
   await open("scene=reading&github=servo");
   await click('button[aria-label="Show the side panel"]');
-  await click("aside .segs .sg", "Pull requests");
+  await tab("Pull requests");
   await over("aside .gate .ch", "Ask to fix");
 });
 
 test("the tabs give up their names before anything beside them is cut off", async () => {
   await open("scene=flowworks&github=servo");
   if (await page.run(look, 'button[aria-label="Show the side panel"]', null, false)) await click('button[aria-label="Show the side panel"]');
-  await click("aside .segs .sg", "Pull requests");
+  await tab("Pull requests");
   const fits = new Set<string>();
   for (const width of [1440, 1200, 1100, 980]) {
     await page.size(width, 900);
@@ -128,7 +128,7 @@ test("a canvas, what went wrong in one, the ones that were closed, and the quest
   await isLevel("the errors of a canvas");
   await click(".cvr", null, 1);
   await isLevel("one error of a canvas");
-  await click('aside button[aria-label="Open a canvas"]');
+  await click('aside button[aria-label="Open a tab"]');
   await isLevel("the canvases that were closed", true);
   await click('aside .pop [role="menuitem"]', "Release board");
   await isLevel("the canvas of a plugin");

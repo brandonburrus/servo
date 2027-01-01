@@ -113,11 +113,19 @@ export async function ask() {
   await wait(400);
 }
 
+/** Show a part of the side panel, by its tab or with the `+`. */
+export async function tab(name: string) {
+  const isThere = (name: string) => [...document.querySelectorAll<HTMLElement>("aside .tabs .sg")].some((it) => it.title === name);
+  if (await page.run(isThere, name)) return click("aside .tabs .sg", name);
+  await click('aside button[aria-label="Open a tab"]');
+  await click('aside .pop.on [role="menuitem"]', name);
+}
+
 /** Opens a scene with the pull requests in the panel. */
 export async function pulls(query = "") {
   await open(`scene=reading&github=servo${query}`);
   await click('button[aria-label="Show the side panel"]');
   await wait(400);
-  await click("aside .segs .sg", "Pull requests");
+  await tab("Pull requests");
 }
 export const texts = (css: string) => page.run((css) => [...document.querySelectorAll<HTMLElement>(css)].map((it) => it.innerText.replace(/\s+/g, " ").trim()), css);

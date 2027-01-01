@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { look, wait } from "./app";
-import { click, isLevel, open, page, pulls, texts } from "./screens";
+import { click, isLevel, open, page, pulls, texts, tab } from "./screens";
 
 /** The pull requests in the side panel. */
 
@@ -8,7 +8,7 @@ test("pull requests that could not be read again", async () => {
   await open("scene=reading&github=old");
   await click('button[aria-label="Show the side panel"]');
   await wait(400);
-  await click("aside .segs .sg", "Pull requests");
+  await tab("Pull requests");
   await click("aside button", "All pull requests");
   await click('button[aria-label="Read them again"]');
   await isLevel("what was read before");
@@ -24,7 +24,7 @@ test("the pull requests, in every part", async () => {
   await open("scene=reading&github=servo");
   await click('button[aria-label="Show the side panel"]');
   await wait(400);
-  await click("aside .segs .sg", "Pull requests");
+  await tab("Pull requests");
   await isLevel("the session's own");
   // Its title stays in view, since the words beside an icon in a line of their own are measured by themselves.
   await page.run(() => void (document.querySelector(".prd")!.scrollTop = 60));
@@ -60,7 +60,7 @@ test("the pull requests, in every part", async () => {
   await open("scene=reading&github=servo&merging=paused");
   await click('button[aria-label="Show the side panel"]');
   await wait(400);
-  await click("aside .segs .sg", "Pull requests");
+  await tab("Pull requests");
   await click('button[aria-label="Review in the whole window"]');
   await isLevel("the whole window, with auto-merge");
   await click(".ptab", "Files changed");
@@ -74,7 +74,7 @@ test("asking to fix a comment sends it at once as a card, and what is typed stay
   await page.type("half a thought");
   await click('button[aria-label="Show the side panel"]');
   await wait(400);
-  await click("aside .segs .sg", "Pull requests");
+  await tab("Pull requests");
   await click(".ptab", "Comments");
   await click(".rvf .tx", "Ask to fix");
   await wait(300);
@@ -98,7 +98,7 @@ test("requests during a turn wait as one line, and taking it back brings the but
   await open("scene=working&github=servo");
   await click('button[aria-label="Show the side panel"]');
   await wait(400);
-  await click("aside .segs .sg", "Pull requests");
+  await tab("Pull requests");
   const lines = () => page.run(() => [...document.querySelectorAll<HTMLElement>(".waits:has(.fxq)")].map((it) => it.innerText.replace(/\s+/g, " ").trim()));
   await click(".ptab", "Comments");
   await click(".rvf .tx", "Ask to fix");
@@ -224,7 +224,7 @@ test("without work of its own a session offers no pull request", async () => {
     await click(".side .row", "Fix flaky login test");
     await click('button[aria-label="Show the side panel"]');
     await wait(400);
-    await click("aside .segs .sg", "Pull requests");
+    await tab("Pull requests");
     await wait(700);
   };
   const offered = async () => {
@@ -259,7 +259,7 @@ test("Auto-Merge on the page of a pull request", async () => {
   await click(".side .row", "Fix flaky login test");
   await click('button[aria-label="Show the side panel"]');
   await wait(400);
-  await click("aside .segs .sg", "Pull requests");
+  await tab("Pull requests");
   await click('button[aria-label="How to create it"]');
   await isLevel("creating one from the list", true);
 });
@@ -272,19 +272,19 @@ test("where the sidebar and the menus name a pull request", async () => {
   await page.press("Escape");
   await open("scene=reading&github=servo");
   await page.move((await page.run(look, ".wsh .wsn", "Public API", false))!);
-  await click('button[aria-label="Create from, in Public API"]');
+  await click('button[aria-label="New session in Public API"]');
   await isLevel("what a session can start from", true);
   for (const name of ["A branch", "A pull request", "An existing worktree"]) {
-    await click('[aria-label="Create from"] .opt', name);
+    await click('[role="menu"][aria-label="New session"] .opt', name);
     await isLevel(name, true);
-    await click('[aria-label="Create from"] .opt');
+    await click('[role="menu"][aria-label="New session"] .opt');
   }
 });
 
 test("the line over the pull requests starts where the list does, also in the whole window", async () => {
   await open("scene=reading&github=servo");
   await click('button[aria-label="Show the side panel"]');
-  await click("aside .segs .sg", "Pull requests");
+  await tab("Pull requests");
   await click("aside .lh .tx", "All pull requests");
   const starts = () => page.run(() => ["aside .lhs span", "aside .prs .mh", "aside .prw svg"].map((css) => {
     const range = document.createRange();

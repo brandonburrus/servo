@@ -41,7 +41,7 @@ test("the model shows a page, hears how it went, replaces it, and reads what it 
 
     await app.click('aside button[aria-label="Close Costs"]');
     await app.gone(".cv.on iframe");
-    await app.click('aside button[aria-label="Open a canvas"]');
+    await app.click('aside button[aria-label="Open a tab"]');
     await app.click('aside .pop [role="menuitem"]', "Costs");
     await app.box(".cv.on iframe");
   }));
@@ -176,7 +176,7 @@ test("the canvas of a plugin opens with its command, for the model, and from the
     await app.says("Three.");
     expect(heard(app)).toContain("--by");
     await app.gone(".cv.on iframe");
-    await app.click('aside button[aria-label="Open a canvas"]');
+    await app.click('aside button[aria-label="Open a tab"]');
     await app.click('aside .pop [role="menuitem"]', "Board");
     await app.box(".cv.on iframe");
 
@@ -184,6 +184,6 @@ test("the canvas of a plugin opens with its command, for the model, and from the
     const more = PLUGIN.replace("canvases: [board]", 'canvases: [board, createCanvas({ name: "notes", title: "Notes", about: "More", page: "./board" })]');
     writeFileSync(join(app.world.project, "board/plugin.ts"), more);
     await app.send("/reload");
-    await app.click('aside button[aria-label="Open a canvas"]');
+    await app.click('aside button[aria-label="Open a tab"]');
     await app.box('aside .pop [role="menuitem"]', "Notes");
   }));

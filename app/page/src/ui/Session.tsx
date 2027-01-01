@@ -335,7 +335,7 @@ function FirstPage({ at }: { at: Conversation }) {
 }
 
 /** The shape of a conversation: what was asked, and an answer. */
-export const ComingTalk = () => (
+const ComingTalk = () => (
   <Coming label="Reading the conversation" className="skv">
     <Bar w="46%" h={44} r={18} />
     <div><Bar w="94%" /><Bar w="88%" /><Bar w="61%" /></div>

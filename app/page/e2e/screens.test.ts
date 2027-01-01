@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { look, wait } from "./app";
-import { click, isLevel, isUnder, open, page, texts, until } from "./screens";
+import { click, isLevel, isUnder, open, page, texts, until, tab } from "./screens";
 
 /** The screens that no other `screens-*.test.ts` has. A new screen, menu, or dialog gets a line in one of them. */
 
@@ -225,7 +225,7 @@ test("the tabs of open files, and the list of all", async () => {
   await open("scene=thought");
   await click('button[aria-label="Show the side panel"]');
   await wait(400);
-  await click("aside .segs .sg:nth-of-type(1)");
+  await tab("Files");
   await wait(400);
   await isLevel("one file");
   for (const name of ["Cargo.toml", ".gitignore", "README.md", "src", "src/router.rs", "src/limit.rs", "src/main.rs", "src/auth.rs"]) {
@@ -236,7 +236,7 @@ test("the tabs of open files, and the list of all", async () => {
   await isLevel("a file under the pointer");
   await isUnder('button[aria-label="All open files"]');
   await isUnder('aside button[aria-label="More"]');
-  await click("aside .segs .sg", "Changes");
+  await tab("Changes");
   await isUnder("aside .lh .tx[aria-expanded]", "left");
 });
 

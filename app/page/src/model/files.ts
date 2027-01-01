@@ -210,6 +210,11 @@ export class Files extends Store {
     };
   }
 
+  /** Read them once before somebody looks, so that they are there then. */
+  ahead() {
+    if (this.isStale && !this.isWatched) void this.read();
+  }
+
   /** They may be others now, also all of them, as after another branch. */
   touch() {
     this.isStale = true;

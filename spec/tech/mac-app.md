@@ -46,7 +46,7 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 2, everyday work (`S358`, built) | [`servo app`](#servo-app) |
 | 2, agents and jobs (`S1014`, built) | The tree of agents in the panel, the conversation of one with messages and stop, and the background jobs with their output |
 | 3, chats and projects (`S871`, built) | [Chats](#chats) without a workspace, making one a project, and [new projects](#a-new-project) |
-| 3, pull requests (`S883`, `S978`, `S1067`, built) | The pull requests of a workspace in the panel, their state in the sidebar and the branch menu, `Create from…`, and signing in to GitHub |
+| 3, pull requests (`S883`, `S978`, `S1067`, built) | The pull requests of a workspace in the panel, their state in the sidebar and the branch menu, new sessions that start from one, and signing in to GitHub |
 | 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, `Notifications`, `Widgets`, `GitHub`, `Agents`, `Plugins`, `MCP servers`, and `Storage` are built |
 | 5, the menu bar (`S725`, built) | The item in the menu bar and the quick window, without starting the app at login |
 | 5, outside the window | Approving a command from a notification, and dictation |
@@ -159,8 +159,9 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **A workspace's name opens [its sessions](#all-sessions)**, its icon folds it, and a double click on the name changes it in place: `Return`
   keeps the new one, and `Esc` the old. The heading `Projects` opens those of every workspace, and so does `Sessions`, which it is called without groups.
   The icon of `Projects` folds all of them, and stays a chevron while they are folded.
-- **Under the pointer a workspace has three buttons**: [its settings](#settings), `Create from…`,
-  and a new session. `Create from…` offers a branch, a pull request, and a worktree that exists.
+- **Under the pointer a workspace has two buttons**: [its settings](#settings), and a `+` for a new session.
+  A click on the `+` opens its menu: `New Session`, or one that starts from a branch, a pull request, or a worktree that exists. A double click
+  begins a plain session at once.
 - **One menu groups, sorts, and filters.** Its button is on the line of that heading, and the menu opens below it. Groups are by workspace, by status, or none. The order is
   by last activity, name, status, or the state of the pull request: open, draft, merged, closed, and then none. The filters are status, branch, the state of its pull request (draft, open,
   merged, closed, or none), and where a session was started: the app, an automation, or, when they are shown, a terminal. Each filter takes several
@@ -213,7 +214,7 @@ pull request, or the session was started from it. The branch that its folder is 
 Servo [asks GitHub](github.md#pull-requests-by-branch) for them, for trusted projects only, once the owner has
 [signed in](github.md#signing-in). Signing in is a choice, on the [first start](#how-it-looks-and-moves) or later in the settings.
 
-- **Without it nothing about pull requests is shown**: no icon, no filter, and no order by them. `Create from…` has `Sign in to
+- **Without it nothing about pull requests is shown**: no icon, no filter, and no order by them. The menu of the `+` has `Sign in to
   GitHub…` in the place of its pull requests, and that is the only reminder.
 - **A lookup that fails shows nothing** in the sidebar. The [page for GitHub](#github) says why.
 - **An existing `gh` login does as well.** Servo uses it when the owner has not signed in, and needs no `gh` otherwise.
@@ -407,7 +408,7 @@ opens the session there, with the field of `⌘F` open on the longest word that 
   which fade a little in and out. It shows after 20 ms, so what is there at once doesn't flash, and `Reduce motion` keeps it still. What is read again stays as it is
   while the arrows of its button fade in and out, and a wait for somebody, such as GitHub's answer to a sign-in, is said in words that do. The checks of a pull request run on GitHub, so one that runs has a still icon.
 
-**When the app takes longer than 0.7 s to start**, the window shows Servo's logo in dots with a little depth, as
+**While the app starts, the window is empty**, without the shape of what comes. After 0.12 s it shows Servo's logo in dots with a little depth, as
 [the terminal draws it](../DESIGN.md): white, or in the text's color in light mode, fading to teal at the lower right.
 It is as large, as dim, and as slow as there: 384 points, one sway in 16 seconds, and one turn in 60. `Loading` pulses below it, until the sessions are there. With `Reduce motion` both are still.
 
@@ -750,11 +751,16 @@ shown, the oldest first, with `1 of 3` when more wait.
 ## The panel
 
 - **It is closed until there is something to see.** It opens at the session's first changed file. `Files` comes first, until the owner or a click about something else chooses another part, such as `/diff` with `Changes`. When the owner closes
-  it, it stays closed for that session, and when they open it, it stays open. A new session starts without it, and it can be opened there for `Files`, `Terminal`, and `Pull requests`.
+  it, it stays closed for that session, and when they open it, it stays open. A new session starts without it, and it can be opened there.
+- **`Files` always has a tab, and the other parts come and go.** One comes by itself once there is something in it: a file that the session changed, a terminal, a page in the browser, an agent, a workflow, or the session's pull
+  request. It does not come to the front. The `+` beside the tabs lists the parts that have none, and [canvases](canvases.md#where-canvases-are). `×` on the tab in front, or a middle click on any, takes the tab away and nothing that is in it,
+  and that part comes back only when it is asked for, or when Servo begins to use the browser. In a chat the tabs have no `×`.
+- **What the panel can show is read ahead**, once the pointer is on the button that opens it, or when it opens: the top of the file tree, the open pull requests, and the session's own. GitHub is asked at most once a minute for each of these, and no
+  session is started. The pull request that the pointer rests on in the list is read too, and the list for the menu of a workspace's `+` once that is open for 0.3 s.
 - **`⌘1`, `⌘2`, and `⌘5` open `Changes`, `Files`, and `Pull requests`**, and `⌃` with the backtick key [the terminal](#terminals). All are in the menu `View`, with one that opens and closes the panel.
 - **Its own two buttons are at its top right**: one shows it in the whole window, and one closes it. While it is closed, the one that opens it is at the
   same place in the toolbar.
-- **Its tabs give up their names by the room there is**, however many there are: first those that are off, then the one that is on. Nothing beside them is cut off. Their icons have no color of their own.
+- **Its tabs give up their names by the room there is**, however many there are: first those that are off, then the one that is on. Nothing beside them is cut off. Their icons have no color of their own. While the panel is dragged, names only go, and they come back once it is let go, so that the icons keep still.
 - **Its left edge drags**, until the conversation is 400 points wide. The width stays for the next start, and a double click goes back to the usual one. In a
   smaller window the panel gives way, and gets its width back with the window's.
 - **The whole window** has it in the place of the conversation, for a review. The changes are in two columns when they fit, and comments and attached lines are counted in a button that leads back to the message. `Esc`
@@ -888,7 +894,7 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
 - **The button says `Asked`** until the turn that has the request ends, or the request is dropped, so a second click sends nothing. Then it can be asked again.
 - **Lines that the owner picks in `Files changed`** go into the field instead, with their note, and nothing is sent.
 - **`Comment in Changes`** goes to `Changes`, with the view of the branch, when it is this session's.
-- **`Start a session`** is on one that is not this session's. It is [`Create from…`](#the-sidebar) with that pull request. Servo
+- **`Start a session`** is on one that is not this session's. It is what [the `+` of a workspace](#the-sidebar) does with that pull request. Servo
   never fetches by itself, so when this computer does not have the branch, the app says to run `git fetch`.
 - **Auto-Merge has a switch in that box**, for one that is this session's. `Options` has what Servo looks after and how it ends, and `Use these from now on` makes that the
   [defaults](auto-merge.md#settings). What the owner has to agree to first stands under the switch. While it is on, the line says what it waits for, and has `Continue` when it stopped by itself. The pull request then has an icon of its own

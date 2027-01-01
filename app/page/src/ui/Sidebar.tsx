@@ -34,6 +34,9 @@ const CARD = { height: 101, gap: 6 };
 /** Above the name of a section, and from there to its first row. */
 const SECTION = { above: 16, name: 32 };
 
+/** Two clicks that come this close after one another are a double one, as macOS has it unless somebody changed that, in milliseconds. */
+const TWICE = 500;
+
 const rowHeight = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row"));
 const at = (y: number, more?: CSSProperties): CSSProperties => ({
   position: "absolute", top: 0, transform: `translateY(${y}px)`, ...more,
@@ -165,6 +168,16 @@ export function Sidebar({ desk, place, hide, search }: {
   const chosen = rows.find((it) => it.item.id === now?.session);
   const hover = useHover();
   const closeMenu = () => setMenu(null);
+  // The menu of a project opens with the first click, and what closes it then lies over the button. So the second click of two lands on that.
+  const pressed = useRef<{ at: number; root: string; edges: ReturnType<typeof edgesOf> } | null>(null);
+  const closeOrBegin = ({ clientX: x, clientY: y }: React.MouseEvent) => {
+    closeMenu();
+    const it = pressed.current;
+    pressed.current = null;
+    if (!it || performance.now() - it.at > TWICE) return;
+    const { left, right, top, bottom } = it.edges;
+    if (x >= left && x <= right && y >= top && y <= bottom) place.new(it.root);
+  };
   /** How much waits on them, before their menu opens. */
   const countPages = () => {
     void desk.memories.read();
@@ -261,7 +274,12 @@ export function Sidebar({ desk, place, hide, search }: {
               key={group.root} {...{ group, y, isOpen, isOff, desk, place }}
               isChosen={place.hall?.root === group.root}
               openMenu={(x, top) => { hover.hide(); setMenu({ group, x, y: top }); }}
-              createFrom={(x, top) => { hover.hide(); setMenu({ from: group.root, x, y: top }); }}
+              createFrom={(button) => {
+                hover.hide();
+                const edges = edgesOf(button);
+                setMenu({ from: group.root, x: edges.left, y: edges.bottom + GAP });
+                pressed.current = { at: performance.now(), root: group.root, edges };
+              }}
               isFrom={typeof menu === "object" && !!menu && "from" in menu && menu.from === group.root}
             />
           ))}
@@ -316,7 +334,7 @@ export function Sidebar({ desk, place, hide, search }: {
         </span>
       </div>
     </nav>
-    {menu && <button type="button" className="veil" aria-label="Close" onClick={closeMenu} onContextMenu={(e) => { e.preventDefault(); closeMenu(); }} />}
+    {menu && <button type="button" className="veil" aria-label="Close" onClick={closeOrBegin} onContextMenu={(e) => { e.preventDefault(); closeMenu(); }} />}
     <NewMenu place={place} isOpen={menu === "new"} close={closeMenu} button={() => plus.current} side="right" />
     <PagesMenu desk={desk} place={place} isOpen={menu === "pages"} close={closeMenu} />
     <ViewMenu desk={desk} isOpen={menu === "view"} button={() => filter.current} close={closeMenu} />
@@ -338,7 +356,7 @@ const Swap = ({ isOpen, children }: { isOpen: boolean; children: ReactNode }) =>
 );
 
 function Space({ group, y, isOpen, isOff, isChosen, desk, place, openMenu, createFrom, isFrom }: {
-  createFrom: (x: number, y: number) => void; isFrom: boolean; group: Group; y: number; isOpen: boolean; isOff: boolean; isChosen: boolean; desk: Desk; place: Place;
+  createFrom: (button: Element) => void; isFrom: boolean; group: Group; y: number; isOpen: boolean; isOff: boolean; isChosen: boolean; desk: Desk; place: Place;
   openMenu: (x: number, y: number) => void;
 }) {
   const { root, name, isMissing, waiting } = group;
@@ -382,17 +400,8 @@ function Space({ group, y, isOpen, isOff, isChosen, desk, place, openMenu, creat
             <Icon of="WSET" />
           </button>
           <button
-            type="button" className={`ib sm ${isFrom ? "on" : ""}`} data-tip="Create from…" aria-label={`Create from, in ${name}`} aria-haspopup="menu" aria-expanded={isFrom}
-            onClick={(event) => {
-              const { left, bottom } = edgesOf(event.currentTarget);
-              createFrom(left, bottom + GAP);
-            }}
-          >
-            <Ui of="git-branch" size={15} />
-          </button>
-          <button
-            type="button" className="ib sm" data-tip="New session" aria-label={`New session in ${name}`}
-            onClick={() => place.new(root)}
+            type="button" className={`ib sm ${isFrom ? "on" : ""}`} data-tip="New session" aria-label={`New session in ${name}`} aria-haspopup="menu" aria-expanded={isFrom}
+            onClick={(event) => createFrom(event.currentTarget)}
           >
             <Icon of="PLUS" />
           </button>

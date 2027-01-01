@@ -41,6 +41,7 @@ export interface PullMark {
 
 /** What is in view is read again after this long. */
 const AGAIN = 60_000;
+const isOld = (at: number) => Date.now() - at >= AGAIN;
 /** What the sidebar shows is read again after this long. */
 const BRANCHES_LAST = 5 * 60_000;
 
@@ -180,9 +181,18 @@ export class Pulls extends Store {
     setTimeout(() => void this.reads(number, true), AFTER);
   }
 
+  /** Read the list and the one that would be shown before somebody looks, unless that was done just now. */
+  ahead(number: number | null) {
+    if (!this.isShown) return;
+    if (isOld(this.openAt)) this.readOpen();
+    if (number !== null) this.readAhead(number);
+  }
+  readAhead(number: number) {
+    if (isOld(this.page(number).readAt)) this.read(number);
+  }
+
   /** Keep the list, or one of them, up to date for as long as it is in view. */
   watch(number: number | null): () => void {
-    const isOld = (at: number) => Date.now() - at >= AGAIN;
     const look = () => {
       if (document.hidden) return;
       if (number === null) {
