@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:net";
 
 const BROWSER = process.env.WEBKIT_BROWSER ?? "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/MiniBrowser";
@@ -8,6 +8,21 @@ export const KEYS = {
 } as const;
 export type Key = keyof typeof KEYS;
 export type Point = { x: number; y: number };
+
+/**
+ * Moves the screen's own pointer onto the toolbar of the browser, which is over the page in a window of any size. It starts in
+ * the middle of the screen. From there the page heard of it now and then, as a jump, also while a test dragged something. It
+ * can't be beside the window: that has the keyboard, and is in front for the page, only while the pointer is over it.
+ */
+const ASIDE = `
+import ctypes
+x = ctypes.CDLL("libX11.so.6")
+x.XOpenDisplay.restype = ctypes.c_void_p
+screen = ctypes.c_void_p(x.XOpenDisplay(None))
+x.XDefaultRootWindow.restype = ctypes.c_ulong
+x.XWarpPointer(screen, ctypes.c_ulong(0), ctypes.c_ulong(x.XDefaultRootWindow(screen)), 0, 0, 0, 0, 350, 2)
+x.XCloseDisplay(screen)
+`;
 
 const freePort = () =>
   new Promise<number>((done) => {
@@ -23,11 +38,12 @@ export class Driver {
 
   static async start(): Promise<Driver> {
     // It picks a number that is free, and says so once it can be used.
-    const screen = spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1600x1100x24", "-nolisten", "tcp"], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
+    const screen = spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1600x1100x24", "-nolisten", "tcp", "-noreset"], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
     const display = await new Promise<string>((done, fail) => {
       screen.once("error", () => fail(new Error("Xvfb is missing. Install `xvfb` and `webkitgtk-webdriver`.")));
       screen.stdio[3]!.once("data", (it) => done(String(it).trim()));
     });
+    execFileSync("python3", ["-c", ASIDE], { env: { ...process.env, DISPLAY: `:${display}` } });
     const port = await freePort();
     // What it opens is this computer alone, so it takes no proxy.
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/_proxy$/i.test(name)));
