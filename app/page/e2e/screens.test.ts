@@ -157,8 +157,8 @@ test("projects fold: one alone, and all of them with their heading", async () =>
   await click('button[aria-label="Show the projects"]');
   await isLevel("projects shown again");
   expect(await tops()).toEqual(folded);
-  // The three rows at the bottom are as wide as those of the list.
-  const widths = await page.run(() => [...document.querySelectorAll(".at-foot button, .wsh:not(.off)")].map((it) => it.getBoundingClientRect().width));
+  // The three rows at the bottom are as wide as those of the list, the last with the button for more pages.
+  const widths = await page.run(() => [...document.querySelectorAll(".at-foot > *, .wsh:not(.off)")].map((it) => it.getBoundingClientRect().width));
   expect(new Set(widths).size).toBe(1);
 });
 
