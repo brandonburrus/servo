@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { look, wait } from "./app";
-import { click, isLevel, isUnder, open, page, texts, until } from "./screens";
+import { click, isLevel, isUnder, open, page, texts, until, tab } from "./screens";
 
 /** The screens that no other `screens-*.test.ts` has. A new screen, menu, or dialog gets a line in one of them. */
 
@@ -245,9 +245,7 @@ test("the menu of the item in the menu bar, and the quick window", async () => {
 
 test("the tabs of open files, and the list of all", async () => {
   await open("scene=thought");
-  await click('button[aria-label="Show the side panel"]');
-  await wait(400);
-  await click("aside .segs .sg:nth-of-type(1)");
+  await tab("Files");
   await wait(400);
   await isLevel("one file");
   for (const name of ["Cargo.toml", ".gitignore", "README.md", "src", "src/router.rs", "src/limit.rs", "src/main.rs", "src/auth.rs"]) {
@@ -258,7 +256,7 @@ test("the tabs of open files, and the list of all", async () => {
   await isLevel("a file under the pointer");
   await isUnder('button[aria-label="All open files"]');
   await isUnder('aside button[aria-label="More"]');
-  await click("aside .segs .sg", "Changes");
+  await tab("Changes");
   await isUnder("aside .lh .tx[aria-expanded]", "left");
 });
 
@@ -377,4 +375,62 @@ test("a plan is read, put aside, sent back, and followed", async () => {
   await open("scene=plan-over");
   await until("it says so", () => document.querySelector(".plq:last-of-type")?.textContent?.startsWith("Plan completed") === true && !document.querySelector(".plc"));
   await isLevel("a plan that is completed");
+});
+
+test("the conversation slides with the sidebar and the side panel, in line with the message field", async () => {
+  await page.size(1440, 900);
+  await open("scene=thought");
+  await until("the panel is there", () => !!document.querySelector('aside button[aria-label="Hide the side panel"]'));
+  await wait(500);
+  for (const name of ["Hide the sidebar", "Show the sidebar", "Hide the side panel", "Show the side panel"]) {
+    const ways = await page.run(async (name: string) => {
+      const left = (css: string) => document.querySelector(css)!.getBoundingClientRect().left;
+      // Each one is held and put to the same moments, so a slow machine measures the same.
+      const held: Animation[] = [];
+      const { animate } = Element.prototype;
+      Element.prototype.animate = function (...how) {
+        const it = animate.apply(this, how);
+        it.pause();
+        held.push(it);
+        return it;
+      };
+      [...document.querySelectorAll<HTMLElement>(`button[aria-label="${name}"]`)].find((it) => it.checkVisibility())!.click();
+      for (let n = 0; n < 3; n++) await new Promise(requestAnimationFrame);
+      Element.prototype.animate = animate;
+      const all = [0, 70, 140, 210, 279].map((time): [text: number, field: number] => {
+        for (const it of held) it.currentTime = time;
+        return [left(".read>.col"), left(".dock>.col")];
+      });
+      for (const it of held) it.finish();
+      await new Promise((done) => setTimeout(done, 400));
+      return all;
+    }, name);
+    // It is on its way, and not simply there.
+    expect(new Set(ways.map(([text]) => Math.round(text))).size, name).toBeGreaterThan(1);
+    for (const [text, field] of ways) expect(Math.abs(text - field), name).toBeLessThan(2);
+  }
+});
+
+test("in full screen the sidebar's button is over the icon of the search, also while the sidebar is hidden", async () => {
+  const middle = (name: string) => page.run((name: string) => {
+    const it = [...document.querySelectorAll(`button[aria-label="${name}"]`)].find((it) => it.checkVisibility())!.querySelector("svg")!.getBoundingClientRect();
+    return it.left + it.width / 2;
+  }, name);
+  await page.size(1440, 900);
+  for (const zoom of ["1", "1.5"]) {
+    await open("scene=thought");
+    await page.run((zoom: string) => {
+      const all = document.querySelector<HTMLElement>(".sv")!;
+      all.style.setProperty("--zoom", zoom);
+      (window as unknown as { fill: (isFull: boolean) => void }).fill(true);
+    }, zoom);
+    await wait(300);
+    const search = await middle("Search");
+    expect(Math.abs((await middle("Hide the sidebar")) - search), zoom).toBeLessThan(1);
+    await click('button[aria-label="Hide the sidebar"]');
+    await wait(600);
+    expect(Math.abs((await middle("Show the sidebar")) - search), zoom).toBeLessThan(1);
+    await click('button[aria-label="Show the sidebar"]');
+    await wait(600);
+  }
 });

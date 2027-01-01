@@ -17,6 +17,7 @@ import { Icon, Ui } from "./icons";
 import { Tabs } from "./Tabs";
 import { zoomAt } from "./zoom";
 import { MenuItem, useMenuKeys } from "./RowMenu";
+import { isSetOff } from "./slip";
 
 /** So long after something happened the place of the page can still move, as when the panel slides. */
 const MOVES_FOR = 500;
@@ -309,6 +310,8 @@ function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser
       timer = window.setTimeout(() => mine === turn && setPicture(null), BACK_WITHIN);
     };
     const look = () => {
+      // The page would be a frame ahead of the panel. `stirs` looks again in the next one.
+      if (isSetOff) return;
       const { goes, isInView, hasPage } = wants.current;
       const { left: x, top: y, width, height } = div.getBoundingClientRect();
       const isCovered = !goes && isInView && hasPage && isUnder(div, x, y, width, height);

@@ -78,12 +78,23 @@ const ComingPull = ({ hasHead }: { hasHead: boolean }) => (
 
 // All of them
 
+/** So long the pointer stays on a row that is about to be clicked, and not on those it passes, in milliseconds. */
+const RESTS = 120;
+type Ahead = Pick<React.ComponentProps<"button">, "onPointerEnter" | "onPointerLeave">;
+
 function List({ at, all, own }: { at: Conversation; all: Repository; own: PullMark | null }) {
   const { open } = all;
   const mine = open.find((it) => it.number === own?.number);
   const asks = open.filter((it) => it.asks_me && it !== mine);
   const rest = open.filter((it) => it !== mine && !asks.includes(it));
   const show = (it: { number: number }) => at.pulls.show(it.number);
+  // One that the pointer rests on is read before the click.
+  const rests = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const leave = () => clearTimeout(rests.current);
+  const ahead = ({ number }: { number: number }) => ({
+    onPointerEnter: () => { leave(); rests.current = setTimeout(() => all.readAhead(number), RESTS); }, onPointerLeave: leave,
+  });
+  useEffect(() => leave, []);
   return (
     <>
       <div className="lh prtop">
@@ -94,9 +105,9 @@ function List({ at, all, own }: { at: Conversation; all: Repository; own: PullMa
       </div>
       <Stale problem={all.problem} readAt={all.openAt} again={() => all.readOpen(true)} />
       <div className="scroll prs">
-        {own && <Group name="This session">{mine ? <Row it={mine} press={() => show(mine)} isMerging={!!at.mergeOf(mine.number)?.on} /> : <Past it={own} press={() => show(own)} />}</Group>}
-        {asks.length > 0 && <Group name="Waiting for your review">{asks.map((it) => <Row key={it.number} it={it} press={() => show(it)} />)}</Group>}
-        {rest.length > 0 && <Group name={own || asks.length ? "Other open ones" : "Open"}>{rest.map((it) => <Row key={it.number} it={it} press={() => show(it)} />)}</Group>}
+        {own && <Group name="This session">{mine ? <Row it={mine} press={() => show(mine)} ahead={ahead(mine)} isMerging={!!at.mergeOf(mine.number)?.on} /> : <Past it={own} press={() => show(own)} ahead={ahead(own)} />}</Group>}
+        {asks.length > 0 && <Group name="Waiting for your review">{asks.map((it) => <Row key={it.number} it={it} press={() => show(it)} ahead={ahead(it)} />)}</Group>}
+        {rest.length > 0 && <Group name={own || asks.length ? "Other open ones" : "Open"}>{rest.map((it) => <Row key={it.number} it={it} press={() => show(it)} ahead={ahead(it)} />)}</Group>}
         {!all.openAt && !all.problem && <ComingRows label="Reading the pull requests" as="prw" icon={16} rows={[["72%", "46%"], ["58%", "52%"], ["80%", "40%"], ["64%", "48%"]]} />}
         {all.openAt > 0 && !open.length && !own && <p className="none">No pull request is open.</p>}
         {all.hasMore && <p className="none" style={{ padding: "10px" }}>GitHub has more. These are the ones that changed last.</p>}
@@ -108,8 +119,8 @@ function List({ at, all, own }: { at: Conversation; all: Repository; own: PullMa
 const Group = ({ name, children }: { name: string; children: ReactNode }) => <section aria-label={name}><h3 className="mh">{name}</h3>{children}</section>;
 
 /** One that is over, of which only little is known here. */
-const Past = ({ it, press }: { it: PullMark; press: () => void }) => (
-  <button type="button" className="row prw" onClick={press}>
+const Past = ({ it, press, ahead }: { it: PullMark; press: () => void; ahead: Ahead }) => (
+  <button type="button" className="row prw" {...ahead} onClick={press}>
     <span style={{ display: "flex", height: 20, alignItems: "center" }}><PullIcon of={it} /></span>
     <span style={{ flex: 1, minWidth: 0 }}>
       <span className="cut" style={{ display: "block", lineHeight: "20px", fontWeight: 500 }}>{spelled(it.title)}</span>
@@ -118,12 +129,12 @@ const Past = ({ it, press }: { it: PullMark; press: () => void }) => (
   </button>
 );
 
-function Row({ it, press, isMerging = false }: { it: Servo.OpenPull; press: () => void; isMerging?: boolean }) {
+function Row({ it, press, ahead, isMerging = false }: { it: Servo.OpenPull; press: () => void; ahead: Ahead; isMerging?: boolean }) {
   const tone = toneOf(it.checks);
   const note = [`#${it.number}`, it.author ? spelled(it.author) : null, spelled(it.fork ? `${it.fork}:${it.branch}` : it.branch), it.updated_at ? age(Date.parse(it.updated_at)) : null].filter(Boolean).join("  ");
   const open = it.checks.open ?? [];
   return (
-    <button type="button" className="row prw" onClick={press}>
+    <button type="button" className="row prw" {...ahead} onClick={press}>
       <span style={{ display: "flex", height: 20, alignItems: "center" }}><PullIcon of={it} isMerging={isMerging} /></span>
       <span style={{ flex: 1, minWidth: 0 }}>
         <span className="cut" style={{ display: "block", lineHeight: "20px", fontWeight: 500 }}>{spelled(it.title)}</span>

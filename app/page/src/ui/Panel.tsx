@@ -1,7 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import guides from "../design/guides.json";
-import { type Conversation, type Tab, TABS, canvasOf, canvasTab, tabOf, widgetOf } from "../model/conversation";
+import { type Conversation, LASTING, type Part, type Tab, canvasOf, canvasTab, tabOf, widgetOf } from "../model/conversation";
 import type { Host } from "../model/host";
 import type { Place } from "../model/place";
 import { hasRoomForPanel, QUESTION, type Room, panelBeside, panelMost } from "../model/room";
@@ -9,13 +8,15 @@ import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { sentence } from "../model/words";
 import { Agents, liveCount } from "./Agents";
-import { CanvasMenu, CanvasPages, iconOf } from "./Canvas";
+import { CanvasPages, iconOf } from "./Canvas";
 import { Changes } from "./Changes";
 import { Files } from "./Files";
 import { FlowPanel } from "./FlowRun";
-import { dragEdge } from "./grip";
+import { DRAGGED, dragEdge } from "./grip";
 import { Icon, Line, Ui } from "./icons";
 import { Pulls } from "./Pulls";
+import { TabIcon } from "./TabIcon";
+import { TabMenu } from "./TabMenu";
 import { Runs, TerminalPane } from "./Terminal";
 import { Web } from "./Web";
 import { Segments } from "./Segments";
@@ -31,28 +32,49 @@ const SLIDES = 320;
 const WIDE = "M10 2h4v4M14 2l-4.67 4.67M2 14l4.67 -4.67M6 14h-4v-4";
 const NARROW = "M9.33 6.67l4.67 -4.67M13.33 6.67h-4v-4M2 14l4.67 -4.67M2.67 9.33h4v4";
 
-/** The icon of each part. One that needs a place beside the conversation adds its name to `TABS`. */
-const ICONS = { Workflow: "workflow", Files: "files", Changes: "file-diff", Terminal: "terminal", Agents: "diamond", Browser: "globe", "Pull requests": "git-pull-request" } as const satisfies Record<(typeof TABS)[number], string>;
-const TabIcon = ({ of }: { of: keyof typeof ICONS | null }) => of === "Workflow" ? <Line d={guides.workflow} size={14} /> : <Ui of={of ? ICONS[of] : "widget"} size={14} />;
+/** How wide the row of tabs is with all the names, and with only that of the tab in front. */
+type Needs = [all: number, front: number];
+
+/**
+ * Finds that out, which lays the row out a few times. So it is done only when something in the row is another, and never
+ * while the panel is dragged: WebKit then drew the tabs in between, and their icons jumped about.
+ */
+function needsOf(top: HTMLElement): Needs | null {
+  const row = top.firstElementChild as HTMLElement;
+  const free = row.querySelector<HTMLElement>("[data-free]")!;
+  // One that is not laid out says nothing.
+  if (!row.clientWidth) return null;
+  const was = top.dataset.fit;
+  const [width, flex] = [5000, row.style.cssText];
+  row.style.width = `${width}px`;
+  const needs = ["0", "1"].map((fit) => {
+    top.dataset.fit = fit;
+    return width - free.offsetWidth;
+  }) as Needs;
+  row.style.cssText = flex;
+  if (was === undefined) delete top.dataset.fit;
+  else top.dataset.fit = was;
+  return needs;
+}
 
 /** Leaves the tabs as many of their names as there is room for beside the buttons at the end, however many tabs there are. */
-function fitTabs(top: HTMLElement | null) {
-  const row = top?.firstElementChild;
-  // One that is not laid out keeps what it has.
-  if (!top || !row?.clientWidth) return;
-  const was = top.dataset.fit;
-  for (const fit of ["0", "1", "2"]) {
-    top.dataset.fit = fit;
-    if (row.scrollWidth <= row.clientWidth) break;
-  }
-  if (top.dataset.fit !== was) showTab(top);
+function fitTabs(top: HTMLElement, needs: Needs | null) {
+  const room = top.firstElementChild!.clientWidth;
+  if (!room || !needs) return;
+  const was = Number(top.dataset.fit ?? 0);
+  const fits = needs[0] <= room ? 0 : needs[1] <= room ? 1 : 2;
+  // Under the pointer names only go. They come back once it lets go, and not each time it passes the same place.
+  const fit = document.documentElement.classList.contains("drag") ? Math.max(was, fits) : fits;
+  if (top.dataset.fit !== `${fit}`) top.dataset.fit = `${fit}`;
+  if (fit === 2 || fit !== was) showTab(top);
 }
 
 /** Where not even the icons all have room, they can be scrolled, and the one that is on is in view. */
-function showTab(top: HTMLElement | null) {
-  const [tabs, on] = [top?.querySelector<HTMLElement>(".tabs"), top?.querySelector<HTMLElement>(".sg.on")];
+function showTab(top: HTMLElement) {
+  const [tabs, on] = [top.querySelector<HTMLElement>(".tabs"), top.querySelector<HTMLElement>(".sg.on")];
   if (!tabs || !on) return;
-  tabs.scrollLeft = Math.min(on.offsetLeft - 2, Math.max(tabs.scrollLeft, on.offsetLeft + on.offsetWidth + 2 - tabs.clientWidth));
+  const to = Math.min(on.offsetLeft - 2, Math.max(tabs.scrollLeft, on.offsetLeft + on.offsetWidth + 2 - tabs.clientWidth));
+  if (to !== tabs.scrollLeft) tabs.scrollLeft = to;
 }
 
 /** The side panel, which can also take the whole window. The conversation keeps its place under it. */
@@ -70,12 +92,13 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
 }) {
   const own = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(() => Number(localStorage.getItem("panel")) || null);
-  const { panelTab: tab, browser, terminals } = useStore(at);
-  useStore(at.repository);
+  const { panelTab: tab, browser, terminals, attachedCount } = useStore(at);
+  const repository = useStore(at.repository);
+  useStore(at.changes);
   const widgets = useStore(at.widgets);
   const canvases = useStore(at.canvases);
-  const tabs: { id: Tab; name: string; icon: keyof typeof ICONS | null; canvas?: Servo.CanvasFacts }[] = [
-    ...TABS.filter((it) => at.hasTab(it)).map((it) => ({ id: it, name: it, icon: it })),
+  const tabs: { id: Tab; name: string; icon: Part | null; canvas?: Servo.CanvasFacts }[] = [
+    ...at.openTabs.map((it) => ({ id: it, name: it, icon: it })),
     ...widgets.tabs.map((it) => ({ id: tabOf(it.name), name: sentence(spelled(it.page!.title)), icon: null })),
     ...canvases.open.map((it) => ({ id: canvasTab(it.name), name: canvases.titleOf(it), icon: null, canvas: it })),
   ];
@@ -88,15 +111,36 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
   if (isOpen) wasOpen.current = true;
 
   const top = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => fitTabs(top.current));
-  useLayoutEffect(() => showTab(top.current), [tab]);
+  const needs = useRef<Needs | null>(null);
   const isDrawn = wasOpen.current;
+  const fit = (isOther = false) => {
+    if (!top.current) return;
+    if (isOther || !needs.current) needs.current = needsOf(top.current);
+    fitTabs(top.current, needs.current);
+  };
+  // All that makes the row wider or narrower by itself.
+  const inRow = JSON.stringify([tabs.map((it) => it.name), at.closedTabs.length + canvases.closed.length > 0, tab, count, isRunning, at.hasNewBrowser, canvases.open.map((it) => canvases.hasNews(it.name)), isWide, hasSide, attachedCount > 0, look]);
+  useLayoutEffect(() => fit(true), [inRow, isDrawn]);
+  useLayoutEffect(() => void (top.current && showTab(top.current)), [tab]);
   useLayoutEffect(() => {
     if (!isDrawn) return;
-    const sizes = new ResizeObserver(() => fitTabs(top.current));
+    const sizes = new ResizeObserver(() => fit());
     sizes.observe(top.current!);
-    return () => sizes.disconnect();
+    // Names may have room again, whichever edge it was.
+    const over = () => fit();
+    window.addEventListener(DRAGGED, over);
+    void document.fonts.ready.then(() => fit(true));
+    return () => {
+      sizes.disconnect();
+      window.removeEventListener(DRAGGED, over);
+    };
   }, [isDrawn]);
+  useLayoutEffect(() => fit(), [side]);
+
+  const ownPull = at.pull?.number;
+  useEffect(() => {
+    if (isOpen) at.readsAhead();
+  }, [at, isOpen, repository.isShown, ownPull]);
 
   const isCovered = question?.is === "over";
   const beside = question?.is === "beside" ? question.width : 0;
@@ -104,9 +148,13 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
     dragEdge(event, own.current!.offsetWidth, (to) => {
       const most = beside ? panelMost(window.innerWidth, side, beside) : Math.max(WIDTH.small, window.innerWidth - side - TALK.least);
       const next = Math.min(most, Math.max(WIDTH.least, to));
-      setWidth(next);
+      // Only what depends on the width is laid out while it is dragged, and nothing is drawn anew.
+      own.current!.style.setProperty("--pw", beside ? panelBeside(next, hasSide, beside) : `${next}px`);
       return next;
-    }, (last) => localStorage.setItem("panel", String(last)));
+    }, (last) => {
+      localStorage.setItem("panel", String(last));
+      setWidth(last);
+    });
   // As wide as at first, it is the same with the sidebar and without it.
   const left = width === null ? `var(--sw) - ${TALK.usual}px` : `${hasSide ? "var(--sw)" : "0px"} - ${TALK.least}px`;
   const isShown = isOpen && hasRoomForPanel(window.innerWidth);
@@ -140,24 +188,32 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
           <>
             <div className="ptop" ref={top}>
               <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", marginBottom: 2, padding: `0 9px 0 ${isWide && !hasSide ? "var(--clear)" : "12px"}` }}>
-                <Segments label="Show" className="segs tabs">
-                  {tabs.map(({ id: it, name, icon, canvas: page }) => (
-                    <Fragment key={it}>
-                    <button type="button" title={name} className={`sg ${tab === it ? "on" : ""} ${(it === "Browser" && at.hasNewBrowser) || (page && canvases.hasNews(page.name)) ? "isnew" : ""} ${page && tab === it ? "hasx" : ""}`}
-                      onAuxClick={(event) => page && event.button === 1 && canvases.closes(page.name)} aria-pressed={tab === it} onClick={() => {
-                      // Once more, and it goes from one of them to the list.
-                      if (it === "Pull requests" && it === tab) at.pulls.show(null);
-                      at.showPanel(true, it);
-                    }}>
-                      <span style={{ display: "flex", marginRight: 5 }}>{it === "Terminal" && isRunning ? <Runs name="Something runs in it" /> : page ? <Ui of={iconOf(page)} size={14} /> : <TabIcon of={icon} />}</span><span className="nm">{name}</span>
-                      {it === "Agents" && count > 0 && <span className="cnt" style={{ marginLeft: 6 }}>{count}</span>}
-                    </button>
-                    {page && tab === it && <button type="button" className="cvx" aria-label={`Close ${name}`} title="Close" onClick={() => canvases.closes(page.name)}><Icon of="X" /></button>}
-                    </Fragment>
-                  ))}
-                </Segments>
-                <CanvasMenu at={at} />
-                <span style={{ flex: 1 }} data-tauri-drag-region />
+                {/* Without a tab, its ground would stay as a dark spot. */}
+                {tabs.length > 0 && <Segments label="Show" className="segs tabs">
+                  {tabs.map(({ id: it, name, icon, canvas: page }) => {
+                    const close = page ? () => canvases.closes(page.name) : icon && icon !== LASTING && !at.isChat ? () => at.closeTab(icon) : null;
+                    const isNew = (it === "Browser" && at.hasNewBrowser) || (page && canvases.hasNews(page.name));
+                    return (
+                      <Fragment key={it}>
+                        <button
+                          type="button" title={name} className={`sg ${tab === it ? "on" : ""} ${isNew ? "isnew" : ""} ${close && tab === it ? "hasx" : ""}`} aria-pressed={tab === it}
+                          onAuxClick={(event) => event.button === 1 && close?.()}
+                          onClick={() => {
+                            // Once more, and it goes from one of them to the list.
+                            if (it === "Pull requests" && it === tab) at.pulls.show(null);
+                            at.showPanel(true, it);
+                          }}
+                        >
+                          <span style={{ display: "flex", marginRight: 5 }}>{it === "Terminal" && isRunning ? <Runs name="Something runs in it" /> : page ? <Ui of={iconOf(page)} size={14} /> : <TabIcon of={icon} />}</span><span className="nm">{name}</span>
+                          {it === "Agents" && count > 0 && <span className="cnt" style={{ marginLeft: 6 }}>{count}</span>}
+                        </button>
+                        {close && tab === it && <button type="button" className="cvx" aria-label={`Close ${name}`} title="Close" onClick={close}><Icon of="X" /></button>}
+                      </Fragment>
+                    );
+                  })}
+                </Segments>}
+                <TabMenu at={at} parts={at.closedTabs} />
+                <span data-free style={{ flex: 1 }} data-tauri-drag-region />
                 {isWide && <Attached at={at} press={flipWide} />}
                 <button type="button" className={`ib ${isWide ? "on" : ""}`} aria-label={wideName} title={wideName} aria-pressed={isWide} data-wide onClick={flipWide} style={{ margin: "0 -6px 0 -4px" }}>
                   <Line d={isWide ? NARROW : WIDE} size={15} />

@@ -169,7 +169,7 @@ test("each click on a canvas shows something at once, however slow Servo is", { 
     app.shell.slow = SLOW;
     const times = new Times(app);
     await times.click("aside", 'aside button[aria-label="Close Costs"]');
-    await times.click("aside", 'aside button[aria-label="Open a canvas"]');
+    await times.click("aside", 'aside button[aria-label="Open a tab"]');
     await times.click("aside .segs", 'aside .pop [role="menuitem"]', "Costs");
     await app.click('aside button[aria-label="Close Costs"]');
     await settles();

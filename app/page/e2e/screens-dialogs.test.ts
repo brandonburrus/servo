@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { ROOTS } from "../src/host/scene-data";
 import { look, wait } from "./app";
-import { click, isLevel, open, page } from "./screens";
+import { click, isLevel, open, page, tab } from "./screens";
 
 /** The settings, the dialogs, and what stands where something loads. */
 
@@ -120,13 +120,17 @@ test("each dialog", async () => {
 test("what loads has the shape of what comes, and no spinner", async () => {
   const side = async (name: string) => {
     await click('button[aria-label="Show the side panel"]');
-    await click("aside .segs .sg", name);
+    await tab(name);
   };
   const run = async (command: string) => {
     await click(".mdin");
     await page.type(command);
     await wait(250);
     await page.press("Enter");
+  };
+  const begin = async () => {
+    await page.move((await page.run(look, ".wsh .wsn", "Public API", false))!);
+    await click('button[aria-label="New session in Public API"]', null, 2);
   };
   const all: [query: string, name: string, go?: () => Promise<void>][] = [
     ["scene=reading&github=servo&wait=pulls.read", "Reading the pull request", () => side("Pull requests")],
@@ -146,6 +150,9 @@ test("what loads has the shape of what comes, and no spinner", async () => {
     ["scene=files&wait=files.list", "Reading the files", () => side("Files")],
     ["scene=files&wait=session.changes.views", "Reading what changed", () => side("Changes")],
     ["scene=thought&wait=session.view.open,sessions.read", "Reading the conversation"],
+    ["scene=reading&wait=models.list", "Reading the model", begin],
+    ["scene=reading&wait=models.list", "Reading the effort", begin],
+    ["scene=reading&wait=config.app", "Reading the permission mode", begin],
     ["scene=thought&wait=usage", "Counting", () => run("/usage")],
     ["scene=thought&wait=inspect.open", "Reading the session", () => run("/inspect")],
     ["scene=thought&wait=sessions.search", "Searching what was said", async () => {

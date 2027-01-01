@@ -19,13 +19,17 @@ export function Segments({ label, className = "segs", style, children }: {
     style.width = `${it.offsetWidth}px`;
     style.transform = `translateX(${it.offsetLeft}px)`;
   });
-  useLayoutEffect(() => put.current());
+  const sizes = useRef<ResizeObserver | null>(null);
   useLayoutEffect(() => {
-    const sizes = new ResizeObserver(() => put.current());
-    for (const it of own.current!.querySelectorAll(".sg")) sizes.observe(it);
-    sizes.observe(own.current!);
-    return () => sizes.disconnect();
+    const eye = (sizes.current = new ResizeObserver(() => put.current()));
+    eye.observe(own.current!);
+    return () => eye.disconnect();
   }, []);
+  useLayoutEffect(() => {
+    put.current();
+    // Tabs come and go. One that is observed already stays so.
+    for (const it of own.current!.querySelectorAll(".sg")) sizes.current!.observe(it);
+  });
   return (
     <div ref={own} className={`well ${className}`} role="group" aria-label={label} style={style}>
       <i ref={thumb} className="sgt" aria-hidden onTransitionEnd={() => delete thumb.current!.dataset.slides} />

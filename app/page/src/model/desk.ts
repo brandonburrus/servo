@@ -78,6 +78,8 @@ export class Desk extends Store implements Listener {
   private rows = new Map<string, Servo.SessionRow>();
   private workspaces: Servo.Workspace[] = [];
   private seen = new Map<string, number>();
+  /** The models that were found in each folder the last time. */
+  readonly offers = new Map<string, Servo.ModelOffers>();
   private whole = new Set<string>();
   private drafts: Record<string, string> = {};
   /** What the owner typed into files of a project and did not save. */
@@ -142,14 +144,18 @@ export class Desk extends Store implements Listener {
         return or;
       }
     };
-    this.drafts = await read("drafts", {});
-    this.edits.load(await read("edits", {}));
-    this.tabs = await read("tabs", {});
-    this.own = await read("workspaces", this.own);
-    const look = await this.host.look((it) => {
-      this.withTerminal(!!it.terminal);
-      this.withBrowser(it.browser !== false);
-    });
+    // All at once, since the window has nothing to show until then.
+    const [drafts, edits, tabs, own, look] = await Promise.all([
+      read("drafts", {}), read("edits", {}), read("tabs", {}), read("workspaces", this.own),
+      this.host.look((it) => {
+        this.withTerminal(!!it.terminal);
+        this.withBrowser(it.browser !== false);
+      }),
+    ]);
+    this.drafts = drafts;
+    this.edits.load(edits);
+    this.tabs = tabs;
+    this.own = own;
     this.showsTerminal = look.terminal ?? false;
     this.withBrowser(look.browser !== false);
     await this.readHanded();

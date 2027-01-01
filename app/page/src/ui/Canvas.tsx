@@ -1,17 +1,15 @@
 import type * as Servo from "servo-protocol";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Canvases, Failed, Leaf } from "../model/canvases";
 import type { Conversation } from "../model/conversation";
 import type { Host } from "../model/host";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
-import { useBelow } from "./below";
 import { Bar, Coming } from "./Coming";
 import { Dialog } from "./Dialog";
 import { Icon, Ui } from "./icons";
 import { useLight } from "./light";
 import { useCopy } from "./Parts";
-import { useMenuKeys } from "./RowMenu";
 
 export const iconOf = (it: { kind?: Servo.CanvasKind }) => (it.kind === "plugin" ? "puzzle" : "panels-top-left");
 
@@ -115,33 +113,6 @@ function Link({ canvases, host, address }: { canvases: Canvases; host: Host; add
         <button type="button" className="ch go" onClick={() => { close(); host.openLink(address); }}>Open</button>
       </div>
     </Dialog>
-  );
-}
-
-/** What can be opened beside the conversation: the canvases that were closed, and what plugins have. */
-export function CanvasMenu({ at }: { at: Conversation }) {
-  const { closed } = useStore(at.canvases);
-  const [isOpen, setOpen] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
-  const keys = useMenuKeys<HTMLDivElement>(isOpen);
-  useBelow(isOpen, () => button.current, keys.ref, "left");
-  if (!closed.length) return null;
-  const close = () => setOpen(false);
-  return (
-    <>
-      <button ref={button} type="button" className="ib" aria-label="Open a canvas" title="Open a canvas" aria-haspopup="menu" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)} style={{ margin: "0 -4px" }}><Ui of="plus" size={15} /></button>
-      {isOpen && <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed", zIndex: 4 }} onClick={close} />}
-      <div
-        {...keys} className={`glass pop tl2 ${isOpen ? "on" : ""}`} role="menu" aria-label="Canvases" inert={!isOpen}
-        style={{ position: "absolute", zIndex: 5, top: 0, left: 0, width: 260, boxSizing: "border-box", borderRadius: 16, padding: 6, outline: "none" }}
-      >
-        {closed.map((it) => (
-          <button key={it.name} type="button" role="menuitem" className="opt" title={it.about ? spelled(it.about) : undefined} onClick={() => { close(); at.canvases.opens(it.name); }}>
-            <Ui of={iconOf(it)} size={15} /><span className="cut">{at.canvases.titleOf(it)}</span>
-          </button>
-        ))}
-      </div>
-    </>
   );
 }
 

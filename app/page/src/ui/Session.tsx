@@ -65,9 +65,10 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
   const [dock, setDock] = useState<HTMLDivElement | null>(null);
   const read = useRef<Reader | null>(null);
   const [isAway, setAway] = useState(false);
-  const [offers, setOffers] = useState<Servo.ModelOffers | null>(null);
+  const [offers, setOffers] = useState(home.knownOffers);
+  const [hasAsked, setAsked] = useState(false);
   const load = () => {
-    home.offers().then(setOffers, () => {});
+    void home.offers().then(setOffers, () => {}).then(() => setAsked(true));
     home.readUsual();
   };
   useEffect(load, [at, at.isNew ? at.root : null, desk.changes]);
@@ -148,7 +149,7 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
           <SaidLine at={home} />
           <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || (ask && !ask.isLater))} hasPlan={waitsForPlan && !at.inside} />
           {hasWidgets && <WidgetLines at={at} places={["below_field"]} side="dn1" isQuiet={isQuiet} />}
-          <Under at={at} desk={desk} place={place} offers={offers} load={load} />
+          <Under at={at} desk={desk} place={place} offers={offers} isReading={!offers && !hasAsked} load={load} />
           {hasWidgets && <WidgetLines at={at} places={["bottom"]} side="dn1" isQuiet={isQuiet} />}
         </div>
       </div>
@@ -335,7 +336,7 @@ function FirstPage({ at }: { at: Conversation }) {
 }
 
 /** The shape of a conversation: what was asked, and an answer. */
-export const ComingTalk = () => (
+const ComingTalk = () => (
   <Coming label="Reading the conversation" className="skv">
     <Bar w="46%" h={44} r={18} />
     <div><Bar w="94%" /><Bar w="88%" /><Bar w="61%" /></div>

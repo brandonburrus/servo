@@ -53,6 +53,37 @@ describe("the pull requests of a project", () => {
     expect([all.isShown, all.open.length, all.of("limit")]).toEqual([false, 0, null]);
   });
 
+  test("are read before somebody looks, once a minute and only where Servo can see them", () => {
+    const { calls, server } = asked();
+    const all = new Pulls(() => server, "/api", () => {});
+    all.ahead(7);
+    expect(calls).toEqual([]);
+    all.readBranches();
+    calls.pop()!.answer({ pulls: [] });
+    all.ahead(7);
+    all.ahead(7);
+    expect(calls.map((it) => it.method)).toEqual(["pulls.list", "pulls.read"]);
+    calls[0]!.answer({ pulls: [summary()] });
+    calls[1]!.answer({ pull: pull() });
+    all.ahead(7);
+    expect(calls.length).toBe(2);
+    expect(all.page(7).pull?.summary.number).toBe(7);
+  });
+
+  test("are left alone for a while where GitHub did not answer, until somebody asks", () => {
+    const { calls, server } = asked();
+    const all = new Pulls(() => server, "/api", () => {});
+    all.readBranches();
+    calls.pop()!.answer({ pulls: [] });
+    all.ahead(7);
+    calls[0]!.answer({ pulls: [], why: "failed" });
+    calls[1]!.answer({ why: "failed" });
+    all.ahead(7);
+    expect(calls.length).toBe(2);
+    all.read(7);
+    expect(calls.length).toBe(3);
+  });
+
   test("are read again after a turn, also when the list was the first to see that it is over", async () => {
     const desk = new Desk(new NodeHost("/bin/sh", {}, "/tmp"));
     const at = "2026-12-01T00:00:00Z";

@@ -51,7 +51,7 @@ body,#root{background:transparent}html,body,#root{height:100%;overflow:hidden;ov
 .page .ch.go{height:32px;font-size:13px!important;padding:0 18px!important;margin-top:6px}
 mark{background:color-mix(in srgb,var(--need) 30%,transparent);color:inherit;border-radius:3px}
 /* As far from the background as the terminal draws it. */
-.load{--a:#ffffff;--b:#9ed3dc}.load canvas{opacity:.18}.sv.light .load{--a:#241f2e;--b:#1b7f78}.sv.light .load canvas{opacity:.31}
+.load{--a:#ffffff;--b:#9ed3dc;animation:loads calc(var(--t)*160ms) linear}@keyframes loads{from{opacity:0}}.load canvas{opacity:.18}.sv.light .load{--a:#241f2e;--b:#1b7f78}.sv.light .load canvas{opacity:.31}
 /* `slip` moves what is beside the sidebar, so that the conversation is laid out once and not in each frame. */
 .slot{transition:none}
 /* The design hides the side panel below 1180, which is wider than the window opens. */
@@ -201,9 +201,12 @@ span.tx.why:hover{background:none}
    and what is beside them starts at 90. So the strip that they are in is 60 points high at any zoom,
    and what else is in it grows with the zoom only as far as it has room there. */
 .sv{--strip:calc(60px/var(--zoom));--clear:max(90px/var(--zoom) - 8px,12px)}
-.strip>:is(.ib,.cap,.segs,.tx,nav,.br,h2){zoom:min(1,1.125/var(--zoom),(60/var(--zoom) - 16)/32)}
+.sv{--fit:min(1,1.125/var(--zoom),(60/var(--zoom) - 16)/32)}
+.strip>:is(.ib,.cap,.segs,.tx,nav,.br,h2){zoom:var(--fit)}
 /* macOS takes the buttons away in full screen, and the shell says so. */
 .full .tls{display:none}.full .sv{--clear:12px}
+/* Then the sidebar's button is over the icon of the search below it, 32 from the window's edge, and stays there when the sidebar is hidden. */
+.full .side1>.strip{padding-left:calc(16px - 16px*var(--fit))!important}.full header>.strip:first-child>:first-child{margin-left:calc(10px - 16px*var(--fit))!important}
 .tls{display:flex;flex:none;width:max(90px/var(--zoom) - 38px,0px);height:0;align-items:center;gap:calc(8px/var(--zoom))}
 .tls .tl{flex:none;width:calc(12px/var(--zoom));height:calc(12px/var(--zoom));position:relative;left:calc(26px/var(--zoom) - 26px)}
 /* How many agents work, over the message field */
@@ -263,7 +266,7 @@ svg[aria-hidden]{rotate:0deg}
 .side1 .scroll{font-size:13px;line-height:18px}
 .sech{position:absolute;top:0;left:8px;margin:0;height:26px;display:flex;align-items:center;gap:8px;font-size:12px;line-height:18px;font-weight:600;color:var(--dim)}.sic,.sfo,.sfo .a{display:flex!important;align-items:center;justify-content:center}.sic{width:16px}.sfo{color:inherit!important}.sech .hgo svg{opacity:0}.sech .hgo:hover svg,.sech .hgo:focus-visible svg{opacity:1}
 .wsh{border-radius:8px}.wfo{padding:0 4px 0 8px!important}.wsn{padding-top:1px!important;padding-right:7px!important}.wnote{flex:none;margin-left:auto;font-size:12px;font-weight:400;color:var(--dim)}.wsh:is(:hover,:focus-within) .wnote{visibility:hidden}.wsh .renm{margin-left:-3px;font-weight:400!important}
-.wsh .acts .ib{width:22px;height:22px;border-radius:8px}.wsh .acts{position:absolute;right:3px;top:3px;gap:2px;padding:0}.wsh:not(.gone):is(:hover,:focus-within) .wsn{padding-right:78px!important}
+.wsh .acts .ib{width:22px;height:22px;border-radius:8px}.wsh .acts{position:absolute;right:3px;top:3px;gap:2px;padding:0}.wsh:not(.gone):is(:hover,:focus-within) .wsn{padding-right:56px!important}
 /* The chats are a section of their own, and fold like a project. */
 .wsh.chh{height:26px;color:var(--dim)}.wsh.chh:not(.sel):hover{background:none}.chh .wfo,.chh .wsn{height:26px}.chh .wsn{font-size:12px;line-height:18px;font-weight:600!important}.chh .swap svg{width:14px;height:14px;margin:1px}.wsh.chh .acts{top:2px}
 .side1 .row[aria-current=true] .ttl{font-weight:600}
