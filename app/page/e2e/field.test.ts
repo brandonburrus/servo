@@ -62,6 +62,8 @@ test("names a file from the list, by key and by click", () =>
     // It turns into its icon and name once it is read.
     await app.box(`${FIELD} .fm`);
     await app.page.type("and @main");
+    // The list for fewer letters is longer, and its rows move when this one comes.
+    await app.until("only one is left", () => document.querySelectorAll(".lst.open .lrow").length === 1);
     await app.click(".lst.open .lrow", "main.ts");
     expect(await app.field()).toMatchObject({ text: expect.stringMatching(/^Read @notes\.md and @src\/main\.ts\s?$/), hasFocus: true });
     await app.page.type("now");
