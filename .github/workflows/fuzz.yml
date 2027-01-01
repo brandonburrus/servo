@@ -1,10 +1,11 @@
 name: Fuzz
 
-# Nightly fuzzing only: this workflow never runs on pull requests. Each target
-# has a job of its own with a bounded run, so a job stays under the ten-minute CI
-# cap, and keeps its corpus in the Actions cache so a night starts where the last
-# one stopped. The fuzz crate lives outside the workspace and is compiled only
-# here.
+# Nightly fuzzing only: this workflow never runs on pull requests. One job compiles
+# every target, since nearly all of that time goes to the crates they share. Each
+# target then has a job of its own with a bounded run, so a job stays under the
+# ten-minute CI cap, and keeps its corpus in the Actions cache so a night starts
+# where the last one stopped. The fuzz crate lives outside the workspace and is
+# compiled only here.
 on:
   schedule:
     - cron: "0 9 * * *"
@@ -23,26 +24,10 @@ env:
   RUST_BACKTRACE: "1"
 
 jobs:
-  fuzz:
-    name: Fuzz ${{ matrix.target }}
+  build:
+    name: Build the targets
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    strategy:
-      # One target's crash must not stop the others from running.
-      fail-fast: false
-      matrix:
-        # One entry per `[[bin]]` in fuzz/Cargo.toml.
-        target:
-          - sse_parser
-          - shell_sentinel
-          - jsonc_writer
-          - torn_tail_repair
-          - context_files_parser
-          - broker_framing
-          - broker_request
-          - denial_message
-          - permission_line
-          - package_reader
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -64,6 +49,50 @@ jobs:
       - name: Install cargo-fuzz
         if: steps.cargo-fuzz.outputs.cache-hit != 'true'
         run: cargo install --locked cargo-fuzz@0.13.2
+      # cargo-fuzz compiles a crate in one piece unless told otherwise, and core alone
+      # then takes longer than the whole job may.
+      - name: Build
+        working-directory: fuzz
+        run: cargo +nightly fuzz build --codegen-units 16
+      # In an archive, because an artifact does not keep the executable bit.
+      - name: Pack the targets
+        working-directory: fuzz
+        run: |
+          cargo +nightly fuzz list > targets.txt
+          tar --zstd -cf targets.tar.zst -C target/x86_64-unknown-linux-gnu/release --files-from=targets.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: fuzz-targets
+          path: fuzz/targets.tar.zst
+          retention-days: 1
+          compression-level: 0
+
+  fuzz:
+    name: Fuzz ${{ matrix.target }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      # One target's crash must not stop the others from running.
+      fail-fast: false
+      matrix:
+        # One entry per `[[bin]]` in fuzz/Cargo.toml.
+        target:
+          - sse_parser
+          - shell_sentinel
+          - jsonc_writer
+          - torn_tail_repair
+          - context_files_parser
+          - broker_framing
+          - broker_request
+          - denial_message
+          - permission_line
+          - package_reader
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: fuzz-targets
+          path: fuzz
       - name: Restore the corpus
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -74,7 +103,12 @@ jobs:
         working-directory: fuzz
         env:
           TARGET: ${{ matrix.target }}
-        run: cargo +nightly fuzz run "$TARGET" -- -max_total_time=180
+          # As `cargo fuzz run` sets it.
+          ASAN_OPTIONS: detect_odr_violation=0
+        run: |
+          tar --zstd -xf targets.tar.zst "$TARGET"
+          mkdir -p "corpus/$TARGET" "artifacts/$TARGET"
+          "./$TARGET" "corpus/$TARGET" "-artifact_prefix=artifacts/$TARGET/" -max_total_time=180
       # Cache entries cannot be overwritten, so each run saves under its own key.
       # A crashing run keeps what it found too.
       - name: Save the corpus
