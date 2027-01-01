@@ -255,3 +255,39 @@ fn the_examples_of_the_guide_start() {
         work.succeeds(&mock, &["run", "--plugin", &folder, "hi"]);
     }
 }
+
+#[test]
+fn an_installed_plugin_is_in_every_session_and_held_to_what_was_shown() {
+    let work = workspace();
+    let folder = plugin(&work, "deploys", DEPLOYS);
+    let about = std::path::Path::new(&folder).join("package.json");
+    let package = json!({
+        "name": "deploys", "version": "1.0.0", "type": "module", "main": "plugin.ts",
+        "servo": {"uses": ["turns", "shell"], "adds": {}},
+    });
+    std::fs::write(&about, package.to_string()).expect("the package is written");
+
+    let mock = Mock::start(vec![says("without it")]);
+    let wrong = work.servo(&mock, &["plugin", "check", &folder]);
+    assert_eq!(wrong.status.code(), Some(1), "{}", stderr(&wrong));
+    work.succeeds(&mock, &["plugin", "add", &folder, "--yes"]);
+    // It adds more than its `package.json` said, so the session goes on without it.
+    let without = work.succeeds(&mock, &["run", "look"]);
+    assert!(stderr(&without).contains("deploys"), "{}", stderr(&without));
+    let prompt = told(&mock.requests()[0], "system").concat();
+    assert!(!prompt.contains("on Fridays"), "{prompt}");
+
+    work.succeeds(&mock, &["plugin", "rm", "deploys", "--yes"]);
+    work.succeeds(&mock, &["plugin", "check", &folder, "--write"]);
+    work.succeeds(&mock, &["plugin", "check", &folder]);
+    let shown = work.succeeds(&mock, &["plugin", "add", &folder, "--yes"]);
+    let shown = String::from_utf8_lossy(&shown.stdout).into_owned() + &stderr(&shown);
+    assert!(shown.contains("It runs as you"), "{shown}");
+    let mock = Mock::start(vec![runs("deploys --service api"), says("done")]);
+    work.succeeds(&mock, &["run", "look"]);
+    let asked = mock.requests();
+    let prompt = told(&asked[0], "system").concat();
+    assert!(prompt.contains("on Fridays"), "{prompt}");
+    let told = told(&asked[1], "tool");
+    assert!(told[0].contains("\"ran\": 0"), "{told:#?}");
+}

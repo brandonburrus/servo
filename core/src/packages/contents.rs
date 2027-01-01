@@ -9,7 +9,7 @@ use servo_agent_plugin_sdk::Sha256Hex;
 use servo_agent_plugin_sdk::json::sorted;
 
 use super::hooks::Hook;
-use super::{PackageError, claude, copilot, files, frontmatter, names, standard};
+use super::{Harness, PackageError, claude, copilot, files, frontmatter, harness, names, standard};
 
 /// The variables that Servo fills in: those of every format, then Claude Code's, then those of
 /// GitHub Copilot, which knows the others too.
@@ -155,7 +155,7 @@ pub struct Skipped {
 /// installed package was never shown, and does not load.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Approvable {
-    /// `skill`, `command`, `agent`, `mcp`, `hook`, or `program`.
+    /// `skill`, `command`, `agent`, `mcp`, `hook`, `program`, or `harness`.
     pub kind: &'static str,
     pub name: String,
     /// Over everything that says what it runs.
@@ -176,6 +176,8 @@ pub struct Contents {
     pub agents: Vec<Agent>,
     pub servers: Vec<Server>,
     pub hooks: Vec<Hook>,
+    /// The plugin for Servo itself.
+    pub harness: Option<Harness>,
     /// The programs in `bin/`, which `bash` finds by name.
     pub programs: Vec<String>,
     pub dependencies: Option<Dependencies>,
@@ -198,6 +200,7 @@ impl Contents {
             agents: Vec::new(),
             servers: Vec::new(),
             hooks: Vec::new(),
+            harness: None,
             programs: Vec::new(),
             dependencies: None,
             variables: BTreeMap::new(),
@@ -413,6 +416,7 @@ impl Contents {
             && self.servers.is_empty()
             && self.hooks.is_empty()
             && self.programs.is_empty()
+            && self.harness.is_none()
     }
 
     /// Every part, as the owner approves it.
@@ -462,6 +466,8 @@ impl Contents {
                 .iter()
                 .map(|name| part("program", name, json!(name))),
         );
+        let harness = self.harness.iter();
+        parts.extend(harness.map(|it| part(HARNESS, &self.name, it.definition())));
         parts
     }
 
@@ -492,6 +498,9 @@ impl Contents {
         self.commands.retain(|it| keeps("command", &it.name));
         self.servers.retain(|it| keeps("mcp", &it.command));
         self.programs.retain(|name| keeps("program", name));
+        if !keeps(HARNESS, &self.name) {
+            self.harness = None;
+        }
         let mut names = self.hook_names().into_iter();
         self.hooks
             .retain(|_| names.next().is_some_and(|name| keeps("hook", &name)));
@@ -499,6 +508,8 @@ impl Contents {
     }
 }
 
+/// The kind of a plugin for Servo itself.
+pub(super) const HARNESS: &str = "harness";
 /// The file that makes a folder a skill.
 pub(super) const SKILL_FILE: &str = "SKILL.md";
 /// Where the programs are that `bash` finds.
@@ -535,6 +546,29 @@ pub(super) fn read(
     fallback: &str,
     entry: Option<&Map<String, Value>>,
 ) -> Result<Contents, PackageError> {
+    let manifest = harness::manifest(root);
+    let own = manifest.as_ref().ok().and_then(Option::as_ref);
+    let mut contents = read_parts(root, fallback, entry, own)?;
+    match own.map(|manifest| harness::of_package(root, &contents.name, manifest)) {
+        None => {}
+        Some(Ok(found)) => {
+            for name in &found.env {
+                contents.variables.entry(name.clone()).or_insert(false);
+            }
+            contents.harness = Some(found);
+        }
+        Some(Err(why)) => contents.skip_first("the plugin for Servo itself", &why),
+    }
+    Ok(contents)
+}
+
+/// Everything in it but the plugin for Servo itself, whose `package.json` is `own`.
+fn read_parts(
+    root: &Path,
+    fallback: &str,
+    entry: Option<&Map<String, Value>>,
+    own: Option<&Map<String, Value>>,
+) -> Result<Contents, PackageError> {
     let mut passed_over = None;
     if let Some(written) = files::read_text(root, standard::MANIFEST)
         .map_err(|problem| unreadable(standard::MANIFEST, &problem))?
@@ -557,6 +591,8 @@ pub(super) fn read(
     {
         return Err(unreadable(standard::MANIFEST, problem));
     }
+    // Without a manifest of its own it is called what its package.json calls it.
+    let claude_manifest = claude_manifest.or_else(|| own.map(harness::described));
     let mut contents = claude::read(root, claude_manifest, fallback, entry)?;
     if let Some(problem) = passed_over {
         contents.skip(standard::MANIFEST, problem);

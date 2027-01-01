@@ -1,9 +1,10 @@
+import type * as Servo from "servo-protocol";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { NEW_AGENT, draftOf as agentDraft, writtenOf } from "../src/model/own-agents";
-import { BUILT_IN_IDS, backOf, homeOf, offersOf, partAt, partIn, room } from "../src/model/own-pages";
+import { BUILT_IN_IDS, backOf, homeOf, offersOf, partAt, partIn, powersOf, restOf, room, runsOf } from "../src/model/own-pages";
 import { NEW_SERVER, definitionOf, draftOf, lineOf, logoOf, pasted, wordsOf } from "../src/model/own-servers";
 import { type Row, pagesOf } from "../src/model/pages";
 import { Settings } from "../src/model/settings";
@@ -232,4 +233,27 @@ describe.skipIf(!SERVO)("what is the owner's own", { timeout: 60_000 }, () => {
       stored.close();
       expect(stored.trimming).toBeNull();
     }));
+});
+
+describe("a plugin for Servo itself", () => {
+  const about = {
+    name: "deploys", from: "x", at: "", skills: [{ name: "deploys:roll-back" }],
+    harness: { line: "node plugin.ts", can: ["commands_before", "turns"], tools: ["deploys"], commands: ["deploy"], canvases: ["Releases", "Hosts"], prompt: "Ask deploys.\n" },
+  } satisfies Servo.PackageAbout;
+
+  test("says what it runs, can do and adds before it is approved", () => {
+    expect(runsOf(about, undefined, true)).toMatchObject([{ code: "node plugin.ts", warn: expect.stringMatching(/^It runs as you/) }]);
+    expect(powersOf(about).map((it) => it.label)).toEqual(["See each command before it runs, and stop or change it", "Start turns, and ask models at your cost"]);
+    expect(restOf(about).map((it) => [it.label, it.help])).toEqual([
+      ["1 command for the model", "deploys"], ["1 slash command", "/deploy"], ["2 canvases", "Releases, Hosts"],
+      ["A text that the model reads in every session", "“Ask deploys.”"], ["1 skill", "roll-back"],
+    ]);
+  });
+
+  test("marks what another version can do that this one could not", () => {
+    const before = { ...about, harness: { ...about.harness, can: ["turns" as const] } };
+    expect(powersOf(about, before).map((it) => it.warn)).toEqual(["New", undefined]);
+    expect(runsOf(about, before, true)[0]!.warn).toBeUndefined();
+    expect(runsOf(about, { name: "deploys", from: "x", at: "" }, true)[0]!.warn).toMatch(/^New. It runs as you/);
+  });
 });

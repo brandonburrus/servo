@@ -188,6 +188,10 @@ test("the canvas of a plugin opens with its command, for the model, and from the
     await app.box('aside .pop [role="menuitem"]', "Notes");
   }));
 
+/** A line that reads the canvas `live` until everything read has each of `those`, as its page comes when it does. */
+const readLive = (...those: string[]) =>
+  `r=; for i in $(seq 40); do r="$r$(canvas read live 2>&1)"; ${those.map((it) => `[[ "$r" == *"${it}"* ]]`).join(" && ")} && break; sleep 0.2; done; echo "$r"`;
+
 /** A plugin with a server of its own, whose page is told of each change. */
 const LIVE = `
 import { createServer } from "node:http";
@@ -248,13 +252,14 @@ test("the page of a plugin's own server is live, and reaches that server and not
     response.end("ok");
   });
   await new Promise<void>((done) => outside.listen(0, "127.0.0.1", done));
+  const added = ["count is 11 for web", "socket says hello", "stayed in undefined", "could not be loaded", "reaches only the server"];
   const plugin = LIVE.replaceAll("OUTSIDE", `http://localhost:${(outside.address() as AddressInfo).port}`);
   try {
     await inApp({
       plugin: "live", files: { "live/plugin.ts": plugin },
       replies: [
-        { run: ["canvas open live --team web"] }, { text: "One." }, { run: ["canvas do live add; sleep 0.5; canvas read live"] }, { text: "Two." },
-        { run: ["sleep 0.5; canvas read live"] }, { text: "Three." }, { run: ["canvas close live"] }, { text: "Four." },
+        { run: ["canvas open live --team web"] }, { text: "One." }, { run: [`canvas do live add; ${readLive(...added)}`] }, { text: "Two." },
+        { run: [readLive("count is 50 for web")] }, { text: "Three." }, { run: ["canvas close live"] }, { text: "Four." },
       ],
     }, async (app) => {
       await app.send("Show it");
@@ -264,14 +269,14 @@ test("the page of a plugin's own server is live, and reaches that server and not
       await app.page.click({ x: frame.left + 60, y: frame.top + 60 });
       await app.send("Add to it");
       await app.says("Two.");
-      for (const it of ["count is 11 for web", "socket says hello", "stayed in undefined", "could not be loaded", "reaches only the server"]) expect(heard(app)).toContain(it);
+      for (const it of added) expect(heard(app)).toContain(it);
 
       // The plugin starts again with another server, and the page is there again.
       writeFileSync(join(app.world.project, "live/plugin.ts"), plugin.replace("count = 0", "count = 50"));
       await app.send("/reload");
       await app.send("Read it");
       await app.says("Three.");
-      await expect.poll(() => heard(app)).toContain("count is 50 for web");
+      expect(heard(app)).toContain("count is 50 for web");
       await app.send("Close it");
       await app.says("Four.");
       await app.says("The canvas was closed");
@@ -283,6 +288,31 @@ test("the page of a plugin's own server is live, and reaches that server and not
   } finally {
     outside.close();
   }
+});
+
+test("a plugin that is added in the settings says what it can do, and its live canvas is in the next session", { timeout: 60_000 }, () => {
+  const servo = { adds: { canvases: ["Live"] }, uses: ["turns"] };
+  return inApp({
+    files: { "live/plugin.ts": LIVE, "live/package.json": JSON.stringify({ name: "live", version: "1.0.0", type: "module", servo }) },
+    replies: [{ run: [`canvas open live; ${readLive("count is 0 for")}`] }, { text: "One." }],
+  }, async (app) => {
+    const settings = await app.settings();
+    await settings.click('[aria-label="Settings pages"] button', "Plugins");
+    await settings.click("button", "Add");
+    await settings.box("h1,h2", "Add a plugin");
+    await settings.click('input[aria-label="Source"]');
+    await settings.page.type(join(app.world.project, "live"));
+    await settings.click("button", "Look at it");
+    await settings.box("span, div", "node plugin.ts");
+    for (const it of ["A plugin for Servo itself, beside each session", "Start turns, and ask models at your cost", "1 canvas"]) await settings.box("span, div", it);
+    await settings.click("button", "Approve and add");
+    await settings.box("span, div", "A plugin for Servo itself");
+    // Nobody named it for this session, as for one of the command line.
+    await app.send("Show it");
+    await app.says("One.");
+    expect(heard(app)).toContain("count is 0 for");
+    await app.box(".cv.on iframe");
+  });
 });
 
 /** As one of Copilot's examples is written: its SDK is not installed, and each canvas starts a server. */

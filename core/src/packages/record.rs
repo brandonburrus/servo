@@ -140,6 +140,13 @@ impl Installed {
         Format::parse(&self.format)
     }
 
+    /// Whether the owner approved a plugin for Servo itself in it.
+    pub(crate) fn has_harness(&self) -> bool {
+        self.approved
+            .iter()
+            .any(|part| part.kind == super::contents::HARNESS)
+    }
+
     /// The commit of its files, when it came from a repository.
     #[must_use]
     pub fn commit(&self) -> Option<&str> {

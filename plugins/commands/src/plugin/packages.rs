@@ -2,8 +2,8 @@
 //! is installed or not.
 
 use servo_agent_plugin_sdk::packages::{
-    PackageAbout, PackageGrant, PackageListing, PackagePart, PackageSkipped, PackageState,
-    PackageVariable,
+    PackageAbout, PackageGrant, PackageHarness, PackageListing, PackagePart, PackageSkipped,
+    PackageState, PackageVariable,
 };
 use servo_agent_plugin_sdk::{BrowserCell, BrowserRow, PageAction, PageKey, PagePart, Role};
 
@@ -127,7 +127,11 @@ pub(super) fn details(package: &PackageListing) -> Vec<PagePart> {
     if on && !package.missing.is_empty() {
         let missing = listed(&package.missing);
         warnings.push(warning(format_args!(
-            "A server of it needs {missing}. Press s to give it."
+            "{} {missing}. Press s to give it.",
+            match about.harness {
+                Some(_) => "It needs",
+                None => "A server of it needs",
+            }
         )));
     }
     if on && !about.npm.is_empty() {
@@ -163,15 +167,22 @@ pub(super) fn details(package: &PackageListing) -> Vec<PagePart> {
         });
     }
     let typed = |part: &PackagePart| format!("/{}", part.name);
-    let typed: Vec<String> = [&about.commands, &about.skills]
+    let typed = [&about.commands, &about.skills]
         .into_iter()
         .flatten()
-        .map(typed)
-        .collect();
+        .map(typed);
+    let harness = about.harness.iter();
+    let own = harness.clone().flat_map(|it| &it.commands);
+    let typed: Vec<String> = own.map(|name| format!("/{name}")).chain(typed).collect();
     if !typed.is_empty() {
         parts.push(PagePart::field("For you", typed.join("\n")));
     }
-    let mut model = Vec::new();
+    let canvases: Vec<String> = harness.clone().flat_map(|it| it.canvases.clone()).collect();
+    if !canvases.is_empty() {
+        parts.push(PagePart::field("Canvases", canvases.join("\n")));
+    }
+    let tools = harness.flat_map(|it| &it.tools);
+    let mut model: Vec<String> = tools.map(|name| format!("the {name} command")).collect();
     for (parts, one) in [(&about.skills, "skill"), (&about.agents, "agent")] {
         model.extend((!parts.is_empty()).then(|| many(parts.len(), one)));
     }
@@ -181,11 +192,30 @@ pub(super) fn details(package: &PackageListing) -> Vec<PagePart> {
     if !model.is_empty() {
         parts.push(PagePart::field("For the model", model.join("\n")));
     }
-    if !about.runs.is_empty() {
+    if about.harness.is_some() || !about.runs.is_empty() {
         parts.push(heading("Runs outside the sandbox", Role::Alert));
         parts.extend(runs(about));
     }
+    parts.extend(about.harness.iter().flat_map(powers));
     parts
+}
+
+/// What a plugin for Servo itself can do in sessions.
+fn powers(harness: &PackageHarness) -> Vec<PagePart> {
+    if harness.can.is_empty() {
+        return Vec::new();
+    }
+    let can = harness.can.iter().map(|it| PagePart::text(it.as_str()));
+    let head = heading("What it can do in your sessions", Role::Warn);
+    std::iter::once(head).chain(can).collect()
+}
+
+/// What there is to know of a program that no sandbox holds.
+fn runs_as_you() -> PagePart {
+    warning(
+        "It runs as you, with your files and your network. Servo can't hold it back, so add it \
+         only if you trust who made it.",
+    )
 }
 
 fn heading(text: &str, tone: Role) -> PagePart {
@@ -199,7 +229,15 @@ fn heading(text: &str, tone: Role) -> PagePart {
 
 /// Each thing it runs, with what there is to know of it.
 fn runs(about: &PackageAbout) -> impl Iterator<Item = PagePart> + '_ {
-    about.runs.iter().flat_map(|run| {
+    let harness = about.harness.iter().flat_map(|harness| {
+        [
+            PagePart::Command {
+                text: harness.line.clone(),
+            },
+            PagePart::note("A plugin for Servo itself, beside each session."),
+        ]
+    });
+    let runs = about.runs.iter().flat_map(|run| {
         let command = run.command.iter();
         let calls = command.map(|command| format!("The model calls it as {command}."));
         let notes = run.notes.iter().cloned().chain(calls);
@@ -207,7 +245,8 @@ fn runs(about: &PackageAbout) -> impl Iterator<Item = PagePart> + '_ {
             text: run.line.clone(),
         })
         .chain(notes.map(PagePart::note))
-    })
+    });
+    harness.chain(runs)
 }
 
 /// The parts of one kind under their name, each with what it says it does.
@@ -234,22 +273,38 @@ fn told(name: &str, before: &str, these: &[PackagePart]) -> Vec<PagePart> {
 /// What is in one that is not installed, with what runs outside the sandbox first.
 pub(super) fn inside(about: &PackageAbout) -> Vec<PagePart> {
     let mut parts = Vec::new();
-    if about.runs.is_empty() {
+    if about.runs.is_empty() && about.harness.is_none() {
         parts.push(heading("Runs nothing outside the sandbox", Role::Dim));
     } else {
         parts.push(heading("Runs outside the sandbox", Role::Alert));
         parts.extend(runs(about));
     }
-    let programs: Vec<PackagePart> = about
-        .programs
-        .iter()
-        .map(|name| PackagePart::new(name, None))
-        .collect();
+    if let Some(harness) = &about.harness {
+        parts.push(runs_as_you());
+        parts.extend(powers(harness));
+    }
+    let own = about.harness.clone().unwrap_or_default();
+    let bare = |names: &[String]| -> Vec<PackagePart> {
+        let names = names.iter();
+        names.map(|name| PackagePart::new(name, None)).collect()
+    };
+    let prompt = own.prompt.as_deref().map(|prompt| {
+        [
+            PagePart::text(""),
+            PagePart::text("A text that the model reads in every session"),
+            PagePart::note(plain(prompt.trim())),
+        ]
+    });
+    let programs = bare(&about.programs);
     let have = [
+        told("Commands for the model", "", &bare(&own.tools)),
+        told("Slash commands", "/", &bare(&own.commands)),
+        told("Canvases", "", &bare(&own.canvases)),
         told("Commands", "/", &about.commands),
         told("Skills", "/", &about.skills),
         told("Agents", "", &about.agents),
         told("Programs, in the sandbox", "", &programs),
+        prompt.into_iter().flatten().collect(),
     ]
     .concat();
     if !have.is_empty() {
@@ -339,6 +394,10 @@ pub(super) fn says(about: &PackageAbout, text: &str) -> bool {
     let parts = [&about.commands, &about.skills, &about.agents];
     let parts = parts.into_iter().flatten().map(|part| &part.name);
     let runs = about.runs.iter().filter_map(|run| run.command.as_ref());
+    let own = about.harness.iter();
+    let own = own
+        .flat_map(|it| [&it.tools, &it.commands, &it.canvases])
+        .flatten();
     [&about.name]
         .into_iter()
         .chain(&about.description)
@@ -346,6 +405,7 @@ pub(super) fn says(about: &PackageAbout, text: &str) -> bool {
         .chain(parts)
         .chain(runs)
         .chain(&about.programs)
+        .chain(own)
         .any(|said| said.to_lowercase().contains(text))
 }
 
