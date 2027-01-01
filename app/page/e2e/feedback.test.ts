@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { type App, FIELD, inApp, wait } from "./app";
+import { type App, FIELD, inApp, look, wait } from "./app";
 
 /** Servo takes this long for each answer here, so that only what the page does by itself comes sooner. */
 const SLOW = 400;
@@ -73,7 +73,9 @@ class Times {
     await settles();
   }
   async click(where: string, css: string, text?: string) {
-    const at = await this.app.hover(css, text);
+    // The panel can still slide, and a click on where the button was would miss it.
+    const at = await this.app.until(`${css} ${text ?? ""} stands still`, look, css, text ?? null, true);
+    await this.app.page.move(at);
     await wait(100);
     await this.of(`a click on ${text ?? css}`, where, () => this.app.page.click(at));
   }
