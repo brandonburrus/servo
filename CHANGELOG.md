@@ -7,6 +7,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0] - 2027-01-01
+
+### Added
+
+- **Agents in your own Rust programs.** Build a support chat, a report writer, or a bot with
+  `servo-agent-sdk`. You write the instructions, offer your functions as commands, and decide what
+  the agent can reach. Servo runs the model in a sandboxed shell, with limits on requests, cost, and
+  time.
+- **One session can ask another.** Tell the model to ask another of your sessions what it settled
+  on, or let it ask when it sees a reason to. A copy of that session answers, so the session itself
+  goes on undisturbed. To turn this off, set `session_messages` to `off` under `experimental` in
+  your config.
+- **Name a session with `&`.** Type `&` in a message to pick one of your other sessions, by its
+  title or ID, so that the model knows which one you mean.
+- **The model looks at pictures.** It can open image files by itself, such as a chart it made or a
+  screenshot from a test, and it sees the pictures that MCP servers return. Your model has to take
+  images. Large pictures are scaled down, and data such as where a photo was taken is left out.
+- **Several questions at once.** The model can ask up to four questions in one box. Go back and
+  forth between them, leave some out, and read your answers before you send them.
+- **Questions that don't stop the work.** The model can ask something and go on with what doesn't
+  depend on your answer. A line above the prompt says what waits, and `Ctrl+Y` opens it. It still
+  waits after you close the session and open it again.
+- **Recommended choices and previews.** A question can mark the choice that the model would take,
+  and show what each choice leads to, such as code or a layout.
+- **Reflect on this session with `/reflect here`.** Servo reads the session you are in at once,
+  without waiting for it to rest, and says how many memories and suggestions came of it. This works
+  while reflection is off too.
+
+### Changed
+
+- **Breaking: plugins must be rebuilt for 0.34.** Plugins and applications built against
+  `servo-agent-sdk` 0.33 need to depend on 0.34 and be rebuilt to work with this release.
+- **Breaking: a newer log format.** Older versions of Servo cannot open a session this one wrote.
+- **Breaking: stop background sessions first.** This version can't open a session that an older one
+  still runs in the background. Stop it with `servo session stop`, then open it again. For sessions
+  over SSH, update Servo on both machines.
+- **Scripts the reviewer may read.** In `auto`, the permission reviewer gets the text of a script
+  only when commands in the session may read that file.
+- **Codex says where a command runs.** When `@codex` asks to run a command in another folder than
+  its own, the question shows that folder. It also shows the shell, unless that is one of the
+  system's.
+- **No messages to Claude Code or Codex offline.** A run that must not have the network can't give
+  work to one that runs already either. It could not start one before.
+
+### Fixed
+
+- **`servo run` without `ps`.** On Linux, `servo run` ended with an error after its work was done
+  when the machine had no `ps`, as in small container images.
+- **Suggested rules that apply.** With reflection on, a rule suggested from a line of several
+  commands, such as `cd web && npm test`, is now for the one command, so that it takes effect.
+- **Fewer needless workflow suggestions.** Reflection no longer suggests a workflow because you sent
+  several messages about how one change should look or work.
+
 ## [0.33.2] - 2026-12-31
 
 ### Changed
@@ -2911,7 +2964,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.33.2...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.34.0...HEAD
+[0.34.0]: https://github.com/brandonburrus/servo/compare/v0.33.2...v0.34.0
 [0.33.2]: https://github.com/brandonburrus/servo/compare/v0.33.1...v0.33.2
 [0.33.1]: https://github.com/brandonburrus/servo/compare/v0.33.0...v0.33.1
 [0.33.0]: https://github.com/brandonburrus/servo/compare/v0.32.0...v0.33.0
