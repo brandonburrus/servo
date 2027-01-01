@@ -413,6 +413,11 @@ impl Command for CanvasCommand {
         true
     }
 
+    /// What a plugin does for one of its canvases runs in its program, outside the sandbox.
+    fn has_network(&self) -> bool {
+        true
+    }
+
     /// Only what a plugin does for the model is more than the session itself.
     async fn effect(&self, argv: &[String]) -> CommandEffect {
         let [first, name, action, ..] = argv else {
