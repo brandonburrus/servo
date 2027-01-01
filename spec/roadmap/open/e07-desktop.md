@@ -80,6 +80,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S1121** — Group agents under their [workflow](../../tech/subagents.md#the-owners-side), with their step, in `/agents` and in the app. ([terminal](../../../plugins/tui/src/agents/tests.rs), [app](../../../app/page/test/automate.test.ts))
   - [x] **S1122** — Make an [automation](../../tech/mac-app.md#automations) with a form, which `automations.create` writes. ([tests](../../../plugins/automations/src/form/tests.rs))
   - [x] **S1123** — Draw the steps of a [workflow](../../tech/mac-app.md#workflows) over their list in the narrow panel, and ask where to save it. ([tests](../../../app/page/e2e/screens-automate.test.ts))
+  - [x] **S1131** — After the owner tried a build: a session is called by the [workflow](../../tech/mac-app.md#workflows) it began with, a step at work shows what its agent does, its task and a long question are cards that can be read, and what an early end left out is drawn and not counted. ([app](../../../app/page/test/told.test.ts), [screens](../../../app/page/e2e/screens-automate.test.ts), [title](../../../core/src/title/tests.rs))
   - [ ] **S1110** — Try both on a Mac by hand, in the window of the app.
 - [ ] **F165 — Panels** (M17) (P3) (after `F68`) ([ADR-0085](../../adr/0085-pages-and-panels-share-one-locked-frame.md), [spec](../../tech/canvases.md#panels))
   - [ ] **S747** — Show the pages of MCP servers (MCP Apps), with their calls decided by the permission rules.

@@ -13,6 +13,7 @@ import { endedAs, printed } from "../model/said";
 import { output, spelled } from "../model/seen";
 import { clock, ended, type Part, sentence, took } from "../model/words";
 import { BeganCard } from "./Began";
+import { TaskCard } from "./TaskCard";
 import { Picture, Shots, StoredPicture } from "./Attached";
 import { FullOutputDialog } from "./FullOutputDialog";
 import { FixCard } from "./FixCard";
@@ -45,7 +46,7 @@ export function wholes(rows: Row[]): Whole[] {
   return all;
 }
 
-const Clock = ({ since }: { since: string | null | undefined }) => {
+export const Clock = ({ since }: { since: string | null | undefined }) => {
   const [, tick] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => tick((n) => n + 1), 1000);
@@ -79,14 +80,14 @@ function Work({ parts, time, isOpen, isBad, press }: {
   );
 }
 
-const nameOf = (it: Servo.Block): string =>
+export const nameOf = (it: Servo.Block): string =>
   it.kind === "thought" ? (it.took_ms != null ? `Thought for ${took(it.took_ms)}` : "Thought")
   : (it.kind === "command" || it.kind === "shell") && it.description ? spelled(it.description)
   : it.kind === "outside" && it.from === LAST_RUN ? spelled(it.text).replace(`From ${LAST_RUN}`, "Its last run said")
   : spelled(it.text);
 /** Who the answer of an automation's last run is from, in what Servo writes down. */
 const LAST_RUN = "last-run";
-const isBad = (it: Servo.Block) =>
+export const isBad = (it: Servo.Block) =>
   (it.kind === "command" || it.kind === "shell") && (it.ran === "failed" || it.ran === "refused");
 
 /** The pictures that it took. */
@@ -373,6 +374,8 @@ export const RowView = memo(
     switch (block.kind) {
       case "user": {
         const request = at.requestOf(block.queue_id, row.order);
+        const told = at.toldTo(block);
+        if (told) return <TaskCard info={told} block={block} />;
         const undo = canUndo ? () => at.openUndo(block.message) : undefined;
         if (request) return <FixCard request={request} at={at} order={block.order} undo={undo} />;
         return <Message at={at} known={known} text={typedIn(block.message)} open={(it) => at.opens(it)} nameOf={(tag) => at.markedAs(tag, row.order)} block={beside ? { ...block, beside } : block} order={block.order} pictures={at.pictures} undo={undo} />;

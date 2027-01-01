@@ -521,10 +521,7 @@ fn place(run: &Run, at: usize) -> String {
         )
     };
     if stage.lanes.len() > 1 {
-        // One that waits for a repair is not done with.
-        let ended = stage.lanes.iter().filter(|lane| {
-            is_over(lane.state) && (lane.state != Progress::Failed || lane.passed_over)
-        });
+        let ended = stage.lanes.iter().filter(|lane| lane.is_done());
         return format!("{name} {} of {}", ended.count(), stage.lanes.len());
     }
     let mut rounds = stage.lanes.iter().filter_map(|lane| lane.tries.last());

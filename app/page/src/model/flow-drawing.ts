@@ -139,7 +139,11 @@ export function runOf(run: Servo.WorkflowRun): Part[] {
     const trees = treeOf(inside.map((it) => ({ ...it, depth: it.depth - 1 })));
     const done = step.entries ? `, ${step.entries.ended} of ${step.entries.all} done` : "";
     const isInRows = !!step.entries || step.kind === "together";
-    const rows = isInRows ? trees.map((one) => leaves([one]).map((it) => box(it, step.entries ? one.it.input ?? "" : ""))) : [leaves(trees).map((it) => box(it))];
+    // What an early end left out never came to be, so all of it is one box.
+    const left = step.entries ? trees.filter((one) => leaves([one]).every((it) => it.state === "left_out")) : [];
+    const isMany = left.length > 1;
+    const rows = isInRows ? trees.filter((one) => !isMany || !left.includes(one)).map((one) => leaves([one]).map((it) => box(it, step.entries ? one.it.input ?? "" : ""))) : [leaves(trees).map((it) => box(it))];
+    if (isMany) rows.push([{ name: `${left.reduce((sum, { it }) => sum + (it.many ?? 1), 0)} more`, note: "Left out", kind: step.kind, sign: "off" }]);
     const isBack = !!planned && "rows" in planned && planned.repeats;
     return { name: step.name, note: `${planned && "rows" in planned ? planned.note : ""}${done}`.replace(/^, /u, ""), rows, repeats: isBack && !isInRows, sign };
   });
@@ -157,12 +161,15 @@ export function briefOf(run: Servo.WorkflowRun): Part[] {
     const [steps = []] = planned && "rows" in planned ? planned.rows : [];
     const all = leaves(treeOf(inside.map((it) => ({ ...it, depth: it.depth - 1 }))));
     const { ended, all: count } = step.entries;
+    const isAll = !["live", "wait"].includes(signOf(step));
     const row = steps.map((box): Box => {
       const own = all.filter((it) => it.name === box.name && it.id != null);
       const by = (...signs: Sign[]) => own.findLast((it) => signs.includes(signOf(it)));
       const now = by("bad") ?? by("need") ?? by("live");
       const at = now ?? by("ok") ?? own.at(-1);
-      const isOver = own.length > 0 && (ended === count || own.filter((it) => ["ok", "off"].includes(signOf(it))).length === count);
+      // A group that is over has no step that still waits, however many of its entries were left out.
+      if (isAll && !now && !by("ok")) return { ...box, sign: "off", id: at?.id ?? undefined, also: own.flatMap((it) => it.id ?? []) };
+      const isOver = own.length > 0 && (isAll || ended === count || own.filter((it) => ["ok", "off"].includes(signOf(it))).length === count);
       const sign = now ? signOf(now) : isOver ? signOf(at!) : "wait";
       return { ...box, sign, id: at?.id ?? undefined, also: own.flatMap((it) => (it.id ? [it.id] : [])) };
     });

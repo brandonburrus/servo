@@ -894,7 +894,7 @@ impl Fold {
                 asked.agent.clone_from(agent);
                 let text = line(&asked.question);
                 let before = self.entries.last().map(|entry| entry.order);
-                let order = self.ask(BlockKind::Question(asked), text);
+                let order = self.ask(BlockKind::Question(Box::new(asked)), text);
                 if let Some(asks) = self.workflow_asks.as_mut()
                     && Some(asks.last) == before
                 {

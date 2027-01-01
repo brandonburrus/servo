@@ -1,11 +1,12 @@
 //! The title a listing shows for a session.
 //!
-//! A session's title is the first line of its first message until a person names
-//! it. Both end up the same shape, so a listing never has to know which it is
+//! A session's title is the first line of its first message, or the workflow that it
+//! began with, until a person names it. Both end up the same shape, so a listing never has to know which it is
 //! showing: one line, no longer than [`TITLE_CHARS`].
 
 use std::fmt;
 
+use servo_agent_plugin_sdk::protocol::WorkflowNews;
 use servo_agent_plugin_sdk::{ContentPart, EventPayload, display_safe, outside_words, safe_string};
 
 /// The longest title a listing shows, in characters.
@@ -77,7 +78,7 @@ pub(crate) fn first_text(content: &[ContentPart]) -> Option<String> {
 }
 
 /// Take in what an event says about the title. `named` is whether a person chose the
-/// one in force, which a generated name never replaces, whichever landed first.
+/// one in force, by its name or by the workflow that they started, which a generated name never replaces, whichever landed first.
 pub(crate) fn retitle(title: &mut Option<String>, named: &mut bool, payload: &EventPayload) {
     match payload {
         EventPayload::UserMessage { content, .. } if title.is_none() => {
@@ -101,8 +102,39 @@ pub(crate) fn retitle(title: &mut Option<String>, named: &mut bool, payload: &Ev
             }
             *named |= !*generated;
         }
+        // The owner chose it, so what they write once it runs is not what the session is called by.
+        EventPayload::PluginEvent { plugin, kind, data } if title.is_none() => {
+            let name = WorkflowNews::read(plugin, kind, data).and_then(|news| workflow(&news));
+            *named |= name.is_some();
+            *title = name;
+        }
         _ => {}
     }
+}
+
+/// What a session is called that began with this start of a workflow: its name, and what it
+/// was given first, such as `Convert: src/jobs`.
+fn workflow(news: &WorkflowNews) -> Option<String> {
+    let (name, inputs) = match news {
+        WorkflowNews::Asked {
+            workflow, inputs, ..
+        } => (workflow, inputs.as_slice()),
+        WorkflowNews::Started { workflow, .. } => (workflow, [].as_slice()),
+        _ => return None,
+    };
+    let words = name.split(['-', '_']).filter(|word| !word.is_empty());
+    let words = words.map(|word| {
+        let mut letters = word.chars();
+        let first = letters.next().into_iter().flat_map(char::to_uppercase);
+        first.chain(letters).collect::<String>()
+    });
+    let mut text = words.collect::<Vec<_>>().join(" ");
+    if let Some(given) = inputs.iter().find(|given| !given.value.trim().is_empty()) {
+        text = format!("{text}: {}", given.value);
+    }
+    let text = display_safe(&text);
+    let first = text.lines().find(|line| !line.trim().is_empty())?.trim();
+    Some(shorten(first))
 }
 
 #[cfg(test)]

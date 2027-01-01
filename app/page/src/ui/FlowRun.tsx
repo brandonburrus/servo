@@ -2,19 +2,22 @@ import type * as Servo from "servo-protocol";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import { SIZES, briefOf, kindName, runOf, signName } from "../model/flow-drawing";
+import { type Held, isShown, kindOf, tookOf } from "../model/rows";
 import { type FlowRun, type Top, canResume, isLive, farOf, limitOf, micros, signOf, stateOf, topsOf } from "../model/flow-run";
 import { flowTitle } from "../model/flows";
 import type { Place } from "../model/place";
 import { short, spelled } from "../model/seen";
 import { useStore } from "../model/store";
-import { clock, sentence, took } from "../model/words";
+import { clock, lined, sentence, took } from "../model/words";
 import { useBelow } from "./below";
 import { ComingText } from "./Coming";
-import { Dot, FlowDiagram, KindIcon } from "./FlowDiagram";
-import { Icon, SpaceIcon } from "./icons";
+import { Dot, FlowDiagram, KindIcon, signClass } from "./FlowDiagram";
+import { Icon, SpaceIcon, WorkIcon } from "./icons";
 import { FlowIcon, Used, Wrong, once } from "./OwnPages";
 import { Rich } from "./Rich";
+import { ToldText } from "./TaskCard";
 import { useMenuKeys } from "./RowMenu";
+import { Clock, isBad, nameOf } from "./Rows";
 
 const costOf = (run: Servo.WorkflowRun) => (run.cost_micros == null ? "" : micros(run.cost_micros));
 
@@ -57,22 +60,30 @@ function Strip({ it: { step, sign, inside } }: { it: Top }) {
   const { entries } = step;
   const part = sign === "ok" || sign === "need" ? 1 : sign === "wait" || sign === "off" ? 0 : entries ? entries.ended / Math.max(1, entries.all) : 0.45;
   return (
-    <span className={`${sign} ${entries || inside.length > 2 ? "many" : ""}`}>
+    <span className={`${signClass(sign)} ${entries || inside.length > 2 ? "many" : ""}`}>
       <i><i style={{ width: `${part * 100}%` }} /></i>
       <span className="cut">{spelled(step.name)}{entries && <em>{entries.ended} of {entries.all}</em>}</span>
     </span>
   );
 }
 
-/** What runs, in the room over the message field while the panel does not show it. */
+/** What runs, in the room over the message field, for as long as it does. */
 export function FlowButton({ at, place }: { at: Conversation; place: Place }) {
   useStore(at);
-  const now = at.activity?.workflow;
-  const isShown = !!now && !(at.isPanelOpen && at.panelTab === "Workflow");
-  if (!isShown) return null;
+  const now = at.activity?.workflow ?? null;
+  // While it fades out it keeps its last words.
+  const last = useRef(now);
+  if (now) last.current = now;
+  const it = last.current;
   return (
-    <button type="button" className="glass fl-pill in" title="Show the workflow" onClick={() => place.toTab("Workflow")}>
-      <FlowIcon size={14} /><b className="fl-n">{flowTitle(now.name)}</b><span>{now.at?.waits ? "Needs you" : now.at ? farOf(spelled(now.at.step)) : "Getting ready"}</span>
+    <button type="button" className="glass agents" data-on={!!now} inert={!now} title="Show the workflow" onClick={() => place.toTab("Workflow")}>
+      {it && (
+        <>
+          {it.at?.waits ? <i className="dot" role="img" aria-label="Needs you" /> : <FlowIcon size={14} />}
+          <b>{flowTitle(it.name)}</b>{it.at?.waits ? "Needs you" : it.at ? farOf(spelled(it.at.step)) : "Getting ready"}
+          {!it.at?.waits && <Icon of="SPIN" />}
+        </>
+      )}
     </button>
   );
 }
@@ -188,8 +199,8 @@ function linesOf(run: Servo.WorkflowRun): Line[] {
       const own = steps.filter((it) => it.id != null);
       const now = own.find((it) => it.needs_repair) ?? own.findLast((it) => ["live", "need"].includes(signOf(it))) ?? own.find((it) => signOf(it) !== "ok") ?? own.at(-1) ?? of;
       const isOver = of.state === "finished";
-      const sort = now.needs_repair || now.state === "failed" ? `${now.name} failed` : isOver || signOf(of) === "wait" ? "" : now === of ? "" : now.name;
-      return line(now === of ? of : { ...now, state: isOver ? "finished" : now.state }, `${at} ${n}`, true, { name: of.many ? `${of.many} more` : of.input ?? of.name, note: sort, end: time(of) });
+      const sort = of.state === "left_out" ? "Left out" : now.needs_repair || now.state === "failed" ? `${now.name} failed` : isOver || signOf(of) === "wait" ? "" : now === of ? "" : now.name;
+      return line(now === of ? of : { ...now, state: isOver ? "finished" : of.state === "left_out" ? "left_out" : now.state }, `${at} ${n}`, true, { name: of.many ? `${of.many} more` : of.input ?? of.name, note: sort, end: time(of) });
     })];
   });
 }
@@ -215,8 +226,36 @@ function Tree({ at, flow, run, open }: { open: (agent: string) => void; at: Conv
   );
 }
 
-/** What a step gave has a value on each line, which stays so. */
-const Gave = ({ text }: { text: string }) => <Rich text={text.replace(/(?<!\n)\n(?!\n)/gu, "  \n")} />;
+/** So much of what an agent does is shown beside its step. */
+const LATELY = 6;
+const isDoing = ({ block }: Held) => isShown(block) && (block.kind === "reply" || kindOf(block) !== null);
+
+/** What the agent of a step did last, as its own conversation has it, and what it does now. */
+function Lately({ at, agent: id }: { at: Conversation; agent: string }) {
+  const agent = useStore(at.agent(id)!);
+  const transcript = useStore(agent.transcript);
+  useEffect(() => at.watches(agent), [at, agent]);
+  const all = transcript.loaded.filter(isDoing);
+  if (!all.length) return agent.isLoaded ? <div className="paper"><span className="dim">Nothing to see yet.</span></div> : <ComingText label="Reading what it does" lines={3} />;
+  return (
+    <div className="paper fl-now">
+      {all.slice(-LATELY).map(({ block }) => {
+        if (block.kind === "reply") return <div key={block.id} className="fl-says"><Rich text={block.markdown} isLive={block.state === "live"} /></div>;
+        const isLive = block.state === "live";
+        const took = tookOf(block);
+        return (
+          <div key={block.id} className={`fl-did ${isLive ? "on" : isBad(block) ? "bad" : ""}`} title={block.kind === "command" ? spelled(block.command) : undefined}>
+            {isLive ? <Icon of="SPIN" /> : <WorkIcon kind={kindOf(block)!} />}
+            <span className="cut">{isLive && block.kind === "thought" ? "Thinking" : nameOf(block)}</span>
+            {isLive ? <Clock since={block.at} /> : took !== null && <span className="t">{shortly(took)}</span>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+const Gave = ({ text }: { text: string }) => <Rich text={lined(text)} />;
 
 /** What the step does now or did, and what the owner can do about it. */
 function Look({ at, flow, step, open, isBeside = false }: { open: (agent: string) => void; at: Conversation; flow: FlowRun; step: Servo.RunStep; isBeside?: boolean }) {
@@ -233,9 +272,9 @@ function Look({ at, flow, step, open, isBeside = false }: { open: (agent: string
   const agent = step.agent ? at.agents.find((it) => it.id === step.agent) : null;
   return (
     <div className="fl-look">
-      {!known && !waits ? <ComingText label="Reading the step" lines={2} /> : (
+      {agent && isAtWork && !isCode ? <Lately key={agent.id} at={at} agent={agent.id} /> : !known && !waits ? <ComingText label="Reading the step" lines={2} /> : isBeside && !said && !waits && known?.gave ? null : (
         <div className={`paper ${isCode ? "code" : ""}`}>
-          {said || <span className="dim">{waits ?? (known?.why ? "It said nothing before it failed." : isAtWork ? "Nothing to see yet." : "It said nothing.")}</span>}
+          {said || <span className="dim">{waits ?? (known?.why ? "It said nothing before it failed." : isAtWork ? "Nothing to see yet." : signOf(step) === "off" && !step.started_at_ms ? "It did not run." : "It said nothing.")}</span>}
         </div>
       )}
       {known?.why && <Wrong of={spelled(sentence(known.why))} />}
@@ -262,7 +301,7 @@ function Beside({ at, flow, step, open }: { open: (agent: string) => void; at: C
       <h3><span className="fl-k"><KindIcon of={step.kind} size={16} /></span><span className="cut">{spelled(step.name)}{step.input ? `: ${spelled(step.input)}` : ""}</span></h3>
       <p className="fl-sum"><span>{kindName(step.kind)}, {signName(step).toLowerCase()}</span></p>
       <Look at={at} flow={flow} step={step} open={open} isBeside />
-      {known?.task && <><h4>What it was told</h4><div className="fl-task"><Rich text={known.task} /></div></>}
+      {known?.task && <><h4>{step.kind === "ask" ? "What it asked" : "What it was told"}</h4><div className="fl-task fl-told"><ToldText text={step.kind === "ask" ? lined(known.task) : known.task} most={320} /></div></>}
       {known?.gave && <><h4>What it gave</h4><div className="fl-task"><Gave text={known.gave} /></div></>}
     </aside>
   );
