@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::Denial;
+use servo_agent_plugin_sdk::Denial;
 
 /// Refusals kept until their spawn asks. Successful commands never ask, so the
 /// oldest are dropped past this.

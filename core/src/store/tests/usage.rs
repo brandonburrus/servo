@@ -1,8 +1,8 @@
 use std::os::unix::fs::PermissionsExt as _;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::usage_file;
-use servo_agent_sdk::{EVENTS_FILE, SESSION_USAGE_FILE};
+use servo_agent_plugin_sdk::usage_file;
+use servo_agent_plugin_sdk::{EVENTS_FILE, SESSION_USAGE_FILE};
 
 use super::*;
 

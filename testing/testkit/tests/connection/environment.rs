@@ -1,7 +1,7 @@
 //! What the commands of a session have of the environment of whoever is attached to it.
 
 use serde_json::json;
-use servo_agent_sdk::protocol::connection::SurfaceEnv;
+use servo_agent_plugin_sdk::protocol::connection::SurfaceEnv;
 
 use super::agents::Tree;
 use super::remote::eventually;

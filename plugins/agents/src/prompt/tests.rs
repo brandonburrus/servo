@@ -1,4 +1,4 @@
-use servo_agent_sdk::ProgramPlace;
+use servo_agent_plugin_sdk::ProgramPlace;
 
 use super::*;
 use crate::definition::Definition;

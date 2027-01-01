@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use servo_agent_sdk::{GitHubMethod, GitHubProblem, GitHubRefusal, GitHubWriter, SecretValue};
+use servo_agent_plugin_sdk::{
+    GitHubMethod, GitHubProblem, GitHubRefusal, GitHubWriter, SecretValue,
+};
 use tokio::sync::Mutex;
 
 use crate::account::Account;

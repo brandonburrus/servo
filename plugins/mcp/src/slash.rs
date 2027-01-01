@@ -5,7 +5,7 @@ use std::result::Result as StdResult;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandActivity, CommandDoc, ConfigScope, Error, FrontendServices, NoticeKind, Result,
     SessionHandle, SlashCommand,
 };

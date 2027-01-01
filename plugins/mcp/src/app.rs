@@ -4,11 +4,11 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     McpArgument, McpCheckState, McpChecked, McpPrompt, McpResource, McpServerInfo, McpServerState,
     McpServers, McpTool,
 };
-use servo_agent_sdk::{Confinement, SecretsHandle, Warning};
+use servo_agent_plugin_sdk::{Confinement, SecretsHandle, Warning};
 use tokio::sync::oneshot;
 
 use crate::admin::{PROBE_TIMEOUT, in_use, login_by, page};
@@ -123,7 +123,7 @@ async fn check_over(
                 disabled: false,
                 ..def
             },
-            scope: servo_agent_sdk::ConfigScope::User,
+            scope: servo_agent_plugin_sdk::ConfigScope::User,
             file: std::path::PathBuf::new(),
             default_cwd: Some(cwd.to_path_buf()),
             approved: true,

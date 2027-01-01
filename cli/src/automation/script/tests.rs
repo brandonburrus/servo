@@ -120,7 +120,7 @@ fn a_program_that_became_another_one_does_not_run() {
 /// Passes without trying where there is none, unless `SERVO_TEST_BUBBLEWRAP` says otherwise.
 #[test]
 fn a_sandbox_holds_a_script_to_what_it_was_given() {
-    use servo_agent_sdk::RunHost as _;
+    use servo_agent_plugin_sdk::RunHost as _;
 
     /// What the first line of a script leads to, and how to say in it that `$READ` can be read,
     /// that `$KEPT` can be written, and what `$URL` answers.

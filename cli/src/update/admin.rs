@@ -4,7 +4,7 @@ use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use servo_agent_core::{LoadedConfig, ProjectConfigPolicy, written_config_key};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AutoUpdates, ConfigAdmin as _, Error, Result, UpdateAdmin, UpdateCheck, Warning,
 };
 

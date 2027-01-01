@@ -1,4 +1,4 @@
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Capabilities, Denial, GrantRequest, PermissionMode, PermissionVerdict, QuestionRequest,
     QuestionStep,
 };
@@ -125,8 +125,8 @@ fn where_a_line_runs_and_who_asks_is_said() {
     let mut asked = permission_of("make", Vec::new());
     asked.rerun = true;
     asked.unreadable = Some("a quote is open".to_owned());
-    asked.agent = Some(servo_agent_sdk::AskingAgent::new("2", "docs [x]"));
-    let shell = servo_agent_sdk::AskingShell::new("dev", "/work", vec!["PATH".to_owned()]);
+    asked.agent = Some(servo_agent_plugin_sdk::AskingAgent::new("2", "docs [x]"));
+    let shell = servo_agent_plugin_sdk::AskingShell::new("dev", "/work", vec!["PATH".to_owned()]);
     asked.shell = Some(shell);
     let question = permission(&asked);
     assert_eq!(question.title, "Run this command again?");

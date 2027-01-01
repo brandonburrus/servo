@@ -8,8 +8,8 @@
 use std::sync::{Arc, OnceLock};
 
 use futures::FutureExt as _;
-use servo_agent_sdk::protocol::connection::Interrupt;
-use servo_agent_sdk::{EventPayload, Result, TurnId};
+use servo_agent_plugin_sdk::protocol::connection::Interrupt;
+use servo_agent_plugin_sdk::{EventPayload, Result, TurnId};
 use tokio::sync::watch;
 
 use super::{RemoteSession, Seen};

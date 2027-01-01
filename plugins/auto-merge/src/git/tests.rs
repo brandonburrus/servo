@@ -228,7 +228,7 @@ async fn commits_of_the_project_are_unpacked_with_the_sign_in() {
 
 #[test]
 fn a_login_is_not_used_where_the_session_can_write() {
-    use servo_agent_sdk::{Executor as _, ExecutorInfo, ProcessExecutor};
+    use servo_agent_plugin_sdk::{Executor as _, ExecutorInfo, ProcessExecutor};
     let folder = tempfile::tempdir().expect("a folder");
     let root = folder.path().canonicalize().expect("a path");
     let program = root.join("helper");

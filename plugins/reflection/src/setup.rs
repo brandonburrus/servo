@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, ConfigAdmin, ConfigApplied,
     FrontendServices, ModelRef, OpenPage, OwnChoice, OwnRequest, Page, PageAction, PageAnswer,
     PageChoice, PageField, PageKey, PagePart, PageQuestion, Result, Role, SessionHandle, Sheet,
@@ -332,7 +332,7 @@ impl Setup<'_> {
 
     /// A model from the list that `/model` shows, that reflection could use.
     async fn any_model(&self) -> Said<Option<String>> {
-        let said = |error: servo_agent_sdk::Error| error.to_string();
+        let said = |error: servo_agent_plugin_sdk::Error| error.to_string();
         let mut offers = self.session.models(false).await.map_err(said)?;
         offers.current = self.settings.model.clone().unwrap_or_default();
         offers.role = Some(TITLE.to_owned());

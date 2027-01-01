@@ -16,12 +16,12 @@ use async_trait::async_trait;
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt as _, StreamExt as _};
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::protocol::connection::{
     ActOnPage, Aside, AskOnPage, Call, CancelSlash, ChangePage, CloseAside, Complete, FindInPage,
     ModelPicked, PageAnswered, PreviewAnswer, Print, ProviderChosen, ReadDetail, RunSlash,
     ShownContent, SlashEnded, SlashOutcome, SlashState,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AskResult, BrowserSource, CancellationToken, CommandActivity, CommandDoc, CommandSpec,
     Completion, EmptyResult, Error, FrontendServices, HelpSection, OpenPage, Page, PageAnswer,
     PagePart, PagePreview, PageQuestion, PageRow, PickResult, Result, SessionHandle, Sheet,

@@ -1,6 +1,6 @@
 use super::*;
 use crate::testing::{World, wish};
-use servo_agent_sdk::{Error, SummarizerReply};
+use servo_agent_plugin_sdk::{Error, SummarizerReply};
 
 fn goal(check: Option<&str>) -> Goal {
     let mut wish = wish("all tests pass");

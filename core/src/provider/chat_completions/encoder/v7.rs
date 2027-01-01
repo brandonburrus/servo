@@ -2,7 +2,7 @@
 //! answer must not carry the authority of the harness or of the system prompt.
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{ModelRequest, Result, WireRequest};
+use servo_agent_plugin_sdk::{ModelRequest, Result, WireRequest};
 
 use super::base::{self, Rules};
 

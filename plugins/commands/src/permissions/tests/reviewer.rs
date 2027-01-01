@@ -1,6 +1,6 @@
 //! Choosing the model that reviews, by the keys a person presses.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ConfiguredProvider, ModelPick, OfferedPrice, PageKey, ProviderAdded, ProviderAdmin,
     ProviderChecked, ProviderChoice, ProviderChoices, ProviderRemoved, ProviderSetup,
     ReviewerChoice, ReviewerChoices, SetupKey,
@@ -122,7 +122,7 @@ async fn choosing(
     let admin = Arc::new(admin);
     let mut fake = session(report);
     fake.current = Some(("anthropic".to_owned(), "large".to_owned()));
-    fake.offers = Some(servo_agent_sdk::ModelOffers::new(
+    fake.offers = Some(servo_agent_plugin_sdk::ModelOffers::new(
         "anthropic/large",
         Vec::new(),
     ));

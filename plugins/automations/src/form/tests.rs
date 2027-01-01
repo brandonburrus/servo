@@ -1,4 +1,4 @@
-use servo_agent_sdk::protocol::rpc::AutomationTrigger;
+use servo_agent_plugin_sdk::protocol::rpc::AutomationTrigger;
 
 use super::*;
 use crate::desk::tests::{Office, clock};

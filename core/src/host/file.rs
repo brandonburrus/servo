@@ -14,7 +14,7 @@ use std::time::SystemTime;
 
 use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
-use servo_agent_sdk::{RUN_DIR, SessionId};
+use servo_agent_plugin_sdk::{RUN_DIR, SessionId};
 
 use super::record::{HOST_SCHEMA, HostRecord, HostState, LINE_CHARS, Undecoded, one_line};
 use super::{lock_at, temp_beside, temp_target};

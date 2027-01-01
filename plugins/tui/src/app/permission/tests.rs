@@ -1,4 +1,4 @@
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, CallId, Capabilities,
     CommittedPayload, Denial, Escalation, Event, PermissionAccess, PermissionAnswer,
     PermissionCause, PermissionDecision, PermissionId, PermissionItem, PermissionMode,
@@ -12,7 +12,7 @@ use crate::held::Ahead;
 use crate::history::History;
 use crate::leaving::{Going, Leaving};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
-use servo_agent_sdk::TranscriptVerbosity;
+use servo_agent_plugin_sdk::TranscriptVerbosity;
 
 pub(crate) fn app() -> App {
     let mut app = App::new("a/model".to_owned(), History::at(None));
@@ -544,7 +544,7 @@ fn an_approval_comes_first_then_a_permission_then_an_owner_question() {
         multiple: false,
         allow_blank: false,
         own_words: false,
-        look: servo_agent_sdk::QuestionLook::default(),
+        look: servo_agent_plugin_sdk::QuestionLook::default(),
         page: None,
         agent: None,
         steps: Vec::new(),
@@ -1338,7 +1338,7 @@ fn a_refused_call_says_what_was_refused_and_by_what() {
     let told = "Not run: the user refused `git push origin main`: use the fork.";
     app.apply(event(CommittedPayload::ToolVetoed {
         call_id: "call_1".into(),
-        plugin: servo_agent_sdk::PERMISSIONS_ID.to_owned(),
+        plugin: servo_agent_plugin_sdk::PERMISSIONS_ID.to_owned(),
         reason: reason.to_owned(),
         content: Some(told.to_owned()),
     }));
@@ -1758,7 +1758,7 @@ fn agents_question(id: &str, agent: &str, call: &str, question: &str) -> StreamI
         multiple: false,
         allow_blank: false,
         own_words: false,
-        look: servo_agent_sdk::QuestionLook::default(),
+        look: servo_agent_plugin_sdk::QuestionLook::default(),
         page: None,
         agent: Some(AskingAgent::new(agent, "researcher")),
         steps: Vec::new(),
@@ -1827,7 +1827,10 @@ fn an_agents_question_and_the_turn_leave_each_other_alone() {
     app.status = crate::app::Status::Working;
     assert_eq!(
         ctrl(&mut app, 'c'),
-        Action::ResolveQuestion("q_1".into(), servo_agent_sdk::QuestionReply::Cancelled)
+        Action::ResolveQuestion(
+            "q_1".into(),
+            servo_agent_plugin_sdk::QuestionReply::Cancelled
+        )
     );
     assert!(app.status.busy());
     assert_eq!(app.agents_asking(), 0);
@@ -1840,7 +1843,7 @@ fn a_settled_question_of_an_agent_is_taken_down_while_it_waits() {
     app.apply(agents_question("q_1", "2", "call_1", "Go on?"));
     app.apply(event(CommittedPayload::QuestionResolved {
         question_id: "q_1".into(),
-        outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
+        outcome: servo_agent_plugin_sdk::QuestionOutcome::Cancelled,
         said: None,
     }));
     assert!(app.agent_asks.is_empty());
@@ -1866,7 +1869,7 @@ fn each_question_is_kept_while_the_person_reads() {
 
     app.apply(event(CommittedPayload::QuestionResolved {
         question_id: QuestionId::from("q_1"),
-        outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
+        outcome: servo_agent_plugin_sdk::QuestionOutcome::Cancelled,
         said: None,
     }));
     drawn(&mut app, 110, 24);

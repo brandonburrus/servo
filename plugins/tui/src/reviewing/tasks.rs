@@ -5,8 +5,8 @@
 
 use ratatui::style::Modifier;
 use ratatui::text::Span;
-use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::protocol::{PlanItem, PlanTask, TaskChange, TaskState};
+use servo_agent_plugin_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::protocol::{PlanItem, PlanTask, TaskChange, TaskState};
 
 use crate::markdown::{self, Chrome};
 use crate::pager::wrap;

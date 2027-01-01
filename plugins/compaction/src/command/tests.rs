@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ContextInfo, CreateOpts, EndReason, ForkOpts, Forked, HookOutcome, ListFilter, Listing, Opened,
     PickItem, PluginAdmin, PluginConfig, PluginListing, PluginToggle, ResumeOpts, Sessions,
     SettingEditReport, SwitchTo, Switched,

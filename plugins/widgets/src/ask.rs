@@ -1,8 +1,8 @@
 //! Asks the owner whether a widget may be on, with everything that it may do.
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::{QuestionLine, QuestionPage, QuestionSection};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{QuestionLine, QuestionPage, QuestionSection};
+use servo_agent_plugin_sdk::{
     QuestionReply, QuestionRequest, Result, SessionOps, WidgetColor, WidgetPiece, WidgetPlace,
     WidgetRow,
 };

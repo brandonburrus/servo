@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
-use servo_agent_sdk::{DictationEvent, Role};
+use servo_agent_plugin_sdk::{DictationEvent, Role};
 
 use crate::app::{Action, App};
 use crate::keymap::{Context, KeyAction, Keymap};

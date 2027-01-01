@@ -1,8 +1,10 @@
 use crate::version::VERSION as SERVO_VERSION;
 use async_trait::async_trait;
 use servo_agent_core::{EventSink, PluginSettings, SCHEMA_VERSION, TELEMETRY_WARNING_CODE};
-use servo_agent_sdk::{ApprovalBy, BlobRef, PermissionDecision, SessionId, Sha256Hex, TurnReason};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
+    ApprovalBy, BlobRef, PermissionDecision, SessionId, Sha256Hex, TurnReason,
+};
+use servo_agent_plugin_sdk::{
     ChildSpec, Command, CommandFilter, CommandIo, CommandSpec, Invocation, Manifest, ModelRole,
     PluginConfig, RegisteredCommand, Registry,
 };
@@ -15,12 +17,12 @@ struct RecordingSink(Mutex<Vec<Event>>);
 
 struct TestRedactor;
 
-impl servo_agent_sdk::Redactor for TestRedactor {
+impl servo_agent_plugin_sdk::Redactor for TestRedactor {
     fn id(&self) -> &'static str {
         "test-redactor"
     }
 
-    fn redact(&self, text: &str, known: &[String]) -> servo_agent_sdk::Redaction {
+    fn redact(&self, text: &str, known: &[String]) -> servo_agent_plugin_sdk::Redaction {
         let mut output = text.to_owned();
         let mut count = 0;
         for needle in known.iter().map(String::as_str) {
@@ -33,7 +35,7 @@ impl servo_agent_sdk::Redactor for TestRedactor {
                 output = output.replace(needle, "[redacted]");
             }
         }
-        servo_agent_sdk::Redaction::new(output, count)
+        servo_agent_plugin_sdk::Redaction::new(output, count)
     }
 }
 
@@ -120,7 +122,7 @@ fn child_startup_warnings_are_redacted_warning_events() {
 struct Hosts;
 
 #[async_trait]
-impl servo_agent_sdk::Plugin for Hosts {
+impl servo_agent_plugin_sdk::Plugin for Hosts {
     fn manifest(&self) -> Manifest {
         Manifest::new("hosts", "0.0.0", "hosts two commands, for a filter test")
     }
@@ -350,8 +352,8 @@ fn under_way(factory: &Factory, prompt: &[u8]) {
             keyed: Vec::new(),
             typed: None,
             drafted: false,
-            msg_id: servo_agent_sdk::MsgId::from(msg),
-            content: vec![servo_agent_sdk::ContentPart::Text {
+            msg_id: servo_agent_plugin_sdk::MsgId::from(msg),
+            content: vec![servo_agent_plugin_sdk::ContentPart::Text {
                 text: text.to_owned(),
             }],
             steered: false,
@@ -398,7 +400,7 @@ fn a_copy_has_the_parents_messages_and_its_prompt_byte_for_byte() {
             let (id, events, notes, _) = factory.open_agent(&recorded, None, &[]).expect("opened");
 
             assert_eq!(factory.prompt_of(&id, &events), "the parent's own prompt");
-            let said: Vec<String> = servo_agent_sdk::Transcript::from_events_ref(&events)
+            let said: Vec<String> = servo_agent_plugin_sdk::Transcript::from_events_ref(&events)
                 .entries()
                 .iter()
                 .map(|entry| entry.message.text())
@@ -440,7 +442,7 @@ fn an_agent_that_cannot_run_as_asked_is_refused_before_it_is_queued() {
         &[("CHILD_TEST_KEY", "k")],
         |root| {
             let factory = Factory::new(root);
-            let effort = servo_agent_sdk::ReasoningEffort::parse("high").expect("a level");
+            let effort = servo_agent_plugin_sdk::ReasoningEffort::parse("high").expect("a level");
             for (spec, why) in [
                 (ChildSpec::new("t").with_model("nowhere/m"), "nowhere"),
                 (ChildSpec::new("t").with_cwd("missing"), "does not exist"),
@@ -529,7 +531,7 @@ fn a_childs_filter_can_only_narrow_what_its_parent_hosts() {
 struct External;
 
 #[async_trait]
-impl servo_agent_sdk::Plugin for External {
+impl servo_agent_plugin_sdk::Plugin for External {
     fn manifest(&self) -> Manifest {
         Manifest::new("external", "0.0.0", "hosts one external command")
     }
@@ -661,7 +663,7 @@ fn new_session(cwd: &str) -> NewSession {
 /// spec is recorded by the session that spawned the one below it, `None`
 /// recording no spawn at all.
 fn lineage(
-    specs: Vec<Option<servo_agent_sdk::ChildSpawnSpec>>,
+    specs: Vec<Option<servo_agent_plugin_sdk::ChildSpawnSpec>>,
 ) -> (
     tempfile::TempDir,
     SessionStore,
@@ -685,7 +687,7 @@ fn lineage(
         if let Some(spec) = spec {
             spawner.commit(CommittedPayload::ChildSpawned {
                 child_id: id.clone(),
-                kind: servo_agent_sdk::ChildKind::Child,
+                kind: servo_agent_plugin_sdk::ChildKind::Child,
                 spec,
                 agent_id: None,
             });
@@ -698,7 +700,7 @@ fn lineage(
 }
 
 fn spawned(
-    spec: Option<servo_agent_sdk::ChildSpawnSpec>,
+    spec: Option<servo_agent_plugin_sdk::ChildSpawnSpec>,
 ) -> (tempfile::TempDir, SessionStore, SessionMeta) {
     let (root, store, meta, open) = lineage(vec![spec]);
     drop(open);
@@ -708,8 +710,8 @@ fn spawned(
 #[test]
 fn a_resumed_child_keeps_the_filter_it_was_spawned_under() {
     let (_root, store, child) = spawned(Some(
-        servo_agent_sdk::ChildSpawnSpec::new("go").with_commands(
-            servo_agent_sdk::CommandFilter::Only(vec!["delegate".to_owned()]),
+        servo_agent_plugin_sdk::ChildSpawnSpec::new("go").with_commands(
+            servo_agent_plugin_sdk::CommandFilter::Only(vec!["delegate".to_owned()]),
         ),
     ));
     assert_eq!(
@@ -729,10 +731,12 @@ fn a_resumed_grandchild_keeps_what_its_ancestors_withheld() {
     // asked-for set narrowed by the `only delegate` its parent was spawned
     // under, so restoring the one filter would hand it back `hello`.
     let (_root, store, grandchild, _open) = lineage(vec![
-        Some(servo_agent_sdk::ChildSpawnSpec::new("go").with_commands(
-            servo_agent_sdk::CommandFilter::Only(vec!["delegate".to_owned()]),
-        )),
-        Some(servo_agent_sdk::ChildSpawnSpec::new("go")),
+        Some(
+            servo_agent_plugin_sdk::ChildSpawnSpec::new("go").with_commands(
+                servo_agent_plugin_sdk::CommandFilter::Only(vec!["delegate".to_owned()]),
+            ),
+        ),
+        Some(servo_agent_plugin_sdk::ChildSpawnSpec::new("go")),
     ]);
     assert_eq!(
         resumed_names(
@@ -752,7 +756,7 @@ fn a_resumed_child_keeps_the_grant_its_spawn_settled_on() {
     // config hosts both, and reading the filter instead of the grant would give
     // the child everything the workspace it was started in refused it.
     let (_root, store, child) = spawned(Some(
-        servo_agent_sdk::ChildSpawnSpec::new("go").with_granted(Vec::new()),
+        servo_agent_plugin_sdk::ChildSpawnSpec::new("go").with_granted(Vec::new()),
     ));
     assert_eq!(
         resumed_names(
@@ -765,7 +769,7 @@ fn a_resumed_child_keeps_the_grant_its_spawn_settled_on() {
     );
 
     let (_root, store, child) = spawned(Some(
-        servo_agent_sdk::ChildSpawnSpec::new("go").with_granted(vec!["delegate".to_owned()]),
+        servo_agent_plugin_sdk::ChildSpawnSpec::new("go").with_granted(vec!["delegate".to_owned()]),
     ));
     assert_eq!(
         resumed_names(
@@ -785,8 +789,8 @@ fn a_resumed_child_is_read_while_the_session_that_spawned_it_is_running() {
     // through that lock: a child resuming on its own, with its parent up, is
     // the ordinary case, not a race to win.
     let (_root, store, child, open) = lineage(vec![Some(
-        servo_agent_sdk::ChildSpawnSpec::new("go").with_commands(
-            servo_agent_sdk::CommandFilter::Only(vec!["delegate".to_owned()]),
+        servo_agent_plugin_sdk::ChildSpawnSpec::new("go").with_commands(
+            servo_agent_plugin_sdk::CommandFilter::Only(vec!["delegate".to_owned()]),
         ),
     )]);
     assert!(
@@ -806,8 +810,8 @@ fn a_resumed_child_is_read_while_the_session_that_spawned_it_is_running() {
 #[test]
 fn a_resumed_child_keeps_the_base_prompt_it_was_spawned_with() {
     let (_root, store, child) = spawned(Some(
-        servo_agent_sdk::ChildSpawnSpec::new("go")
-            .with_commands(servo_agent_sdk::CommandFilter::Only(vec![
+        servo_agent_plugin_sdk::ChildSpawnSpec::new("go")
+            .with_commands(servo_agent_plugin_sdk::CommandFilter::Only(vec![
                 "delegate".to_owned(),
             ]))
             .with_system_prompt("be brief"),
@@ -827,8 +831,8 @@ fn a_resumed_child_keeps_the_base_prompt_it_was_spawned_with() {
 #[test]
 fn a_resumed_child_spawned_without_tools_comes_back_without_them() {
     let (_root, store, child) = spawned(Some(
-        servo_agent_sdk::ChildSpawnSpec::new("go")
-            .with_commands(servo_agent_sdk::CommandFilter::Only(Vec::new()))
+        servo_agent_plugin_sdk::ChildSpawnSpec::new("go")
+            .with_commands(servo_agent_plugin_sdk::CommandFilter::Only(Vec::new()))
             .without_tools(),
     ));
     let resumed = resumed_child(&store, &child, &hosting())
@@ -837,8 +841,8 @@ fn a_resumed_child_spawned_without_tools_comes_back_without_them() {
     assert!(resumed.no_tools);
 
     let (_root, store, child) = spawned(Some(
-        servo_agent_sdk::ChildSpawnSpec::new("go").with_commands(
-            servo_agent_sdk::CommandFilter::Only(vec!["delegate".to_owned()]),
+        servo_agent_plugin_sdk::ChildSpawnSpec::new("go").with_commands(
+            servo_agent_plugin_sdk::CommandFilter::Only(vec!["delegate".to_owned()]),
         ),
     ));
     let resumed = resumed_child(&store, &child, &hosting()).unwrap().unwrap();
@@ -849,9 +853,10 @@ fn a_resumed_child_spawned_without_tools_comes_back_without_them() {
 /// them, and one started below another is not given the other's.
 #[test]
 fn a_resumed_child_keeps_the_limits_it_was_started_with() {
-    let limits = |requests| servo_agent_sdk::SpendLimits::default().with_requests(Some(requests));
+    let limits =
+        |requests| servo_agent_plugin_sdk::SpendLimits::default().with_requests(Some(requests));
     let spec = |requests| {
-        let mut spec = servo_agent_sdk::ChildSpawnSpec::new("go");
+        let mut spec = servo_agent_plugin_sdk::ChildSpawnSpec::new("go");
         spec.limits = limits(requests);
         Some(spec)
     };
@@ -867,8 +872,8 @@ fn a_resumed_child_keeps_the_limits_it_was_started_with() {
 #[test]
 fn a_resumed_child_spawned_without_a_base_prompt_takes_the_registered_one() {
     let (_root, store, child) = spawned(Some(
-        servo_agent_sdk::ChildSpawnSpec::new("go").with_commands(
-            servo_agent_sdk::CommandFilter::Only(vec!["delegate".to_owned()]),
+        servo_agent_plugin_sdk::ChildSpawnSpec::new("go").with_commands(
+            servo_agent_plugin_sdk::CommandFilter::Only(vec!["delegate".to_owned()]),
         ),
     ));
     let resumed = resumed_child(&store, &child, &hosting())
@@ -884,20 +889,20 @@ fn a_resumed_child_spawned_without_a_base_prompt_takes_the_registered_one() {
 #[test]
 fn a_fork_resumes_on_its_sources_commands_and_a_child_is_not_forked() {
     let (_root, store, child, open) = lineage(vec![Some(
-        servo_agent_sdk::ChildSpawnSpec::new("go").with_commands(
-            servo_agent_sdk::CommandFilter::Only(vec!["delegate".to_owned()]),
+        servo_agent_plugin_sdk::ChildSpawnSpec::new("go").with_commands(
+            servo_agent_plugin_sdk::CommandFilter::Only(vec!["delegate".to_owned()]),
         ),
     )]);
     let source = open.meta();
     let blob = open.write_blob(b"the prompt").expect("a prompt blob");
     let root = Emitter::resume_from(open.sink(Arc::new(DiscardEvents)), 2);
-    let turn = servo_agent_sdk::TurnId::from("turn_1");
+    let turn = servo_agent_plugin_sdk::TurnId::from("turn_1");
     root.commit(CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
         drafted: false,
-        msg_id: servo_agent_sdk::MsgId::from("msg_1"),
-        content: vec![servo_agent_sdk::ContentPart::Text {
+        msg_id: servo_agent_plugin_sdk::MsgId::from("msg_1"),
+        content: vec![servo_agent_plugin_sdk::ContentPart::Text {
             text: "hello".to_owned(),
         }],
         steered: false,
@@ -908,7 +913,7 @@ fn a_fork_resumes_on_its_sources_commands_and_a_child_is_not_forked() {
     });
     root.commit(CommittedPayload::TurnFinished {
         turn_id: turn,
-        reason: servo_agent_sdk::TurnReason::Completed,
+        reason: servo_agent_plugin_sdk::TurnReason::Completed,
         stopped_by: None,
     });
     drop(root);
@@ -983,8 +988,8 @@ fn a_resumed_child_whose_spawn_is_not_recorded_refuses_to_widen() {
 #[test]
 fn a_resumed_child_whose_spec_names_no_filter_refuses() {
     let (_root, store, child) = spawned(Some(
-        servo_agent_sdk::ChildSpawnSpec::new("go").with_commands(
-            servo_agent_sdk::CommandFilter::Only(vec!["delegate".to_owned()]),
+        servo_agent_plugin_sdk::ChildSpawnSpec::new("go").with_commands(
+            servo_agent_plugin_sdk::CommandFilter::Only(vec!["delegate".to_owned()]),
         ),
     ));
     let parent = child.parent_id.clone().expect("spawned child");
@@ -1041,7 +1046,7 @@ fn an_agent_under_a_limit_is_refused_while_budgeting_is_off() {
         &[("CHILD_TEST_KEY", "k")],
         |root| {
             let factory = Factory::new(root);
-            let limits = servo_agent_sdk::SpendLimits::default().with_requests(Some(3));
+            let limits = servo_agent_plugin_sdk::SpendLimits::default().with_requests(Some(3));
             let limited = ChildSpec::new("t").with_limits(limits);
             factory.prepare(&limited).expect("budgeting is on");
 
@@ -1060,8 +1065,8 @@ fn an_agent_under_a_limit_is_refused_while_budgeting_is_off() {
             let request = factory.request(&spec, &redaction, &[]);
             request.place.tree.configure(
                 &request.parent,
-                servo_agent_sdk::SpendCap::new(Some(9), None, None),
-                servo_agent_sdk::PriceTable::new(),
+                servo_agent_plugin_sdk::SpendCap::new(Some(9), None, None),
+                servo_agent_plugin_sdk::PriceTable::new(),
             );
             let error = factory
                 .runtime
@@ -1095,7 +1100,7 @@ fn a_child_brings_its_configs_limits_and_prices_to_the_tree() {
                     .iter()
                     .filter(|hook| {
                         hook.plugin() == "budgeting"
-                            && hook.point() != servo_agent_sdk::HookPoint::ModelResponse
+                            && hook.point() != servo_agent_plugin_sdk::HookPoint::ModelResponse
                     })
                     .count()
             };
@@ -1115,7 +1120,10 @@ fn a_child_brings_its_configs_limits_and_prices_to_the_tree() {
             let limits = tree.limits(&id);
             assert_eq!(limits.len(), 1);
             assert_eq!(limits[0].above, None);
-            assert_eq!(limits[0].source, servo_agent_sdk::LimitSource::Config);
+            assert_eq!(
+                limits[0].source,
+                servo_agent_plugin_sdk::LimitSource::Config
+            );
             assert_eq!(limits[0].cap.cost, Some(500_000_000_000));
         },
     );
@@ -1182,7 +1190,7 @@ impl Factory {
             policy: ProjectConfigPolicy::default(),
             overrides: Given::default(),
             headless: Arc::new(Mutex::new(
-                ApprovalReport::new(servo_agent_sdk::protocol::ApprovalPolicy::Never)
+                ApprovalReport::new(servo_agent_plugin_sdk::protocol::ApprovalPolicy::Never)
                     .with_asks(true),
             )),
             permissions: Arc::default(),
@@ -1396,7 +1404,7 @@ fn a_session_built_below_one_with_an_owner_asks_nobody() {
         &[("CHILD_TEST_KEY", "k")],
         |root| {
             let factory = Factory::new(root);
-            let manual = servo_agent_sdk::PermissionMode::Manual;
+            let manual = servo_agent_plugin_sdk::PermissionMode::Manual;
             factory.host.permissions.choose(manual).expect("a mode");
             let spec = ChildSpec::new("make it");
             let redaction = RedactionBoundary::new(None, None);

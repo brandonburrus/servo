@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 
 use serde_json::json;
-use servo_agent_sdk::{BrowserRow, MemoryBy, PageContent, ServiceHandle, Sheet};
+use servo_agent_plugin_sdk::{BrowserRow, MemoryBy, PageContent, ServiceHandle, Sheet};
 
 use super::*;
 use crate::kept::Shown;

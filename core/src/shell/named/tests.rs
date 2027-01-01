@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::connection::SurfaceEnv;
-use servo_agent_sdk::{ExecChild, Executor, ExecutorInfo, SpawnSpec};
+use servo_agent_plugin_sdk::protocol::connection::SurfaceEnv;
+use servo_agent_plugin_sdk::{ExecChild, Executor, ExecutorInfo, SpawnSpec};
 use tokio_util::sync::CancellationToken;
 
 use super::*;
@@ -446,7 +446,7 @@ impl Executor for Proxied {
         ExecutorInfo::new(true, "proxied")
     }
 
-    fn spawn(&self, mut spec: SpawnSpec) -> servo_agent_sdk::Result<Box<dyn ExecChild>> {
+    fn spawn(&self, mut spec: SpawnSpec) -> servo_agent_plugin_sdk::Result<Box<dyn ExecChild>> {
         let token = self.0.fetch_add(1, Ordering::Relaxed);
         spec.env
             .retain(|(name, _)| name != "HTTP_PROXY" && name != "GIVEN");

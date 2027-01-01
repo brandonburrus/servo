@@ -1,6 +1,6 @@
 //! Reading a command line and writing a table cell.
 
-use servo_agent_sdk::display_safe;
+use servo_agent_plugin_sdk::display_safe;
 
 /// The first whitespace-separated word of `text` and the rest of it, trimmed.
 pub(crate) fn first_word(text: &str) -> (&str, &str) {

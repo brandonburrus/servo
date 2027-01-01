@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use servo_agent_core::{EVENTS_FILE, SessionStore, fold, recovery};
-use servo_agent_sdk::{CommittedPayload, ContentPart, Event, MsgId, SessionId};
+use servo_agent_plugin_sdk::{CommittedPayload, ContentPart, Event, MsgId, SessionId};
 
 use common::{Scripted, created, fanout, long_log, resumed};
 

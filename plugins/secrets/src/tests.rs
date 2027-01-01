@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::{OwnerNeed, Plugin, PluginConfig, Registry, SecretValue};
+use servo_agent_plugin_sdk::{OwnerNeed, Plugin, PluginConfig, Registry, SecretValue};
 use tempfile::tempdir;
 
 use super::*;
@@ -48,15 +48,15 @@ fn register_contributes_one_store_one_redactor_and_four_hooks() {
     assert_eq!(contributions.hooks().len(), 4);
     assert_eq!(contributions.statuses().len(), 1);
     assert_eq!(contributions.statuses()[0].item().id(), "keychain");
-    let points: Vec<servo_agent_sdk::HookPoint> = contributions
+    let points: Vec<servo_agent_plugin_sdk::HookPoint> = contributions
         .hooks()
         .iter()
-        .map(servo_agent_sdk::RegisteredHook::point)
+        .map(servo_agent_plugin_sdk::RegisteredHook::point)
         .collect();
-    assert!(points.contains(&servo_agent_sdk::HookPoint::SessionStart));
-    assert!(points.contains(&servo_agent_sdk::HookPoint::UserMessage));
-    assert!(points.contains(&servo_agent_sdk::HookPoint::ModelRequest));
-    assert!(points.contains(&servo_agent_sdk::HookPoint::ToolAfter));
+    assert!(points.contains(&servo_agent_plugin_sdk::HookPoint::SessionStart));
+    assert!(points.contains(&servo_agent_plugin_sdk::HookPoint::UserMessage));
+    assert!(points.contains(&servo_agent_plugin_sdk::HookPoint::ModelRequest));
+    assert!(points.contains(&servo_agent_plugin_sdk::HookPoint::ToolAfter));
 }
 
 #[test]

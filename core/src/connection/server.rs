@@ -13,8 +13,8 @@ use futures::future::BoxFuture;
 use futures::stream::{BoxStream, Fuse, FuturesUnordered};
 use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
-use servo_agent_sdk::Widgets;
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::Widgets;
+use servo_agent_plugin_sdk::protocol::connection::{
     ActOnPage, AgentClosed, AgentViewed, Answer, Apply, AskForBrowser, AskSession, Attach,
     AttachmentId, Call, CancelSlash, ChangeViews, CheckGlob, CheckPermissions, ClientKind,
     CloseAside, Complete, Data, DeliveryKind, Departed, DropQueued, FindInPage, ForAgent,
@@ -27,11 +27,11 @@ use servo_agent_sdk::protocol::connection::{
     Steered, Stop, StopHandoff, StoredRequest, SurfaceEnv, TakeQueued, Taken, TellSession,
     UNKNOWN_METHOD, ViewClose, ViewOpen, WaitForSession, Welcome, WriteHandoff,
 };
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::protocol::connection::{
     BLOB_PART_MOST, BlobPart, PressWidget, ReadWidgetPage,
 };
-use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange, ViewMoment};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange, ViewMoment};
+use servo_agent_plugin_sdk::{
     Attachment, AttachmentKind, AutoMerge, AutoMergeStatus, BlobRef, ContinueAutoMerge, Delivery,
     EmptyResult, EndReason, Error, ErrorCode, EventStream, ForkTake, FrontendHost, Input,
     MergePull, Moment, OpenOwnPull, ReadAutoMerge, ReadJobLog, ReadJobs, ReadWorkflowRun,
@@ -151,7 +151,7 @@ impl Server {
     /// Serve `session`, which `frontend` opened, from Servo `version`.
     ///
     /// The slash commands, adornments, and statuses are the ones the frontend's
-    /// [`SessionSurfaces`](servo_agent_sdk::SessionSurfaces) gives for the session.
+    /// [`SessionSurfaces`](servo_agent_plugin_sdk::SessionSurfaces) gives for the session.
     #[must_use]
     pub fn new(
         session: Arc<dyn SessionHandle>,
@@ -1395,7 +1395,9 @@ impl Served {
                 })
             }
             ReadFileChanges::METHOD => self.run(id, params, |asked: ReadFileChanges| async move {
-                let around = asked.around.unwrap_or(servo_agent_sdk::changes::AROUND);
+                let around = asked
+                    .around
+                    .unwrap_or(servo_agent_plugin_sdk::changes::AROUND);
                 session.file_changes(&asked.set, 0, around).await
             }),
             ReadOutput::METHOD => self.run(id, params, |asked: ReadOutput| async move {

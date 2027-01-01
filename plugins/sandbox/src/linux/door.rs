@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as URL64;
-use servo_agent_sdk::{Error, Result};
+use servo_agent_plugin_sdk::{Error, Result};
 
 /// The first argument that makes this program the helper.
 const HELPER: &str = "__sandbox-door";

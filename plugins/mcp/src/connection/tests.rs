@@ -5,8 +5,8 @@ use crate::testing::store::MemoryStore;
 use crate::testing::{Fake, Step, entry, entry_with_env, eventually, resolved, shadowed};
 use rmcp::model::{ContentBlock, CreateTaskResult};
 use serde_json::{Value, json};
-use servo_agent_sdk::host::SecretsSlot;
-use servo_agent_sdk::{ConfigScope, ExecChild, Executor, ExecutorInfo, SpawnSpec};
+use servo_agent_plugin_sdk::host::SecretsSlot;
+use servo_agent_plugin_sdk::{ConfigScope, ExecChild, Executor, ExecutorInfo, SpawnSpec};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::time::Instant;
 
@@ -83,7 +83,7 @@ impl Executor for Holds {
         self.0.load(Ordering::SeqCst)
     }
 
-    fn spawn(&self, _: SpawnSpec) -> servo_agent_sdk::Result<Box<dyn ExecChild>> {
+    fn spawn(&self, _: SpawnSpec) -> servo_agent_plugin_sdk::Result<Box<dyn ExecChild>> {
         unreachable!("the fake starts the server")
     }
 }

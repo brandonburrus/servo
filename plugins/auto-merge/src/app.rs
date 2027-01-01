@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::rpc::{CheckState, PullCheck, PullChecks, PullState};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::rpc::{CheckState, PullCheck, PullChecks, PullState};
+use servo_agent_plugin_sdk::{
     AutoMerge, AutoMergeOn, AutoMergePull, AutoMergeSettings, AutoMergeStarted, AutoMergeStatus,
     ContinueAutoMerge, ErrorCode, GithubState, MergePull, OpenOwnPull, RpcError, SessionHandle,
     SetAutoMerge, StartAutoMerge, StopAutoMerge, WhoMerges,
@@ -370,8 +370,8 @@ fn one(
     };
     let repository = state.repository.as_ref();
     one.url = repository.map(|repository| repository.pull_url(pull.number));
-    one.branch = hide(&servo_agent_sdk::display_safe(&pull.branch));
-    one.base = hide(&servo_agent_sdk::display_safe(&pull.base));
+    one.branch = hide(&servo_agent_plugin_sdk::display_safe(&pull.branch));
+    one.base = hide(&servo_agent_plugin_sdk::display_safe(&pull.base));
     one.head.clone_from(&pull.head);
     one.checks = checks(pull, hide);
     one.comments = pull.threads as u64;

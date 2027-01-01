@@ -1,6 +1,6 @@
 //! What Servo refuses by itself, and what only looks like it.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     FileRule, PathGlob, PermissionAccess, PermissionCause, PermissionMode, PermissionVerdict,
 };
 
@@ -232,7 +232,7 @@ fn a_project_lifts_nothing() {
 #[test]
 fn an_answer_for_the_session_keeps_it_lifted() {
     let mut policy = guarding(&[("sudo", ASK)]);
-    let glob = servo_agent_sdk::CommandGlob::parse("sudo make").expect("a glob");
+    let glob = servo_agent_plugin_sdk::CommandGlob::parse("sudo make").expect("a glob");
     policy.answers.push(Allowed::Command(glob));
     assert_eq!(verdict("sudo make install", &policy), ALLOW);
     assert_eq!(verdict("sudo ls", &policy), ASK);

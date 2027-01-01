@@ -1,6 +1,6 @@
 //! What each step took and cost, and what they come to together.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     COMPACTION_PURPOSE, COST_UNITS_PER_USD, CacheTtl, EventPayload, InspectedStep, PriceTable,
     QuestionId, REVIEW_PURPOSE, ReqId, StepKind, StoredRecord, Usage, cost_of_reply,
 };

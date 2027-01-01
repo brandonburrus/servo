@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentLoad, AgentState, LimitReached, ModelRef, PriceTable, SessionId, Spend, SpendCap,
     SpendLimit, StatusContribution,
 };

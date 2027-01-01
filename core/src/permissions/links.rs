@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
-use servo_agent_sdk::resolve_links;
+use servo_agent_plugin_sdk::resolve_links;
 
 /// Follows links as the kernel does. It remembers folders, because many paths of a
 /// line are in the same few and following them takes most of the time.

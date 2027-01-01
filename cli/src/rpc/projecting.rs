@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use servo_agent_core::{ProjectConfigPolicy, SessionStore, copy_files, is_chat};
-use servo_agent_sdk::protocol::rpc::MakeProject;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::rpc::MakeProject;
+use servo_agent_plugin_sdk::{
     EmptyResult, Error, ErrorCode, RpcError, SessionDriver as _, SessionId, SessionRef as _,
 };
 
@@ -123,7 +123,7 @@ fn carry_over(
 mod tests {
     use std::os::unix::fs::symlink;
 
-    use servo_agent_sdk::PROJECT_MCP_FILE;
+    use servo_agent_plugin_sdk::PROJECT_MCP_FILE;
 
     use super::*;
     use crate::app::Given;

@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use servo_agent_sdk::{CommandHook, ConfigDraft, StricterRule};
+use servo_agent_plugin_sdk::{CommandHook, ConfigDraft, StricterRule};
 
 use super::*;
 
@@ -228,7 +228,7 @@ pub fn edit_plugin_setting(
     // A plugin's block is the only thing this writes. A core root named here would
     // put core settings into a file through the plugin door, and in a project file
     // leave one that the next load refuses.
-    if !servo_agent_sdk::Manifest::is_valid_id(&edit.plugin)
+    if !servo_agent_plugin_sdk::Manifest::is_valid_id(&edit.plugin)
         || schema::is_reserved_root(&edit.plugin)
     {
         return Err(ConfigError::global(
@@ -293,7 +293,7 @@ pub fn edit_plugin_setting(
             let lock_dir = store
                 .path()
                 .parent()
-                .map(|home| home.join(servo_agent_sdk::LOCKS_DIR));
+                .map(|home| home.join(servo_agent_plugin_sdk::LOCKS_DIR));
             if edit.keep_trust {
                 edit_trusted(sources, &file, &keys, &change, |_| Ok(()))?
             } else {
@@ -440,7 +440,7 @@ pub fn add_project_rule(
 fn write_draft(sources: &Sources, draft: &ConfigDraft) -> Result<bool, ConfigError> {
     let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
     let home = store.path().parent().unwrap_or(Path::new("/"));
-    let locks = home.join(servo_agent_sdk::LOCKS_DIR);
+    let locks = home.join(servo_agent_plugin_sdk::LOCKS_DIR);
     replace_file(
         Some(sources),
         &locks,
@@ -489,7 +489,7 @@ pub fn write_project_part(
     }
     let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
     let home = store.path().parent().unwrap_or(Path::new("/"));
-    let locks = home.join(servo_agent_sdk::LOCKS_DIR);
+    let locks = home.join(servo_agent_plugin_sdk::LOCKS_DIR);
     replace_file(Some(sources), &locks, file, old, Some(new))
 }
 
@@ -504,7 +504,7 @@ fn edit_trusted(
 ) -> Result<files::ConfigEdit, ConfigError> {
     let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
     let lock_dir = store.path().parent();
-    let lock_dir = lock_dir.map(|home| home.join(servo_agent_sdk::LOCKS_DIR));
+    let lock_dir = lock_dir.map(|home| home.join(servo_agent_plugin_sdk::LOCKS_DIR));
     let lock_dir = lock_dir.as_deref();
     let place = files::Place::locked_in(file, lock_dir);
     files::edit_setting_if(place, keys, change, accept, |replaced, write| {
@@ -619,7 +619,7 @@ pub fn approve_plugin_entry(
     sources: &Sources,
     plugin: &str,
     name: &str,
-    definition: &servo_agent_sdk::Sha256Hex,
+    definition: &servo_agent_plugin_sdk::Sha256Hex,
 ) -> Result<bool, ConfigError> {
     // Walked again rather than taken from a review: an approval is kept, so a definition
     // that changed since it was read must not get one.

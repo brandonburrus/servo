@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::{
     ChildSpec, CommandDoc, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Error, EventStream,
     ExecutorInfo, FrontendServices, GitHubMethod, GitHubNeed, GitHubProblem, GitHubReader,
     GitHubRefusal, GitHubRepository, GitHubWriter, Input, ModelInfo, NoticeKind, OpenPage, OwnTurn,
@@ -573,8 +573,8 @@ impl SessionRef for Session {
         redact(text)
     }
 
-    fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
-        use servo_agent_sdk::Executor as _;
+    fn sandbox(&self) -> Option<servo_agent_plugin_sdk::SandboxPosture> {
+        use servo_agent_plugin_sdk::Executor as _;
         let info = ExecutorInfo::new(self.sandboxed, "test");
         Some(ProcessExecutor::new("test", info).posture())
     }
@@ -674,11 +674,14 @@ impl Spending for Purse {
         Ok(())
     }
 
-    fn reached(&self) -> Option<servo_agent_sdk::LimitReached> {
+    fn reached(&self) -> Option<servo_agent_plugin_sdk::LimitReached> {
         None
     }
 
-    fn reserve(&self, _: Option<servo_agent_sdk::Spend>) -> Option<servo_agent_sdk::LimitReached> {
+    fn reserve(
+        &self,
+        _: Option<servo_agent_plugin_sdk::Spend>,
+    ) -> Option<servo_agent_plugin_sdk::LimitReached> {
         None
     }
 
@@ -1109,7 +1112,7 @@ impl Screen {
 
 /// A page as text: its title, each row with its cells, and the keys.
 pub(crate) fn drawn(page: &Page) -> String {
-    let servo_agent_sdk::PageContent::Browser { browser, .. } = &page.content else {
+    let servo_agent_plugin_sdk::PageContent::Browser { browser, .. } = &page.content else {
         panic!("only rows are shown");
     };
     let mut text = page.title.clone();
@@ -1216,12 +1219,12 @@ impl FrontendServices for Screen {
 }
 
 #[async_trait]
-impl servo_agent_sdk::ThemeAdmin for Settle {
-    async fn themes(&self) -> Result<servo_agent_sdk::ThemeList> {
+impl servo_agent_plugin_sdk::ThemeAdmin for Settle {
+    async fn themes(&self) -> Result<servo_agent_plugin_sdk::ThemeList> {
         Err(Error::Invalid("not here".to_owned()))
     }
 
-    async fn theme(&self, _name: &str) -> Result<servo_agent_sdk::Theme> {
+    async fn theme(&self, _name: &str) -> Result<servo_agent_plugin_sdk::Theme> {
         Err(Error::Invalid("not here".to_owned()))
     }
 }

@@ -9,9 +9,9 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::protocol::rpc::TrustNeed;
-use servo_agent_sdk::view::{GrantBlock, PermissionBlock, QuestionBlock, SandboxBlock};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::rpc::TrustNeed;
+use servo_agent_plugin_sdk::view::{GrantBlock, PermissionBlock, QuestionBlock, SandboxBlock};
+use servo_agent_plugin_sdk::{
     ApprovalDecision, AskingAgent, Escalation, GrantDecision, GrantRequest, NetworkGrant,
     PermissionAccess, PermissionAnswer, PermissionCause, PermissionItem, PermissionKind,
     PermissionPattern, QuestionReply, is_hidden, preview_of,

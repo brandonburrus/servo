@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use servo_agent_sdk::helpers::flags::Misuse;
+use servo_agent_plugin_sdk::helpers::flags::Misuse;
 
 use crate::escape::{escape, flatten};
 
@@ -233,7 +233,7 @@ impl fmt::Display for McpError {
 
 impl std::error::Error for McpError {}
 
-impl From<McpError> for servo_agent_sdk::Error {
+impl From<McpError> for servo_agent_plugin_sdk::Error {
     fn from(error: McpError) -> Self {
         Self::Invalid(error.problem)
     }

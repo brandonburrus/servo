@@ -61,7 +61,7 @@ change a file of the checkout or run a program that the checkout configures.
 `content` names each side of a file in the source's own terms, so `hunks` can find it
 again. The two sides come back from a frontend, so check them before using them.
 
-`servo_agent_sdk::changes::git` compares two trees of a git repository:
+`servo_agent_plugin_sdk::changes::git` compares two trees of a git repository:
 `files(run, from, to)` lists the files, and `hunks(run, file)` gives the lines of one.
 You pass the function that runs git, so your plugin decides on the repository and the
 environment.

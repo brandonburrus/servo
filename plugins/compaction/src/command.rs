@@ -1,11 +1,11 @@
 //! `/compact`: summarize older context on request, and turn doing it automatically
 //! on or off.
 
-use servo_agent_sdk::CHANGED_NOTHING;
+use servo_agent_plugin_sdk::CHANGED_NOTHING;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandActivity, CommandDoc, ConfigScope, Error, FrontendServices, NoticeKind, Result,
     SessionHandle, SettingChange, SettingEdit, SlashCommand, Warning,
 };

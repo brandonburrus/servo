@@ -7,10 +7,10 @@ use servo_agent_core::{
     LoadedConfig, ProjectConfigPolicy, ProjectRoot, Sources, plugin_config, replace_file,
 };
 use servo_agent_plugin_agents as agents;
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     AgentText, AgentWritten, DefinedAgents, DeleteAgent, ListAgents, ReadAgent, WriteAgent,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ConfigScope, EmptyResult, Error, ErrorCode, LOCKS_DIR, PluginConfig, RpcError,
 };
 

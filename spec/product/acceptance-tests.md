@@ -23,7 +23,7 @@ that feature is delivered.
 ## Agent loop with a single bash tool
 
 - "The model can only act through bash"
-  - `sdk/src/protocol/tool/tests.rs::offers_exactly_one_tool`
+  - `protocol/src/tool/tests.rs::offers_exactly_one_tool`
   - `testing/e2e/tests/scenarios.rs::a_tool_call_runs_a_real_command_and_reports_back`
 - "A directory change in one fresh command"
   - `core/src/shell/tests.rs::a_change_of_directory_ends_with_its_command`

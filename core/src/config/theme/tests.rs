@@ -3,7 +3,7 @@ use super::super::{
 };
 use super::*;
 use serde_json::json;
-use servo_agent_sdk::palette::{Code, Ground, Role};
+use servo_agent_plugin_sdk::palette::{Code, Ground, Role};
 use std::fs;
 
 /// A servo home whose themes directory holds `files`, and the environment

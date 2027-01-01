@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::SessionId;
+use servo_agent_plugin_sdk::SessionId;
 
 use crate::diff::Comments;
 use crate::input::{Draft, Input};

@@ -1,14 +1,14 @@
 //! Secret redaction hook for the secrets plugin.
 
 #[cfg(test)]
-pub(crate) use servo_agent_sdk::redaction::MARKER;
-pub(crate) use servo_agent_sdk::redaction::PatternRedactor;
-use servo_agent_sdk::redaction::Scrub;
+pub(crate) use servo_agent_plugin_sdk::redaction::MARKER;
+pub(crate) use servo_agent_plugin_sdk::redaction::PatternRedactor;
+use servo_agent_plugin_sdk::redaction::Scrub;
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     FaultPolicy, HookPhase, ModelRequestAnswer, ModelRequestHook, ModelRequestInput,
     ModelRequestPatch, Redactor, Result, SecretStore, SessionCtx, SessionStartAnswer,
     SessionStartHook, SessionStartInput, ToolAfterAnswer, ToolAfterHook, ToolAfterInput,

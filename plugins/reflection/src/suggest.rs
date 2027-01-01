@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use servo_agent_sdk::helpers::files::Replace;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::files::Replace;
+use servo_agent_plugin_sdk::{
     ConfigAdmin, ConfigDraft, ContextDraft, ContextSources, DiffLine, FileDiff, Hunk, LineSide,
     McpSources, Memories, MemoryChange, MemoryWhat, NoDraft, ProjectContext, SessionHandle,
     StricterRule,

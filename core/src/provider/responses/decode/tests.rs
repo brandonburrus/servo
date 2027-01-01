@@ -1,5 +1,5 @@
 use serde_json::json;
-use servo_agent_sdk::EndpointSecrets;
+use servo_agent_plugin_sdk::EndpointSecrets;
 
 use super::*;
 use crate::provider::http::Decoder as _;
@@ -134,7 +134,7 @@ fn a_reply_with_thinking_text_and_a_call_keeps_its_items_apart() {
     let thinks = |text: &str| {
         ModelDelta::Reasoning(
             ReasoningDelta::new(text)
-                .with_field(Some(servo_agent_sdk::ReasoningField::Native))
+                .with_field(Some(servo_agent_plugin_sdk::ReasoningField::Native))
                 .with_block(Some(0)),
         )
     };
@@ -481,7 +481,7 @@ fn a_body_that_is_an_error_or_no_reply_is_refused() {
     assert!(Decoder::body(br#"{"status": "queued"}"#).is_err());
     let error = Decoder::body(b"<html>").expect_err("an error");
     assert!(
-        matches!(error, servo_agent_sdk::Error::Decode(_)),
+        matches!(error, servo_agent_plugin_sdk::Error::Decode(_)),
         "{error:?}"
     );
 }

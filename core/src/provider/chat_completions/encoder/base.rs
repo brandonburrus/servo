@@ -2,14 +2,14 @@
 //! version module states its [`Rules`], and the golden corpus holds every one of them to its
 //! bytes and refusals, so a change here must leave all of them as they were.
 
-use servo_agent_sdk::ReasoningBlock;
-use servo_agent_sdk::json::sorted;
+use servo_agent_plugin_sdk::ReasoningBlock;
+use servo_agent_plugin_sdk::json::sorted;
 use std::collections::BTreeSet;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AssistantBlock, BlobRef, ContentPart, Dialect, Error, Media, Message, ModelRequest,
     ReasoningEcho, Result, SystemRole, ToolCall, WireRequest,
 };

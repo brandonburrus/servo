@@ -13,7 +13,7 @@
 
 use std::borrow::Cow;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CallId, CommittedPayload, Event, EventPayload, MsgId, PERMISSIONS_ID, PermissionId, Reaped,
     SessionId, TurnId, TurnReason,
 };
@@ -375,9 +375,9 @@ fn close_turn(
         recovery.repair.push(CommittedPayload::ToolFinished {
             call_id: call.clone(),
             shell_reset: false,
-            shell: servo_agent_sdk::protocol::ShellRecord::default(),
+            shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
             cwd: None,
-            outcome: servo_agent_sdk::protocol::ExecOutcome::new(
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(
                 0,
                 note.unwrap_or_default().to_owned(),
             )
@@ -485,7 +485,7 @@ fn close_shells(
             shell_id: (*shell_id).clone(),
             msg_id: MsgId::from(format!("msg_{}", recovery.last_counter)),
             command: (*command).to_owned(),
-            outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, note.to_string())
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(0, note.to_string())
                 .with_exit_code(None)
                 .with_signal(None)
                 .with_timed_out(false)
@@ -585,7 +585,9 @@ fn calls(events: &[&Event]) -> Vec<CallId> {
     for event in events {
         if let EventPayload::ModelResponse { blocks, .. } = &event.payload {
             calls.extend(blocks.iter().filter_map(|block| match block {
-                servo_agent_sdk::AssistantBlock::ToolCall(call) => Some(call.call_id.clone()),
+                servo_agent_plugin_sdk::AssistantBlock::ToolCall(call) => {
+                    Some(call.call_id.clone())
+                }
                 _ => None,
             }));
         }

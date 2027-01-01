@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
 use async_trait::async_trait;
-use servo_agent_sdk::testing::FakeSession;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::testing::FakeSession;
+use servo_agent_plugin_sdk::{
     AgentInfo, AgentOutcome, AgentProgram, AgentSent, ChildHandle, ChildSpec, Error, Event,
     EventStream, FoundProgram, HostContext, PluginConfig, ProgramPlace, Result, SessionId,
     SessionOps, SessionRef, Sha256Hex, Spawned, SpendLimits,

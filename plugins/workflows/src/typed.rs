@@ -1,7 +1,7 @@
 //! The inputs of a workflow as a person types them after its name:
 //! `file=src/cart.rs score=9 and mind the tests`.
 
-use servo_agent_sdk::{Completion, CompletionKind, FormInput, InputTakes};
+use servo_agent_plugin_sdk::{Completion, CompletionKind, FormInput, InputTakes};
 
 use crate::file::{Input, Workflow};
 use crate::given::Given;
@@ -104,7 +104,7 @@ fn written(value: &str) -> String {
     if is_plain {
         return value.to_owned();
     }
-    servo_agent_sdk::handoff::quoted_input(value)
+    servo_agent_plugin_sdk::handoff::quoted_input(value)
 }
 
 /// What the end of a line that is being typed asks to finish.

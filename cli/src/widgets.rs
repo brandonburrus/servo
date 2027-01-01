@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, Executor, ReadScope, Result, SpawnSpec, Stdin, WidgetChild, WidgetCosts, WidgetHost,
     WidgetRun,
 };

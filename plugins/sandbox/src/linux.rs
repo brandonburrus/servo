@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use nix::sys::signal::{Signal as Sent, kill};
 use nix::unistd::Pid;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AuditSink, Capabilities, Denial, Error, ExecChild, Executor, ExecutorContext, ExecutorFactory,
     ExecutorInfo, ExitStatus, Grant, HostPort, Listener, NetworkGrant, NetworkMode, NetworkPolicy,
     ProcessExecutor, ProcessSignal, Reaped, Result, SandboxPosture, Signal, SpawnSpec,
@@ -193,7 +193,7 @@ impl ExecutorFactory for LinuxExecutorFactory {
             grants: AtomicU32::new(0),
             broker: broker(context)?,
             servo_home: resolved_servo_home(context),
-            helper: servo_agent_sdk::paths::this_program()
+            helper: servo_agent_plugin_sdk::paths::this_program()
                 .map_err(|error| Error::Process(format!("could not find servo: {error}")))?,
         }))
     }
@@ -323,8 +323,8 @@ impl Executor for LinuxExecutor {
     }
 
     fn spawn(&self, mut spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
-        let web = servo_agent_sdk::web_ports(self.servo_home.as_deref());
-        servo_agent_sdk::check_listen(&spec.listen, &web)?;
+        let web = servo_agent_plugin_sdk::web_ports(self.servo_home.as_deref());
+        servo_agent_plugin_sdk::check_listen(&spec.listen, &web)?;
         let granted = match spec.grant.take() {
             Some(Grant::Capabilities(granted)) => Some(granted),
             // Nobody can lift read-only.
@@ -465,7 +465,7 @@ impl LinuxExecutor {
         if online {
             return Ports::default();
         }
-        let web = servo_agent_sdk::web_ports(self.servo_home.as_deref());
+        let web = servo_agent_plugin_sdk::web_ports(self.servo_home.as_deref());
         let mut out = Vec::new();
         if !spec.offline {
             out = self.policy.connect_ports();

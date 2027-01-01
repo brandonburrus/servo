@@ -17,7 +17,7 @@ use rmcp::service::{
     RequestContext, RoleClient, RunningService,
 };
 use rmcp::transport::IntoTransport;
-use servo_agent_sdk::{ElicitationOutcome, ElicitationRequest, SessionOps};
+use servo_agent_plugin_sdk::{ElicitationOutcome, ElicitationRequest, SessionOps};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 

@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AllowedBy, CommittedPayload, NetworkMode, NetworkPolicy, OwnerRefusal, PermissionCause, ReqId,
     Result, Review, ReviewAnswer, ReviewContext, ReviewPlace, ReviewRequest, ReviewResult,
     SandboxPosture, SessionId,
@@ -163,7 +163,7 @@ impl Gate {
         let reviewing = tokio::task::spawn_blocking(move || permissions.reviewing())
             .await
             .unwrap_or_else(|error| {
-                Err(servo_agent_sdk::Error::Other(format!(
+                Err(servo_agent_plugin_sdk::Error::Other(format!(
                     "getting the reviewer ready broke down: {error}"
                 )))
             });
@@ -306,7 +306,7 @@ impl Gate {
         let review: Result<Review> = tokio::time::timeout(REVIEW_LIMIT, review)
             .await
             .unwrap_or_else(|_| {
-                Err(servo_agent_sdk::Error::Timeout(format!(
+                Err(servo_agent_plugin_sdk::Error::Timeout(format!(
                     "there was no answer within {} s",
                     REVIEW_LIMIT.as_secs()
                 )))

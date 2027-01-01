@@ -8,23 +8,25 @@
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode, MouseEvent, MouseEventKind,
 };
-use servo_agent_sdk::AgentState;
-use servo_agent_sdk::ModelNames;
-use servo_agent_sdk::ProgramVersion;
-use servo_agent_sdk::display_safe;
-use servo_agent_sdk::protocol::{MsgId, PlanNote, QuestionPage, Routed, ShownWidget, WorkflowNews};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::AgentState;
+use servo_agent_plugin_sdk::ModelNames;
+use servo_agent_plugin_sdk::ProgramVersion;
+use servo_agent_plugin_sdk::display_safe;
+use servo_agent_plugin_sdk::protocol::{
+    MsgId, PlanNote, QuestionPage, Routed, ShownWidget, WorkflowNews,
+};
+use servo_agent_plugin_sdk::{
     ApprovalDecision, ApprovalId, AskingAgent, AssistantBlock, BrowserCell, CallId, ContentPart,
     Escalation, Event, EventPayload, GoalNote, GrantDecision, GrantId, InvocationId, Machine,
     NetworkGrant, NoticeKind, PermissionAnswer, PermissionId, QuestionId, QuestionLook,
     QuestionReply, QuestionStep, ReapOutcome, SecretAnswer, StartupQuestion, ToolCallDelta,
     TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CHATS_DIR, CommandLevel, Delivery, MentionedFile, Notifications, SessionId, StreamItem,
     SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
 };
-use servo_agent_sdk::{MemoryCounts, MemoryTouch};
+use servo_agent_plugin_sdk::{MemoryCounts, MemoryTouch};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -52,7 +54,7 @@ use crate::numbers::Numbers;
 use crate::queue::{End, Queue, Ticket};
 use crate::reviewing::{Came, Review};
 use crate::view::{Docked, WEDGE};
-use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::palette::{Palette, Role};
 use tokio::sync::oneshot;
 
 use attaching::Reads;
@@ -175,7 +177,7 @@ pub(crate) struct TurnEnd {
     /// When it ended, in the time of the log.
     pub(crate) at: Option<i64>,
     /// What it cost with everything its agents did, in the units of
-    /// [`COST_UNITS_PER_USD`](servo_agent_sdk::COST_UNITS_PER_USD). Known only with a model
+    /// [`COST_UNITS_PER_USD`](servo_agent_plugin_sdk::COST_UNITS_PER_USD). Known only with a model
     /// that has a price.
     pub(crate) cost: Option<u64>,
     /// The messages it answered, whose costs are its own.
@@ -577,7 +579,7 @@ impl Tool {
         let (Some("skill"), Some(name), None) = (words.next(), words.next(), words.next()) else {
             return None;
         };
-        servo_agent_sdk::is_skill_name(name).then_some(name)
+        servo_agent_plugin_sdk::is_skill_name(name).then_some(name)
     }
 }
 
@@ -585,7 +587,7 @@ impl Tool {
     /// What this call did to memories, when that is all it did.
     pub(crate) fn memory_sentence(&self) -> Option<String> {
         match self.state {
-            ToolState::Ok => servo_agent_sdk::memory_sentence(&self.command, &self.memories),
+            ToolState::Ok => servo_agent_plugin_sdk::memory_sentence(&self.command, &self.memories),
             _ => None,
         }
     }
@@ -888,8 +890,8 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                 ..
             } if *wait >= crate::view::THOUGHT_FLOOR => thought += *wait,
             Block::Tool(tool) if matches!(tool.state, ToolState::Ok | ToolState::Job) => {
-                let mut ordinary =
-                    tool.memories.is_empty() || !servo_agent_sdk::is_memory_alone(&tool.command);
+                let mut ordinary = tool.memories.is_empty()
+                    || !servo_agent_plugin_sdk::is_memory_alone(&tool.command);
                 if tool.skill_load().is_some() {
                     summary.skills += 1;
                     ordinary = false;
@@ -1706,7 +1708,7 @@ pub(crate) struct App {
     /// What the session says of itself, for the title line and the status line.
     pub(crate) about: crate::readout::About,
     /// How full its context is.
-    pub(crate) context: Option<servo_agent_sdk::protocol::ContextUse>,
+    pub(crate) context: Option<servo_agent_plugin_sdk::protocol::ContextUse>,
     /// What was spent and what changed, for the title row.
     pub(crate) figures: crate::figures::Figures,
     /// What the programs of the two lines printed.
@@ -1744,7 +1746,7 @@ pub(crate) struct App {
     /// How many sessions that no terminal shows wait for the person.
     pub(crate) sessions_waiting: usize,
     /// For which sessions this one waits, and which wait for it.
-    pub(crate) waits: servo_agent_sdk::SessionWaits,
+    pub(crate) waits: servo_agent_plugin_sdk::SessionWaits,
     /// The live status a plugin reports, ready to show above the prompt.
     ///
     /// Sampled from the installed statuses on every draw rather than held by the
@@ -2011,7 +2013,7 @@ impl App {
             tips: Default::default(),
             logo: false,
             sessions_waiting: 0,
-            waits: servo_agent_sdk::SessionWaits::default(),
+            waits: servo_agent_plugin_sdk::SessionWaits::default(),
             plugin_status: None,
             dictation: None,
             dictation_note: None,
@@ -2169,7 +2171,7 @@ impl App {
     ///
     /// One that was closed keeps it for when it is opened again. With neither there is nothing to
     /// show it in: the loop drops the reply then, so only one that raced that gets here.
-    pub(crate) fn landed(&mut self, reply: servo_agent_sdk::Result<String>) {
+    pub(crate) fn landed(&mut self, reply: servo_agent_plugin_sdk::Result<String>) {
         if let Some(kept) = &mut self.put_away {
             kept.answer(reply);
             self.aside_news = true;
@@ -2589,7 +2591,7 @@ impl App {
     /// Every block's lines were built with the old palette's styles, so all of
     /// them are built again, and the frozen rows a reader scrolled back to are
     /// dropped with them, since they are lines in the old styles too.
-    pub(crate) fn set_theme(&mut self, theme: servo_agent_sdk::palette::Theme) {
+    pub(crate) fn set_theme(&mut self, theme: servo_agent_plugin_sdk::palette::Theme) {
         crate::daylight::follow(theme.follows_page());
         self.set_palette(Palette::for_terminal(theme.on(crate::daylight::ground())));
     }
@@ -3359,11 +3361,11 @@ impl App {
     /// With it are the files among those names, which may be ones to attach.
     ///
     /// Every way of sending a line goes through here, or what it names is lost.
-    pub(crate) fn wire(&mut self, line: &str) -> (servo_agent_sdk::Input, Vec<Mention>) {
+    pub(crate) fn wire(&mut self, line: &str) -> (servo_agent_plugin_sdk::Input, Vec<Mention>) {
         let draft = self.typed(line).draft;
         let expand = std::mem::take(&mut self.expand);
         let mentions = mention::mentions(&draft, &expand);
-        let input = servo_agent_sdk::Input::new(draft.words())
+        let input = servo_agent_plugin_sdk::Input::new(draft.words())
             .with_expand(expand)
             .with_keyed(draft.keyed_words())
             .with_attachments(draft.attachments());
@@ -3372,12 +3374,15 @@ impl App {
 
     /// What the session that a handoff opens is sent first, for the message as the person left
     /// it. A skill that it names stays a word: nothing has loaded it there.
-    pub(crate) fn wire_handoff(&self, draft: &Draft) -> (servo_agent_sdk::Input, Vec<Mention>) {
+    pub(crate) fn wire_handoff(
+        &self,
+        draft: &Draft,
+    ) -> (servo_agent_plugin_sdk::Input, Vec<Mention>) {
         let words = draft.words();
         let mut expand = self.names(draft);
         expand.retain(|name| !words[name.clone()].starts_with('/'));
         let mentions = mention::mentions(draft, &expand);
-        let input = servo_agent_sdk::Input::new(words)
+        let input = servo_agent_plugin_sdk::Input::new(words)
             .with_expand(expand)
             .with_attachments(draft.attachments());
         (input, mentions)
@@ -3393,7 +3398,7 @@ impl App {
     /// A line typed while a reply is still arriving joins the queue: the reply it
     /// was typed over stays where it is, and the next turn's events establish the
     /// state of the next one.
-    pub(crate) fn sent(&mut self, input: &servo_agent_sdk::Input) -> Ticket {
+    pub(crate) fn sent(&mut self, input: &servo_agent_plugin_sdk::Input) -> Ticket {
         self.history.push(&input.text).ok();
         self.enqueue(self.typed(&input.text), input)
     }
@@ -3405,7 +3410,11 @@ impl App {
     /// receives can be far longer than anything typed (a whole skill), so the dock
     /// names the command. The turn is what the command leaves in the transcript, so its line
     /// goes there.
-    pub(crate) fn sent_by_command(&mut self, line: &str, input: &servo_agent_sdk::Input) -> Ticket {
+    pub(crate) fn sent_by_command(
+        &mut self,
+        line: &str,
+        input: &servo_agent_plugin_sdk::Input,
+    ) -> Ticket {
         self.put_startup_warnings_away();
         match conversation::is_command_with(line, &input.text) {
             // The message is shown as this line once it is read.
@@ -3415,7 +3424,7 @@ impl App {
         self.enqueue(self.typed(line), input)
     }
 
-    fn enqueue(&mut self, line: Line, input: &servo_agent_sdk::Input) -> Ticket {
+    fn enqueue(&mut self, line: Line, input: &servo_agent_plugin_sdk::Input) -> Ticket {
         self.put_startup_warnings_away();
         let ticket = self.queue.sent(line, &input.text, input.front);
         self.awaits_a_turn();
@@ -3840,7 +3849,7 @@ impl App {
 
     /// A line that names skills, shown as it is sent. The files it names come under it once
     /// the session has read them.
-    pub(crate) fn echoed(&mut self, input: &servo_agent_sdk::Input) {
+    pub(crate) fn echoed(&mut self, input: &servo_agent_plugin_sdk::Input) {
         let names = skill_names(&input.text, &input.expand).into_iter();
         let marks = names.map(|name| (name, Role::Accent)).collect();
         self.shows(&input.text, marks);
@@ -5091,7 +5100,7 @@ fn is_chat(folder: &Path) -> bool {
 ///
 /// The folder of a chat is named after its session, which says nothing.
 pub(crate) fn shorten(path: &Path) -> String {
-    shorten_in(path, servo_agent_sdk::home_dir().as_deref())
+    shorten_in(path, servo_agent_plugin_sdk::home_dir().as_deref())
 }
 
 /// [`shorten`] for a path of `machine`, when it is one of another machine.
@@ -5107,7 +5116,7 @@ fn shorten_in(path: &Path, home: Option<&Path>) -> String {
     if is_chat(path) {
         return "Chat".to_owned();
     }
-    display_safe(&servo_agent_sdk::shown_path(path, home)).into_owned()
+    display_safe(&servo_agent_plugin_sdk::shown_path(path, home)).into_owned()
 }
 
 /// The branch the working tree the surface was started in is on.

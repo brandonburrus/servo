@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use crossterm::event::Event;
-use servo_agent_sdk::{NotifyMethod, OwnerNotice};
+use servo_agent_plugin_sdk::{NotifyMethod, OwnerNotice};
 
 /// How long nothing is typed before the person counts as away, in a terminal that has not
 /// shown that it reports its focus.

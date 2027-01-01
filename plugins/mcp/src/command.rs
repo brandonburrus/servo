@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rmcp::model::{CallToolResult, ReadResourceResult, Tool};
-use servo_agent_sdk::helpers::flags;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::flags;
+use servo_agent_plugin_sdk::{
     Command, CommandEffect, CommandIo, CommandPreview, CommandSpec, Error, Invocation, Result,
     SessionOps,
 };
@@ -537,9 +537,9 @@ async fn write(sink: &mut (dyn AsyncWrite + Send + Unpin), text: &str) -> Result
     if text.is_empty() {
         return Ok(());
     }
-    sink.write_all(text.as_bytes())
-        .await
-        .map_err(|error| servo_agent_sdk::Error::Other(format!("write to the host: {error}")))
+    sink.write_all(text.as_bytes()).await.map_err(|error| {
+        servo_agent_plugin_sdk::Error::Other(format!("write to the host: {error}"))
+    })
 }
 
 #[cfg(test)]

@@ -12,12 +12,12 @@ use servo_agent_core::{
     plugin_config,
 };
 use servo_agent_plugin_mcp::{Resolved, resolve};
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     AddPrompt, AppSettings, Changelog, CheckStatus, DoctorCheck, DoctorReport, ListPrompts,
     ListSettings, Prompts, ReadAppSettings, ReadChangelog, ReadStorage, ReadUsage, RunDoctor,
     SetSetting, Settings, UnsetSetting,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ConfigChange, ConfigScope, EmptyResult, Error, ErrorCode, PermissionMode, RpcError,
     StorageAdmin as _, StorageReport, TrimReport, TrimRequest, UsageNews, UsageReport, Warning,
 };

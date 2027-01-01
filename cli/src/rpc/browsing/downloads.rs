@@ -12,8 +12,8 @@ use std::sync::Arc;
 use nix::errno::Errno;
 use nix::fcntl::{AtFlags, OFlag, open, openat, renameat};
 use nix::sys::stat::{Mode, fstatat, mkdirat};
-use servo_agent_sdk::protocol::rpc::{TakeDownload, TakenDownload};
-use servo_agent_sdk::{BROWSER_DIR, ErrorCode, RpcError, SESSION_TMP_DIR, SESSIONS_DIR};
+use servo_agent_plugin_sdk::protocol::rpc::{TakeDownload, TakenDownload};
+use servo_agent_plugin_sdk::{BROWSER_DIR, ErrorCode, RpcError, SESSION_TMP_DIR, SESSIONS_DIR};
 
 use super::tabs::has;
 use crate::rpc::App;

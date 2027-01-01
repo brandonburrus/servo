@@ -22,7 +22,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
-use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::palette::{Palette, Role};
 
 use crate::clicks::{Clicked, Clicks, Zone};
 use crate::keymap::{Context, DEFS, Def, Key, KeyAction, Keymap};

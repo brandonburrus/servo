@@ -3,9 +3,9 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::protocol::{FinishReason, ModelReply, ModelRequest, SessionId, Usage};
-use servo_agent_sdk::{Error, ModelRef, SessionView, Spend, SpendCap};
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::protocol::{FinishReason, ModelReply, ModelRequest, SessionId, Usage};
+use servo_agent_plugin_sdk::{Error, ModelRef, SessionView, Spend, SpendCap};
 
 use super::*;
 
@@ -108,7 +108,7 @@ impl Rig {
             serde_json::Map::new(),
             None,
             false,
-            servo_agent_sdk::Media::default(),
+            servo_agent_plugin_sdk::Media::default(),
         );
         let input = ModelRequestInput::new(request);
         ModelRequestHook::call(&GateRequest(Arc::clone(&self.config)), input, &self.ctx)

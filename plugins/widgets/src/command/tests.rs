@@ -1,6 +1,6 @@
 use super::*;
 use crate::testing::{Owner, World, folder as write_folder, script};
-use servo_agent_sdk::{Asked, QuestionHost};
+use servo_agent_plugin_sdk::{Asked, QuestionHost};
 
 const LINE: &str = r#"{"about":"The time","run":["sh","main.sh"],"line":"top"}"#;
 const TICKS: &str = r#"  [ "$method" = tick ] && show '{"line":["ticks"]}'"#;

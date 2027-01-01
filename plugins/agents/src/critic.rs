@@ -10,8 +10,8 @@ mod material;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::CommandNews;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::CommandNews;
+use servo_agent_plugin_sdk::{
     ChildSpec, CommandActivity, ConfigApplied, Error, FrontendServices, NoticeKind, Result,
     SessionHandle, SlashCommand, SpendLimits,
 };
@@ -97,7 +97,7 @@ impl Agents {
         };
         let mut setup = self.of(definition, Some(model))?;
         // It reads what is there, and an edit of its own is none it was asked for.
-        setup.workspace = servo_agent_sdk::AgentWorkspace::Given;
+        setup.workspace = servo_agent_plugin_sdk::AgentWorkspace::Given;
         let mut spec = self.placed_below(session, setup, options, task)?;
         spec.commands = without_agent(spec.commands);
         Ok(spec)

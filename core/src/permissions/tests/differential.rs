@@ -118,7 +118,7 @@ fn may_be(read: &[Option<String>], words: &[String]) -> bool {
 
 /// Fail when `bash` runs something of `line` that reading it did not find.
 fn hold(line: &str) {
-    let policy = guarding(&[("never-run", servo_agent_sdk::PermissionVerdict::Ask)]);
+    let policy = guarding(&[("never-run", servo_agent_plugin_sdk::PermissionVerdict::Ask)]);
     let examined = examine(line, &policy, &around());
     if examined.unreadable.is_some() {
         return;

@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::{
     ChildSpec, EndReason, SessionId, SessionInfo, SessionRef, Sha256Hex, Spawned,
 };
 

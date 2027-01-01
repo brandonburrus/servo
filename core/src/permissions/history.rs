@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, OnceLock};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalBy, AssistantBlock, CallId, ContentPart, EarlierCommand, Event, EventPayload,
     OwnerRefusal, PermissionCause, PermissionDecision, PermissionId, PlanAnswered, ReviewResult,
     Said, SessionId, Speaker,

@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::os::unix::fs::FileTypeExt as _;
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::{SESSION_TMP_DIR, SSH_READABLE, SpawnSpec};
+use servo_agent_plugin_sdk::{SESSION_TMP_DIR, SSH_READABLE, SpawnSpec};
 
 use super::places::names_in;
 use crate::layout::{Layout, Only, normalized};

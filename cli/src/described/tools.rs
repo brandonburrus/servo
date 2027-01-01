@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::{Map, Value};
-use servo_agent_sdk::helpers::flags::{self, Misuse, Part};
-use servo_agent_sdk::helpers::words::line;
-use servo_agent_sdk::protocol::rpc::DescribedTool;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::flags::{self, Misuse, Part};
+use servo_agent_plugin_sdk::helpers::words::line;
+use servo_agent_plugin_sdk::protocol::rpc::DescribedTool;
+use servo_agent_plugin_sdk::{
     Command, CommandIo, CommandPreview, CommandSpec, Error, GivenAgent, Invocation, Manifest,
     Plugin, PluginConfig, ProgramLink, Registry, Result,
 };

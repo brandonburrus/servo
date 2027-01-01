@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ContextEntry, ContextInfo, MsgId, Summary, estimate_tokens, pinned_ids, removed_ids, summaries,
 };
 

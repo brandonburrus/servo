@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime};
 
-use servo_agent_sdk::{AttentionKind, Ended};
+use servo_agent_plugin_sdk::{AttentionKind, Ended};
 
 use super::*;
 use crate::clock::rfc3339_millis;

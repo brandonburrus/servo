@@ -1,7 +1,7 @@
 //! One model round: build the request, attempt and stream it, record the reply.
 
 use futures::stream::BoxStream;
-use servo_agent_sdk::{ModelRef, NoticeKind};
+use servo_agent_plugin_sdk::{ModelRef, NoticeKind};
 
 use super::*;
 use crate::changed_messages::{self, logged_view};
@@ -30,16 +30,16 @@ struct Sending {
 
 /// A request in its wire form, with the hashes its record names.
 struct Encoded {
-    wire: servo_agent_sdk::WireRequest,
+    wire: servo_agent_plugin_sdk::WireRequest,
     system_prompt_sha256: Sha256Hex,
     body_sha256: Sha256Hex,
 }
 
 fn context_policy_is_replayable(policy: &dyn ContextPolicy) -> bool {
     let id = policy.id();
-    id == servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID
-        || id == servo_agent_sdk::EDIT_CONTEXT_POLICY_ID
-        || policy.wraps() == Some(servo_agent_sdk::EDIT_CONTEXT_POLICY_ID)
+    id == servo_agent_plugin_sdk::IDENTITY_CONTEXT_POLICY_ID
+        || id == servo_agent_plugin_sdk::EDIT_CONTEXT_POLICY_ID
+        || policy.wraps() == Some(servo_agent_plugin_sdk::EDIT_CONTEXT_POLICY_ID)
 }
 
 /// One model round of a turn, bound to the session and turn it runs in.
@@ -307,7 +307,7 @@ impl<'a> ModelRound<'a> {
     /// The request as the session would send it, before hooks and redaction.
     fn new_request(
         &self,
-        snapshot: &servo_agent_sdk::SessionSnapshot,
+        snapshot: &servo_agent_plugin_sdk::SessionSnapshot,
         opening: bool,
     ) -> ModelRequest {
         let mut request = ModelRequest::new(
@@ -317,7 +317,7 @@ impl<'a> ModelRound<'a> {
             self.session.request_params(opening),
             self.session.effective_effort().cloned(),
             self.session.settings.reasoning.caching == CacheMode::Markers,
-            servo_agent_sdk::Media::default(),
+            servo_agent_plugin_sdk::Media::default(),
         );
         let profile = &self.session.settings.reasoning;
         request.dialect = profile.dialect;

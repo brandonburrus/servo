@@ -2,14 +2,14 @@ use std::sync::Arc;
 
 use crate::fold::fold;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalBy, ApprovalDecision, BlobRef, ContentPart, ContextOp, Dialect, FinishReason,
     ReasoningEcho, ReqId, ToolCall, TurnId, TurnReason, Usage,
 };
 
 use super::*;
 use crate::DiscardEvents;
-use servo_agent_sdk::{CommittedPayload, ReasoningField};
+use servo_agent_plugin_sdk::{CommittedPayload, ReasoningField};
 
 fn committed(seq: u64, payload: CommittedPayload) -> Event {
     Event::committed(seq, "2026-12-09T10:00:00.000Z", payload)
@@ -30,7 +30,7 @@ fn user(msg_id: &str, text: &str) -> CommittedPayload {
 }
 
 fn call(call_id: &str) -> ToolCall {
-    servo_agent_sdk::ToolCall::new(
+    servo_agent_plugin_sdk::ToolCall::new(
         CallId::from(call_id),
         "bash".to_owned(),
         r#"{"command":"ls","description":"list"}"#.to_owned(),
@@ -39,14 +39,16 @@ fn call(call_id: &str) -> ToolCall {
 
 fn response(msg_id: &str, text: &str, calls: Vec<ToolCall>, interrupted: bool) -> CommittedPayload {
     CommittedPayload::ModelResponse {
-        blocks: vec![servo_agent_sdk::AssistantBlock::text(text.to_owned())]
-            .into_iter()
-            .chain(
-                (calls)
-                    .into_iter()
-                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
-            )
-            .collect(),
+        blocks: vec![servo_agent_plugin_sdk::AssistantBlock::text(
+            text.to_owned(),
+        )]
+        .into_iter()
+        .chain(
+            (calls)
+                .into_iter()
+                .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
+        )
+        .collect(),
         reply_blob: Some(BlobRef::new("sha256:raw")),
         reply_sha256: None,
         req_id: ReqId::from("req_1"),
@@ -77,9 +79,9 @@ fn finished(call_id: &str) -> CommittedPayload {
     CommittedPayload::ToolFinished {
         call_id: CallId::from(call_id),
         shell_reset: false,
-        shell: servo_agent_sdk::protocol::ShellRecord::default(),
+        shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
         cwd: None,
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(12, "a.txt".to_owned())
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(12, "a.txt".to_owned())
             .with_exit_code(Some(0))
             .with_signal(None)
             .with_timed_out(false)
@@ -211,7 +213,7 @@ fn a_permission_belongs_to_the_message_that_made_the_call() {
     let answered = |id: &str| CommittedPayload::PermissionResolved {
         keyed: Vec::new(),
         permission_id: PermissionId::from(id),
-        answer: servo_agent_sdk::PermissionDecision::Once,
+        answer: servo_agent_plugin_sdk::PermissionDecision::Once,
         by: ApprovalBy::User,
         reason: None,
     };
@@ -260,7 +262,7 @@ fn invocations_and_approvals_belong_to_the_message_that_made_the_call() {
             CommittedPayload::ApprovalRequested {
                 approval_id: ApprovalId::from("apr_1"),
                 call_id: CallId::from("call_1"),
-                detail: servo_agent_sdk::Escalation::new(Some(1), Vec::new(), None),
+                detail: servo_agent_plugin_sdk::Escalation::new(Some(1), Vec::new(), None),
             },
         ),
         committed(
@@ -325,7 +327,7 @@ fn a_context_edit_is_about_each_message_it_names_once() {
         committed(
             3,
             CommittedPayload::ContextEdit {
-                edit: servo_agent_sdk::ContextEdit::new(
+                edit: servo_agent_plugin_sdk::ContextEdit::new(
                     ContextOp::Drop,
                     vec![
                         MsgId::from("msg_1"),
@@ -377,7 +379,7 @@ fn an_interrupted_reply_lists_without_the_call_that_never_started() {
 #[test]
 fn nothing_committed_is_nothing_listed() {
     assert!(inspect::<Event>(&[]).messages.is_empty());
-    let transient = Event::transient(servo_agent_sdk::TransientPayload::SteeringRequeued {
+    let transient = Event::transient(servo_agent_plugin_sdk::TransientPayload::SteeringRequeued {
         from_turn: TurnId::from("turn_1"),
         turn_id: TurnId::from("turn_2"),
     });
@@ -735,7 +737,7 @@ async fn records_from_one_long_context_edit_share_its_line() {
     events.push(committed(
         101,
         CommittedPayload::ContextEdit {
-            edit: servo_agent_sdk::ContextEdit::new(
+            edit: servo_agent_plugin_sdk::ContextEdit::new(
                 ContextOp::Drop,
                 named,
                 Some("x".repeat(1_000_000)),
@@ -763,7 +765,7 @@ async fn records_from_one_long_context_edit_share_its_line() {
 }
 
 /// The id, the role, and the record of each message.
-fn listed(inspection: &servo_agent_sdk::Inspection) -> Vec<(&str, &str, &str)> {
+fn listed(inspection: &servo_agent_plugin_sdk::Inspection) -> Vec<(&str, &str, &str)> {
     let messages = inspection.messages.iter();
     messages
         .map(|message| {
@@ -820,15 +822,18 @@ fn developer_and_shell_messages_are_listed_with_their_records() {
                 shell_id: CallId::from("sh_1"),
                 msg_id: MsgId::from("sh_msg_1"),
                 command: "echo hello".to_owned(),
-                outcome: servo_agent_sdk::protocol::ExecOutcome::new(3, "hello\n".to_owned())
-                    .with_exit_code(Some(0))
-                    .with_signal(None)
-                    .with_timed_out(false)
-                    .with_interrupted(false)
-                    .with_output_path(None)
-                    .with_output_bytes(6)
-                    .with_output_lines(1)
-                    .with_binary(false),
+                outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(
+                    3,
+                    "hello\n".to_owned(),
+                )
+                .with_exit_code(Some(0))
+                .with_signal(None)
+                .with_timed_out(false)
+                .with_interrupted(false)
+                .with_output_path(None)
+                .with_output_bytes(6)
+                .with_output_lines(1)
+                .with_binary(false),
             },
         ),
     ];

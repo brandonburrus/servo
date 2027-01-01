@@ -14,7 +14,7 @@ use std::cell::Cell;
 use std::future::Future;
 use std::sync::Arc;
 
-use servo_agent_sdk::SessionHandle;
+use servo_agent_plugin_sdk::SessionHandle;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Seen {

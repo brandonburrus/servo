@@ -6,8 +6,8 @@
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use servo_agent_sdk::palette::Role;
-use servo_agent_sdk::{CompletionKind, Completions};
+use servo_agent_plugin_sdk::palette::Role;
+use servo_agent_plugin_sdk::{CompletionKind, Completions};
 
 use crate::menu::{Candidate, Kind};
 

@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use futures::future::OptionFuture;
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt as _, StreamExt as _};
-use servo_agent_sdk::{OpenPage, Page, PageAct, PageAnswer, PageContent, PageQuestion};
+use servo_agent_plugin_sdk::{OpenPage, Page, PageAct, PageAnswer, PageContent, PageQuestion};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{AbortHandle, JoinError, spawn_blocking};
 

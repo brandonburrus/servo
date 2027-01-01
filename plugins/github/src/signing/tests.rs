@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde_json::json;
-use servo_agent_sdk::{Page, PageAct};
+use servo_agent_plugin_sdk::{Page, PageAct};
 
 use super::*;
 use crate::account::tests::{CODE, Safe, TOKENS, account};

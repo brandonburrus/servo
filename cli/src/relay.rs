@@ -7,7 +7,7 @@ use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_core::EventSink;
-use servo_agent_sdk::Event;
+use servo_agent_plugin_sdk::Event;
 
 /// Events held in order until a writer is installed, and handed on from then.
 #[derive(Default)]

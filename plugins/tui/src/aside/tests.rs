@@ -1,5 +1,5 @@
 use crossterm::event::{KeyCode, KeyModifiers};
-use servo_agent_sdk::Error;
+use servo_agent_plugin_sdk::Error;
 
 use super::*;
 use crate::keymap::Key;
@@ -313,7 +313,7 @@ fn a_wrapped_failure_keeps_one_mark_on_its_first_row() {
 
 fn palette() -> &'static Palette {
     static ONCE: std::sync::OnceLock<Palette> = std::sync::OnceLock::new();
-    ONCE.get_or_init(|| Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false))
+    ONCE.get_or_init(|| Palette::new(servo_agent_plugin_sdk::palette::Theme::dark(), true, false))
 }
 
 /// A band with no room for a box has none drawn, and nothing fails for it: the

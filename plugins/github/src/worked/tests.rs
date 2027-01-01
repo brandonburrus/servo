@@ -1,7 +1,7 @@
 use std::process::Command;
 
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::{BashArgs, BashCall, BashOutput, SessionId};
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::{BashArgs, BashCall, BashOutput, SessionId};
 
 use super::*;
 

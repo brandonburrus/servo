@@ -1,6 +1,6 @@
 use super::*;
 use crate::testing::{Does, Screen, World, wish};
-use servo_agent_sdk::TurnId;
+use servo_agent_plugin_sdk::TurnId;
 use std::sync::atomic::Ordering;
 
 async fn open(world: &World, screen: &Screen) {

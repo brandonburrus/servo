@@ -1,13 +1,13 @@
 use async_trait::async_trait;
-use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
-use servo_agent_sdk::{SwitchTo, Switched};
+use servo_agent_plugin_sdk::{SessionDriver, SessionOps, SessionRef};
+use servo_agent_plugin_sdk::{SwitchTo, Switched};
 use std::io;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc as Shared, Mutex};
 use std::task::{Context, Poll};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     API_VERSION, CommandDoc, Contributions, CreateOpts, EndReason, Error, EventStream, ListFilter,
     ModelInfo, PickItem, ResumeOpts, Sessions, Spawned, TurnOutcome,
 };
@@ -145,7 +145,7 @@ impl Stub {
 
 #[async_trait]
 impl SessionRef for Stub {
-    fn id(&self) -> servo_agent_sdk::SessionId {
+    fn id(&self) -> servo_agent_plugin_sdk::SessionId {
         "sess_stub".into()
     }
 
@@ -164,7 +164,7 @@ impl SessionOps for Stub {
         Ok(Spawned::new(
             Arc::new(Stub(Shared::default())),
             reply,
-            servo_agent_sdk::ReplyEnd::Complete,
+            servo_agent_plugin_sdk::ReplyEnd::Complete,
         ))
     }
 }
@@ -177,7 +177,10 @@ impl SessionDriver for Stub {
 
     // This stub is only ever asked for children, so the surface half refuses
     // the way a session no frontend is driving does.
-    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<servo_agent_sdk::TurnId> {
+    async fn send(
+        &self,
+        _input: servo_agent_plugin_sdk::Input,
+    ) -> Result<servo_agent_plugin_sdk::TurnId> {
         Err(self.not_a_surface())
     }
 
@@ -185,7 +188,7 @@ impl SessionDriver for Stub {
         Err(self.not_a_surface())
     }
 
-    async fn snapshot(&self) -> Result<servo_agent_sdk::SessionSnapshot> {
+    async fn snapshot(&self) -> Result<servo_agent_plugin_sdk::SessionSnapshot> {
         Err(self.not_a_surface())
     }
 
@@ -250,22 +253,25 @@ struct NoManager;
 
 #[async_trait]
 impl Sessions for NoManager {
-    async fn create(&self, _opts: CreateOpts) -> Result<servo_agent_sdk::Opened> {
+    async fn create(&self, _opts: CreateOpts) -> Result<servo_agent_plugin_sdk::Opened> {
         Err(Error::Other("this manager opens nothing".to_owned()))
     }
 
-    async fn resume(&self, _opts: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+    async fn resume(&self, _opts: ResumeOpts) -> Result<servo_agent_plugin_sdk::Opened> {
         Err(Error::Other("this manager resumes nothing".to_owned()))
     }
 
-    async fn list(&self, _filter: ListFilter) -> Result<servo_agent_sdk::Listing> {
-        Ok(servo_agent_sdk::Listing::default())
+    async fn list(&self, _filter: ListFilter) -> Result<servo_agent_plugin_sdk::Listing> {
+        Ok(servo_agent_plugin_sdk::Listing::default())
     }
 
     async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
         Ok(())
     }
-    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+    async fn fork(
+        &self,
+        _opts: servo_agent_plugin_sdk::ForkOpts,
+    ) -> Result<servo_agent_plugin_sdk::Forked> {
         Err(Error::Invalid("this manager cannot fork".to_owned()))
     }
 }
@@ -346,6 +352,6 @@ async fn the_block_lands_between_the_base_prompt_and_the_index() {
     let env = PromptEnv::new("macos", "aarch64", "/repo");
     assert_eq!(
         block.item().render(&env).await,
-        Some(servo_agent_sdk::PromptBlock::new(RULES))
+        Some(servo_agent_plugin_sdk::PromptBlock::new(RULES))
     );
 }

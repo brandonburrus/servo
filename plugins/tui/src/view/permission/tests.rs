@@ -2,13 +2,13 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::style::Modifier;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AssistantBlock, CommittedPayload, FinishReason, PermissionAccess, PermissionAnswer,
     PermissionCause, PermissionId, PermissionItem, PermissionVerdict, ToolCall, Usage,
 };
 
-use servo_agent_sdk::palette::Role;
-use servo_agent_sdk::protocol::{WorkflowGiven, WorkflowStart};
+use servo_agent_plugin_sdk::palette::Role;
+use servo_agent_plugin_sdk::protocol::{WorkflowGiven, WorkflowStart};
 
 use crate::app::permission::tests::{
     Asking, app, choose, command, drawn, event, guarded, manual, press, remembering, settle,
@@ -441,7 +441,8 @@ fn an_agents_question_says_who_asks_and_where_it_runs() {
 fn a_hostile_agent_is_spelled_out() {
     let mut asking = Asking::by_agent("perm_1", "1", "make a");
     asking.agent = Some(
-        servo_agent_sdk::AskingAgent::new("1", "a\u{1b}[2J\nCommand: ls").in_dir("/w/\u{202e}x"),
+        servo_agent_plugin_sdk::AskingAgent::new("1", "a\u{1b}[2J\nCommand: ls")
+            .in_dir("/w/\u{202e}x"),
     );
     let mut app = standing_agent(asking);
     let screen = drawn(&mut app, 80, 24);
@@ -465,7 +466,7 @@ fn standing_agent(asking: Asking) -> crate::app::App {
 #[test]
 fn a_question_about_a_named_shell_says_what_its_commands_changed() {
     let asking = |changed: &[&str]| Asking {
-        shell: Some(servo_agent_sdk::AskingShell::new(
+        shell: Some(servo_agent_plugin_sdk::AskingShell::new(
             "py",
             "/work/api",
             changed.iter().map(|name| (*name).to_owned()).collect(),
@@ -601,7 +602,7 @@ fn a_line_with_more_on_it_is_shown_in_place_of_what_would_start() {
         command(
             line,
             "rm notes.md",
-            PermissionCause::mode(servo_agent_sdk::PermissionMode::Manual, None),
+            PermissionCause::mode(servo_agent_plugin_sdk::PermissionMode::Manual, None),
         ),
     ];
     let mut app = standing(Asking::about(line, items));

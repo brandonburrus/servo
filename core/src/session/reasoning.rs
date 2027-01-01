@@ -36,7 +36,7 @@ impl ReasoningMemory {
     }
 
     /// Rebuild the remembered levels from a session log.
-    pub(super) fn from_events(events: &[servo_agent_sdk::Event]) -> Self {
+    pub(super) fn from_events(events: &[servo_agent_plugin_sdk::Event]) -> Self {
         let mut memory = Self::new();
         let mut current: Option<ModelKey> = None;
         // Whether a level changes because a backup was switched to, which happens before
@@ -229,7 +229,7 @@ impl ReasoningMemory {
                 provider: key.0.clone(),
                 model: key.1.clone(),
                 api: api.clone(),
-                reason: servo_agent_sdk::ModelChangeReason::Owner,
+                reason: servo_agent_plugin_sdk::ModelChangeReason::Owner,
                 from: None,
                 error_kind: None,
             });
@@ -242,7 +242,7 @@ impl ReasoningMemory {
                 provider: current.0.clone(),
                 model: current.1.clone(),
                 api: settings.api.clone(),
-                reason: servo_agent_sdk::ModelChangeReason::Owner,
+                reason: servo_agent_plugin_sdk::ModelChangeReason::Owner,
                 from: None,
                 error_kind: None,
             });

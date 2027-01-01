@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use servo_agent_sdk::{HostPort, NetworkMode};
+use servo_agent_plugin_sdk::{HostPort, NetworkMode};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 

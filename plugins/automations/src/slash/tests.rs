@@ -2,8 +2,8 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use servo_agent_sdk::testing::FakeSession;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::testing::FakeSession;
+use servo_agent_plugin_sdk::{
     CommandDoc, Error, PageAct, PageContent, PickItem, RunState, RunStatus, SessionId, Sessions,
     Switched,
 };

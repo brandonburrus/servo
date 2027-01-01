@@ -24,13 +24,13 @@ class PluginDepsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "plugins" / "sample").mkdir(parents=True)
-            (root / "sdk").mkdir()
+            (root / "plugin-sdk").mkdir()
             (root / "core").mkdir()
             extra = extra or {}
             for relative in extra:
                 (root / relative).parent.mkdir(parents=True, exist_ok=True)
             (root / "Cargo.toml").write_text(
-                '[workspace]\nmembers = ["sdk", "core", "plugins/*"]\nresolver = "2"\n'
+                '[workspace]\nmembers = ["plugin-sdk", "core", "plugins/*"]\nresolver = "2"\n'
             )
 
             def write_package(relative: str, contents: str) -> None:
@@ -40,7 +40,7 @@ class PluginDepsTest(unittest.TestCase):
                 (target.parent / "src").mkdir(exist_ok=True)
                 (target.parent / "src" / "lib.rs").write_text("")
 
-            write_package("sdk/Cargo.toml", manifest("servo-agent-sdk"))
+            write_package("plugin-sdk/Cargo.toml", manifest("servo-agent-plugin-sdk"))
             write_package("core/Cargo.toml", manifest("servo-agent-core"))
             write_package(
                 "plugins/sample/Cargo.toml",
@@ -61,7 +61,7 @@ class PluginDepsTest(unittest.TestCase):
 
     def test_sdk_and_third_party_are_allowed(self) -> None:
         problems = self.run_case(
-            '[dependencies]\nservo-agent-sdk = { path = "../../sdk" }\n',
+            '[dependencies]\nservo-agent-plugin-sdk = { path = "../../plugin-sdk" }\n',
             {"third/Cargo.toml": manifest("third")},
         )
         self.assertEqual(problems, [])

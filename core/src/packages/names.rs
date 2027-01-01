@@ -1,6 +1,6 @@
 //! What a package and its parts are called.
 
-use servo_agent_sdk::packages::plain_name;
+use servo_agent_plugin_sdk::packages::plain_name;
 
 /// The most characters in a package's name, and in each part of a name below it.
 pub(crate) const NAME_MAX: usize = 64;

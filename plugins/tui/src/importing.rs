@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::palette::Role;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Role;
+use servo_agent_plugin_sdk::{
     Error, FrontendServices as _, ImportAdmin, ImportOffer, ImportReport, ImportState, ImportWhole,
     Page, PagePart, Result, joined,
 };
@@ -21,7 +21,7 @@ pub(crate) struct Chosen {
     rows: Vec<usize>,
 }
 
-fn choice(row: &servo_agent_sdk::ImportRow, first: bool, tick: Tick) -> Choice {
+fn choice(row: &servo_agent_plugin_sdk::ImportRow, first: bool, tick: Tick) -> Choice {
     let mut choice = Choice::new(&row.name)
         .note(&row.note)
         .tick(tick)

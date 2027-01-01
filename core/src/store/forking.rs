@@ -1,7 +1,7 @@
-use servo_agent_sdk::SessionSource;
-use servo_agent_sdk::TurnId;
-use servo_agent_sdk::protocol::ForkWorkspace;
-use servo_agent_sdk::{SESSION_PLAN_DIR, STORAGE_FILE};
+use servo_agent_plugin_sdk::SessionSource;
+use servo_agent_plugin_sdk::TurnId;
+use servo_agent_plugin_sdk::protocol::ForkWorkspace;
+use servo_agent_plugin_sdk::{SESSION_PLAN_DIR, STORAGE_FILE};
 
 use super::*;
 use crate::queue::Left;
@@ -296,7 +296,7 @@ impl SessionStore {
             // would copy the file and still tell the model to read the source's.
             if let EventPayload::ToolFinished {
                 outcome:
-                    servo_agent_sdk::protocol::ExecOutcome {
+                    servo_agent_plugin_sdk::protocol::ExecOutcome {
                         output_path: Some(path),
                         output_inline,
                         ..
@@ -305,7 +305,7 @@ impl SessionStore {
             }
             | EventPayload::ShellFinished {
                 outcome:
-                    servo_agent_sdk::protocol::ExecOutcome {
+                    servo_agent_plugin_sdk::protocol::ExecOutcome {
                         output_path: Some(path),
                         output_inline,
                         ..
@@ -452,7 +452,7 @@ impl SessionStore {
                 }
                 EventPayload::ToolFinished {
                     outcome:
-                        servo_agent_sdk::protocol::ExecOutcome {
+                        servo_agent_plugin_sdk::protocol::ExecOutcome {
                             output_path: Some(path),
                             ..
                         },
@@ -460,7 +460,7 @@ impl SessionStore {
                 }
                 | EventPayload::ShellFinished {
                     outcome:
-                        servo_agent_sdk::protocol::ExecOutcome {
+                        servo_agent_plugin_sdk::protocol::ExecOutcome {
                             output_path: Some(path),
                             ..
                         },
@@ -507,7 +507,7 @@ impl SessionStore {
         added.extend(Left::by(kept).messages.into_iter().map(|message| {
             CommittedPayload::MessageWithdrawn {
                 queue_id: message.id,
-                why: servo_agent_sdk::Withdrawal::Dropped,
+                why: servo_agent_plugin_sdk::Withdrawal::Dropped,
             }
         }));
         // Cut at an earlier turn, the copy can lack a later switch to a stricter
@@ -578,6 +578,6 @@ pub(super) fn publish_fork(
 }
 
 /// The permission mode the owner chose last, if they chose one.
-fn chosen_mode(events: &[Event]) -> Option<servo_agent_sdk::PermissionMode> {
+fn chosen_mode(events: &[Event]) -> Option<servo_agent_plugin_sdk::PermissionMode> {
     crate::permissions::Remembered::from_events(events).mode()
 }

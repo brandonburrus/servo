@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::{PlanAnswered, PlanState};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{PlanAnswered, PlanState};
+use servo_agent_plugin_sdk::{
     OwnerNews, PlanGoal, PlanNote, QuestionPage, QuestionReply, QuestionRequest, ReviewReply,
     SessionOps, Told as Message,
 };
@@ -59,7 +59,7 @@ impl Track {
         let home = self.home()?;
         let from = session_dir(&self.ctx)
             .ok_or("a plan needs a session that is kept")?
-            .join(servo_agent_sdk::SESSION_PLAN_DIR)
+            .join(servo_agent_plugin_sdk::SESSION_PLAN_DIR)
             .join(id.to_string());
         let to = plan::copies(&home, id).join(number.to_string());
         // One that a process left behind when it ended.

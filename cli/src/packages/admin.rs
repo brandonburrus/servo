@@ -11,13 +11,13 @@ use servo_agent_core::packages::{
     PackageError, Shelf, Source, State, Status, Transport, Update,
 };
 use servo_agent_core::{Sources, change_package};
-use servo_agent_sdk::packages::{
+use servo_agent_plugin_sdk::packages::{
     ListedPackage, PackageAbout, PackageAdmin, PackageAnswers, PackageDifference, PackageFile,
     PackageFound, PackageGrant, PackageInside, PackageListing, PackageNews, PackageOffer,
     PackagePart, PackageRun, PackageSetting, PackageShelf, PackageSkipped, PackageState,
     PackageUpdate, PackageVariable,
 };
-use servo_agent_sdk::{Error, Result};
+use servo_agent_plugin_sdk::{Error, Result};
 
 use super::update::held_to;
 use super::{Context, day, hook_line, installer_env, server_line};

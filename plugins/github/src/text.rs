@@ -1,6 +1,6 @@
 //! What GitHub says, as it may be shown and sent: strangers wrote it.
 
-use servo_agent_sdk::display_safe;
+use servo_agent_plugin_sdk::display_safe;
 
 /// The most of a body that the model is given, in bytes.
 pub(crate) const BODY_MAX: usize = 8 * 1024;

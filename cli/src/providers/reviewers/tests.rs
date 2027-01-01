@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::providers::admin::Admin;
-use servo_agent_sdk::{ListedModel, ProviderAdmin as _, ProviderSetup};
+use servo_agent_plugin_sdk::{ListedModel, ProviderAdmin as _, ProviderSetup};
 
 /// The reviewers a person with `config` and `env` is offered, whose commands `used` get.
 async fn offered(

@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::sync::Mutex;
 use std::task::{Context, Poll};
 
-use servo_agent_sdk::{ExecChild, Signal};
+use servo_agent_plugin_sdk::{ExecChild, Signal};
 
 use super::*;
 use crate::exec::LocalExecutor;
@@ -271,8 +271,8 @@ impl Executor for Exited {
         "exited"
     }
 
-    fn info(&self) -> servo_agent_sdk::ExecutorInfo {
-        servo_agent_sdk::ExecutorInfo::new(false, "already exited")
+    fn info(&self) -> servo_agent_plugin_sdk::ExecutorInfo {
+        servo_agent_plugin_sdk::ExecutorInfo::new(false, "already exited")
     }
 
     fn spawn(&self, _: SpawnSpec) -> Result<Box<dyn ExecChild>> {
@@ -304,8 +304,8 @@ impl ExecChild for ExitedChild {
         Ok(())
     }
 
-    async fn wait(&mut self) -> Result<servo_agent_sdk::ExitStatus> {
-        Ok(servo_agent_sdk::ExitStatus::new(Some(0), None))
+    async fn wait(&mut self) -> Result<servo_agent_plugin_sdk::ExitStatus> {
+        Ok(servo_agent_plugin_sdk::ExitStatus::new(Some(0), None))
     }
 }
 

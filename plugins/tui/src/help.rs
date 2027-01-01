@@ -12,7 +12,7 @@ use std::cell::{Cell, RefCell};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::Line;
-use servo_agent_sdk::CommandDoc;
+use servo_agent_plugin_sdk::CommandDoc;
 
 use crate::clicks::{Clicked, Clicks, Zone};
 use crate::keymap::{By, Context, Keymap};

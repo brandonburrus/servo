@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::ptr;
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::workflow_title;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::workflow_title;
+use servo_agent_plugin_sdk::{
     BrowserCell, Diagram, DiagramBox, DiagramEnd, DiagramGroup, DiagramKind, DiagramLink,
     PageAction, PageKey, Role,
 };

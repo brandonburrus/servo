@@ -1,4 +1,4 @@
-use servo_agent_sdk::protocol::RunningWorkflow;
+use servo_agent_plugin_sdk::protocol::RunningWorkflow;
 
 use super::*;
 

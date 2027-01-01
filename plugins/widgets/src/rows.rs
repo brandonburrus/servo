@@ -1,7 +1,7 @@
 //! Reads what a widget prints into rows that can be drawn, within the limits.
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     WIDGET_PIECES_MOST, WIDGET_ROWS_MOST, WIDGET_TEXT_MOST, WidgetColor, WidgetPage, WidgetPageRow,
     WidgetPiece, WidgetPress, WidgetRow, without_escapes,
 };

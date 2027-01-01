@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use servo_agent_sdk::{AgentProgram, Error, ProgramLaunch, ProgramVersion, Result};
+use servo_agent_plugin_sdk::{AgentProgram, Error, ProgramLaunch, ProgramVersion, Result};
 
 use crate::PLUGIN_ID;
 

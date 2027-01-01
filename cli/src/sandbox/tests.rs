@@ -26,16 +26,16 @@ fn report(sources: &Sources) -> Report {
 struct HostSpy(std::sync::Arc<std::sync::Mutex<Vec<Option<PathBuf>>>>);
 
 #[async_trait::async_trait]
-impl servo_agent_sdk::Plugin for HostSpy {
-    fn manifest(&self) -> servo_agent_sdk::Manifest {
-        servo_agent_sdk::Manifest::new("host_spy", "0.0.0", "records the host")
+impl servo_agent_plugin_sdk::Plugin for HostSpy {
+    fn manifest(&self) -> servo_agent_plugin_sdk::Manifest {
+        servo_agent_plugin_sdk::Manifest::new("host_spy", "0.0.0", "records the host")
     }
 
     async fn register(
         &self,
-        _registry: &mut servo_agent_sdk::Registry,
-        config: &servo_agent_sdk::PluginConfig,
-    ) -> servo_agent_sdk::Result<()> {
+        _registry: &mut servo_agent_plugin_sdk::Registry,
+        config: &servo_agent_plugin_sdk::PluginConfig,
+    ) -> servo_agent_plugin_sdk::Result<()> {
         let cwd = config.host().cwd().map(ToOwned::to_owned);
         self.0.lock().expect("not poisoned").push(cwd);
         Ok(())
@@ -319,7 +319,7 @@ fn a_report_walks_the_project_once() {
 
 /// What `script` prints in what the programs of a project run in, and how it ends.
 fn ran_bare(sources: &Sources, script: &str, sensitive: &[String]) -> (String, Option<i32>) {
-    use servo_agent_sdk::SpawnSpec;
+    use servo_agent_plugin_sdk::SpawnSpec;
     use tokio::io::AsyncReadExt;
 
     let sandbox = load_sandbox_config(sources).expect("loads").sandbox;

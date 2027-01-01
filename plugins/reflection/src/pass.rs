@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentSources, ContextSources, HookSources, KnownServer, KnownWorkflow, McpSources, Memories,
     MemoryEdit, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore, ModelRef, NoDraft, OwnChoice,
     OwnModel, OwnRequest, PastPart, PastSession, PastSessions, PastWhat, ReplyEnd, ServiceHandle,
@@ -209,8 +209,8 @@ impl fmt::Display for NotRead {
 
 /// Whether nothing can have been paid for a request that ended with `error`: it did not leave,
 /// or came back refused. One that was cut off may still have been answered.
-fn was_not_billed(error: &servo_agent_sdk::Error) -> bool {
-    use servo_agent_sdk::Error;
+fn was_not_billed(error: &servo_agent_plugin_sdk::Error) -> bool {
+    use servo_agent_plugin_sdk::Error;
     matches!(
         error,
         Error::Connect(_) | Error::Status { .. } | Error::Invalid(_) | Error::Secret { .. }

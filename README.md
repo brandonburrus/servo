@@ -48,5 +48,5 @@ Servo is designed with three key tenets in mind:
 
 ## License
 
-`servo-agent-sdk` is [MIT](https://github.com/brandonburrus/servo/blob/main/LICENSE-MIT) so plugins and external tools can depend on it freely.
+`servo-agent-sdk`, `servo-agent-plugin-sdk`, and `servo-agent-protocol` are [MIT](https://github.com/brandonburrus/servo/blob/main/LICENSE-MIT) so plugins and external tools can depend on it freely.
 Everything else is [FSL-1.1-MIT](https://github.com/brandonburrus/servo/blob/main/LICENSE.md).

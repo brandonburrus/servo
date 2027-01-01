@@ -12,7 +12,7 @@ license = "FSL-1.1-MIT"
 [features]
 # The JSON Schema of this plugin's settings, for the generator of the published
 # config schema. Off in a release build, so `schemars` stays out of the binary.
-schema = ["dep:schemars", "servo-agent-sdk/schema"]
+schema = ["dep:schemars", "servo-agent-plugin-sdk/schema"]
 
 [dependencies]
 async-trait.workspace = true
@@ -24,7 +24,7 @@ rmcp.workspace = true
 schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-servo-agent-sdk = { workspace = true, features = ["helpers"] }
+servo-agent-plugin-sdk = { workspace = true, features = ["helpers"] }
 sha2.workspace = true
 sse-stream.workspace = true
 strsim.workspace = true
@@ -39,7 +39,7 @@ workspace = true
 [dev-dependencies]
 insta.workspace = true
 # Tests construct registries and session state with the host-side SDK APIs.
-servo-agent-sdk = { workspace = true, features = ["host", "process"] }
+servo-agent-plugin-sdk = { workspace = true, features = ["host", "process"] }
 axum.workspace = true
 # The server half runs a real MCP server in-process on loopback, so the HTTP transports
 # are tested against the SDK's own server rather than a hand-written imitation of it.

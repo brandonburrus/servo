@@ -4,7 +4,7 @@
 use std::future::Future;
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::{Attachment, Input, PermissionMode, Placed};
+use servo_agent_plugin_sdk::{Attachment, Input, PermissionMode, Placed};
 
 use super::*;
 use crate::tests::in_throwaway_home;

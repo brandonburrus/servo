@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::PlanState;
-use servo_agent_sdk::{ContextEdit, TurnId, TurnReason};
+use servo_agent_plugin_sdk::protocol::PlanState;
+use servo_agent_plugin_sdk::{ContextEdit, TurnId, TurnReason};
 
 use super::{Pin, State, Track, Turn};
 use crate::ID;

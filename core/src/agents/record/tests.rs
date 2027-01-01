@@ -1,4 +1,4 @@
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AssistantBlock, ChildKind, CommittedPayload, FinishReason, MsgId, ReportedAgent, ReqId, Usage,
 };
 

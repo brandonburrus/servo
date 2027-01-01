@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::{LateAnswer, QuestionId, ReportedAgent, Told, WakeTrigger};
+use servo_agent_plugin_sdk::{LateAnswer, QuestionId, ReportedAgent, Told, WakeTrigger};
 
 /// One agent's ending, ready for the session that started it.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -16,8 +16,8 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures::future::BoxFuture;
-use servo_agent_sdk::protocol::connection::PressWidget;
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::protocol::connection::PressWidget;
+use servo_agent_plugin_sdk::protocol::connection::{
     Answer, Apply, Attach, AttachmentId, Call, CheckGlob, CheckPermissions, ClientKind, Complete,
     Data, DeliveryKind, DropQueued, HandoffDraft, HandoffTo, History, Interrupt, Leave,
     MessageBody, Moved, Open, OutputPart, Phase, Place, Present, ReadBlob, ReadChangeViews,
@@ -25,8 +25,8 @@ use servo_agent_sdk::protocol::connection::{
     ReadSpendingTotals, Reload, RetryTurn, RunShell, SendInput, SendUnsent, Set, SetBudget,
     Settled, State, SteerInput, Stop, StopHandoff, TakeQueued, WriteHandoff,
 };
-use servo_agent_sdk::protocol::{AssistantBlock, ShownWidget, WidgetAnswer};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{AssistantBlock, ShownWidget, WidgetAnswer};
+use servo_agent_plugin_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
     BackgroundProcesses, BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec,
     CommittedPayload, Completions, ConfigApplied, ContextUse, Delivery, Error, Event, EventPayload,

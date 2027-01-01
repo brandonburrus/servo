@@ -1,7 +1,7 @@
 //! The session connection: how a surface in another process drives a session.
 //!
 //! Protocol: `spec/tech/protocols.md#session-connection`. Its messages are typed in
-//! [`servo_agent_sdk::protocol::connection`]. [`Server`] serves one session to any
+//! [`servo_agent_plugin_sdk::protocol::connection`]. [`Server`] serves one session to any
 //! number of clients, and [`Client`] is a surface's end. Both work over any stream, and
 //! [`Listener`] and [`Client::connect`] put them on a private Unix socket.
 //!

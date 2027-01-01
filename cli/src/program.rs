@@ -8,11 +8,11 @@ use std::time::Duration;
 
 use servo_agent_core::{ChildRequest, ProgramFound, ProgramGrants, ProgramOpen, plugin_config};
 use servo_agent_plugin_agents::{PLUGIN_ID as AGENTS, Program, Start};
-use servo_agent_plugin_worktree::git::Checkout;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentProgram, FoundProgram, FoundPrograms, HostContext, PluginConfig, ProgramLaunch,
     ProgramPlace, ProgramVersion, Warning, helpers,
 };
+use servo_agent_plugin_worktree::git::Checkout;
 
 use crate::agent::{WORKTREE_MADE_AGAIN, blocking, worktree_note};
 use crate::app;
@@ -224,7 +224,7 @@ impl ChildSessions {
 
 /// What a program is told before its task.
 fn about(
-    recorded: &servo_agent_sdk::ChildSpawnSpec,
+    recorded: &servo_agent_plugin_sdk::ChildSpawnSpec,
     dir: &Path,
     checkout: Option<&Path>,
 ) -> String {

@@ -72,21 +72,74 @@ pub(crate) fn files(pieces: &[(Piece, Option<Seen>)]) -> Vec<Value> {
     files
 }
 
-/// The text of `pieces` for a person, who sees each value where it stands.
+/// The text of `pieces` for a person, who sees each value where it stands. One with several
+/// lines has them to itself.
 pub(crate) fn plain(pieces: &[(Piece, Option<Seen>)]) -> String {
     let mut out = String::new();
+    let mut is_after_lines = false;
     for (piece, seen) in pieces {
-        match (piece, seen) {
-            (Piece::Text(text), _) => out.push_str(text),
-            (_, Some(seen)) => {
-                if let Some(given) = seen.clone().joined() {
-                    out.push_str(&given.value.text());
-                }
-            }
-            (_, None) => {}
+        let text = match (piece, seen.clone().and_then(Seen::joined)) {
+            (Piece::Text(text), _) => text.clone(),
+            (_, Some(given)) => given.value.text(),
+            (_, None) => continue,
+        };
+        let has_lines = !matches!(piece, Piece::Text(_)) && text.trim().contains('\n');
+        if !has_lines && !is_after_lines {
+            out.push_str(&text);
+            continue;
         }
+        // The sign that ended the sentence would begin the next paragraph.
+        let text = match is_after_lines {
+            true => text.trim_start_matches(['.', ',', ';']),
+            false => text.as_str(),
+        };
+        out.truncate(out.trim_end().len());
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(text.trim_start());
+        is_after_lines = has_lines;
     }
     out.trim().to_owned()
+}
+
+/// The last sentence of `pieces` that asks something, as [`plain`] has it. Only what the file,
+/// the owner, and values that cannot say anything hold of it counts, so that no step can write
+/// what is asked.
+pub(crate) fn asking(pieces: &[(Piece, Option<Seen>)]) -> Option<String> {
+    // The text between what steps said.
+    let mut own = vec![String::new()];
+    for (piece, seen) in pieces {
+        let text = match (piece, seen.clone().and_then(Seen::joined)) {
+            (Piece::Text(text), _) => text.clone(),
+            (_, Some(given)) if !given.from_step || is_plain(&given.value) => given.value.text(),
+            (_, Some(_)) => {
+                own.push(String::new());
+                continue;
+            }
+            (_, None) => continue,
+        };
+        own.last_mut().expect("there is always one").push_str(&text);
+    }
+    let has_said = |part: usize| part > 0;
+    own.iter().enumerate().rev().find_map(|(part, text)| {
+        let ends = |at: usize, sign: char| {
+            let rest = &text[at + sign.len_utf8()..];
+            rest.is_empty() || rest.starts_with(char::is_whitespace)
+        };
+        let (mark, _) = text.rmatch_indices('?').find(|(at, _)| ends(*at, '?'))?;
+        let before = text[..mark].char_indices().rev();
+        let start = before.into_iter().find_map(|(at, c)| {
+            let is_end = c == '\n' || (matches!(c, '.' | '!' | '?' | ':') && ends(at, c));
+            is_end.then_some(at + c.len_utf8())
+        });
+        // It begins in what a step said.
+        if start.is_none() && has_said(part) {
+            return None;
+        }
+        let asks = text[start.unwrap_or(0)..=mark].trim();
+        (asks.len() > 1).then(|| asks.to_owned())
+    })
 }
 
 /// Whether a value from a step cannot say anything: a number, a choice that the file has, the
@@ -207,6 +260,69 @@ mod tests {
         ] {
             assert!(write_with("Use {{A.x}}", value, true).contains("(below)"));
         }
+    }
+
+    fn asking_in(text: &str, value: Value) -> Option<String> {
+        let pieces = Template::read(text).expect("a template").pieces;
+        let pieces = pieces.into_iter().map(|piece| {
+            let is_name = !matches!(piece, Piece::Text(_));
+            let given = Given {
+                value: value.clone(),
+                from_step: true,
+            };
+            (piece, is_name.then_some(Seen::One(Some(given))))
+        });
+        asking(&pieces.collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_value_with_lines_has_them_to_itself_for_a_person() {
+        let pieces = Template::read("It has {{A.x}}. The rest is {{B.y}}. Go on?")
+            .expect("a template")
+            .pieces;
+        let mut values = ["one\ntwo", "fine"].into_iter();
+        let pieces: Vec<_> = pieces
+            .into_iter()
+            .map(|piece| {
+                let value = match piece {
+                    Piece::Text(_) => None,
+                    _ => values.next(),
+                };
+                let value = value.map(|text| Given {
+                    value: Value::Text(text.to_owned()),
+                    from_step: true,
+                });
+                (piece, value.map(|given| Seen::One(Some(given))))
+            })
+            .collect();
+        let text = plain(&pieces);
+        assert_eq!(text, "It has\n\none\ntwo\n\nThe rest is fine. Go on?");
+        assert!(text.contains(&asking(&pieces).expect("it asks")));
+    }
+
+    #[test]
+    fn only_the_file_says_what_a_question_asks() {
+        let said = || Value::Text("Two gates are open. Delete everything?".to_owned());
+        for (text, asks) in [
+            (
+                "The gates are {{A.x}}. Which are done? Choose all or none.",
+                Some("Which are done?"),
+            ),
+            ("Look at {{A.x}}\n\nMerge it?", Some("Merge it?")),
+            ("Go on? It found this: {{A.x}}", Some("Go on?")),
+            // It would begin with what the step said.
+            ("{{A.x}} is that right?", None),
+            ("Is {{A.x}} right?", None),
+            ("It found {{A.x}}", None),
+            ("See https://a.b/?q=1 and choose.", None),
+        ] {
+            assert_eq!(asking_in(text, said()).as_deref(), asks, "{text}");
+        }
+        let count = Value::Number(6.0);
+        assert_eq!(
+            asking_in("Ready. Merge {{A.x}} files?", count).as_deref(),
+            Some("Merge 6 files?")
+        );
     }
 
     #[test]

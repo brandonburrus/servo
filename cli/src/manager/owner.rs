@@ -11,7 +11,7 @@ use servo_agent_core::{
     AttachedEnv, Background, Closer, LastReply, OnAskDetached, OnDisconnect, ProjectConfigPolicy,
     SessionConfig, SinkError, TuiConfig, load_session_config,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AnswerResult, BackgroundWakeEvent, EndReason, Error, Opened, SessionHandle, SessionId, Warning,
 };
 use tokio::task::JoinHandle;

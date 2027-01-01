@@ -1,7 +1,7 @@
 //! Older pages of a long session, which come while the person goes on.
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use servo_agent_sdk::{CommittedPayload, NoticeKind, TurnReason};
+use servo_agent_plugin_sdk::{CommittedPayload, NoticeKind, TurnReason};
 
 use super::desk::Desk;
 use super::host::Call;

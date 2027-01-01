@@ -4,12 +4,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_core::{ProjectConfigPolicy, plugin_config};
-use servo_agent_plugin_voice::{AppVoice, ID};
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     CancelVoice, InstallVoice, ReadVoice, RemoveVoice, StartVoice, StopVoice, VoiceEnded,
     VoiceLevel, VoiceProgress, VoiceState, VoiceText, VoiceWarned,
 };
-use servo_agent_sdk::{DictationEvent, EmptyResult, ErrorCode, Recording, RpcError, Warning};
+use servo_agent_plugin_sdk::{
+    DictationEvent, EmptyResult, ErrorCode, Recording, RpcError, Warning,
+};
+use servo_agent_plugin_voice::{AppVoice, ID};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 

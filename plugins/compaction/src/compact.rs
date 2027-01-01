@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use futures::StreamExt as _;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     COMPACTION_PURPOSE, ContextEdit, HookOutcome, HookPayload, HookPoint, MsgId, ReplyEnd,
     SessionOps, SummarizerRequest, format_count,
 };

@@ -2,7 +2,7 @@
 //! asks them, so a client answers them like the session's own.
 
 use servo_agent_core::PermissionsConfig;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalBy, AskingAgent, PermissionAnswer, PermissionDecision, PermissionId, PermissionMode,
     PermissionPattern, SessionId,
 };

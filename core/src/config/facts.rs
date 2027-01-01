@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use servo_agent_sdk::{ListedModel, ReasoningEcho, ReasoningEffort};
+use servo_agent_plugin_sdk::{ListedModel, ReasoningEcho, ReasoningEffort};
 
 use super::{
     Endpoint, FactSource, ModelCatalog, ModelListings, Part, ProviderConfig, Rejections,

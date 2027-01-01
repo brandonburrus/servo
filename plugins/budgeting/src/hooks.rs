@@ -16,8 +16,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::TurnId;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::TurnId;
+use servo_agent_plugin_sdk::{
     LimitReached, LimitSource, ModelRequestAnswer, ModelRequestHook, ModelRequestInput,
     ModelResponseAnswer, ModelResponseHook, ModelResponseInput, PriceTable, Pricing, Result,
     SessionCtx, SpendKind, SpendLimit, Spending, StopKind, TurnStartAnswer, TurnStartHook,
@@ -352,8 +352,8 @@ pub(crate) struct GateRequest(pub(crate) Arc<Config>);
 impl ModelRequestHook for GateRequest {
     /// Runs after the hooks that rewrite the request, so what it measures is what
     /// will be sent.
-    fn phase(&self) -> servo_agent_sdk::HookPhase {
-        servo_agent_sdk::HookPhase::Late
+    fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
+        servo_agent_plugin_sdk::HookPhase::Late
     }
 
     async fn call(&self, input: ModelRequestInput, ctx: &SessionCtx) -> Result<ModelRequestAnswer> {

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use reqwest::Url;
 use serde_json::Value;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     EndpointSecrets, Error, ListedModel, ModelListFormat, ProviderEndpoint, ProviderError,
     ReasoningEffort, Result,
 };
@@ -258,7 +258,7 @@ impl ListRequest<'_> {
 
     fn shown_url(&self) -> String {
         self.secrets
-            .scrub(&servo_agent_sdk::redacted_url(&self.url))
+            .scrub(&servo_agent_plugin_sdk::redacted_url(&self.url))
     }
 
     fn not_a_list(&self) -> Error {

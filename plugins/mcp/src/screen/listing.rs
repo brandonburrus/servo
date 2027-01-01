@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use rmcp::model::Tool;
 use serde_json::Value;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
     CommandSpec, ConfigScope, Page, PageAction, PageKey, PagePart, Role, Sheet, joined,
 };
@@ -722,8 +722,8 @@ fn quoted(word: &str) -> String {
 
 /// `file` as a person writes it.
 pub(crate) fn place(file: &Path) -> String {
-    let home = servo_agent_sdk::home_dir();
-    escape_line(&servo_agent_sdk::shown_path(file, home.as_deref()))
+    let home = servo_agent_plugin_sdk::home_dir();
+    escape_line(&servo_agent_plugin_sdk::shown_path(file, home.as_deref()))
 }
 
 /// All that is known of why a server did not start, with what it wrote.

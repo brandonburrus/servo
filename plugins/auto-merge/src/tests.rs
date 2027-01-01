@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_sdk::Contributions;
+use servo_agent_plugin_sdk::Contributions;
 
 fn registered(settings: serde_json::Value) -> Result<Contributions> {
     let serde_json::Value::Object(map) = settings else {

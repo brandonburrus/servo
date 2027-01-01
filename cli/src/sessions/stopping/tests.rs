@@ -287,7 +287,7 @@ fn a_host_of_another_protocol_is_ended() {
                 let welcome = serde_json::json!({
                     "jsonrpc": "2.0", "id": hello["id"],
                     "result": {
-                        "protocol": servo_agent_sdk::protocol::connection::PROTOCOL + 1, "version": "9.9.9", "session_id": STORED,
+                        "protocol": servo_agent_plugin_sdk::protocol::connection::PROTOCOL + 1, "version": "9.9.9", "session_id": STORED,
                         "running": {"turn": true, "queued": 0, "jobs": 0},
                     },
                 });
@@ -309,7 +309,7 @@ fn a_host_of_another_protocol_is_ended() {
 /// A process that has `session` open, and ignores the signal that asks it to end.
 fn stuck(stopping: &Stopping, session: &str) -> Bystander {
     let lock = stopping.store.root().join(session);
-    let lock = lock.join(servo_agent_sdk::LOCK_FILE);
+    let lock = lock.join(servo_agent_plugin_sdk::LOCK_FILE);
     let mut lock = std::fs::File::create(lock).expect("its lock");
     lock.lock().expect("held");
     let mut command = Command::new("/bin/sh");

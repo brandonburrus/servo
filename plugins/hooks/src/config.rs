@@ -9,7 +9,7 @@ use regex::Regex;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandHook, ConfigScope, Error, HookPoint, HostContext, OutsideSandbox, PluginConfig, Result,
     SecretName, SettingsLayer,
 };

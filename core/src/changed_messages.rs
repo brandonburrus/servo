@@ -6,7 +6,7 @@
 //! with every request.
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{ContextPolicy, Message, SessionSnapshot};
+use servo_agent_plugin_sdk::{ContextPolicy, Message, SessionSnapshot};
 
 /// How far apart the two lists may be before what is left of them is taken as changed. It
 /// bounds the time that two long lists with nothing in common take.
@@ -38,8 +38,8 @@ struct Change<M> {
 /// the list it was taken from. A policy that is not built in is read as the edit policy.
 pub(crate) fn logged_view(snapshot: SessionSnapshot, policy: Option<&str>) -> Vec<Message> {
     match policy {
-        None | Some(servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID) => snapshot.messages,
-        Some(_) => servo_agent_sdk::EditContextPolicy.view(&snapshot),
+        None | Some(servo_agent_plugin_sdk::IDENTITY_CONTEXT_POLICY_ID) => snapshot.messages,
+        Some(_) => servo_agent_plugin_sdk::EditContextPolicy.view(&snapshot),
     }
 }
 

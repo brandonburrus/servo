@@ -1,7 +1,7 @@
 use super::log::{BOTH, Dice, Log, everything, frame, opened, replay};
 use super::*;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommittedPayload, HistoryPage, ReqId, StreamItem, ToolCallDelta, TransientPayload, TurnReason,
 };
 
@@ -122,7 +122,7 @@ fn a_turn_names_the_models_of_all_its_replies_whichever_page_they_are_in() {
 
     // The names come after the log was read.
     let provider = app.model.split_once('/').map_or("", |(name, _)| name);
-    let names = servo_agent_sdk::ModelNames::default()
+    let names = servo_agent_plugin_sdk::ModelNames::default()
         .with_model(format!("{provider}/one"), "Opus 5.6", true)
         .with_model(format!("{provider}/two"), "GPT-5.5", true);
     assert!(app.call_by(names.clone()));
@@ -148,7 +148,7 @@ fn a_remark_that_names_models_has_a_line_of_its_own() {
         "✦ Fusion picked gpt-5-mini to answer, gpt-5 to check it"
     ));
     let provider = app.model.split_once('/').map_or("", |(name, _)| name);
-    let names = servo_agent_sdk::ModelNames::default()
+    let names = servo_agent_plugin_sdk::ModelNames::default()
         .with_model(format!("{provider}/gpt-5"), "GPT-5", true)
         .with_model(format!("{provider}/gpt-5-mini"), "GPT-5 mini", true);
     app.call_by(names);
@@ -648,8 +648,10 @@ fn a_failure_is_said_once_where_a_page_ends_between_its_two_records() {
     let mut log = Log::default();
     log.turn("asked");
     log.add(CommittedPayload::ModelError {
-        req_id: servo_agent_sdk::ReqId::from("r1".to_owned()),
-        error_kind: servo_agent_sdk::ErrorKind::new(servo_agent_sdk::ErrorKind::STREAM),
+        req_id: servo_agent_plugin_sdk::ReqId::from("r1".to_owned()),
+        error_kind: servo_agent_plugin_sdk::ErrorKind::new(
+            servo_agent_plugin_sdk::ErrorKind::STREAM,
+        ),
         status: None,
         message: "it went away".to_owned(),
     });

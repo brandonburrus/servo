@@ -6,9 +6,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::protocol::{CommandFacts, CommandNews, PlanAnswered, PlanFacts, PlanState};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::protocol::{
+    CommandFacts, CommandNews, PlanAnswered, PlanFacts, PlanState,
+};
+use servo_agent_plugin_sdk::{
     AgentInfo, AutomationRun, ChildSpec, CommandDoc, ContextEdit, ContextEntry, ContextInfo, Error,
     EventStream, ExecutorInfo, FrontendServices, HoldRequest, Input, ModelInfo, ModelOffers,
     NoticeKind, OfferedModel, OffersState, OwnerNews, PermissionReport, PickItem, ProcessExecutor,
@@ -426,7 +428,7 @@ impl World {
     /// Which messages Servo has pinned.
     pub(crate) fn pinned(&self) -> Vec<String> {
         let context = self.session.context.lock().unwrap();
-        let pins = servo_agent_sdk::plugin_pins(&context.edits);
+        let pins = servo_agent_plugin_sdk::plugin_pins(&context.edits);
         pins.into_iter().map(|(id, ..)| id.to_string()).collect()
     }
 

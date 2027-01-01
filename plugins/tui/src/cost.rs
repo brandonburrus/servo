@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use crossterm::event::{KeyEvent, MouseEvent};
 use futures::future::BoxFuture;
-use servo_agent_sdk::{ModelNames, MsgId, Result, SessionHandle, SessionId, SpendingReport};
+use servo_agent_plugin_sdk::{ModelNames, MsgId, Result, SessionHandle, SessionId, SpendingReport};
 
 use crate::app::{App, notch, plain};
 use crate::clicks::{Clicked, Clicks, Zone};

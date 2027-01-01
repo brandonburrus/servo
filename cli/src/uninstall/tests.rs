@@ -128,7 +128,10 @@ fn nothing_goes_without_a_yes() {
 fn open_sessions_are_warned_of_and_go_on_without_a_yes() {
     let place = place(By::Release);
     let store = SessionStore::new(&place.home);
-    let lock = store.root().join(ID).join(servo_agent_sdk::LOCK_FILE);
+    let lock = store
+        .root()
+        .join(ID)
+        .join(servo_agent_plugin_sdk::LOCK_FILE);
     let lock = fs::File::create(lock).expect("its lock");
     lock.lock().expect("held");
     let warning = "Warning: 1 session is open. Removing Servo stops it";

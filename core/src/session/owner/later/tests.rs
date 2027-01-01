@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex as StdMutex};
 
-use servo_agent_sdk::{Event, QuestionStep};
+use servo_agent_plugin_sdk::{Event, QuestionStep};
 
 use super::*;
 use crate::events::EventSink;
@@ -265,13 +265,13 @@ async fn a_run_that_has_no_question_wait_declines_the_ones_from_before() {
     let room = Room::new();
     room.ask("q_1", naming()).expect("asked");
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    let mut terms = servo_agent_sdk::RunTerms::default();
-    terms.on_ask = Some(servo_agent_sdk::OnAsk::Wait);
+    let mut terms = servo_agent_plugin_sdk::RunTerms::default();
+    terms.on_ask = Some(servo_agent_plugin_sdk::OnAsk::Wait);
     room.owner.hold_to(&terms);
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     assert!(room.owner.has_waiting());
 
-    terms.on_ask = Some(servo_agent_sdk::OnAsk::Refuse);
+    terms.on_ask = Some(servo_agent_plugin_sdk::OnAsk::Refuse);
     room.owner.hold_to(&terms);
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     assert!(!room.owner.has_waiting());
@@ -286,5 +286,5 @@ async fn a_surface_that_cannot_ask_says_nothing_for_the_owner() {
     let said = room.desk.mail.take().expect("mail").said.remove(0).said;
     assert!(said.unattended);
     assert!(said.content.contains("has no answer"), "{}", said.content);
-    assert!(servo_agent_sdk::is_late_answer(&said.content));
+    assert!(servo_agent_plugin_sdk::is_late_answer(&said.content));
 }

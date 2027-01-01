@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use servo_agent_sdk::ForkOpts;
+use servo_agent_plugin_sdk::ForkOpts;
 
 use super::*;
 use crate::forks::Asked;

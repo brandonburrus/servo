@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::{HostPort, NetworkPolicy, canonical_ip};
+use servo_agent_plugin_sdk::{HostPort, NetworkPolicy, canonical_ip};
 
 use super::server::Connections;
 
@@ -218,7 +218,7 @@ impl Resolver {
         let system = Self::system();
         Self(Arc::new(move |host, port| {
             let mut found = system.resolve(host, port)?;
-            if servo_agent_sdk::web_ports(servo_home.as_deref()).contains(&port) {
+            if servo_agent_plugin_sdk::web_ports(servo_home.as_deref()).contains(&port) {
                 found.retain(|at| {
                     let ip = canonical_ip(at.ip());
                     !ip.is_loopback() && !ip.is_unspecified()
@@ -235,7 +235,7 @@ impl Resolver {
 
 #[cfg(test)]
 mod tests {
-    use servo_agent_sdk::NetworkMode;
+    use servo_agent_plugin_sdk::NetworkMode;
 
     use super::*;
 

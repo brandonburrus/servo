@@ -1,4 +1,4 @@
-use servo_agent_sdk::{CommittedPayload, FinishReason, MsgId, ReqId, Usage};
+use servo_agent_plugin_sdk::{CommittedPayload, FinishReason, MsgId, ReqId, Usage};
 
 use super::super::fake::{agent, event};
 use super::*;

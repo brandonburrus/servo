@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use servo_agent_plugin_context_files::shown_lines;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, ImportOffer, ImportReport, ImportRow, ImportState, ImportWhole, Result, joined,
 };
 

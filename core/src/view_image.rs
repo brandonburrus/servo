@@ -1,7 +1,7 @@
 //! The core-owned `view-image` command: show the model picture files.
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AttachmentKind, Command, CommandEffect, CommandIo, CommandSpec, Invocation, Picture,
     PictureRegion, Result, ShownPicture, is_invisible,
 };
@@ -112,7 +112,7 @@ async fn show(
     path: &str,
     region: Option<PictureRegion>,
 ) -> std::result::Result<String, String> {
-    let told = |error: servo_agent_sdk::Error| error.message().to_owned();
+    let told = |error: servo_agent_plugin_sdk::Error| error.message().to_owned();
     let bytes = io
         .read_file(&invocation.cwd, path, LARGEST_PICTURE)
         .await
@@ -128,7 +128,7 @@ async fn show(
     let shown = io.pictures(vec![picture]).await.pop();
     shown
         .unwrap_or_else(|| {
-            Err(servo_agent_sdk::Error::Other(
+            Err(servo_agent_plugin_sdk::Error::Other(
                 "nothing came back".to_owned(),
             ))
         })

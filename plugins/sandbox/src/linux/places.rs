@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CONFIG_FILE, CURSOR_MCP_FILE, Denial, Error, ExecutorContext, FileAccess, FileRule, GIT_STEERS,
     LOCK_FILE, LOCK_SUFFIX, PROJECT_FILES, PathMatcher, PathPlaces, PermissionAccess,
     PermissionVerdict, Result, SERVO_HOME_DIR, SpawnSpec, TURN_LOCK_FILE, WORKTREE_MARK,

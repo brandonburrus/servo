@@ -28,8 +28,8 @@ use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
 use futures::stream::{BoxStream, StreamExt};
 use reqwest::header::{HeaderMap, HeaderValue};
-use servo_agent_sdk::protocol::connection::ReadLimits;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::ReadLimits;
+use servo_agent_plugin_sdk::{
     ContentPart, DecisionFactory, Error, ModelDelta, ModelOffers, OwnChoice, Provider,
     ProviderEndpoint, ProviderError, ProviderFactory, ProviderOpaque, Result, SecretError,
     SecretStore, SecretValue,
@@ -352,12 +352,13 @@ pub(crate) use chat_completions::EncodeError;
 pub(crate) use chat_completions::{SUPPORTED_ENCODER_VERSIONS, encode_body_at};
 
 /// Encode a request with one historical version of an API's encoder.
-pub(crate) type EncodeAt = fn(
-    u32,
-    &str,
-    &serde_json::Map<String, serde_json::Value>,
-    &servo_agent_sdk::ModelRequest,
-) -> std::result::Result<servo_agent_sdk::WireRequest, EncodeError>;
+pub(crate) type EncodeAt =
+    fn(
+        u32,
+        &str,
+        &serde_json::Map<String, serde_json::Value>,
+        &servo_agent_plugin_sdk::ModelRequest,
+    ) -> std::result::Result<servo_agent_plugin_sdk::WireRequest, EncodeError>;
 
 /// The frozen encoders this build has for one API.
 #[derive(Clone, Copy)]
@@ -398,7 +399,7 @@ pub fn create_provider(
 
 /// The factory error with every credential `endpoint` carries replaced.
 fn scrub(message: String, endpoint: &ProviderEndpoint) -> String {
-    servo_agent_sdk::EndpointSecrets::from_endpoint(endpoint).scrub(&message)
+    servo_agent_plugin_sdk::EndpointSecrets::from_endpoint(endpoint).scrub(&message)
 }
 
 /// Read the provider key `endpoint` names, from the environment snapshot or the
@@ -950,7 +951,7 @@ impl ConfiguredProviders {
     pub fn lazy_summarizer(&self) -> Result<ResolvedProvider> {
         let (model, endpoint) = self
             .config
-            .resolve_role(servo_agent_sdk::ModelRole::Summarizer, &self.env)
+            .resolve_role(servo_agent_plugin_sdk::ModelRole::Summarizer, &self.env)
             .map_err(|error| Error::Invalid(error.to_string()))?;
         self.lazy_side_model(model, endpoint)
     }
@@ -1075,7 +1076,10 @@ impl Provider for LazyProvider {
         &self.id
     }
 
-    fn encode(&self, req: &servo_agent_sdk::ModelRequest) -> Result<servo_agent_sdk::WireRequest> {
+    fn encode(
+        &self,
+        req: &servo_agent_plugin_sdk::ModelRequest,
+    ) -> Result<servo_agent_plugin_sdk::WireRequest> {
         let provider = self.resolved().ok_or_else(|| {
             Error::Invalid(
                 "the provider must be prepared before it can encode a request".to_owned(),
@@ -1095,7 +1099,10 @@ impl Provider for LazyProvider {
         self.known_encoder_version
     }
 
-    fn accepts_reasoning_effort(&self, effort: &servo_agent_sdk::ReasoningEffort) -> Result<()> {
+    fn accepts_reasoning_effort(
+        &self,
+        effort: &servo_agent_plugin_sdk::ReasoningEffort,
+    ) -> Result<()> {
         match self.resolved() {
             Some(provider) => provider.accepts_reasoning_effort(effort),
             None => self.target.factory.accepts_reasoning_effort(effort),
@@ -1108,9 +1115,11 @@ impl Provider for LazyProvider {
 
     async fn send(
         &self,
-        wire: servo_agent_sdk::WireRequest,
-        cancel: servo_agent_sdk::CancellationToken,
-    ) -> Result<servo_agent_sdk::BoxStream<'static, Result<servo_agent_sdk::ModelDelta>>> {
+        wire: servo_agent_plugin_sdk::WireRequest,
+        cancel: servo_agent_plugin_sdk::CancellationToken,
+    ) -> Result<
+        servo_agent_plugin_sdk::BoxStream<'static, Result<servo_agent_plugin_sdk::ModelDelta>>,
+    > {
         self.read()
             .await?
             .send(wire, cancel)
@@ -1124,10 +1133,10 @@ fn redaction_values_for(
     env: &BTreeMap<String, String>,
     key: Option<&str>,
 ) -> Vec<String> {
-    let derived = servo_agent_sdk::EndpointSecrets::derive(
+    let derived = servo_agent_plugin_sdk::EndpointSecrets::derive(
         Some(&endpoint.base_url),
         key,
-        servo_agent_sdk::secret_header_values(&endpoint.headers),
+        servo_agent_plugin_sdk::secret_header_values(&endpoint.headers),
         &endpoint.extra_body,
     );
     let mut values: Vec<String> = derived.values().to_vec();
@@ -1276,7 +1285,7 @@ impl Providers for ConfiguredProviders {
 /// new encoder version, which would have cost every session its cache once.
 pub(crate) fn mark_shared_prompt(
     parts: Option<&mut serde_json::Value>,
-    request: &servo_agent_sdk::protocol::ModelRequest,
+    request: &servo_agent_plugin_sdk::protocol::ModelRequest,
 ) {
     use serde_json::Value;
 

@@ -1,7 +1,7 @@
 //! Adding a server on the `/mcp` page, one question after the other.
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ConfigScope, OpenPage, PageAnswer, PageChoice, PageField, PagePart, PagePreview, PageQuestion,
     Result, SecretValue, SecretsHandle,
 };
@@ -342,7 +342,7 @@ fn store_key(
     server: &str,
     key: &str,
 ) -> std::result::Result<String, McpError> {
-    let failed = |error: servo_agent_sdk::Error| {
+    let failed = |error: servo_agent_plugin_sdk::Error| {
         McpError::new(
             Kind::Request,
             format!("the key could not be stored: {}", error.message()),

@@ -4,7 +4,7 @@
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::PermissionMode;
+use servo_agent_plugin_sdk::PermissionMode;
 
 use crate::permissions::{Examined, InShell, Policy, Surroundings, ToReview, examine};
 
@@ -176,7 +176,7 @@ fn what_a_rule_decides_or_only_reads_needs_no_review() {
     let policy = Policy {
         commands: vec![super::entry(
             "git push*",
-            servo_agent_sdk::PermissionVerdict::Ask,
+            servo_agent_plugin_sdk::PermissionVerdict::Ask,
         )],
         ..auto()
     };
@@ -185,7 +185,7 @@ fn what_a_rule_decides_or_only_reads_needs_no_review() {
     let allowed = Policy {
         commands: vec![super::entry(
             "make*",
-            servo_agent_sdk::PermissionVerdict::Allow,
+            servo_agent_plugin_sdk::PermissionVerdict::Allow,
         )],
         ..auto()
     };

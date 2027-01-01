@@ -6,7 +6,7 @@ use futures::FutureExt as _;
 use super::*;
 use crate::frontend::panicked;
 use crate::history::History;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, CommandActivity, PageAct,
     PageAction, PageAnswer, PageChoice, PageCode, PageField, PageKey, PagePart, PageQuestion,
     PageRow, SessionSurfaces, Sessions, Sheet, SlashCommand, SlashCommandOptions,
@@ -427,26 +427,38 @@ struct NoSessions;
 
 #[async_trait]
 impl Sessions for NoSessions {
-    async fn create(&self, _opts: servo_agent_sdk::CreateOpts) -> Result<servo_agent_sdk::Opened> {
+    async fn create(
+        &self,
+        _opts: servo_agent_plugin_sdk::CreateOpts,
+    ) -> Result<servo_agent_plugin_sdk::Opened> {
         Err(Error::Other("this manager opens nothing".into()))
     }
 
-    async fn resume(&self, _opts: servo_agent_sdk::ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+    async fn resume(
+        &self,
+        _opts: servo_agent_plugin_sdk::ResumeOpts,
+    ) -> Result<servo_agent_plugin_sdk::Opened> {
         Err(Error::Other("this manager resumes nothing".into()))
     }
 
-    async fn list(&self, _filter: servo_agent_sdk::ListFilter) -> Result<servo_agent_sdk::Listing> {
-        Ok(servo_agent_sdk::Listing::default())
+    async fn list(
+        &self,
+        _filter: servo_agent_plugin_sdk::ListFilter,
+    ) -> Result<servo_agent_plugin_sdk::Listing> {
+        Ok(servo_agent_plugin_sdk::Listing::default())
     }
 
     async fn close(
         &self,
         _session: Arc<dyn SessionHandle>,
-        _reason: servo_agent_sdk::EndReason,
+        _reason: servo_agent_plugin_sdk::EndReason,
     ) -> Result<()> {
         Ok(())
     }
-    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+    async fn fork(
+        &self,
+        _opts: servo_agent_plugin_sdk::ForkOpts,
+    ) -> Result<servo_agent_plugin_sdk::Forked> {
         Err(Error::Invalid("this manager cannot fork".to_owned()))
     }
 }
@@ -674,10 +686,10 @@ async fn keys_that_waited_to_be_read_move_nothing_in_an_approval_or_the_question
     approving.app().apply(StreamItem::Event {
         event: Box::new(crate::agents::fake::event(
             1,
-            servo_agent_sdk::CommittedPayload::ApprovalRequested {
-                approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+            servo_agent_plugin_sdk::CommittedPayload::ApprovalRequested {
+                approval_id: servo_agent_plugin_sdk::ApprovalId::from("apr_1"),
                 call_id: "call_1".into(),
-                detail: servo_agent_sdk::Escalation::new(Some(1), Vec::new(), None),
+                detail: servo_agent_plugin_sdk::Escalation::new(Some(1), Vec::new(), None),
             },
         )),
         queued_at_unix_us: None,

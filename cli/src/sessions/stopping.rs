@@ -17,8 +17,8 @@ use nix::unistd::Pid;
 use servo_agent_core::connection::{Client, Connected};
 use servo_agent_core::host::{HostFiles, HostList, HostRecord};
 use servo_agent_core::{SessionStore, StoreError};
-use servo_agent_sdk::protocol::connection::{ClientKind, Hello, Stop};
-use servo_agent_sdk::{Error, SessionId};
+use servo_agent_plugin_sdk::protocol::connection::{ClientKind, Hello, Stop};
+use servo_agent_plugin_sdk::{Error, SessionId};
 use tokio::task::{JoinSet, block_in_place};
 use tokio::time::{Instant, sleep, timeout_at};
 

@@ -1,7 +1,7 @@
 //! The colour of a help page. A page is written plain, in one layout, and that layout says
 //! what each part is: a heading at the margin, and rows of a name beside what it does.
 
-use servo_agent_sdk::palette::Role;
+use servo_agent_plugin_sdk::palette::Role;
 
 use super::{Ink, RESET};
 use crate::completions::is_usage;

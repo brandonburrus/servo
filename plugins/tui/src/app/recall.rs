@@ -9,7 +9,7 @@ use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::text::Span;
 use ratatui::widgets::Paragraph;
-use servo_agent_sdk::palette::Role;
+use servo_agent_plugin_sdk::palette::Role;
 
 use super::*;
 use crate::list;

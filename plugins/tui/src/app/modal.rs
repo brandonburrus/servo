@@ -9,7 +9,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
-use servo_agent_sdk::{BrowserSheets, PageAct, PageDetail};
+use servo_agent_plugin_sdk::{BrowserSheets, PageAct, PageDetail};
 use tokio::sync::{mpsc, oneshot};
 
 use super::vim::Field;
@@ -505,7 +505,11 @@ impl App {
     }
 
     /// Give the form for inputs, when it is up, the files that finish `typed`.
-    pub(crate) fn inputs_offered(&mut self, typed: &str, offered: servo_agent_sdk::Completions) {
+    pub(crate) fn inputs_offered(
+        &mut self,
+        typed: &str,
+        offered: servo_agent_plugin_sdk::Completions,
+    ) {
         if let Some(Shown::Inputs { fill, .. }) = self.modal.as_mut().map(|up| &mut up.shown) {
             fill.offer(typed, offered);
         }
@@ -514,7 +518,7 @@ impl App {
     /// Give the models screen, when it is up, what the providers said since.
     pub(crate) fn models_offered(
         &mut self,
-        offers: std::result::Result<servo_agent_sdk::ModelOffers, String>,
+        offers: std::result::Result<servo_agent_plugin_sdk::ModelOffers, String>,
     ) {
         if let Some(Shown::Models { screen, .. }) = self.modal.as_mut().map(|up| &mut up.shown) {
             screen.offered(offers);

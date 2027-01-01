@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::helpers::files as private;
-use servo_agent_sdk::{ListedModel, ReasoningEffort, redacted_url};
+use servo_agent_plugin_sdk::helpers::files as private;
+use servo_agent_plugin_sdk::{ListedModel, ReasoningEffort, redacted_url};
 
 use super::files::{self, Parsed};
 use super::{Endpoint, KeySource};
@@ -167,7 +167,7 @@ impl ModelListings {
         if let Some(parent) = path.parent() {
             private::private_dir(parent)?;
         }
-        let _lock = private::lock(&servo_agent_sdk::lock_beside(&path), LOCK_PATIENCE)?;
+        let _lock = private::lock(&servo_agent_plugin_sdk::lock_beside(&path), LOCK_PATIENCE)?;
         let mut probes = self.probes(endpoint);
         probes.models.insert(model.to_owned(), rejections);
         files::replace_cache(&path, &serde_json::to_vec(&probes)?)

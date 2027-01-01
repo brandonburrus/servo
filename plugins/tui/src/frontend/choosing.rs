@@ -7,7 +7,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use servo_agent_sdk::{FrontendServices, NoticeKind, SessionHandle, StoredSession, SwitchTo};
+use servo_agent_plugin_sdk::{
+    FrontendServices, NoticeKind, SessionHandle, StoredSession, SwitchTo,
+};
 
 use super::command::{Job, Ran};
 use super::{Attended, here};

@@ -1963,7 +1963,7 @@ export interface ClosedIssue {
  * before the command begins. Each begins with a verb in its `-ing` form and names the thing:
  *
  * ```
- * # use servo_agent_sdk::CommandActivity;
+ * # use servo_agent_protocol::CommandActivity;
  * let jobs = CommandActivity::new("Opening background jobs")
  *     .with_form("logs", "Reading the log")
  *     .with_form("kill", "Stopping {}");
@@ -4162,6 +4162,12 @@ export interface EventQuestionRequested {
   agent?: AskingAgent | null;
   /** Whether a free-form answer may be empty or whitespace-only. */
   allow_blank?: boolean;
+  /**
+   * The sentence of the question that asks, word for word, when more stands around it than
+   * a person reads at once. Only what wrote the question says it, so that no text from
+   * elsewhere in it can pass for what is asked.
+   */
+  asks?: string | null;
   /**
    * The call that asks. For an agent's it is the agent's number and its call, such as
    * `2/call_7`, which is no call of the session that records it.
@@ -8846,6 +8852,12 @@ export interface QuestionBlock {
   /** The agent that asks, when it is not the session itself. */
   agent?: AskingAgent | null;
   allow_blank?: boolean;
+  /**
+   * The sentence of the question that asks, word for word, when more stands around it than
+   * a person reads at once. Only what wrote the question says it, so that no text from
+   * elsewhere in it can pass for what is asked.
+   */
+  asks?: string | null;
   call_id: CallId;
   choices?: string[];
   /** What the key that refuses does, such as `Back`. */
@@ -9101,6 +9113,12 @@ export interface QuestionSection {
 export interface QuestionStep {
   /** What each choice does, in the order of the choices. Empty when they say it themselves. */
   about?: string[];
+  /**
+   * The sentence of the question that asks, word for word, when more stands around it than
+   * a person reads at once. Only what wrote the question says it, so that no text from
+   * elsewhere in it can pass for what is asked.
+   */
+  asks?: string | null;
   choices?: string[];
   /** What the key that refuses does, such as `Back`. */
   decline?: string | null;

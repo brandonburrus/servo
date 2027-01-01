@@ -6,7 +6,7 @@ use super::*;
 use crate::PermissionsConfig;
 use crate::permissions::Permissions;
 use crate::steer::Accepted;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AutomationRun, Input, PermissionMode, RunTerms, SessionEnd, SessionLimits, WakeTrigger,
 };
 

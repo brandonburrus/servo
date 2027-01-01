@@ -1,4 +1,4 @@
-use servo_agent_sdk::{PriceTable, SessionRef};
+use servo_agent_plugin_sdk::{PriceTable, SessionRef};
 
 use super::*;
 use crate::builtins;

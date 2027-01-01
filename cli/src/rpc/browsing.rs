@@ -15,10 +15,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD as URL64};
 use servo_agent_core::sha256_hex;
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     AdmitBrowser, BrowserAdmitted, BrowserRefusal, BrowserRefused,
 };
-use servo_agent_sdk::{ErrorCode, HostPort, RpcError};
+use servo_agent_plugin_sdk::{ErrorCode, HostPort, RpcError};
 use tokio::net::TcpListener;
 
 use super::App;

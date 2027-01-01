@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxSet};
 
-use servo_agent_sdk::palette::Code as Group;
+use servo_agent_plugin_sdk::palette::Code as Group;
 
 /// One run of a highlighted line, already grouped the way the scheme paints it.
 #[derive(Clone, Debug, PartialEq, Eq)]

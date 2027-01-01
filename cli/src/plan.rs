@@ -19,7 +19,7 @@ use servo_agent_core::{
     ProjectConfigPolicy, Prompt, ReasoningSelector, RedactionBoundary, RetryPolicy, Session,
     SessionSettings, SharedContext, Shell, SpendingSources, StoredLog,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalPolicy, ApprovalReport, Audience, AutomationRun, ChangeSource, CommandFilter,
     ContextPolicy, Error, Executor, FileRule, Provider, ReasoningEffort, ReasoningInfo, Registered,
     RegisteredCommand, RegisteredHook, Result as PluginResult, SessionId, SessionOps,

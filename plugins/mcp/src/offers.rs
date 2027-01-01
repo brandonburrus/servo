@@ -14,7 +14,7 @@ use rmcp::model::{ErrorCode, Prompt, Resource, ResourceTemplate, Tool};
 use rmcp::service::{Peer, ServiceError};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::helpers::files::{self, Replace};
+use servo_agent_plugin_sdk::helpers::files::{self, Replace};
 use tokio::sync::Notify;
 
 use crate::client::Stale;

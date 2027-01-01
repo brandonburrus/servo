@@ -1,15 +1,15 @@
 use async_trait::async_trait;
 use serde_json::json;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     API_VERSION, Command, CommandActivity, CommandIo, CommandSpec, Error, Frontend, FrontendHost,
     FrontendServices, FrontendStart, Invocation, MIN_API_VERSION, PromptBlock, PromptContribution,
     Redaction, Redactor, SecretEntry, SecretStore, SecretValue, SessionHandle, SlashCommand,
     StatusContribution,
 };
-use servo_agent_sdk::{ContentPart, Message, PromptEnv};
+use servo_agent_plugin_sdk::{ContentPart, Message, PromptEnv};
 
 use super::*;
-use servo_agent_sdk::SecretsHandle;
+use servo_agent_plugin_sdk::SecretsHandle;
 
 /// A plugin the tests write inline, so a validation rule can be broken one field
 /// at a time.
@@ -185,13 +185,13 @@ impl Plugin for TestPlugin {
         for name in &self.yielding {
             registry.slash_command_with(
                 Arc::new(Typed { name, aliases: &[] }),
-                servo_agent_sdk::SlashCommandOptions::default().yielding(),
+                servo_agent_plugin_sdk::SlashCommandOptions::default().yielding(),
             );
         }
         for name in &self.yielding_last {
             registry.slash_command_with(
                 Arc::new(Typed { name, aliases: &[] }),
-                servo_agent_sdk::SlashCommandOptions::default().yielding_last(),
+                servo_agent_plugin_sdk::SlashCommandOptions::default().yielding_last(),
             );
         }
         for message in &self.warnings {
@@ -201,16 +201,16 @@ impl Plugin for TestPlugin {
             registry.status(Arc::new(TestStatus(id)));
         }
         if self.dictation {
-            registry.service::<dyn servo_agent_sdk::Dictation>(Arc::new(TestDictation));
+            registry.service::<dyn servo_agent_plugin_sdk::Dictation>(Arc::new(TestDictation));
         }
         if self.reviewer {
             registry.reviewer(Arc::new(TestReviewer));
         }
         if self.store {
-            registry.service::<dyn servo_agent_sdk::SecretStore>(Arc::new(TestStore));
+            registry.service::<dyn servo_agent_plugin_sdk::SecretStore>(Arc::new(TestStore));
         }
         if self.redactor {
-            registry.service::<dyn servo_agent_sdk::Redactor>(Arc::new(TestRedactor));
+            registry.service::<dyn servo_agent_plugin_sdk::Redactor>(Arc::new(TestRedactor));
         }
         if let Some(api) = self.provider {
             registry.provider(Arc::new(TestProviderFactory(api)));
@@ -227,12 +227,12 @@ impl Plugin for TestPlugin {
 
 struct TestDictation;
 
-impl servo_agent_sdk::Dictation for TestDictation {
+impl servo_agent_plugin_sdk::Dictation for TestDictation {
     fn id(&self) -> &str {
         "voice"
     }
 
-    fn start(&self) -> Result<servo_agent_sdk::Recording> {
+    fn start(&self) -> Result<servo_agent_plugin_sdk::Recording> {
         Err(Error::Other("the test never records".to_owned()))
     }
 }
@@ -240,12 +240,12 @@ impl servo_agent_sdk::Dictation for TestDictation {
 struct TestReviewer;
 
 #[async_trait]
-impl servo_agent_sdk::Reviewer for TestReviewer {
+impl servo_agent_plugin_sdk::Reviewer for TestReviewer {
     async fn review(
         &self,
-        _: &servo_agent_sdk::ReviewRequest,
-        _: &dyn servo_agent_sdk::Decider,
-    ) -> Result<servo_agent_sdk::Review> {
+        _: &servo_agent_plugin_sdk::ReviewRequest,
+        _: &dyn servo_agent_plugin_sdk::Decider,
+    ) -> Result<servo_agent_plugin_sdk::Review> {
         Err(Error::Other("nobody asks it".to_owned()))
     }
 }
@@ -264,35 +264,35 @@ impl StatusContribution for TestStatus {
 
 struct TestProviderFactory(&'static str);
 
-impl servo_agent_sdk::ProviderFactory for TestProviderFactory {
+impl servo_agent_plugin_sdk::ProviderFactory for TestProviderFactory {
     fn api(&self) -> &str {
         self.0
     }
 
     fn create(
         &self,
-        _endpoint: &servo_agent_sdk::ProviderEndpoint,
+        _endpoint: &servo_agent_plugin_sdk::ProviderEndpoint,
         _model: &str,
-    ) -> Result<Arc<dyn servo_agent_sdk::Provider>> {
+    ) -> Result<Arc<dyn servo_agent_plugin_sdk::Provider>> {
         Err(Error::Other("the test never creates a provider".to_owned()))
     }
 }
 
 struct TestExecutorFactory(&'static str);
 
-impl servo_agent_sdk::ExecutorFactory for TestExecutorFactory {
+impl servo_agent_plugin_sdk::ExecutorFactory for TestExecutorFactory {
     fn id(&self) -> &str {
         self.0
     }
 
-    fn availability(&self) -> servo_agent_sdk::Result<()> {
+    fn availability(&self) -> servo_agent_plugin_sdk::Result<()> {
         Ok(())
     }
 
     fn create(
         &self,
-        _context: &servo_agent_sdk::ExecutorContext,
-    ) -> Result<Arc<dyn servo_agent_sdk::Executor>> {
+        _context: &servo_agent_plugin_sdk::ExecutorContext,
+    ) -> Result<Arc<dyn servo_agent_plugin_sdk::Executor>> {
         Err(Error::Other(
             "the test never creates an executor".to_owned(),
         ))
@@ -301,7 +301,7 @@ impl servo_agent_sdk::ExecutorFactory for TestExecutorFactory {
 
 struct TestPolicy(&'static str, Option<&'static str>);
 
-impl servo_agent_sdk::ContextPolicy for TestPolicy {
+impl servo_agent_plugin_sdk::ContextPolicy for TestPolicy {
     fn id(&self) -> &str {
         self.0
     }
@@ -310,7 +310,10 @@ impl servo_agent_sdk::ContextPolicy for TestPolicy {
         self.1
     }
 
-    fn view(&self, snapshot: &servo_agent_sdk::SessionSnapshot) -> Vec<servo_agent_sdk::Message> {
+    fn view(
+        &self,
+        snapshot: &servo_agent_plugin_sdk::SessionSnapshot,
+    ) -> Vec<servo_agent_plugin_sdk::Message> {
         snapshot.messages.clone()
     }
 }
@@ -533,7 +536,7 @@ fn an_enabled_plugin_contributes_with_its_id_attached() {
         .contributions()
         .prompts()
         .iter()
-        .map(servo_agent_sdk::RegisteredPrompt::plugin)
+        .map(servo_agent_plugin_sdk::RegisteredPrompt::plugin)
         .collect();
     assert_eq!(ids, ["core", "jobs"]);
 }
@@ -790,7 +793,7 @@ fn a_plugin_from_another_api_major_is_refused() {
     ))
     .unwrap_err();
     assert!(
-        error.problem().contains("targets servo-agent-sdk")
+        error.problem().contains("targets servo-agent-plugin-sdk")
             && error.problem().contains("newer than this servo"),
         "{error}"
     );
@@ -806,7 +809,7 @@ fn a_plugin_from_another_api_major_is_refused() {
     ))
     .unwrap_err();
     assert!(
-        error.problem().contains("targets servo-agent-sdk")
+        error.problem().contains("targets servo-agent-plugin-sdk")
             && error.problem().contains("requires at least"),
         "{error}"
     );
@@ -2540,7 +2543,7 @@ fn context_policies_compose_by_explicit_wrapping_not_priority() {
     let builtin_wrap = drive(PluginSet::load(
         &arced(vec![TestPlugin::new("compact").with_policy_wrapping(
             "compact",
-            servo_agent_sdk::EDIT_CONTEXT_POLICY_ID,
+            servo_agent_plugin_sdk::EDIT_CONTEXT_POLICY_ID,
         )]),
         &settings("{}"),
         &[],
@@ -2972,8 +2975,8 @@ fn api_error(
     kind: Option<&str>,
     code: Option<&str>,
     param: Option<&str>,
-) -> servo_agent_sdk::ApiError {
-    let mut api_error = servo_agent_sdk::ApiError::default();
+) -> servo_agent_plugin_sdk::ApiError {
+    let mut api_error = servo_agent_plugin_sdk::ApiError::default();
     api_error.kind = kind.map(str::to_owned);
     api_error.code = code.map(str::to_owned);
     api_error.param = param.map(str::to_owned);
@@ -3018,7 +3021,7 @@ fn a_stated_error_kind_survives_redaction_without_a_secret_in_it() {
     let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
     let redacted = |kind: &str| {
         let mut said = api_error(None, None, None);
-        said.error_kind = Some(servo_agent_sdk::ErrorKind::new(kind));
+        said.error_kind = Some(servo_agent_plugin_sdk::ErrorKind::new(kind));
         let error = boundary.redact_error(Error::Status {
             status: 503,
             message: String::new(),
@@ -3437,7 +3440,7 @@ impl SecretStore for LearningStore {
 
 fn learning() -> (Arc<LearningStore>, RedactionBoundary) {
     let store = Arc::new(LearningStore::default());
-    let redactor = servo_agent_sdk::redaction::PatternRedactor::new();
+    let redactor = servo_agent_plugin_sdk::redaction::PatternRedactor::new();
     let boundary = RedactionBoundary::new(
         Some(Arc::new(redactor)),
         Some(Arc::clone(&store) as Arc<dyn SecretStore>),
@@ -3725,7 +3728,9 @@ impl SecretStore for Forgetful {
 #[tokio::test]
 async fn a_learned_value_is_scrubbed_whether_or_not_the_store_remembers_it() {
     let boundary = RedactionBoundary::new(
-        Some(Arc::new(servo_agent_sdk::redaction::PatternRedactor::new())),
+        Some(Arc::new(
+            servo_agent_plugin_sdk::redaction::PatternRedactor::new(),
+        )),
         Some(Arc::new(Forgetful::default())),
     );
 

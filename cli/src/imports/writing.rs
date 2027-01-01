@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 use servo_agent_core::{Sources, replace_file, set_user_config_keys_if};
-use servo_agent_sdk::{IMPORTS_FILE, ImportReport, LOCKS_DIR, SecretStore, shown_path};
+use servo_agent_plugin_sdk::{IMPORTS_FILE, ImportReport, LOCKS_DIR, SecretStore, shown_path};
 
 use super::offer::{Offer, Part};
 use super::rules::Effect;

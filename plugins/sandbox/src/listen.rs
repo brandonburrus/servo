@@ -5,8 +5,8 @@ use std::net::IpAddr;
 use std::path::Path;
 use std::time::Duration;
 
-use servo_agent_sdk::helpers::program::{self, End, Limits};
-use servo_agent_sdk::{Error, Listener, Result};
+use servo_agent_plugin_sdk::helpers::program::{self, End, Limits};
+use servo_agent_plugin_sdk::{Error, Listener, Result};
 
 /// How long lsof has to answer before the monitor treats the check as failed.
 const LSOF_TIMEOUT: Duration = Duration::from_secs(2);
@@ -184,7 +184,7 @@ mod tests {
         const RAN: &str = "SERVO_TEST_LSOF_RAN";
         if let Some(ran) = std::env::var_os(RAN) {
             let folder = Path::new(&ran).parent().expect("folder").join("bin");
-            servo_agent_sdk::helpers::program::keep_out([folder]);
+            servo_agent_plugin_sdk::helpers::program::keep_out([folder]);
             // Whether this computer has an lsof of its own is not asked here.
             let _ = listening(&[1]);
             return;

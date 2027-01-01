@@ -5,13 +5,13 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalBy, ApprovalPolicy, ApprovalReport, CallId, CommandGlob, Event, EventPayload,
     FinishReason, ModelDelta, ModelRequest, OnAsk, PermissionAnswer, PermissionDecision,
     PermissionId, PermissionItem, PermissionMode, PermissionPattern, PermissionVerdict, PromptEnv,
     Provider, RunTerms, StopKind, TextDelta, TurnReason, Usage, WireRequest,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalDecision, Capabilities, Denial, ExecChild, Executor, ExecutorInfo, ExitStatus,
     FileAccess, FileRule, Grant, PathGlob, PermissionAccess, Signal, SpawnSpec,
 };
@@ -39,7 +39,7 @@ impl Provider for Script {
         "chat_completions"
     }
 
-    fn encode(&self, _: &ModelRequest) -> servo_agent_sdk::Result<WireRequest> {
+    fn encode(&self, _: &ModelRequest) -> servo_agent_plugin_sdk::Result<WireRequest> {
         Ok(WireRequest::new(b"{}".to_vec()))
     }
 
@@ -51,7 +51,9 @@ impl Provider for Script {
         &self,
         _: WireRequest,
         _: CancellationToken,
-    ) -> servo_agent_sdk::Result<BoxStream<'static, servo_agent_sdk::Result<ModelDelta>>> {
+    ) -> servo_agent_plugin_sdk::Result<
+        BoxStream<'static, servo_agent_plugin_sdk::Result<ModelDelta>>,
+    > {
         let round = self.round.fetch_add(1, Ordering::SeqCst);
         let command = self
             .commands
@@ -260,7 +262,7 @@ fn session_on(
         settings,
         futures::FutureExt::now_or_never(crate::prompt::render(
             &PromptEnv::new("linux", "x86_64", "."),
-            &servo_agent_sdk::Contributions::default(),
+            &servo_agent_plugin_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
         ))
@@ -790,7 +792,7 @@ impl Executor for Guard {
         ExecutorInfo::new(true, "guard")
     }
 
-    fn spawn(&self, spec: SpawnSpec) -> servo_agent_sdk::Result<Box<dyn ExecChild>> {
+    fn spawn(&self, spec: SpawnSpec) -> servo_agent_plugin_sdk::Result<Box<dyn ExecChild>> {
         let approved: Vec<String> = match &spec.files {
             FileAccess::Enforced { approved, .. } => approved
                 .iter()
@@ -835,11 +837,11 @@ impl ExecChild for GuardedChild {
         self.inner.output()
     }
 
-    fn signal_group(&self, sig: Signal) -> servo_agent_sdk::Result<()> {
+    fn signal_group(&self, sig: Signal) -> servo_agent_plugin_sdk::Result<()> {
         self.inner.signal_group(sig)
     }
 
-    async fn wait(&mut self) -> servo_agent_sdk::Result<ExitStatus> {
+    async fn wait(&mut self) -> servo_agent_plugin_sdk::Result<ExitStatus> {
         self.inner.wait().await
     }
 
@@ -1009,7 +1011,7 @@ async fn a_child_that_is_already_running_follows_its_parent() {
 /// nothing. One that never says it honors read-only is not taken at its word.
 #[tokio::test]
 async fn git_beside_a_servo_command_waits_for_what_that_one_says() {
-    use servo_agent_sdk::{
+    use servo_agent_plugin_sdk::{
         Command, CommandEffect, CommandIo, CommandSpec, Invocation, PermissionCause,
     };
 
@@ -1032,7 +1034,7 @@ async fn git_beside_a_servo_command_waits_for_what_that_one_says() {
             self.effect
         }
 
-        async fn invoke(&self, _: Invocation, _: CommandIo) -> servo_agent_sdk::Result<i32> {
+        async fn invoke(&self, _: Invocation, _: CommandIo) -> servo_agent_plugin_sdk::Result<i32> {
             Ok(0)
         }
     }
@@ -1310,7 +1312,7 @@ impl Above {
         agent.join(crate::Place {
             tree: self.tree.clone(),
             seat: Some(seat),
-            agent: Some(servo_agent_sdk::AskingAgent::new(id, "tidy up")),
+            agent: Some(servo_agent_plugin_sdk::AskingAgent::new(id, "tidy up")),
             ..crate::Place::default()
         });
         agent.inherit_permissions(Arc::clone(&self.shared));
@@ -1783,7 +1785,7 @@ async fn a_guarded_file_an_agent_ran_into_is_asked_about_above_it() {
         );
         agent.join(crate::Place {
             tree: above.tree.clone(),
-            agent: Some(servo_agent_sdk::AskingAgent::new(id, "tidy up")),
+            agent: Some(servo_agent_plugin_sdk::AskingAgent::new(id, "tidy up")),
             ..crate::Place::default()
         });
         agent.inherit_permissions(Arc::clone(&above.shared));
@@ -1819,9 +1821,9 @@ async fn a_hook_answers_an_agents_question_before_its_owner() {
     struct Allows;
 
     #[async_trait]
-    impl servo_agent_sdk::ConfiguredHook for Allows {
-        fn point(&self) -> servo_agent_sdk::HookPoint {
-            servo_agent_sdk::HookPoint::PermissionRequest
+    impl servo_agent_plugin_sdk::ConfiguredHook for Allows {
+        fn point(&self) -> servo_agent_plugin_sdk::HookPoint {
+            servo_agent_plugin_sdk::HookPoint::PermissionRequest
         }
 
         fn handler_id(&self) -> String {
@@ -1834,10 +1836,10 @@ async fn a_hook_answers_an_agents_question_before_its_owner() {
 
         async fn call(
             &self,
-            _: servo_agent_sdk::HookPayload,
-            _: &servo_agent_sdk::HandlerCtx,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
-            Ok(servo_agent_sdk::HookOutcome::Allow {
+            _: servo_agent_plugin_sdk::HookPayload,
+            _: &servo_agent_plugin_sdk::HandlerCtx,
+        ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::HookOutcome> {
+            Ok(servo_agent_plugin_sdk::HookOutcome::Allow {
                 reason: "fine".to_owned(),
             })
         }
@@ -1847,7 +1849,7 @@ async fn a_hook_answers_an_agents_question_before_its_owner() {
     let log = Log::default();
     let mut agent = above.agent("1", &["touch /dev/null"], &log).await;
     agent.hooks = crate::HookChain::new(
-        &[servo_agent_sdk::RegisteredHook::configured(
+        &[servo_agent_plugin_sdk::RegisteredHook::configured(
             "gate",
             Arc::new(Allows),
         )],
@@ -1867,8 +1869,8 @@ async fn a_hook_answers_an_agents_question_before_its_owner() {
     );
 }
 
-fn sandboxed_off() -> servo_agent_sdk::SandboxPosture {
-    servo_agent_sdk::SandboxPosture::new(
+fn sandboxed_off() -> servo_agent_plugin_sdk::SandboxPosture {
+    servo_agent_plugin_sdk::SandboxPosture::new(
         "macos".to_owned(),
         true,
         true,
@@ -1876,21 +1878,21 @@ fn sandboxed_off() -> servo_agent_sdk::SandboxPosture {
         None,
         Vec::new(),
         Vec::new(),
-        servo_agent_sdk::NetworkPolicy::default(),
+        servo_agent_plugin_sdk::NetworkPolicy::default(),
         None,
         true,
         0,
     )
 }
 
-fn requested_grant(log: &Log, wanted: u16) -> Option<servo_agent_sdk::GrantId> {
+fn requested_grant(log: &Log, wanted: u16) -> Option<servo_agent_plugin_sdk::GrantId> {
     log.payloads()
         .into_iter()
         .find_map(|payload| match payload {
             EventPayload::GrantRequested {
                 grant_id, request, ..
             } => {
-                if let servo_agent_sdk::GrantRequest::Listen { ports, .. } = request
+                if let servo_agent_plugin_sdk::GrantRequest::Listen { ports, .. } = request
                     && ports.contains(&wanted)
                 {
                     Some(grant_id)
@@ -1902,7 +1904,7 @@ fn requested_grant(log: &Log, wanted: u16) -> Option<servo_agent_sdk::GrantId> {
         })
 }
 
-async fn asked_grant(log: &Log, port: u16) -> servo_agent_sdk::GrantId {
+async fn asked_grant(log: &Log, port: u16) -> servo_agent_plugin_sdk::GrantId {
     let asked = async {
         loop {
             if let Some(id) = requested_grant(log, port) {
@@ -1939,7 +1941,7 @@ async fn a_grant_that_came_before_the_interrupt_stands_and_opens_nothing() {
         let id = asked_grant(&log, port).await;
         session
             .approvals()
-            .resolve_grant(&id, servo_agent_sdk::GrantDecision::Session)
+            .resolve_grant(&id, servo_agent_plugin_sdk::GrantDecision::Session)
             .expect("pending");
         cancel.cancel();
     };
@@ -1950,7 +1952,7 @@ async fn a_grant_that_came_before_the_interrupt_stands_and_opens_nothing() {
     assert!(log.payloads().iter().any(|payload| matches!(
         payload,
         EventPayload::GrantResolved {
-            decision: servo_agent_sdk::GrantDecision::Session,
+            decision: servo_agent_plugin_sdk::GrantDecision::Session,
             ..
         }
     )));
@@ -1964,7 +1966,7 @@ async fn a_grant_asked_once_is_not_asked_again_for_the_session() {
     let permissions = session.permissions();
     let cancel = CancellationToken::new();
     let posture = sandboxed_off();
-    let agent = servo_agent_sdk::AskingAgent::new("1", "worker");
+    let agent = servo_agent_plugin_sdk::AskingAgent::new("1", "worker");
     let wanted = [port];
     let asking = permissions.grant_listen(
         &wanted,
@@ -1978,7 +1980,7 @@ async fn a_grant_asked_once_is_not_asked_again_for_the_session() {
         let id = asked_grant(&log, port).await;
         session
             .approvals()
-            .resolve_grant(&id, servo_agent_sdk::GrantDecision::Session)
+            .resolve_grant(&id, servo_agent_plugin_sdk::GrantDecision::Session)
             .expect("pending");
     };
     let (result, ()) = tokio::join!(asking, answering);
@@ -2006,9 +2008,9 @@ async fn a_grant_asked_once_is_not_asked_again_for_the_session() {
 }
 
 async fn one_grant_answer(
-    decision: servo_agent_sdk::GrantDecision,
+    decision: servo_agent_plugin_sdk::GrantDecision,
     port: u16,
-) -> (servo_agent_sdk::Result<Vec<u16>>, Log) {
+) -> (servo_agent_plugin_sdk::Result<Vec<u16>>, Log) {
     let log = Log::default();
     let session = session(&[], &config(PermissionMode::All, &[]), true, &log);
     let permissions = session.permissions();
@@ -2031,18 +2033,19 @@ async fn one_grant_answer(
 #[tokio::test]
 async fn a_once_grant_is_allowed_and_not_remembered() {
     let port = free_port();
-    let (result, _log) = one_grant_answer(servo_agent_sdk::GrantDecision::Once, port).await;
+    let (result, _log) = one_grant_answer(servo_agent_plugin_sdk::GrantDecision::Once, port).await;
     assert_eq!(result.expect("allowed"), vec![port]);
 }
 
 #[tokio::test]
 async fn a_denied_grant_is_refused() {
-    let (result, log) = one_grant_answer(servo_agent_sdk::GrantDecision::Deny, free_port()).await;
+    let (result, log) =
+        one_grant_answer(servo_agent_plugin_sdk::GrantDecision::Deny, free_port()).await;
     assert!(result.is_err());
     assert!(log.payloads().iter().any(|p| matches!(
         p,
         EventPayload::GrantResolved {
-            decision: servo_agent_sdk::GrantDecision::Deny,
+            decision: servo_agent_plugin_sdk::GrantDecision::Deny,
             by: ApprovalBy::User,
             ..
         }
@@ -2060,7 +2063,7 @@ async fn a_project_grant_is_written_and_a_bad_port_is_refused_without_a_question
     permissions.configure_grants(Some(home.path()), Some(project.path()));
     let cancel = CancellationToken::new();
     let posture = sandboxed_off();
-    for bad in [80, servo_agent_sdk::DEFAULT_WEB_PORT] {
+    for bad in [80, servo_agent_plugin_sdk::DEFAULT_WEB_PORT] {
         let error = permissions
             .grant_listen(&[bad], "npm run dev", None, None, Some(&posture), &cancel)
             .await
@@ -2080,7 +2083,7 @@ async fn a_project_grant_is_written_and_a_bad_port_is_refused_without_a_question
         let id = asked_grant(&log, port).await;
         session
             .approvals()
-            .resolve_grant(&id, servo_agent_sdk::GrantDecision::Project)
+            .resolve_grant(&id, servo_agent_plugin_sdk::GrantDecision::Project)
             .expect("pending");
     };
     let (result, ()) = tokio::join!(asking, answering);
@@ -2131,7 +2134,7 @@ async fn a_port_in_use_is_refused_and_nobody_attending_refuses_without_waiting()
     assert!(payloads.iter().any(|p| matches!(
         p,
         EventPayload::GrantResolved {
-            decision: servo_agent_sdk::GrantDecision::Deny,
+            decision: servo_agent_plugin_sdk::GrantDecision::Deny,
             by: ApprovalBy::Policy,
             ..
         }
@@ -2154,7 +2157,7 @@ async fn a_port_taken_while_the_owner_was_asked_is_refused() {
         let taken = std::net::TcpListener::bind(("127.0.0.1", port)).expect("still free");
         session
             .approvals()
-            .resolve_grant(&id, servo_agent_sdk::GrantDecision::Once)
+            .resolve_grant(&id, servo_agent_plugin_sdk::GrantDecision::Once)
             .expect("pending");
         taken
     };
@@ -2167,7 +2170,7 @@ async fn a_port_taken_while_the_owner_was_asked_is_refused() {
 }
 
 mod sites {
-    use servo_agent_sdk::{BrowserAllowed, GrantDecision, GrantRequest, SiteRule};
+    use servo_agent_plugin_sdk::{BrowserAllowed, GrantDecision, GrantRequest, SiteRule};
 
     use super::*;
 
@@ -2175,7 +2178,7 @@ mod sites {
         GrantRequest::site(site, format!("https://{site}/page?key=hunter2"))
     }
 
-    fn questions(log: &Log) -> Vec<(servo_agent_sdk::GrantId, GrantRequest)> {
+    fn questions(log: &Log) -> Vec<(servo_agent_plugin_sdk::GrantId, GrantRequest)> {
         let asked = log
             .payloads()
             .into_iter()
@@ -2464,7 +2467,7 @@ async fn a_job_is_refused_a_port_that_the_web_interface_was_at() {
 /// What the owner reads in place of a line has to be all that the line does.
 #[tokio::test]
 async fn a_command_speaks_for_a_line_only_when_nothing_else_is_on_it() {
-    use servo_agent_sdk::{Command, CommandIo, CommandSpec, Invocation, PermissionCause};
+    use servo_agent_plugin_sdk::{Command, CommandIo, CommandSpec, Invocation, PermissionCause};
 
     use crate::permissions::{Policy, Surroundings};
 
@@ -2484,14 +2487,15 @@ async fn a_command_speaks_for_a_line_only_when_nothing_else_is_on_it() {
             &self,
             _: &[String],
             _: &[u8],
-        ) -> servo_agent_sdk::Result<Option<servo_agent_sdk::CommandPreview>> {
-            Ok(Some(servo_agent_sdk::CommandPreview::new(
+        ) -> servo_agent_plugin_sdk::Result<Option<servo_agent_plugin_sdk::CommandPreview>>
+        {
+            Ok(Some(servo_agent_plugin_sdk::CommandPreview::new(
                 "Do it?",
                 Vec::new(),
             )))
         }
 
-        async fn invoke(&self, _: Invocation, _: CommandIo) -> servo_agent_sdk::Result<i32> {
+        async fn invoke(&self, _: Invocation, _: CommandIo) -> servo_agent_plugin_sdk::Result<i32> {
             Ok(0)
         }
     }

@@ -30,9 +30,9 @@ use servo_agent_core::{
     RunTrust, Said, Shell, ShellSettings, Sources, TuiConfig, closing, given_server_secrets,
     load_permissions_config, load_tui_config, render_with_blocks,
 };
-use servo_agent_sdk::packages::{PackageWarning, Packages};
-use servo_agent_sdk::protocol::connection::ReadLimits;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::packages::{PackageWarning, Packages};
+use servo_agent_plugin_sdk::protocol::connection::ReadLimits;
+use servo_agent_plugin_sdk::{
     AuditSink, BrowserLink, BuildInfo, ClosedFiles, CommittedPayload, GivenAgent, GivenServers,
     HostContext, ModelNames, NetworkDenial, PathMatcher, PathPlaces, PermissionAccess,
     PermissionVerdict, ProjectApproval, PromptEnv, SecretStore, SessionId, SpendLimit,
@@ -583,7 +583,7 @@ pub(crate) async fn render_prompt(
 
 async fn render_prompt_from(
     sources: Sources,
-    builtins: Vec<Arc<dyn servo_agent_sdk::Plugin>>,
+    builtins: Vec<Arc<dyn servo_agent_plugin_sdk::Plugin>>,
 ) -> Result<Rendered, Fail> {
     let loaded = LoadedConfig::read(&sources).map_err(fail_from)?;
     let setup = loaded.prompt_setup();
@@ -671,8 +671,13 @@ pub(crate) fn read_denied(
     read_deny: &[String],
 ) -> Vec<PathBuf> {
     let home = user_home(env);
-    let read_deny = servo_agent_sdk::resolve_read_deny(home.as_deref(), read_deny);
-    servo_agent_sdk::attachment_read_denied(home.as_deref(), servo_home, user_config, &read_deny)
+    let read_deny = servo_agent_plugin_sdk::resolve_read_deny(home.as_deref(), read_deny);
+    servo_agent_plugin_sdk::attachment_read_denied(
+        home.as_deref(),
+        servo_home,
+        user_config,
+        &read_deny,
+    )
 }
 
 /// Where a verb's config comes from, under the trust policy its needs name.
@@ -961,7 +966,9 @@ impl Prepared {
     /// The provider the resolved endpoint names, using the key resolved at
     /// startup so a switch and startup read the same source.
     #[cfg(test)]
-    pub(crate) fn provider(&self) -> Result<std::sync::Arc<dyn servo_agent_sdk::Provider>, Fail> {
+    pub(crate) fn provider(
+        &self,
+    ) -> Result<std::sync::Arc<dyn servo_agent_plugin_sdk::Provider>, Fail> {
         self.lazy_provider(&self.providers())
     }
 
@@ -969,7 +976,7 @@ impl Prepared {
     pub(crate) fn lazy_provider(
         &self,
         providers: &servo_agent_core::ConfiguredProviders,
-    ) -> Result<std::sync::Arc<dyn servo_agent_sdk::Provider>, Fail> {
+    ) -> Result<std::sync::Arc<dyn servo_agent_plugin_sdk::Provider>, Fail> {
         let api = &self.config.endpoint.api;
         let Some(registered) = self.plugins.provider(api) else {
             let known: Vec<&str> = self
@@ -1033,7 +1040,7 @@ impl Prepared {
         hint::Context {
             provider,
             api: self.config.endpoint.api.clone(),
-            base_url: servo_agent_sdk::redacted_url(&self.config.endpoint.base_url),
+            base_url: servo_agent_plugin_sdk::redacted_url(&self.config.endpoint.base_url),
             key,
         }
     }
@@ -1074,7 +1081,7 @@ impl Prepared {
     /// and the shell share one executor and one process-group guard directory.
     pub(crate) fn shell_over(
         &self,
-        executor: std::sync::Arc<dyn servo_agent_sdk::Executor>,
+        executor: std::sync::Arc<dyn servo_agent_plugin_sdk::Executor>,
         workspace: &Path,
         session: Option<&servo_agent_core::OpenSession>,
         extra_env: &[(String, String)],
@@ -1109,11 +1116,11 @@ impl Prepared {
     /// executable around the session's executor and guard directory.
     pub(crate) fn hosted_commands(
         &self,
-        executor: std::sync::Arc<dyn servo_agent_sdk::Executor>,
+        executor: std::sync::Arc<dyn servo_agent_plugin_sdk::Executor>,
         guard_dir: Option<&Path>,
         owner: bool,
-    ) -> Vec<servo_agent_sdk::RegisteredCommand> {
-        let mut commands: Vec<servo_agent_sdk::RegisteredCommand> = self
+    ) -> Vec<servo_agent_plugin_sdk::RegisteredCommand> {
+        let mut commands: Vec<servo_agent_plugin_sdk::RegisteredCommand> = self
             .plugins
             .commands()
             .iter()
@@ -1134,7 +1141,7 @@ impl Prepared {
                 std::sync::Arc::clone(&executor),
                 guard_dir.map(Path::to_path_buf),
             );
-            commands.push(servo_agent_sdk::RegisteredCommand::from_command(
+            commands.push(servo_agent_plugin_sdk::RegisteredCommand::from_command(
                 registered.plugin().to_owned(),
                 registered.priority(),
                 spec,
@@ -1153,7 +1160,7 @@ impl Prepared {
         emitter: Option<&Emitter>,
         boundary: &servo_agent_core::RedactionBoundary,
         held: HeldTo,
-    ) -> Result<std::sync::Arc<dyn servo_agent_sdk::Executor>, Fail> {
+    ) -> Result<std::sync::Arc<dyn servo_agent_plugin_sdk::Executor>, Fail> {
         let context = self
             .executor_context_with_redaction(workspace, session, emitter, boundary)
             .with_file_rules(held.file_rules)
@@ -1209,7 +1216,7 @@ impl Prepared {
         workspace: &Path,
         session: Option<&servo_agent_core::OpenSession>,
         emitter: Option<&Emitter>,
-    ) -> servo_agent_sdk::ExecutorContext {
+    ) -> servo_agent_plugin_sdk::ExecutorContext {
         let boundary = self.redaction();
         self.executor_context_with_redaction(workspace, session, emitter, &boundary)
     }
@@ -1232,7 +1239,7 @@ impl Prepared {
         session: Option<&servo_agent_core::OpenSession>,
         emitter: Option<&Emitter>,
         boundary: &servo_agent_core::RedactionBoundary,
-    ) -> servo_agent_sdk::ExecutorContext {
+    ) -> servo_agent_plugin_sdk::ExecutorContext {
         let session_dir = session.map(|open| open.dir().to_path_buf());
         let session_id: Option<SessionId> = session.map(|open| open.meta().id.clone());
         // Every session writes denials to the one host-wide audit log; the
@@ -1240,7 +1247,7 @@ impl Prepared {
         let audit_path = self
             .home
             .as_ref()
-            .map(|home| servo_agent_sdk::network_denials_path(home));
+            .map(|home| servo_agent_plugin_sdk::network_denials_path(home));
         let redactor: std::sync::Arc<dyn TextRedactor> = std::sync::Arc::new(BoundaryRedactor {
             boundary: boundary.clone(),
         });
@@ -1254,9 +1261,11 @@ impl Prepared {
         let agent = self.overrides.agent.as_ref();
         let home = agent.and_then(|agent| agent.described().shell.home.clone());
         let home = home.or_else(|| user_home(&self.env));
-        let read_deny =
-            servo_agent_sdk::resolve_read_deny(home.as_deref(), &self.config.sandbox.read_deny);
-        servo_agent_sdk::ExecutorContext::new(
+        let read_deny = servo_agent_plugin_sdk::resolve_read_deny(
+            home.as_deref(),
+            &self.config.sandbox.read_deny,
+        );
+        servo_agent_plugin_sdk::ExecutorContext::new(
             workspace.to_path_buf(),
             home,
             self.home.clone(),
@@ -1277,11 +1286,11 @@ impl Prepared {
 
 /// `first`, which `factory` made for `context`, made to keep up with the files `in_force`.
 fn followed(
-    first: Arc<dyn servo_agent_sdk::Executor>,
-    context: &servo_agent_sdk::ExecutorContext,
+    first: Arc<dyn servo_agent_plugin_sdk::Executor>,
+    context: &servo_agent_plugin_sdk::ExecutorContext,
     in_force: Option<&InForce>,
-    factory: &Arc<dyn servo_agent_sdk::ExecutorFactory>,
-) -> Arc<dyn servo_agent_sdk::Executor> {
+    factory: &Arc<dyn servo_agent_plugin_sdk::ExecutorFactory>,
+) -> Arc<dyn servo_agent_plugin_sdk::Executor> {
     let Some(in_force) = in_force else {
         return first;
     };
@@ -1297,7 +1306,7 @@ fn followed(
 /// What a session's commands are held to beyond the sandbox settings.
 pub(crate) struct HeldTo {
     /// The files the owner's entries guard.
-    pub(crate) file_rules: Vec<servo_agent_sdk::FileRule>,
+    pub(crate) file_rules: Vec<servo_agent_plugin_sdk::FileRule>,
     /// The same whenever it is asked, for a session whose executor has to keep up.
     pub(crate) in_force: Option<InForce>,
     /// Whether they may write nothing in the project.
@@ -1312,8 +1321,8 @@ pub(crate) struct HeldTo {
 pub(crate) fn create_executor(
     plugins: &PluginSet,
     mode: &str,
-    context: &servo_agent_sdk::ExecutorContext,
-) -> Result<std::sync::Arc<dyn servo_agent_sdk::Executor>, Fail> {
+    context: &servo_agent_plugin_sdk::ExecutorContext,
+) -> Result<std::sync::Arc<dyn servo_agent_plugin_sdk::Executor>, Fail> {
     let Some(registered) = plugins.executor(mode) else {
         let available: Vec<&str> = plugins
             .contributions()
@@ -1458,7 +1467,7 @@ pub(crate) fn fail_plugin(error: PluginError) -> Fail {
 
 #[cfg(test)]
 fn fail_key(error: SdkError) -> Fail {
-    match servo_agent_sdk::SecretError::try_from(error) {
+    match servo_agent_plugin_sdk::SecretError::try_from(error) {
         Ok(secret) => Fail::new(secret.problem, secret.hint),
         Err(other) => Fail::new(
             format!("the provider key could not be resolved: {other}"),
@@ -1476,7 +1485,7 @@ pub(crate) fn fail_from(error: ConfigError) -> Fail {
 }
 
 #[cfg(test)]
-use servo_agent_sdk::Error as SdkError;
+use servo_agent_plugin_sdk::Error as SdkError;
 
 #[cfg(test)]
 mod tests;

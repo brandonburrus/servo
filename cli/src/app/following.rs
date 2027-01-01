@@ -5,7 +5,7 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Capabilities, Denial, Error, ExecChild, Executor, ExecutorInfo, FileRule, Reaped, Result,
     SandboxPosture, SpawnSpec,
 };

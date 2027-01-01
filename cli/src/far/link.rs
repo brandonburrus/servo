@@ -15,15 +15,15 @@ use servo_agent_core::connection::{
     Incoming, Lane, Outbound, Reader, encode_refusal, encode_reply, lane_named, pass_call,
     pass_reply, pass_tell,
 };
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::protocol::connection::{
     Call, Hello as SessionHello, INVALID_REQUEST, Leave, Place, Present, Running, Stop, Tell,
     Welcome as SessionWelcome,
 };
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     App, Bye, CloseSession, Hello, IN_SESSION, InSession, Need, OpenSession, OpenedSession,
     Opening, PresentSession, SessionEnded, SessionMoved, Shown, StopSession, Welcome,
 };
-use servo_agent_sdk::{Error, Result, RpcError, SessionId, StoredSession, SwitchTo};
+use servo_agent_plugin_sdk::{Error, Result, RpcError, SessionId, StoredSession, SwitchTo};
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, AsyncWrite,
     AsyncWriteExt as _, BufReader, DuplexStream, ReadHalf,

@@ -6,7 +6,7 @@ use crate::testing::capture::{self, Capture, Closed};
 use crate::testing::{Fake, Step, entry};
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ChildSpec, CommandEffect, CommandGlob, CommandIo, ConfigScope, ElicitationOutcome,
     ElicitationRequest, Error, EventStream, ModelInfo, SecretsHandle, SessionDriver, SessionId,
     SessionOps, SessionRef, SessionSnapshot, Spawned, TurnId, TurnOutcome,
@@ -96,7 +96,7 @@ impl SessionRef for Questioned {
 
 #[async_trait]
 impl SessionOps for Questioned {
-    async fn spawn(&self, _: ChildSpec) -> servo_agent_sdk::Result<Spawned> {
+    async fn spawn(&self, _: ChildSpec) -> servo_agent_plugin_sdk::Result<Spawned> {
         Err(Error::Other("this session starts no children".into()))
     }
 
@@ -108,31 +108,34 @@ impl SessionOps for Questioned {
 
 #[async_trait]
 impl SessionDriver for Questioned {
-    async fn ask(&self, _: &str) -> servo_agent_sdk::Result<String> {
+    async fn ask(&self, _: &str) -> servo_agent_plugin_sdk::Result<String> {
         Err(Error::Other("this session takes no tasks".into()))
     }
 
-    async fn send(&self, _: servo_agent_sdk::Input) -> servo_agent_sdk::Result<TurnId> {
+    async fn send(
+        &self,
+        _: servo_agent_plugin_sdk::Input,
+    ) -> servo_agent_plugin_sdk::Result<TurnId> {
         Err(Error::Other("this session takes no input".into()))
     }
 
-    async fn subscribe(&self, _: Option<u64>) -> servo_agent_sdk::Result<EventStream> {
+    async fn subscribe(&self, _: Option<u64>) -> servo_agent_plugin_sdk::Result<EventStream> {
         Err(Error::Other("this session streams nothing".into()))
     }
 
-    async fn snapshot(&self) -> servo_agent_sdk::Result<SessionSnapshot> {
+    async fn snapshot(&self) -> servo_agent_plugin_sdk::Result<SessionSnapshot> {
         Ok(SessionSnapshot::default())
     }
 
-    async fn interrupt(&self) -> servo_agent_sdk::Result<()> {
+    async fn interrupt(&self) -> servo_agent_plugin_sdk::Result<()> {
         Ok(())
     }
 
-    async fn wait_idle(&self) -> servo_agent_sdk::Result<TurnOutcome> {
+    async fn wait_idle(&self) -> servo_agent_plugin_sdk::Result<TurnOutcome> {
         Err(Error::Other("this session runs no turns".into()))
     }
 
-    async fn set_model(&self, _: &str) -> servo_agent_sdk::Result<ModelInfo> {
+    async fn set_model(&self, _: &str) -> servo_agent_plugin_sdk::Result<ModelInfo> {
         Err(Error::Other("this session has one model".into()))
     }
 }
@@ -1236,7 +1239,7 @@ impl SessionRef for Vouched {
 
 #[async_trait]
 impl SessionOps for Vouched {
-    async fn spawn(&self, _: ChildSpec) -> servo_agent_sdk::Result<Spawned> {
+    async fn spawn(&self, _: ChildSpec) -> servo_agent_plugin_sdk::Result<Spawned> {
         Err(Error::Other("this session starts no children".into()))
     }
 

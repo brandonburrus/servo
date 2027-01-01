@@ -8,7 +8,7 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::protocol::connection::SurfaceEnv;
+use servo_agent_plugin_sdk::protocol::connection::SurfaceEnv;
 
 /// The environments of the surfaces that are attached to one session. Its agents share it.
 #[derive(Clone, Default)]

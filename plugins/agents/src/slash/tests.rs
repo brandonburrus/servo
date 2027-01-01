@@ -2,8 +2,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::json;
-use servo_agent_sdk::testing::FakeSession;
-use servo_agent_sdk::{AgentState, Error, PickItem, SessionOps, Sessions, SwitchTo, Switched};
+use servo_agent_plugin_sdk::testing::FakeSession;
+use servo_agent_plugin_sdk::{
+    AgentState, Error, PickItem, SessionOps, Sessions, SwitchTo, Switched,
+};
 
 use super::*;
 use crate::testing::{agents, definition, fake};
@@ -312,7 +314,7 @@ fn help_documents_every_spelling() {
 #[test]
 fn a_message_that_was_handed_off_is_the_task() {
     let message = "--model \"x\" is\n\nnot -- an option";
-    let line = servo_agent_sdk::handoff::starts_agent("reviewer", Some("low"), message);
+    let line = servo_agent_plugin_sdk::handoff::starts_agent("reviewer", Some("low"), message);
     let request = parse_start(line.strip_prefix("start ").unwrap()).unwrap();
     let Request::Start { options, task } = request else {
         panic!("it starts one");

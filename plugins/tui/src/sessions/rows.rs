@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AttentionKind, Ended, FoundKind, FoundLine, FoundSession, RunningState, SessionId, SessionMeta,
 };
 

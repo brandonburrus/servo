@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_core::{ConfigOverride, ProjectConfigPolicy};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     IMPORT_TOOLS, ImportAdmin, ImportOffer, ImportState, ImportWhole, Result, SESSIONS_DIR,
 };
 

@@ -1,4 +1,4 @@
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentLoad, AgentState, HelpEntry, HelpSection, PermissionAccess, PermissionEntry,
     PermissionPattern, PermissionReport, PermissionVerdict, PromptAdornmentSlot,
     PromptAdornmentSpan, Role, StoppedBy, TurnOutcome, TurnReason,
@@ -90,7 +90,7 @@ fn told_everything() -> State {
             help()
                 .with_subcommands(vec![help()])
                 .with_section(Some(section())),
-            servo_agent_sdk::CommandActivity::new("Opening help"),
+            servo_agent_plugin_sdk::CommandActivity::new("Opening help"),
             true,
             true,
         )]))

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{DecisionFactory, ProviderFactory, ReasoningEffort};
+use servo_agent_plugin_sdk::{DecisionFactory, ProviderFactory, ReasoningEffort};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 

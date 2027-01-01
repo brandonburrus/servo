@@ -9,7 +9,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ConfigAdmin, Deleted, Deletion, Error, ExportRequest, FrontendServices, Machine, NewSession,
     Result, RunningSession, SearchItem, SearchStream, SessionHandle, SessionId, SessionLibrary,
     SessionMeta, SessionQuery, Warning, resume,

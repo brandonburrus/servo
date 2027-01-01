@@ -15,11 +15,11 @@ use servo_agent_e2e::common::agents::Workspace;
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Reply, ToolCall};
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::protocol::connection::{
     Answer, Apply, ClientKind, Data, HandoffTo, Hello, Interrupt, Leave, Open, Phase, ReadData,
     Reload, RunSlash, SendInput, Set, State, Stop, StopHandoff, WriteHandoff,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AskResult, ConfigApplied, EmptyResult, Error, Event, EventPayload, Moment, PickResult,
     QuestionId, QuestionReply, StreamItem, TransientPayload, TurnReason,
 };
@@ -656,7 +656,7 @@ async fn an_approved_rerun_is_granted_over_the_connection_only_by_its_own_name()
     if !harness::has_sandbox() {
         return;
     }
-    use servo_agent_sdk::{ApprovalDecision, ApprovalId};
+    use servo_agent_plugin_sdk::{ApprovalDecision, ApprovalId};
 
     struct Outside(PathBuf);
     impl Drop for Outside {
@@ -709,7 +709,7 @@ async fn a_sandboxed_command_runs_once_another_process_has_allowed_it() {
     if !harness::has_sandbox() {
         return;
     }
-    use servo_agent_sdk::{
+    use servo_agent_plugin_sdk::{
         ApprovalDecision, ApprovalId, PermissionAnswer, PermissionDecision, PermissionId,
         PermissionPattern,
     };

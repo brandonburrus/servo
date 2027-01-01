@@ -337,7 +337,7 @@ A model that answers questions and holds no conversation is a `DecisionFactory`,
 
 ## Related
 
-- [Servo SDK](/reference/plugin-sdk/)
+- [Servo Plugin SDK](/reference/plugin-sdk/)
 - [Servo Protocol](/reference/servo-protocol/)
 - [Configuration](/reference/configuration/)
 
@@ -349,7 +349,7 @@ as its reply:
 ```rust
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, FinishReason, ModelDelta, ModelRequest, Provider, Result, TextDelta, Usage,
     WireRequest,
 };

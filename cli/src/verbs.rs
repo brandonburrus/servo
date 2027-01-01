@@ -10,7 +10,7 @@
 use std::ffi::OsString;
 
 use servo_agent_core::ProjectConfigPolicy;
-use servo_agent_sdk::Registering;
+use servo_agent_plugin_sdk::Registering;
 
 use crate::args::{
     self, Access, AutomationArgs, Command, ConfigArgs, Fail, GitHubArgs, HelpTopic, McpArgs,

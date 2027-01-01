@@ -10,7 +10,7 @@ mod pages;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{BrowserLink, Manifest, Plugin, PluginConfig, Registry, Result};
+use servo_agent_plugin_sdk::{BrowserLink, Manifest, Plugin, PluginConfig, Registry, Result};
 
 use browser::BrowserCommand;
 

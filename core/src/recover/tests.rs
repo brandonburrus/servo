@@ -1,4 +1,4 @@
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalId, BlobRef, ContentPart, FinishReason, InvocationId,
     Message, MsgId, PermissionDecision, QuestionId, QuestionOutcome, ReqId, SessionId, Sha256Hex,
     ToolCall, Usage,
@@ -43,15 +43,17 @@ fn reply(req_id: &str, msg_id: &str, calls: &[&str]) -> CommittedPayload {
         req_id: ReqId::from(req_id),
         msg_id: MsgId::from(msg_id),
         blocks: {
-            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                    reasoning, None,
+                ));
             }
             let text = String::new();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 (calls
@@ -65,7 +67,7 @@ fn reply(req_id: &str, msg_id: &str, calls: &[&str]) -> CommittedPayload {
                     })
                     .collect::<Vec<_>>())
                 .into_iter()
-                .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
             );
             blocks
         },
@@ -97,9 +99,9 @@ fn tool_finished(call_id: &str) -> CommittedPayload {
     CommittedPayload::ToolFinished {
         call_id: CallId::from(call_id),
         shell_reset: false,
-        shell: servo_agent_sdk::protocol::ShellRecord::default(),
+        shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
         cwd: None,
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(3, "a".to_owned())
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(3, "a".to_owned())
             .with_exit_code(Some(0))
             .with_signal(None)
             .with_timed_out(false)
@@ -149,7 +151,7 @@ fn question_requested(question_id: &str, call_id: &str) -> CommittedPayload {
         multiple: false,
         allow_blank: false,
         own_words: false,
-        look: servo_agent_sdk::QuestionLook::default(),
+        look: servo_agent_plugin_sdk::QuestionLook::default(),
         page: None,
         agent: None,
         steps: Vec::new(),
@@ -191,7 +193,7 @@ fn an_agents_question_is_closed_even_when_a_later_turn_started() {
     let CommittedPayload::QuestionRequested { agent, .. } = &mut asked else {
         unreachable!("it is a question");
     };
-    *agent = Some(servo_agent_sdk::AskingAgent::new("2", "researcher"));
+    *agent = Some(servo_agent_plugin_sdk::AskingAgent::new("2", "researcher"));
     let events: Vec<Event> = [
         created(),
         started("turn_1"),
@@ -242,7 +244,7 @@ fn a_pending_question_closes_its_call_with_the_unanswered_note() {
     );
     let CommittedPayload::ToolFinished {
         outcome:
-            servo_agent_sdk::protocol::ExecOutcome {
+            servo_agent_plugin_sdk::protocol::ExecOutcome {
                 output_inline,
                 interrupted,
                 ..
@@ -376,7 +378,7 @@ fn a_pending_approval_is_denied_and_its_call_says_what_happened() {
     let requested = CommittedPayload::ApprovalRequested {
         approval_id: ApprovalId::from("apr_7"),
         call_id: CallId::from("call_1"),
-        detail: servo_agent_sdk::Escalation::new(Some(1), Vec::new(), None),
+        detail: servo_agent_plugin_sdk::Escalation::new(Some(1), Vec::new(), None),
     };
     let events: Vec<Event> = [
         created(),
@@ -402,7 +404,7 @@ fn a_pending_approval_is_denied_and_its_call_says_what_happened() {
         }
     );
     let CommittedPayload::ToolFinished {
-        outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome { output_inline, .. },
         ..
     } = &recovery.repair[1]
     else {
@@ -576,7 +578,7 @@ fn an_unanswered_call_gets_an_interrupted_result() {
     // Every result is an interrupt, whether the command had started or not.
     for payload in &recovery.repair {
         if let CommittedPayload::ToolFinished {
-            outcome: servo_agent_sdk::protocol::ExecOutcome { interrupted, .. },
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome { interrupted, .. },
             ..
         } = payload
         {
@@ -735,7 +737,7 @@ fn result_of(repair: &[CommittedPayload], call_id: &str) -> (String, u64, u64) {
             CommittedPayload::ToolFinished {
                 call_id: id,
                 outcome:
-                    servo_agent_sdk::protocol::ExecOutcome {
+                    servo_agent_plugin_sdk::protocol::ExecOutcome {
                         output_inline,
                         output_bytes,
                         output_lines,
@@ -837,7 +839,7 @@ fn the_note_goes_to_the_first_unanswered_occurrence_of_the_running_call() {
         .filter_map(|payload| match payload {
             CommittedPayload::ToolFinished {
                 call_id,
-                outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
+                outcome: servo_agent_plugin_sdk::protocol::ExecOutcome { output_inline, .. },
                 ..
             } if call_id.as_str() == "call_a" => Some(output_inline.clone()),
             _ => None,
@@ -1417,7 +1419,7 @@ fn the_pending_approval_note_outranks_the_children() {
         CommittedPayload::ApprovalRequested {
             approval_id: ApprovalId::from("apr_7"),
             call_id: CallId::from("call_a"),
-            detail: servo_agent_sdk::Escalation::new(Some(1), Vec::new(), None),
+            detail: servo_agent_plugin_sdk::Escalation::new(Some(1), Vec::new(), None),
         },
     ));
 
@@ -1545,7 +1547,7 @@ fn shell_finished(shell_id: &str, msg_id: &str) -> CommittedPayload {
         shell_id: CallId::from(shell_id),
         msg_id: MsgId::from(msg_id),
         command: "make".to_owned(),
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(3, "ok".to_owned())
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(3, "ok".to_owned())
             .with_exit_code(Some(0))
             .with_signal(None)
             .with_timed_out(false)
@@ -1583,7 +1585,7 @@ fn a_persons_command_the_process_died_in_is_closed_as_interrupted() {
         msg_id,
         command,
         outcome:
-            servo_agent_sdk::protocol::ExecOutcome {
+            servo_agent_plugin_sdk::protocol::ExecOutcome {
                 exit_code,
                 signal,
                 timed_out,
@@ -1618,7 +1620,7 @@ fn a_developer_message_id_raises_the_next_minted_id() {
             prompt_changes: Vec::new(),
             msg_id: MsgId::from("msg_7"),
             content: "a background job settled".to_owned(),
-            trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
+            trigger: Some(servo_agent_plugin_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
             steered: false,
             quiet: false,
         },
@@ -1658,7 +1660,7 @@ fn a_persons_command_reports_what_became_of_its_process_group() {
     ] {
         let recovery = recovery_with(&a_command_the_process_died_in(), Some(leftover), &[]);
         let CommittedPayload::ShellFinished {
-            outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome { output_inline, .. },
             ..
         } = &recovery.repair[0]
         else {
@@ -1698,7 +1700,7 @@ fn a_persons_command_in_a_session_with_no_turn_is_closed() {
                 recovery.repair.as_slice(),
                 [CommittedPayload::ShellFinished {
         shell_id,
-        outcome: servo_agent_sdk::protocol::ExecOutcome {
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome {
         interrupted: true,
         ..
     },
@@ -1719,7 +1721,7 @@ fn a_persons_command_waiting_on_an_approval_is_denied_and_says_it_was_not_rerun(
         CommittedPayload::ApprovalRequested {
             approval_id: ApprovalId::from("apr_7"),
             call_id: CallId::from("shell_5"),
-            detail: servo_agent_sdk::Escalation::new(Some(1), Vec::new(), None),
+            detail: servo_agent_plugin_sdk::Escalation::new(Some(1), Vec::new(), None),
         },
     ));
     let recovery = recovery(&events);
@@ -1734,7 +1736,7 @@ fn a_persons_command_waiting_on_an_approval_is_denied_and_says_it_was_not_rerun(
     );
     let CommittedPayload::ShellFinished {
         msg_id,
-        outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome { output_inline, .. },
         ..
     } = &recovery.repair[1]
     else {
@@ -1757,13 +1759,13 @@ fn a_persons_command_that_was_asked_about_before_it_ran_says_it_did_not() {
         CommittedPayload::ApprovalRequested {
             approval_id: ApprovalId::from("apr_7"),
             call_id: CallId::from("shell_5"),
-            detail: servo_agent_sdk::Escalation::new(None, Vec::new(), None),
+            detail: servo_agent_plugin_sdk::Escalation::new(None, Vec::new(), None),
         },
     ));
     let recovery = recovery(&events);
 
     let CommittedPayload::ShellFinished {
-        outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome { output_inline, .. },
         ..
     } = &recovery.repair[1]
     else {
@@ -1845,7 +1847,7 @@ fn a_persons_command_that_was_hosting_a_command_names_the_sessions_below() {
         .iter()
         .find_map(|payload| match payload {
             CommittedPayload::ShellFinished {
-                outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
+                outcome: servo_agent_plugin_sdk::protocol::ExecOutcome { output_inline, .. },
                 ..
             } => Some(output_inline.clone()),
             _ => None,
@@ -1887,7 +1889,7 @@ fn a_hosting_command_still_names_the_sessions_below_when_the_turn_repair_closed_
         .iter()
         .find_map(|payload| match payload {
             CommittedPayload::ShellFinished {
-                outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
+                outcome: servo_agent_plugin_sdk::protocol::ExecOutcome { output_inline, .. },
                 ..
             } => Some(output_inline.clone()),
             _ => None,
@@ -1910,7 +1912,7 @@ fn a_persons_command_that_hosted_nothing_is_not_blamed_on_the_sessions_below() {
             .into_iter()
             .find_map(|payload| match payload {
                 CommittedPayload::ShellFinished {
-                    outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
+                    outcome: servo_agent_plugin_sdk::protocol::ExecOutcome { output_inline, .. },
                     ..
                 } => Some(output_inline),
                 _ => None,
@@ -1965,7 +1967,7 @@ proptest! {
             match message {
                 Message::Assistant { blocks, .. } => {
                     for block in blocks {
-                        if let servo_agent_sdk::AssistantBlock::ToolCall(call) = block {
+                        if let servo_agent_plugin_sdk::AssistantBlock::ToolCall(call) = block {
                             *calls.entry(call.call_id.as_str().to_owned()).or_default() += 1;
                         }
                     }

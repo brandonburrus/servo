@@ -35,7 +35,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use ratatui::text::Span;
-use servo_agent_sdk::{BLOBS_DIR, BlobRef, SESSIONS_DIR, SessionId};
+use servo_agent_plugin_sdk::{BLOBS_DIR, BlobRef, SESSIONS_DIR, SessionId};
 use tokio::sync::Notify;
 
 use crate::notify::{Between, Known};

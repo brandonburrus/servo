@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use futures::future::join_all;
-use servo_agent_sdk::SessionOps;
+use servo_agent_plugin_sdk::SessionOps;
 
 use super::{Live, Worker, standing};
 use crate::files;
@@ -125,7 +125,7 @@ async fn closed(live: Arc<Live>, root: usize, session: Arc<dyn SessionOps>) {
 }
 
 /// What the session is told of a worktree that stays after it is over.
-fn told(workflow: &str, step: &str, left: &servo_agent_sdk::WorktreeLeft) -> Option<String> {
+fn told(workflow: &str, step: &str, left: &servo_agent_plugin_sdk::WorktreeLeft) -> Option<String> {
     if left.uncommitted.is_empty() {
         return None;
     }

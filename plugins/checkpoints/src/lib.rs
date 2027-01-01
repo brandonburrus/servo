@@ -3,7 +3,7 @@
 //!
 //! The model has one tool, `bash`, so there is no edit call to watch: after each
 //! call the plugin snapshots the checkout into a repository of its own under the
-//! session's plugin state directory ([`servo_agent_sdk::PLUGIN_STATE_DIR`]), and
+//! session's plugin state directory ([`servo_agent_plugin_sdk::PLUGIN_STATE_DIR`]), and
 //! `/undo` restores a chosen snapshot. The user's own git history, index, refs and
 //! configuration are never written. [`git`] runs the `git` binary against the
 //! shadow repository, [`shadow`] keeps the restore points in it, and [`hooks`] and
@@ -23,7 +23,7 @@ mod undo;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Extra, HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result,
     SlashCommandOptions,
 };
@@ -101,7 +101,7 @@ impl Plugin for Checkpoints {
 
     #[cfg(feature = "schema")]
     fn config_schema(&self) -> Option<serde_json::Value> {
-        Some(servo_agent_sdk::settings_schema::<settings::Raw>())
+        Some(servo_agent_plugin_sdk::settings_schema::<settings::Raw>())
     }
 }
 

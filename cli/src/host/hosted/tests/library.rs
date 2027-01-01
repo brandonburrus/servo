@@ -1,5 +1,5 @@
 use servo_agent_core::SessionStore;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AttentionKind, Ended, Input, NewSession, Preview, RunningState, SessionLibrary as _, UsageNews,
     UsageQuery, WatchFrom,
 };

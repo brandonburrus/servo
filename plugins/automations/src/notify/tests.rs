@@ -1,4 +1,6 @@
-use servo_agent_sdk::{AutomationRun, ChildSpec, SessionId, SessionOps, SessionRef, Spawned};
+use servo_agent_plugin_sdk::{
+    AutomationRun, ChildSpec, SessionId, SessionOps, SessionRef, Spawned,
+};
 
 use super::*;
 use crate::desk::tests::Office;

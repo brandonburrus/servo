@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, ImportReport, ModelOffers, ModelPick, OfferedModel, OffersState, ProviderAdded,
     ProviderAdmin, ProviderChecked, ProviderChoice, ProviderOffers, ProviderSetUp, ProviderSetup,
     SecretValue, SetupKey,
@@ -96,8 +96,8 @@ impl Shared {
         &self,
         path: &[&str],
         what: &str,
-        work: impl Future<Output = servo_agent_sdk::Result<T>>,
-    ) -> Step<servo_agent_sdk::Result<T>> {
+        work: impl Future<Output = servo_agent_plugin_sdk::Result<T>>,
+    ) -> Step<servo_agent_plugin_sdk::Result<T>> {
         let form = self.form(path).say(what).busy();
         tokio::select! {
             biased;
@@ -116,7 +116,7 @@ impl Shared {
         &self,
         admin: &dyn ProviderAdmin,
         purpose: Purpose,
-    ) -> servo_agent_sdk::Result<Option<ProviderSetUp>> {
+    ) -> servo_agent_plugin_sdk::Result<Option<ProviderSetUp>> {
         let looking = "Looking at what is set up, and for servers on this machine…";
         let looked = self
             .while_working(&[TITLE], looking, async {
@@ -621,7 +621,7 @@ impl Shared {
         admin: &dyn ProviderAdmin,
         path: &[&str],
         setup: &ProviderSetup,
-    ) -> servo_agent_sdk::Result<ProviderAdded> {
+    ) -> servo_agent_plugin_sdk::Result<ProviderAdded> {
         self.seen_through(path, "Writing it to your config…", admin.add(setup))
             .await
     }
@@ -631,8 +631,8 @@ impl Shared {
         &self,
         path: &[&str],
         what: &str,
-        work: impl Future<Output = servo_agent_sdk::Result<T>>,
-    ) -> servo_agent_sdk::Result<T> {
+        work: impl Future<Output = servo_agent_plugin_sdk::Result<T>>,
+    ) -> servo_agent_plugin_sdk::Result<T> {
         let form = self.form(path).say(what).busy();
         tokio::select! {
             biased;

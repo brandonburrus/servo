@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 
-use servo_agent_sdk::{Command, CommandIo, Invocation};
+use servo_agent_plugin_sdk::{Command, CommandIo, Invocation};
 use tokio::io::AsyncWrite;
 
 use crate::catalog::discover;

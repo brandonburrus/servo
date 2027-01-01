@@ -149,7 +149,7 @@ pub(crate) fn socket_dir_from(
         .map(PathBuf::from)
         .or_else(|| {
             home.filter(|value| !value.is_empty())
-                .map(|home| PathBuf::from(home).join(servo_agent_sdk::SERVO_HOME_DIR))
+                .map(|home| PathBuf::from(home).join(servo_agent_plugin_sdk::SERVO_HOME_DIR))
         })
         .filter(|path| path.as_os_str().to_str().is_some());
     match root {
@@ -159,7 +159,7 @@ pub(crate) fn socket_dir_from(
 }
 
 fn socket_dir_of(home: &Path) -> PathBuf {
-    home.join(servo_agent_sdk::RUN_DIR)
+    home.join(servo_agent_plugin_sdk::RUN_DIR)
         .join(format!("servo-{}", uid()))
 }
 

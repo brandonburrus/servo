@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{AssistantBlock, ContentPart, Error, Message, ModelRequest, Result};
+use servo_agent_plugin_sdk::{AssistantBlock, ContentPart, Error, Message, ModelRequest, Result};
 
 use super::run_together;
 

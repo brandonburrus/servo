@@ -3,7 +3,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use rmcp::model::{CallToolResult, ContentBlock, ResourceContents};
-use servo_agent_sdk::{CommandIo, Picture};
+use servo_agent_plugin_sdk::{CommandIo, Picture};
 
 use crate::escape::escape_line;
 use crate::render::bytes_of;

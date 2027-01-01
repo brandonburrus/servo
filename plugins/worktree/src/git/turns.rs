@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::changes::git::{self as compare, Problem};
-use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::{ChangedFile, StorageRoom};
+use servo_agent_plugin_sdk::changes::git::{self as compare, Problem};
+use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::{ChangedFile, StorageRoom};
 
 use super::agent::{Copied, Repo, Sandbox, Scratch, as_now, no_worktree_for, quoted};
 use super::{Checkout, HEAD_COMMIT, Refusal, checkout_of, private_dir, reason, unwritable};

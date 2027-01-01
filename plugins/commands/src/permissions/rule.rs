@@ -1,10 +1,10 @@
 //! The owner's own rules, as their config file holds them.
 
-use servo_agent_sdk::SERVO_HOME_DIR;
+use servo_agent_plugin_sdk::SERVO_HOME_DIR;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandGlob, ConfigAdmin, ConfigChange, PathGlob, PermissionAccess, PermissionEntry,
     PermissionPattern, PermissionVerdict, Result, SessionHandle,
 };

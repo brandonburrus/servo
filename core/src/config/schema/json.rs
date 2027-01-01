@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::Plugin;
-use servo_agent_sdk::json::sorted;
+use servo_agent_plugin_sdk::Plugin;
+use servo_agent_plugin_sdk::json::sorted;
 
 use super::super::rows::{ENTRIES, LONGEST_RUN, SLOWEST};
 use super::super::{MIN_MAX_WIDTH, SCHEMA_URL};

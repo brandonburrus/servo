@@ -35,9 +35,9 @@ use std::time::Duration;
 
 use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
-use servo_agent_sdk::Reaped;
-use servo_agent_sdk::helpers::files::{Replace, Sync};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::Reaped;
+use servo_agent_plugin_sdk::helpers::files::{Replace, Sync};
+use servo_agent_plugin_sdk::{
     BlobRef, ChildKind, CommittedPayload, EVENT_SCHEMA_VERSION, Event, EventPayload, Forked,
     ForkedFrom, LogReadError, Logged, MIN_EVENT_SCHEMA_VERSION, SessionId, SessionMeta,
     SessionStatus, TurnReason,
@@ -52,15 +52,15 @@ use crate::hash::sha256_hex;
 use crate::recover::StoredLog;
 use crate::title::{NameRefusal, chosen_title, retitle};
 
-pub(crate) use servo_agent_sdk::REAPED_FILE;
-pub use servo_agent_sdk::RUN_DIR;
-pub use servo_agent_sdk::{
+pub(crate) use servo_agent_plugin_sdk::REAPED_FILE;
+pub use servo_agent_plugin_sdk::RUN_DIR;
+pub use servo_agent_plugin_sdk::{
     BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, META_FILE, OUTPUTS_DIR,
 };
-pub(crate) use servo_agent_sdk::{
+pub(crate) use servo_agent_plugin_sdk::{
     DELETED_DIR, ENDED_FILE, SEEN_FILE, TURN_LOCK_FILE, UNSAVED_FILE,
 };
-pub(crate) use servo_agent_sdk::{SESSION_SCRATCH_DIR, SESSION_TMP_DIR};
+pub(crate) use servo_agent_plugin_sdk::{SESSION_SCRATCH_DIR, SESSION_TMP_DIR};
 
 mod beside;
 mod blobs;

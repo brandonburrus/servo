@@ -1,11 +1,11 @@
 //! What a step is called, and how it came out.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentState, ApprovalBy, ApprovalDecision, BrowserCell, ContextOp, EventPayload, HookPoint,
     InspectedStep, ModelNames, PermissionDecision, PromptPart, ReqId, ReviewResult, StepKind,
     Withdrawal, asked_line, display_safe, format_usd,
 };
-use servo_agent_sdk::{ErrorKind, Role, protocol::ExecOutcome};
+use servo_agent_plugin_sdk::{ErrorKind, Role, protocol::ExecOutcome};
 
 use super::beside::refused_by;
 use super::figures::{many, time};
@@ -189,7 +189,7 @@ fn asked(step: &InspectedStep) -> Option<String> {
         })
         .flatten()
         .filter_map(|block| match block {
-            servo_agent_sdk::AssistantBlock::ToolCall(call) => Some(call),
+            servo_agent_plugin_sdk::AssistantBlock::ToolCall(call) => Some(call),
             _ => None,
         });
     let named = step.events.iter().find_map(|event| match &event.payload {

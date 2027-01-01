@@ -9,7 +9,7 @@ use servo_agent_core::{
     NewSession, Prompt, ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session,
     SessionSettings, SessionStore, Shell, ShellSettings, StoredLog, fold, render,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CallId, Delivery, EndReason, Event, EventPayload, Message, PromptEnv, TurnReason,
 };
 use servo_agent_testkit::{
@@ -64,7 +64,7 @@ fn shell(cwd: &Path) -> Shell {
 fn prompt(cwd: &Path) -> Prompt {
     futures::FutureExt::now_or_never(render(
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string()),
-        &servo_agent_sdk::Contributions::default(),
+        &servo_agent_plugin_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
     ))
@@ -174,7 +174,7 @@ async fn a_turn_cut_mid_command_resumes_with_the_call_marked_interrupted() {
     assert!(matches!(
         written[0].payload,
         EventPayload::ToolFinished {
-            outcome: servo_agent_sdk::protocol::ExecOutcome {
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome {
                 interrupted: true,
                 ..
             },
@@ -328,7 +328,10 @@ async fn a_stored_session_resumes_where_the_log_stopped() {
         ]
     );
     // The turn it just ran is finished, so there is nothing in flight.
-    assert_eq!(open.meta().status, servo_agent_sdk::SessionStatus::Idle);
+    assert_eq!(
+        open.meta().status,
+        servo_agent_plugin_sdk::SessionStatus::Idle
+    );
     assert_eq!(open.meta().title.as_deref(), Some("say hello"));
 }
 
@@ -489,12 +492,12 @@ async fn a_resumed_session_reads_steered_input_where_the_live_turn_did() {
 
     let first = started
         .session
-        .send(servo_agent_sdk::Input::new("hello"))
+        .send(servo_agent_plugin_sdk::Input::new("hello"))
         .await
         .expect("it starts");
     let delivery = started
         .session
-        .steer(servo_agent_sdk::Input::new("use the v2 api"))
+        .steer(servo_agent_plugin_sdk::Input::new("use the v2 api"))
         .await
         .expect("the session takes it");
     assert_eq!(delivery, Delivery::Steered(first));

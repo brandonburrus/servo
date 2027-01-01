@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use servo_agent_sdk::{ContextEntry, MsgId, SessionOps};
+use servo_agent_plugin_sdk::{ContextEntry, MsgId, SessionOps};
 
 use crate::compact::Job;
 use crate::fit::{fitted, summarizer_budget};

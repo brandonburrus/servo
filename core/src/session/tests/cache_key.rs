@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::recover::StoredLog;
-use servo_agent_sdk::EventPayload;
+use servo_agent_plugin_sdk::EventPayload;
 
 /// Answers every request, and keeps the key each one named.
 #[derive(Default)]
@@ -50,7 +50,7 @@ fn opened(id: &str, api: &str, log: Vec<Event>, provider: &Arc<Keyed>) -> (Sessi
         },
         futures::FutureExt::now_or_never(crate::prompt::render(
             &PromptEnv::new("linux", "x86_64", "."),
-            &servo_agent_sdk::Contributions::default(),
+            &servo_agent_plugin_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
         ))

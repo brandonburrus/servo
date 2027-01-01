@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use servo_agent_sdk::{Error, SessionId};
+use servo_agent_plugin_sdk::{Error, SessionId};
 use tokio::sync::oneshot;
 
 use super::{Call, Closer, Counted, Idle, Queue, kept_files, refuse};

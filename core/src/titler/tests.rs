@@ -1,9 +1,9 @@
-use servo_agent_sdk::{ReasoningDelta, TextDelta};
+use servo_agent_plugin_sdk::{ReasoningDelta, TextDelta};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CancellationToken, Error, FinishReason, ModelDelta, Provider, Result, Usage, WireRequest,
 };
 
@@ -96,7 +96,7 @@ impl Provider for Scripted {
 /// A host whose summarizer is `provider`, or has none.
 struct Host(
     Option<std::sync::Arc<dyn Provider>>,
-    servo_agent_sdk::Dialect,
+    servo_agent_plugin_sdk::Dialect,
     Option<u64>,
 );
 
@@ -140,7 +140,7 @@ impl Providers for Host {
 fn host(provider: &std::sync::Arc<Scripted>) -> Host {
     Host(
         Some(std::sync::Arc::clone(provider) as std::sync::Arc<dyn Provider>),
-        servo_agent_sdk::Dialect::default(),
+        servo_agent_plugin_sdk::Dialect::default(),
         None,
     )
 }
@@ -187,7 +187,7 @@ async fn the_summarizer_is_asked_for_a_title_with_no_tools() {
 /// and no tool to make strict.
 #[tokio::test]
 async fn the_title_request_uses_the_summarizers_system_role_and_nothing_else_of_its_dialect() {
-    use servo_agent_sdk::{Dialect, ReasoningEcho, SystemRole};
+    use servo_agent_plugin_sdk::{Dialect, ReasoningEcho, SystemRole};
     let provider = Scripted::saying("A title");
     let host = Host(
         Some(std::sync::Arc::clone(&provider) as std::sync::Arc<dyn Provider>),
@@ -317,7 +317,7 @@ async fn a_stream_that_breaks_is_an_error() {
 #[tokio::test]
 async fn a_host_with_no_summarizer_gives_no_title() {
     let error = generate(
-        &Host(None, servo_agent_sdk::Dialect::default(), None),
+        &Host(None, servo_agent_plugin_sdk::Dialect::default(), None),
         &RedactionBoundary::default(),
         &meter(),
         "hello",
@@ -459,13 +459,13 @@ async fn reasoning_and_tool_calls_are_not_the_title() {
 
 struct Hides;
 
-impl servo_agent_sdk::Redactor for Hides {
+impl servo_agent_plugin_sdk::Redactor for Hides {
     fn id(&self) -> &str {
         "hides"
     }
 
-    fn redact(&self, text: &str, _: &[String]) -> servo_agent_sdk::Redaction {
-        servo_agent_sdk::Redaction::new(
+    fn redact(&self, text: &str, _: &[String]) -> servo_agent_plugin_sdk::Redaction {
+        servo_agent_plugin_sdk::Redaction::new(
             text.replace("made-up-key", "[redacted]"),
             text.matches("made-up-key").count(),
         )

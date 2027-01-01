@@ -112,14 +112,14 @@ fn a_json_stream_starts_with_the_runs_schema_version_line() {
     assert_eq!(created["type"], "session.created");
     assert_eq!(
         created["schema_version"],
-        servo_agent_sdk::EVENT_SCHEMA_VERSION
+        servo_agent_plugin_sdk::EVENT_SCHEMA_VERSION
     );
 
     let (resumed, _) = run(&["run", "--resume", "--json", "carry on"]);
     assert_eq!(resumed["type"], "session.resumed");
     assert_eq!(
         resumed["schema_version"],
-        servo_agent_sdk::EVENT_SCHEMA_VERSION
+        servo_agent_plugin_sdk::EVENT_SCHEMA_VERSION
     );
 
     let id = created["session_id"].as_str().expect("the session id");
@@ -144,7 +144,7 @@ fn a_json_stream_starts_with_the_runs_schema_version_line() {
     assert_eq!(resumed_fork["type"], "session.resumed");
     assert_eq!(
         resumed_fork["schema_version"],
-        servo_agent_sdk::EVENT_SCHEMA_VERSION
+        servo_agent_plugin_sdk::EVENT_SCHEMA_VERSION
     );
 }
 

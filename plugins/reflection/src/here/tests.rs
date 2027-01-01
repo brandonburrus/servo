@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use servo_agent_sdk::PastPart;
+use servo_agent_plugin_sdk::PastPart;
 
 use super::*;
 use crate::settings::Change;
@@ -31,7 +31,8 @@ fn work() -> Vec<PastPart> {
 async fn asks(world: &World, reflection: &Arc<Reflection>) -> (Vec<String>, Vec<String>) {
     let screen = Screen::doing([]);
     let slash = ReflectSlash::On(Arc::clone(reflection));
-    let done = servo_agent_sdk::SlashCommand::run(&slash, "here", &screen, world.handle()).await;
+    let done =
+        servo_agent_plugin_sdk::SlashCommand::run(&slash, "here", &screen, world.handle()).await;
     done.unwrap();
     while !reflection.hub.lock().asked.is_empty() {
         sleep(Duration::from_millis(1)).await;
@@ -134,7 +135,8 @@ async fn it_waits_for_its_turn_and_is_asked_for_once() {
     let slash = ReflectSlash::On(Arc::clone(&world.reflection));
     let screen = Screen::doing([]);
     for _ in 0..2 {
-        let done = servo_agent_sdk::SlashCommand::run(&slash, "here", &screen, world.handle());
+        let done =
+            servo_agent_plugin_sdk::SlashCommand::run(&slash, "here", &screen, world.handle());
         done.await.unwrap();
     }
     assert_eq!(*screen.said.lock().unwrap(), [READS, READS_ALREADY]);
@@ -147,7 +149,7 @@ async fn it_waits_for_its_turn_and_is_asked_for_once() {
     // One that is left while it waits is not read.
     world.has(vec![typed(1, RULE), typed(2, "go on")]);
     let held = world.reflection.kept.lock().unwrap();
-    let done = servo_agent_sdk::SlashCommand::run(&slash, "here", &screen, world.handle());
+    let done = servo_agent_plugin_sdk::SlashCommand::run(&slash, "here", &screen, world.handle());
     done.await.unwrap();
     world.leaves();
     sleep(AGAIN * 2).await;

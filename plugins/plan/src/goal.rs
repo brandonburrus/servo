@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{GoalPlans, PlanProgress, SessionId};
+use servo_agent_plugin_sdk::{GoalPlans, PlanProgress, SessionId};
 
 use crate::track::Hub;
 

@@ -14,8 +14,8 @@ use servo_agent_core::{
 use servo_agent_plugin_budgeting::usage::{
     Day, Query, Report, Row, Scope, SessionSource, Unreadable, report, report_while,
 };
-use servo_agent_sdk::kept::{self, KeptUsage};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::kept::{self, KeptUsage};
+use servo_agent_plugin_sdk::{
     KEPT_FILE, PriceTable, Result as Answer, SessionId, Skipped, USAGE_DIR, Usage, UsageNews,
     UsageReport, UsageRow, Warning, WidgetCosts, grouped, joined, resume,
 };

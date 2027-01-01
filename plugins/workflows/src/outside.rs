@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use serde_json::{Value as Json, json};
-use servo_agent_sdk::{Error, HostContext, Result, WorkflowSupport};
+use servo_agent_plugin_sdk::{Error, HostContext, Result, WorkflowSupport};
 
 use crate::file::{Input, Kind, Step, Workflow};
 use crate::flows::file_of;

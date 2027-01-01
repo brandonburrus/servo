@@ -11,8 +11,8 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-pub(crate) use servo_agent_sdk::helpers::files::private_dir;
-use servo_agent_sdk::helpers::files::{self, FileLock};
+pub(crate) use servo_agent_plugin_sdk::helpers::files::private_dir;
+use servo_agent_plugin_sdk::helpers::files::{self, FileLock};
 
 /// The most bytes read of one file. Nothing written here comes near it.
 const MOST: u64 = 16 * 1024 * 1024;

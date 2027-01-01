@@ -3,10 +3,10 @@
 //! Any change to the wording here changes what the answers mean, so it takes a new
 //! [`WORDING`], which every review records.
 
-use servo_agent_sdk::ASKED_FOR;
+use servo_agent_plugin_sdk::ASKED_FOR;
 use std::fmt::Write as _;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Decision, DecisionRequest, Question, REVIEW_PURPOSE, ReviewRequest, Speaker,
 };
 

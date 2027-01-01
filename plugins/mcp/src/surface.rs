@@ -4,7 +4,7 @@
 use std::result::Result as StdResult;
 
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{ConfigScope, SecretsHandle, SettingEdit};
+use servo_agent_plugin_sdk::{ConfigScope, SecretsHandle, SettingEdit};
 
 use crate::admin::{self, RowStatus, ToolInfo};
 use crate::config::{Resolved, ServerDef, Transport, parse_server};

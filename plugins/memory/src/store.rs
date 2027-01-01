@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::helpers::files::FileLock;
-use servo_agent_sdk::protocol::rpc::DescribedMemory;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::files::FileLock;
+use servo_agent_plugin_sdk::protocol::rpc::DescribedMemory;
+use servo_agent_plugin_sdk::{
     MemoryMade, MemoryNeed, MemoryProblem, PLUGIN_STATE_DIR, SESSIONS_DIR, SessionId,
 };
 use sha2::{Digest as _, Sha256};

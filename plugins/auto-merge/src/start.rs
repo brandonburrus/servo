@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::json;
-use servo_agent_sdk::{OwnTurn, TurnId, TurnReason};
+use servo_agent_plugin_sdk::{OwnTurn, TurnId, TurnReason};
 
 use crate::ID;
 use crate::ask::Ask;
@@ -691,7 +691,7 @@ impl Track {
     /// Say what is not as the owner may think, once per session.
     async fn say_limits(
         &self,
-        repository: &servo_agent_sdk::GitHubRepository,
+        repository: &servo_agent_plugin_sdk::GitHubRepository,
         number: u64,
         settings: Settings,
     ) {

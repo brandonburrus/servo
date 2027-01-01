@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use crossterm::event::{Event as Input, KeyCode, KeyEventKind};
 use futures::future::{BoxFuture, OptionFuture};
-use servo_agent_sdk::signals::{ShutdownSignal, SignalWatcher};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::signals::{ShutdownSignal, SignalWatcher};
+use servo_agent_plugin_sdk::{
     Dictation, EndReason, Error, EventStream, FrontendServices, FrontendStart, ImportFrom, Opened,
     PromptAdornment, ProviderAdmin, ProviderSetUp, Result, ResumeTarget, SessionControl,
     SessionHandle, SessionId, SlashCommandEntry, StartupAnswer, StartupQuestion, StartupStep,

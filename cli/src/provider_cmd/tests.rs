@@ -1,7 +1,7 @@
 use std::time::SystemTime;
 
 use servo_agent_core::{Sources, load};
-use servo_agent_sdk::{ApiError, ErrorKind, ListedModel};
+use servo_agent_plugin_sdk::{ApiError, ErrorKind, ListedModel};
 
 use servo_agent_core::Preset;
 

@@ -3,7 +3,7 @@
 //! a request for more than one choice.
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{ModelRequest, Result, WireRequest};
+use servo_agent_plugin_sdk::{ModelRequest, Result, WireRequest};
 
 use super::base::{self, Rules};
 

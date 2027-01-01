@@ -1,7 +1,7 @@
 use super::*;
 use crate::connection::{Connections, Server};
 use crate::testing::{Fake, entry, eventually, resolved};
-use servo_agent_sdk::{ConfigScope, SecretsHandle};
+use servo_agent_plugin_sdk::{ConfigScope, SecretsHandle};
 
 fn connections(fake: Fake, cache: Option<&Path>) -> Connections {
     let mut resolved = resolved(&["docs"]);

@@ -1,6 +1,6 @@
 //! Which model a stored session is on, and how much of its context is in use.
 
-use servo_agent_sdk::{EventPayload, ReasoningEffort};
+use servo_agent_plugin_sdk::{EventPayload, ReasoningEffort};
 
 use super::{EVENTS_FILE, SessionId, SessionStore, StoreError, each_outline, parse_event};
 use crate::session::{chosen_effort, standing_usage};

@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::{SessionId, SessionOps};
+use servo_agent_plugin_sdk::{SessionId, SessionOps};
 
 use crate::ID;
 use crate::services::Access;

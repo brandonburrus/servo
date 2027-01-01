@@ -7,11 +7,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::protocol::connection::{
     Aside, AskOnPage, Call, ChangePage, FillIn, FillPrompt, PickModel, Print, Progress, SayOnPage,
     SetUpProvider, ShowAgent, ShowPage, SlashEnded, SlashOutcome,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AskParams, CommandDoc, ConfigAdmin, Error, FilledInputs, FrontendServices, InputForm,
     ModelOffers, ModelPick, NoticeKind, OpenPage, Page, PageAct, PageAnswer, PageQuestion,
     PickItem, PickParams, PluginAdmin, ProviderAdmin, Result, SessionControl, SessionId,

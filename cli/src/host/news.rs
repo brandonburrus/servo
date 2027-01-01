@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use servo_agent_core::host::HostRecord;
-use servo_agent_sdk::SessionId;
+use servo_agent_plugin_sdk::SessionId;
 
 /// What the owner has been told here, or could have seen before this terminal looked.
 #[derive(Default)]

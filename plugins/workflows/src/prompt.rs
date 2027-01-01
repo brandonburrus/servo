@@ -1,7 +1,7 @@
 //! The block of the system prompt that names the workflows.
 
 use async_trait::async_trait;
-use servo_agent_sdk::{PromptBlock, PromptContribution, PromptEntry, PromptEnv, brief};
+use servo_agent_plugin_sdk::{PromptBlock, PromptContribution, PromptEntry, PromptEnv, brief};
 
 use crate::folder::Listed;
 use crate::show;

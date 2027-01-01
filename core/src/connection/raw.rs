@@ -3,8 +3,8 @@
 //! [`Client`](super::Client) is for a surface: it reads every message, and drops pieces of a
 //! reply for one that is slow. Here each message comes as it was written.
 
-use servo_agent_sdk::protocol::connection::{Hello, Leave, PROTOCOL, Welcome};
-use servo_agent_sdk::{Error, Result};
+use servo_agent_plugin_sdk::protocol::connection::{Hello, Leave, PROTOCOL, Welcome};
+use servo_agent_plugin_sdk::{Error, Result};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _, ReadHalf};
 
 use super::client::{MESSAGE_MOST, PATIENCE, lost};

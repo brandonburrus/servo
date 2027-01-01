@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use futures::FutureExt as _;
-use servo_agent_sdk::{LimitSource, ModelRef, Pricing, Usage};
+use servo_agent_plugin_sdk::{LimitSource, ModelRef, Pricing, Usage};
 
 use super::accounts::Spent;
 use super::*;

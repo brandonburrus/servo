@@ -10,7 +10,7 @@ use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::auth::{AuthClient, AuthError, AuthorizationManager};
 use rmcp::transport::common::client_side_sse::ExponentialBackoff;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
-use servo_agent_sdk::SecretsHandle;
+use servo_agent_plugin_sdk::SecretsHandle;
 use url::Url;
 
 use crate::client::{self, Client, ElicitationBridge, Stale, StartError};

@@ -130,11 +130,9 @@ fn an_id_used_again_by_a_later_reply_names_that_replys_command() {
 fn a_call_whose_arguments_hold_no_command_is_shown_as_it_was_sent() {
     let mut broken = reply(1, "", &[("c1", "x")]);
     if let EventPayload::ModelResponse { blocks, .. } = &mut broken.payload {
-        *blocks = vec![servo_agent_sdk::AssistantBlock::tool_call(ToolCall::new(
-            "c1".into(),
-            "bash".to_owned(),
-            "{not json".to_owned(),
-        ))];
+        *blocks = vec![servo_agent_plugin_sdk::AssistantBlock::tool_call(
+            ToolCall::new("c1".into(), "bash".to_owned(), "{not json".to_owned()),
+        )];
     }
     assert!(whole(&[broken]).starts_with("$ {not json\n"));
 }

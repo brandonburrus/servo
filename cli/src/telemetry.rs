@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use crate::style;
 use servo_agent_core::{Telemetry, TelemetryConfig};
-use servo_agent_sdk::Warning;
+use servo_agent_plugin_sdk::Warning;
 
 /// Startup failure text, without endpoint or exporter detail.
 pub(crate) const INIT_FAILED: &str = "telemetry export could not be initialized; tracing is off";

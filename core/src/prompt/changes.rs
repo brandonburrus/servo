@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use servo_agent_sdk::PromptPart;
+use servo_agent_plugin_sdk::PromptPart;
 
 use super::CORE_ENVIRONMENT;
 use crate::hash::sha256_hex;

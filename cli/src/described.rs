@@ -14,11 +14,11 @@ use serde_json::{Value, json};
 use servo_agent_core::{
     ConfigOverride, Preset, ProjectConfigPolicy, Sources, is_shell_word, parse_config_key,
 };
-use servo_agent_sdk::protocol::connection::GivenServer;
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::connection::GivenServer;
+use servo_agent_plugin_sdk::protocol::rpc::{
     DescribedAgent, DescribedSearch, DescribedShell, DescribedTool, DescribedWeb,
 };
-use servo_agent_sdk::{CommandSpec, GivenAgent, Plugin};
+use servo_agent_plugin_sdk::{CommandSpec, GivenAgent, Plugin};
 
 use crate::args::Fail;
 use crate::plugins;

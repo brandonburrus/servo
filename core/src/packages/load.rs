@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use nix::fcntl::{Flock, FlockArg};
-use servo_agent_sdk::packages::{
+use servo_agent_plugin_sdk::packages::{
     Package, PackageAgent, PackageCommand, PackageHook, PackagePiece, PackageProgram,
     PackageServer, PackageSkill, PackageText, PackageTransport, PackageValue, PackageWarning,
     Packages,
@@ -18,7 +18,7 @@ use super::hooks::Hook;
 use super::record::{self, Installed, Places};
 use super::settings::{Grant, PackagesConfig};
 use super::{files, standard};
-use servo_agent_sdk::packages::{Placeholder, placeholders};
+use servo_agent_plugin_sdk::packages::{Placeholder, placeholders};
 
 /// Whether an installed package loads.
 #[derive(Clone, Debug, PartialEq, Eq)]

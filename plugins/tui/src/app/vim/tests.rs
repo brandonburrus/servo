@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use servo_agent_sdk::{Page, PickItem, QuestionId};
+use servo_agent_plugin_sdk::{Page, PickItem, QuestionId};
 use tokio::sync::{mpsc, oneshot};
 
 use super::*;

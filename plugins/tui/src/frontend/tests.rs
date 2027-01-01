@@ -5,20 +5,20 @@ use crate::sessions::fake::FakeLibrary;
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
 use futures::future::BoxFuture;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AsideSession, NewSession, StartupAnswer, StartupStep, SwitchTo, WorktreeChoice,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandActivity, CommittedPayload, Completion, Completions, Event, HistoryPage, Moment,
     SlashCommand, StoredSession, WatchFrom, Watched,
 };
 
-use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef, SessionSurfaces, Sessions};
+use servo_agent_plugin_sdk::{SessionDriver, SessionOps, SessionRef, SessionSurfaces, Sessions};
 
 /// A line that names a skill and a file, as the surface hands it to the session.
-fn naming() -> servo_agent_sdk::Input {
+fn naming() -> servo_agent_plugin_sdk::Input {
     let names = [4..8, 12..22];
-    servo_agent_sdk::Input::new("use /okf on @notes.txt").with_expand(names.to_vec())
+    servo_agent_plugin_sdk::Input::new("use /okf on @notes.txt").with_expand(names.to_vec())
 }
 
 /// The words that are marked as names of skills in the line of [`naming`], a list for each
@@ -274,11 +274,11 @@ impl Drop for Dropped {
     }
 }
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ChildSpec, Delivery, FrontendServices, ListFilter, Listing, ModelInfo, Placed, ResumeTarget,
     Spawned,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     SessionId, SessionInfo, SessionSnapshot, Sha256Hex, TurnId, TurnReason, TurnRecord,
 };
 
@@ -465,7 +465,7 @@ impl SessionDriver for Finished {
         Err(Error::Other("this session takes no tasks".into()))
     }
 
-    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
+    async fn send(&self, _input: servo_agent_plugin_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("this session takes no input".into()))
     }
 
@@ -596,7 +596,7 @@ async fn a_turn_with_no_events_left_stops_the_drain() {
 #[test]
 fn only_events_that_can_change_the_effort_ask_for_a_refresh() {
     let event = |payload| StreamItem::Event {
-        event: Box::new(servo_agent_sdk::Event::committed(
+        event: Box::new(servo_agent_plugin_sdk::Event::committed(
             1,
             "1970-01-01T00:00:00.000Z",
             payload,
@@ -612,7 +612,7 @@ fn only_events_that_can_change_the_effort_ask_for_a_refresh() {
         provider: "a".to_owned(),
         model: "b".to_owned(),
         api: "chat".to_owned(),
-        reason: servo_agent_sdk::ModelChangeReason::Owner,
+        reason: servo_agent_plugin_sdk::ModelChangeReason::Owner,
         from: None,
         error_kind: None,
     })));
@@ -620,8 +620,8 @@ fn only_events_that_can_change_the_effort_ask_for_a_refresh() {
     assert!(touches_reasoning(&event(
         CommittedPayload::SessionReloaded {
             system_prompt_layout: None,
-            system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
-            system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+            system_prompt_sha256: servo_agent_plugin_sdk::Sha256Hex::new("abc"),
+            system_prompt_blob: servo_agent_plugin_sdk::BlobRef::new("sha256:abc"),
             plugins: Vec::new(),
             api: None,
             executor: None,
@@ -634,7 +634,7 @@ fn only_events_that_can_change_the_effort_ask_for_a_refresh() {
 /// The end of a turn, as the stream writes it.
 fn closing(id: &str) -> StreamItem {
     StreamItem::Event {
-        event: Box::new(servo_agent_sdk::Event::committed(
+        event: Box::new(servo_agent_plugin_sdk::Event::committed(
             1,
             "1970-01-01T00:00:00.000Z",
             CommittedPayload::TurnFinished {
@@ -658,8 +658,8 @@ fn turn(id: &str) -> TurnId {
 #[test]
 fn a_close_that_failed_fails_the_run_rather_than_the_start() {
     let id = SessionId::from("s1".to_owned());
-    let failed = servo_agent_sdk::Error::Other("the log is not writable".to_owned());
-    let palette = servo_agent_sdk::palette::Palette::none();
+    let failed = servo_agent_plugin_sdk::Error::Other("the log is not writable".to_owned());
+    let palette = servo_agent_plugin_sdk::palette::Palette::none();
     assert_eq!(
         finish(
             &id,
@@ -749,7 +749,7 @@ fn a_lag_notice_does_not_close_the_drain() {
 /// The start of a turn, as the stream writes it.
 fn started(id: &str) -> StreamItem {
     StreamItem::Event {
-        event: Box::new(servo_agent_sdk::Event::committed(
+        event: Box::new(servo_agent_plugin_sdk::Event::committed(
             1,
             "1970-01-01T00:00:00.000Z",
             CommittedPayload::TurnStarted { turn_id: turn(id) },
@@ -790,32 +790,35 @@ fn a_switch_adopts_the_destination_workspaces_presentation() {
         .presentation
         .lock()
         .expect("the record is not poisoned") = Some(
-        servo_agent_sdk::Presentation::default()
-            .with_commands(servo_agent_sdk::CommandLevel::Output)
-            .with_transcript(servo_agent_sdk::TranscriptVerbosity::Full)
-            .with_submit_while_running(servo_agent_sdk::SubmitWhileRunning::Queue)
-            .with_editing_mode(servo_agent_sdk::EditingMode::Vim)
+        servo_agent_plugin_sdk::Presentation::default()
+            .with_commands(servo_agent_plugin_sdk::CommandLevel::Output)
+            .with_transcript(servo_agent_plugin_sdk::TranscriptVerbosity::Full)
+            .with_submit_while_running(servo_agent_plugin_sdk::SubmitWhileRunning::Queue)
+            .with_editing_mode(servo_agent_plugin_sdk::EditingMode::Vim)
             .with_notifications(
-                servo_agent_sdk::Notifications::default()
-                    .with_method(servo_agent_sdk::NotifyMethod::Off),
+                servo_agent_plugin_sdk::Notifications::default()
+                    .with_method(servo_agent_plugin_sdk::NotifyMethod::Off),
             ),
     );
     let info = Finished::on("a/model").info.expect("the session has info");
     let mut app = App::new(String::new(), History::at(None));
-    app.commands = servo_agent_sdk::CommandLevel::Description;
-    app.transcript = servo_agent_sdk::TranscriptVerbosity::Condensed;
+    app.commands = servo_agent_plugin_sdk::CommandLevel::Description;
+    app.transcript = servo_agent_plugin_sdk::TranscriptVerbosity::Condensed;
     apply_presentation(&mut app, Some(&manager), Path::new(&info.cwd));
-    assert_eq!(app.commands, servo_agent_sdk::CommandLevel::Output);
-    assert_eq!(app.transcript, servo_agent_sdk::TranscriptVerbosity::Full);
+    assert_eq!(app.commands, servo_agent_plugin_sdk::CommandLevel::Output);
+    assert_eq!(
+        app.transcript,
+        servo_agent_plugin_sdk::TranscriptVerbosity::Full
+    );
     assert_eq!(
         app.submit_while_running,
-        servo_agent_sdk::SubmitWhileRunning::Queue,
+        servo_agent_plugin_sdk::SubmitWhileRunning::Queue,
         "what Enter does is the destination workspace's too"
     );
     assert!(app.hands.is_some(), "and so is how the line is edited");
     assert_eq!(
         app.notifications.method,
-        servo_agent_sdk::NotifyMethod::Off,
+        servo_agent_plugin_sdk::NotifyMethod::Off,
         "and so is what the person is told"
     );
 }
@@ -828,7 +831,7 @@ pub(super) struct Where {
     gate: Option<Arc<tokio::sync::Notify>>,
     created: std::sync::Mutex<Vec<CreateOpts>>,
     resumed: std::sync::Mutex<Vec<ResumeOpts>>,
-    presentation: std::sync::Mutex<Option<servo_agent_sdk::Presentation>>,
+    presentation: std::sync::Mutex<Option<servo_agent_plugin_sdk::Presentation>>,
     /// What being asked where a session belongs answers, oldest first. Asked
     /// past the end, it keeps the session where it is.
     placements: std::sync::Mutex<std::collections::VecDeque<Result<Placed>>>,
@@ -945,13 +948,16 @@ impl Sessions for Where {
         Ok(())
     }
 
-    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+    async fn fork(
+        &self,
+        _opts: servo_agent_plugin_sdk::ForkOpts,
+    ) -> Result<servo_agent_plugin_sdk::Forked> {
         Err(Error::Invalid("this manager cannot fork".to_owned()))
     }
 }
 
 #[async_trait]
-impl servo_agent_sdk::SessionControl for Where {
+impl servo_agent_plugin_sdk::SessionControl for Where {
     async fn startup(&self) -> Result<StartupStep> {
         self.startup
             .lock()
@@ -971,7 +977,7 @@ impl servo_agent_sdk::SessionControl for Where {
 }
 
 impl SessionSurfaces for Where {
-    fn presentation(&self, _cwd: &Path) -> servo_agent_sdk::Presentation {
+    fn presentation(&self, _cwd: &Path) -> servo_agent_plugin_sdk::Presentation {
         self.presentation
             .lock()
             .expect("the record is not poisoned")
@@ -1014,7 +1020,7 @@ impl SessionSurfaces for Where {
 pub(super) fn caps(manager: &Arc<Where>) -> Capabilities {
     Capabilities {
         sessions: Arc::clone(manager) as Arc<dyn Sessions>,
-        control: Some(Arc::clone(manager) as Arc<dyn servo_agent_sdk::SessionControl>),
+        control: Some(Arc::clone(manager) as Arc<dyn servo_agent_plugin_sdk::SessionControl>),
         surfaces: Some(Arc::clone(manager) as Arc<dyn SessionSurfaces>),
         providers: None,
     }
@@ -1435,7 +1441,7 @@ async fn a_switch_keeps_the_theme_in_force() {
     let manager = Arc::new(Where::default());
     let shared = surface(&manager, None);
     shared.app().set_theme(
-        servo_agent_sdk::palette::Theme::builtin("light-high-contrast").expect("a built-in"),
+        servo_agent_plugin_sdk::palette::Theme::builtin("light-high-contrast").expect("a built-in"),
     );
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
     let _stream = switch(
@@ -1682,17 +1688,17 @@ async fn a_session_is_created_here_or_resumed_by_the_name_it_was_given() {
     assert_eq!(resumed[0].model.as_deref(), Some("a/model"));
     assert_eq!(manager.created().len(), 1, "a resume creates nothing");
 
-    let effort = servo_agent_sdk::ReasoningEffort::parse("high").expect("a level");
+    let effort = servo_agent_plugin_sdk::ReasoningEffort::parse("high").expect("a level");
     let tuned = FrontendStart::default()
         .with_effort(Some(effort.clone()))
-        .with_worktree(servo_agent_sdk::WorktreeChoice::New(None));
+        .with_worktree(servo_agent_plugin_sdk::WorktreeChoice::New(None));
     open(&manager, &tuned, Path::new("/work"))
         .await
         .expect("a session in a worktree opens");
     let created = manager.created();
     assert_eq!(
         created[1].worktree,
-        servo_agent_sdk::WorktreeChoice::New(None)
+        servo_agent_plugin_sdk::WorktreeChoice::New(None)
     );
     assert_eq!(created[1].open.effort, Some(effort.clone()));
     assert!(created[1].open.asks, "a person is there to answer");
@@ -1722,8 +1728,8 @@ pub(super) struct Taking {
     /// What the next send is answered with, once it is; at once and well without one.
     answer: std::sync::Mutex<Option<BoxFuture<'static, Result<TurnId>>>>,
     dir: Option<PathBuf>,
-    sent: std::sync::Mutex<Vec<servo_agent_sdk::Input>>,
-    steered: std::sync::Mutex<Vec<servo_agent_sdk::Input>>,
+    sent: std::sync::Mutex<Vec<servo_agent_plugin_sdk::Input>>,
+    steered: std::sync::Mutex<Vec<servo_agent_plugin_sdk::Input>>,
     /// How it answers a name to complete, and those it was asked about.
     offers: std::sync::Mutex<Option<Completes>>,
     completed: std::sync::Mutex<Vec<String>>,
@@ -1731,7 +1737,7 @@ pub(super) struct Taking {
     /// Why no steer is taken, when none is.
     refuses: std::sync::Mutex<Option<Error>>,
     /// What a subscription replays before it goes quiet.
-    log: Vec<servo_agent_sdk::Event>,
+    log: Vec<servo_agent_plugin_sdk::Event>,
     /// How often the whole history was asked for.
     snapshots: std::sync::atomic::AtomicUsize,
     /// What it was told of whether the person has it in view.
@@ -1773,12 +1779,12 @@ impl Taking {
     /// A session whose log says it was created in `cwd`.
     fn created_in(id: &'static str, cwd: &str) -> Arc<Self> {
         let mut session = Self::named(id);
-        let created = servo_agent_sdk::Event::committed(
+        let created = servo_agent_plugin_sdk::Event::committed(
             1,
             "1970-01-01T00:00:00.000Z",
-            servo_agent_sdk::CommittedPayload::SessionCreated {
+            servo_agent_plugin_sdk::CommittedPayload::SessionCreated {
                 system_prompt_layout: None,
-                schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
+                schema_version: servo_agent_plugin_sdk::EVENT_SCHEMA_VERSION,
                 session_id: SessionId::new(id),
                 parent_id: None,
                 depth: 0,
@@ -1790,7 +1796,7 @@ impl Taking {
                 servo_version: "0.0.0".to_owned(),
                 plugins: Vec::new(),
                 system_prompt_sha256: Sha256Hex::new("0".repeat(64)),
-                system_prompt_blob: servo_agent_sdk::BlobRef::new(""),
+                system_prompt_blob: servo_agent_plugin_sdk::BlobRef::new(""),
                 reasoning_effort: None,
                 forked_from: None,
                 automation: None,
@@ -1818,14 +1824,14 @@ impl Taking {
         self.inputs().into_iter().map(|input| input.text).collect()
     }
 
-    fn inputs(&self) -> Vec<servo_agent_sdk::Input> {
+    fn inputs(&self) -> Vec<servo_agent_plugin_sdk::Input> {
         self.sent
             .lock()
             .expect("the record is not poisoned")
             .clone()
     }
 
-    fn steers(&self) -> Vec<servo_agent_sdk::Input> {
+    fn steers(&self) -> Vec<servo_agent_plugin_sdk::Input> {
         self.steered
             .lock()
             .expect("the record is not poisoned")
@@ -1899,7 +1905,7 @@ impl SessionDriver for Taking {
         Err(Error::Other("this session takes no tasks".into()))
     }
 
-    async fn send(&self, input: servo_agent_sdk::Input) -> Result<TurnId> {
+    async fn send(&self, input: servo_agent_plugin_sdk::Input) -> Result<TurnId> {
         self.sent
             .lock()
             .expect("the record is not poisoned")
@@ -1915,7 +1921,7 @@ impl SessionDriver for Taking {
         }
     }
 
-    async fn steer(&self, input: servo_agent_sdk::Input) -> Result<Delivery> {
+    async fn steer(&self, input: servo_agent_plugin_sdk::Input) -> Result<Delivery> {
         let refusal = self.refuses.lock().expect("the record is not poisoned");
         if let Some(error) = &*refusal {
             return Err(error.clone());
@@ -1987,10 +1993,10 @@ pub(super) fn surface(manager: &Arc<Where>, dir: Option<&Path>) -> Arc<Shared> {
     if let Some(dir) = dir {
         app.opened(&dir.display().to_string());
     }
-    let sessions = Arc::clone(manager) as Arc<dyn servo_agent_sdk::Sessions>;
-    let host = servo_agent_sdk::FrontendHost::new(sessions)
-        .with_control(Arc::clone(manager) as Arc<dyn servo_agent_sdk::SessionControl>)
-        .with_surfaces(Arc::clone(manager) as Arc<dyn servo_agent_sdk::SessionSurfaces>);
+    let sessions = Arc::clone(manager) as Arc<dyn servo_agent_plugin_sdk::Sessions>;
+    let host = servo_agent_plugin_sdk::FrontendHost::new(sessions)
+        .with_control(Arc::clone(manager) as Arc<dyn servo_agent_plugin_sdk::SessionControl>)
+        .with_surfaces(Arc::clone(manager) as Arc<dyn servo_agent_plugin_sdk::SessionSurfaces>);
     Arc::new(Shared::detached_with(app, host))
 }
 
@@ -2172,10 +2178,10 @@ async fn a_switch_to_a_fresh_session_titles_the_directory_it_works_in() {
         .presentation
         .lock()
         .expect("the record is not poisoned") = Some(
-        servo_agent_sdk::Presentation::default()
-            .with_commands(servo_agent_sdk::CommandLevel::Output)
-            .with_transcript(servo_agent_sdk::TranscriptVerbosity::Full)
-            .with_submit_while_running(servo_agent_sdk::SubmitWhileRunning::default()),
+        servo_agent_plugin_sdk::Presentation::default()
+            .with_commands(servo_agent_plugin_sdk::CommandLevel::Output)
+            .with_transcript(servo_agent_plugin_sdk::TranscriptVerbosity::Full)
+            .with_submit_while_running(servo_agent_plugin_sdk::SubmitWhileRunning::default()),
     );
     let shared = surface(&manager, Some(&main));
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
@@ -2196,7 +2202,7 @@ async fn a_switch_to_a_fresh_session_titles_the_directory_it_works_in() {
     // The workspace's presentation applies too, read from where it works.
     assert_eq!(
         shared.app().transcript,
-        servo_agent_sdk::TranscriptVerbosity::Full
+        servo_agent_plugin_sdk::TranscriptVerbosity::Full
     );
     let _ = std::fs::remove_dir_all(&main);
     let _ = std::fs::remove_dir_all(&worktree);
@@ -2213,19 +2219,19 @@ impl PromptAdornment for Counting {
         self.id
     }
 
-    fn slot(&self) -> servo_agent_sdk::PromptAdornmentSlot {
-        servo_agent_sdk::PromptAdornmentSlot::AboveLeft
+    fn slot(&self) -> servo_agent_plugin_sdk::PromptAdornmentSlot {
+        servo_agent_plugin_sdk::PromptAdornmentSlot::AboveLeft
     }
 
     fn render(
         &self,
-        _: &servo_agent_sdk::PromptAdornmentEnv<'_>,
-    ) -> Option<Vec<servo_agent_sdk::PromptAdornmentSpan>> {
+        _: &servo_agent_plugin_sdk::PromptAdornmentEnv<'_>,
+    ) -> Option<Vec<servo_agent_plugin_sdk::PromptAdornmentSpan>> {
         self.renders
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Some(vec![servo_agent_sdk::PromptAdornmentSpan::new(
+        Some(vec![servo_agent_plugin_sdk::PromptAdornmentSpan::new(
             "counting",
-            servo_agent_sdk::palette::Role::Accent,
+            servo_agent_plugin_sdk::palette::Role::Accent,
         )])
     }
 }
@@ -2828,9 +2834,9 @@ async fn a_session_beside_this_one_starts_in_the_background() {
     assert!(refused.to_string().contains("in the background"));
 
     let library = FakeLibrary::of([], []);
-    let sessions = Arc::clone(&manager) as Arc<dyn servo_agent_sdk::Sessions>;
-    let host = servo_agent_sdk::FrontendHost::new(sessions)
-        .with_library(Arc::clone(&library) as Arc<dyn servo_agent_sdk::SessionLibrary>);
+    let sessions = Arc::clone(&manager) as Arc<dyn servo_agent_plugin_sdk::Sessions>;
+    let host = servo_agent_plugin_sdk::FrontendHost::new(sessions)
+        .with_library(Arc::clone(&library) as Arc<dyn servo_agent_plugin_sdk::SessionLibrary>);
     let app = App::new("a/model".to_owned(), History::at(None));
     let shared = Arc::new(Shared::detached_with(app, host));
     let started = shared.switch_to(aside()).await.expect("it starts");
@@ -2903,7 +2909,7 @@ async fn a_surface_says_it_is_opening_a_session_until_the_manager_answers() {
 }
 
 use crate::agents::fake::{FakeTree, agent};
-use servo_agent_sdk::{AgentInfo, AgentState};
+use servo_agent_plugin_sdk::{AgentInfo, AgentState};
 use std::sync::atomic::Ordering;
 
 /// The loop's state over `session`, with nothing to read keys from.
@@ -3316,7 +3322,7 @@ async fn a_shell_command_is_named_as_a_command() {
     tree.turn.send_replace(true);
     let mut session: Arc<dyn SessionHandle> = tree;
     let mut attended = attended(&mut session, Signals::none());
-    attended.shared.app().person = Some(servo_agent_sdk::CallId::new("call"));
+    attended.shared.app().person = Some(servo_agent_plugin_sdk::CallId::new("call"));
     attended.shared.quit();
     decided(&mut attended).await;
     assert_eq!(
@@ -3586,7 +3592,7 @@ impl SlashCommand for Compacts {
         services: &dyn FrontendServices,
         _session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        let kind = servo_agent_sdk::NoticeKind::Compaction;
+        let kind = servo_agent_plugin_sdk::NoticeKind::Compaction;
         services.progress(kind.clone(), "Compaction is running...");
         match self.0 {
             Goes::Waits => std::future::pending::<()>().await,

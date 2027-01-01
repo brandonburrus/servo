@@ -2,7 +2,7 @@
 //! order they were written in.
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{ModelRequest, Result, WireRequest};
+use servo_agent_plugin_sdk::{ModelRequest, Result, WireRequest};
 
 use crate::provider::order::{Places, each, wire};
 

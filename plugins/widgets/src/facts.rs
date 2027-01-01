@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{ChangeStatus, ChangeView, GitHubReader, SessionHandle};
+use servo_agent_plugin_sdk::{ChangeStatus, ChangeView, GitHubReader, SessionHandle};
 
 use crate::hub::apart;
 use crate::project::branch;
@@ -35,7 +35,7 @@ pub(crate) async fn files(session: &Arc<dyn SessionHandle>) -> Option<Value> {
 pub(crate) async fn usage(session: &Arc<dyn SessionHandle>) -> Value {
     let report = session.spending_report().await.ok().flatten();
     let report = report.unwrap_or_default();
-    let sum = |of: fn(&servo_agent_sdk::Usage) -> u64| -> u64 {
+    let sum = |of: fn(&servo_agent_plugin_sdk::Usage) -> u64| -> u64 {
         report.entries.iter().map(|entry| of(&entry.usage)).sum()
     };
     json!({

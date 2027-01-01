@@ -1,10 +1,10 @@
-use servo_agent_sdk::{Notifications, TransientPayload};
+use servo_agent_plugin_sdk::{Notifications, TransientPayload};
 
 use super::*;
 
 fn notice() -> OwnerNotice {
     let payload = TransientPayload::Attention {
-        kind: servo_agent_sdk::AttentionKind::NeedsYou,
+        kind: servo_agent_plugin_sdk::AttentionKind::NeedsYou,
         line: "Needs you: permission".to_owned(),
         work_ms: None,
         agents: None,

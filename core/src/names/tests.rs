@@ -385,7 +385,7 @@ fn a_name_that_could_break_the_block_is_refused() {
 struct Docs;
 
 #[async_trait::async_trait]
-impl servo_agent_sdk::NameSource for Docs {
+impl servo_agent_plugin_sdk::NameSource for Docs {
     fn id(&self) -> &str {
         "docs"
     }
@@ -398,7 +398,7 @@ impl servo_agent_sdk::NameSource for Docs {
     async fn complete(&self, typed: &str) -> Completions {
         match typed {
             "slow" => std::future::pending().await,
-            _ => Completions::new(vec![servo_agent_sdk::Completion::new(
+            _ => Completions::new(vec![servo_agent_plugin_sdk::Completion::new(
                 "docs:guide",
                 "The guide",
             )]),
@@ -500,7 +500,7 @@ async fn a_name_that_a_plugin_cannot_read_is_sent_as_typed() {
 #[tokio::test(start_paused = true)]
 async fn a_plugin_offers_names_beside_the_files() {
     let rows = async |typed: &str| {
-        let files = Completions::new(vec![servo_agent_sdk::Completion::new("a.txt", "")]);
+        let files = Completions::new(vec![servo_agent_plugin_sdk::Completion::new("a.txt", "")]);
         let offered = referring().complete(typed, files).await;
         let names = offered.rows.into_iter().map(|row| row.value);
         (names.collect::<Vec<_>>(), offered.reading)
@@ -520,7 +520,7 @@ struct Issues {
 }
 
 #[async_trait::async_trait]
-impl servo_agent_sdk::NameSource for Issues {
+impl servo_agent_plugin_sdk::NameSource for Issues {
     fn id(&self) -> &str {
         "issues"
     }
@@ -539,7 +539,9 @@ impl servo_agent_sdk::NameSource for Issues {
             "9" => Completions::default().with_problem(Some("timed out".to_owned())),
             "8" => std::future::pending().await,
             "7" => panic!("it fell over"),
-            _ => Completions::new(vec![servo_agent_sdk::Completion::new("123", "issue")]),
+            _ => Completions::new(vec![servo_agent_plugin_sdk::Completion::new(
+                "123", "issue",
+            )]),
         }
     }
 
@@ -568,7 +570,7 @@ fn issues(active: bool) -> (Sources, Arc<Issues>) {
     });
     sources.replace(vec![
         Arc::new(Docs),
-        Arc::clone(&issues) as Arc<dyn servo_agent_sdk::NameSource>,
+        Arc::clone(&issues) as Arc<dyn servo_agent_plugin_sdk::NameSource>,
     ]);
     (sources, issues)
 }
@@ -766,7 +768,7 @@ async fn the_numbers_have_a_list_of_their_own() {
     for sources in [issues(false).0, Sources::default(), referring()] {
         assert!(sources.complete_reference("").await.absent);
     }
-    let files = Completions::new(vec![servo_agent_sdk::Completion::new("a.txt", "")]);
+    let files = Completions::new(vec![servo_agent_plugin_sdk::Completion::new("a.txt", "")]);
     let offered = known.complete("", files).await;
     let names: Vec<_> = offered.rows.into_iter().map(|row| row.value).collect();
     assert_eq!(names, ["a.txt", "docs:guide"]);

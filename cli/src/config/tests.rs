@@ -1,6 +1,6 @@
 use super::*;
 use serde_json::json;
-use servo_agent_sdk::{PluginApply, PluginListing};
+use servo_agent_plugin_sdk::{PluginApply, PluginListing};
 use std::cell::RefCell;
 use std::fs;
 

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use servo_agent_sdk::PermissionAccess;
+use servo_agent_plugin_sdk::PermissionAccess;
 
 /// Where something is in the line, in bytes.
 pub(crate) type Span = (usize, usize);

@@ -7,13 +7,13 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use servo_agent_core::connection::{Client, RemoteSession};
-use servo_agent_sdk::protocol::PermissionMode;
-use servo_agent_sdk::protocol::connection::{ClientKind, Hello};
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::PermissionMode;
+use servo_agent_plugin_sdk::protocol::connection::{ClientKind, Hello};
+use servo_agent_plugin_sdk::protocol::rpc::{
     Answers, ListBranches, Need, OpenSession, OpenedSession, StartSession, TrustAnswer,
     TrustFolder, TrustNeed, Which,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, ModelNames, Opened,
     Placed, Presentation, PromptAdornment, Reconnected, Result, ResumeOpts, ResumeTarget,
     SessionControl, SessionDriver as _, SessionHandle, SessionId, SessionLibrary as _,

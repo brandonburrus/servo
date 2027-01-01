@@ -112,7 +112,7 @@ fn a_tip_about_what_is_not_there_is_not_shown() {
     app.candidates.retain(|command| command.name != "agents");
     assert!(!works(Part::Typed(AN_AGENT), &app));
     assert!(works(Part::Typed("#"), &app));
-    let nowhere = servo_agent_sdk::Completions::default().with_absent(true);
+    let nowhere = servo_agent_plugin_sdk::Completions::default().with_absent(true);
     app.numbers.offer("", nowhere);
     assert!(!works(Part::Typed("#"), &app));
 }

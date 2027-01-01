@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use servo_agent_sdk::{AuditSink, NetworkDenial, SessionId, TextRedactor, lock_beside};
+use servo_agent_plugin_sdk::{AuditSink, NetworkDenial, SessionId, TextRedactor, lock_beside};
 
 #[derive(Clone)]
 pub(crate) struct Audit {

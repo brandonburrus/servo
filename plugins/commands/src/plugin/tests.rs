@@ -1,5 +1,5 @@
-use servo_agent_sdk::packages::PackageAdmin;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::packages::PackageAdmin;
+use servo_agent_plugin_sdk::{
     CreateOpts, EndReason, ListFilter, PageAnswer, PluginAdmin, PluginToggle, PriceTable,
     ResumeOpts, SessionSurfaces, Sessions,
 };
@@ -16,22 +16,25 @@ pub(super) struct PluginManager {
 
 #[async_trait]
 impl Sessions for PluginManager {
-    async fn create(&self, _: CreateOpts) -> Result<servo_agent_sdk::Opened> {
+    async fn create(&self, _: CreateOpts) -> Result<servo_agent_plugin_sdk::Opened> {
         Err(Error::Other("this manager opens nothing".into()))
     }
 
-    async fn resume(&self, _: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+    async fn resume(&self, _: ResumeOpts) -> Result<servo_agent_plugin_sdk::Opened> {
         Err(Error::Other("this manager resumes nothing".into()))
     }
 
-    async fn list(&self, _: ListFilter) -> Result<servo_agent_sdk::Listing> {
-        Ok(servo_agent_sdk::Listing::default())
+    async fn list(&self, _: ListFilter) -> Result<servo_agent_plugin_sdk::Listing> {
+        Ok(servo_agent_plugin_sdk::Listing::default())
     }
 
     async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         Ok(())
     }
-    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+    async fn fork(
+        &self,
+        _opts: servo_agent_plugin_sdk::ForkOpts,
+    ) -> Result<servo_agent_plugin_sdk::Forked> {
         Err(Error::Invalid("this manager cannot fork".to_owned()))
     }
 }
@@ -76,8 +79,8 @@ impl PluginAdmin for PluginManager {
 
     async fn edit_plugin_setting(
         &self,
-        _: &servo_agent_sdk::SettingEdit,
-    ) -> Result<servo_agent_sdk::SettingEditReport> {
+        _: &servo_agent_plugin_sdk::SettingEdit,
+    ) -> Result<servo_agent_plugin_sdk::SettingEditReport> {
         Err(Error::Invalid(
             "this manager cannot edit plugin settings".into(),
         ))
@@ -106,18 +109,20 @@ fn plugin_says_it_takes_a_command_and_explains_which() {
 async fn plugin_lists_contributions_and_toggles_through_the_manager() {
     let contributions = PluginContributionsListing::default()
         .with_commands(vec!["run".into()])
-        .with_hooks(vec![servo_agent_sdk::HookListing::new(
+        .with_hooks(vec![servo_agent_plugin_sdk::HookListing::new(
             "session.start",
             "normal",
         )])
-        .with_prompts(vec![servo_agent_sdk::PluginPromptListing::new("base", 0)])
+        .with_prompts(vec![servo_agent_plugin_sdk::PluginPromptListing::new(
+            "base", 0,
+        )])
         .with_slash_commands(vec!["slash".into()])
-        .with_prompt_adornments(vec![servo_agent_sdk::PluginAdornmentListing::new(
+        .with_prompt_adornments(vec![servo_agent_plugin_sdk::PluginAdornmentListing::new(
             "banner",
-            servo_agent_sdk::PromptAdornmentSlot::AboveLeft,
+            servo_agent_plugin_sdk::PromptAdornmentSlot::AboveLeft,
             0,
         )])
-        .with_statuses(vec![servo_agent_sdk::PluginStatusListing::new(
+        .with_statuses(vec![servo_agent_plugin_sdk::PluginStatusListing::new(
             "waiting", 3,
         )])
         .with_frontends(vec!["tui".into()])

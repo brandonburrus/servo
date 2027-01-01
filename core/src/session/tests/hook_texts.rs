@@ -1,7 +1,7 @@
 //! What configured hooks tell the model, and how one keeps a turn going.
 
 use super::*;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ContextEdit, ContextOp, Event, EventPayload, HookOutcome, HookPayload, HookPoint,
     RegisteredHook, SessionCtx, TurnReason, UserMessageAnswer, UserMessageHook, UserMessageInput,
     UserMessagePatch, hook_words,
@@ -28,7 +28,7 @@ fn opened(cwd: &Path, keeps: &Keeps, plays: &Arc<Plays>, hooks: Vec<RegisteredHo
         Arc::clone(plays) as Arc<dyn Provider>,
         hooks,
         instructed_prompt(),
-        asks(true, servo_agent_sdk::ApprovalPolicy::Never),
+        asks(true, servo_agent_plugin_sdk::ApprovalPolicy::Never),
     )
 }
 
@@ -169,7 +169,7 @@ impl UserMessageHook for Notes {
         &self,
         input: UserMessageInput,
         _: &SessionCtx,
-    ) -> servo_agent_sdk::Result<UserMessageAnswer> {
+    ) -> servo_agent_plugin_sdk::Result<UserMessageAnswer> {
         let patch = UserMessagePatch::new(input.input)
             .with_note(Some("The files moved.".to_owned()))
             .with_reminder(Some("There is a goal.".to_owned()))
@@ -481,7 +481,7 @@ impl UserMessageHook for Once {
         &self,
         input: UserMessageInput,
         _: &SessionCtx,
-    ) -> servo_agent_sdk::Result<UserMessageAnswer> {
+    ) -> servo_agent_plugin_sdk::Result<UserMessageAnswer> {
         if self.0.load(Ordering::Relaxed) {
             return Ok(UserMessageAnswer::unchanged());
         }
@@ -526,8 +526,9 @@ impl UserMessageHook for Elicits {
         &self,
         _: UserMessageInput,
         ctx: &SessionCtx,
-    ) -> servo_agent_sdk::Result<UserMessageAnswer> {
-        let request = servo_agent_sdk::ElicitationRequest::new("github", "1", "url", "Sign in");
+    ) -> servo_agent_plugin_sdk::Result<UserMessageAnswer> {
+        let request =
+            servo_agent_plugin_sdk::ElicitationRequest::new("github", "1", "url", "Sign in");
         let _ = ctx.elicit(request).await;
         Ok(UserMessageAnswer::unchanged())
     }

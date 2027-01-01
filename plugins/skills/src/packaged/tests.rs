@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use serde_json::Map;
-use servo_agent_sdk::packages::{PackageSkill, Packages};
-use servo_agent_sdk::{Contributions, HostContext, PluginConfig};
+use servo_agent_plugin_sdk::packages::{PackageSkill, Packages};
+use servo_agent_plugin_sdk::{Contributions, HostContext, PluginConfig};
 
 use super::*;
 

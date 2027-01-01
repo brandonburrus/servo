@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 
-use servo_agent_sdk::{Result as SdkResult, SecretEntry};
+use servo_agent_plugin_sdk::{Result as SdkResult, SecretEntry};
 
 use super::*;
 use crate::plugins;
@@ -546,7 +546,7 @@ fn a_disabled_secrets_plugin_reports_how_to_enable_it() {
 #[test]
 fn a_missing_secrets_plugin_names_the_build() {
     let set = crate::blocking::block_on(PluginSet::load(
-        &[Arc::new(servo_agent_core::CorePlugin) as Arc<dyn servo_agent_sdk::Plugin>],
+        &[Arc::new(servo_agent_core::CorePlugin) as Arc<dyn servo_agent_plugin_sdk::Plugin>],
         &settings(serde_json::json!({})),
         &[],
         "servo",

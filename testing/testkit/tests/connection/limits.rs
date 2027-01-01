@@ -1,6 +1,6 @@
 //! What a client that misbehaves cannot do to its host, nor to itself.
 
-use servo_agent_sdk::protocol::connection::Complete;
+use servo_agent_plugin_sdk::protocol::connection::Complete;
 
 use super::completing::picking;
 use super::*;

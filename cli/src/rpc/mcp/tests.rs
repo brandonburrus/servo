@@ -1,4 +1,4 @@
-use servo_agent_sdk::SecretEntry;
+use servo_agent_plugin_sdk::SecretEntry;
 
 use super::*;
 
@@ -21,12 +21,12 @@ impl SecretStore for Keychain {
         "test"
     }
 
-    fn get(&self, name: &str) -> servo_agent_sdk::Result<Option<SecretValue>> {
+    fn get(&self, name: &str) -> servo_agent_plugin_sdk::Result<Option<SecretValue>> {
         let held = self.0.lock().unwrap().get(name).cloned();
         Ok(held.map(SecretValue::new))
     }
 
-    fn set(&self, name: &str, value: &SecretValue) -> servo_agent_sdk::Result<()> {
+    fn set(&self, name: &str, value: &SecretValue) -> servo_agent_plugin_sdk::Result<()> {
         let mut held = self.0.lock().unwrap();
         if held.len() == self.1 {
             return Err(Error::Other("it is full".into()));
@@ -35,11 +35,11 @@ impl SecretStore for Keychain {
         Ok(())
     }
 
-    fn remove(&self, name: &str) -> servo_agent_sdk::Result<bool> {
+    fn remove(&self, name: &str) -> servo_agent_plugin_sdk::Result<bool> {
         Ok(self.0.lock().unwrap().remove(name).is_some())
     }
 
-    fn list(&self) -> servo_agent_sdk::Result<Vec<SecretEntry>> {
+    fn list(&self) -> servo_agent_plugin_sdk::Result<Vec<SecretEntry>> {
         Ok(self.names().into_iter().map(SecretEntry::new).collect())
     }
 }

@@ -1,8 +1,8 @@
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::palette::Palette;
-use servo_agent_sdk::protocol::connection::HandoffDraft;
-use servo_agent_sdk::{OffersState, TranscriptVerbosity};
+use servo_agent_plugin_sdk::palette::Palette;
+use servo_agent_plugin_sdk::protocol::connection::HandoffDraft;
+use servo_agent_plugin_sdk::{OffersState, TranscriptVerbosity};
 use tokio::sync::oneshot;
 
 use super::*;

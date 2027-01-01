@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use servo_agent_core::host::{HostFiles, HostRecord};
 use servo_agent_core::{SessionStore, StoreError};
-use servo_agent_sdk::{SessionId, SessionMeta};
+use servo_agent_plugin_sdk::{SessionId, SessionMeta};
 
 use crate::args::Fail;
 

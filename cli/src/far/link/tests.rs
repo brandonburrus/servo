@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::protocol::rpc::{ListSessions, StartSession, Which};
+use servo_agent_plugin_sdk::protocol::rpc::{ListSessions, StartSession, Which};
 use tokio::io::Lines;
 
 use super::*;

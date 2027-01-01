@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::{WorkflowGiven, WorkflowRepair, WorkflowState};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{WorkflowGiven, WorkflowRepair, WorkflowState};
+use servo_agent_plugin_sdk::{
     Error, PlannedStep, ReadWorkflowStep, RepairWorkflowStep, RpcError, RunStep, SaveWorkflow,
     SavedWorkflow, SessionHandle, SessionWorkflows, WorkflowEntries, WorkflowLimits, WorkflowLook,
     WorkflowRun, WorkflowStepDetail, WorkflowStepKind, WorkflowStepState,
@@ -260,13 +260,6 @@ fn state(progress: Progress) -> WorkflowStepState {
     }
 }
 
-fn is_over(progress: Progress) -> bool {
-    !matches!(
-        progress,
-        Progress::Waiting | Progress::Running | Progress::Interrupted
-    )
-}
-
 fn number(count: usize) -> u64 {
     u64::try_from(count).unwrap_or(u64::MAX)
 }
@@ -309,10 +302,7 @@ impl Rows<'_> {
         }
         let mut below = depth;
         if has_entries {
-            // One that waits for a repair is not done with.
-            let ended = lanes.iter().filter(|lane| {
-                is_over(lane.state) && (lane.state != Progress::Failed || lane.passed_over)
-            });
+            let ended = lanes.iter().filter(|lane| lane.is_done());
             let entries = WorkflowEntries::new(number(ended.count()), number(lanes.len()));
             let row = RunStep::new(depth, name, kind(step), state(stage.state));
             self.rows.push(row.with_entries(Some(entries)));

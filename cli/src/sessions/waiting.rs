@@ -9,7 +9,7 @@ use servo_agent_core::connection::{RemoteSession, Waited};
 use servo_agent_core::{
     ConfigOverride, EventSink as _, LoadedConfig, OwnerRequest, ProjectConfigPolicy,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AttentionKind, Error, Event, EventPayload, OwnerNeed, SessionDriver as _, SessionId,
     StreamItem, TransientPayload, WatchFrom, Watched,
 };

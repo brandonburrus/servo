@@ -11,7 +11,7 @@ use image::{
     DynamicImage, ExtendedColorType, ImageDecoder as _, ImageEncoder, ImageError, ImageFormat,
     ImageReader, Limits, Rgba,
 };
-use servo_agent_sdk::{Attachment, AttachmentKind, Error, Picture, PictureRegion, Result};
+use servo_agent_plugin_sdk::{Attachment, AttachmentKind, Error, Picture, PictureRegion, Result};
 use tokio::sync::Semaphore;
 
 /// The longest side that is sent. Providers scale a larger one down themselves, or refuse it.

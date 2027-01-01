@@ -28,11 +28,11 @@ use nix::fcntl::{AtFlags, OFlag, openat, renameat};
 use nix::libc::{dev_t, ino_t};
 use nix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstat, fstatat};
 use nix::unistd::{UnlinkatFlags, unlinkat};
-use servo_agent_sdk::helpers::files::{FileId, open_pinned};
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::helpers::files::{FileId, open_pinned};
+use servo_agent_plugin_sdk::protocol::rpc::{
     ContentKind, EntryKind, FileContent, FileEntry, FileToAttach,
 };
-use servo_agent_sdk::{AttachmentError, AttachmentKind, Error, ErrorCode, RpcError};
+use servo_agent_plugin_sdk::{AttachmentError, AttachmentKind, Error, ErrorCode, RpcError};
 
 use crate::hash::sha256_hex;
 use crate::names::files::FILE_LIMIT;

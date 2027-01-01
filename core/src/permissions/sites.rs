@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AskingAgent, BrowserAllowed, CallId, Error, GrantDecision, GrantRequest, HostPort, Result,
 };
 use tokio_util::sync::CancellationToken;

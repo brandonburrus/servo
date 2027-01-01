@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Asked, Command, CommandEffect, Error, Invocation, QuestionHost, QuestionReply, QuestionRequest,
     Result,
 };
@@ -109,7 +109,7 @@ fn invocation(argv: &[&str]) -> Invocation {
 async fn run(argv: &[&str], host: Option<Arc<dyn QuestionHost>>) -> (Result<i32>, String, String) {
     let out = Capture::default();
     let err = Capture::default();
-    let mut io = servo_agent_sdk::CommandIo::new(out.clone(), err.clone());
+    let mut io = servo_agent_plugin_sdk::CommandIo::new(out.clone(), err.clone());
     if let Some(host) = host {
         io = io.with_question_host(host);
     }
@@ -138,7 +138,7 @@ async fn help_flag_defers_to_the_spec() {
     for flag in ["-h", "--help"] {
         let out = Capture::default();
         let err = Capture::default();
-        let io = servo_agent_sdk::CommandIo::new(out.clone(), err.clone());
+        let io = servo_agent_plugin_sdk::CommandIo::new(out.clone(), err.clone());
         let answer = AskUser::default()
             .help(invocation(&[flag]), io)
             .await
@@ -463,7 +463,7 @@ async fn a_cancelled_or_unavailable_question_is_an_error_with_empty_stdout() {
 async fn a_failed_stdout_write_is_a_harness_error_not_a_success() {
     let host = FakeHost::reply(Ok(QuestionReply::Answered("answer".to_owned())));
     let err = Capture::default();
-    let io = servo_agent_sdk::CommandIo::new(Failing, err.clone())
+    let io = servo_agent_plugin_sdk::CommandIo::new(Failing, err.clone())
         .with_question_host(host as Arc<dyn QuestionHost>);
     let error = AskUser::default()
         .invoke(invocation(&["question"]), io)

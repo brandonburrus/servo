@@ -3,12 +3,12 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     AddProvider, CheckProvider, DefaultModelSet, ListChoices, ListModels, ListProviders,
     ListReviewers, ProviderList, ProviderTested, RemoveProvider, SetDefaultModel, SetProviderKey,
     TestProvider,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, ModelOffers, ProviderAdded, ProviderAdmin as _, ProviderChecked, ProviderChoices,
     ProviderRemoved, ReviewerChoices, RpcError,
 };

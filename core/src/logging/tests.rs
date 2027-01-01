@@ -1,6 +1,6 @@
 use super::*;
 use crate::config::LogLevel;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BlobRef, CallId, ContentPart, EventPayload, HookPoint, InvocationId, MsgId, ReapOutcome, ReqId,
     SessionId, Sha256Hex, StoppedBy, ToolCall, TransientPayload, TurnId, TurnReason, Usage,
 };
@@ -111,25 +111,27 @@ fn model_response(
         req_id: ReqId::from("req_test"),
         msg_id: MsgId::from("msg_test"),
         blocks: {
-            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                    reasoning, None,
+                ));
             }
             let text = String::new();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 tool_calls
                     .into_iter()
-                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                    .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
             );
             blocks
         },
         thought_ms: None,
-        finish_reason: servo_agent_sdk::FinishReason::new(finish_reason),
+        finish_reason: servo_agent_plugin_sdk::FinishReason::new(finish_reason),
         usage: Usage::new(1, 1, None, None),
         latency_ms: 5,
         reply_blob: Some(BlobRef::new("blob_test")),
@@ -150,9 +152,9 @@ fn tool_finished(
     EventPayload::ToolFinished {
         call_id: CallId::from("call_1"),
         shell_reset: false,
-        shell: servo_agent_sdk::protocol::ShellRecord::default(),
+        shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
         cwd: None,
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(10, String::new())
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(10, String::new())
             .with_exit_code(exit_code)
             .with_signal(signal)
             .with_timed_out(timed_out)
@@ -173,11 +175,11 @@ fn approvals_are_logged_without_their_paths_unless_content_is_wanted() {
         handle.observe(
             &session(),
             &EventPayload::ApprovalRequested {
-                approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+                approval_id: servo_agent_plugin_sdk::ApprovalId::from("apr_1"),
                 call_id: CallId::from("call_1"),
-                detail: servo_agent_sdk::Escalation::new(
+                detail: servo_agent_plugin_sdk::Escalation::new(
                     Some(1),
-                    vec![servo_agent_sdk::Denial::new(
+                    vec![servo_agent_plugin_sdk::Denial::new(
                         "file-write-create",
                         "/opt/private/a",
                     )],
@@ -188,9 +190,9 @@ fn approvals_are_logged_without_their_paths_unless_content_is_wanted() {
         handle.observe(
             &session(),
             &EventPayload::ApprovalResolved {
-                approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
-                decision: servo_agent_sdk::ApprovalDecision::Deny,
-                by: servo_agent_sdk::ApprovalBy::Policy,
+                approval_id: servo_agent_plugin_sdk::ApprovalId::from("apr_1"),
+                decision: servo_agent_plugin_sdk::ApprovalDecision::Deny,
+                by: servo_agent_plugin_sdk::ApprovalBy::Policy,
             },
         );
 
@@ -211,7 +213,7 @@ fn questions_are_logged_with_their_text_optional_and_never_an_answer() {
         handle.observe(
             &session(),
             &EventPayload::QuestionRequested {
-                question_id: servo_agent_sdk::QuestionId::from("q_1"),
+                question_id: servo_agent_plugin_sdk::QuestionId::from("q_1"),
                 call_id: CallId::from("call_1"),
                 question: "which environment?".to_owned(),
                 title: Some("Environment".to_owned()),
@@ -219,7 +221,7 @@ fn questions_are_logged_with_their_text_optional_and_never_an_answer() {
                 multiple: true,
                 allow_blank: false,
                 own_words: false,
-                look: servo_agent_sdk::QuestionLook::default(),
+                look: servo_agent_plugin_sdk::QuestionLook::default(),
                 page: None,
                 agent: None,
                 steps: Vec::new(),
@@ -229,8 +231,8 @@ fn questions_are_logged_with_their_text_optional_and_never_an_answer() {
         handle.observe(
             &session(),
             &EventPayload::QuestionResolved {
-                question_id: servo_agent_sdk::QuestionId::from("q_1"),
-                outcome: servo_agent_sdk::QuestionOutcome::Answered,
+                question_id: servo_agent_plugin_sdk::QuestionId::from("q_1"),
+                outcome: servo_agent_plugin_sdk::QuestionOutcome::Answered,
                 said: None,
             },
         );
@@ -276,7 +278,7 @@ fn a_persons_command_is_logged_without_its_text_unless_content_is_wanted() {
                 shell_id: CallId::from("shell_1"),
                 msg_id: MsgId::from("msg_2"),
                 command: "cat private.txt".to_owned(),
-                outcome: servo_agent_sdk::protocol::ExecOutcome::new(
+                outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(
                     9,
                     "secret contents".to_owned(),
                 )
@@ -316,7 +318,7 @@ fn a_persons_command_that_failed_is_logged_as_an_error() {
                 shell_id: CallId::from("shell_1"),
                 msg_id: MsgId::from("msg_2"),
                 command: "x".to_owned(),
-                outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, String::new())
+                outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(1, String::new())
                     .with_exit_code(exit_code)
                     .with_signal(None)
                     .with_timed_out(false)
@@ -457,7 +459,7 @@ fn a_panic_is_written_as_the_place_it_happened_at() {
     assert!(!dir.path().join("logs").exists());
 }
 
-fn endpoint_credentials() -> servo_agent_sdk::EndpointSecrets {
+fn endpoint_credentials() -> servo_agent_plugin_sdk::EndpointSecrets {
     let mut headers = std::collections::BTreeMap::new();
     headers.insert("x-auth".to_owned(), "endpoint-header-secret".to_owned());
     let extra_body = serde_json::json!({
@@ -466,11 +468,11 @@ fn endpoint_credentials() -> servo_agent_sdk::EndpointSecrets {
     .as_object()
     .expect("object")
     .clone();
-    let endpoint = servo_agent_sdk::ProviderEndpoint::new("chat_completions").with_base_url(Some(
+    let endpoint = servo_agent_plugin_sdk::ProviderEndpoint::new("chat_completions").with_base_url(Some(
                 "https://alice:endpoint-url-password@gateway.test/v1?api-key=endpoint-query-secret#endpoint-fragment-secret"
                     .to_owned(),
             )).with_api_key(Some("sk-endpoint-api-key".to_owned())).with_extra_body(extra_body).with_headers(headers);
-    servo_agent_sdk::EndpointSecrets::from_endpoint(&endpoint)
+    servo_agent_plugin_sdk::EndpointSecrets::from_endpoint(&endpoint)
 }
 
 #[test]
@@ -620,15 +622,17 @@ fn model_response_and_user_message_respect_content_opt_in() {
         req_id: ReqId::from("req_1"),
         msg_id: MsgId::from("msg_1"),
         blocks: {
-            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
             if let Some(reasoning) = Some("private thought".to_owned())
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                    reasoning, None,
+                ));
             }
             let text = "private answer".to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 (vec![ToolCall::new(
@@ -637,12 +641,12 @@ fn model_response_and_user_message_respect_content_opt_in() {
                     "{}".to_owned(),
                 )])
                 .into_iter()
-                .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
             );
             blocks
         },
         thought_ms: Some(12),
-        finish_reason: servo_agent_sdk::FinishReason::new("stop"),
+        finish_reason: servo_agent_plugin_sdk::FinishReason::new("stop"),
         usage: Usage::new(10, 5, Some(2), None),
         latency_ms: 20,
         reply_blob: Some(BlobRef::new("blob_1")),
@@ -667,7 +671,7 @@ fn model_response_and_user_message_respect_content_opt_in() {
         prompt_changes: Vec::new(),
         msg_id: MsgId::from("msg_2"),
         content: "private wake".to_owned(),
-        trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
+        trigger: Some(servo_agent_plugin_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
         steered: false,
         quiet: false,
     };
@@ -694,7 +698,7 @@ fn model_response_and_user_message_respect_content_opt_in() {
         prompt_changes: Vec::new(),
         msg_id: MsgId::from("msg_2"),
         content: "private wake".to_owned(),
-        trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
+        trigger: Some(servo_agent_plugin_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
         steered: false,
         quiet: false,
     };
@@ -767,8 +771,8 @@ fn session_event_never_records_cwd_or_prompt_blobs() {
 #[test]
 fn reasoning_events_record_the_effort_they_use() {
     let (_dir, _clock, log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
-    let high = servo_agent_sdk::ReasoningEffort::parse("high").unwrap();
-    let low = servo_agent_sdk::ReasoningEffort::parse("low").unwrap();
+    let high = servo_agent_plugin_sdk::ReasoningEffort::parse("high").unwrap();
+    let low = servo_agent_plugin_sdk::ReasoningEffort::parse("low").unwrap();
     handle.observe(
         &session(),
         &EventPayload::SessionCreated {
@@ -799,7 +803,7 @@ fn reasoning_events_record_the_effort_they_use() {
         &session(),
         &EventPayload::SessionResumed {
             system_prompt_layout: None,
-            schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
+            schema_version: servo_agent_plugin_sdk::EVENT_SCHEMA_VERSION,
             recovered_events: 1,
             dropped_bytes: 0,
             servo_version: "0.1.0".to_owned(),
@@ -878,8 +882,8 @@ fn a_context_edit_is_logged_without_its_summary() {
     handle.observe(
         &session(),
         &EventPayload::ContextEdit {
-            edit: servo_agent_sdk::ContextEdit::new(
-                servo_agent_sdk::ContextOp::Summarize,
+            edit: servo_agent_plugin_sdk::ContextEdit::new(
+                servo_agent_plugin_sdk::ContextOp::Summarize,
                 vec![MsgId::from("msg_1"), MsgId::from("msg_2")],
                 Some("the password is hunter2".to_owned()),
             ),
@@ -1584,7 +1588,7 @@ fn hook_approval_and_elicitation_log_lines_are_pinned() {
     handle.observe(
         &session(),
         &EventPayload::HookCompleted {
-            event: servo_agent_sdk::HookPoint::ToolBefore,
+            event: servo_agent_plugin_sdk::HookPoint::ToolBefore,
             handler: "command#0".to_owned(),
             outcome: "denied".to_owned(),
             duration_ms: 12,
@@ -1594,9 +1598,9 @@ fn hook_approval_and_elicitation_log_lines_are_pinned() {
     handle.observe(
         &session(),
         &EventPayload::ApprovalResolved {
-            approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
-            decision: servo_agent_sdk::ApprovalDecision::Deny,
-            by: servo_agent_sdk::ApprovalBy::Hook,
+            approval_id: servo_agent_plugin_sdk::ApprovalId::from("apr_1"),
+            decision: servo_agent_plugin_sdk::ApprovalDecision::Deny,
+            by: servo_agent_plugin_sdk::ApprovalBy::Hook,
         },
     );
     handle.observe(
@@ -1630,7 +1634,7 @@ fn hook_and_elicitation_content_is_omitted_unless_wanted() {
     handle.observe(
         &session(),
         &EventPayload::HookCompleted {
-            event: servo_agent_sdk::HookPoint::ToolBefore,
+            event: servo_agent_plugin_sdk::HookPoint::ToolBefore,
             handler: "command#0".to_owned(),
             outcome: "denied".to_owned(),
             duration_ms: 12,

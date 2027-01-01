@@ -17,9 +17,9 @@ use servo_agent_core::{
     ProjectConfigPolicy, Sources, forget_package, grant_to_package, load_packages_config,
     packages_key, set_package_disabled,
 };
-use servo_agent_sdk::BASE_ENV;
-use servo_agent_sdk::json::sorted;
-use servo_agent_sdk::packages::PackageProgram;
+use servo_agent_plugin_sdk::BASE_ENV;
+use servo_agent_plugin_sdk::json::sorted;
+use servo_agent_plugin_sdk::packages::PackageProgram;
 
 use crate::args::{AddPackage, Fail};
 use crate::out::unwritten;

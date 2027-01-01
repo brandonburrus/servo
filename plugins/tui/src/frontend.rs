@@ -23,16 +23,16 @@ use std::time::Duration;
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyEvent};
 use futures::{FutureExt, StreamExt};
-use servo_agent_sdk::palette::Palette;
-use servo_agent_sdk::protocol::RunningWorkflow;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Palette;
+use servo_agent_plugin_sdk::protocol::RunningWorkflow;
+use servo_agent_plugin_sdk::{
     CreateOpts, Delivery, Dictation, EndReason, Error, EventStream, Frontend, FrontendHost,
     FrontendServices, FrontendStart, Machine, OpenOptions, Opened, OwnerNotices, PromptAdornment,
     ProviderAdmin, Result, ResumeOpts, SessionControl, SessionHandle, SessionSurfaces, Sessions,
     SlashCommandEntry, SnippetReader, StatusContribution, StreamItem, TurnOutcome, Warning,
     display_safe,
 };
-use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
+use servo_agent_plugin_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 use tokio::time::Instant;
 
 use crate::app::{Action, App};
@@ -273,7 +273,7 @@ async fn attend(
     // on an empty transcript nobody asked it to wait for.
     let mut monitor = Monitor::default();
     if let Some(task) = task {
-        let input = servo_agent_sdk::Input::new(task);
+        let input = servo_agent_plugin_sdk::Input::new(task);
         let ticket = {
             // Sent without asking where the session belongs, so it is placed: a
             // session that has run a turn must not be moved to a worktree after it.
@@ -939,7 +939,7 @@ impl Attended<'_> {
     }
 
     /// Fold one event in without drawing it.
-    fn fold(&mut self, item: servo_agent_sdk::StreamItem) {
+    fn fold(&mut self, item: servo_agent_plugin_sdk::StreamItem) {
         let refresh = touches_reasoning(&item);
         let mode = permission::touches_mode(&item);
         let reloaded = matches!(
@@ -1883,7 +1883,7 @@ impl Monitor {
         shared: &Shared,
         session: &Arc<dyn SessionHandle>,
         ticket: Ticket,
-        input: servo_agent_sdk::Input,
+        input: servo_agent_plugin_sdk::Input,
     ) -> Result<()> {
         let sent_at_once = self.calls.make(session, Kind::Ask, |session| async move {
             let taken = session.send(input).await;
@@ -1905,7 +1905,7 @@ impl Monitor {
         shared: &Shared,
         session: &Arc<dyn SessionHandle>,
         ticket: Ticket,
-        input: servo_agent_sdk::Input,
+        input: servo_agent_plugin_sdk::Input,
     ) -> Result<()> {
         let steered_at_once = self.calls.make(session, Kind::Ask, |session| async move {
             let taken = session.steer(input).await;

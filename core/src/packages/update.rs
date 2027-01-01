@@ -10,8 +10,8 @@ use std::path::Path;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::Sha256Hex;
-use servo_agent_sdk::json::sorted;
+use servo_agent_plugin_sdk::Sha256Hex;
+use servo_agent_plugin_sdk::json::sorted;
 
 use super::compare::Compared;
 use super::contents::{self, Approvable, Contents};

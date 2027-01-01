@@ -23,8 +23,8 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use servo_agent_sdk::view::NamedFile;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::view::NamedFile;
+use servo_agent_plugin_sdk::{
     Attachment, BlobRef, CommittedPayload, ContentPart, Error, Event, EventPayload, Excerpt, Input,
     LineRange, OutsideText, QueueId, QueuedFile, QueuedInput, Result, TransientPayload, TurnId,
     UnsentInput, Withdrawal,
@@ -141,7 +141,7 @@ impl Board {
         let waiting = waiting.filter_map(|message| lists.outside.get(&message.id));
         let unsent = lists.unsent.iter().filter_map(|left| left.from.as_ref());
         let mut from = waiting.chain(unsent);
-        from.any(|from| servo_agent_sdk::sending_session(from).is_some())
+        from.any(|from| servo_agent_plugin_sdk::sending_session(from).is_some())
     }
 
     /// The turn that the message its sender called `id` was to be read in, and whether it was

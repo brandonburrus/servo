@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use servo_agent_sdk::{AgentState, ProgramVersion};
+use servo_agent_plugin_sdk::{AgentState, ProgramVersion};
 
 /// What the log has said about one agent.
 #[derive(Debug, Default)]

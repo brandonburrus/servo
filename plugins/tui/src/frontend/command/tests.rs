@@ -3,7 +3,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
-use servo_agent_sdk::{CommandActivity, Error, NewSession, SlashCommand, SwitchTo, TurnReason};
+use servo_agent_plugin_sdk::{
+    CommandActivity, Error, NewSession, SlashCommand, SwitchTo, TurnReason,
+};
 
 use super::*;
 use crate::app::{Action, Block};
@@ -667,7 +669,9 @@ impl SlashCommand for Does {
         for step in &self.1 {
             match step {
                 Step::Pick(title) => {
-                    let items = ["one", "two"].map(servo_agent_sdk::PickItem::new).to_vec();
+                    let items = ["one", "two"]
+                        .map(servo_agent_plugin_sdk::PickItem::new)
+                        .to_vec();
                     let took = services.pick(title, items).await?;
                     services.print(&format!("{title} {took:?}"));
                 }
@@ -883,11 +887,11 @@ async fn a_command_that_ends_with_the_turn_is_not_run_over() {
         desk.draft_is("/help").await;
         // The end of the turn is read before the session counts itself idle, as it is.
         let session = Arc::clone(desk.host.session());
-        let turn_id = servo_agent_sdk::TurnId::new("turn");
-        session.commit(servo_agent_sdk::CommittedPayload::TurnStarted {
+        let turn_id = servo_agent_plugin_sdk::TurnId::new("turn");
+        session.commit(servo_agent_plugin_sdk::CommittedPayload::TurnStarted {
             turn_id: turn_id.clone(),
         });
-        session.commit(servo_agent_sdk::CommittedPayload::TurnFinished {
+        session.commit(servo_agent_plugin_sdk::CommittedPayload::TurnFinished {
             turn_id,
             reason: TurnReason::Completed,
             stopped_by: None,
@@ -1191,9 +1195,9 @@ async fn a_session_that_ends_much_later_did_not_go_with_the_command() {
 #[tokio::test]
 async fn a_help_flag_after_a_subcommand_does_not_run_it() {
     let app = App::new("a/model".to_owned(), crate::history::History::at(None));
-    let sessions = Arc::new(Where::default()) as Arc<dyn servo_agent_sdk::Sessions>;
+    let sessions = Arc::new(Where::default()) as Arc<dyn servo_agent_plugin_sdk::Sessions>;
     let library = crate::sessions::fake::FakeLibrary::of([], []);
-    let host = servo_agent_sdk::FrontendHost::new(sessions).with_library(library as _);
+    let host = servo_agent_plugin_sdk::FrontendHost::new(sessions).with_library(library as _);
     let shared = Arc::new(Shared::detached_with(app, host));
     let mut session = Taking::named("s") as Arc<dyn SessionHandle>;
     shared.replace_slash_commands(crate::commands::builtins());

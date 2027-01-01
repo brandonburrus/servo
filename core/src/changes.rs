@@ -8,7 +8,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use futures::FutureExt as _;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ChangeSet, ChangeSource, ChangeView, Error, FileDiff, RegisteredChangeSource, Result,
     SessionOps,
 };

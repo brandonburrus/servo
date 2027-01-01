@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use servo_agent_core::{ProjectConfigPolicy, ProjectWalk};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     GivenAgent, PermissionMode, ReasoningEffort, SessionId, SessionSource, Warning, WorktreeChoice,
 };
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};

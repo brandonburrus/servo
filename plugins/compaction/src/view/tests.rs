@@ -1,4 +1,4 @@
-use servo_agent_sdk::ContextEdit;
+use servo_agent_plugin_sdk::ContextEdit;
 
 use super::*;
 use crate::compact::tests::ids;

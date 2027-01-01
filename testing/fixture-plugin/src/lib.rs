@@ -14,8 +14,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::PromptEnv;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::PromptEnv;
+use servo_agent_plugin_sdk::{
     ChildSpec, Command, CommandActivity, CommandIo, CommandSpec, ContentPart, ContextPolicy, Error,
     Executor, ExecutorContext, ExecutorFactory, ExecutorInfo, FrontendServices, Invocation,
     Manifest, Message, ModelDelta, ModelRequest, ModelRequestAnswer, ModelRequestHook,
@@ -179,8 +179,8 @@ impl Provider for FixtureProvider {
     async fn send(
         &self,
         _: WireRequest,
-        _: servo_agent_sdk::CancellationToken,
-    ) -> Result<servo_agent_sdk::BoxStream<'static, Result<ModelDelta>>> {
+        _: servo_agent_plugin_sdk::CancellationToken,
+    ) -> Result<servo_agent_plugin_sdk::BoxStream<'static, Result<ModelDelta>>> {
         Err(Error::Other(
             "the fixture provider only proves registration".to_owned(),
         ))
@@ -207,14 +207,14 @@ impl ExecutorFactory for FixtureExecutorFactory {
         self.name()
     }
 
-    fn availability(&self) -> servo_agent_sdk::Result<()> {
+    fn availability(&self) -> servo_agent_plugin_sdk::Result<()> {
         Ok(())
     }
 
     fn create(&self, _: &ExecutorContext) -> Result<Arc<dyn Executor>> {
         #[cfg(unix)]
         {
-            Ok(Arc::new(servo_agent_sdk::ProcessExecutor::new(
+            Ok(Arc::new(servo_agent_plugin_sdk::ProcessExecutor::new(
                 self.name(),
                 ExecutorInfo::new(self.confined, "fixture executor"),
             )))
@@ -240,8 +240,8 @@ impl ContextPolicy for FixturePolicy {
         Some("compaction")
     }
 
-    fn view(&self, snapshot: &SessionSnapshot) -> Vec<servo_agent_sdk::Message> {
-        servo_agent_sdk::EditContextPolicy.view(snapshot)
+    fn view(&self, snapshot: &SessionSnapshot) -> Vec<servo_agent_plugin_sdk::Message> {
+        servo_agent_plugin_sdk::EditContextPolicy.view(snapshot)
     }
 }
 
@@ -421,10 +421,11 @@ impl Command for Delegate {
         // Narrowed on purpose: the child keeps `delegate` and the external
         // command and nothing else, so the resume scenario has a filter to come
         // back to and a command it must not have afterwards.
-        let spec = ChildSpec::new(task).with_commands(servo_agent_sdk::CommandFilter::Only(vec![
-            "delegate".to_owned(),
-            EXTERNAL_NAME.to_owned(),
-        ]));
+        let spec =
+            ChildSpec::new(task).with_commands(servo_agent_plugin_sdk::CommandFilter::Only(vec![
+                "delegate".to_owned(),
+                EXTERNAL_NAME.to_owned(),
+            ]));
         let spawned = session.spawn(spec).await?;
         write(io.stdout(), format!("{}\n", spawned.reply).as_bytes()).await?;
         Ok(0)
@@ -434,9 +435,9 @@ impl Command for Delegate {
 /// Writing to the host's stream is the one failure a command cannot report any
 /// other way, so it becomes the harness error rather than a panic.
 async fn write(sink: &mut (dyn tokio::io::AsyncWrite + Send + Unpin), bytes: &[u8]) -> Result<()> {
-    sink.write_all(bytes)
-        .await
-        .map_err(|error| servo_agent_sdk::Error::Other(format!("write to the host: {error}")))
+    sink.write_all(bytes).await.map_err(|error| {
+        servo_agent_plugin_sdk::Error::Other(format!("write to the host: {error}"))
+    })
 }
 
 /// The prompt block that tells the model the command is there.

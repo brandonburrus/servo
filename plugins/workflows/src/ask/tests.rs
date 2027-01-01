@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-use servo_agent_sdk::{SessionHandle, SlashCommand as _, WorkflowState};
+use servo_agent_plugin_sdk::{SessionHandle, SlashCommand as _, WorkflowState};
 
 use super::*;
 use crate::slash::Manage;

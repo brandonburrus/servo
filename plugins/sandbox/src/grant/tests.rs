@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_sdk::{HostPort, NetworkMode};
+use servo_agent_plugin_sdk::{HostPort, NetworkMode};
 
 struct Fixture {
     writable: Vec<PathBuf>,

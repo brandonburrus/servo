@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{ReasoningEcho, ReasoningEffort, SystemRole};
+use servo_agent_plugin_sdk::{ReasoningEcho, ReasoningEffort, SystemRole};
 
 use super::*;
 

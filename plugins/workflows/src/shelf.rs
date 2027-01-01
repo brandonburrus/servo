@@ -6,9 +6,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use servo_agent_sdk::protocol::rpc::{OwnWorkflow, WorkflowDetail, WorkflowFile, WorkflowRan};
-use servo_agent_sdk::protocol::workflow_step;
-use servo_agent_sdk::{Error, HostContext, PLUGIN_STATE_DIR, Result, SESSIONS_DIR, SessionId};
+use servo_agent_plugin_sdk::protocol::rpc::{
+    OwnWorkflow, WorkflowDetail, WorkflowFile, WorkflowRan,
+};
+use servo_agent_plugin_sdk::protocol::workflow_step;
+use servo_agent_plugin_sdk::{
+    Error, HostContext, PLUGIN_STATE_DIR, Result, SESSIONS_DIR, SessionId,
+};
 
 use crate::app::{limits, planned};
 use crate::file::{Kind, Step};

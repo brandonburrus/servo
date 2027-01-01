@@ -2,8 +2,8 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use servo_agent_sdk::testing::{FakeManager, FakeSession};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::testing::{FakeManager, FakeSession};
+use servo_agent_plugin_sdk::{
     Event, SessionRef, SessionSnapshot, SwitchTo, Switched, Transcript, TrimmedSession,
 };
 
@@ -131,7 +131,7 @@ impl FrontendServices for Surface {
         Ok(self.picks.lock().expect("the picks").pop_front())
     }
 
-    fn sessions(&self) -> Arc<dyn servo_agent_sdk::Sessions> {
+    fn sessions(&self) -> Arc<dyn servo_agent_plugin_sdk::Sessions> {
         Arc::new(FakeManager::new(fold))
     }
 

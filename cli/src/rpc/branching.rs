@@ -6,14 +6,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use servo_agent_core::host::{HostFiles, HostState};
 use servo_agent_core::{ProjectConfigPolicy, ProjectRoot, SessionStore, TrustStore, is_chat};
-use servo_agent_plugin_worktree::changes::{uncommitted, uncommitted_file};
-use servo_agent_plugin_worktree::git::{self, Checkout, agent};
-use servo_agent_sdk::changes::AROUND;
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::changes::AROUND;
+use servo_agent_plugin_sdk::protocol::rpc::{
     BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, ReadUncommitted,
     ReadUncommittedFile, SwitchBranch, WorktreeRow,
 };
-use servo_agent_sdk::{AgentWorktree, ChangeSet, Error, ErrorCode, FileDiff, RpcError, SessionId};
+use servo_agent_plugin_sdk::{
+    AgentWorktree, ChangeSet, Error, ErrorCode, FileDiff, RpcError, SessionId,
+};
+use servo_agent_plugin_worktree::changes::{uncommitted, uncommitted_file};
+use servo_agent_plugin_worktree::git::{self, Checkout, agent};
 use tempfile::TempDir;
 
 use super::projecting::{is_at_work, refuse_busy};

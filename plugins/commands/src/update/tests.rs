@@ -1,8 +1,8 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use servo_agent_sdk::testing::{FakeManager, FakeSession};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::testing::{FakeManager, FakeSession};
+use servo_agent_plugin_sdk::{
     AutoUpdates, Event, PickItem, SessionSnapshot, SwitchTo, Switched, Transcript,
 };
 
@@ -115,7 +115,7 @@ impl FrontendServices for Surface {
         Ok(None)
     }
 
-    fn sessions(&self) -> Arc<dyn servo_agent_sdk::Sessions> {
+    fn sessions(&self) -> Arc<dyn servo_agent_plugin_sdk::Sessions> {
         Arc::new(FakeManager::new(fold))
     }
 

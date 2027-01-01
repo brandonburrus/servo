@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use servo_agent_sdk::packages::Packages;
+use servo_agent_plugin_sdk::packages::Packages;
 
 use super::*;
 use crate::testing::resolved;

@@ -1,6 +1,6 @@
 //! What a line is held against: entries, a mode, and the owner's answers.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Allowance, AllowedBy, CommandGlob, FileRule, PathGlob, PermissionAccess, PermissionEntry,
     PermissionKind, PermissionMode, PermissionModeSource, PermissionPattern, PermissionVerdict,
     Result,
@@ -25,7 +25,7 @@ impl Allowed {
             (PermissionKind::File, Some(access)) => {
                 PathGlob::parse(&pattern.pattern).map(|glob| Self::File(glob, access))
             }
-            _ => Err(servo_agent_sdk::Error::Invalid(
+            _ => Err(servo_agent_plugin_sdk::Error::Invalid(
                 "a remembered file says whether it was read or written".to_owned(),
             )),
         }

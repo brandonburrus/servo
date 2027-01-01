@@ -3,9 +3,9 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 
-use servo_agent_sdk::palette::Role;
-use servo_agent_sdk::protocol::{RunOfWorkflow, WorkflowState, workflow_title};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Role;
+use servo_agent_plugin_sdk::protocol::{RunOfWorkflow, WorkflowState, workflow_title};
+use servo_agent_plugin_sdk::{
     AgentInfo, AgentState, AssistantBlock, Browser, BrowserCell, BrowserColumn, BrowserRow,
     BrowserRowKind, BrowserSource, BrowserView, Event, EventPayload, HelpEntry, Page, PageAction,
     PageKey, PagePart, ProgramVersion, PromptAdornmentSpan, RunStep, Sheet, WorkflowRun,

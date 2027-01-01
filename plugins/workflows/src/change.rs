@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::WorkflowNews;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::WorkflowNews;
+use servo_agent_plugin_sdk::{
     CallId, CancellationToken, Error, Result, SESSION_TMP_DIR, SessionOps, SessionRef, StartRequest,
 };
 

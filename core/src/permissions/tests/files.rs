@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     FileRule, PathGlob, PermissionAccess, PermissionCause, PermissionKind, PermissionMode,
     PermissionVerdict,
 };
@@ -647,7 +647,7 @@ fn a_file_item_says_what_and_where_it_is() {
         panic!("{examined:?}");
     };
     let line = "true && rm 'migrations/1.sql' > src/x";
-    let marked = |item: &servo_agent_sdk::PermissionItem| {
+    let marked = |item: &servo_agent_plugin_sdk::PermissionItem| {
         line[item.start.expect("a start")..item.end.expect("an end")].to_owned()
     };
     let path = project.root.join("work/migrations/1.sql");
@@ -700,7 +700,7 @@ fn a_command_and_its_file_are_two_questions() {
     let policy = Policy {
         files: vec![rule("migrations/**", WRITE, ASK)],
         answers: vec![Allowed::Command(
-            servo_agent_sdk::CommandGlob::parse("rm").expect("a glob"),
+            servo_agent_plugin_sdk::CommandGlob::parse("rm").expect("a glob"),
         )],
         ..guarding(&[("rm", ASK)])
     };

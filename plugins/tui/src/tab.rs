@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::OwnerNotice;
+use servo_agent_plugin_sdk::OwnerNotice;
 
 use crate::app::App;
 use crate::notify::{Between, Known};

@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
-use servo_agent_sdk::{Error, MemoryBy, MemoryNeed, MemoryWhat, OwnReply, PastPart, SessionMemory};
+use servo_agent_plugin_sdk::{
+    Error, MemoryBy, MemoryNeed, MemoryWhat, OwnReply, PastPart, SessionMemory,
+};
 
 use super::*;
 use crate::testing::{HOUR, World, pasted, ran, replied, settings, typed};

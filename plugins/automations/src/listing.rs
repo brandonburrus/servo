@@ -5,7 +5,7 @@ use std::fmt;
 
 use jiff::{Timestamp, ZonedDateTime};
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{QuestionLine, QuestionSection, Role, shown_path};
+use servo_agent_plugin_sdk::{QuestionLine, QuestionSection, Role, shown_path};
 
 use crate::desk::Standing;
 use crate::file::{Asking, Automation, GoesTo, Missed, Tell};

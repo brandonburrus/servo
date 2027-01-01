@@ -3,17 +3,17 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::{
+use servo_agent_plugin_sdk::protocol::{
     CommandFacts, CommandNews, PlanFacts, WorkflowFacts, WorkflowNews,
 };
-use servo_agent_sdk::view::{
+use servo_agent_plugin_sdk::view::{
     AgentBlock, AnswerBlock, AttachedFile, Block, BlockId, BlockKind, BlockPart, BlockState,
     CommandBlock, CommandOutput, CommandState, Counts, FailureBlock, GrantBlock, HookBlock,
     NamedFile, NoteAbout, NoteBlock, OutsideBlock, PermissionBlock, Problem, QuestionBlock,
     ReplyBlock, SandboxBlock, ServoCommand, SkillBlock, ThoughtBlock, TurnEndBlock, UserBlock,
     WarningBlock,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentState, ApprovalId, AssistantBlock, CallId, Composing, ContentPart, ErrorKind, Event,
     EventPayload, ExecOutcome, FinishReason, GrantDecision, GrantId, GrantRequest, InvocationId,
     MemoryCounts, ModelNames, MsgId, NoticeKind, PERMISSIONS_ID, PermissionAccess, PermissionId,
@@ -894,7 +894,7 @@ impl Fold {
                 asked.agent.clone_from(agent);
                 let text = line(&asked.question);
                 let before = self.entries.last().map(|entry| entry.order);
-                let order = self.ask(BlockKind::Question(asked), text);
+                let order = self.ask(BlockKind::Question(Box::new(asked)), text);
                 if let Some(asks) = self.workflow_asks.as_mut()
                     && Some(asks.last) == before
                 {
@@ -2143,7 +2143,7 @@ fn words(content: &[ContentPart]) -> String {
 
 /// Whether a request that failed like this can go through as it is, later.
 fn passes(kind: &str, status: Option<u16>) -> bool {
-    use servo_agent_sdk::ErrorKind;
+    use servo_agent_plugin_sdk::ErrorKind;
     match kind {
         ErrorKind::QUOTA
         | ErrorKind::INVALID_KEY

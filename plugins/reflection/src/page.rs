@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use servo_agent_sdk::helpers::headings::{self, Grouped};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::headings::{self, Grouped};
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserView, Memories, MemoryBy, Page, PageAction, PageKey,
     PagePart, PastSession, PromptAdornmentSpan, Role, SessionId, display_safe,
 };

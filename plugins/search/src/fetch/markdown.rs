@@ -10,7 +10,7 @@ use htmd::node::Node;
 use htmd::options::{BulletListMarker, HrStyle, NestingDepthLimit, Options};
 use htmd::{Element, HtmlToMarkdown};
 use reqwest::Url;
-use servo_agent_sdk::{display_safe, is_hidden as is_unseen};
+use servo_agent_plugin_sdk::{display_safe, is_hidden as is_unseen};
 
 mod cost;
 

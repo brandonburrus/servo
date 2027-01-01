@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use servo_agent_core::connection::{Client, RemoteSession};
 use servo_agent_core::host::HostFile;
 use servo_agent_core::{LoadedConfig, LockedDir, ProjectConfigPolicy};
-use servo_agent_sdk::protocol::connection::{ClientKind, Hello};
-use servo_agent_sdk::{ReasoningEffort, SessionId, SessionRef as _, WorktreeChoice};
+use servo_agent_plugin_sdk::protocol::connection::{ClientKind, Hello};
+use servo_agent_plugin_sdk::{ReasoningEffort, SessionId, SessionRef as _, WorktreeChoice};
 use tokio::io::AsyncWriteExt as _;
 use tokio::process::Command;
 

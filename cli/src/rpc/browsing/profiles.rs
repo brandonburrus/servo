@@ -13,13 +13,13 @@ use servo_agent_core::{
     GrantedSite, LoadedConfig, ProjectConfigPolicy, ProjectRoot, forget_granted_site,
     granted_sites, sha256_hex,
 };
-use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::protocol::EmptyResult;
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::protocol::EmptyResult;
+use servo_agent_plugin_sdk::protocol::rpc::{
     BrowserConfigSite, BrowserProject, BrowserProjects, BrowserSite, ClearBrowser,
     ForgetBrowserSite, ReadBrowserProjects,
 };
-use servo_agent_sdk::{BROWSER_DIR, ErrorCode, RpcError, SessionId};
+use servo_agent_plugin_sdk::{BROWSER_DIR, ErrorCode, RpcError, SessionId};
 
 use super::invalid;
 use super::tabs::has;

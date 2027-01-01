@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::FutureExt;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, ListedModel, ModelListFormat, Provider, ProviderEndpoint, ProviderFactory, Result,
     SecretEntry, SecretStore, SecretValue,
 };
@@ -14,7 +14,7 @@ use crate::config::{KeySource, Sources, load};
 use crate::session::Providers;
 
 use futures::StreamExt;
-use servo_agent_sdk::{CallId, ModelDelta, TextDelta};
+use servo_agent_plugin_sdk::{CallId, ModelDelta, TextDelta};
 
 use super::{
     ChatCompletionsFactory, ConfiguredProviders, MAX_REPLY_BYTES, MAX_REPLY_TOOL_CALLS,
@@ -752,14 +752,14 @@ async fn the_summarizer_is_not_sent_the_tool_knobs_its_endpoint_sets() {
     let config = load(&sources, Some("local/qwen3")).expect("loads");
     let host = ConfiguredProviders::new(config, sources.env, None)
         .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
-    let request = servo_agent_sdk::ModelRequest::new(
+    let request = servo_agent_plugin_sdk::ModelRequest::new(
         "sum up".to_owned(),
-        vec![servo_agent_sdk::Message::user("the work".to_owned())],
+        vec![servo_agent_plugin_sdk::Message::user("the work".to_owned())],
         Vec::new(),
         serde_json::Map::new(),
         None,
         false,
-        servo_agent_sdk::Media::default(),
+        servo_agent_plugin_sdk::Media::default(),
     );
 
     for (provider, knobs) in [
@@ -805,7 +805,9 @@ async fn a_lazy_provider_does_not_read_the_store_until_first_use() {
     );
 
     provider
-        .accepts_reasoning_effort(&servo_agent_sdk::ReasoningEffort::parse("high").expect("effort"))
+        .accepts_reasoning_effort(
+            &servo_agent_plugin_sdk::ReasoningEffort::parse("high").expect("effort"),
+        )
         .expect("checking an effort needs no key");
     assert_eq!(
         store.gets.load(std::sync::atomic::Ordering::SeqCst),
@@ -823,7 +825,9 @@ async fn a_lazy_provider_does_not_read_the_store_until_first_use() {
     );
 
     provider
-        .accepts_reasoning_effort(&servo_agent_sdk::ReasoningEffort::parse("low").expect("effort"))
+        .accepts_reasoning_effort(
+            &servo_agent_plugin_sdk::ReasoningEffort::parse("low").expect("effort"),
+        )
         .expect("the resolved provider validates the effort");
     assert_eq!(
         store.gets.load(std::sync::atomic::Ordering::SeqCst),
@@ -860,7 +864,7 @@ async fn a_failed_preparation_is_retried_after_the_key_becomes_available() {
     store
         .set(
             "provider/local",
-            &servo_agent_sdk::SecretValue::new("sk-later"),
+            &servo_agent_plugin_sdk::SecretValue::new("sk-later"),
         )
         .expect("store the key");
     provider
@@ -994,14 +998,14 @@ fn an_api_no_enabled_plugin_implements_is_refused_naming_those_that_are() {
 #[tokio::test]
 async fn a_lazy_provider_encodes_only_after_it_has_been_prepared() {
     let provider = providers(&LOCAL_ENV).lazy_primary().expect("a factory");
-    let request = servo_agent_sdk::ModelRequest::new(
+    let request = servo_agent_plugin_sdk::ModelRequest::new(
         "system".to_owned(),
         Vec::new(),
-        servo_agent_sdk::ToolDefinition::bash(),
+        servo_agent_plugin_sdk::ToolDefinition::bash(),
         serde_json::Map::new(),
         None,
         false,
-        servo_agent_sdk::Media::default(),
+        servo_agent_plugin_sdk::Media::default(),
     );
 
     let early = provider.encode(&request).expect_err("not prepared");
@@ -1041,19 +1045,19 @@ async fn a_factory_that_panics_fails_the_preparation_instead_of_the_session() {
 #[test]
 fn a_supplied_redaction_boundary_learns_the_keys_of_the_configuration() {
     struct Replacing;
-    impl servo_agent_sdk::Redactor for Replacing {
+    impl servo_agent_plugin_sdk::Redactor for Replacing {
         fn id(&self) -> &'static str {
             "replacing"
         }
 
-        fn redact(&self, text: &str, known: &[String]) -> servo_agent_sdk::Redaction {
+        fn redact(&self, text: &str, known: &[String]) -> servo_agent_plugin_sdk::Redaction {
             let mut out = text.to_owned();
             let mut count = 0;
             for value in known {
                 count += out.matches(value.as_str()).count();
                 out = out.replace(value.as_str(), "<key>");
             }
-            servo_agent_sdk::Redaction::new(out, count)
+            servo_agent_plugin_sdk::Redaction::new(out, count)
         }
     }
     let boundary = crate::plugins::RedactionBoundary::new(Some(Arc::new(Replacing)), None);
@@ -1636,19 +1640,19 @@ async fn a_configured_provider_is_read_through_the_reply_limit() {
         .lazy_primary()
         .expect("builds");
     provider.prepare().await.expect("prepares");
-    let request = servo_agent_sdk::ModelRequest::new(
+    let request = servo_agent_plugin_sdk::ModelRequest::new(
         String::new(),
-        vec![servo_agent_sdk::Message::user("hello".to_owned())],
+        vec![servo_agent_plugin_sdk::Message::user("hello".to_owned())],
         Vec::new(),
         serde_json::Map::new(),
         None,
         false,
-        servo_agent_sdk::Media::default(),
+        servo_agent_plugin_sdk::Media::default(),
     );
     let wire = provider.encode(&request).expect("encodes");
 
     let mut reply = provider
-        .send(wire, servo_agent_sdk::CancellationToken::new())
+        .send(wire, servo_agent_plugin_sdk::CancellationToken::new())
         .await
         .expect("sends");
 
@@ -1663,7 +1667,7 @@ async fn a_configured_provider_is_read_through_the_reply_limit() {
 /// Reflection asks it, on the owner's account.
 #[test]
 fn the_owners_own_model_is_the_one_they_name_or_one_beside_the_session() {
-    use servo_agent_sdk::{ModelRef, OwnChoice};
+    use servo_agent_plugin_sdk::{ModelRef, OwnChoice};
 
     let dir = tempfile::tempdir().expect("tempdir");
     let user = dir.path().join("user.json");

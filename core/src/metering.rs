@@ -10,9 +10,9 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use servo_agent_sdk::kept::{KeptRequest, KeptUsage};
-use servo_agent_sdk::protocol::connection::RequestUsed;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::kept::{KeptRequest, KeptUsage};
+use servo_agent_plugin_sdk::protocol::connection::RequestUsed;
+use servo_agent_plugin_sdk::{
     CacheTtl, CommittedPayload, Error, Event, EventPayload, EventSink, FinishReason, ModelDelta,
     ModelRef, ReqId, SessionId, Usage, calibration, counts_as_request, estimate_tokens, scaled,
 };
@@ -104,16 +104,16 @@ impl Meter {
     }
 
     /// One with no limits and no others beside it, whose records go to `log`.
-    pub(crate) fn alone(log: Arc<dyn servo_agent_sdk::EventSink>) -> Self {
+    pub(crate) fn alone(log: Arc<dyn servo_agent_plugin_sdk::EventSink>) -> Self {
         Self::new(Emitter::new(log), Tree::new(), SessionId::from("sess_1"))
     }
 
     /// [`alone`](Self::alone) with `cap`, at `prices`.
     #[cfg(test)]
     pub(crate) fn limited(
-        log: Arc<dyn servo_agent_sdk::EventSink>,
-        cap: servo_agent_sdk::SpendCap,
-        prices: servo_agent_sdk::PriceTable,
+        log: Arc<dyn servo_agent_plugin_sdk::EventSink>,
+        cap: servo_agent_plugin_sdk::SpendCap,
+        prices: servo_agent_plugin_sdk::PriceTable,
     ) -> Self {
         let meter = Self::alone(log);
         meter.tree.configure(&meter.session, cap, prices);
@@ -129,7 +129,9 @@ impl Meter {
     pub(crate) fn follow(&self, sending: Sending) -> Try {
         let ours = matches!(
             sending.purpose.as_deref(),
-            None | Some(servo_agent_sdk::BTW_PURPOSE | servo_agent_sdk::HANDOFF_PURPOSE)
+            None | Some(
+                servo_agent_plugin_sdk::BTW_PURPOSE | servo_agent_plugin_sdk::HANDOFF_PURPOSE
+            )
         );
         let input = self
             .emitter

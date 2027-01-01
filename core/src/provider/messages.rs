@@ -7,7 +7,7 @@
 
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::{Map, Value};
-use servo_agent_sdk::{Error, ModelRequest, Result};
+use servo_agent_plugin_sdk::{Error, ModelRequest, Result};
 
 use crate::config::{CacheMode, MESSAGES_API};
 use crate::provider::api::{Api, list_as, send_as, under};

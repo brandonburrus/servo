@@ -9,7 +9,7 @@ use std::process::Command;
 
 use serde::Deserialize;
 use servo_agent_core::{ProjectRoot, TrustStore, sha256_hex};
-use servo_agent_sdk::Runner;
+use servo_agent_plugin_sdk::Runner;
 
 #[cfg(not(target_os = "linux"))]
 use super::links::libraries;
@@ -281,7 +281,7 @@ fn brewed(program: &Path) -> Option<(PathBuf, String, PathBuf)> {
     is_file.then(|| (parts[..at].iter().collect(), package, rest))
 }
 
-fn digest(program: &Path) -> Result<servo_agent_sdk::Sha256Hex, String> {
+fn digest(program: &Path) -> Result<servo_agent_plugin_sdk::Sha256Hex, String> {
     let bytes = fs::read(program);
     let bytes = bytes.map_err(|error| format!("{} cannot be read: {error}", program.display()))?;
     Ok(sha256_hex(&bytes))
@@ -303,7 +303,7 @@ impl Open {
             open.push(cwd.to_path_buf());
             open.extend(ProjectRoot::resolve(cwd).map(|root| root.as_path().to_path_buf()));
         }
-        let trusted = TrustStore::at(home.join(servo_agent_sdk::TRUST_FILE)).roots();
+        let trusted = TrustStore::at(home.join(servo_agent_plugin_sdk::TRUST_FILE)).roots();
         let trusted = trusted.map_err(|error| error.problem().to_owned())?;
         open.extend(trusted.iter().map(|root| root.as_path().to_path_buf()));
         let real = |path: PathBuf| fs::canonicalize(&path).unwrap_or(path);
@@ -312,7 +312,7 @@ impl Open {
 
     /// Say no to a `program` that a command could have put there, or put another in its place.
     fn refuse(&self, program: &Path) -> Result<(), String> {
-        let (real, on_the_way) = servo_agent_sdk::follow_links(program);
+        let (real, on_the_way) = servo_agent_plugin_sdk::follow_links(program);
         for path in on_the_way.iter().chain([&real]) {
             if let Some(open) = self.0.iter().find(|open| path.starts_with(open)) {
                 return Err(format!(

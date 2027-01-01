@@ -15,8 +15,8 @@ use nix::dir::{Dir, Type};
 use nix::fcntl::{OFlag, open, openat, renameat};
 use nix::sys::stat::{Mode, mkdirat};
 use nix::unistd::{UnlinkatFlags, unlinkat};
-use servo_agent_sdk::helpers::front_matter;
-use servo_agent_sdk::{HostContext, SESSION_TMP_DIR, SessionRef};
+use servo_agent_plugin_sdk::helpers::front_matter;
+use servo_agent_plugin_sdk::{HostContext, SESSION_TMP_DIR, SessionRef};
 use sha2::{Digest as _, Sha256};
 
 use crate::file::{Flow, Kind, Problem, Step, Workflow, parse};

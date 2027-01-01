@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::protocol::{PlanFacts, PlanState};
+use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::protocol::{PlanFacts, PlanState};
 
 use crate::folder::{File, PLAN};
 use crate::parse::{self, Draft};

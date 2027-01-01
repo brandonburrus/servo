@@ -1,5 +1,5 @@
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{AssistantBlock, ContentPart, Media, Message, ModelRequest, ToolCall};
+use servo_agent_plugin_sdk::{AssistantBlock, ContentPart, Media, Message, ModelRequest, ToolCall};
 
 use crate::provider::frozen_encoders;
 

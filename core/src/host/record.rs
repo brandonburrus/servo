@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{SessionId, SessionWait, display_safe, is_invisible};
+use servo_agent_plugin_sdk::{SessionId, SessionWait, display_safe, is_invisible};
 
 use crate::title::{TITLE_CHARS, cut};
 
@@ -28,7 +28,7 @@ pub struct HostRecord {
     /// The process of the host. What is read is never a number that a signal would reach
     /// more than one process by.
     pub pid: u32,
-    /// The [`PROTOCOL`](servo_agent_sdk::protocol::connection::PROTOCOL) the host speaks.
+    /// The [`PROTOCOL`](servo_agent_plugin_sdk::protocol::connection::PROTOCOL) the host speaks.
     pub protocol: u32,
     /// The Servo version the host is.
     pub version: String,

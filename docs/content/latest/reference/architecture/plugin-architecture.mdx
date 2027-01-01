@@ -37,23 +37,26 @@ These are harness plugins. Folders of skills, commands, and MCP servers that you
 
 | Crate | Role |
 |---|---|
-| `servo-agent-sdk` | The contract: the `Plugin` trait, the registry, every trait a plugin can implement, and the wire types. |
+| `servo-agent-protocol` | The messages that the processes of Servo send each other, and the events in a log. |
+| `servo-agent-plugin-sdk` | The contract: the `Plugin` trait, the registry, and every trait a plugin can implement. It re-exports the messages. |
+| `servo-agent-sdk` | The types for [an agent in a program of your own](/reference/programmatic-agents/). No plugin uses it. |
 | `servo-agent-core` | The host: the agent loop, sessions, the command runtime, the system prompt, the built-in provider APIs, and the executor without a sandbox. |
 | `servo-agent-plugin-<name>` | One [built-in plugin](/reference/built-in-plugins/) each, such as `servo-agent-plugin-jobs`. |
 | `servo-agent-tui` | The terminal interface, which is a plugin too. |
 | `servo-agent` | The `servo` binary. It links the core and the plugins, and holds the list of what to load. |
 
-`servo-agent-sdk` has the MIT license. The other crates have the FSL-1.1-MIT license.
+The protocol and the two SDKs have the MIT license. The other crates have the FSL-1.1-MIT license.
 
 ### Who depends on whom
 
 ```text
 servo-agent ──┬── servo-agent-core ───────────┐
-              ├── servo-agent-tui ────────────┼── servo-agent-sdk
-              └── servo-agent-plugin-<name> ──┘
+              ├── servo-agent-tui ────────────┼── servo-agent-plugin-sdk ──┐
+              └── servo-agent-plugin-<name> ──┘                            ├── servo-agent-protocol
+                                              servo-agent-sdk ─────────────┘
 ```
 
-- A plugin depends only on `servo-agent-sdk`. It cannot reach into the core or another plugin,
+- A plugin depends only on `servo-agent-plugin-sdk`. It cannot reach into the core or another plugin,
   and `task deps:rule` fails a build where one does.
 - The core knows no plugin by name. It is given a list and loads it.
 - Only the binary knows both sides, so that is where a build is put together.
@@ -122,7 +125,7 @@ The [registry reference](/reference/plugin-sdk/registration/#registry) has the m
 | A new way to use a session | A frontend that drives sessions through `Sessions`. |
 | A model service with an API of its own | A provider factory. |
 | A different sandbox | An executor factory. |
-| A type that both sides of the contract use | A type in `servo-agent-sdk`. |
+| A type that both sides of the contract use | A type in `servo-agent-plugin-sdk`. |
 
 The agent loop, the `bash` tool, and the conversation itself stay in the core.
 
@@ -199,7 +202,7 @@ Two cases are not errors:
 
 ## Related
 
-- [Servo SDK](/reference/plugin-sdk/), and [Registration](/reference/plugin-sdk/registration/) for the manifest and the registry
+- [Servo Plugin SDK](/reference/plugin-sdk/), and [Registration](/reference/plugin-sdk/registration/) for the manifest and the registry
 - [Harness Built-ins](/reference/built-in-plugins/)
 - [Agentic Loop](/reference/architecture/agent-loop/)
 - [How Plugins Fit Together](/docs/understand/plugins-and-extensions/)

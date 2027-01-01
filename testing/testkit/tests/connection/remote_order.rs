@@ -1,7 +1,9 @@
 //! What reaches the host in the order it was given, and what is known once a call returns.
 
 use servo_agent_core::connection::RemoteSession;
-use servo_agent_sdk::{Attachment, Input, PermissionMode, SessionDriver as _, SessionRef as _};
+use servo_agent_plugin_sdk::{
+    Attachment, Input, PermissionMode, SessionDriver as _, SessionRef as _,
+};
 
 use super::scripted::{Scripted, answer, tell};
 use super::*;

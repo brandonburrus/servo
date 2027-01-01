@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{GitHubMethod, GitHubProblem, GitHubRefusal, GitHubWriter};
+use servo_agent_plugin_sdk::{GitHubMethod, GitHubProblem, GitHubRefusal, GitHubWriter};
 
 use crate::pull::line;
 

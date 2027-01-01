@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::Deserialize;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ClosedFiles, ContextSources, Error, Manifest, Plugin, PluginConfig, Registry, Result,
 };
 
@@ -144,7 +144,7 @@ impl Plugin for ContextFiles {
 
     #[cfg(feature = "schema")]
     fn config_schema(&self) -> Option<serde_json::Value> {
-        Some(servo_agent_sdk::settings_schema::<Settings>())
+        Some(servo_agent_plugin_sdk::settings_schema::<Settings>())
     }
 }
 

@@ -1,7 +1,7 @@
 //! The agents of a session in another process, held as those of any other session are.
 
 use servo_agent_core::connection::RemoteSession;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentInfo, AgentLoad, AgentSent, AgentState, ChildHandle, EventStream, SessionDriver as _,
 };
 

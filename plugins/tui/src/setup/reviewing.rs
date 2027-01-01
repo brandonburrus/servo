@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     OfferedPrice, PermissionMode, ProviderAdmin, ProviderChecked, ProviderChoice, ProviderSetup,
     ReviewerChoice, ReviewerChoices, SetupKey, palette::Role,
 };
@@ -375,7 +375,7 @@ fn sent_to(reviewer: &ReviewerChoice) -> String {
 }
 
 /// Why the second provider could not be added, for the step that says so.
-pub(super) fn could_not(error: &servo_agent_sdk::Error) -> String {
+pub(super) fn could_not(error: &servo_agent_plugin_sdk::Error) -> String {
     format!(
         "Your provider is set up, but the model that checks commands is not. {}",
         text_of(error)

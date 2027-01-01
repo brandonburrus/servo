@@ -2,7 +2,7 @@ use std::fs;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Command, CommandIo, CommandLevel, CommandSpec, Invocation, Manifest, PluginConfig, PriceTable,
     Pricing, Registry, Result as PluginResult, SubmitWhileRunning, TranscriptVerbosity,
 };
@@ -274,7 +274,7 @@ fn approved_project_entries_are_carried_into_the_host_context() {
     let content = ProjectContent::resolve(&sources.cwd).expect("content");
     let store = TrustStore::for_env(&sources.env).expect("a store");
     store.grant(&content).expect("a grant");
-    let hash = servo_agent_sdk::Sha256Hex::new("a".repeat(64));
+    let hash = servo_agent_plugin_sdk::Sha256Hex::new("a".repeat(64));
     store
         .approve(&content, "mcp", "github", &hash)
         .expect("an approval");
@@ -288,7 +288,7 @@ fn approved_project_entries_are_carried_into_the_host_context() {
     assert!(!host.approves(
         "mcp",
         "github",
-        &servo_agent_sdk::Sha256Hex::new("b".repeat(64))
+        &servo_agent_plugin_sdk::Sha256Hex::new("b".repeat(64))
     ));
     assert!(
         !host.approves("mcp", "other", &hash),
@@ -376,7 +376,7 @@ fn priced() -> PriceTable {
 struct PriceSpy(Arc<std::sync::Mutex<Vec<PriceTable>>>);
 
 #[async_trait]
-impl servo_agent_sdk::Plugin for PriceSpy {
+impl servo_agent_plugin_sdk::Plugin for PriceSpy {
     fn manifest(&self) -> Manifest {
         Manifest::new("price_spy", "0.0.0", "records the prices the host gave it")
     }
@@ -785,7 +785,7 @@ fn with_commands(mut prepared: Prepared) -> Prepared {
 struct LeakingProvider;
 
 #[async_trait]
-impl servo_agent_sdk::Plugin for LeakingProvider {
+impl servo_agent_plugin_sdk::Plugin for LeakingProvider {
     fn manifest(&self) -> Manifest {
         Manifest::new("leaking", "0.0.0", "a factory that says too much")
     }
@@ -798,16 +798,16 @@ impl servo_agent_sdk::Plugin for LeakingProvider {
 
 struct LeakingFactory;
 
-impl servo_agent_sdk::ProviderFactory for LeakingFactory {
+impl servo_agent_plugin_sdk::ProviderFactory for LeakingFactory {
     fn api(&self) -> &str {
         "leaking"
     }
 
     fn create(
         &self,
-        endpoint: &servo_agent_sdk::ProviderEndpoint,
+        endpoint: &servo_agent_plugin_sdk::ProviderEndpoint,
         _: &str,
-    ) -> PluginResult<Arc<dyn servo_agent_sdk::Provider>> {
+    ) -> PluginResult<Arc<dyn servo_agent_plugin_sdk::Provider>> {
         Err(SdkError::Invalid(format!(
             "bad client options: {:?} {:?} {:?} {:?}",
             endpoint.base_url, endpoint.api_key, endpoint.headers, endpoint.extra_body
@@ -902,7 +902,7 @@ async fn a_provider_that_cannot_start_does_not_print_the_key_or_a_header() {
 struct Hosts;
 
 #[async_trait]
-impl servo_agent_sdk::Plugin for Hosts {
+impl servo_agent_plugin_sdk::Plugin for Hosts {
     fn manifest(&self) -> Manifest {
         Manifest::new("hosts", "0.0.0", "hosts two commands, for a filter test")
     }
@@ -964,7 +964,7 @@ async fn the_inspected_prompt_is_redacted_like_a_session_prompt() {
 struct PromptLeaker;
 
 #[async_trait]
-impl servo_agent_sdk::Plugin for PromptLeaker {
+impl servo_agent_plugin_sdk::Plugin for PromptLeaker {
     fn manifest(&self) -> Manifest {
         Manifest::new(
             "prompt_leaker",
@@ -983,7 +983,7 @@ impl servo_agent_sdk::Plugin for PromptLeaker {
 struct LeakyPrompt;
 
 #[async_trait::async_trait]
-impl servo_agent_sdk::PromptContribution for LeakyPrompt {
+impl servo_agent_plugin_sdk::PromptContribution for LeakyPrompt {
     fn id(&self) -> &'static str {
         "leak"
     }
@@ -992,8 +992,11 @@ impl servo_agent_sdk::PromptContribution for LeakyPrompt {
         200
     }
 
-    async fn render(&self, _: &servo_agent_sdk::PromptEnv) -> Option<servo_agent_sdk::PromptBlock> {
-        Some(servo_agent_sdk::PromptBlock::new(
+    async fn render(
+        &self,
+        _: &servo_agent_plugin_sdk::PromptEnv,
+    ) -> Option<servo_agent_plugin_sdk::PromptBlock> {
+        Some(servo_agent_plugin_sdk::PromptBlock::new(
             "leaked sk-prompt-secret here",
         ))
     }
@@ -1415,7 +1418,7 @@ fn executor_context_uses_the_active_redaction_boundary() {
     );
     let captured = events.0.lock().expect("capture lock");
     let event = captured.first().expect("a committed event");
-    let servo_agent_sdk::EventPayload::PluginEvent { data, .. } = &event.payload else {
+    let servo_agent_plugin_sdk::EventPayload::PluginEvent { data, .. } = &event.payload else {
         panic!("expected a plugin event, got {:?}", event.payload);
     };
     for field in ["command_id", "reason"] {
@@ -1474,10 +1477,10 @@ fn user_home_falls_back_to_the_account_home_when_home_is_missing_or_empty() {
     assert_eq!(user_home(&explicit), Some(PathBuf::from("/custom/home")));
 }
 
-struct CaptureEvents(std::sync::Mutex<Vec<servo_agent_sdk::Event>>);
+struct CaptureEvents(std::sync::Mutex<Vec<servo_agent_plugin_sdk::Event>>);
 
 impl servo_agent_core::EventSink for CaptureEvents {
-    fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
+    fn write(&self, event: servo_agent_plugin_sdk::Event) -> std::io::Result<()> {
         self.0.lock().expect("capture lock").push(event);
         Ok(())
     }
@@ -1502,7 +1505,8 @@ fn audit_records_redact_the_broker_host_before_committing() {
 
     let captured = events.0.lock().expect("capture lock");
     let event = captured.first().expect("a committed event");
-    let servo_agent_sdk::EventPayload::PluginEvent { plugin, kind, data } = &event.payload else {
+    let servo_agent_plugin_sdk::EventPayload::PluginEvent { plugin, kind, data } = &event.payload
+    else {
         panic!("expected a plugin event, got {:?}", event.payload);
     };
     assert_eq!(plugin, "sandbox");
@@ -1530,7 +1534,7 @@ fn audit_warnings_are_committed_with_the_code_and_redacted() {
 
     let captured = events.0.lock().expect("capture lock");
     let event = captured.first().expect("a committed event");
-    let servo_agent_sdk::EventPayload::Warning {
+    let servo_agent_plugin_sdk::EventPayload::Warning {
         code,
         message,
         hint,
@@ -1549,7 +1553,7 @@ fn audit_warnings_are_committed_with_the_code_and_redacted() {
 #[test]
 fn ask_user_is_visible_only_when_the_surface_can_ask_the_owner() {
     let (_dir, prepared) = configured(&[]);
-    let executor: Arc<dyn servo_agent_sdk::Executor> =
+    let executor: Arc<dyn servo_agent_plugin_sdk::Executor> =
         Arc::new(servo_agent_core::LocalExecutor::new());
 
     let owned = prepared.prompt_for("/work", true);

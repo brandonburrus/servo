@@ -8,7 +8,7 @@ use futures::future::BoxFuture;
 use super::remote::joined;
 use super::*;
 use servo_agent_core::connection::RemoteSession;
-use servo_agent_sdk::{Attachment, Input, SessionDriver as _, TurnId};
+use servo_agent_plugin_sdk::{Attachment, Input, SessionDriver as _, TurnId};
 
 /// A message that does not fit on one line of the connection.
 fn long(text: &str) -> Input {
@@ -60,7 +60,7 @@ fn read(host: &Host) -> Vec<(String, TurnReason)> {
         match payload {
             EventPayload::UserMessage { content, .. } => {
                 let text = content.iter().find_map(|part| match part {
-                    servo_agent_sdk::ContentPart::Text { text } => text.split(' ').next(),
+                    servo_agent_plugin_sdk::ContentPart::Text { text } => text.split(' ').next(),
                     _ => None,
                 });
                 open.push(text.unwrap_or_default().to_owned());

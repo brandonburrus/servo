@@ -1,6 +1,6 @@
 use super::*;
 
-use servo_agent_sdk::palette::Theme;
+use servo_agent_plugin_sdk::palette::Theme;
 
 /// The terminal's sixteen colours, which every theme falls back to.
 fn sixteen() -> Palette {

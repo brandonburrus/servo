@@ -20,7 +20,7 @@ fn google(attempts: impl IntoIterator<Item = Attempt>) -> Run {
     });
     run.session.provider = Arc::clone(&run.provider) as Arc<dyn Provider>;
     run.session
-        .set_context_policy(Arc::new(servo_agent_sdk::EditContextPolicy));
+        .set_context_policy(Arc::new(servo_agent_plugin_sdk::EditContextPolicy));
     run
 }
 
@@ -141,7 +141,7 @@ async fn a_context_drop_in_the_middle_of_a_turn_keeps_the_turns_own_thoughts() {
     let first = run.replies()[0].clone();
     run.session.settings.hooks = vec![pointed(
         "drops",
-        servo_agent_sdk::HookPoint::ToolAfter,
+        servo_agent_plugin_sdk::HookPoint::ToolAfter,
         move |_: &mut TestEvent<'_>| {
             let edit = ContextEdit::new(ContextOp::Drop, vec![first.clone()], None);
             emitter.commit(CommittedPayload::ContextEdit { edit });
@@ -289,7 +289,7 @@ async fn a_message_from_servo_does_not_cost_the_thoughts_before_it() {
     run.say("one").await;
     run.session
         .send_developer_as(
-            servo_agent_sdk::TurnId::from("turn_wake"),
+            servo_agent_plugin_sdk::TurnId::from("turn_wake"),
             "a job settled",
             None,
             &CancellationToken::new(),

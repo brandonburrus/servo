@@ -13,8 +13,8 @@ use std::sync::Mutex;
 use std::thread::JoinHandle;
 
 use servo_agent_core::{ConfigOverride, PluginSet};
-use servo_agent_sdk::signals::SignalWatcher;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::signals::SignalWatcher;
+use servo_agent_plugin_sdk::{
     EmptyResult, Error as SdkError, METHOD_SECRET_RESOLVED, SecretName, SecretOwner,
     SecretResolvedParams, SecretStore, SecretValue,
 };
@@ -55,7 +55,7 @@ pub(crate) fn store_of(set: &PluginSet) -> Result<Arc<dyn SecretStore>, Fail> {
 }
 
 pub(crate) fn store_error(error: SdkError) -> Fail {
-    match servo_agent_sdk::SecretError::try_from(error) {
+    match servo_agent_plugin_sdk::SecretError::try_from(error) {
         Ok(secret) => Fail::new(secret.problem, secret.hint),
         Err(other) => Fail::new(
             format!("the secret store failed: {other}"),
@@ -394,7 +394,7 @@ impl Drop for ActiveEcho {
 /// `stty`, which keeps this process's terminal as its standard input.
 #[cfg(unix)]
 fn stty() -> Option<Process> {
-    servo_agent_sdk::helpers::program::find("stty", std::path::Path::new("/"))
+    servo_agent_plugin_sdk::helpers::program::find("stty", std::path::Path::new("/"))
         .ok()
         .map(Process::new)
 }

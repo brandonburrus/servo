@@ -1,4 +1,4 @@
-use servo_agent_sdk::protocol::TaskState;
+use servo_agent_plugin_sdk::protocol::TaskState;
 
 use super::*;
 use crate::testing::{Owner, Screen, World};
@@ -33,7 +33,7 @@ async fn a_new_session_gets_the_plan_and_the_notes() {
     // The one of the session, since they chose none.
     assert_eq!(new.model.as_deref(), Some("anthropic/opus"));
     assert_eq!(new.cwd, world.handle().cwd());
-    assert_eq!(new.worktree, servo_agent_sdk::WorktreeChoice::Off);
+    assert_eq!(new.worktree, servo_agent_plugin_sdk::WorktreeChoice::Off);
     assert!(new.mode.is_some());
     let first = new.first.unwrap();
     // Only this counts as their words.

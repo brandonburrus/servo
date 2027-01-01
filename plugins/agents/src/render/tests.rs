@@ -1,4 +1,4 @@
-use servo_agent_sdk::{AgentProgram, AgentState, ProgramInfo, ProgramVersion, SpendLimits};
+use servo_agent_plugin_sdk::{AgentProgram, AgentState, ProgramInfo, ProgramVersion, SpendLimits};
 
 use super::*;
 

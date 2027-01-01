@@ -60,7 +60,7 @@ attribution in `servo session inspect --system-prompt` is
 
 ## Related
 
-- [Servo SDK](/reference/plugin-sdk/)
+- [Servo Plugin SDK](/reference/plugin-sdk/)
 - [Registration](/reference/plugin-sdk/registration/)
 
 ## Example
@@ -69,7 +69,7 @@ A block that tells the model where the session workspace is rooted:
 
 ```rust
 use async_trait::async_trait;
-use servo_agent_sdk::{PromptBlock, PromptContribution, PromptEnv};
+use servo_agent_plugin_sdk::{PromptBlock, PromptContribution, PromptEnv};
 
 struct WorkspaceRules;
 

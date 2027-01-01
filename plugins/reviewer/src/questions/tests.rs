@@ -1,4 +1,6 @@
-use servo_agent_sdk::{Answer, EarlierCommand, FlagEntry, OwnerRefusal, ReviewedScript, Said};
+use servo_agent_plugin_sdk::{
+    Answer, EarlierCommand, FlagEntry, OwnerRefusal, ReviewedScript, Said,
+};
 
 use super::*;
 

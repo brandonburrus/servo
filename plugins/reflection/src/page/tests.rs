@@ -1,7 +1,7 @@
 use serde_json::json;
-use servo_agent_sdk::{MemoryBy, MemoryChange, MemoryWhat, SessionId};
+use servo_agent_plugin_sdk::{MemoryBy, MemoryChange, MemoryWhat, SessionId};
 
-use servo_agent_sdk::{BrowserSource as _, Sheet};
+use servo_agent_plugin_sdk::{BrowserSource as _, Sheet};
 
 use super::*;
 use crate::testing::{HOUR, World, drawn, lines, settings, typed};

@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, ExecChild, Executor, ExecutorInfo, FileRule, PathGlob, PermissionAccess,
     PermissionVerdict, Result, SpawnSpec,
 };

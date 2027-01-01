@@ -6,8 +6,8 @@
 //! user's `command` would be. Nothing here touches the network, and the only program
 //! it relies on besides the fixture is `sh`.
 #![cfg(unix)]
-use servo_agent_sdk::host::SecretsSlot;
-use servo_agent_sdk::host::SessionState;
+use servo_agent_plugin_sdk::host::SecretsSlot;
+use servo_agent_plugin_sdk::host::SessionState;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 use servo_agent_plugin_mcp::{Kind, Row, RowStatus, overview, plugin, resolve, tools};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Command, ConfigScope, Confinement, Contributions, EndReason, ExecutorInfo, HostContext,
     Invocation, PluginConfig, ProcessExecutor, ProjectApproval, Registry, SecretsHandle,
     SessionEndAnswer, SessionEndInput, SessionId, SessionInfo, SessionStartAnswer,
@@ -240,7 +240,7 @@ impl Harness {
             .contributions
             .hooks()
             .iter()
-            .find_map(servo_agent_sdk::RegisteredHook::session_start_hook)
+            .find_map(servo_agent_plugin_sdk::RegisteredHook::session_start_hook)
             .expect("the session start hook is registered");
         let (id, info, state) = self.ctx_and_info(cwd);
         let ctx = state.ctx(&id, cwd, "mcp");
@@ -254,7 +254,7 @@ impl Harness {
             .contributions
             .hooks()
             .iter()
-            .find_map(servo_agent_sdk::RegisteredHook::session_end_hook)
+            .find_map(servo_agent_plugin_sdk::RegisteredHook::session_end_hook)
             .expect("the session end hook is registered");
         let (id, info, state) = self.ctx_and_info(cwd);
         let ctx = state.ctx(&id, cwd, "mcp");

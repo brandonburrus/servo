@@ -43,7 +43,7 @@ use servo_agent_core::host::{HostFile, HostFiles, HostRecord, ProgramCopies};
 use servo_agent_e2e::common::harness::{self, WHO, process_of};
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Reply, ToolCall};
-use servo_agent_sdk::protocol::connection::{ClientKind, Hello};
+use servo_agent_plugin_sdk::protocol::connection::{ClientKind, Hello};
 
 /// How long anything may take before it counts as stuck.
 const PATIENCE: Duration = Duration::from_secs(20);

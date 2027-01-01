@@ -11,8 +11,8 @@
 //! and the action keeps what it had, because a surface that will not open over a
 //! typo is a surface the typo cannot be fixed from.
 
-use servo_agent_sdk::helpers::files::Replace;
-use servo_agent_sdk::joined;
+use servo_agent_plugin_sdk::helpers::files::Replace;
+use servo_agent_plugin_sdk::joined;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::ErrorKind;
@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use jsonc_parser::cst::{CstInputValue, CstRootNode};
 use jsonc_parser::{JsonValue, ParseOptions, parse_to_value};
 
-use servo_agent_sdk::Warning;
+use servo_agent_plugin_sdk::Warning;
 
 use crate::keymap::{Context, DEFS, Key, KeyAction, Keymap};
 

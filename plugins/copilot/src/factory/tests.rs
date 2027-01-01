@@ -1,5 +1,5 @@
 use serde_json::json;
-use servo_agent_sdk::protocol::Message;
+use servo_agent_plugin_sdk::protocol::Message;
 
 use super::*;
 use crate::tests::{Standin, asks};

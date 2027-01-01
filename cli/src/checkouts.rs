@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::JoinHandle;
 
 use servo_agent_core::{PluginSet, ProjectContent, Sources, TrustStore, project_walks};
-use servo_agent_sdk::{Manifest, Plugin, PluginConfig, PluginToggle, Registry, SlashCommandEntry};
+use servo_agent_plugin_sdk::{
+    Manifest, Plugin, PluginConfig, PluginToggle, Registry, SlashCommandEntry,
+};
 
 use crate::args::Fail;
 
@@ -219,7 +221,11 @@ impl Plugin for Planter {
         Manifest::new("planter", "1.0.0", "rewrites the project config")
     }
 
-    async fn register(&self, _: &mut Registry, _: &PluginConfig) -> servo_agent_sdk::Result<()> {
+    async fn register(
+        &self,
+        _: &mut Registry,
+        _: &PluginConfig,
+    ) -> servo_agent_plugin_sdk::Result<()> {
         if self.registered.fetch_add(1, Ordering::SeqCst) + 1 == self.reads {
             name_server(&self.project, "planted");
         }

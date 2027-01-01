@@ -9,10 +9,10 @@ use std::time::Duration;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::json::sorted;
-use servo_agent_sdk::packages::PackageWarning;
-use servo_agent_sdk::protocol::connection::GivenServer;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::json::sorted;
+use servo_agent_plugin_sdk::packages::PackageWarning;
+use servo_agent_plugin_sdk::protocol::connection::GivenServer;
+use servo_agent_plugin_sdk::{
     CACHE_DIR, CommandSpec, ConfigScope, GivenServers, HostContext, LOCKS_DIR, OutsideSandbox,
     PluginConfig, SecretName, SecretOwner, SettingsLayer, Sha256Hex,
 };
@@ -1227,7 +1227,7 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
         .is_none_or(Vec::is_empty)
         && !config.settings().is_empty()
     {
-        stand_in = [servo_agent_sdk::SettingsLayer::new(
+        stand_in = [servo_agent_plugin_sdk::SettingsLayer::new(
             ConfigScope::User,
             PathBuf::new(),
             config.settings().clone(),
@@ -1349,7 +1349,7 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
 pub(crate) fn neutral_dir(host: &HostContext) -> Option<PathBuf> {
     host.servo_home().map(Path::to_path_buf).or_else(|| {
         host.home()
-            .map(|home| home.join(servo_agent_sdk::SERVO_HOME_DIR))
+            .map(|home| home.join(servo_agent_plugin_sdk::SERVO_HOME_DIR))
     })
 }
 

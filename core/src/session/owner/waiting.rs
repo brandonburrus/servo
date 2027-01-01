@@ -4,7 +4,7 @@ use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_sdk::{ApprovalId, GrantId, OnAsk, OwnerNeed, PermissionId, QuestionId};
+use servo_agent_plugin_sdk::{ApprovalId, GrantId, OnAsk, OwnerNeed, PermissionId, QuestionId};
 use tokio::sync::oneshot::error::RecvError;
 use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;

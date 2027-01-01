@@ -1,5 +1,5 @@
 use serde_json::json;
-use servo_agent_sdk::RunTerms;
+use servo_agent_plugin_sdk::RunTerms;
 
 use super::*;
 

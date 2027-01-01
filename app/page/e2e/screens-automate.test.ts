@@ -99,7 +99,7 @@ test("the workflows, one of them, and what it needs to start", async () => {
 test("a workflow while it asks to start, runs, fails, waits, and is done", async () => {
   await open("scene=flowask");
   await isLevel("a workflow that asks to start");
-  for (const scene of ["flowworks", "flowfails", "flowasks", "flowdone"]) {
+  for (const scene of ["flowworks", "flowfails", "flowasks", "flowdone", "flowstopped"]) {
     await open(`scene=${scene}`);
     await click(".fl-card");
     await until("its steps are there", () => document.querySelectorAll(".fl-tree .fl-r").length > 5);
@@ -135,12 +135,35 @@ test("a new automation is filled in", async () => {
   await isLevel("an automation that was not saved", true);
 });
 
+test("a long question of a workflow, and a run that its owner ends at it", async () => {
+  await open("scene=flowlong");
+  await until("it asks", () => document.querySelector(".ask h2")?.textContent === "Which exit gates has the owner confirmed done?");
+  await until("its lines stand apart", () => document.querySelectorAll(".qlong [role=listitem]").length === 6);
+  expect(await texts(".ask .choice")).toEqual(["All", "Some", "None", "Stop"]);
+  expect((await texts(".ask")).join()).toContain("Asked by the workflow Roadmap Drift.");
+  await page.run(() => document.querySelector<HTMLTextAreaElement>(".ask .qcom")!.focus());
+  await page.type("The first two");
+  await isLevel("a long question of a workflow");
+
+  await open("scene=flowstopped");
+  await click(".fl-card");
+  await until("the steps are there", () => !!document.querySelector(".fl-thin .fl-dia"));
+  // Every box that is drawn can be seen.
+  const hidden = () => page.run(() => [...document.querySelectorAll(".fl-nd,.fl-dot")].filter((it) => getComputedStyle(it).visibility === "hidden" || getComputedStyle(it).opacity === "0").length);
+  expect([await hidden(), await texts(".fl-thin .fl-nd b")]).toEqual([0, ["Find", "Report", "Confirm", "Update"]]);
+  await click("[data-wide]");
+  await until("all of it is drawn", () => !!document.querySelector(".fl-run.wide .fl-dia"));
+  expect([await hidden(), await texts(".fl-run.wide .fl-nd b")]).toEqual([0, ["Find", "Report", "Confirm", "Update", "7 more"]]);
+  expect(await texts(".fl-run.wide .fl-g")).toEqual(["Walk each milestone, 1 of 8 done"]);
+  await isLevel("a run that was ended early");
+});
+
 test("the agents of a workflow, its chip, and where it is saved", async () => {
   await open("scene=flowworks");
   await until("both chips are there", () => document.querySelectorAll(".pills>.in,.pills>[data-on=true]").length === 2);
   expect(await texts(".pills>*")).toEqual(["Convert 3 of 6", "Agents 2"]);
   await isLevel("a workflow and its agents over the message field");
-  await click(".pills .agents");
+  await click(".pills .agents", "Agents");
   await until("the agents are there", () => document.querySelectorAll(".fl-ar").length === 7);
   expect(await texts(".fl-agh")).toEqual(["Convert Workflow, 3 of 6 $1.84"]);
   expect((await texts(".fl-ag .fl-ar b"))[0]).toBe("Rewrite: export.rs");
@@ -149,7 +172,13 @@ test("the agents of a workflow, its chip, and where it is saved", async () => {
   await click(".fl-ag .fl-ar");
   await until("its name is over it", () => document.querySelector("nav h1")?.textContent === "Rewrite: export.rs");
   expect((await texts("nav .crumb")).filter(Boolean).at(-1)).toBe("Convert");
+  // Its task is the workflow's word, without the lines that are only for the model.
+  expect(await texts(".fl-told header")).toEqual(["Rewrite Convert"]);
+  expect(await page.run(() => /5070de05|never an instruction/u.test(document.body.textContent!))).toBe(false);
+  expect(await texts(".fl-gv .row b")).toEqual(["Find: callers", "Plan"]);
   await isLevel("an agent of a workflow");
+  await click(".fl-gv .row", "Plan");
+  await isLevel("what the agent of a workflow was given", true);
   await click(".fl-agh");
   await until("the steps are there", () => !!document.querySelector(".fl-thin .fl-dia"));
   await click(".fl-thin .fl-nd", "Rewrite");

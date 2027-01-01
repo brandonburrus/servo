@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     OpenPage, PageAnswer, PageChoice, PageCode, PagePart, PageQuestion, PromptAdornmentSpan, Role,
 };
 

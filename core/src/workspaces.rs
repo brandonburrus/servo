@@ -10,7 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{WORKSPACES_FILE, lock_beside};
+use servo_agent_plugin_sdk::{WORKSPACES_FILE, lock_beside};
 
 use crate::durable::{LOCK_HELD_HINT, LOCK_PATIENCE, atomic_write, lock_exclusive, open_private};
 

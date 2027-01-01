@@ -1,6 +1,6 @@
 //! The question which model the critic asks.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ModelOffers, OfferedModel, OffersState, ProviderOffers, QuestionReply, QuestionRequest,
     Unusable,
 };

@@ -2,7 +2,7 @@ use super::*;
 use crate::testing::eventually;
 use crate::testing::server::Fixture;
 use rmcp::ServiceExt;
-use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
+use servo_agent_plugin_sdk::{SessionDriver, SessionOps, SessionRef};
 use tokio::time::Instant;
 
 fn quiet_fixture() -> Fixture {
@@ -182,8 +182,8 @@ impl Answers {
 
 #[async_trait::async_trait]
 impl SessionRef for Answers {
-    fn id(&self) -> servo_agent_sdk::SessionId {
-        servo_agent_sdk::SessionId::new("answers")
+    fn id(&self) -> servo_agent_plugin_sdk::SessionId {
+        servo_agent_plugin_sdk::SessionId::new("answers")
     }
 
     fn depth(&self) -> u8 {
@@ -195,9 +195,9 @@ impl SessionRef for Answers {
 impl SessionOps for Answers {
     async fn spawn(
         &self,
-        _: servo_agent_sdk::ChildSpec,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::Spawned> {
-        Err(servo_agent_sdk::Error::Other("no children".into()))
+        _: servo_agent_plugin_sdk::ChildSpec,
+    ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::Spawned> {
+        Err(servo_agent_plugin_sdk::Error::Other("no children".into()))
     }
 
     async fn elicit(&self, request: ElicitationRequest) -> ElicitationOutcome {
@@ -211,38 +211,45 @@ impl SessionOps for Answers {
 
 #[async_trait::async_trait]
 impl SessionDriver for Answers {
-    async fn ask(&self, _: &str) -> servo_agent_sdk::Result<String> {
-        Err(servo_agent_sdk::Error::Other("no tasks".into()))
+    async fn ask(&self, _: &str) -> servo_agent_plugin_sdk::Result<String> {
+        Err(servo_agent_plugin_sdk::Error::Other("no tasks".into()))
     }
 
     async fn send(
         &self,
-        _: servo_agent_sdk::Input,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::TurnId> {
-        Err(servo_agent_sdk::Error::Other("no input".into()))
+        _: servo_agent_plugin_sdk::Input,
+    ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::TurnId> {
+        Err(servo_agent_plugin_sdk::Error::Other("no input".into()))
     }
 
     async fn subscribe(
         &self,
         _: Option<u64>,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::EventStream> {
-        Err(servo_agent_sdk::Error::Other("no stream".into()))
+    ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::EventStream> {
+        Err(servo_agent_plugin_sdk::Error::Other("no stream".into()))
     }
 
-    async fn snapshot(&self) -> servo_agent_sdk::Result<servo_agent_sdk::SessionSnapshot> {
-        Ok(servo_agent_sdk::SessionSnapshot::default())
+    async fn snapshot(
+        &self,
+    ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::SessionSnapshot> {
+        Ok(servo_agent_plugin_sdk::SessionSnapshot::default())
     }
 
-    async fn interrupt(&self) -> servo_agent_sdk::Result<()> {
+    async fn interrupt(&self) -> servo_agent_plugin_sdk::Result<()> {
         Ok(())
     }
 
-    async fn wait_idle(&self) -> servo_agent_sdk::Result<servo_agent_sdk::TurnOutcome> {
-        Err(servo_agent_sdk::Error::Other("no turns".into()))
+    async fn wait_idle(
+        &self,
+    ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::TurnOutcome> {
+        Err(servo_agent_plugin_sdk::Error::Other("no turns".into()))
     }
 
-    async fn set_model(&self, _: &str) -> servo_agent_sdk::Result<servo_agent_sdk::ModelInfo> {
-        Err(servo_agent_sdk::Error::Other("one model".into()))
+    async fn set_model(
+        &self,
+        _: &str,
+    ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::ModelInfo> {
+        Err(servo_agent_plugin_sdk::Error::Other("one model".into()))
     }
 }
 

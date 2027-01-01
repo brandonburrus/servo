@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use serde_json::json;
-use servo_agent_sdk::{Contributions, Error, HostContext, NarrowCheck, PromptEnv};
+use servo_agent_plugin_sdk::{Contributions, Error, HostContext, NarrowCheck, PromptEnv};
 
 use super::*;
 use crate::testing::config;
@@ -235,7 +235,7 @@ fn a_whole_run_can_be_set_up_from_a_definition() {
     assert!(
         spec.read_only
             && spec.allow_unenforced_read_only
-            && spec.workspace == servo_agent_sdk::AgentWorkspace::Given
+            && spec.workspace == servo_agent_plugin_sdk::AgentWorkspace::Given
     );
     assert!(spec.commands.allows("skill") && !spec.commands.allows("agent"));
     assert_eq!(spec.limits.requests, Some(7));

@@ -1,4 +1,4 @@
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalDecision, ApprovalId, AssistantBlock, Attachment, CallId, CommittedPayload, Escalation,
     Event, FinishReason, MsgId, PermissionAnswer, PermissionCause, PermissionId, PermissionItem,
     PermissionMode, PermissionVerdict, SubmitWhileRunning, TurnId, Usage,
@@ -184,7 +184,7 @@ async fn what_is_said_next_is_followed() {
     tree.commit(CommittedPayload::UserMessage {
         keyed: Vec::new(),
         msg_id: MsgId::from("later"),
-        content: vec![servo_agent_sdk::ContentPart::Text {
+        content: vec![servo_agent_plugin_sdk::ContentPart::Text {
             text: "And the signup route".to_owned(),
         }],
         steered: false,
@@ -201,7 +201,7 @@ async fn a_message_that_waits_for_the_turn_is_shown_above_the_field() {
     *tree.queue.lock().expect("not poisoned") = Some(FakeQueue::default());
     tree.turn.send_replace(true);
     let mut surface = Surface::at(&tree).await;
-    tree.hears_from_elsewhere(servo_agent_sdk::Input::new("then the signup route"));
+    tree.hears_from_elsewhere(servo_agent_plugin_sdk::Input::new("then the signup route"));
     surface.sees("then the signup route").await;
 }
 

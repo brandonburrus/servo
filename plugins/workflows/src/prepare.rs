@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CACHE_DIR, CancellationToken, LOCKS_DIR, LineOutcome, LineRan, PluginLine, SessionOps,
 };
 use sha2::{Digest as _, Sha256};

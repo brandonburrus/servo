@@ -2,7 +2,7 @@
 //! nothing of its instructions.
 
 use async_trait::async_trait;
-use servo_agent_sdk::{PromptBlock, PromptContribution, PromptEntry, PromptEnv};
+use servo_agent_plugin_sdk::{PromptBlock, PromptContribution, PromptEntry, PromptEnv};
 
 use crate::catalog::Catalog;
 use crate::skill::one_line;

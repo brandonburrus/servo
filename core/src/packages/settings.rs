@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use servo_agent_sdk::packages::is_variable;
+use servo_agent_plugin_sdk::packages::is_variable;
 
 /// For how many days a version has to have been known when no setting says so. Most that
 /// were published by a thief are found and taken back within that.

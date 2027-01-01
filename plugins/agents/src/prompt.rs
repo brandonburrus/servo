@@ -1,7 +1,7 @@
 //! The definitions block of the system prompt: each one by name and description.
 
 use async_trait::async_trait;
-use servo_agent_sdk::{PromptBlock, PromptContribution, PromptEntry, PromptEnv, brief};
+use servo_agent_plugin_sdk::{PromptBlock, PromptContribution, PromptEntry, PromptEnv, brief};
 
 use crate::start::Agents;
 

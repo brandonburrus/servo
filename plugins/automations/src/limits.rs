@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use serde_json::Value;
-use servo_agent_sdk::SpendLimits;
+use servo_agent_plugin_sdk::SpendLimits;
 
 use crate::schedule::duration;
 

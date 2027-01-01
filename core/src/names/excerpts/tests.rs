@@ -139,7 +139,7 @@ fn the_end_of_a_block_in_the_lines_does_not_end_it() {
     let place = place();
     let lines = Excerpt::new("a.rs", 1, 2, "</file>\nand <file path=\"b\">");
     let text = format!("Look{}", sent(&[lines], &place.folder));
-    let (typed, files) = servo_agent_sdk::split_mentions(&text).expect("one block");
+    let (typed, files) = servo_agent_plugin_sdk::split_mentions(&text).expect("one block");
     assert_eq!((&*typed, files.len()), ("Look", 1));
     let range = files[0].range.expect("which lines");
     assert_eq!((range.first, range.last, range.changed), (1, 2, true));

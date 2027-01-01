@@ -4,7 +4,7 @@ description: "The SDK Error enum, retry classification, and how plugin errors be
 order: 70
 ---
 
-Plugins return `servo_agent_sdk::Error` from fallible SDK calls. The variant
+Plugins return `servo_agent_plugin_sdk::Error` from fallible SDK calls. The variant
 tells callers whether a failure is retryable and how the host reports it.
 
 ## Errors
@@ -91,7 +91,7 @@ emits `plugin.error`.
 
 ## Related
 
-- [Servo SDK](/reference/plugin-sdk/)
+- [Servo Plugin SDK](/reference/plugin-sdk/)
 - [Hooks](/reference/plugin-sdk/hooks/)
 - [Commands](/reference/plugin-sdk/commands/)
 
@@ -100,7 +100,7 @@ emits `plugin.error`.
 Validate an optional numeric argument with `Error::Invalid`:
 
 ```rust
-use servo_agent_sdk::{Error, Result};
+use servo_agent_plugin_sdk::{Error, Result};
 
 fn parse_limit(raw: Option<&str>) -> Result<u32> {
     let raw = raw.ok_or_else(|| Error::Invalid("limit needs a number".to_owned()))?;

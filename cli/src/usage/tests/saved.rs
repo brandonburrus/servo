@@ -138,11 +138,11 @@ fn next_seq(text: &str) -> u64 {
         + 1
 }
 
-fn every_id(store: &SessionStore) -> Vec<servo_agent_sdk::SessionId> {
+fn every_id(store: &SessionStore) -> Vec<servo_agent_plugin_sdk::SessionId> {
     let mut ids: Vec<_> = fs::read_dir(store.root())
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .map(servo_agent_sdk::SessionId::from)
+        .map(servo_agent_plugin_sdk::SessionId::from)
         .collect();
     ids.sort_by(|a, b| a.as_str().cmp(b.as_str()));
     ids
@@ -165,7 +165,7 @@ fn remove_saved(store: &SessionStore) {
             store
                 .dir(&id)
                 .unwrap()
-                .join(servo_agent_sdk::SESSION_USAGE_FILE),
+                .join(servo_agent_plugin_sdk::SESSION_USAGE_FILE),
         );
     }
 }
@@ -177,7 +177,7 @@ fn saved_count(store: &SessionStore) -> usize {
             store
                 .dir(id)
                 .unwrap()
-                .join(servo_agent_sdk::SESSION_USAGE_FILE)
+                .join(servo_agent_plugin_sdk::SESSION_USAGE_FILE)
                 .exists()
         })
         .count()
@@ -260,11 +260,11 @@ fn every_figure_is_the_same_from_saved_usage_as_from_the_log() {
     // Opening a session whose log has not changed keeps its summary, and the report
     // still agrees.
     store
-        .open(&servo_agent_sdk::SessionId::from("01EVERY"))
+        .open(&servo_agent_plugin_sdk::SessionId::from("01EVERY"))
         .unwrap();
     let dir = store.root().join("01EVERY");
     assert!(
-        servo_agent_sdk::usage_file::read_for(&dir, &dir.join(EVENTS_FILE)).is_some(),
+        servo_agent_plugin_sdk::usage_file::read_for(&dir, &dir.join(EVENTS_FILE)).is_some(),
         "opening a session keeps the summary that describes its log"
     );
     assert_eq!(outputs(&store)[0], log_only[0]);
@@ -337,7 +337,7 @@ fn a_break_in_saved_usage_falls_back_to_the_log() {
     let path = store
         .root()
         .join("01EVERY")
-        .join(servo_agent_sdk::SESSION_USAGE_FILE);
+        .join(servo_agent_plugin_sdk::SESSION_USAGE_FILE);
     fs::write(&path, b"not json").unwrap();
     assert_eq!(outputs(&store), expected);
     let text = fs::read_to_string(&path);
@@ -375,7 +375,7 @@ fn usage_stays_the_same_after_a_session_is_deleted() {
     save_all(&store);
     for id in ["01EVERY", "01FORK", "01RESUMED"] {
         let locked = store
-            .lock_only(&servo_agent_sdk::SessionId::from(id))
+            .lock_only(&servo_agent_plugin_sdk::SessionId::from(id))
             .unwrap();
         assert!(store.remove(locked).unwrap().is_none());
     }
@@ -409,17 +409,20 @@ fn the_first_report_leaves_saved_usage_for_the_next() {
 fn a_report_leaves_no_summary_for_an_open_session_until_it_closes() {
     let (_home, store) = store_with(&[]);
     fixtures(&store);
-    let id = servo_agent_sdk::SessionId::from("01EVERY");
+    let id = servo_agent_plugin_sdk::SessionId::from("01EVERY");
     let held = store.lock_only(&id).unwrap();
 
     let first = said(&store, &priced(), None, None, true).stdout;
     let dir = store.root().join("01EVERY");
-    assert!(!dir.join(servo_agent_sdk::SESSION_USAGE_FILE).exists());
+    assert!(
+        !dir.join(servo_agent_plugin_sdk::SESSION_USAGE_FILE)
+            .exists()
+    );
     drop(held);
 
     let second = said(&store, &priced(), None, None, true).stdout;
     assert_eq!(second, first);
-    assert!(servo_agent_sdk::usage_file::read_for(&dir, &dir.join(EVENTS_FILE)).is_some());
+    assert!(servo_agent_plugin_sdk::usage_file::read_for(&dir, &dir.join(EVENTS_FILE)).is_some());
 }
 
 #[test]
@@ -431,7 +434,7 @@ fn a_report_still_prints_when_the_summary_cannot_be_written() {
         store
             .root()
             .join("01EVERY")
-            .join(servo_agent_sdk::LOCK_FILE),
+            .join(servo_agent_plugin_sdk::LOCK_FILE),
     )
     .unwrap();
 
@@ -444,7 +447,7 @@ fn a_report_still_prints_when_the_summary_cannot_be_written() {
         !store
             .root()
             .join("01EVERY")
-            .join(servo_agent_sdk::SESSION_USAGE_FILE)
+            .join(servo_agent_plugin_sdk::SESSION_USAGE_FILE)
             .exists()
     );
 }
@@ -462,7 +465,7 @@ fn two_reports_over_a_killed_session_agree() {
 
     let first = said(&store, &priced(), None, None, true).stdout;
     let dir = store.root().join("01KILL");
-    let saved = servo_agent_sdk::usage_file::read_for(&dir, &dir.join(EVENTS_FILE))
+    let saved = servo_agent_plugin_sdk::usage_file::read_for(&dir, &dir.join(EVENTS_FILE))
         .expect("the report left a summary");
     assert_eq!(saved.requests.len(), 1);
     assert!(!saved.requests[0].estimated);
@@ -480,7 +483,7 @@ fn the_first_report_leaves_an_empty_summary_for_a_session_that_sent_nothing() {
 
     let first = said(&store, &priced(), None, None, true).stdout;
     let dir = store.root().join("01EMPTY");
-    let saved = servo_agent_sdk::usage_file::read_for(&dir, &dir.join(EVENTS_FILE))
+    let saved = servo_agent_plugin_sdk::usage_file::read_for(&dir, &dir.join(EVENTS_FILE))
         .expect("the first report saved an empty summary");
     assert!(saved.requests.is_empty());
     assert_eq!(said(&store, &priced(), None, None, true).stdout, first);

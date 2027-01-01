@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use brush_parser::ast::{self, SourceLocation as _};
 use brush_parser::{ParserOptions, SourceSpan, Token, parse_tokens, uncached_tokenize_str};
-use servo_agent_sdk::{PermissionAccess, resolve_links};
+use servo_agent_plugin_sdk::{PermissionAccess, resolve_links};
 
 use super::charset;
 use super::line::{LineCommand, LineInput, Places, Reading, Redirect, Span, Text, Word};

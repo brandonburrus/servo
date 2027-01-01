@@ -11,9 +11,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use servo_agent_sdk::counts_as_request;
-use servo_agent_sdk::kept::{KeptRequest, KeptUsage, Rounds};
-use servo_agent_sdk::protocol::{
+use servo_agent_plugin_sdk::counts_as_request;
+use servo_agent_plugin_sdk::kept::{KeptRequest, KeptUsage, Rounds};
+use servo_agent_plugin_sdk::protocol::{
     CacheTtl, EVENT_SCHEMA_VERSION, Event, EventPayload, Logged, ReqId, TurnId, Usage,
 };
 
@@ -127,9 +127,9 @@ impl LedgerError {
 /// directory named for the session id under `<servo_home>/sessions`.
 pub(crate) fn log_path(servo_home: &Path, session_id: &str) -> PathBuf {
     servo_home
-        .join(servo_agent_sdk::SESSIONS_DIR)
+        .join(servo_agent_plugin_sdk::SESSIONS_DIR)
         .join(session_id)
-        .join(servo_agent_sdk::EVENTS_FILE)
+        .join(servo_agent_plugin_sdk::EVENTS_FILE)
 }
 
 /// Read the log at `path`.
@@ -154,7 +154,7 @@ pub(crate) fn read_with(
     mut beside: impl FnMut(&Ledger, Line<'_>) -> Result<(), LedgerError>,
 ) -> Result<Ledger, LedgerError> {
     let mut parser = Parser::new();
-    let visited = servo_agent_sdk::visit_committed(path, |number, bytes| {
+    let visited = servo_agent_plugin_sdk::visit_committed(path, |number, bytes| {
         let kind = parser.accept(number, bytes)?;
         beside(
             &parser.ledger,
@@ -167,25 +167,25 @@ pub(crate) fn read_with(
     });
     match visited {
         Ok(()) => parser.finish(),
-        Err(servo_agent_sdk::LogReadError::Io(error)) => Err(LedgerError::Io(error)),
-        Err(servo_agent_sdk::LogReadError::Link(_)) => Err(LedgerError::Link),
-        Err(servo_agent_sdk::LogReadError::NewerLog {
+        Err(servo_agent_plugin_sdk::LogReadError::Io(error)) => Err(LedgerError::Io(error)),
+        Err(servo_agent_plugin_sdk::LogReadError::Link(_)) => Err(LedgerError::Link),
+        Err(servo_agent_plugin_sdk::LogReadError::NewerLog {
             schema_version,
             written_by,
         }) => Err(LedgerError::NewerLog {
             schema_version,
             written_by,
         }),
-        Err(servo_agent_sdk::LogReadError::UnsupportedSchema { schema_version }) => {
+        Err(servo_agent_plugin_sdk::LogReadError::UnsupportedSchema { schema_version }) => {
             Err(LedgerError::Line {
                 line: 1,
                 reason: format!("unsupported event schema version {schema_version}"),
             })
         }
-        Err(servo_agent_sdk::LogReadError::Corrupt { line, reason }) => {
+        Err(servo_agent_plugin_sdk::LogReadError::Corrupt { line, reason }) => {
             Err(LedgerError::Line { line, reason })
         }
-        Err(servo_agent_sdk::LogReadError::Visitor(error)) => Err(error),
+        Err(servo_agent_plugin_sdk::LogReadError::Visitor(error)) => Err(error),
         // A failure the SDK names later still leaves the spend uncounted, so it
         // is reported in the reader's own words rather than read past.
         Err(other) => Err(LedgerError::Io(io::Error::other(other.to_string()))),
@@ -217,7 +217,7 @@ fn parse_reader<R: io::BufRead>(mut reader: R) -> Result<Ledger, LedgerError> {
         }
         line.pop();
         index += 1;
-        match servo_agent_sdk::protocol::log_schema(&line) {
+        match servo_agent_plugin_sdk::protocol::log_schema(&line) {
             Ok(Some(schema)) if schema.version > EVENT_SCHEMA_VERSION => {
                 return Err(LedgerError::NewerLog {
                     schema_version: schema.version,
@@ -225,7 +225,7 @@ fn parse_reader<R: io::BufRead>(mut reader: R) -> Result<Ledger, LedgerError> {
                 });
             }
             Ok(Some(schema))
-                if schema.version < servo_agent_sdk::protocol::MIN_EVENT_SCHEMA_VERSION =>
+                if schema.version < servo_agent_plugin_sdk::protocol::MIN_EVENT_SCHEMA_VERSION =>
             {
                 return Err(LedgerError::Line {
                     line: index,

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use servo_agent_sdk::{PermissionMode, RunItem, SessionId};
+use servo_agent_plugin_sdk::{PermissionMode, RunItem, SessionId};
 
 use super::{Asking, Automation, GoesTo, Missed, Tell, check_name};
 use crate::limits::Limits;

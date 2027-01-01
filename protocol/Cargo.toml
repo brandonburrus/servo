@@ -1,0 +1,39 @@
+[package]
+name = "servo-agent-protocol"
+description = "The messages that Servo's processes speak with each other"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = true
+license = "MIT"
+keywords = ["servo", "agent", "protocol", "json-rpc", "ai"]
+categories = ["api-bindings", "development-tools"]
+
+[features]
+# Reading and writing messages as lines over a Tokio stream.
+framing = ["dep:tokio"]
+# Derives JSON Schema for the wire types. Off by default so plugins do not pay for
+# schemars; the contract snapshot test enables it, and so does a plugin's `schema`
+# feature.
+schema = ["dep:schemars"]
+
+[dependencies]
+memchr.workspace = true
+schemars = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, optional = true, features = ["io-util"] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "rt"] }
+
+[lints]
+workspace = true

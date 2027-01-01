@@ -12,8 +12,8 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use servo_agent_sdk::helpers::files::read_json;
-use servo_agent_sdk::{RunHost, RunItem, SessionId};
+use servo_agent_plugin_sdk::helpers::files::read_json;
+use servo_agent_plugin_sdk::{RunHost, RunItem, SessionId};
 
 use self::github::Watch;
 use self::script::{Script, Scripts};

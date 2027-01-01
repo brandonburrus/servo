@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::protocol::rpc::WriteAgent;
-use servo_agent_sdk::{AgentDraft, AgentSources, KnownAgent, SpendLimits};
+use servo_agent_plugin_sdk::protocol::rpc::WriteAgent;
+use servo_agent_plugin_sdk::{AgentDraft, AgentSources, KnownAgent, SpendLimits};
 
 use crate::catalog::{discover, files, open};
 use crate::definition::{Definition, parse};

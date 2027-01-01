@@ -1,11 +1,11 @@
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::palette::Theme;
-use servo_agent_sdk::protocol::{QuestionLine, QuestionPage, QuestionSection};
-use servo_agent_sdk::{PageField, PagePreview};
+use servo_agent_plugin_sdk::palette::Theme;
+use servo_agent_plugin_sdk::protocol::{QuestionLine, QuestionPage, QuestionSection};
+use servo_agent_plugin_sdk::{PageField, PagePreview};
 
-use servo_agent_sdk::palette::Role;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Role;
+use servo_agent_plugin_sdk::{
     BrowserCell, FormField, FormItem, FormLevel, FormSwitch, PageFilled, PageForm, PagePart,
 };
 

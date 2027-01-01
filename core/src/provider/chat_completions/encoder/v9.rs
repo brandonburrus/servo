@@ -3,7 +3,7 @@
 //! message, since this API takes only text there. No version wrote such a request before.
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{ModelRequest, Result, WireRequest};
+use servo_agent_plugin_sdk::{ModelRequest, Result, WireRequest};
 
 use crate::provider::mark_shared_prompt;
 use crate::provider::order::{Places, each, wire};

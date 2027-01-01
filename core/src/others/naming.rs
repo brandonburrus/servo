@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Completion, CompletionKind, Completions, NameNote, NameSign, NameSource, NamedLine,
     NamedSession, OtherSession, OtherSessions, OtherState, Reference, Result, SessionOps,
     session_note_line,

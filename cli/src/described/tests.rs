@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use servo_agent_sdk::protocol::connection::ServerReached;
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::connection::ServerReached;
+use servo_agent_plugin_sdk::protocol::rpc::{
     DescribedMemory, DescribedShell, DescribedSubagent, SecretKey,
 };
 

@@ -11,7 +11,9 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use servo_agent_sdk::{CallId, Event, EventPayload, QueuedInput, TransientPayload, UnsentInput};
+use servo_agent_plugin_sdk::{
+    CallId, Event, EventPayload, QueuedInput, TransientPayload, UnsentInput,
+};
 use tokio::time::Instant;
 
 use crate::unsettled::OwnerRequest;

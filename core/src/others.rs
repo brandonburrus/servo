@@ -10,10 +10,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::protocol::connection::{
     AnswerEnd, AskSession, ClientKind, Hello, ReadLimits, ReadRule, SessionAnswer,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ASK_PURPOSE, CommittedPayload, Completions, Error, EventPayload, Logged, ModelRef,
     NamedSession, OtherSession, OtherSessions, OthersListed, PathPlaces, PermissionAccess,
     PermissionVerdict, Result, SessionId, WakeOnSession, visit_committed,
@@ -357,11 +357,11 @@ impl Others {
 /// Have a copy of what `seed` and `events` say answer `call`, in one request.
 async fn ask_copy(
     seed: &Seed,
-    events: &[servo_agent_sdk::Event],
+    events: &[servo_agent_plugin_sdk::Event],
     call: &AskSession,
     called: &Arc<AtomicBool>,
 ) -> Result<(AnswerEnd, String)> {
-    use servo_agent_sdk::ReplyEnd;
+    use servo_agent_plugin_sdk::ReplyEnd;
 
     let copy = seed.copy(events, ASK_PURPOSE, Some(Arc::clone(called)))?;
     let answered = copy.ask_detailed(&frame(&call.question, call.again)).await;
@@ -420,7 +420,9 @@ pub(crate) fn limits(
 }
 
 /// Those of `rules` that close something to a read.
-pub fn closing<'a>(rules: impl Iterator<Item = &'a servo_agent_sdk::FileRule>) -> Vec<ReadRule> {
+pub fn closing<'a>(
+    rules: impl Iterator<Item = &'a servo_agent_plugin_sdk::FileRule>,
+) -> Vec<ReadRule> {
     rules
         .filter(|rule| {
             rule.access == PermissionAccess::Read && rule.verdict != PermissionVerdict::Allow
@@ -456,7 +458,7 @@ pub(crate) fn may_be_told(asking: &ReadLimits, there: &ReadLimits) -> Result<()>
 }
 
 /// Refuse to copy a session in which nothing was said.
-fn has_said_something(committed: &[servo_agent_sdk::Event]) -> Result<()> {
+fn has_said_something(committed: &[servo_agent_plugin_sdk::Event]) -> Result<()> {
     match can_be_copied(committed) {
         true => Ok(()),
         false => Err(Error::Invalid(
@@ -478,7 +480,7 @@ fn is_closed(limits: &ReadLimits, folder: &Path, root: &Path, home: Option<&Path
     // A rule names the folder itself, one above it, or whatever is in it.
     let inside = folder.join("x");
     limits.rules.iter().any(|rule| {
-        let glob = servo_agent_sdk::PathGlob::parse(&rule.pattern);
+        let glob = servo_agent_plugin_sdk::PathGlob::parse(&rule.pattern);
         let Ok(glob) = glob.and_then(|glob| glob.resolve(&places)) else {
             return true;
         };

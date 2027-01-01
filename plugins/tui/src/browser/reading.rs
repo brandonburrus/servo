@@ -12,9 +12,9 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::Span;
 use ratatui::widgets::{Clear, Paragraph};
-use servo_agent_sdk::PagePart;
-use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::protocol::{QuestionLine, QuestionPage};
+use servo_agent_plugin_sdk::PagePart;
+use servo_agent_plugin_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::protocol::{QuestionLine, QuestionPage};
 
 use super::lay::{Layout, Read, Strip, Way};
 use super::question::way;

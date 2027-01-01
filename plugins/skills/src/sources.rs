@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::{KnownSkill, SKILL_PARENTS, SkillDraft, SkillSources};
+use servo_agent_plugin_sdk::{KnownSkill, SKILL_PARENTS, SkillDraft, SkillSources};
 
 use crate::catalog::{Skill, discover, read_skill_file};
 use crate::settings::{Dirs, SKILLS_DIR};

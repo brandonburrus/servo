@@ -4,15 +4,15 @@
 //! The ones that act on the session are the `commands` plugin's, which a process with
 //! no terminal links too. Registration is the plugin's job; this is only the list.
 
-use servo_agent_sdk::{CommandActivity, Machine, NewSession, StoredSession, SwitchTo};
+use servo_agent_plugin_sdk::{CommandActivity, Machine, NewSession, StoredSession, SwitchTo};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::palette::Theme;
-use servo_agent_sdk::resume::{self, Named};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Theme;
+use servo_agent_plugin_sdk::resume::{self, Named};
+use servo_agent_plugin_sdk::{
     BuildInfo, CommandDoc, Completion, ConfigAdmin, Error, FrontendServices, HelpTopic, ListFilter,
     ModelNames, NoticeKind, PickItem, Result, SessionHandle, SessionId, SessionMeta, SlashCommand,
     SlashCommandEntry, SlashCommandOptions, ThemeList, Warning,
@@ -678,7 +678,7 @@ async fn keep(services: &dyn FrontendServices, id: &SessionId, kept: bool) -> Re
     let changed = match admin.keep(id, kept).await {
         Ok(changed) => changed,
         Err(error) => {
-            services.warn(&servo_agent_sdk::Warning::new(
+            services.warn(&servo_agent_plugin_sdk::Warning::new(
                 format!("the session could not be changed: {error}"),
                 "check that its folder is writable, then try again",
             ));
@@ -1449,7 +1449,7 @@ impl SlashCommand for Changelog {
             .filter(|version| !version.trim().is_empty());
         let changelog = self.build_info.as_ref().and_then(BuildInfo::changelog);
         let Some(version) = version else {
-            services.warn(&servo_agent_sdk::Warning::new(
+            services.warn(&servo_agent_plugin_sdk::Warning::new(
                 "No changelog is installed: this host did not provide build information.",
                 "run /changelog from the servo binary that embeds the build information",
             ));
@@ -1461,7 +1461,7 @@ impl SlashCommand for Changelog {
         match page {
             Some(page) => services.page(page).await,
             None => {
-                services.warn(&servo_agent_sdk::Warning::new(
+                services.warn(&servo_agent_plugin_sdk::Warning::new(
                     format!(
                         "No changelog is installed for Servo {version}; this build has no \
                          embedded changelog."
@@ -1781,7 +1781,7 @@ pub(crate) fn leaves(line: &str) -> bool {
 /// What a session or a listing wanted said before it is shown, as the warnings
 /// they are. They are bare text, so printing them as Markdown would show them in
 /// the plain voice of a command's output instead of the surface's own.
-fn say_warnings(services: &dyn FrontendServices, warnings: &[servo_agent_sdk::Warning]) {
+fn say_warnings(services: &dyn FrontendServices, warnings: &[servo_agent_plugin_sdk::Warning]) {
     for warning in warnings {
         services.warn(warning);
     }

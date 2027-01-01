@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use servo_agent_sdk::{RunState, RunStatus, SessionId};
+use servo_agent_plugin_sdk::{RunState, RunStatus, SessionId};
 
 use super::*;
 use crate::check::github::tests::given_up;

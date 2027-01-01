@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Allowance, AllowedBy, ApprovalBy, AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, CallId,
     CommandEffect, CommandPreview, CommittedPayload, Denial, FileAccess, FileRule, HookPayload,
     HookPoint, PathGlob, PermissionAccess, PermissionAnswer, PermissionCause, PermissionDecision,
@@ -111,8 +111,8 @@ impl Desk {
         PermissionId::new(self.ids.next("perm"))
     }
 
-    pub(crate) fn next_grant_id(&self) -> servo_agent_sdk::GrantId {
-        servo_agent_sdk::GrantId::new(self.ids.next("grant"))
+    pub(crate) fn next_grant_id(&self) -> servo_agent_plugin_sdk::GrantId {
+        servo_agent_plugin_sdk::GrantId::new(self.ids.next("grant"))
     }
 
     fn record(
@@ -981,7 +981,7 @@ impl Checkpoint {
     async fn ask_about(
         &self,
         caller: &Caller,
-        command: &dyn servo_agent_sdk::Command,
+        command: &dyn servo_agent_plugin_sdk::Command,
         (argv, stdin): (&[String], &[u8]),
         around: Surroundings,
         cancel: &CancellationToken,
@@ -1056,7 +1056,7 @@ pub(crate) struct JobPasses {
 
 impl crate::background::Passes for JobPasses {
     fn web_ports(&self) -> Vec<u16> {
-        servo_agent_sdk::web_ports(self.permissions.servo_home().as_deref())
+        servo_agent_plugin_sdk::web_ports(self.permissions.servo_home().as_deref())
     }
 
     fn by_model(&self, call: &CallId) -> bool {
@@ -1164,7 +1164,7 @@ pub(crate) fn file_access(policy: &Policy, approved: &[FileRule]) -> FileAccess 
 /// ones nothing else settled.
 pub(crate) async fn settle_hosted(
     examined: &mut Examined,
-    hosted: &std::collections::BTreeMap<String, Arc<dyn servo_agent_sdk::Command>>,
+    hosted: &std::collections::BTreeMap<String, Arc<dyn servo_agent_plugin_sdk::Command>>,
     read_only: bool,
     cancel: &CancellationToken,
 ) -> bool {
@@ -1203,7 +1203,7 @@ pub(crate) async fn settle_hosted(
 }
 
 /// Have the owner read what a command says of itself in place of its line, where only the mode
-/// has them asked and the command [wants that](servo_agent_sdk::Command::shows_preview).
+/// has them asked and the command [wants that](servo_agent_plugin_sdk::Command::shows_preview).
 ///
 /// The preview takes the place of `line`, so there can be nothing else on that: whatever it
 /// has beside this command would run on an answer about the command alone. `line` is `None`
@@ -1211,7 +1211,7 @@ pub(crate) async fn settle_hosted(
 async fn show_previews(
     examined: &mut Examined,
     line: Option<&str>,
-    hosted: &std::collections::BTreeMap<String, Arc<dyn servo_agent_sdk::Command>>,
+    hosted: &std::collections::BTreeMap<String, Arc<dyn servo_agent_plugin_sdk::Command>>,
 ) {
     let ([unsettled], [item], [_], None) = (
         examined.unsettled.as_slice(),

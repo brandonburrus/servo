@@ -1,6 +1,6 @@
 //! Deleting a session for good, and the question before it.
 
-use servo_agent_sdk::{Kept, Stays};
+use servo_agent_plugin_sdk::{Kept, Stays};
 
 use super::archiving::goes_to;
 use super::*;

@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::protocol::{PlanItem, PlanTask, TaskChange, TaskState};
+use servo_agent_plugin_sdk::protocol::{PlanItem, PlanTask, TaskChange, TaskState};
 
 use crate::parse::{self, LEVELS, Listed, MOST};
 use crate::words::tasks as counted;

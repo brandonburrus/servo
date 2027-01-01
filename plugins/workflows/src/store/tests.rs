@@ -1,4 +1,4 @@
-use servo_agent_sdk::WorkflowState;
+use servo_agent_plugin_sdk::WorkflowState;
 
 use super::*;
 use crate::testing::{Reply, Stage};

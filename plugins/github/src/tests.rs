@@ -1,6 +1,6 @@
 use super::*;
 use serde_json::json;
-use servo_agent_sdk::{Contributions, HostContext};
+use servo_agent_plugin_sdk::{Contributions, HostContext};
 use std::path::Path;
 
 async fn registered(settings: serde_json::Value, host: HostContext) -> Result<Contributions> {
@@ -65,6 +65,6 @@ fn the_manifest_says_whose_each_setting_is() {
         .iter()
         .map(|rule| (rule.key.as_ref(), rule.check))
         .collect();
-    use servo_agent_sdk::NarrowCheck::{ProjectOnly, UserOnly};
+    use servo_agent_plugin_sdk::NarrowCheck::{ProjectOnly, UserOnly};
     assert_eq!(rules, [("repo", ProjectOnly), ("include_body", UserOnly)]);
 }

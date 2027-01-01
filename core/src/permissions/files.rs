@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     PathGlob, PathMatcher, PathPlaces, PermissionAccess, PermissionCause, PermissionItem,
     PermissionVerdict,
 };

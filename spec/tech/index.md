@@ -19,8 +19,8 @@ the topic that owns the contract you are changing.
 ## Surfaces and extension
 
 * [Surfaces](surfaces.md) - The CLI command surface and the frontend contract: `servo run`, the TUI, and the session host.
-* [Plugin system](plugin-system.md) - Harness plugins and the `servo-agent-sdk` contract they are written against: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it.
-* [Building agents in code](agent-sdk.md) - The part of servo-agent-sdk for building your own agents, in Rust today and in TypeScript and Python later: the types Agent and AgentLoop, what bash can reach in each, opt-in memory, jobs, and subagents, and the developer's own tools.
+* [Plugin system](plugin-system.md) - Harness plugins and the `servo-agent-plugin-sdk` contract they are written against: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it.
+* [Building agents in code](agent-sdk.md) - The crate servo-agent-sdk for building your own agents, in Rust today and in TypeScript and Python later: the types Agent and AgentLoop, what bash can reach in each, opt-in memory, jobs, and subagents, and the developer's own tools.
 * [Agent Plugins](agent-plugins.md) - Support for Agent Plugins, built: installing plugins made for coding agents, in the format of the Agent Plugins specification, Claude Code's, and GitHub Copilot's, their approval and updates, and how their skills, MCP servers, hooks, agents, and commands run.
 * [Other harnesses](other-harnesses.md) - The files of other coding agents: which project files Servo reads beside AGENTS.md, and /import, which copies a person's own setup from six other tools.
 * [MCP client](mcp.md) - The mcp plugin: server configuration and scopes, the mcp-<server> commands, stdio, Streamable HTTP, and legacy SSE connections, OAuth, and the servo mcp and /mcp surfaces.

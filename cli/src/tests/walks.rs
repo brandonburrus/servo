@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CreateOpts, EndReason, Frontend, FrontendHost, FrontendStart, Manifest, Plugin, PluginConfig,
     Registry, Result, ResumeOpts, StartupStep,
 };
@@ -101,7 +101,7 @@ fn at_home(test: &str, body: impl FnOnce(&Path)) {
             "trust": {"deny_behavior": "no_config"},
         });
         write(&home.join("config.json"), &config.to_string());
-        let no_list = home.join(servo_agent_sdk::TRUST_FILES_FILE);
+        let no_list = home.join(servo_agent_plugin_sdk::TRUST_FILES_FILE);
         std::fs::create_dir(no_list).expect("a folder in place of the list");
         body(&home);
     });

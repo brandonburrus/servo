@@ -5,7 +5,7 @@
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::packages::{PackageDialect, PackageEvent, PackageProgram};
+use servo_agent_plugin_sdk::packages::{PackageDialect, PackageEvent, PackageProgram};
 
 use super::contents::Contents;
 use super::standard;

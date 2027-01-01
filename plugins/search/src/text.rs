@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use reqwest::Url;
 use serde_json::{Value, json};
-use servo_agent_sdk::protocol::is_hidden;
+use servo_agent_plugin_sdk::protocol::is_hidden;
 
 use crate::services::Service;
 

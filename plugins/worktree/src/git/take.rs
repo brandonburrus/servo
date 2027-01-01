@@ -11,9 +11,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::changes::AROUND;
-use servo_agent_sdk::changes::git::{self as compare, Problem};
-use servo_agent_sdk::{CURSOR_MCP_FILE, ChangedFile, FileDiff, PROJECT_FILES};
+use servo_agent_plugin_sdk::changes::AROUND;
+use servo_agent_plugin_sdk::changes::git::{self as compare, Problem};
+use servo_agent_plugin_sdk::{CURSOR_MCP_FILE, ChangedFile, FileDiff, PROJECT_FILES};
 
 use super::agent::{FORKS, Repo, Sandbox, Scratch, TAKEN, as_now, quoted, unfinished};
 use super::{Checkout, HEAD_COMMIT, Refusal, checkout_of, reason};

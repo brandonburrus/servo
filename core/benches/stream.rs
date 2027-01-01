@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use servo_agent_core::StoredLog;
-use servo_agent_sdk::SessionId;
+use servo_agent_plugin_sdk::SessionId;
 use tokio_util::sync::CancellationToken;
 
 use common::{Scripted, created, fanout, long_log, resumed};

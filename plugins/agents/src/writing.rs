@@ -5,9 +5,9 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::helpers::front_matter;
-use servo_agent_sdk::protocol::rpc::{AgentText, DefinedAgent, DefinedAgents, WriteAgent};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::front_matter;
+use servo_agent_plugin_sdk::protocol::rpc::{AgentText, DefinedAgent, DefinedAgents, WriteAgent};
+use servo_agent_plugin_sdk::{
     ConfigScope, PluginConfig, Result, Sha256Hex, SpendLimits, Warning, set_yaml_field,
 };
 

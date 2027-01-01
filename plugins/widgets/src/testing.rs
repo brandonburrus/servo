@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::{
     ChildSpec, Error, EventStream, Executor, ExecutorInfo, FrontendServices, Input, ModelInfo,
     NoticeKind, OpenPage, Page, PageAct, PageAnswer, PageContent, PageQuestion, PickItem,
     ProcessExecutor, QuestionReply, QuestionRequest, Result, SessionCtx, SessionDriver,
@@ -382,12 +382,12 @@ pub(crate) fn drawn(page: &Page) -> String {
         let keys: Vec<&str> = row.actions.iter().map(|act| act.label.as_str()).collect();
         let line = format!("{} {}  {}", row.mark.text, row.text, cells.join(" "));
         text.push_str(&format!("\n{} [{}]", line.trim(), keys.join(", ")));
-        for part in sheets.read(at, servo_agent_sdk::Sheet::Details) {
+        for part in sheets.read(at, servo_agent_plugin_sdk::Sheet::Details) {
             match part {
-                servo_agent_sdk::PagePart::Field { name, value, .. } => {
+                servo_agent_plugin_sdk::PagePart::Field { name, value, .. } => {
                     text.push_str(&format!("\n  {name}: {value}"));
                 }
-                servo_agent_sdk::PagePart::Spans { spans } => {
+                servo_agent_plugin_sdk::PagePart::Spans { spans } => {
                     let said: String = spans.into_iter().map(|span| span.text).collect();
                     text.push_str(&format!("\n  {said}"));
                 }
@@ -499,7 +499,7 @@ impl FrontendServices for Screen {
         Err(Error::Invalid("this surface opens no session".to_owned()))
     }
 
-    fn slash_docs(&self) -> Vec<servo_agent_sdk::CommandDoc> {
+    fn slash_docs(&self) -> Vec<servo_agent_plugin_sdk::CommandDoc> {
         Vec::new()
     }
 

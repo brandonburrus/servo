@@ -1,6 +1,6 @@
 use std::process::Command;
 
-use servo_agent_sdk::{ProcessExecutor, ProjectHold};
+use servo_agent_plugin_sdk::{ProcessExecutor, ProjectHold, posture_of};
 use tempfile::TempDir;
 
 use super::*;
@@ -22,8 +22,7 @@ impl Executor for Sandbox {
     }
 
     fn posture(&self) -> SandboxPosture {
-        let mut posture =
-            SandboxPosture::from_executor(&ProcessExecutor::new("test", self.info()), true);
+        let mut posture = posture_of(&ProcessExecutor::new("test", self.info()), true);
         posture.sandboxed = true;
         posture.writable_paths.clone_from(&self.writable);
         posture

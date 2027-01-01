@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use servo_agent_sdk::helpers::front_matter;
-use servo_agent_sdk::{Code, Role, Snippet, SnippetInk as Ink, SnippetReader, SnippetSpan};
+use servo_agent_plugin_sdk::helpers::front_matter;
+use servo_agent_plugin_sdk::{Code, Role, Snippet, SnippetInk as Ink, SnippetReader, SnippetSpan};
 
 use crate::check::check;
 use crate::file::{Step, Workflow, parse};

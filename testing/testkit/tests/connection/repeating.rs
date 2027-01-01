@@ -1,7 +1,7 @@
 //! Messages that their sender named, and what a client reads back of what it sent.
 
-use servo_agent_sdk::protocol::connection::{BLOB_PART_MOST, ReadBlob};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::{BLOB_PART_MOST, ReadBlob};
+use servo_agent_plugin_sdk::{
     Attachment, BlobRef, ContentPart, Delivery, Input, SessionDriver as _, Withdrawal,
 };
 

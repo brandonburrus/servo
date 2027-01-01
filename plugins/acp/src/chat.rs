@@ -11,16 +11,16 @@ use std::time::Duration;
 
 use serde_json::Value;
 use serde_json::value::RawValue;
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::protocol::connection::{
     Answer, AttachmentId, CancelSlash, DropQueued, GivenServer, INVALID_REQUEST, Interrupt, Print,
     RunSlash, SendInput, Sent, SlashEnded, SlashOutcome, SlashState, State, Tell,
 };
-use servo_agent_sdk::protocol::{PlanFacts, QuestionReview};
-use servo_agent_sdk::view::{
+use servo_agent_plugin_sdk::protocol::{PlanFacts, QuestionReview};
+use servo_agent_plugin_sdk::view::{
     Block, BlockId, BlockKind, BlockState, CommandState, FailureBlock, GrantBlock, PermissionBlock,
     QuestionBlock, SandboxBlock, TurnEndBlock, ViewQueue, ViewRemoved, ViewText,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CallId, QuestionReply, RpcError, SubmitParams, TurnId, TurnReason, WarnParams,
 };
 use tokio::sync::oneshot;

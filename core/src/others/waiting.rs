@@ -6,8 +6,8 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::time::Duration;
 
-use servo_agent_sdk::protocol::connection::{SessionReply, SessionWaited, WaitForSession};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::{SessionReply, SessionWaited, WaitForSession};
+use servo_agent_plugin_sdk::{
     ContentPart, Error, Result, SENT_BY, SessionEnd, SessionId, SessionWait, WakeOnSession,
     WakeTrigger, readable_time,
 };

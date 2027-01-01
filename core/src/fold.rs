@@ -6,18 +6,18 @@
 //! `spec/tech/protocols.md`; anything the log does not answer is absent on
 //! purpose rather than guessed.
 
-use servo_agent_sdk::TextBlock;
+use servo_agent_plugin_sdk::TextBlock;
 use std::collections::BTreeMap;
 
 use crate::provider::thinking_rule;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AssistantBlock, CallId, ContentPart, Event, Message, MsgId, ReasoningEcho, ReasoningField,
     SessionSnapshot,
 };
 
-pub use servo_agent_sdk::tool_result_text;
+pub use servo_agent_plugin_sdk::tool_result_text;
 #[allow(unused_imports)]
-pub(crate) use servo_agent_sdk::{neutralised, safe_string, shell_message_text};
+pub(crate) use servo_agent_plugin_sdk::{neutralised, safe_string, shell_message_text};
 
 /// One message an edit can name, with what it adds to the transcript.
 pub(crate) struct Sized {
@@ -176,12 +176,12 @@ pub(crate) fn sized<'a>(
 
 /// Fold the committed log into a snapshot.
 ///
-/// The rules live in the SDK's [`servo_agent_sdk::Transcript`], the same
+/// The rules live in the SDK's [`servo_agent_plugin_sdk::Transcript`], the same
 /// reducer a live session and every frontend use; this wrapper only keeps the
 /// core's existing signature.
 #[must_use]
 pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
-    servo_agent_sdk::Transcript::from_events(events).into_snapshot()
+    servo_agent_plugin_sdk::Transcript::from_events(events).into_snapshot()
 }
 
 #[cfg(test)]

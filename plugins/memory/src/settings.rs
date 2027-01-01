@@ -1,7 +1,7 @@
 //! `memory` in the config.
 
 use serde::Deserialize;
-use servo_agent_sdk::{PluginConfig, Result};
+use servo_agent_plugin_sdk::{PluginConfig, Result};
 
 /// Whose changes wait for the owner.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]

@@ -5,14 +5,14 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use servo_agent_core::ProjectConfigPolicy;
-use servo_agent_sdk::packages::{
+use servo_agent_plugin_sdk::packages::{
     PackageAdmin as _, PackageAnswers, PackageFound, PackageOffer, PackageUpdate,
 };
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     ApprovePackage, ChangePackage, FindPackage, FindPackageUpdate, InstalledPackages, ListPackages,
     PackageFinding, PackageUpdateFinding, RemovePackage, SeenPackage, SeenPackageUpdate,
 };
-use servo_agent_sdk::{EmptyResult, Error, ErrorCode, RpcError};
+use servo_agent_plugin_sdk::{EmptyResult, Error, ErrorCode, RpcError};
 
 use super::workspaces::{Result, whole};
 use super::{App, refusal};

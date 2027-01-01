@@ -3,8 +3,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use servo_agent_sdk::protocol::connection::{GivenServer, ServerReached, ServersGiven};
-use servo_agent_sdk::{ConfigApplied, Error, GivenServers, Result};
+use servo_agent_plugin_sdk::protocol::connection::{GivenServer, ServerReached, ServersGiven};
+use servo_agent_plugin_sdk::{ConfigApplied, Error, GivenServers, Result};
 
 use super::server::Shared;
 use crate::provider::is_loopback_url;

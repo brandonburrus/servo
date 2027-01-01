@@ -1,6 +1,6 @@
 //! A turn that ended early, and why.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BrowserCell, EventPayload, InspectedStep, PagePart, Role, StepKind, TurnReason,
     protocol::{StopKind, StoppedBy},
 };

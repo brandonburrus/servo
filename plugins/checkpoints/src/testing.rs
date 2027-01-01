@@ -2,15 +2,15 @@
 //! temporary directory, a session directory beside it, and the handle and
 //! surface a session and a frontend would give the plugin.
 
-use servo_agent_sdk::{SwitchTo, Switched};
+use servo_agent_plugin_sdk::{SwitchTo, Switched};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::{
     Activity, BashArgs, BashCall, BashOutput, BrowserRowKind, CallId, ChildSpec, CommandDoc,
     EndReason, Error, EventStream, FrontendServices, HookPoint, ModelInfo, OpenPage, Page, PageAct,
     PageAnswer, PageContent, PageQuestion, PickItem, RegisteredHook, Result, SessionCtx,
@@ -85,7 +85,7 @@ impl SessionDriver for Handle {
         Err(Error::Invalid("not here".to_owned()))
     }
 
-    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
+    async fn send(&self, _input: servo_agent_plugin_sdk::Input) -> Result<TurnId> {
         Err(Error::Invalid("not here".to_owned()))
     }
 
@@ -460,7 +460,7 @@ impl Project {
     /// The host answers `room` from here on when the plugin asks what it may store.
     pub(crate) fn rooms(
         &self,
-        room: impl Fn() -> servo_agent_sdk::StorageRoom + Send + Sync + 'static,
+        room: impl Fn() -> servo_agent_plugin_sdk::StorageRoom + Send + Sync + 'static,
     ) {
         self.state.set_storage(Arc::new(move |plugin| {
             assert_eq!(plugin, ID);
@@ -487,7 +487,7 @@ impl Project {
             .filter(|hook| hook.point() == point)
             .cloned()
             .collect();
-        found.sort_by_key(servo_agent_sdk::RegisteredHook::phase);
+        found.sort_by_key(servo_agent_plugin_sdk::RegisteredHook::phase);
         found
     }
 

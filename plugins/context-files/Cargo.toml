@@ -12,7 +12,7 @@ license = "FSL-1.1-MIT"
 [features]
 # The JSON Schema of this plugin's settings, for the generator of the published
 # config schema. Off in a release build, so `schemars` stays out of the binary.
-schema = ["dep:schemars", "servo-agent-sdk/schema"]
+schema = ["dep:schemars", "servo-agent-plugin-sdk/schema"]
 # Exposes parser entry points for the out-of-workspace fuzz crate only.
 fuzz = []
 
@@ -23,7 +23,7 @@ pulldown-cmark.workspace = true
 schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-servo-agent-sdk = { workspace = true, features = ["helpers", "files"] }
+servo-agent-plugin-sdk = { workspace = true, features = ["helpers", "files"] }
 tokio = { workspace = true, features = ["rt"] }
 
 [lints]
@@ -32,7 +32,7 @@ workspace = true
 [dev-dependencies]
 futures.workspace = true
 # Tests construct registries and session state with the host-side SDK APIs.
-servo-agent-sdk = { workspace = true, features = ["host"] }
+servo-agent-plugin-sdk = { workspace = true, features = ["host"] }
 proptest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }

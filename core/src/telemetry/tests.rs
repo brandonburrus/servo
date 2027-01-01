@@ -5,7 +5,7 @@ use std::time::Instant;
 use opentelemetry::trace::{Event as OtelEvent, SpanKind, Status};
 use opentelemetry::{KeyValue, Value};
 use opentelemetry_sdk::error::{OTelSdkError, OTelSdkResult};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BlobRef, CallId, CommittedPayload, ErrorKind, Event, EventPayload, FinishReason, HookPoint,
     InvocationId, MsgId, ReqId, Sha256Hex, StoppedBy, ToolCall, TurnId, TurnReason, Usage,
 };
@@ -165,15 +165,17 @@ fn model_response(req: &str, text: &str, reasoning: &str) -> EventPayload {
         req_id: ReqId::from(req),
         msg_id: MsgId::from("msg-2"),
         blocks: {
-            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
             if let Some(reasoning) = Some(reasoning.to_owned())
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                    reasoning, None,
+                ));
             }
             let text = text.to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 (vec![ToolCall::new(
@@ -182,7 +184,7 @@ fn model_response(req: &str, text: &str, reasoning: &str) -> EventPayload {
                     "{\"command\":\"echo\"}".into(),
                 )])
                 .into_iter()
-                .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
             );
             blocks
         },
@@ -214,9 +216,9 @@ fn tool_finished(output: &str, exit_code: i32) -> EventPayload {
     EventPayload::ToolFinished {
         call_id: CallId::from("call-1"),
         shell_reset: false,
-        shell: servo_agent_sdk::protocol::ShellRecord::default(),
+        shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
         cwd: Some("/tmp/work".into()),
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(120, output)
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(120, output)
             .with_exit_code(Some(exit_code))
             .with_signal(None)
             .with_timed_out(false)
@@ -324,7 +326,7 @@ fn observe_full_session(trace: &mut SessionTrace, suffix: &str) {
         typed: None,
         drafted: false,
         msg_id: MsgId::from("msg-0"),
-        content: vec![servo_agent_sdk::ContentPart::Text {
+        content: vec![servo_agent_plugin_sdk::ContentPart::Text {
             text: format!("USER_{suffix}"),
         }],
         steered: false,
@@ -380,7 +382,7 @@ fn observe_full_session(trace: &mut SessionTrace, suffix: &str) {
 }
 
 fn with_effort(mut payload: EventPayload, effort: &str) -> EventPayload {
-    let effort = servo_agent_sdk::ReasoningEffort::parse(effort).unwrap();
+    let effort = servo_agent_plugin_sdk::ReasoningEffort::parse(effort).unwrap();
     match &mut payload {
         EventPayload::SessionCreated {
             reasoning_effort, ..
@@ -502,7 +504,7 @@ async fn reasoning_effort_is_recorded_on_session_chat_and_change_events() {
         trace.observe(&with_effort(
             EventPayload::SessionResumed {
                 system_prompt_layout: None,
-                schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
+                schema_version: servo_agent_plugin_sdk::EVENT_SCHEMA_VERSION,
                 recovered_events: 2,
                 dropped_bytes: 0,
                 servo_version: "1.2.3".into(),
@@ -715,7 +717,7 @@ async fn a_steered_message_is_recorded_on_the_turn_it_was_steered_into() {
             typed: None,
             drafted: false,
             msg_id: MsgId::from(id),
-            content: vec![servo_agent_sdk::ContentPart::Text { text: text.into() }],
+            content: vec![servo_agent_plugin_sdk::ContentPart::Text { text: text.into() }],
             steered,
             queue_id: None,
         };
@@ -776,7 +778,7 @@ async fn boundary_values_resolved_after_setup_are_redacted_from_telemetry() {
             typed: None,
             drafted: false,
             msg_id: MsgId::from("msg-late"),
-            content: vec![servo_agent_sdk::ContentPart::Text {
+            content: vec![servo_agent_plugin_sdk::ContentPart::Text {
                 text: "VISIBLE LATE_PROVIDER_KEY_123".into(),
             }],
             steered: false,
@@ -810,7 +812,7 @@ async fn include_content_redacts_configured_secrets_and_endpoint_urls() {
     .as_object()
     .expect("object")
     .clone();
-    let endpoint = servo_agent_sdk::ProviderEndpoint::new("chat_completions")
+    let endpoint = servo_agent_plugin_sdk::ProviderEndpoint::new("chat_completions")
         .with_base_url(Some(endpoint_url.to_owned()))
         .with_api_key(Some("sk-endpoint-api-key".to_owned()))
         .with_extra_body(extra_body)
@@ -820,7 +822,7 @@ async fn include_content_redacts_configured_secrets_and_endpoint_urls() {
                 .map(|(key, value)| (key.to_owned(), value.to_owned()))
                 .collect(),
         );
-    let endpoint_secrets = servo_agent_sdk::EndpointSecrets::from_endpoint(&endpoint);
+    let endpoint_secrets = servo_agent_plugin_sdk::EndpointSecrets::from_endpoint(&endpoint);
     let collector = Collector::default();
     let telemetry =
         telemetry(collector.clone(), true).with_sensitive_values(endpoint_secrets.values());
@@ -838,7 +840,7 @@ async fn include_content_redacts_configured_secrets_and_endpoint_urls() {
             typed: None,
             drafted: false,
             msg_id: MsgId::from("msg-0"),
-            content: vec![servo_agent_sdk::ContentPart::Text {
+            content: vec![servo_agent_plugin_sdk::ContentPart::Text {
                 text: format!("USER_VISIBLE {message}"),
             }],
             steered: false,
@@ -952,12 +954,12 @@ async fn content_of_several_parts_is_redacted_before_it_is_encoded() {
             arguments.to_string(),
         );
         let kept = serde_json::json!({"kept": "PROVIDER_DATA"});
-        call.opaque = Some(servo_agent_sdk::ProviderOpaque::new(kept));
+        call.opaque = Some(servo_agent_plugin_sdk::ProviderOpaque::new(kept));
         let mut response = model_response("req-1", "", "");
         let EventPayload::ModelResponse { blocks, .. } = &mut response else {
             unreachable!("it is a reply");
         };
-        *blocks = vec![servo_agent_sdk::AssistantBlock::ToolCall(call)];
+        *blocks = vec![servo_agent_plugin_sdk::AssistantBlock::ToolCall(call)];
         trace.observe(&response);
         trace.observe(&tool_started("run", "true"));
         trace.observe(&command_invoked(&format!("ARGV_VISIBLE {secret}")));
@@ -987,9 +989,9 @@ async fn missing_tool_exit_code_is_exported_as_a_failure() {
         trace.observe(&EventPayload::ToolFinished {
             call_id: CallId::from("call-1"),
             shell_reset: false,
-            shell: servo_agent_sdk::protocol::ShellRecord::default(),
+            shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
             cwd: Some("/tmp/work".into()),
-            outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, "spawn failed")
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(0, "spawn failed")
                 .with_exit_code(None)
                 .with_signal(None)
                 .with_timed_out(false)
@@ -1037,20 +1039,22 @@ async fn partial_response_after_model_error_keeps_error_metadata_and_text() {
             req_id: ReqId::from("req-1"),
             msg_id: MsgId::from("msg-2"),
             blocks: {
-                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
                 if let Some(reasoning) = None::<String>
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                    blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                        reasoning, None,
+                    ));
                 }
                 let text = "PARTIAL_VISIBLE".to_owned();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                    blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend(
-                    (Vec::<servo_agent_sdk::ToolCall>::new())
+                    (Vec::<servo_agent_plugin_sdk::ToolCall>::new())
                         .into_iter()
-                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                        .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
                 );
                 blocks
             },
@@ -1201,17 +1205,20 @@ async fn unmatched_tool_result_during_turn_synthesizes_an_error_span() {
         trace.observe(&EventPayload::ToolFinished {
             call_id: CallId::from("call-missing"),
             shell_reset: false,
-            shell: servo_agent_sdk::protocol::ShellRecord::default(),
+            shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
             cwd: None,
-            outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, "cancelled before start")
-                .with_exit_code(None)
-                .with_signal(None)
-                .with_timed_out(false)
-                .with_interrupted(true)
-                .with_output_path(None)
-                .with_output_bytes(21)
-                .with_output_lines(1)
-                .with_binary(false),
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(
+                0,
+                "cancelled before start",
+            )
+            .with_exit_code(None)
+            .with_signal(None)
+            .with_timed_out(false)
+            .with_interrupted(true)
+            .with_output_path(None)
+            .with_output_bytes(21)
+            .with_output_lines(1)
+            .with_binary(false),
             parts: Vec::new(),
             annotations: Vec::new(),
         });
@@ -1248,9 +1255,9 @@ async fn resume_repair_tool_result_stays_outside_the_new_trace() {
         trace.observe(&EventPayload::ToolFinished {
             call_id: CallId::from("call-repaired"),
             shell_reset: false,
-            shell: servo_agent_sdk::protocol::ShellRecord::default(),
+            shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
             cwd: None,
-            outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, "interrupted")
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(0, "interrupted")
                 .with_exit_code(None)
                 .with_signal(None)
                 .with_timed_out(false)
@@ -1264,7 +1271,7 @@ async fn resume_repair_tool_result_stays_outside_the_new_trace() {
         });
         trace.observe(&EventPayload::SessionResumed {
             system_prompt_layout: None,
-            schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
+            schema_version: servo_agent_plugin_sdk::EVENT_SCHEMA_VERSION,
             recovered_events: 2,
             dropped_bytes: 0,
             servo_version: "1.2.3".into(),
@@ -1377,7 +1384,7 @@ async fn failed_export_warns_once_and_sessions_continue() {
         provider: "provider-a".into(),
         model: "model-b".into(),
         api: "chat".into(),
-        reason: servo_agent_sdk::ModelChangeReason::Owner,
+        reason: servo_agent_plugin_sdk::ModelChangeReason::Owner,
         from: None,
         error_kind: None,
     });
@@ -1411,7 +1418,7 @@ async fn failed_export_warns_once_and_sessions_continue() {
         provider: "provider-a".into(),
         model: "model-b".into(),
         api: "chat".into(),
-        reason: servo_agent_sdk::ModelChangeReason::Owner,
+        reason: servo_agent_plugin_sdk::ModelChangeReason::Owner,
         from: None,
         error_kind: None,
     });

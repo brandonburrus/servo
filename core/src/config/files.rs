@@ -11,8 +11,8 @@ use std::time::{Duration, SystemTime};
 use jsonc_parser::common::Ranged;
 use jsonc_parser::{CollectOptions, JsonValue, ParseOptions, parse_to_ast, parse_to_value};
 use serde_json::{Map, Number, Value};
-use servo_agent_sdk::helpers::files::{self as private, FileLock, Replace, Sync};
-use servo_agent_sdk::{LOCK_SUFFIX, lock_beside};
+use servo_agent_plugin_sdk::helpers::files::{self as private, FileLock, Replace, Sync};
+use servo_agent_plugin_sdk::{LOCK_SUFFIX, lock_beside};
 
 use super::error::ConfigError;
 use super::schema;
@@ -20,7 +20,7 @@ use crate::durable::{LOCK_HELD_HINT, LOCK_PATIENCE};
 
 /// The file name a project uses, at the repository root and in any directory
 /// between it and the working directory.
-pub(super) use servo_agent_sdk::PROJECT_FILE;
+pub(super) use servo_agent_plugin_sdk::PROJECT_FILE;
 
 /// The most bytes read of a file that a person or a project writes. A project's is read before
 /// anyone trusts it.
@@ -55,7 +55,7 @@ pub(super) fn user_config_path(env: &BTreeMap<String, String>) -> Option<PathBuf
 pub(super) fn shared_config_path(env: &BTreeMap<String, String>) -> Option<PathBuf> {
     env.get("HOME")
         .filter(|home| !home.is_empty())
-        .map(|home| Path::new(home).join(servo_agent_sdk::SHARED_CONFIG_FILE))
+        .map(|home| Path::new(home).join(servo_agent_plugin_sdk::SHARED_CONFIG_FILE))
 }
 
 /// The directory servo keeps its own state in: sessions, and the default config.
@@ -266,7 +266,7 @@ pub(super) fn read_layer(
 /// plugin can be told what each file said on its own.
 #[derive(Clone)]
 pub(super) struct LayerSource {
-    pub(super) scope: servo_agent_sdk::ConfigScope,
+    pub(super) scope: servo_agent_plugin_sdk::ConfigScope,
     /// Whether it is the user config that tools share.
     pub(super) shared: bool,
     pub(super) path: PathBuf,

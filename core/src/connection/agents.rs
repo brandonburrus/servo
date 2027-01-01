@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use futures::StreamExt as _;
 use futures::stream::Fuse;
 use serde::Deserialize;
-use servo_agent_sdk::protocol::connection::AgentTold;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::AgentTold;
+use servo_agent_plugin_sdk::{
     AgentInfo, ChildHandle, Error, EventStream, Result, StreamItem, ViewItem, ViewPages, ViewStream,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};

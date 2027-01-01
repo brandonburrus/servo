@@ -9,8 +9,10 @@ use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::protocol::{ShownWidget, WidgetPiece, WidgetPlace, WidgetPress, WidgetRow};
+use servo_agent_plugin_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::protocol::{
+    ShownWidget, WidgetPiece, WidgetPlace, WidgetPress, WidgetRow,
+};
 
 use crate::clicks::Press;
 use crate::list::cells;

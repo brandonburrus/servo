@@ -1,4 +1,4 @@
-use servo_agent_sdk::ContextInfo;
+use servo_agent_plugin_sdk::ContextInfo;
 
 use super::*;
 use crate::compact::tests::{answers, compacted, run};

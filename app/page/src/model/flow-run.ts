@@ -71,7 +71,7 @@ export const farOf = (step: string) => /\d+ of \d+$/u.exec(step)?.[0] ?? step;
 export function firstOf(steps: Servo.RunStep[]): Servo.RunStep | null {
   const own = steps.filter((it) => it.id != null);
   const by = (sign: Sign) => own.findLast((it) => signOf(it) === sign && it.kind !== "group" && it.kind !== "together" && it.kind !== "workflow");
-  return own.find((it) => it.needs_repair) ?? by("need") ?? by("live") ?? by("bad") ?? own.at(-1) ?? null;
+  return own.find((it) => it.needs_repair) ?? by("need") ?? by("live") ?? by("bad") ?? own.findLast((it) => it.state !== "left_out" && it.state !== "skipped") ?? own.at(-1) ?? null;
 }
 
 /** The newest run of a workflow in a session. */

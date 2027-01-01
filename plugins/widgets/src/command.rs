@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Asked, Command, CommandEffect, CommandIo, CommandSpec, Error, Invocation, NoticeKind,
     QuestionReply, QuestionRequest, Result, SESSION_TMP_DIR, SESSIONS_DIR, SessionOps,
 };
@@ -92,7 +92,7 @@ impl WidgetCommand {
                 .as_ref()
                 .map(|(kept, _)| kept.place)
                 .or(files.manifest.line)
-                .unwrap_or(servo_agent_sdk::WidgetPlace::AboveField),
+                .unwrap_or(servo_agent_plugin_sdk::WidgetPlace::AboveField),
             before: before.as_ref().map(|(_, before)| before),
             preview: tried.preview(),
             is_wished: true,

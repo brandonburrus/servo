@@ -5,7 +5,7 @@
 //! this plugin knows of one, so nothing is listed when no plugin starts any. A run of a
 //! workflow is held the same way.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentInfo, AgentState, BackgroundEntry, BackgroundEntryState, BackgroundKind, Error, Result,
     SessionOps, SessionRef,
 };

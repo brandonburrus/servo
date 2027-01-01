@@ -1,4 +1,4 @@
-use servo_agent_sdk::{ContextEdit, Contributions, HookPoint};
+use servo_agent_plugin_sdk::{ContextEdit, Contributions, HookPoint};
 
 use super::*;
 
@@ -37,7 +37,7 @@ fn it_adds_the_policy_the_slash_command_the_status_and_the_turn_start_hook() {
     assert_eq!(policies, ["compaction"]);
     assert_eq!(
         contributions.context_policies()[0].item().wraps(),
-        Some(servo_agent_sdk::EDIT_CONTEXT_POLICY_ID),
+        Some(servo_agent_plugin_sdk::EDIT_CONTEXT_POLICY_ID),
     );
     let slash: Vec<&str> = contributions
         .slash_commands()

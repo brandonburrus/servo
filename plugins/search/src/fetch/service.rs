@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::Value;
-use servo_agent_sdk::{NetworkMode, SessionOps, Warning};
+use servo_agent_plugin_sdk::{NetworkMode, SessionOps, Warning};
 
 use super::address::Address;
 use super::command::{Served, Service as Reads};

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AuditSink, ExecChild, Executor, ExecutorContext, ExecutorFactory as _, ExitStatus, FileAccess,
     FileRule, HostPort, NetworkDenial, NetworkMode, NetworkPolicy, PathGlob, PermissionAccess,
     PermissionVerdict, ReadScope, Signal, SpawnSpec, WORKTREE_MARK,

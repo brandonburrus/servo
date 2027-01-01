@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use futures::FutureExt as _;
 use futures::future::join_all;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CompletionKind, Completions, LineName, NameNote, NameSign, NameSource, NamedLine, Reference,
     SessionOps,
 };

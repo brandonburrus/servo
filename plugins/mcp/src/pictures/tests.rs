@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde_json::json;
-use servo_agent_sdk::{Error, PictureHost, ShownPicture};
+use servo_agent_plugin_sdk::{Error, PictureHost, ShownPicture};
 
 use super::*;
 use crate::testing::capture::Capture;
@@ -22,7 +22,10 @@ impl PictureHost for Eyes {
         self.refuses.map(str::to_owned)
     }
 
-    async fn pictures(&self, pictures: Vec<Picture>) -> Vec<servo_agent_sdk::Result<ShownPicture>> {
+    async fn pictures(
+        &self,
+        pictures: Vec<Picture>,
+    ) -> Vec<servo_agent_plugin_sdk::Result<ShownPicture>> {
         let mut seen = self.seen.lock().expect("not poisoned");
         let take = |picture: Picture| {
             if seen.len() == PLACES {

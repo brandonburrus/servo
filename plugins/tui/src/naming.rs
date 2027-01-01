@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
-use servo_agent_sdk::palette::Role;
-use servo_agent_sdk::{CompletionKind, Completions, SessionHandle};
+use servo_agent_plugin_sdk::palette::Role;
+use servo_agent_plugin_sdk::{CompletionKind, Completions, SessionHandle};
 
 use crate::input::Draft;
 use crate::menu::{Candidate, Kind, Mention};

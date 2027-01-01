@@ -10,7 +10,7 @@ mod fit;
 use std::fmt::Write as _;
 use std::io::IsTerminal;
 
-use servo_agent_sdk::palette::Role;
+use servo_agent_plugin_sdk::palette::Role;
 
 use crate::style::Ink;
 
@@ -189,7 +189,7 @@ pub(crate) fn printable_layout(text: &str) -> String {
 /// reads. The controls JSON takes outside one are whitespace, which is its layout.
 pub(crate) fn printable_json(json: String) -> String {
     let unsafe_char = |ch: char| is_bidi(ch) || (ch.is_control() && !ch.is_ascii_whitespace());
-    if servo_agent_sdk::protocol::is_plain(&json) || !json.chars().any(unsafe_char) {
+    if servo_agent_plugin_sdk::protocol::is_plain(&json) || !json.chars().any(unsafe_char) {
         return json;
     }
     let mut escaped = String::with_capacity(json.len());
@@ -218,7 +218,7 @@ fn spell(text: &str, unsafe_char: impl Fn(char) -> bool) -> String {
 /// Whether `ch` reorders what a terminal draws: what `display_safe` removes
 /// beyond the controls, so the two cannot name different sets.
 fn is_bidi(ch: char) -> bool {
-    !ch.is_control() && servo_agent_sdk::display_safe(ch.encode_utf8(&mut [0; 4])).is_empty()
+    !ch.is_control() && servo_agent_plugin_sdk::display_safe(ch.encode_utf8(&mut [0; 4])).is_empty()
 }
 
 #[cfg(test)]
