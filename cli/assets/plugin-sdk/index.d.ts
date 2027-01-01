@@ -305,6 +305,11 @@ export interface Canvas<Input = any> {
   name: string;
   /** What its tab says. */
   title?: string;
+  /**
+   * The icon of its tab, by its name in https://lucide.dev/icons, such as `rocket`. The app has
+   * some three hundred of them, and its usual one for any other name. The person can choose another.
+   */
+  icon?: string;
   /** One line on what it is for, for the person and the model. */
   about: string;
   /**

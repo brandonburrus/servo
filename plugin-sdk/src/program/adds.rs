@@ -442,6 +442,14 @@ impl Canvas {
         }
     }
 
+    /// The icon of its tab, by its name in <https://lucide.dev/icons>, such as `rocket`. The app
+    /// has some three hundred of them, and its usual one for any other name.
+    #[must_use]
+    pub fn icon(mut self, icon: impl Into<String>) -> Self {
+        self.offered.icon = Some(icon.into());
+        self
+    }
+
     /// What its tab says.
     #[must_use]
     pub fn title(mut self, title: impl Into<String>) -> Self {

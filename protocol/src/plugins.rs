@@ -390,6 +390,9 @@ message! {
         /// Lower-case letters, digits, and hyphens.
         name: String,
         title: String,
+        /// The icon of its tab, by its name in <https://lucide.dev/icons>.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
         /// One line on what it is for, for the owner and the model.
         about: String,
         /// A folder with an `index.html`, or an HTML file, in the folder of the plugin.

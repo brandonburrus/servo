@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use futures::stream;
 use servo_agent_plugin_sdk::protocol::connection::{
     AGENT_CALLS, CALLS, CanvasCalled, CanvasData, CanvasFacts, CanvasPage, Canvases, DrawCanvas,
-    LookAtCanvas,
+    KeepDrawing, KeepForCanvas, LookAtCanvas, SetCanvasIcon,
 };
 use servo_agent_plugin_sdk::testing::{FakeManager, FakeSession};
 use servo_agent_plugin_sdk::{
@@ -657,6 +657,12 @@ impl SessionCanvases for Board {
     fn keep(&self, _: &SessionCtx, kept: KeepForCanvas) -> Result<()> {
         self.hears(&kept.name, format!("keeps {:?}", kept.saved))
     }
+    fn set_icon(&self, _: &SessionCtx, asked: SetCanvasIcon) -> Result<()> {
+        self.hears(&asked.name, format!("looks like {:?}", asked.icon))
+    }
+    fn keep_drawing(&self, _: &SessionCtx, kept: KeepDrawing) -> Result<()> {
+        self.hears(&kept.name, format!("keeps {} as {}", kept.text, kept.svg))
+    }
     async fn call(&self, _: &SessionCtx, call: CallCanvas) -> Result<CanvasCalled> {
         self.hears(&call.name, &call.action)?;
         Ok(CanvasCalled::new(call.input))
@@ -731,6 +737,11 @@ async fn an_app_uses_the_canvases_of_its_session() {
     assert_eq!(page.unwrap()["html"], "<p>one</p>");
     let saved = json!({"name": "board", "saved": 3});
     answer(&mut app, "canvas.keep", saved).await.unwrap();
+    let drawing = json!({"name": "board", "text": "pie", "svg": "<svg/>"});
+    let kept = answer(&mut app, "canvas.keep_drawing", drawing).await;
+    kept.unwrap();
+    let icon = json!({"name": "board", "icon": "star"});
+    answer(&mut app, "canvas.set_icon", icon).await.unwrap();
     let call = json!({"name": "board", "action": "add", "input": {"by": 2}});
     let called = answer(&mut app, "canvas.call", call).await.unwrap();
     assert_eq!(called["result"], json!({"by": 2}));
@@ -745,6 +756,8 @@ async fn an_app_uses_the_canvases_of_its_session() {
         [
             "board read",
             "board keeps Some(Number(3))",
+            "board keeps pie as <svg/>",
+            "board looks like Some(\"star\")",
             "board add",
             "board opens with {}",
             "other opens with {}",

@@ -77,6 +77,11 @@ export function iconsFor(text: string) {
 /** Whether every workspace is a gray folder. */
 export const PlainSpaces = createContext(false);
 
+/** One of those icons, in the color of the text around it. */
+export const ListedIcon = ({ of, size }: { of: string; size: number }) => {
+  const it = drawnAs.get(of)!;
+  return <Line d={it.d} low={it.low ?? 0} size={size} />;
+};
 /** The icon that the owner gave a workspace. */
 export function SpaceIcon({ icon, color, size = 16, stroke }: {
   icon: string | null; color: string | null; size?: number; stroke?: number;
