@@ -54,6 +54,11 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
   the call does not use, so it only spares a question and refuses nothing. For the others it
   says `CommandEffect::Writes`, so core asks nobody in a read-only session, and `run` has to
   refuse there.
+- `views.rs` has the pages that tools bring (MCP Apps), for an app that shows them; the contract is
+  `spec/tech/canvases.md#views-of-mcp-servers`. A call from a view is a line like the model's own, which core decides, and
+  the command knows it by a token in its environment that is good once. So never trust the line alone for what
+  only a view may do. `views/apps.rs` reads what a server declares, and a site that it lets through goes into the
+  policy of a frame: what is not plainly a public host name is dropped. `views/store.rs` keeps them in the session's folder.
 - `escape.rs` renders all server-originated text for output. Human prose keeps
   newline and tab and spells other controls, DEL/C1, and bidi formatting as
   `\u{...}`; serialized JSON uses `escape_json` (`\uXXXX`) so it stays valid
