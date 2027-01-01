@@ -256,6 +256,8 @@ const DIAGRAMS: [string, string][] = [
   ["Journey", "journey\n  title A caller\n  section Ask\n    Send: 5: Client\n    Wait: 2: Client, Router"],
   ["Chart", "xychart-beta\n  title \"Requests\"\n  x-axis [Mon, Tue, Wed]\n  y-axis \"Count\" 0 --> 100\n  bar [40, 70, 90]\n  line [30, 60, 80]"],
   ["Quadrants", "quadrantChart\n  title Reach and effort\n  x-axis Low --> High\n  y-axis Small --> Large\n  Bucket: [0.3, 0.6]\n  Window: [0.7, 0.2]"],
+  ["Sankey", "sankey-beta\n\nFarm,Shop,10\nFarm,Home,5\nShop,People,8"],
+  ["Requirement", "requirementDiagram\n  requirement test_req {\n    id: 1\n    text: the test text.\n    risk: high\n    verifymethod: test\n  }\n  element test_entity {\n    type: simulation\n  }\n  test_entity - satisfies -> test_req"],
   ["Not a diagram", "flowchart LR\n  A[Never closed"],
 ];
 

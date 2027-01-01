@@ -29,5 +29,15 @@ export function lookOf(isLight: boolean): InitializeConfig {
     secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "theme", "themeVariables", "themeCSS", "darkMode", "look", "fontFamily", "altFontFamily", "fontSize", "handDrawnSeed"],
     sequence: { mirrorActors: false, height: 36, width: 110, actorMargin: 60 },
     flowchart: { minNodeWidth: 0, nodeSpacing: 34, rankSpacing: 42, padding: 12 },
+    // As large as they are read well, and no wider than a conversation where that can be said.
+    gantt: { useWidth: 780, barHeight: 24, barGap: 6, leftPadding: 110, rightPadding: 30, fontSize: 12, sectionFontSize: 12 },
+    journey: { width: 130, height: 44, taskMargin: 30, leftMargin: 110 },
+    sankey: { width: 640, height: 320, nodePadding: 18 },
+    xyChart: { width: 620, height: 360 },
+    quadrantChart: { chartWidth: 420, chartHeight: 420 },
+    radar: { width: 320, height: 320 },
+    packet: { bitWidth: 25 },
+    architecture: { iconSize: 56 },
+    treemap: { nodeWidth: 82, nodeHeight: 28 },
   };
 }

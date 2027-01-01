@@ -15,6 +15,9 @@ const watchLook = (heard: () => void) => {
 };
 const useIsLight = () => useSyncExternalStore(watchLook, () => !!document.querySelector(".sv.light"));
 
+/** How small a picture is drawn so that it fits beside the text. What is still wider scrolls. */
+const SMALLEST = 0.8;
+
 const camel = (name: string) => name.replace(/-(\w)/g, (_, it: string) => it.toUpperCase());
 
 /** The picture as the page's own elements. Its names begin with `id`, since a picture can be on the page twice. */
@@ -68,7 +71,7 @@ export function Diagram({ code, isOpen, children }: { code: string; isOpen: bool
   const [isSource, setSource] = useState(false);
   const [isSought, setSought] = useState(false);
   const [isWhole, setWhole] = useState(false);
-  const [isWide, setWide] = useState(false);
+  const [room, setRoom] = useState(Infinity);
   const [isDone, copy] = useCopy(() => code);
   const own = useRef<HTMLFieldSetElement>(null);
   const place = useRef<HTMLDivElement>(null);
@@ -86,7 +89,9 @@ export function Diagram({ code, isOpen, children }: { code: string; isOpen: bool
   if (now) last.current = { code, it: now };
   // In the other look it stays as it is until the new one is drawn.
   const drawing = now ?? (now === undefined && last.current?.code === code ? last.current.it : null);
-  const picture = useMemo(() => drawing && <Picture it={drawing} id={id} label="Diagram" />, [drawing, id]);
+  const fits = drawing ? room / drawing.width : 1;
+  const scale = Math.max(SMALLEST, Math.min(1, fits));
+  const picture = useMemo(() => drawing && <Picture it={drawing} id={id} label="Diagram" scale={scale} />, [drawing, id, scale]);
   const shows = !!picture && !isSource && !isSought;
 
   // A search goes to a word of the text, which is shown for as long as it is there.
@@ -99,7 +104,10 @@ export function Diagram({ code, isOpen, children }: { code: string; isOpen: bool
   useLayoutEffect(() => {
     const it = place.current;
     if (!it || !drawing) return;
-    const measure = () => setWide(it.scrollWidth > it.clientWidth + 1);
+    const measure = () => {
+      const { paddingLeft, paddingRight } = getComputedStyle(it);
+      setRoom(it.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight));
+    };
     measure();
     const watch = new ResizeObserver(measure);
     watch.observe(it);
@@ -111,7 +119,7 @@ export function Diagram({ code, isOpen, children }: { code: string; isOpen: bool
       <legend>Diagram</legend>
       <div className="cbh">
         {picture && <button type="button" className="tx" aria-pressed={!shows} onClick={() => (setSource(shows), setSought(false))}>{shows ? "Show source" : "Show diagram"}</button>}
-        {shows && isWide && <button type="button" className="ib sm" aria-label="Show the whole diagram" title="Show the whole diagram" onClick={() => setWhole(true)}><Line d={GROW} size={14} /></button>}
+        {shows && fits < 1 && <button type="button" className="ib sm" aria-label="Show the whole diagram" title="Show the whole diagram" onClick={() => setWhole(true)}><Line d={GROW} size={14} /></button>}
         <button type="button" className="ib sm" aria-label="Copy the diagram" title="Copy the diagram" onClick={copy}><Icon of={isDone ? "CHECK" : "COPY"} /></button>
       </div>
       {/* A search counts the words of the text also while the picture is shown. */}

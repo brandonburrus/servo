@@ -47,6 +47,12 @@ test("several questions are answered one after another, and one that waits is op
   await until("it is closed again", () => !!document.querySelector(".qlater"));
 });
 
+test("each kind of diagram is drawn and fits beside the text", async () => {
+  await open("scene=diagrams");
+  await until("all but the broken one are drawn", () => document.querySelectorAll("[data-dia=drawn] svg[role=img]").length === document.querySelectorAll("[data-dia]").length - 1);
+  expect(await page.run(() => [...document.querySelectorAll(".diap")].filter((it) => it.scrollWidth > it.clientWidth + 1).map((it) => it.textContent!.slice(0, 7)))).toEqual(["Request"]);
+});
+
 test("a question in Markdown has its diagram and what it asks in view, also where there is little room", async () => {
   await open("scene=written");
   await until("the diagram is drawn", () => !!document.querySelector(".qmd [data-dia=drawn] svg[role=img]"));

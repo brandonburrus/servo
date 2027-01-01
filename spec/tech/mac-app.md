@@ -675,7 +675,7 @@ strikethrough, and `#123` as a link in a project on GitHub.
 - **A `mermaid` fence is drawn as a picture** by [mermaid](https://mermaid.js.org) itself, in the
   app's colors, whatever the fence says about its look. The library is part of the app and runs in a worker that can't reach the network, since its script comes with a policy of its own, and gets the
   text of the fence and nothing else. One that takes longer than 8 seconds is given up. `Show source` switches to the text, which is also what is shown
-  while the fence is open, when it does not parse, and when it has characters that can't be seen. A diagram wider than its place scrolls and can be opened in a dialog
+  while the fence is open, when it does not parse, and when it has characters that can't be seen. A diagram wider than its place is drawn up to a fifth smaller, and scrolls when that is not enough. It can be opened in a dialog
   over the whole window, which draws it up to twice as large, and smaller until its text gets hard to read.
   - The page takes only shapes, texts, and their colors from the picture that mermaid makes, and builds its own elements from them. A link in it is only its text, and
     pictures and styles are left out.
@@ -684,6 +684,10 @@ strikethrough, and `#123` as a link in a project on GitHub.
     classes and entities have the colors of code, and words beside the lines that say how something went, such as `valid` or `404`, have theirs.
     `drawing-tones.ts` has the same rules and words as `plugins/tui/src/diagram/`, so a change to one goes into the other. Colors that a diagram
     brings along are left out, as in the terminal.
+  - What belongs together has one color: a branch of a git graph or a mind map with its lines, and a section of a Gantt chart with its bars. A bar that is being worked on is in
+    the full color, one that is done is gray, and a critical one is red.
+  - `drawing-fixed.ts` puts right what no setting of mermaid changes, such as dates that run into each other. A commit without a name has none in the picture, since
+    mermaid makes one up.
   - A search looks in the text of a diagram, which is shown while the search is at a place in it.
 - **A picture from the network is a link.** A page that the model read could
   otherwise have it load an address with something in it.
