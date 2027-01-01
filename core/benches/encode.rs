@@ -7,7 +7,7 @@ use servo_agent_core::{
     ChatCompletionsFactory, GenerateContentFactory, InteractionsFactory, MessagesFactory,
     ResponsesFactory,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AssistantBlock, CallId, ContentPart, Media, Message, ModelRequest, ProviderEndpoint,
     ProviderFactory, ProviderOpaque, ReasoningBlock, ToolCall,
 };

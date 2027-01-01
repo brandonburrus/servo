@@ -5,7 +5,7 @@ use std::path::Path;
 use super::seen::{Seen, branch, read_scripts};
 use super::*;
 use crate::plugins::RedactionBoundary;
-use servo_agent_sdk::EarlierCommand;
+use servo_agent_plugin_sdk::EarlierCommand;
 
 fn seen() -> Seen {
     Seen {
@@ -18,7 +18,7 @@ fn shown(
     seen: Seen,
     auto: &AutoConfig,
     window: Option<u64>,
-) -> Option<servo_agent_sdk::ReviewRequest> {
+) -> Option<servo_agent_plugin_sdk::ReviewRequest> {
     seen.request(auto, window, &RedactionBoundary::default())
 }
 
@@ -93,7 +93,9 @@ fn only_a_text_file_of_the_project_is_read_as_a_script() {
     let read = read_scripts(&files, &project, open);
     assert_eq!(
         read,
-        [servo_agent_sdk::ReviewedScript::new("a.sh", "echo hi")]
+        [servo_agent_plugin_sdk::ReviewedScript::new(
+            "a.sh", "echo hi"
+        )]
     );
     #[cfg(unix)]
     {
@@ -141,17 +143,17 @@ fn the_branch_is_read_from_a_checkout_and_from_a_worktree() {
 
 struct Hides;
 
-impl servo_agent_sdk::Redactor for Hides {
+impl servo_agent_plugin_sdk::Redactor for Hides {
     fn id(&self) -> &'static str {
         "hides"
     }
 
-    fn redact(&self, text: &str, known: &[String]) -> servo_agent_sdk::Redaction {
+    fn redact(&self, text: &str, known: &[String]) -> servo_agent_plugin_sdk::Redaction {
         let hidden = known.iter().fold(text.to_owned(), |text, secret| {
             text.replace(secret.as_str(), "[hidden]")
         });
         let count = hidden.matches("[hidden]").count();
-        servo_agent_sdk::Redaction::new(hidden, count)
+        servo_agent_plugin_sdk::Redaction::new(hidden, count)
     }
 }
 
@@ -170,7 +172,7 @@ fn everything_shown_is_redacted() {
         format!("rm {secret}"),
         Some(format!("not {secret}")),
     )];
-    seen.scripts = vec![servo_agent_sdk::ReviewedScript::new(secret, secret)];
+    seen.scripts = vec![servo_agent_plugin_sdk::ReviewedScript::new(secret, secret)];
     let redaction = RedactionBoundary::new(Some(Arc::new(Hides)), None);
     redaction.add_seeds([secret]);
     let auto = AutoConfig::default();
@@ -183,7 +185,7 @@ fn everything_shown_is_redacted() {
 #[test]
 fn a_script_or_a_policy_that_does_not_fit_is_not_cut() {
     let mut whole = seen();
-    whole.scripts = vec![servo_agent_sdk::ReviewedScript::new(
+    whole.scripts = vec![servo_agent_plugin_sdk::ReviewedScript::new(
         "a.sh",
         "x".repeat(30_000),
     )];

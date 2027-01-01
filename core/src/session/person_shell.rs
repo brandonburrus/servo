@@ -13,7 +13,7 @@
 //! runs. The sandbox would refuse the read, and in a pipeline that refusal is not
 //! the line's status, so the next program would be handed nothing.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalDecision, CallId, CommittedPayload, Escalation, EventPayload, FileAccess, Grant, MsgId,
     Result,
 };
@@ -191,7 +191,7 @@ impl Session {
             shell_id: shell_id.clone(),
             msg_id: MsgId::from(self.mint("msg")),
             command: recorded,
-            outcome: servo_agent_sdk::protocol::ExecOutcome::new(
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(
                 finished.duration_ms,
                 finished.output_inline,
             )

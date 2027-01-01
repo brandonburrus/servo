@@ -4,7 +4,7 @@ use std::path::Path;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommittedPayload, Decider, DecisionFactory, Event, PermissionMode, Plugin, PluginConfig,
     ProviderFactory, Registry, Review, ReviewRequest, ReviewResult,
 };
@@ -30,8 +30,8 @@ struct Reviews;
 
 #[async_trait]
 impl Plugin for Reviews {
-    fn manifest(&self) -> servo_agent_sdk::Manifest {
-        servo_agent_sdk::Manifest::new("reviews", "1.0.0", "reviews commands")
+    fn manifest(&self) -> servo_agent_plugin_sdk::Manifest {
+        servo_agent_plugin_sdk::Manifest::new("reviews", "1.0.0", "reviews commands")
     }
 
     async fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {

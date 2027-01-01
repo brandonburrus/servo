@@ -8,8 +8,8 @@ use std::collections::VecDeque;
 
 use futures::future::BoxFuture;
 use servo_agent_core::connection::RemoteSession;
-use servo_agent_sdk::protocol::SessionId;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::SessionId;
+use servo_agent_plugin_sdk::{
     CommandActivity, CommandDoc, Diagram, DiagramBox, DiagramEnd, DiagramLink, FilledInputs,
     FormInput, HelpEntry, HelpSection, HelpTopic, InputForm, InputTakes, OpenPage, PageAct,
     PageAnswer, PageChoice, PageContent, PageField, PagePreview, PageQuestion, SessionDriver as _,

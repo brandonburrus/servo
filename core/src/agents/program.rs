@@ -16,7 +16,7 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentProgram, AgentState, AgentWorkspace, ChildSpec, CommittedPayload, ContentPart, Error,
     Event, Executor as _, PermissionCause, PermissionItem, PermissionVerdict, ProgramLaunch,
     ProgramNews, ProgramPlace, ProgramQuestion, ProgramStep, ProgramVersion, ProgramWants,
@@ -219,7 +219,7 @@ pub(super) async fn admit_again(lineage: &Lineage, agent: &Agent) -> Result<Prog
 /// What the file of agent `number` of `session` has.
 pub(super) async fn events(
     host: &Arc<dyn crate::ChildHost>,
-    session: &servo_agent_sdk::SessionId,
+    session: &servo_agent_plugin_sdk::SessionId,
     number: u64,
 ) -> Result<Vec<Event>> {
     let path = host.program_log(session, number)?;
@@ -281,7 +281,7 @@ struct Run<'a> {
     lineage: &'a Lineage,
     agent: &'a Sealed<Agent>,
     child: Supervisor,
-    driver: Box<dyn servo_agent_sdk::ProgramDriver>,
+    driver: Box<dyn servo_agent_plugin_sdk::ProgramDriver>,
     input: Option<mpsc::UnboundedSender<String>>,
     side: Option<mpsc::UnboundedSender<String>>,
     heard: mpsc::Receiver<Heard>,

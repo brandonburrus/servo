@@ -3,8 +3,8 @@
 //! The request is the session's next one with one message more, so the provider has nearly
 //! all of it in its cache. The contract is `spec/tech/handoff.md`.
 
-use servo_agent_sdk::protocol::connection::{HandoffDraft, HandoffTo};
-use servo_agent_sdk::{Error, Event, EventPayload, HANDOFF_PURPOSE, ReplyEnd, Result};
+use servo_agent_plugin_sdk::protocol::connection::{HandoffDraft, HandoffTo};
+use servo_agent_plugin_sdk::{Error, Event, EventPayload, HANDOFF_PURPOSE, ReplyEnd, Result};
 
 use crate::aside::AsideSeed;
 use crate::host::one_line;

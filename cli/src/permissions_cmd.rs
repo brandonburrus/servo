@@ -1,7 +1,7 @@
 //! `servo permissions check`: what this folder's rules would make of a command,
 //! with no session.
 
-use servo_agent_sdk::json::sorted;
+use servo_agent_plugin_sdk::json::sorted;
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
@@ -9,7 +9,7 @@ use servo_agent_core::{
     ConfigOverride, ExplainedPart, Explanation, PermissionPlace, explain_permissions,
     load_permissions_config, load_sandbox_config,
 };
-use servo_agent_sdk::{PermissionCause, PermissionMode, PermissionVerdict, PriceTable};
+use servo_agent_plugin_sdk::{PermissionCause, PermissionMode, PermissionVerdict, PriceTable};
 
 use crate::args::{Fail, PermissionsArgs};
 use crate::out::Out;

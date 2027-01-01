@@ -1,9 +1,9 @@
 use std::io::Write as _;
 
 use servo_agent_core::EVENTS_FILE;
-use servo_agent_sdk::BlobRef;
-use servo_agent_sdk::protocol::connection::ReadBlob;
-use servo_agent_sdk::view::{BlockId, BlocksFrom, ReadBlocks};
+use servo_agent_plugin_sdk::BlobRef;
+use servo_agent_plugin_sdk::protocol::connection::ReadBlob;
+use servo_agent_plugin_sdk::view::{BlockId, BlocksFrom, ReadBlocks};
 
 use super::*;
 use crate::tests::store_session;

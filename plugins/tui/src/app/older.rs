@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use servo_agent_sdk::{AgentInfo, HistoryPage, Message, Moment};
+use servo_agent_plugin_sdk::{AgentInfo, HistoryPage, Message, Moment};
 
 use super::agent_steps::{Heading, SeenAgent, Step};
 use super::*;

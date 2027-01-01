@@ -1,6 +1,6 @@
 //! What the owner's widgets show, and their buttons.
 
-use servo_agent_sdk::protocol::{ShownWidget, WidgetAnswer, WidgetPiece, WidgetPress};
+use servo_agent_plugin_sdk::protocol::{ShownWidget, WidgetAnswer, WidgetPiece, WidgetPress};
 
 use super::{Action, App};
 use crate::view::WEDGE;

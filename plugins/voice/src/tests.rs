@@ -1,4 +1,4 @@
-use servo_agent_sdk::Contributions;
+use servo_agent_plugin_sdk::Contributions;
 
 use super::*;
 
@@ -17,7 +17,7 @@ fn it_adds_a_source_of_text_a_command_and_the_status_of_its_model() {
     let contributions = registered(serde_json::json!({})).expect("registers");
     assert_eq!(
         contributions
-            .service::<dyn servo_agent_sdk::Dictation>()
+            .service::<dyn servo_agent_plugin_sdk::Dictation>()
             .unwrap()
             .item()
             .id(),

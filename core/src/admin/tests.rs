@@ -3,14 +3,14 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::Value;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Command, CommandActivity, CommandIo, CommandSpec, ContextPolicy, Error, ExecChild, Executor,
     ExecutorContext, ExecutorFactory, ExecutorInfo, Frontend, FrontendHost, FrontendStart,
     Invocation, Manifest, Plugin, PluginConfig, Provider, ProviderEndpoint, ProviderFactory,
     Redaction, Redactor, Registry, Result, SecretEntry, SecretStore, SecretValue, SessionCtx,
     SessionHandle, SessionSnapshot, SlashCommand, SpawnSpec, Stdin,
 };
-use servo_agent_sdk::{ModelDelta, ModelRequest, WireRequest};
+use servo_agent_plugin_sdk::{ModelDelta, ModelRequest, WireRequest};
 
 use super::*;
 use crate::PluginSettings;
@@ -30,13 +30,13 @@ impl Command for CommandOne {
 
 struct HookOne;
 #[async_trait]
-impl servo_agent_sdk::SessionStartHook for HookOne {
+impl servo_agent_plugin_sdk::SessionStartHook for HookOne {
     async fn call(
         &self,
-        _: servo_agent_sdk::SessionStartInput,
+        _: servo_agent_plugin_sdk::SessionStartInput,
         _: &SessionCtx,
-    ) -> Result<servo_agent_sdk::SessionStartAnswer> {
-        Ok(servo_agent_sdk::SessionStartAnswer::Continue)
+    ) -> Result<servo_agent_plugin_sdk::SessionStartAnswer> {
+        Ok(servo_agent_plugin_sdk::SessionStartAnswer::Continue)
     }
 }
 
@@ -67,7 +67,7 @@ impl SlashCommand for SlashOne {
     async fn run(
         &self,
         _: &str,
-        _: &dyn servo_agent_sdk::FrontendServices,
+        _: &dyn servo_agent_plugin_sdk::FrontendServices,
         _: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         Ok(())
@@ -155,7 +155,7 @@ impl ExecutorFactory for ExecutorFactoryOne {
     fn id(&self) -> &str {
         "alpha_mode"
     }
-    fn availability(&self) -> servo_agent_sdk::Result<()> {
+    fn availability(&self) -> servo_agent_plugin_sdk::Result<()> {
         Ok(())
     }
     fn create(&self, _: &ExecutorContext) -> Result<Arc<dyn Executor>> {
@@ -168,7 +168,7 @@ impl ContextPolicy for PolicyOne {
     fn id(&self) -> &str {
         "alpha_policy"
     }
-    fn view(&self, snapshot: &SessionSnapshot) -> Vec<servo_agent_sdk::Message> {
+    fn view(&self, snapshot: &SessionSnapshot) -> Vec<servo_agent_plugin_sdk::Message> {
         snapshot.messages.clone()
     }
 }
@@ -189,8 +189,8 @@ impl Plugin for FullPlugin {
         registry.hook_session_start(Arc::new(HookOne));
         registry.frontend(Arc::new(FrontendOne));
         registry.slash_command(Arc::new(SlashOne));
-        registry.service::<dyn servo_agent_sdk::SecretStore>(Arc::new(StoreOne));
-        registry.service::<dyn servo_agent_sdk::Redactor>(Arc::new(RedactorOne));
+        registry.service::<dyn servo_agent_plugin_sdk::SecretStore>(Arc::new(StoreOne));
+        registry.service::<dyn servo_agent_plugin_sdk::Redactor>(Arc::new(RedactorOne));
         registry.provider(Arc::new(ProviderFactoryOne));
         registry.executor(Arc::new(ExecutorFactoryOne));
         registry.context_policy(Arc::new(PolicyOne));
@@ -299,7 +299,7 @@ fn a_listing_attributes_every_contribution_kind_and_hides_disabled_rows() {
     assert!(!alpha.enabled);
     assert_eq!(
         alpha.contributions,
-        servo_agent_sdk::PluginContributionsListing::default()
+        servo_agent_plugin_sdk::PluginContributionsListing::default()
     );
     assert_eq!(alpha.apply(), PluginApply::Reload);
 }
@@ -354,7 +354,7 @@ fn a_disabled_frontend_plugin_still_applies_in_the_next_session() {
     assert!(!alpha.enabled);
     assert_eq!(
         alpha.contributions,
-        servo_agent_sdk::PluginContributionsListing::default(),
+        servo_agent_plugin_sdk::PluginContributionsListing::default(),
         "what it owns is not listed as something it contributes"
     );
     assert_eq!(alpha.apply(), PluginApply::NextSession);
@@ -951,11 +951,11 @@ async fn the_test_contributions_are_callable() {
             .encode(&ModelRequest::new(
                 String::new(),
                 Vec::new(),
-                servo_agent_sdk::ToolDefinition::bash(),
+                servo_agent_plugin_sdk::ToolDefinition::bash(),
                 serde_json::Map::new(),
                 None,
                 false,
-                servo_agent_sdk::Media::default()
+                servo_agent_plugin_sdk::Media::default()
             ))
             .is_ok()
     );
@@ -963,7 +963,7 @@ async fn the_test_contributions_are_callable() {
         provider
             .send(
                 WireRequest::new(Vec::new()),
-                servo_agent_sdk::CancellationToken::new(),
+                servo_agent_plugin_sdk::CancellationToken::new(),
             )
             .await
             .is_err()
@@ -991,26 +991,26 @@ async fn the_test_contributions_are_callable() {
 struct Decorations;
 
 struct Ribbon;
-impl servo_agent_sdk::PromptAdornment for Ribbon {
+impl servo_agent_plugin_sdk::PromptAdornment for Ribbon {
     fn id(&self) -> &str {
         "ribbon"
     }
-    fn slot(&self) -> servo_agent_sdk::PromptAdornmentSlot {
-        servo_agent_sdk::PromptAdornmentSlot::BelowRight
+    fn slot(&self) -> servo_agent_plugin_sdk::PromptAdornmentSlot {
+        servo_agent_plugin_sdk::PromptAdornmentSlot::BelowRight
     }
     fn order(&self) -> i32 {
         7
     }
     fn render(
         &self,
-        _: &servo_agent_sdk::PromptAdornmentEnv<'_>,
-    ) -> Option<Vec<servo_agent_sdk::PromptAdornmentSpan>> {
+        _: &servo_agent_plugin_sdk::PromptAdornmentEnv<'_>,
+    ) -> Option<Vec<servo_agent_plugin_sdk::PromptAdornmentSpan>> {
         None
     }
 }
 
 struct Gauge;
-impl servo_agent_sdk::StatusContribution for Gauge {
+impl servo_agent_plugin_sdk::StatusContribution for Gauge {
     fn id(&self) -> &'static str {
         "gauge"
     }
@@ -1052,7 +1052,7 @@ fn a_listing_names_each_adornment_and_status_a_plugin_contributes() {
     );
     assert_eq!(
         adornments[0].slot,
-        servo_agent_sdk::PromptAdornmentSlot::BelowRight
+        servo_agent_plugin_sdk::PromptAdornmentSlot::BelowRight
     );
     assert_eq!(row.contributions.statuses.len(), 1);
     assert_eq!(row.contributions.statuses[0].id, "gauge");

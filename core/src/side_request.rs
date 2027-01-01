@@ -12,7 +12,7 @@ use std::time::Instant;
 use futures::StreamExt as _;
 use futures::stream::BoxStream;
 use serde_json::Value;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CacheTtl, Error, FinishReason, Media, Message, ModelDelta, ModelRef, ModelRequest, Provider,
     ReplyEnd, ReqId, Result, SummarizerReply, SummarizerRequest, Usage, estimate_tokens,
 };

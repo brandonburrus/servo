@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 use futures::future::join_all;
 use reqwest::Url;
 use serde_json::Value;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     EndpointSecrets, Error, ListedModel, ProviderEndpoint, ProviderError, ProviderFactory, Result,
     SecretValue,
 };

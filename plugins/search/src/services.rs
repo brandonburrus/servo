@@ -5,7 +5,7 @@ use jiff::{SignedDuration, Timestamp};
 use reqwest::header::{HeaderName, HeaderValue};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use servo_agent_sdk::SecretValue;
+use servo_agent_plugin_sdk::SecretValue;
 
 use crate::arguments::{Query, Since};
 use crate::text::Found;

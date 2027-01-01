@@ -1,4 +1,4 @@
-use servo_agent_sdk::ProgramWants;
+use servo_agent_plugin_sdk::ProgramWants;
 
 use super::*;
 

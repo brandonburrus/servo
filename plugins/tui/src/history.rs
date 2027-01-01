@@ -16,8 +16,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::helpers::files::{Replace, Sync};
-use servo_agent_sdk::{Error, Result};
+use servo_agent_plugin_sdk::helpers::files::{Replace, Sync};
+use servo_agent_plugin_sdk::{Error, Result};
 
 /// How many prompts are kept. A session's worth of recall, not a diary.
 const LIMIT: usize = 1000;

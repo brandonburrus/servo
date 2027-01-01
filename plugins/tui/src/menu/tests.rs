@@ -27,7 +27,7 @@ fn width(line: &Line<'_>) -> usize {
 /// as one box.
 #[test]
 fn every_row_is_the_boxes_own_width() {
-    let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    let palette = Palette::new(servo_agent_plugin_sdk::palette::Theme::dark(), true, false);
     for width_in in [80, 60, 43, 40, 20] {
         assert_eq!(
             width(&nothing(
@@ -82,9 +82,9 @@ fn workspace() -> Files {
         "src/main.rs",
         "src/menu.rs",
     ];
-    let rows = paths.map(|path| servo_agent_sdk::Completion::new(path, ""));
+    let rows = paths.map(|path| servo_agent_plugin_sdk::Completion::new(path, ""));
     let mut files = Files::default();
-    files.offer("", servo_agent_sdk::Completions::new(rows.to_vec()));
+    files.offer("", servo_agent_plugin_sdk::Completions::new(rows.to_vec()));
     files
 }
 
@@ -389,7 +389,7 @@ fn a_later_slash_opens_the_skills_and_replaces_only_its_word() {
 /// blue; the typed part is bold in the same role.
 #[test]
 fn row_marks_take_the_prompt_roles() {
-    let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    let palette = Palette::new(servo_agent_plugin_sdk::palette::Theme::dark(), true, false);
     let accent = palette.style(Role::Accent);
     let slash = line(60, &skill("review"), "re", false, &palette);
     let left = &slash.spans[2..5];
@@ -476,7 +476,7 @@ fn taking_a_row_writes_the_path_into_the_line() {
 /// name up where it does not fit.
 #[test]
 fn the_top_edge_names_the_rows_and_stays_the_boxs_width() {
-    let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    let palette = Palette::new(servo_agent_plugin_sdk::palette::Theme::dark(), true, false);
     let dim = palette.style(Role::Dim);
     for width_in in [80, 40, 27, 26, 12] {
         for source in [Source::Commands, Source::Skills, Source::Files] {
@@ -586,10 +586,10 @@ fn issues() -> Numbers {
     ];
     let rows = rows.map(|(number, title, kind)| {
         let label = format!("#{number}: {title}");
-        servo_agent_sdk::Completion::new(number, kind).with_label(label)
+        servo_agent_plugin_sdk::Completion::new(number, kind).with_label(label)
     });
     let mut numbers = Numbers::default();
-    numbers.offer("", servo_agent_sdk::Completions::new(rows.to_vec()));
+    numbers.offer("", servo_agent_plugin_sdk::Completions::new(rows.to_vec()));
     numbers
 }
 
@@ -637,7 +637,7 @@ fn a_hash_opens_the_issues_of_the_project() {
     let whole = open(&issues(), "fix #45").expect("it is there for Enter to take");
     assert_eq!(whole.rows.len(), 1);
     let mut asking = issues();
-    asking.offer("1", servo_agent_sdk::Completions::new(Vec::new()));
+    asking.offer("1", servo_agent_plugin_sdk::Completions::new(Vec::new()));
     let unread = open(&asking, "fix #12").expect("a row as it was typed");
     let row = &unread.rows[0];
     assert_eq!((row.name.as_str(), row.summary.as_str()), ("12", FETCHING));
@@ -648,26 +648,26 @@ fn a_hash_opens_the_issues_of_the_project() {
     assert!(open(&issues(), "/review #").is_none());
     assert!(open(&issues(), "!echo #").is_none());
 
-    let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    let palette = Palette::new(servo_agent_plugin_sdk::palette::Theme::dark(), true, false);
     let row = |numbers: &Numbers| {
         let menu = open(numbers, "see #").expect("a list with one row to say it on");
         nothing(70, &menu, &palette).to_string()
     };
     let mut none = Numbers::default();
-    none.offer("", servo_agent_sdk::Completions::default());
+    none.offer("", servo_agent_plugin_sdk::Completions::default());
     let none = row(&none);
     assert!(none.contains("no issue or PR matches"), "{none}");
     assert!(none.contains("enter sends it as typed"), "{none}");
     let mut numbers = Numbers::default();
     numbers.offer(
         "",
-        servo_agent_sdk::Completions::default().with_reading(true),
+        servo_agent_plugin_sdk::Completions::default().with_reading(true),
     );
     assert!(row(&numbers).contains("Fetching from GitHub..."));
     let failed = Some("gh is not installed".to_owned());
     numbers.offer(
         "",
-        servo_agent_sdk::Completions::default().with_problem(failed),
+        servo_agent_plugin_sdk::Completions::default().with_problem(failed),
     );
     assert!(row(&numbers).contains("gh is not installed"));
 }
@@ -675,7 +675,7 @@ fn a_hash_opens_the_issues_of_the_project() {
 /// Only the number has the color of how the issue stands, and its title is plain words.
 #[test]
 fn a_number_has_the_color_of_its_state() {
-    let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    let palette = Palette::new(servo_agent_plugin_sdk::palette::Theme::dark(), true, false);
     for (state, role) in [
         (Some(GithubState::Open), Role::GithubOpen),
         (Some(GithubState::Draft), Role::Dim),
@@ -710,7 +710,9 @@ fn taking_an_issue_writes_its_number() {
     let mut found = issues();
     found.offer(
         "1",
-        servo_agent_sdk::Completions::new(vec![servo_agent_sdk::Completion::new("123", "issue")]),
+        servo_agent_plugin_sdk::Completions::new(vec![servo_agent_plugin_sdk::Completion::new(
+            "123", "issue",
+        )]),
     );
     let take = |text: &str, cursor: usize| {
         let menu = Menu::of(&[], &files, &found, text, cursor).expect("open");
@@ -728,7 +730,7 @@ fn taking_an_issue_writes_its_number() {
 /// A title gives way to what the row is of, and only the digits that were typed are bold.
 #[test]
 fn an_issues_row_keeps_its_kind_beside_a_long_title() {
-    let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    let palette = Palette::new(servo_agent_plugin_sdk::palette::Theme::dark(), true, false);
     let row = Candidate {
         name: "123".to_owned(),
         label: Some(format!("#123: {}", "Crash ".repeat(30))),

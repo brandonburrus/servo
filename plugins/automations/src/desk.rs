@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AutomationRun, Error, Input, OnAsk, OutsideText, RunGlance, RunHost, RunItem, RunOutlook,
     RunRequest, RunState, RunStatus, RunTells, RunTerms, RunWorkflow, SessionId, StartRun,
 };

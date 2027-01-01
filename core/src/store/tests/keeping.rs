@@ -1,6 +1,6 @@
 use std::os::unix::fs::PermissionsExt as _;
 
-use servo_agent_sdk::kept::{self, KeptUsage};
+use servo_agent_plugin_sdk::kept::{self, KeptUsage};
 
 use super::*;
 

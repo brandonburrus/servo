@@ -2,8 +2,8 @@ use std::sync::Mutex;
 
 use axum::Router;
 use axum::http::StatusCode;
-use servo_agent_sdk::testing::FakeSession;
-use servo_agent_sdk::{CommandDoc, Sessions, SwitchTo, Switched};
+use servo_agent_plugin_sdk::testing::FakeSession;
+use servo_agent_plugin_sdk::{CommandDoc, Sessions, SwitchTo, Switched};
 use sha2::{Digest as _, Sha256};
 
 use super::*;
@@ -139,7 +139,7 @@ async fn the_first_time_it_asks_then_downloads_then_records() {
     fetched(&setup).await;
     let status = ModelStatus(Arc::clone(&setup));
     assert_eq!(
-        servo_agent_sdk::StatusContribution::status(&status).as_deref(),
+        servo_agent_plugin_sdk::StatusContribution::status(&status).as_deref(),
         Some("Voice input is ready")
     );
     voice(&setup, &surface).await.unwrap();
@@ -177,7 +177,7 @@ async fn a_download_that_failed_is_explained_before_it_is_offered_again() {
     fetched(&setup).await;
     let status = ModelStatus(Arc::clone(&setup));
     assert_eq!(
-        servo_agent_sdk::StatusContribution::status(&status).as_deref(),
+        servo_agent_plugin_sdk::StatusContribution::status(&status).as_deref(),
         Some("The voice model did not download, run /voice")
     );
     voice(&setup, &surface).await.unwrap();

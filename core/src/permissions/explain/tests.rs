@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use servo_agent_sdk::{CommandGlob, FileRule, PathGlob, PermissionPattern};
+use servo_agent_plugin_sdk::{CommandGlob, FileRule, PathGlob, PermissionPattern};
 
 use super::*;
 use crate::config::{CommandRule, GuardedFile};

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use jiff::Timestamp;
-use servo_agent_sdk::helpers::program;
+use servo_agent_plugin_sdk::helpers::program;
 
 use super::files::{Findings, Writer};
 use super::source::{Address, Ref, check_ref, shortened_commit, whole_commit};

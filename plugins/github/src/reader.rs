@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::Value;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     GitHubNeed, GitHubProblem, GitHubReader, GitHubRepository, GitHubWriter, OpenPage, SessionRef,
 };
 

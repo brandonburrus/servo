@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use serde_json::Value;
-use servo_agent_sdk::HostContext;
+use servo_agent_plugin_sdk::HostContext;
 
 use super::*;
 

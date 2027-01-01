@@ -85,7 +85,7 @@ use servo_agent_core::{
     ConfigOverride, LoadedConfig, ProjectConfigPolicy, ProjectWalk, TuiConfig, TuiStart,
     load_sandbox_config,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ConfigAdmin, Error, Frontend, FrontendHost, FrontendStart, Plugin, PluginAdmin, PriceTable,
     ResumeTarget, SessionControl, SessionId, SessionSource, SessionSurfaces, Sessions,
     WorktreeAdmin, WorktreeChoice,
@@ -599,17 +599,17 @@ fn inspect_prompt(json: bool, needs: Needs, overrides: &[ConfigOverride]) -> Exi
         default_timeout_s,
     } = rendered;
     let commands = app::with_program(plugins.index());
-    let tools = servo_agent_sdk::ToolDefinition::bash_with_timeout(
+    let tools = servo_agent_plugin_sdk::ToolDefinition::bash_with_timeout(
         if commands.iter().any(|command| command.name == "job") {
-            servo_agent_sdk::DefaultTimeout::BecomesJob(default_timeout_s)
+            servo_agent_plugin_sdk::DefaultTimeout::BecomesJob(default_timeout_s)
         } else {
-            servo_agent_sdk::DefaultTimeout::Kills(default_timeout_s)
+            servo_agent_plugin_sdk::DefaultTimeout::Kills(default_timeout_s)
         },
     );
     // Plugin load warnings are for the surfaces that start sessions; this only
     // reports the prompt, which none of them are part of.
     if json {
-        match serde_json::to_string_pretty(&servo_agent_sdk::json::sorted(inspect::report(
+        match serde_json::to_string_pretty(&servo_agent_plugin_sdk::json::sorted(inspect::report(
             &prompt, &tools, &commands,
         ))) {
             Ok(text) => printed(|out| out.line(table::printable_json(text))),
@@ -1009,7 +1009,7 @@ fn attend(
     frontend: &dyn Frontend,
     own: host::Own,
     start: FrontendStart,
-) -> servo_agent_sdk::Result<u8> {
+) -> servo_agent_plugin_sdk::Result<u8> {
     // A frontend can be left before it has asked the host for anything, or while the host
     // is still stopping what a killed servo left running, and neither may end this process
     // with that still going. The terminal has been given back by the time it is waited for.
@@ -1037,7 +1037,7 @@ fn attend(
 fn opened_by(
     manager: &Arc<manager::Manager>,
     own: host::Own,
-) -> servo_agent_sdk::Result<FrontendHost> {
+) -> servo_agent_plugin_sdk::Result<FrontendHost> {
     let hosted = host::hosted(manager, own).map_err(manager::failed)?;
     Ok(match hosted {
         Some(hosted) => {

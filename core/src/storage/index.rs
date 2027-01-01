@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{BLOBS_DIR, CACHE_DIR, EVENTS_FILE, META_FILE, SessionId};
+use servo_agent_plugin_sdk::{BLOBS_DIR, CACHE_DIR, EVENTS_FILE, META_FILE, SessionId};
 
 use super::Survey;
 use super::kinds::{Kinds, space, temporary};

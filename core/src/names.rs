@@ -1,7 +1,7 @@
 //! The names a person typed in a message, read for the model.
 //!
 //! What sends a message says where in its text the person typed a name
-//! ([`Input::expand`](servo_agent_sdk::Input::expand)): `@` and the path of a file, `#`
+//! ([`Input::expand`](servo_agent_plugin_sdk::Input::expand)): `@` and the path of a file, `#`
 //! and a number, or `/` and a skill. The session reads those when the turn that carries the message
 //! starts, and the text that is recorded is the message as typed with each file it named
 //! after it, or what its skills have for the model with the message as their arguments,
@@ -10,7 +10,7 @@
 //! text that was pasted, name nothing whatever they hold, and nothing a model writes is
 //! read.
 //!
-//! After an `@` a name can also be one that a plugin [reads](servo_agent_sdk::NameSource),
+//! After an `@` a name can also be one that a plugin [reads](servo_agent_plugin_sdk::NameSource),
 //! such as an agent. What it stands for goes where a file's text does. A `#` and a
 //! number are always a plugin's, such as an issue, and what they stand for goes after the
 //! files. With no plugin that knows them they are only words.
@@ -23,7 +23,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Completions, Error, Excerpt, NameNote, NameSign, Reference, Result, SessionId,
     SlashCommandEntry, Warning, mention_block, reference_block,
 };

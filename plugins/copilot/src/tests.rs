@@ -7,11 +7,11 @@ use std::sync::{Arc, Mutex};
 use copilot_sdk::CreateSessionOptions;
 use futures::StreamExt as _;
 use serde_json::{Value, json};
-use servo_agent_sdk::protocol::{
+use servo_agent_plugin_sdk::protocol::{
     AssistantBlock, CallId, Message, ModelDelta, ModelRequest, ReasoningEffort, ToolCall,
     ToolDefinition, Usage,
 };
-use servo_agent_sdk::{CancellationToken, Error, Registry, Result};
+use servo_agent_plugin_sdk::{CancellationToken, Error, Registry, Result};
 use tokio::io::{
     AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream, ReadHalf,
 };
@@ -290,7 +290,7 @@ pub(crate) fn asks(messages: Vec<Message>) -> ModelRequest {
         serde_json::Map::new(),
         None,
         false,
-        servo_agent_sdk::protocol::Media::default(),
+        servo_agent_plugin_sdk::protocol::Media::default(),
     )
 }
 
@@ -764,7 +764,7 @@ async fn the_real_program_holds_a_conversation() {
     let long = format!("{}END", "x".repeat(60_000));
     let failed = Message::tool(
         CallId::from("call_1"),
-        vec![servo_agent_sdk::protocol::ContentPart::Text { text: long.clone() }],
+        vec![servo_agent_plugin_sdk::protocol::ContentPart::Text { text: long.clone() }],
         true,
     );
     let ran = vec![

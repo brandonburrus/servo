@@ -1,5 +1,5 @@
 use serde_json::json;
-use servo_agent_sdk::packages::PackageDialect;
+use servo_agent_plugin_sdk::packages::PackageDialect;
 use tempfile::TempDir;
 
 use super::super::contents::read as read_package;

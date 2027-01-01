@@ -2,7 +2,7 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::SessionId;
+use servo_agent_plugin_sdk::SessionId;
 
 /// A warning that is told once in a process, by the session whose log takes it first.
 ///

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use servo_agent_sdk::helpers::headings::{self, Grouped};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::headings::{self, Grouped};
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserView, OpenPage, Page, PageAct, PageAction, PageAnswer,
     PageChoice, PageField, PageKey, PagePart, PageQuestion, PromptAdornment, PromptAdornmentEnv,
     PromptAdornmentSlot, PromptAdornmentSpan, Role, home_dir, shown_path,

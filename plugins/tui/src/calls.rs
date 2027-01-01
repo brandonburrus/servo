@@ -17,7 +17,7 @@ use std::task::{Context, Poll};
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt, StreamExt};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Delivery, EndReason, Error, HistoryPage, PermissionReport, Result, SessionHandle, Sessions,
     TurnId, Warning, WidgetAnswer,
 };

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
     FrontendServices, OpenPage, Page, PageAct, PageAction, PageKey, PagePart, Role, SessionHandle,
     Sheet,

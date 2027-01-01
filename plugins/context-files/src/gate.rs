@@ -13,9 +13,9 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
-use servo_agent_sdk::helpers::git::HostGit;
-use servo_agent_sdk::helpers::program::{End, Limits};
-use servo_agent_sdk::{ClosedFiles, open_unlinked};
+use servo_agent_plugin_sdk::helpers::git::HostGit;
+use servo_agent_plugin_sdk::helpers::program::{End, Limits};
+use servo_agent_plugin_sdk::{ClosedFiles, open_unlinked};
 
 /// Why a file is not shown, in the words that follow the name of the file.
 pub(crate) type Reason = &'static str;

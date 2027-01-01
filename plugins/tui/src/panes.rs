@@ -6,8 +6,8 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 use ratatui::widgets::Clear;
-use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{Result, SpendingReport};
+use servo_agent_plugin_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::{Result, SpendingReport};
 
 use crate::app::plain;
 pub(crate) use crate::changed::draw::{Drawn, Spans, bold, wrapped};

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock, Weak};
 
 use async_trait::async_trait;
 use futures::FutureExt as _;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandDoc, CreateOpts, EndReason, Error, ForkOpts, Forked, FrontendServices, ListFilter,
     Listing, Opened, PickItem, Result, ResumeOpts, SessionHandle, Sessions, SlashCommandEntry,
     SwitchTo, Switched, Warning,

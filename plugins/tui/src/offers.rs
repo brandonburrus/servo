@@ -7,7 +7,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandDoc, Completion, CompletionKind, ConfigAdmin, Error, FrontendHost, FrontendServices,
     PickItem, PluginAdmin, Result, SessionControl, SessionHandle, Sessions, SlashCommandEntry,
     StorageAdmin, SwitchTo, Switched, UpdateAdmin, WorktreeAdmin,
@@ -77,7 +77,7 @@ impl Offers {
 /// One answer as the list draws it: control characters never reach the screen or
 /// the line.
 pub(crate) fn row(completion: Completion) -> Candidate {
-    let safe = |text: &str| servo_agent_sdk::display_safe(text).replace('\n', " ");
+    let safe = |text: &str| servo_agent_plugin_sdk::display_safe(text).replace('\n', " ");
     Candidate {
         needs_more: false,
         name: safe(&completion.value),

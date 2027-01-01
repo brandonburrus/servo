@@ -171,11 +171,11 @@ fn nested(levels: usize) -> String {
 fn an_answer_nests_no_deeper_than_a_log_can_hold() {
     let schema = schema(&json!({}));
     let deepest = schema.check(&nested(DEEPEST_ANSWER)).expect("it fits");
-    let event = servo_agent_sdk::Event::committed(
+    let event = servo_agent_plugin_sdk::Event::committed(
         1,
         "2026-12-24T10:00:00.000Z",
-        servo_agent_sdk::CommittedPayload::RunResult {
-            result: servo_agent_sdk::protocol::AnswerResult::fits(deepest),
+        servo_agent_plugin_sdk::CommittedPayload::RunResult {
+            result: servo_agent_plugin_sdk::protocol::AnswerResult::fits(deepest),
         },
     );
     let line = serde_json::to_string(&event).expect("written");

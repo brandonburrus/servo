@@ -8,7 +8,7 @@ use std::num::NonZeroU16;
 
 use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::style::{Color, Modifier, Style};
-use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::palette::{Palette, Role};
 use unicode_width::UnicodeWidthStr;
 
 use super::Doubt;

@@ -1,6 +1,6 @@
 //! What Servo sent with a message besides what the person typed.
 
-use servo_agent_sdk::{ContentPart, EventPayload, InspectedStep, PagePart, Role};
+use servo_agent_plugin_sdk::{ContentPart, EventPayload, InspectedStep, PagePart, Role};
 
 use super::figures::{many, tokens};
 

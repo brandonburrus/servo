@@ -13,7 +13,7 @@ use servo_agent_e2e::common::agents::{never, runs, says, to};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
-use servo_agent_sdk::agent::{
+use servo_agent_sdk::{
     Agent, AgentLoop, Call, ContextFiles, Decision, Error, Event, Jobs, Limits, Mcp, Memory,
     PermissionMode, Question, Reply as Says, SearchService, Shell, Subagent, Subagents, Tool, Web,
 };
@@ -1120,7 +1120,7 @@ async fn context_files_are_read_from_the_workspace_when_the_program_says_so() {
 async fn a_built_in_that_cannot_work_is_refused_before_a_session_begins() {
     let place = Place::new();
     let mock = Mock::start(vec![]);
-    let with = |part: servo_agent_sdk::agent::Part, tool: Option<Tool>| {
+    let with = |part: servo_agent_sdk::Part, tool: Option<Tool>| {
         let agent = place.agent(&mock).with(part);
         match tool {
             Some(tool) => agent.tool(tool),
@@ -1293,7 +1293,7 @@ async fn a_killed_program_leaves_nothing_running() {
 fn the_key_of_each_known_provider_is_looked_for_where_servo_does() {
     for preset in servo_agent_core::PRESETS {
         if preset.needs_key() {
-            let looked_in = servo_agent_sdk::agent::key_variables(preset.name);
+            let looked_in = servo_agent_sdk::key_variables(preset.name);
             assert_eq!(looked_in, preset.key_env, "{}", preset.name);
         }
     }

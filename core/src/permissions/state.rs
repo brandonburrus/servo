@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use tokio::time::Instant;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AutomationRun, CommittedPayload, Event, EventPayload, FileRule, GrantDecision, GrantId,
     GrantRequest, LocalPortGrants, PathGlob, PermissionMode, PermissionModeSource,
     PermissionPattern, PermissionReport, PermissionVerdict, ProjectMode, Result, ReviewedLine,
@@ -462,7 +462,7 @@ impl Permissions {
         let now = self.policy().mode;
         if mode.is_some_and(|mode| mode.max(now) == PermissionMode::Auto) {
             self.reviewing()
-                .map_err(|error| servo_agent_sdk::Error::Invalid(plain_error(&error)))?;
+                .map_err(|error| servo_agent_plugin_sdk::Error::Invalid(plain_error(&error)))?;
         }
         Ok(())
     }
@@ -912,7 +912,7 @@ impl Permissions {
                 return Ok(Arc::clone(reviewing));
             }
             let source = state.source.clone().ok_or_else(|| {
-                servo_agent_sdk::Error::Invalid(
+                servo_agent_plugin_sdk::Error::Invalid(
                     "this session has no reviewer, which the permission mode auto needs".to_owned(),
                 )
             })?;
@@ -985,7 +985,7 @@ impl Permissions {
         self.look().refuse_looser_than_held(mode)?;
         if mode == PermissionMode::Auto {
             self.reviewing()
-                .map_err(|error| servo_agent_sdk::Error::Invalid(plain_error(&error)))?;
+                .map_err(|error| servo_agent_plugin_sdk::Error::Invalid(plain_error(&error)))?;
         }
         let mut state = self.change();
         if state.chose.mode == Some(mode) && state.chose.mode_of_run().is_none() {
@@ -1082,7 +1082,7 @@ impl Permissions {
                 && grants.listen(&root).contains(&port)
             {
                 let forgotten = grants.forget_listen(&root, Some(port));
-                forgotten.map_err(servo_agent_sdk::Error::Other)?;
+                forgotten.map_err(servo_agent_plugin_sdk::Error::Other)?;
                 is_known = true;
             }
             if is_known {
@@ -1094,7 +1094,7 @@ impl Permissions {
             && grants.sites(&root).iter().any(|site| site == named)
         {
             let forgotten = grants.forget_site(&root, named);
-            forgotten.map_err(servo_agent_sdk::Error::Other)?;
+            forgotten.map_err(servo_agent_plugin_sdk::Error::Other)?;
             is_known = true;
         }
         if is_known {
@@ -1214,9 +1214,9 @@ impl Permissions {
 }
 
 /// An error without the prefix its kind prints.
-pub(crate) fn plain_error(error: &servo_agent_sdk::Error) -> String {
+pub(crate) fn plain_error(error: &servo_agent_plugin_sdk::Error) -> String {
     match error {
-        servo_agent_sdk::Error::Invalid(problem) => problem.clone(),
+        servo_agent_plugin_sdk::Error::Invalid(problem) => problem.clone(),
         other => other.to_string(),
     }
 }
@@ -1231,7 +1231,7 @@ impl State {
         if mode >= current {
             return Ok(());
         }
-        Err(servo_agent_sdk::Error::Invalid(format!(
+        Err(servo_agent_plugin_sdk::Error::Invalid(format!(
             "this session is in {}, and a run started from another session cannot make it looser",
             current.as_str()
         )))
@@ -1239,16 +1239,18 @@ impl State {
 
     fn refuse_looser_than_held(&self, mode: PermissionMode) -> Result<()> {
         match self.held.as_ref().and_then(Held::mode) {
-            Some(held) if mode < held => Err(servo_agent_sdk::Error::Invalid(format!(
+            Some(held) if mode < held => Err(servo_agent_plugin_sdk::Error::Invalid(format!(
                 "the session that started this one is in {}, and this one cannot be looser",
                 held.as_str()
             ))),
             _ => match self.chose.written.mode() {
-                Some(theirs) if mode < theirs => Err(servo_agent_sdk::Error::Invalid(format!(
-                    "a session in {} wrote to this one, which cannot be looser until you send a \
+                Some(theirs) if mode < theirs => {
+                    Err(servo_agent_plugin_sdk::Error::Invalid(format!(
+                        "a session in {} wrote to this one, which cannot be looser until you send a \
                      message",
-                    theirs.as_str()
-                ))),
+                        theirs.as_str()
+                    )))
+                }
                 _ => Ok(()),
             },
         }
@@ -1327,7 +1329,7 @@ impl State {
         };
         journal.emitter.commit(payload);
         match journal.emitter.failure() {
-            Some(error) => Err(servo_agent_sdk::Error::Other(format!(
+            Some(error) => Err(servo_agent_plugin_sdk::Error::Other(format!(
                 "the session log could not be written: {error}"
             ))),
             None => Ok(()),

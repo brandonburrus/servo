@@ -1,14 +1,14 @@
 //! What passes between an app and the host of a session, with a host that says what it is told.
 
 use servo_agent_core::connection::RawHost;
-use servo_agent_sdk::protocol::connection as host;
-use servo_agent_sdk::protocol::connection::ClientKind;
+use servo_agent_plugin_sdk::protocol::connection as host;
+use servo_agent_plugin_sdk::protocol::connection::ClientKind;
 use tokio::net::UnixStream;
 
 use super::*;
 use crate::rpc::passing::{Raw, Stance};
-use servo_agent_sdk::protocol::connection::OnLost;
-use servo_agent_sdk::protocol::rpc::Shown;
+use servo_agent_plugin_sdk::protocol::connection::OnLost;
+use servo_agent_plugin_sdk::protocol::rpc::Shown;
 
 /// The host at the other end of what `servo rpc` passes on.
 struct Far {

@@ -35,7 +35,7 @@ pub(super) struct Reply {
     pub(super) reasoning_details: Option<Vec<serde_json::Value>>,
     /// Who the endpoint said served the reply. Event-only: it never reaches the
     /// transcript or the parsed-reply blob.
-    pub(super) served: Option<servo_agent_sdk::ServedBy>,
+    pub(super) served: Option<servo_agent_plugin_sdk::ServedBy>,
     pub(super) calls: BTreeMap<u32, PartialCall>,
     pub(super) finish: Option<FinishReason>,
     pub(super) usage: Usage,

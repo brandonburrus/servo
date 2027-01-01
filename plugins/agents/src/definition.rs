@@ -7,10 +7,10 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::helpers::front_matter;
-use servo_agent_sdk::packages::{Package, PackageAgent};
-use servo_agent_sdk::protocol::rpc::DescribedSubagent;
-use servo_agent_sdk::{ReasoningEffort, Sha256Hex, SpendLimits};
+use servo_agent_plugin_sdk::helpers::front_matter;
+use servo_agent_plugin_sdk::packages::{Package, PackageAgent};
+use servo_agent_plugin_sdk::protocol::rpc::DescribedSubagent;
+use servo_agent_plugin_sdk::{ReasoningEffort, Sha256Hex, SpendLimits};
 use sha2::{Digest, Sha256};
 
 use crate::limits;

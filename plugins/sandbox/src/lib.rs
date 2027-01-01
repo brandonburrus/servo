@@ -49,8 +49,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as URL64;
 #[cfg(unix)]
-use servo_agent_sdk::ProcessExecutor;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::ProcessExecutor;
+use servo_agent_plugin_sdk::{
     AuditSink, Capabilities, Denial, Error, ExecChild, Executor, ExecutorContext, ExecutorFactory,
     ExecutorInfo, ExitStatus, Grant, HostPort, Listener, Manifest, NetworkGrant, NetworkMode,
     NetworkPolicy, Plugin, PluginConfig, ProcessSignal, Registry, Result, SandboxPosture, Signal,
@@ -219,10 +219,10 @@ fn broker(context: &ExecutorContext) -> Result<Option<Arc<Broker>>> {
         return Ok(None);
     }
     let home = resolved_servo_home(context);
-    let audit_path = context
-        .audit_path
-        .clone()
-        .or_else(|| home.as_deref().map(servo_agent_sdk::network_denials_path));
+    let audit_path = context.audit_path.clone().or_else(|| {
+        home.as_deref()
+            .map(servo_agent_plugin_sdk::network_denials_path)
+    });
     let broker = Broker::start_with(
         context.policy.clone(),
         audit_path,
@@ -485,8 +485,8 @@ impl Executor for MacosExecutor {
 
     #[cfg(unix)]
     fn spawn(&self, mut spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
-        let web = servo_agent_sdk::web_ports(self.servo_home.as_deref());
-        servo_agent_sdk::check_listen(&spec.listen, &web)?;
+        let web = servo_agent_plugin_sdk::web_ports(self.servo_home.as_deref());
+        servo_agent_plugin_sdk::check_listen(&spec.listen, &web)?;
         let capabilities = match spec.grant.take() {
             None => None,
             Some(Grant::Capabilities(capabilities)) => Some(capabilities),
@@ -541,7 +541,7 @@ impl Executor for MacosExecutor {
             Own {
                 state: own_state.as_deref(),
                 listen: &listen,
-                web: &servo_agent_sdk::web_ports(self.servo_home.as_deref()),
+                web: &servo_agent_plugin_sdk::web_ports(self.servo_home.as_deref()),
                 offline: spec.offline,
             },
         );
@@ -568,7 +568,7 @@ impl Executor for MacosExecutor {
     }
 
     #[cfg(unix)]
-    fn reap(&self, guard: &Path) -> Result<servo_agent_sdk::Reaped> {
+    fn reap(&self, guard: &Path) -> Result<servo_agent_plugin_sdk::Reaped> {
         self.inner.reap(guard)
     }
 

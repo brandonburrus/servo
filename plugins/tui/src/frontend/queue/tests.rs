@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Attachment, CommandActivity, CommittedPayload, Error, FrontendServices, Input, Result,
     SessionHandle, SlashCommand, SlashCommandEntry, SlashCommandOptions, StoppedBy, TurnReason,
 };

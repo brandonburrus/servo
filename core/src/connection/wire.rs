@@ -12,10 +12,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
-pub use servo_agent_sdk::framing::FrameError as WireError;
-use servo_agent_sdk::framing::{Frames, piece_of};
-use servo_agent_sdk::protocol::connection::{Call, INVALID_REQUEST, PIECE_SIZE, Piece, Tell};
-use servo_agent_sdk::{Error, Notification, Request, Response, RpcError, VERSION};
+pub use servo_agent_plugin_sdk::framing::FrameError as WireError;
+use servo_agent_plugin_sdk::framing::{Frames, piece_of};
+use servo_agent_plugin_sdk::protocol::connection::{
+    Call, INVALID_REQUEST, PIECE_SIZE, Piece, Tell,
+};
+use servo_agent_plugin_sdk::{Error, Notification, Request, Response, RpcError, VERSION};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 use tokio::sync::Notify;
 

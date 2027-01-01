@@ -22,7 +22,7 @@ async fn it_says_how_the_plan_stands() {
     track
         .mark(
             &first,
-            servo_agent_sdk::protocol::TaskState::Failed,
+            servo_agent_plugin_sdk::protocol::TaskState::Failed,
             Some("no"),
         )
         .await

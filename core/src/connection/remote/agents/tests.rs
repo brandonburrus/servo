@@ -1,4 +1,4 @@
-use servo_agent_sdk::Moment;
+use servo_agent_plugin_sdk::Moment;
 
 use super::*;
 

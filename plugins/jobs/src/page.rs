@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
     OpenPage, Page, PageAct, PageAction, PageAnswer, PageChoice, PageKey, PagePart, PageQuestion,
     Result, Role, Sheet, WakeTimer,

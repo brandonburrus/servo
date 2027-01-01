@@ -6,8 +6,8 @@
 
 use std::fmt;
 
-use servo_agent_sdk::protocol::WorkflowNews;
-use servo_agent_sdk::{ContentPart, EventPayload, display_safe, outside_words, safe_string};
+use servo_agent_plugin_sdk::protocol::WorkflowNews;
+use servo_agent_plugin_sdk::{ContentPart, EventPayload, display_safe, outside_words, safe_string};
 
 /// The longest title a listing shows, in characters.
 pub(crate) const TITLE_CHARS: usize = 60;

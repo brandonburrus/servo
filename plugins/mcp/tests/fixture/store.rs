@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use servo_agent_sdk::{Error, Result, SecretEntry, SecretStore, SecretValue};
+use servo_agent_plugin_sdk::{Error, Result, SecretEntry, SecretStore, SecretValue};
 
 /// An in-memory [`SecretStore`] that can also be made to fail.
 pub(crate) struct MemoryStore {

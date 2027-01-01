@@ -14,8 +14,8 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::helpers::files::create_private;
-use servo_agent_sdk::{AgentWorktree, WORKTREE_MARK};
+use servo_agent_plugin_sdk::helpers::files::create_private;
+use servo_agent_plugin_sdk::{AgentWorktree, WORKTREE_MARK};
 
 use super::guard::OFFLINE;
 use super::include::unchanged;

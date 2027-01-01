@@ -21,20 +21,20 @@ use servo_agent_e2e::common::agents::{runs, says};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
-use servo_agent_sdk::agent as sdk;
+use servo_agent_sdk as sdk;
 
 /// What the examples bring in, line by line as they have it.
 #[rustfmt::skip]
 mod as_the_guide_has_them {
     #![allow(unused_imports, reason = "what counts is that each line compiles")]
-    mod a { use servo_agent_sdk::agent::Agent; }
-    mod b { use servo_agent_sdk::agent::Tool; }
-    mod c { use servo_agent_sdk::agent::{Agent, Call, Tool}; }
-    mod d { use servo_agent_sdk::agent::{Decision, Tool}; }
-    mod e { use servo_agent_sdk::agent::Shell; }
-    mod f { use servo_agent_sdk::agent::{Memory, Subagent, Subagents, Web}; }
-    mod g { use servo_agent_sdk::agent::Event; }
-    mod h { use servo_agent_sdk::agent::Limits; }
+    mod a { use servo_agent_sdk::Agent; }
+    mod b { use servo_agent_sdk::Tool; }
+    mod c { use servo_agent_sdk::{Agent, Call, Tool}; }
+    mod d { use servo_agent_sdk::{Decision, Tool}; }
+    mod e { use servo_agent_sdk::Shell; }
+    mod f { use servo_agent_sdk::{Memory, Subagent, Subagents, Web}; }
+    mod g { use servo_agent_sdk::Event; }
+    mod h { use servo_agent_sdk::Limits; }
 }
 use sdk::{
     Call, Decision, Event, Limits, Mcp, Memory, PermissionMode, Shell, Subagent, Subagents, Tool,

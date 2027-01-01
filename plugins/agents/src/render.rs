@@ -4,7 +4,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentInfo, AgentProgram, FoundProgram, ProgramInfo, display_safe, format_usd, read_only_mark,
 };
 

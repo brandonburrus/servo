@@ -2,12 +2,12 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use servo_agent_sdk::packages::{
+use servo_agent_plugin_sdk::packages::{
     ListedPackage, PackageAdmin, PackageAnswers, PackageDifference, PackageFound, PackageInside,
     PackageNews, PackageOffer, PackageSetting, PackageShelf, PackageSkipped, PackageUpdate,
 };
-use servo_agent_sdk::packages::{PackageFile, PackageRun};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::packages::{PackageFile, PackageRun};
+use servo_agent_plugin_sdk::{
     ChangeStatus, ChangedFile, Error, Page, PageAnswer, PageContent, PriceTable, Result,
 };
 

@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use futures::stream::{self, BoxStream};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Event, EventPayload, EventSink, FinishReason, ModelDelta, Probabilities, TextDelta, Usage,
     WireRequest,
 };
@@ -443,13 +443,13 @@ async fn a_judge_that_hangs_is_tried_once_when_it_has_a_backup() {
 
 struct Hides;
 
-impl servo_agent_sdk::Redactor for Hides {
+impl servo_agent_plugin_sdk::Redactor for Hides {
     fn id(&self) -> &str {
         "hides"
     }
 
-    fn redact(&self, text: &str, _: &[String]) -> servo_agent_sdk::Redaction {
-        servo_agent_sdk::Redaction::new(text.replace("sk-secret", "[redacted]"), 1)
+    fn redact(&self, text: &str, _: &[String]) -> servo_agent_plugin_sdk::Redaction {
+        servo_agent_plugin_sdk::Redaction::new(text.replace("sk-secret", "[redacted]"), 1)
     }
 }
 

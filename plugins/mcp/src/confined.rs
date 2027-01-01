@@ -8,7 +8,7 @@ use rmcp::RoleClient;
 use rmcp::service::{RxJsonRpcMessage, TxJsonRpcMessage};
 use rmcp::transport::Transport;
 use rmcp::transport::async_rw::AsyncRwTransport;
-use servo_agent_sdk::{Confinement, ExecChild, Signal};
+use servo_agent_plugin_sdk::{Confinement, ExecChild, Signal};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 /// How long a server gets to leave by itself, and then again once it is told to.

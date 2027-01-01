@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::{AgentWorktree, SessionId};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{AgentWorktree, SessionId};
+use servo_agent_plugin_sdk::{
     AgentInfo, AgentOutcome, AgentSent, AgentState, Assignment, Attachment, CallId,
     CancellationToken, ChildHandle, ChildSpec, Command as _, CommandIo, Completion, Completions,
     ConfigApplied, Error, EventStream, ExitStatus, HostedJob, HostedWork, Input, Invocation,
@@ -420,7 +420,7 @@ impl ChildHandle for Agent {
         Err(Error::Invalid("nobody waits here".to_owned()))
     }
 
-    async fn events(&self) -> Result<Vec<servo_agent_sdk::Event>> {
+    async fn events(&self) -> Result<Vec<servo_agent_plugin_sdk::Event>> {
         Ok(Vec::new())
     }
 
@@ -701,8 +701,8 @@ impl SessionDriver for Stage {
             return Ok(ConfigApplied::AfterTurn);
         }
         self.apply_config_later()?;
-        let hash = servo_agent_sdk::Sha256Hex::new("0");
-        let blob = servo_agent_sdk::BlobRef::new("0");
+        let hash = servo_agent_plugin_sdk::Sha256Hex::new("0");
+        let blob = servo_agent_plugin_sdk::BlobRef::new("0");
         Ok(ConfigApplied::Now(ReloadReport::new(hash, blob)))
     }
 

@@ -1,14 +1,14 @@
 use async_trait::async_trait;
-use servo_agent_sdk::{SwitchTo, Switched};
+use servo_agent_plugin_sdk::{SwitchTo, Switched};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use futures::future::BoxFuture;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ChildSpec, CommandDoc, Error, EventStream, ModelInfo, PickItem, SessionId, SessionSnapshot,
     Sessions, Spawned, TurnId, TurnOutcome,
 };
-use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
+use servo_agent_plugin_sdk::{SessionDriver, SessionOps, SessionRef};
 
 use super::*;
 
@@ -87,7 +87,7 @@ impl SessionDriver for Fake {
         self.answer.clone().map_err(Error::Other)
     }
 
-    async fn send(&self, _: servo_agent_sdk::Input) -> Result<TurnId> {
+    async fn send(&self, _: servo_agent_plugin_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("no sending".to_owned()))
     }
 

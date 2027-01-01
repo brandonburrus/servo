@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use servo_agent_sdk::protocol::connection::{DeliveryKind, TellSession};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::{DeliveryKind, TellSession};
+use servo_agent_plugin_sdk::{
     CommittedPayload, Error, Event, EventPayload, Input, Logged, Result, SENT_BY, SandboxPosture,
     SessionId, SessionLimits, session_of_note, visit_committed,
 };
@@ -312,7 +312,7 @@ impl Others {
 
 #[cfg(test)]
 mod tests {
-    use servo_agent_sdk::{AutomationRun, PermissionMode, RunTerms};
+    use servo_agent_plugin_sdk::{AutomationRun, PermissionMode, RunTerms};
 
     use super::*;
 

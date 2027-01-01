@@ -270,7 +270,9 @@ fn a_worktree_starts_a_session_in_its_repository() {
 #[tokio::test(start_paused = true)]
 async fn vim_editing_works_in_the_task() {
     let mut surface = Surface::empty(a_day());
-    surface.app.edit_as(servo_agent_sdk::EditingMode::Vim);
+    surface
+        .app
+        .edit_as(servo_agent_plugin_sdk::EditingMode::Vim);
     let open = Some(SessionId::new("open"));
     let drafts = surface.shared.drafts();
     surface.app.sessions = Some(Screen::new(&surface.app, HERE.into(), open, drafts));

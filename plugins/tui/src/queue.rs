@@ -17,12 +17,12 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Delivery, QueueId, QueuedFile, QueuedInput, TurnId, TurnReason, UnsentInput, Withdrawal,
     display_safe,
 };
 
-use servo_agent_sdk::skill_turns;
+use servo_agent_plugin_sdk::skill_turns;
 
 use crate::app::accepted;
 use crate::held::Line;

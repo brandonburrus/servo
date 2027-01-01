@@ -9,7 +9,7 @@ fn home() -> (tempfile::TempDir, SessionStore) {
         let dir = home.path().join("sessions").join(id);
         std::fs::create_dir_all(&dir).expect("a session");
         let mut meta = meta(id, Some("A title"), "2026-12-19T10:33:00.000Z");
-        meta.parent_id = parent.map(servo_agent_sdk::SessionId::new);
+        meta.parent_id = parent.map(servo_agent_plugin_sdk::SessionId::new);
         let meta = serde_json::to_vec(&meta).expect("it serializes");
         std::fs::write(dir.join("meta.json"), meta).expect("its summary");
         let event = r#"{"schema_version":1,"seq":1,"ts":"2026-12-19T10:33:00.000Z","type":"user.message","msg_id":"m1","content":[{"type":"text","text":"Fix it"}]}"#;
@@ -40,7 +40,7 @@ fn what_is_refused_says_what_to_do() {
     assert!(why.hint().contains("name 01A"), "{}", why.hint());
 
     let open = store
-        .lock_only(&servo_agent_sdk::SessionId::new("01B"))
+        .lock_only(&servo_agent_plugin_sdk::SessionId::new("01B"))
         .expect("open");
     let (why, code) = one(&store, "01A", true).expect_err("its agent is open");
     assert_eq!(code, 1);

@@ -1,7 +1,7 @@
 use std::os::unix::fs::symlink;
 use std::sync::Arc;
 
-use servo_agent_sdk::packages::{Package, PackageCommand, PackageText};
+use servo_agent_plugin_sdk::packages::{Package, PackageCommand, PackageText};
 use tempfile::TempDir;
 
 use super::*;

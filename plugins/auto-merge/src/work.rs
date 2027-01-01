@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     GitHubProblem, GitHubReader, GitHubRepository, GitHubWriter, GithubState, NoticeKind, OwnTurn,
     OwnerNews, TurnId, Warning,
 };
@@ -597,7 +597,7 @@ impl Track {
         Ok(store.with_login(login))
     }
 
-    pub(crate) fn posture(&self) -> Option<servo_agent_sdk::SandboxPosture> {
+    pub(crate) fn posture(&self) -> Option<servo_agent_plugin_sdk::SandboxPosture> {
         self.ctx.session()?.sandbox()
     }
 
@@ -1067,7 +1067,8 @@ impl Track {
             let shown: Vec<String> = fixes.iter().map(|fix| shown(fix)).collect();
             shown.join("\n")
         };
-        let shows = servo_agent_sdk::display_safe(&format!("{shows}\n\n{ends}")).into_owned();
+        let shows =
+            servo_agent_plugin_sdk::display_safe(&format!("{shows}\n\n{ends}")).into_owned();
         let ask = Ask {
             key: format!("merge:{like}"),
             title: format!("Merge #{number} into {}?", pull::line(&pull.base, 60)),

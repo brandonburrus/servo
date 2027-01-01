@@ -21,9 +21,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use servo_agent_core::{EventSink, TuiConfig};
-use servo_agent_sdk::CommandLevel;
-use servo_agent_sdk::palette::{Role, Theme};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::CommandLevel;
+use servo_agent_plugin_sdk::palette::{Role, Theme};
+use servo_agent_plugin_sdk::{
     ApprovalDecision, Capabilities, Event, EventPayload, MsgId, NetworkGrant, PERMISSIONS_ID,
     ReapOutcome, SessionId, TransientPayload, TurnReason,
 };
@@ -701,7 +701,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
             self.break_line();
             return;
         }
-        let text = servo_agent_sdk::display_safe(text);
+        let text = servo_agent_plugin_sdk::display_safe(text);
         let written = writeln!(self.answer, "{text}").and_then(|()| self.answer.flush());
         self.note_answer_lost(written);
     }
@@ -717,7 +717,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
             return;
         }
         let _ = self.out.flush();
-        let text = servo_agent_sdk::display_safe(text);
+        let text = servo_agent_plugin_sdk::display_safe(text);
         let written = write!(self.answer, "{text}").and_then(|()| self.answer.flush());
         self.note_answer_lost(written);
         self.open = true;
@@ -815,7 +815,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 // metadata: the description is the sentence, the command is the
                 // evidence under it, and the glyphs do the structure, so this
                 // reads the same with every hue gone.
-                let description = servo_agent_sdk::display_safe(description);
+                let description = servo_agent_plugin_sdk::display_safe(description);
                 let _ = writeln!(out, "\n{} {description}", ink.paint(Role::Accent, "$"));
                 if commands != CommandLevel::Description {
                     let mut lead = shell
@@ -829,7 +829,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
             }
             EventPayload::ToolFinished {
                 outcome:
-                    servo_agent_sdk::protocol::ExecOutcome {
+                    servo_agent_plugin_sdk::protocol::ExecOutcome {
                         exit_code,
                         signal,
                         timed_out,
@@ -871,7 +871,9 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 if !quiet {
                     let why = message
                         .as_deref()
-                        .map(|message| format!(": {}", servo_agent_sdk::display_safe(message)))
+                        .map(|message| {
+                            format!(": {}", servo_agent_plugin_sdk::display_safe(message))
+                        })
                         .unwrap_or_default();
                     let line = format!(
                         "retry {attempt} after {} in {retry_in_ms}ms{why}",
@@ -893,11 +895,11 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 if let Some(note) = payload
                     .backup_note(
                         self.main.as_deref(),
-                        &servo_agent_sdk::ModelNames::default(),
+                        &servo_agent_plugin_sdk::ModelNames::default(),
                     )
                     .filter(|_| !quiet)
                 {
-                    let note = servo_agent_sdk::display_safe(&note);
+                    let note = servo_agent_plugin_sdk::display_safe(&note);
                     let _ = writeln!(out, "{}", ink.paint(Role::Dim, &note));
                 }
             }
@@ -920,7 +922,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 let _ = writeln!(
                     out,
                     "{}",
-                    ink.feedback(Role::Warn, servo_agent_sdk::without_escapes(&line))
+                    ink.feedback(Role::Warn, servo_agent_plugin_sdk::without_escapes(&line))
                 );
             }
             // A fault is worth saying on a surface with no transcript, for any
@@ -941,7 +943,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
             EventPayload::ToolVetoed { plugin, reason, .. }
                 if plugin == PERMISSIONS_ID && !quiet =>
             {
-                let reason = servo_agent_sdk::display_safe(reason);
+                let reason = servo_agent_plugin_sdk::display_safe(reason);
                 let line = format!("not run: {reason}");
                 let _ = writeln!(out, "{}", ink.paint(Role::Dim, &line));
             }
@@ -954,7 +956,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                     .collect();
                 // The paths are the refused command's own words.
                 let denied_text = denied.join(", ");
-                let denied = servo_agent_sdk::display_safe(&denied_text);
+                let denied = servo_agent_plugin_sdk::display_safe(&denied_text);
                 let line = format!("warning: sandbox denied: {denied}");
                 let _ = writeln!(out, "{}", ink.feedback(Role::Warn, &line));
             }
@@ -1015,7 +1017,7 @@ fn granted(grant: Option<&Capabilities>) -> String {
         Some(_) => parts.push("network access".to_owned()),
         None => {}
     }
-    servo_agent_sdk::display_safe(&parts.join(", ")).into_owned()
+    servo_agent_plugin_sdk::display_safe(&parts.join(", ")).into_owned()
 }
 
 /// What to say about a command a killed servo left behind: the workspace may
@@ -1039,7 +1041,7 @@ fn reaped(
     let owner = match session {
         Some(session) => format!(
             "left by session {}",
-            servo_agent_sdk::display_safe(session.as_str())
+            servo_agent_plugin_sdk::display_safe(session.as_str())
         ),
         None => "from the interrupted turn".to_owned(),
     };
@@ -1054,7 +1056,7 @@ fn reaped(
         ),
         _ => format!("a command {owner} (pid {pid}) was left in an unrecognized state"),
     };
-    Some(servo_agent_sdk::display_safe(&line).into_owned())
+    Some(servo_agent_plugin_sdk::display_safe(&line).into_owned())
 }
 
 /// How a call failed, when it did. A call that did its job says nothing beyond

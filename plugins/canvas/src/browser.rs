@@ -3,8 +3,8 @@
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use servo_agent_sdk::helpers::words::asks_help;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::words::asks_help;
+use servo_agent_plugin_sdk::{
     Audience, BrowserDone, BrowserLink, Command, CommandEffect, CommandIo, CommandSpec, Error,
     Invocation, Picture, Result, WorkOrigin,
 };

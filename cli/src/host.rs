@@ -33,10 +33,10 @@ use servo_agent_core::host::{
     HostFile, HostFiles, HostRecord, HostState, ProgramCopies, ProgramCopy,
 };
 use servo_agent_core::{NotifyDetached, SessionStore, Sources};
-use servo_agent_sdk::protocol::connection::{ClientKind, PROTOCOL, SurfaceEnv};
-use servo_agent_sdk::redaction::PatternRedactor;
-use servo_agent_sdk::signals::SignalWatcher;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::{ClientKind, PROTOCOL, SurfaceEnv};
+use servo_agent_plugin_sdk::redaction::PatternRedactor;
+use servo_agent_plugin_sdk::signals::SignalWatcher;
+use servo_agent_plugin_sdk::{
     CreateOpts, EndReason, OpenOptions, Opened, OwnerNeed, SessionHandle, SessionSurfaces as _,
     Sessions as _, StatusContribution,
 };
@@ -183,7 +183,7 @@ fn program_now() -> io::Result<PathBuf> {
     if let Some(program) = PROGRAM.get() {
         return Ok(program.clone());
     }
-    let program = servo_agent_sdk::paths::this_program()?;
+    let program = servo_agent_plugin_sdk::paths::this_program()?;
     // A link to it on `PATH` stays where it is when a package manager moves the program.
     let path = std::env::var_os("PATH").unwrap_or_default();
     let here = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
@@ -196,7 +196,7 @@ fn program_now() -> io::Result<PathBuf> {
 fn linked(program: &Path, path: &std::ffi::OsStr, here: &Path) -> Option<PathBuf> {
     let name = program.file_name()?;
     let file = std::fs::canonicalize(program).ok()?;
-    let path = servo_agent_sdk::helpers::program::search_path_of(path, here);
+    let path = servo_agent_plugin_sdk::helpers::program::search_path_of(path, here);
     let mut found = std::env::split_paths(&path).map(|folder| folder.join(name));
     found.find(|path| std::fs::canonicalize(path).is_ok_and(|there| there == file))
 }
@@ -251,7 +251,7 @@ fn prepare() -> std::thread::JoinHandle<()> {
         && let Ok(sources) = Sources::from_process()
     {
         servo_agent_plugin_sandbox::follow_ahead(
-            servo_agent_sdk::home_dir(),
+            servo_agent_plugin_sdk::home_dir(),
             sessions::home_in(&sources).ok(),
             sources.user_config,
         );

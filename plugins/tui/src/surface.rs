@@ -22,7 +22,7 @@
 //! None is held across an `await`. What a plugin's own code runs under one, to draw an
 //! adornment or to say a status, has no way back here to want another.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CreateOpts, EndReason, Machine, ResumeOpts, ResumeTarget, SwitchTo, Switched, UpdateAdmin,
 };
 use std::collections::VecDeque;
@@ -41,9 +41,9 @@ use futures::FutureExt;
 use futures::future::{BoxFuture, OptionFuture};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
-use servo_agent_sdk::palette::Theme;
-use servo_agent_sdk::signals::SignalWatcher;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Theme;
+use servo_agent_plugin_sdk::signals::SignalWatcher;
+use servo_agent_plugin_sdk::{
     CommandDoc, CommandLevel, Completions, ConfigAdmin, Dictation, Error, FilledInputs,
     FrontendHost, FrontendServices, ImportAdmin, ImportReport, InputForm, ListFilter, ModelOffers,
     ModelPick, NoticeKind, NotifyMethod, OpenPage, Opened, OwnerNotice, Page, PickItem,
@@ -327,7 +327,7 @@ pub(crate) struct Shared {
     /// What a command has for the prompt, held until it has returned.
     fill: Mutex<Option<Filled>>,
     /// The first message of the session that a handoff opened, held until that is shown.
-    handed: Mutex<Option<servo_agent_sdk::Input>>,
+    handed: Mutex<Option<servo_agent_plugin_sdk::Input>>,
     /// The command level the surface was started on, kept so a replacement app
     /// shows what the first one was told to show.
     level: Mutex<CommandLevel>,
@@ -896,7 +896,7 @@ impl Shared {
     }
 
     /// What waits for the person until they open it, as the first plugin with one says.
-    pub(crate) fn waiting(&self) -> Option<servo_agent_sdk::Waiting> {
+    pub(crate) fn waiting(&self) -> Option<servo_agent_plugin_sdk::Waiting> {
         let held = self.adornments.lock();
         let held = held.unwrap_or_else(|poison| poison.into_inner()).clone();
         held.iter().find_map(|adornment| adornment.waits())
@@ -1093,14 +1093,18 @@ impl Shared {
                 opts.only_command = new.only_command;
                 opts.handed_off_from = new.handed_off_from;
                 opts.model = new.model;
-                let effort = new.effort.map(servo_agent_sdk::ReasoningEffort::parse);
+                let effort = new
+                    .effort
+                    .map(servo_agent_plugin_sdk::ReasoningEffort::parse);
                 opts.open.effort = effort.transpose()?;
                 let opened = sessions.create(opts).await?;
                 if let Some(mode) = new.mode {
                     self.in_mode(&opened.session, mode).await?;
                 }
                 if let Some(first) = new.first {
-                    self.hands(servo_agent_sdk::Input::new(first.text).typed_as(first.typed));
+                    self.hands(
+                        servo_agent_plugin_sdk::Input::new(first.text).typed_as(first.typed),
+                    );
                 }
                 opened
             }
@@ -1344,7 +1348,7 @@ impl Shared {
     /// Show the `/help` screen, until it is closed. `redact` hides what the session would
     /// not show, since a file can say anything of itself.
     pub(crate) async fn help(&self, redact: impl Fn(&str) -> String) {
-        let clean = |text: &str| redact(&servo_agent_sdk::display_safe(text));
+        let clean = |text: &str| redact(&servo_agent_plugin_sdk::display_safe(text));
         let (heard, closed) = oneshot::channel();
         let shown = Shown::Help {
             screen: Box::new(crate::help::Screen::new(self.slash_docs(), &clean)),
@@ -1441,7 +1445,8 @@ impl FrontendServices for Shared {
 
     fn print(&self, markdown: &str) {
         seen::printed();
-        self.app().said(&servo_agent_sdk::tilde_said(markdown));
+        self.app()
+            .said(&servo_agent_plugin_sdk::tilde_said(markdown));
         self.ask_for_frame();
     }
 

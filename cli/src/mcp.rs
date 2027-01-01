@@ -7,7 +7,7 @@
 //! untrusted project) exits 2 in the usual two lines; a failure of a server exits 1,
 //! because it is the server that failed and not the way it was asked about.
 
-use servo_agent_sdk::json::sorted;
+use servo_agent_plugin_sdk::json::sorted;
 use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::path::Path;
@@ -23,7 +23,7 @@ use servo_agent_plugin_mcp::{
     logout_report, named_for_editor, overridden, remove_edit, resolve, server_from_json,
     status_text, toggle_edit, tool_listing,
 };
-use servo_agent_sdk::{ConfigScope, SecretsHandle, joined};
+use servo_agent_plugin_sdk::{ConfigScope, SecretsHandle, joined};
 
 use crate::app;
 use crate::args::{Fail, McpArgs};

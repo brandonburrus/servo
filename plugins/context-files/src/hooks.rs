@@ -13,9 +13,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use servo_agent_sdk::FOLDER_MOVED_NOTE;
-use servo_agent_sdk::protocol::{CallId, Message, OutputAnnotation};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::FOLDER_MOVED_NOTE;
+use servo_agent_plugin_sdk::protocol::{CallId, Message, OutputAnnotation};
+use servo_agent_plugin_sdk::{
     Error, FaultPolicy, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, Result,
     SessionCtx, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
     ToolBeforeHook, ToolBeforeInput,
@@ -138,8 +138,8 @@ pub(crate) struct Track {
 
 #[async_trait]
 impl ToolBeforeHook for Track {
-    fn phase(&self) -> servo_agent_sdk::HookPhase {
-        servo_agent_sdk::HookPhase::Last
+    fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
+        servo_agent_plugin_sdk::HookPhase::Last
     }
 
     fn fault_policy(&self) -> FaultPolicy {
@@ -175,8 +175,8 @@ pub(crate) struct Attach(pub(crate) Arc<Config>);
 
 #[async_trait]
 impl ToolAfterHook for Attach {
-    fn phase(&self) -> servo_agent_sdk::HookPhase {
-        servo_agent_sdk::HookPhase::Early
+    fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
+        servo_agent_plugin_sdk::HookPhase::Early
     }
 
     async fn call(&self, input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {

@@ -1,4 +1,4 @@
-use servo_agent_sdk::ProjectApproval;
+use servo_agent_plugin_sdk::ProjectApproval;
 
 use super::*;
 
@@ -211,7 +211,7 @@ fn comments_go_and_texts_stay() {
 fn the_workspace_of_an_agent_has_no_say_in_its_servers() {
     let place = Place::new();
     place.settings("", SETTINGS);
-    let agent = servo_agent_sdk::protocol::rpc::DescribedAgent::default();
+    let agent = servo_agent_plugin_sdk::protocol::rpc::DescribedAgent::default();
     let host = place.host().with_extension(GivenAgent::new(agent));
     let (resolved, _) = came_to(&host, vec![stdio("Project Tool", "npx")]);
     let entry = &resolved.servers["project-tool"];

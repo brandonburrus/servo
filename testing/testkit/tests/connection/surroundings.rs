@@ -1,7 +1,7 @@
 //! What `state` and the greeting say about the session, and changing the mode.
 
-use servo_agent_sdk::PermissionMode;
-use servo_agent_sdk::protocol::connection::{Set, SetBudget};
+use servo_agent_plugin_sdk::PermissionMode;
+use servo_agent_plugin_sdk::protocol::connection::{Set, SetBudget};
 
 use super::*;
 

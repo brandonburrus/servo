@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use servo_agent_sdk::{GlobCheck, PathPlaces, PermissionItem, PermissionPattern};
+use servo_agent_plugin_sdk::{GlobCheck, PathPlaces, PermissionItem, PermissionPattern};
 
 use super::examine::Surroundings;
 use super::policy::Allowed;

@@ -5,7 +5,7 @@
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use servo_agent_sdk::{KeptMemory, KnownWorkflow, Memories, PastWhat, SessionMemory};
+use servo_agent_plugin_sdk::{KeptMemory, KnownWorkflow, Memories, PastWhat, SessionMemory};
 
 use crate::by_hand::{Came, Noted};
 use crate::text::{self, Text};

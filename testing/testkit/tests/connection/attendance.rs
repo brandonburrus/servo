@@ -3,7 +3,7 @@
 use std::sync::atomic::AtomicBool;
 
 use servo_agent_core::connection::{Attendance, Door, RemoteSession};
-use servo_agent_sdk::protocol::connection::{Leave, ReadModels};
+use servo_agent_plugin_sdk::protocol::connection::{Leave, ReadModels};
 use tokio::net::UnixStream;
 
 use super::*;

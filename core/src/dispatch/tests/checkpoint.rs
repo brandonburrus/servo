@@ -1,7 +1,7 @@
 //! What a Servo command may do when it is invoked, by who invoked it.
 
 use crate::session::Reviews;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalPolicy, ApprovalReport, CommandEffect, CommandGlob, PermissionAnswer, PermissionId,
     PermissionMode, PermissionPattern, PermissionVerdict,
 };
@@ -144,10 +144,7 @@ impl World {
             reviews: Reviews {
                 session: SessionId::from("01J0000000000000000000000D"),
                 tree: crate::tree::Tree::new(),
-                posture: servo_agent_sdk::SandboxPosture::from_executor(
-                    &crate::LocalExecutor::new(),
-                    true,
-                ),
+                posture: servo_agent_plugin_sdk::posture_of(&crate::LocalExecutor::new(), true),
                 session_dir: None,
             },
         };
@@ -790,9 +787,9 @@ async fn a_job_is_given_the_files_its_line_was_allowed() {
         permissions: Arc::clone(&world.permissions),
         dispatcher: Arc::downgrade(&world.dispatcher),
     };
-    let allowed = servo_agent_sdk::FileRule::new(
-        servo_agent_sdk::PathGlob::literal(Path::new("/work/a.sql")),
-        servo_agent_sdk::PermissionAccess::Write,
+    let allowed = servo_agent_plugin_sdk::FileRule::new(
+        servo_agent_plugin_sdk::PathGlob::literal(Path::new("/work/a.sql")),
+        servo_agent_plugin_sdk::PermissionAccess::Write,
         PermissionVerdict::Allow,
     );
     let scope = CallScope::for_model(
@@ -809,7 +806,7 @@ async fn a_job_is_given_the_files_its_line_was_allowed() {
 
     assert_eq!(
         job.files,
-        servo_agent_sdk::FileAccess::enforced(vec![allowed])
+        servo_agent_plugin_sdk::FileAccess::enforced(vec![allowed])
     );
     drop(scope);
 }
@@ -955,7 +952,7 @@ async fn a_process_of_a_plugin_does_not_speak_for_the_call_that_runs() {
 async fn a_command_that_can_change_a_held_project_is_refused_but_not_for_the_owner() {
     let world = World::new(&config(PermissionMode::All, &[]), true);
     let hold = &world.gate.read_only.hold;
-    let request = servo_agent_sdk::HoldRequest::new("plan", "Plan mode is on.", Vec::new());
+    let request = servo_agent_plugin_sdk::HoldRequest::new("plan", "Plan mode is on.", Vec::new());
     hold.restore(request);
     let scope = world.model_call(&[]);
     let ran = world.invoke("tool act", &token(scope.env())).await;

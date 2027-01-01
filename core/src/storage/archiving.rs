@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::SystemTime;
 
-use servo_agent_sdk::{SessionId, SessionMeta};
+use servo_agent_plugin_sdk::{SessionId, SessionMeta};
 
 use super::record::Record;
 use super::{TrimRefusal, whole};

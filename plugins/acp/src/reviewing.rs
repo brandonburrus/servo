@@ -4,7 +4,7 @@
 //! The whole plan stands in the chat above the question, since neither has room for it.
 
 use serde_json::json;
-use servo_agent_sdk::protocol::{
+use servo_agent_plugin_sdk::protocol::{
     PlanFacts, PlanItem, PlanState, PlanTask, QuestionReview, ReviewChoice, ReviewPart,
     ReviewReply, TaskChange, TaskState,
 };

@@ -144,7 +144,7 @@ fn nothing_is_read_when_it_is_turned_off() {
 fn the_list_works_with_vim_keys_too() {
     let home = home();
     let mut app = written(&home);
-    app.edit_as(servo_agent_sdk::EditingMode::Vim);
+    app.edit_as(servo_agent_plugin_sdk::EditingMode::Vim);
     press(&mut app, KeyCode::Esc);
     ctrl(&mut app, 's');
     assert!(app.spells().is_some());

@@ -1,7 +1,7 @@
 //! Adding a provider to the user config, and taking one out.
 
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::PermissionMode;
+use servo_agent_plugin_sdk::PermissionMode;
 
 use super::extract::{endpoint_for, routing_from};
 use super::*;
@@ -198,7 +198,7 @@ pub fn save_plugin_settings(
     settings: &[(Vec<String>, Value)],
 ) -> Result<ConfigEdit, ConfigError> {
     let is_plugin =
-        servo_agent_sdk::Manifest::is_valid_id(plugin) && !schema::is_reserved_root(plugin);
+        servo_agent_plugin_sdk::Manifest::is_valid_id(plugin) && !schema::is_reserved_root(plugin);
     let is_free = |path: &[String]| {
         path.first()
             .is_some_and(|first| !edit::UNEDITABLE_PLUGIN_KEYS.contains(&first.as_str()))

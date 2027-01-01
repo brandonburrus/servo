@@ -8,9 +8,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::json::sorted;
-use servo_agent_sdk::protocol::{ContentPart, Message, ModelRequest, ReasoningEffort};
-use servo_agent_sdk::{Error, Result};
+use servo_agent_plugin_sdk::json::sorted;
+use servo_agent_plugin_sdk::protocol::{ContentPart, Message, ModelRequest, ReasoningEffort};
+use servo_agent_plugin_sdk::{Error, Result};
 use sha2::{Digest, Sha256};
 
 /// The model name that routes a request through Copilot Fusion.

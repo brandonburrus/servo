@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Modifier, Style};
-use servo_agent_sdk::palette::Code;
+use servo_agent_plugin_sdk::palette::Code;
 
 use crate::highlight::Highlighter;
 use crate::markdown::Chrome;

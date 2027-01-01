@@ -8,7 +8,7 @@ use std::sync::Arc;
 use jiff::{Timestamp, ZonedDateTime};
 use servo_agent_core::{ConfigOverride, plugin_config};
 use servo_agent_plugin_automations::{self as automations, Automations, Form, NotStarted};
-use servo_agent_sdk::{BrowserCell, Role};
+use servo_agent_plugin_sdk::{BrowserCell, Role};
 
 use crate::app::{self, Given};
 use crate::args::{Access, AutomationArgs, Fail};

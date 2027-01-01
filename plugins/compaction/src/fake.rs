@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ChildSpec, ContextEdit, ContextEntry, ContextInfo, Error, EventStream, HookOutcome,
     HookPayload, HookPoint, ModelInfo, MsgId, ReplyEnd, Result, SessionDriver, SessionId,
     SessionOps, SessionRef, SessionSnapshot, Spawned, SummarizerReply, SummarizerRequest, TurnId,
@@ -15,7 +15,7 @@ use servo_agent_sdk::{
 pub(crate) enum Summarizer {
     Answers(String),
     /// An answer that did not finish: cut off, or interrupted.
-    EndsEarly(String, servo_agent_sdk::ReplyEnd),
+    EndsEarly(String, servo_agent_plugin_sdk::ReplyEnd),
     Fails(String),
     /// Fails this many times, then behaves like the next summarizer.
     Failures(usize, String, Box<Summarizer>),
@@ -67,7 +67,7 @@ impl Fake {
     }
 
     /// Every hook point this fake was asked, in order.
-    pub(crate) fn hook_points(&self) -> Vec<servo_agent_sdk::HookPoint> {
+    pub(crate) fn hook_points(&self) -> Vec<servo_agent_plugin_sdk::HookPoint> {
         self.hooks.lock().unwrap().iter().map(|p| p.point).collect()
     }
 }
@@ -211,8 +211,8 @@ impl SessionOps for Fake {
 
     async fn fire_hook(&self, payload: HookPayload) -> HookOutcome {
         let verdict = match payload.point {
-            servo_agent_sdk::HookPoint::PreCompaction => self.pre_verdict.clone(),
-            servo_agent_sdk::HookPoint::PostCompaction => {
+            servo_agent_plugin_sdk::HookPoint::PreCompaction => self.pre_verdict.clone(),
+            servo_agent_plugin_sdk::HookPoint::PostCompaction => {
                 let committed = self.edits.lock().unwrap().len();
                 self.post_edit_counts.lock().unwrap().push(committed);
                 HookOutcome::Continue
@@ -235,7 +235,7 @@ impl SessionDriver for Fake {
         Err(Error::Other("no asking".to_owned()))
     }
 
-    async fn send(&self, _: servo_agent_sdk::Input) -> Result<TurnId> {
+    async fn send(&self, _: servo_agent_plugin_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("no sending".to_owned()))
     }
 

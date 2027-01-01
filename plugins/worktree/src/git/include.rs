@@ -11,8 +11,8 @@ use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::{joined, open_unlinked, read_unlinked};
+use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::{joined, open_unlinked, read_unlinked};
 
 use super::agent::Repo;
 use super::{Checkout, Refusal};

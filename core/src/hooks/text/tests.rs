@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use servo_agent_sdk::{HandlerCtx, HookOutcome, HookPayload, Result, hook_words};
+use servo_agent_plugin_sdk::{HandlerCtx, HookOutcome, HookPayload, Result, hook_words};
 
 use super::*;
 

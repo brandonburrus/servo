@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Command, CommandEffect, CommandIo, CommandPreview, CommandSpec, Invocation, OtherSession,
     OthersListed, Result, without_escapes,
 };
@@ -162,12 +162,12 @@ impl Command for Sessions {
             match request {
                 Request::List { all } => {
                     let listed = others.list(all).await?;
-                    Ok::<_, servo_agent_sdk::Error>(table(&listed, all))
+                    Ok::<_, servo_agent_plugin_sdk::Error>(table(&listed, all))
                 }
                 Request::Ask { id, question, all } => others.ask(&id, &question, all).await,
                 // The other session could write for it.
                 Request::Send { .. } if session.read_only() => {
-                    Err(servo_agent_sdk::Error::Invalid(
+                    Err(servo_agent_plugin_sdk::Error::Invalid(
                         "a read-only session can't send messages".to_owned(),
                     ))
                 }
@@ -302,7 +302,7 @@ fn rounded(tokens: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use servo_agent_sdk::{OtherState, SessionId};
+    use servo_agent_plugin_sdk::{OtherState, SessionId};
 
     use super::*;
 

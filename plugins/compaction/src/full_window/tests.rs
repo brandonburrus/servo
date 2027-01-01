@@ -1,4 +1,4 @@
-use servo_agent_sdk::{ContextEdit, ContextInfo};
+use servo_agent_plugin_sdk::{ContextEdit, ContextInfo};
 
 use crate::compact::tests::{answers, compacted, full, ids};
 use crate::compact::{Outcome, Trigger};

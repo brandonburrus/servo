@@ -10,9 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::protocol::PlanState;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::protocol::PlanState;
+use servo_agent_plugin_sdk::{
     FirstMessage, FrontendServices, ModelOffers, NewSession, PlanNote, SESSION_PLAN_DIR,
     SessionCtx, SessionHandle, SessionId, SessionOps, SwitchTo,
 };

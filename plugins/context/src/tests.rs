@@ -1,4 +1,4 @@
-use servo_agent_sdk::{Contributions, HookPoint, PluginConfig};
+use servo_agent_plugin_sdk::{Contributions, HookPoint, PluginConfig};
 
 use super::*;
 

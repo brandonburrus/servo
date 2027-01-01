@@ -7,9 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::paths::EDITOR_SETTINGS_FILE;
-use servo_agent_sdk::protocol::connection::{GivenServer, ServerOutcome, ServerReached};
-use servo_agent_sdk::{CommandSpec, ConfigScope, GivenAgent, GivenServers, HostContext};
+use servo_agent_plugin_sdk::paths::EDITOR_SETTINGS_FILE;
+use servo_agent_plugin_sdk::protocol::connection::{GivenServer, ServerOutcome, ServerReached};
+use servo_agent_plugin_sdk::{CommandSpec, ConfigScope, GivenAgent, GivenServers, HostContext};
 use url::Url;
 
 use crate::config::{

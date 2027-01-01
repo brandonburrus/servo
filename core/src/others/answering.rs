@@ -6,10 +6,12 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::protocol::connection::{
     AnswerEnd, AskSession, ReadLimits, RequestUsed, SessionAnswer,
 };
-use servo_agent_sdk::{CommittedPayload, Error, Event, EventPayload, EventSink, ModelRef, Result};
+use servo_agent_plugin_sdk::{
+    CommittedPayload, Error, Event, EventPayload, EventSink, ModelRef, Result,
+};
 
 use super::{ask_copy, has_said_something, may_be_told};
 use crate::aside::AsideSeed;
@@ -156,7 +158,7 @@ fn save(home: Option<PathBuf>, events: &[Event]) -> io::Result<()> {
     match home {
         Some(home) if !requests.is_empty() => keep(
             &home,
-            &servo_agent_sdk::kept::KeptUsage::new(today(), requests),
+            &servo_agent_plugin_sdk::kept::KeptUsage::new(today(), requests),
         ),
         _ => Ok(()),
     }

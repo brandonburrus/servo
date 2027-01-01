@@ -1,7 +1,7 @@
 use std::os::unix::fs::PermissionsExt as _;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CheckScript, Checked, DecisionRequest, GitHubReader, GitHubRepository, Input, ModelAnswer,
     PermissionMode, Result, RunGlance, RunHost, RunOutlook, RunRequest, RunStatus, Runner,
     SeenSession, SessionId, StartRun, TurnId,

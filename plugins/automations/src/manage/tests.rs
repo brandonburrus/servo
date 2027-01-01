@@ -1,7 +1,7 @@
 use super::*;
 use crate::desk::tests::{Office, clock};
 use crate::words::uncolored;
-use servo_agent_sdk::{RunState, RunStatus};
+use servo_agent_plugin_sdk::{RunState, RunStatus};
 
 const NOW: &str = "2026-12-28T08:00";
 
@@ -167,7 +167,7 @@ async fn a_changed_file_runs_nothing_until_it_is_turned_on_again() {
 #[tokio::test]
 async fn an_agent_that_changed_is_what_is_different() {
     let owner = Owner::new();
-    let digest = |text: &str| Some(servo_agent_sdk::Sha256Hex::new(text));
+    let digest = |text: &str| Some(servo_agent_plugin_sdk::Sha256Hex::new(text));
     let agent = |text: &str| *owner.office.host.agent.lock().expect("agent") = digest(text);
     agent("one");
     let text = file("0 9 * * *", "Read it.").replace("---\nRead", "agent: reader\n---\nRead");
@@ -382,13 +382,13 @@ async fn a_script_is_on_the_page_with_what_it_may_do() {
     let proposal = owner.with_script(&checks("api.shop.example"), SCRIPT).await;
     let proposal = proposal.expect("a proposal");
     let mut lines = proposal.page.sections.iter().flat_map(|part| &part.lines);
-    let script = servo_agent_sdk::QuestionLine::code(SCRIPT, "python");
+    let script = servo_agent_plugin_sdk::QuestionLine::code(SCRIPT, "python");
     assert!(lines.any(|line| *line == script), "a terminal colors it");
     let page = proposal.text(&uncolored);
     insta::assert_snapshot!("a_script", page);
 
     *owner.office.host.runner.lock().expect("runner") =
-        Some(servo_agent_sdk::Runner::new("/usr/bin/python3"));
+        Some(servo_agent_plugin_sdk::Runner::new("/usr/bin/python3"));
     let proposal = owner.with_script(&checks("api.shop.example"), SCRIPT).await;
     let page = proposal.expect("a proposal").text(&uncolored);
     let expected = "Sandbox    None here, so it can read, change, and send everything";
@@ -411,7 +411,7 @@ async fn a_change_to_a_script_is_said_and_waits_like_one_to_the_file() {
     let upgraded = |package: &str| {
         let program = format!("/opt/homebrew/Cellar/{package}/9.9/bin/python3");
         let runner = crate::desk::tests::python().with_package(Some(package.to_owned()));
-        servo_agent_sdk::Runner::new(program)
+        servo_agent_plugin_sdk::Runner::new(program)
             .with_package(runner.package)
             .with_confined(true)
     };
@@ -495,10 +495,13 @@ async fn a_workflow_is_approved_as_it_is() {
     let started = host.started.lock().expect("started")[0].clone();
     let begins = started.session.workflow.expect("a workflow");
     assert_eq!((begins.name.as_str(), started.task.as_str()), ("look", ""));
-    assert_eq!(begins.sha256, Some(servo_agent_sdk::Sha256Hex::new("one")));
+    assert_eq!(
+        begins.sha256,
+        Some(servo_agent_plugin_sdk::Sha256Hex::new("one"))
+    );
 
     host.status.lock().expect("status").clear();
-    *host.flow.lock().expect("flow") = Some(servo_agent_sdk::Sha256Hex::new("two"));
+    *host.flow.lock().expect("flow") = Some(servo_agent_plugin_sdk::Sha256Hex::new("two"));
     owner.office.tick("29 09:00").await;
     let off = owner.office.entry().off_why;
     let why = "the workflow it starts has changed since you turned it on";

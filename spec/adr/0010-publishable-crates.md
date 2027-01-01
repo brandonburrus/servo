@@ -13,6 +13,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T00:00:00Z" }
 **Date**: 2026-12-13
 **Deciders**: @brandonburrus
 **Supersedes**: [ADR-0006](0006-licensing.md)
+**Amended by**: [ADR-0179](0179-three-crates-where-the-sdk-was-one.md)
 
 ## Context
 

@@ -3,9 +3,9 @@
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use servo_agent_sdk::protocol::connection::{PROTOCOL, ReadLimits};
-use servo_agent_sdk::testing::FakeManager;
-use servo_agent_sdk::{Command, CommandIo, Invocation, OwnChoice, SessionOps};
+use servo_agent_plugin_sdk::protocol::connection::{PROTOCOL, ReadLimits};
+use servo_agent_plugin_sdk::testing::FakeManager;
+use servo_agent_plugin_sdk::{Command, CommandIo, Invocation, OwnChoice, SessionOps};
 
 use super::*;
 use crate::config::{SessionMessageMode, SessionMessages};
@@ -106,7 +106,7 @@ struct Stored {
     ops: Arc<dyn SessionOps>,
     closer: crate::actor::Closer,
     fanout: Arc<Fanout>,
-    id: servo_agent_sdk::SessionId,
+    id: servo_agent_plugin_sdk::SessionId,
 }
 
 impl Home {
@@ -195,10 +195,10 @@ impl Home {
     /// Answer for `stored` at a socket of this home, and say so in its host file.
     fn host(&self, stored: &Stored) -> HostFile {
         let sessions =
-            Arc::new(FakeManager::new(crate::fold)) as Arc<dyn servo_agent_sdk::Sessions>;
+            Arc::new(FakeManager::new(crate::fold)) as Arc<dyn servo_agent_plugin_sdk::Sessions>;
         let server = Server::new(
             Arc::clone(&stored.handle),
-            servo_agent_sdk::FrontendHost::new(sessions),
+            servo_agent_plugin_sdk::FrontendHost::new(sessions),
             "1.2.3",
         );
         let home = Some(self.dir.path().as_os_str());
@@ -230,12 +230,12 @@ impl Home {
     }
 
     /// A session that was saved after its model said that it chose Redis.
-    async fn saved(&self) -> servo_agent_sdk::SessionId {
+    async fn saved(&self) -> servo_agent_plugin_sdk::SessionId {
         let there = self.open(&Model::new([Play::Say("Redis it is.")]));
         there.handle.ask("choose a store").await.expect("a turn");
         let closed = there
             .closer
-            .close(servo_agent_sdk::EndReason::Completed)
+            .close(servo_agent_plugin_sdk::EndReason::Completed)
             .await;
         closed.expect("it ends");
         there.id
@@ -265,11 +265,11 @@ impl Stored {
         (ended.expect("it runs"), out.text(), err.text())
     }
 
-    async fn asks(&self, other: &servo_agent_sdk::SessionId) -> (i32, String, String) {
+    async fn asks(&self, other: &servo_agent_plugin_sdk::SessionId) -> (i32, String, String) {
         self.run(&["ask", other.as_str(), QUESTION]).await
     }
 
-    async fn is_refused(&self, other: &servo_agent_sdk::SessionId, why: &str) {
+    async fn is_refused(&self, other: &servo_agent_plugin_sdk::SessionId, why: &str) {
         let (code, out, err) = self.asks(other).await;
         assert_eq!((code, &*out), (1, ""), "{err}");
         assert!(err.contains(why), "{err}");

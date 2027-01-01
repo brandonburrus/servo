@@ -10,8 +10,8 @@ use servo_agent_core::{
     RedactionBoundary, ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session,
     SessionSettings, SharedContext, Shell, ShellSettings, StoredLog, render,
 };
-use servo_agent_sdk::redaction::PatternRedactor;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::redaction::PatternRedactor;
+use servo_agent_plugin_sdk::{
     AssistantBlock, BlobRef, CommittedPayload, ContentPart, Contributions, EditContextPolicy,
     Event, FinishReason, ModelDelta, ModelRequest, MsgId, PromptEnv, Provider, ReqId, Result,
     SessionId, Sha256Hex, TextDelta, Usage, WireRequest,

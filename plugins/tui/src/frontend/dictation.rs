@@ -1,6 +1,6 @@
 //! The recording behind the prompt field: starting it, and ending it when the app says so.
 
-use servo_agent_sdk::{DictationEvent, Error, RecordMode, Recording};
+use servo_agent_plugin_sdk::{DictationEvent, Error, RecordMode, Recording};
 
 use super::Attended;
 use crate::app::Front;

@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, FileRule, NetworkMode, NetworkPolicy, PathGlob, PermissionAccess, PermissionEntry,
     PermissionKind, PermissionMode, PermissionModeSource, PermissionVerdict, Result,
     SandboxPosture, SessionLimits,

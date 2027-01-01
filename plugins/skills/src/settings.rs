@@ -6,8 +6,8 @@ use std::sync::Arc;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::Deserialize;
-use servo_agent_sdk::packages::{Package, Packages};
-use servo_agent_sdk::{Error, PluginConfig, Result, SKILL_PARENTS, joined};
+use servo_agent_plugin_sdk::packages::{Package, Packages};
+use servo_agent_plugin_sdk::{Error, PluginConfig, Result, SKILL_PARENTS, joined};
 
 /// The directory under each of [`SKILL_PARENTS`] that holds the skills.
 pub(crate) const SKILLS_DIR: &str = "skills";

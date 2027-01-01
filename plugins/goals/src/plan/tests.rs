@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use servo_agent_sdk::{GoalPlans, PlanProgress, ServiceHandle, SessionId};
+use servo_agent_plugin_sdk::{GoalPlans, PlanProgress, ServiceHandle, SessionId};
 
 use super::*;
 use crate::goal::Stands;

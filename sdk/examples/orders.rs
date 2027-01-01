@@ -1,13 +1,13 @@
 //! A support agent for a shop. The customer is signed in, and the tools take who that is from
 //! the session, so nothing that is written to the agent reaches the orders of another customer.
 //!
-//! `OPENAI_API_KEY=... cargo run -p servo-agent-sdk --features agent --example orders`
+//! `OPENAI_API_KEY=... cargo run -p servo-agent-sdk --example orders`
 
 use std::sync::Arc;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::agent::{Agent, Call, Decision, Limits, Permission, Tool};
+use servo_agent_sdk::{Agent, Call, Decision, Limits, Permission, Tool};
 
 /// Who is signed in.
 struct Customer {

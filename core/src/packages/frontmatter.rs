@@ -4,7 +4,7 @@
 //! the file reads it with the same reader.
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::helpers::front_matter;
+use servo_agent_plugin_sdk::helpers::front_matter;
 
 /// The fields at the top of `text`. A file that does not start with `---` has none.
 ///

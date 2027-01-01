@@ -6,7 +6,7 @@
 //! every request does and carries the whole conversation itself.
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{Error, Result};
+use servo_agent_plugin_sdk::{Error, Result};
 
 use crate::config::{CacheMode, INTERACTIONS_API};
 use crate::provider::api::{Api, any_forced_call, list_as, send_as, under};

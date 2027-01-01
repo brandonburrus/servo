@@ -3,7 +3,7 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use serde_json::json;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BlobRef, BrowserRow, ChildSpec, ConfigApplied, ConfigScope, EventStream, ModelInfo, Page,
     PageContent, Registering, ReloadReport, SecretsHandle, SessionDriver, SessionId, SessionOps,
     SessionRef, SessionSnapshot, SettingChange, Sha256Hex, Sheet, Spawned, TurnId, TurnOutcome,
@@ -179,7 +179,7 @@ impl SessionDriver for Session {
         Err(Error::Other("this session takes no tasks".into()))
     }
 
-    async fn send(&self, _: servo_agent_sdk::Input) -> Result<TurnId> {
+    async fn send(&self, _: servo_agent_plugin_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("this session takes no input".into()))
     }
 
@@ -581,7 +581,7 @@ fn keychain(held: &[&str]) -> (SecretsHandle, Arc<MemoryStore>) {
 
 #[tokio::test(start_paused = true)]
 async fn a_program_is_added_with_its_key_in_the_keychain() {
-    use servo_agent_sdk::SecretStore as _;
+    use servo_agent_plugin_sdk::SecretStore as _;
     let (secrets, store) = keychain(&["mcp-calendar"]);
     let desk = Desk::with(testing::resolved(&[]), Fake::serving(), secrets, None);
     desk.then(testing::resolved(&["calendar"]));
@@ -637,7 +637,7 @@ async fn a_program_is_added_with_its_key_in_the_keychain() {
 
 #[tokio::test(start_paused = true)]
 async fn a_key_does_not_stay_behind_when_the_server_is_not_written() {
-    use servo_agent_sdk::SecretStore as _;
+    use servo_agent_plugin_sdk::SecretStore as _;
     let (secrets, store) = keychain(&[]);
     let mut desk = Desk::with(testing::resolved(&[]), Fake::serving(), secrets, None);
     desk.said = Said::with(Edits {
@@ -728,7 +728,7 @@ async fn a_login_the_person_stops_waiting_for_stores_nothing() {
         desk.says("Stopped waiting. Nothing was stored.").await;
     })
     .await;
-    use servo_agent_sdk::SecretStore as _;
+    use servo_agent_plugin_sdk::SecretStore as _;
     assert!(store.list().unwrap().is_empty());
 }
 
@@ -741,7 +741,7 @@ async fn typed_changes_apply_to_the_session_at_once_and_leave_the_others_running
     desk.then(testing::resolved(&["one", "two"]));
     let hub = Arc::clone(&desk.session.hub);
     let slash = crate::slash::McpSlash::new(Arc::clone(&desk.setup), Arc::clone(&hub));
-    use servo_agent_sdk::SlashCommand as _;
+    use servo_agent_plugin_sdk::SlashCommand as _;
     slash
         .run("add two -- prog", &desk.said, desk.session.clone())
         .await
@@ -803,7 +803,7 @@ async fn a_registration_that_no_session_goes_by_changes_nothing() {
 
 #[tokio::test(start_paused = true)]
 async fn a_projects_server_does_not_outlive_what_it_was_confined_by() {
-    use servo_agent_sdk::{Confinement, ExecutorInfo, ProcessExecutor};
+    use servo_agent_plugin_sdk::{Confinement, ExecutorInfo, ProcessExecutor};
     let held_by = |sandboxed| {
         let info = ExecutorInfo::new(sandboxed, "for a test");
         let executor = ProcessExecutor::new("box", info);

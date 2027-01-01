@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use servo_agent_core::export::{Export, ExportError, Format, export, file_stem};
 use servo_agent_core::{SessionStore, Sources};
-use servo_agent_sdk::{ExportFormat, ExportRequest, SessionId};
+use servo_agent_plugin_sdk::{ExportFormat, ExportRequest, SessionId};
 
 use super::{fail, searching, sources, store_in};
 use crate::args::{ExportArgs, Fail};

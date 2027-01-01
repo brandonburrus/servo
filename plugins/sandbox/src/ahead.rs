@@ -9,7 +9,7 @@ use std::sync::{Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CONFIG_FILE, HOME_PROTECTED, HOME_WRITE_PROTECTED, SERVO_HOME_DIR, SERVO_HOME_PROTECTED,
     SERVO_HOME_READABLE, SSH_DIR, default_read_deny, follow_links, lock_beside, resolve_read_deny,
 };

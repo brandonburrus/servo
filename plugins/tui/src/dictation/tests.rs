@@ -1,5 +1,5 @@
 use crossterm::event::{KeyModifiers, ModifierKeyCode};
-use servo_agent_sdk::{EditingMode, Warning};
+use servo_agent_plugin_sdk::{EditingMode, Warning};
 
 use super::*;
 use crate::app::Status;

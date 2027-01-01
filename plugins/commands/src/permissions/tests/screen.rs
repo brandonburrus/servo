@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalPolicy, ApprovalRecord, ApprovalReport, Browser,
     BrowserRow, Capabilities, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Escalation,
     HostPort, ModelPick, NetworkGrant, NetworkMode, NetworkPolicy, Page, PageAct, PageAnswer,

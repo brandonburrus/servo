@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use servo_agent_sdk::Input;
+use servo_agent_plugin_sdk::Input;
 
 /// What was typed by hand of `input`, in `logged`: what its owner typed, as the log keeps it.
 pub(crate) fn of(input: &Input, logged: &str) -> Vec<Range<usize>> {

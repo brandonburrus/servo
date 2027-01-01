@@ -66,22 +66,24 @@ use crate::queue::{End, Labelled};
 use crate::readout::script::Printed;
 use crate::readout::{Facts, Filled, Item, Which, Word};
 use crate::widgets::Lines as WidgetLines;
-use servo_agent_sdk::AgentState;
-use servo_agent_sdk::CommandLevel;
-use servo_agent_sdk::GoalNote;
-use servo_agent_sdk::PermissionMode;
-use servo_agent_sdk::ProgramVersion;
-use servo_agent_sdk::StartupQuestion;
-use servo_agent_sdk::SubmitWhileRunning;
-use servo_agent_sdk::TranscriptVerbosity;
-use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
-use servo_agent_sdk::protocol::PlanNote;
-use servo_agent_sdk::protocol::{
+use servo_agent_plugin_sdk::AgentState;
+use servo_agent_plugin_sdk::CommandLevel;
+use servo_agent_plugin_sdk::GoalNote;
+use servo_agent_plugin_sdk::PermissionMode;
+use servo_agent_plugin_sdk::ProgramVersion;
+use servo_agent_plugin_sdk::StartupQuestion;
+use servo_agent_plugin_sdk::SubmitWhileRunning;
+use servo_agent_plugin_sdk::TranscriptVerbosity;
+use servo_agent_plugin_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
+use servo_agent_plugin_sdk::protocol::PlanNote;
+use servo_agent_plugin_sdk::protocol::{
     QuestionLine, RunningWorkflow, ShownWidget, TurnReason, WidgetPlace,
 };
-use servo_agent_sdk::protocol::{WorkflowInk, WorkflowNews};
-use servo_agent_sdk::{BrowserCell, GithubState, MentionKind, Rows, ThinkingVerbosity};
-use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptLights};
+use servo_agent_plugin_sdk::protocol::{WorkflowInk, WorkflowNews};
+use servo_agent_plugin_sdk::{BrowserCell, GithubState, MentionKind, Rows, ThinkingVerbosity};
+use servo_agent_plugin_sdk::{
+    PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptLights,
+};
 
 pub(crate) use cache::draws;
 use cache::{Changed, Settings, range};
@@ -155,7 +157,7 @@ pub(crate) struct View<'a> {
     /// How many sessions that no terminal shows wait for the person.
     pub(crate) sessions_waiting: usize,
     /// For which sessions this one waits, and which wait for it.
-    pub(crate) waits: &'a servo_agent_sdk::SessionWaits,
+    pub(crate) waits: &'a servo_agent_plugin_sdk::SessionWaits,
     /// Whether a call waits for the permission reviewer, and whether that has stopped
     /// answering.
     pub(crate) reviewing: bool,
@@ -1980,7 +1982,7 @@ struct Hint {
 fn own_word(hint: Option<Hint>, word: &Option<String>) -> Option<Hint> {
     let mut hint = hint?;
     if let Some(word) = word {
-        let word = servo_agent_sdk::without_escapes(word).into_owned();
+        let word = servo_agent_plugin_sdk::without_escapes(word).into_owned();
         hint.verb = word.into();
     }
     Some(hint)
@@ -5272,7 +5274,7 @@ fn question_label(question: &Question) -> String {
     question
         .title
         .as_deref()
-        .map(|title| one_line(&servo_agent_sdk::without_escapes(title), usize::MAX))
+        .map(|title| one_line(&servo_agent_plugin_sdk::without_escapes(title), usize::MAX))
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| "Question".to_owned())
 }
@@ -5297,7 +5299,7 @@ fn question_lines(view: &View<'_>, inner: usize) -> Vec<Piece> {
         lines.push(parts.flat_map(|(text, role)| said(text, role)).collect());
         lines.push(Piece::new());
     }
-    let text = servo_agent_sdk::without_escapes(&question.text);
+    let text = servo_agent_plugin_sdk::without_escapes(&question.text);
     let told = &question.look.lines;
     // The edge of the box says it already.
     if told.is_empty() || text != question_label(question) {
@@ -5334,7 +5336,7 @@ fn question_words(text: &str, inner: usize) -> Vec<String> {
 /// What is told with a question, with the names of its facts in a column of their own.
 fn question_told(view: &View<'_>, told: &[QuestionLine], inner: usize) -> Vec<Piece> {
     let palette = view.palette;
-    let clean = servo_agent_sdk::without_escapes;
+    let clean = servo_agent_plugin_sdk::without_escapes;
     let names = told.iter().filter_map(|line| match line {
         QuestionLine::Field { name, .. } => Some(cells(&clean(name))),
         _ => None,
@@ -5407,9 +5409,12 @@ fn question_agent(question: &Question, inner: usize) -> Option<Vec<(String, Role
 }
 
 /// What an agent that asks is called, where another program is known by its color.
-fn asking_name(agent: &servo_agent_sdk::AskingAgent) -> Vec<(String, Role)> {
+fn asking_name(agent: &servo_agent_plugin_sdk::AskingAgent) -> Vec<(String, Role)> {
     let label = &agent.label;
-    let Some(program) = agent.program.map(servo_agent_sdk::AgentProgram::as_str) else {
+    let Some(program) = agent
+        .program
+        .map(servo_agent_plugin_sdk::AgentProgram::as_str)
+    else {
         return vec![(label.clone(), Role::Prose)];
     };
     let mut name = vec![(format!("@{program}"), Role::of_agent(program))];
@@ -5422,7 +5427,7 @@ fn asking_name(agent: &servo_agent_sdk::AskingAgent) -> Vec<(String, Role)> {
 /// The one line that stands out in the question's box, if it has one.
 fn question_warning(question: &Question, inner: usize) -> Option<String> {
     let warning = question.look.warning.as_deref()?;
-    let warning = servo_agent_sdk::without_escapes(warning);
+    let warning = servo_agent_plugin_sdk::without_escapes(warning);
     Some(one_line(&warning, inner))
 }
 
@@ -5462,12 +5467,12 @@ fn question_answer(question: &Question, inner: usize) -> QuestionInput {
 
 fn question_input(input: &crate::input::Input, inner: usize) -> QuestionInput {
     let raw = input.text();
-    let safe = servo_agent_sdk::without_escapes(raw);
+    let safe = servo_agent_plugin_sdk::without_escapes(raw);
     let stripped = matches!(&safe, Cow::Owned(_));
     let text = safe.into_owned();
     let cursor = if stripped {
         let at = input.cursor().min(raw.len());
-        servo_agent_sdk::without_escapes(&raw[..at]).len()
+        servo_agent_plugin_sdk::without_escapes(&raw[..at]).len()
     } else {
         input.cursor()
     };
@@ -5495,7 +5500,7 @@ fn question_choice(view: &View<'_>, index: usize, inner: usize) -> Vec<(String, 
     let choice = question
         .choices
         .get(index)
-        .map(|choice| servo_agent_sdk::without_escapes(choice))
+        .map(|choice| servo_agent_plugin_sdk::without_escapes(choice))
         .unwrap_or_default();
     let mut parts = Vec::new();
     if question.multiple {
@@ -5506,7 +5511,7 @@ fn question_choice(view: &View<'_>, index: usize, inner: usize) -> Vec<(String, 
         });
     }
     // What each does stands in a column of its own beside them.
-    let label = |choice: &str| cells(&servo_agent_sdk::without_escapes(choice));
+    let label = |choice: &str| cells(&servo_agent_plugin_sdk::without_escapes(choice));
     let about = |index: usize| question.look.about.get(index).filter(|it| !it.is_empty());
     let explained = question.choices.iter().enumerate();
     let explained = explained.filter(|(index, _)| about(*index).is_some());
@@ -5514,7 +5519,7 @@ fn question_choice(view: &View<'_>, index: usize, inner: usize) -> Vec<(String, 
     let about = about(index);
     let about = about.map(|about| {
         let gap = widest.unwrap_or_default().saturating_sub(cells(&choice)) + 3;
-        let about = servo_agent_sdk::without_escapes(about);
+        let about = servo_agent_plugin_sdk::without_escapes(about);
         format!("{}{about}", " ".repeat(gap))
     });
     parts.push((&choice, Role::Prose));
@@ -5557,7 +5562,7 @@ fn choice_rows(question: &Question) -> Vec<ChoiceRow> {
                 rows.push(ChoiceRow::Gap);
             }
             if !group.is_empty() {
-                let heading = servo_agent_sdk::without_escapes(group);
+                let heading = servo_agent_plugin_sdk::without_escapes(group);
                 rows.push(ChoiceRow::Heading(one_line(&heading, usize::MAX)));
             }
             under = group;
@@ -5572,7 +5577,7 @@ fn choice_rows(question: &Question) -> Vec<ChoiceRow> {
 fn choice_detail(question: &Question, inner: usize) -> Vec<String> {
     let of = |detail: &String| match detail.trim().is_empty() {
         true => Vec::new(),
-        false => wrap(&servo_agent_sdk::without_escapes(detail), inner),
+        false => wrap(&servo_agent_plugin_sdk::without_escapes(detail), inner),
     };
     let details = question.look.details.iter();
     let height = details.map(|it| of(it).len()).max().unwrap_or_default();
@@ -7225,7 +7230,7 @@ fn message_lines(
 fn user_lines(
     out: &mut Vec<Line<'static>>,
     (text, ran, marks): (&str, bool, &[(Range<usize>, Style)]),
-    files: &[servo_agent_sdk::MentionedFile],
+    files: &[servo_agent_plugin_sdk::MentionedFile],
     attachments: &[Attachment],
     width: usize,
     ink: Ink,
@@ -7532,8 +7537,8 @@ fn output_lines(
 /// Feedback prose drawn as plain text: terminal controls never reach the screen
 /// and Markdown code marks are not shown as punctuation.
 pub(crate) fn plain_feedback(text: &str) -> String {
-    let said = servo_agent_sdk::tilde_said(text);
-    servo_agent_sdk::display_safe(&said).replace('`', "")
+    let said = servo_agent_plugin_sdk::tilde_said(text);
+    servo_agent_plugin_sdk::display_safe(&said).replace('`', "")
 }
 
 /// A marked note: the machine's own working, a question, a compaction outcome,
@@ -7822,7 +7827,7 @@ fn goal_lines(out: &mut Vec<Line<'static>>, note: GoalNote, text: &str, width: u
         GoalNote::Met => (ink.mark, ink.dim),
         _ => (ink.dim, ink.dim),
     };
-    let safe = servo_agent_sdk::display_safe(text);
+    let safe = servo_agent_plugin_sdk::display_safe(text);
     let body = width.saturating_sub(MARK).max(1);
     // The head is short enough to be on the first line, but for a very narrow terminal.
     let mut left = match safe.starts_with(note.head()) {
@@ -7869,7 +7874,7 @@ enum PlanTone {
 /// What became of a plan: how it stands in the color of that, what it is about, and after two
 /// spaces what there is to say about it. The person's own notes are under it.
 fn plan_lines(out: &mut Vec<Line<'static>>, note: PlanNote, text: &str, width: usize, ink: Ink) {
-    let safe = servo_agent_sdk::display_safe(text)
+    let safe = servo_agent_plugin_sdk::display_safe(text)
         .replace("**", "")
         .replace('`', "");
     let body = width.saturating_sub(MARK).max(1);
@@ -8013,7 +8018,7 @@ fn sent_marks(
 /// of how that stood.
 fn numbers_of(
     text: &str,
-    files: &[servo_agent_sdk::MentionedFile],
+    files: &[servo_agent_plugin_sdk::MentionedFile],
     ink: Ink,
 ) -> Vec<(Range<usize>, Style)> {
     let stands = |number: &str| files.iter().find(|file| file.path == number)?.state;
@@ -8033,12 +8038,12 @@ fn numbers_of(
 /// The one row an issue or a pull request that a line named is drawn as: `Issue · #123 Crash
 /// on startup`, with its number in the color of how it stood. The title gives way.
 fn referenced(
-    file: &servo_agent_sdk::MentionedFile,
+    file: &servo_agent_plugin_sdk::MentionedFile,
     what: &str,
     room: usize,
     ink: Ink,
 ) -> Line<'static> {
-    let title = servo_agent_sdk::display_safe(file.title.as_deref().unwrap_or_default());
+    let title = servo_agent_plugin_sdk::display_safe(file.title.as_deref().unwrap_or_default());
     let before = format!("{what} · ");
     let said = crate::list::fit(&format!("{before}{} {title}", file.path), room);
     let number = before.len()..before.len() + file.path.len();
@@ -8065,7 +8070,11 @@ fn referenced(
 /// line that carries both reads as one list. The path is what the row is for, so it
 /// is the part that gives way, cut from its middle; the size is short and says how
 /// much the model was given.
-fn mentioned(file: &servo_agent_sdk::MentionedFile, width: usize, ink: Ink) -> Line<'static> {
+fn mentioned(
+    file: &servo_agent_plugin_sdk::MentionedFile,
+    width: usize,
+    ink: Ink,
+) -> Line<'static> {
     let room = width.saturating_sub(MARK);
     let row = |said: String| {
         Line::from(vec![

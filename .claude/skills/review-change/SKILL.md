@@ -115,7 +115,7 @@ Report the worst first. For each finding give the place (`path:line`), what happ
 
 Each replaces copies that had drifted, so a new hand-written version of one of these is a finding. `helpers` needs the SDK's feature of that name, and `front_matter` the feature `front-matter`.
 
-| For | Use, from `servo_agent_sdk` |
+| For | Use, from `servo_agent_plugin_sdk` |
 |---|---|
 | Writing a file whole, or reading one that may be missing | `helpers::files::{replace, Replace, read, read_text, read_json}`. `Ok(None)` means missing and nothing else |
 | A file that must not be reached through a link | `open_unlinked`, `read_unlinked`, `helpers::files::open_pinned` |

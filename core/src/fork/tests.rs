@@ -1,4 +1,4 @@
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BlobRef, CallId, CommittedPayload, ContentPart, FinishReason, MsgId, QueueId, ReqId, ToolCall,
     TurnId, Usage,
 };
@@ -82,7 +82,7 @@ fn log(shape: &str) -> Vec<Event> {
                     provider: "p".to_owned(),
                     model: "other".to_owned(),
                     api: "chat_completions".to_owned(),
-                    reason: servo_agent_sdk::ModelChangeReason::Owner,
+                    reason: servo_agent_plugin_sdk::ModelChangeReason::Owner,
                     from: None,
                     error_kind: None,
                 },
@@ -407,7 +407,7 @@ fn a_queued_message_cites_every_file_attached_to_it() {
     assert!(queued(Vec::new()).cited_blobs().is_empty());
     let withdrawn = EventPayload::MessageWithdrawn {
         queue_id: "queue_1".into(),
-        why: servo_agent_sdk::Withdrawal::Taken,
+        why: servo_agent_plugin_sdk::Withdrawal::Taken,
     };
     assert!(withdrawn.cited_blobs().is_empty());
 }
@@ -480,15 +480,17 @@ fn said(calls: &[&str]) -> CommittedPayload {
         req_id: ReqId::from("req_1"),
         msg_id: MsgId::from("msg_reply"),
         blocks: {
-            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                    reasoning, None,
+                ));
             }
             let text = String::new();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 (calls
@@ -498,7 +500,7 @@ fn said(calls: &[&str]) -> CommittedPayload {
                     })
                     .collect::<Vec<_>>())
                 .into_iter()
-                .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
             );
             blocks
         },
@@ -530,9 +532,9 @@ fn answered(call: &str) -> CommittedPayload {
     CommittedPayload::ToolFinished {
         call_id: CallId::from(call),
         shell_reset: false,
-        shell: servo_agent_sdk::protocol::ShellRecord::default(),
+        shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
         cwd: None,
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, String::new())
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(1, String::new())
             .with_exit_code(Some(0))
             .with_signal(None)
             .with_timed_out(false)
@@ -663,7 +665,7 @@ fn input_steered_in_after_the_results_is_kept() {
 fn an_interrupted_turn_that_answered_every_call_is_settled_whole() {
     let mut skipped = answered("call_2");
     if let CommittedPayload::ToolFinished {
-        outcome: servo_agent_sdk::protocol::ExecOutcome { interrupted, .. },
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome { interrupted, .. },
         ..
     } = &mut skipped
     {
@@ -708,7 +710,7 @@ fn shell_finished(command: &str) -> CommittedPayload {
         shell_id: CallId::from("shell_1"),
         msg_id: MsgId::from("msg_9"),
         command: command.to_owned(),
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, "ok".to_owned())
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(1, "ok".to_owned())
             .with_exit_code(Some(0))
             .with_signal(None)
             .with_timed_out(false)

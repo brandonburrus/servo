@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::future::join_all;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentInfo, AgentSent, AgentState, ChildHandle, Command, CommandEffect, CommandIo, CommandSpec,
     Error, Invocation, Result, SessionOps,
 };
@@ -260,7 +260,8 @@ impl AgentCommand {
                 let mut out = String::new();
                 for info in &agents {
                     out.push_str(&if json {
-                        servo_agent_sdk::json::sorted(render::object(info, &redact)).to_string()
+                        servo_agent_plugin_sdk::json::sorted(render::object(info, &redact))
+                            .to_string()
                     } else {
                         render::line(info, render::now_ms(), &redact)
                     });

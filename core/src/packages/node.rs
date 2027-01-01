@@ -7,7 +7,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::helpers::program::{End, Limits, run};
+use servo_agent_plugin_sdk::helpers::program::{End, Limits, run};
 
 use super::contents::{Dependencies, object, read_object};
 use super::{PackageError, files};

@@ -4,12 +4,12 @@
 //! about, by the ids it names, and one that names nothing goes on the step before it, so
 //! that whoever reads all the steps has read the whole log.
 
-use servo_agent_sdk::NETWORK_DENIED;
+use servo_agent_plugin_sdk::NETWORK_DENIED;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalId, AssistantBlock, BlobRef, COMPACTION_PURPOSE, CallId, ContentPart, ContextOp, Event,
     EventPayload, HookPoint, InspectedAgent, InspectedStep, InvocationId, MsgId, NoticeKind,
     PermissionId, REVIEW_PURPOSE, ReqId, SentRequests, SentReview, SessionId, Sha256Hex, StepKind,
@@ -53,7 +53,7 @@ impl Log<'_> {
             let until = events.iter().take_while(|event| event.seq() <= Some(seq));
             let log: Vec<Event> = until.map(|event| Event::clone(event)).collect();
             replay::sent(&dir, &log, seq)
-                .map_err(|error| servo_agent_sdk::Error::Other(error.to_string()))
+                .map_err(|error| servo_agent_plugin_sdk::Error::Other(error.to_string()))
         })
         .with_reviews(move |req_id| sent_review(&reviews, req_id))
     }
@@ -120,7 +120,7 @@ fn unsent_thinking(steps: &mut [InspectedStep]) {
 /// Say of each step that an edit took out which one that was, and of each edit how much it
 /// took out.
 ///
-/// It reads the edits the way [`EditContextPolicy`](servo_agent_sdk::EditContextPolicy)
+/// It reads the edits the way [`EditContextPolicy`](servo_agent_plugin_sdk::EditContextPolicy)
 /// applies them, so what is said to be gone is what the model is not sent.
 fn replaced(steps: &mut [InspectedStep], events: &[Arc<Event>]) {
     let mut edits: Vec<(u64, usize)> = Vec::new();
@@ -983,9 +983,11 @@ impl Reader<'_> {
 }
 
 /// What the reviewer was sent as `req_id`, as `folder` keeps it.
-fn sent_review(folder: &Path, req_id: &ReqId) -> servo_agent_sdk::Result<SentReview> {
+fn sent_review(folder: &Path, req_id: &ReqId) -> servo_agent_plugin_sdk::Result<SentReview> {
     let gone = |why: String| {
-        servo_agent_sdk::Error::Other(format!("what the reviewer was sent is not here: {why}"))
+        servo_agent_plugin_sdk::Error::Other(format!(
+            "what the reviewer was sent is not here: {why}"
+        ))
     };
     let file = kept_at(folder, req_id).ok_or_else(|| gone("its id names no file".to_owned()))?;
     let text = std::fs::read_to_string(file).map_err(|error| gone(error.to_string()))?;

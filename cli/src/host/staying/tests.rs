@@ -4,8 +4,8 @@ use std::sync::{Mutex, PoisonError};
 
 use servo_agent_core::OnAskDetached;
 use servo_agent_core::connection::{Client, RemoteSession, Server, socket_path};
-use servo_agent_sdk::protocol::connection::{ClientKind, Hello};
-use servo_agent_sdk::{Input, SessionDriver as _, SessionId, SessionRef as _};
+use servo_agent_plugin_sdk::protocol::connection::{ClientKind, Hello};
+use servo_agent_plugin_sdk::{Input, SessionDriver as _, SessionId, SessionRef as _};
 use tokio::task::JoinHandle;
 
 use super::*;

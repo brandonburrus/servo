@@ -340,7 +340,7 @@ async fn the_owner_hears_when_github_cannot_say_whether_there_is_one() {
     let world = World::new();
     let track = asked(&world).await;
     track.turn_ended(&TurnId::from("own_1"), TurnReason::Completed);
-    *world.hall.down.lock().unwrap() = Some(servo_agent_sdk::GitHubProblem::RateLimit);
+    *world.hall.down.lock().unwrap() = Some(servo_agent_plugin_sdk::GitHubProblem::RateLimit);
     world.step().await;
     world.step().await;
     let heard = world.heard.all();

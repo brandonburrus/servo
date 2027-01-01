@@ -1,7 +1,7 @@
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use serde_json::json;
-use servo_agent_sdk::Pricing;
+use servo_agent_plugin_sdk::Pricing;
 
 use super::*;
 

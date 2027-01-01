@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{OffersState, SecretValue};
+use servo_agent_plugin_sdk::{OffersState, SecretValue};
 
 use super::*;
 

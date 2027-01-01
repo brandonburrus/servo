@@ -1,4 +1,4 @@
-use servo_agent_sdk::ReasoningEffort;
+use servo_agent_plugin_sdk::ReasoningEffort;
 
 use super::*;
 

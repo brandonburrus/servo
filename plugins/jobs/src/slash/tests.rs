@@ -2,7 +2,9 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use servo_agent_sdk::{AgentState, Error, PickItem, SessionOps, Sessions, SwitchTo, Switched};
+use servo_agent_plugin_sdk::{
+    AgentState, Error, PickItem, SessionOps, Sessions, SwitchTo, Switched,
+};
 
 use super::*;
 use crate::stubs::StubSession;
@@ -210,7 +212,8 @@ async fn a_timed_wake_is_listed_and_stopped_by_its_name() {
     let temp = tempfile::tempdir().unwrap();
     let (session, fake) = StubSession::new(temp.path());
     let arm = || {
-        let timer = servo_agent_sdk::WakeTimer::new(std::time::Duration::from_secs(600), now_ms());
+        let timer =
+            servo_agent_plugin_sdk::WakeTimer::new(std::time::Duration::from_secs(600), now_ms());
         *fake.timer.lock().unwrap() = Some(timer);
     };
     arm();

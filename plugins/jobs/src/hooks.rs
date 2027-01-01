@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     RegisteredHook, Result, SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput,
     SessionStartAnswer, SessionStartHook, SessionStartInput, ToolAfterAnswer, ToolAfterHook,
     ToolAfterInput, grouped, joined,

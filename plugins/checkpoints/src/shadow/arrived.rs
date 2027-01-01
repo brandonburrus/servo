@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
-use servo_agent_sdk::read_unlinked;
+use servo_agent_plugin_sdk::read_unlinked;
 
 use super::{Change, Shadow, State, Status, io_refusal, paths};
 use crate::git::Refusal;

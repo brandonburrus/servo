@@ -1,5 +1,5 @@
 use serde_json::json;
-use servo_agent_sdk::EndpointSecrets;
+use servo_agent_plugin_sdk::EndpointSecrets;
 
 use super::*;
 use crate::provider::http::Decoder as _;
@@ -53,7 +53,7 @@ fn text(text: &str, block: u32, opaque: Option<ProviderOpaque>) -> ModelDelta {
 fn thought(text: &str, block: u32, opaque: Option<ProviderOpaque>) -> ModelDelta {
     ModelDelta::Reasoning(
         ReasoningDelta::new(text)
-            .with_field(Some(servo_agent_sdk::ReasoningField::Native))
+            .with_field(Some(servo_agent_plugin_sdk::ReasoningField::Native))
             .with_block(Some(block))
             .with_opaque(opaque),
     )
@@ -283,7 +283,7 @@ fn an_ending_the_model_can_do_better_than_is_tried_again() {
     ] {
         let event =
             json!({"candidates": [{"finishReason": reason, "finishMessage": "bad syntax"}]});
-        let error: servo_agent_sdk::Error = stream(&[event]).1.expect_err("an error").into();
+        let error: servo_agent_plugin_sdk::Error = stream(&[event]).1.expect_err("an error").into();
         assert!(error.is_retryable(), "{reason}");
         assert!(error.to_string().contains(reason), "{error}");
         assert!(error.to_string().contains("bad syntax"), "{error}");
@@ -293,7 +293,7 @@ fn an_ending_the_model_can_do_better_than_is_tried_again() {
 #[test]
 fn an_ending_the_request_caused_is_not_tried_again() {
     for reason in ["MISSING_THOUGHT_SIGNATURE", "TOO_MANY_TOOL_CALLS"] {
-        let error: servo_agent_sdk::Error =
+        let error: servo_agent_plugin_sdk::Error =
             stream(&[ended(reason)]).1.expect_err("an error").into();
         assert!(!error.is_retryable(), "{reason}");
         assert_eq!(error.status(), Some(400));
@@ -322,7 +322,7 @@ fn an_event_that_is_not_the_apis_json_is_a_decode_error() {
 
 #[test]
 fn an_error_inside_a_stream_is_the_same_kind_as_a_status() {
-    let error = |error: Value| -> servo_agent_sdk::Error {
+    let error = |error: Value| -> servo_agent_plugin_sdk::Error {
         stream(&[parts(json!([{"text": "par"}])), json!({"error": error})])
             .1
             .expect_err("an error")
@@ -361,7 +361,7 @@ fn an_unknown_key_inside_a_stream_is_an_unknown_key() {
         "code": 400, "message": "API key not valid.", "status": "INVALID_ARGUMENT",
         "details": [{"@type": "other"}, {"reason": "API_KEY_INVALID"}]
     }});
-    let error: servo_agent_sdk::Error = stream(&[event]).1.expect_err("an error").into();
+    let error: servo_agent_plugin_sdk::Error = stream(&[event]).1.expect_err("an error").into();
     assert_eq!(error.status(), Some(401));
 }
 

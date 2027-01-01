@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use serde_json::json;
-use servo_agent_sdk::packages::{
+use servo_agent_plugin_sdk::packages::{
     PackageAdmin as _, PackageAnswers, PackageFound, PackageGrant, PackageInside, PackageOffer,
     PackageSetting, PackageState, PackageUpdate,
 };

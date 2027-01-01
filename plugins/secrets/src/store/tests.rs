@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_sdk::SecretValue;
+use servo_agent_plugin_sdk::SecretValue;
 use tempfile::tempdir;
 
 use super::*;

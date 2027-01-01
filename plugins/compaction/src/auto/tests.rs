@@ -1,9 +1,9 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use servo_agent_sdk::Warning;
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::Warning;
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::{
     ContextEdit, FaultPolicy, HookOutcome, HookPhase, HookPoint, ModelRef, NoticeKind,
     PluginConfig, RegisteredHook, SessionHandle, SessionId, SessionView, TurnId, TurnStartAnswer,
     Usage,
@@ -112,7 +112,7 @@ async fn turned_off_it_does_nothing_and_turned_on_it_acts_on_the_next_turn() {
     assert!(!compacted(&rig));
 
     auto.wrote(
-        servo_agent_sdk::ConfigScope::User,
+        servo_agent_plugin_sdk::ConfigScope::User,
         Path::new("/home/me/.servo/config.json"),
         true,
     );

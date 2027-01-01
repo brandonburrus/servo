@@ -19,8 +19,8 @@ use servo_agent_core::{
 };
 #[cfg(test)]
 use servo_agent_core::{ConfigDiagnosisSettings, ProviderDiagnosis, ResolvedModel};
-use servo_agent_sdk::helpers::git::HostGit;
-use servo_agent_sdk::helpers::program;
+use servo_agent_plugin_sdk::helpers::git::HostGit;
+use servo_agent_plugin_sdk::helpers::program;
 
 use crate::args::Fail;
 use crate::automation::service::Service;
@@ -890,10 +890,10 @@ pub(crate) fn permissions_check(diagnosis: &ConfigDiagnosis) -> CheckResult {
             if count == 1 { "entry" } else { "entries" }
         )
     };
-    let auto = permissions.mode == servo_agent_sdk::PermissionMode::Auto;
+    let auto = permissions.mode == servo_agent_plugin_sdk::PermissionMode::Auto;
     let mode = match (&settings.reviewer, permissions.mode_is_default()) {
         // What a session comes to when nobody set the mode and nothing can review.
-        (None, true) if auto => servo_agent_sdk::PermissionMode::Manual,
+        (None, true) if auto => servo_agent_plugin_sdk::PermissionMode::Manual,
         _ => permissions.mode,
     }
     .as_str();

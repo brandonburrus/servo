@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use servo_agent_sdk::helpers::git::HostGit;
-use servo_agent_sdk::helpers::program::Limits;
+use servo_agent_plugin_sdk::helpers::git::HostGit;
+use servo_agent_plugin_sdk::helpers::program::Limits;
 
 use crate::entries::{Entry, entries};
 use crate::files;

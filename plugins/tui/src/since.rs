@@ -66,7 +66,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use servo_agent_sdk::{StreamItem, TranscriptVerbosity, TurnReason};
+    use servo_agent_plugin_sdk::{StreamItem, TranscriptVerbosity, TurnReason};
 
     use super::*;
     use crate::app::log::{Log, frame, opened};

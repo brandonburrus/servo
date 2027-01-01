@@ -9,10 +9,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::StreamExt as _;
 use futures::stream;
-use servo_agent_sdk::view::{
+use servo_agent_plugin_sdk::view::{
     BlockPage, BlocksFrom, ViewChange, ViewMoment, ViewQueue, ViewRemoved, ViewText,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Event, EventPayload, QueueId, TransientPayload, ViewItem, ViewPages, Viewed, Withdrawal,
 };
 use tokio::sync::{broadcast, watch};

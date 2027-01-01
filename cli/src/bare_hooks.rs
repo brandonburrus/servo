@@ -9,8 +9,8 @@ use std::time::Duration;
 use servo_agent_core::{
     HandlersRun, PluginSet, PromptSetup, RedactionBoundary, SandboxConfig, run_handlers,
 };
-use servo_agent_sdk::signals::SignalWatcher;
-use servo_agent_sdk::{HookPayload, HookPoint, RegisteredHook};
+use servo_agent_plugin_sdk::signals::SignalWatcher;
+use servo_agent_plugin_sdk::{HookPayload, HookPoint, RegisteredHook};
 
 use crate::args::Fail;
 use crate::assemble::effective_hook_timeouts;

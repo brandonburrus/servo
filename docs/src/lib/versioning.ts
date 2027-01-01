@@ -586,8 +586,15 @@ export function releaseNotesHref(version: string): string {
   return `/changelog/${version}/`;
 }
 
+/** The crate that plugins are written with. Up to 0.34 it was `servo-agent-sdk`. */
+export function pluginSdkCrate(version: string): string {
+  const [major = 0, minor = 0] = version.split(/[.-]/).map(Number);
+  return major === 0 && minor <= 34 ? 'servo-agent-sdk' : 'servo-agent-plugin-sdk';
+}
+
 export function docsRsUrl(version: string): string {
-  return `https://docs.rs/servo-agent-sdk/${version}/servo_agent_sdk/`;
+  const name = pluginSdkCrate(version);
+  return `https://docs.rs/${name}/${version}/${name.replaceAll('-', '_')}/`;
 }
 
 export function docsRsAvailable(release: Release): boolean {
@@ -600,7 +607,7 @@ export function appendPluginSdkApiLink(items: NavEntry[], release: Release): Nav
   const link: NavEntry = {
     slug: 'reference/plugin-sdk/rust-api',
     title: 'Rust API',
-    description: `Rust API reference for servo-agent-sdk ${release.version} on docs.rs.`,
+    description: `Rust API reference for ${pluginSdkCrate(release.version)} ${release.version} on docs.rs.`,
     area: 'reference',
     order: Number.MAX_SAFE_INTEGER,
     href: docsRsUrl(release.version),

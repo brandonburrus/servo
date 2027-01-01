@@ -4,12 +4,12 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
 use futures::FutureExt as _;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, GlobCheck, PermissionAnswer, PermissionId, PermissionPattern, Result, SessionDriver,
     WarnParams, is_hidden,
 };
 
-use servo_agent_sdk::connection::CheckGlob;
+use servo_agent_plugin_sdk::connection::CheckGlob;
 
 use super::link::Link;
 use super::server::Shared;

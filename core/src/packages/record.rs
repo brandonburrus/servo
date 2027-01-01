@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{LOCKS_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, Sha256Hex};
+use servo_agent_plugin_sdk::{LOCKS_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, Sha256Hex};
 
 use super::contents::{Approvable, Format};
 use super::update::Seen;

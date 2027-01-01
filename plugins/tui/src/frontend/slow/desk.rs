@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
 use futures::StreamExt;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommittedPayload, Escalation, FrontendHost, FrontendStart, GrantRequest, Result,
     SessionControl, SessionLibrary, SessionSurfaces, Sessions, ShownWidget, WidgetPiece,
     WidgetPlace, WidgetPress,
@@ -227,7 +227,7 @@ impl Desk {
                     multiple: false,
                     allow_blank: false,
                     own_words: false,
-                    look: servo_agent_sdk::QuestionLook::default(),
+                    look: servo_agent_plugin_sdk::QuestionLook::default(),
                     page: None,
                     agent: None,
                     steps: Vec::new(),

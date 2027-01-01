@@ -11,12 +11,12 @@ use servo_agent_core::{
     default_sandbox_mode, plugin_config,
 };
 use servo_agent_plugin_agents::PLUGIN_ID as AGENTS;
-use servo_agent_plugin_skills::{PLUGIN_ID as SKILLS, preload_from};
-use servo_agent_sdk::protocol::WorkflowNews;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::WorkflowNews;
+use servo_agent_plugin_sdk::{
     ChildSpec, Error, EventPayload, HostContext, PluginConfig, Result, StepAgent, WorkflowHost,
     WorkflowState, WorkflowSupport,
 };
+use servo_agent_plugin_skills::{PLUGIN_ID as SKILLS, preload_from};
 
 /// The host side of workflows, for plugins that register with `settings` in `host`.
 pub(crate) fn support(

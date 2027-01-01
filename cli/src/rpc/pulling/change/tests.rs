@@ -2,8 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde_json::json;
-use servo_agent_sdk::redaction::PatternRedactor;
-use servo_agent_sdk::{GitHubRepository, SecretValue};
+use servo_agent_plugin_sdk::redaction::PatternRedactor;
+use servo_agent_plugin_sdk::{GitHubRepository, SecretValue};
 
 use super::*;
 

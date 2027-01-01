@@ -12,7 +12,7 @@ use rmcp::transport::auth::{
     CredentialRefreshGuard, CredentialStore, OAuthClientConfig, OAuthHttpClient, StoredCredentials,
 };
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{SecretStore, SecretValue, SecretsHandle};
+use servo_agent_plugin_sdk::{SecretStore, SecretValue, SecretsHandle};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -129,7 +129,7 @@ impl SecretCredentialStore {
 /// The store's error text never carries a secret value (the SDK's `Error::Secret`
 /// promises that), so it is safe to pass on.
 async fn blocking<T: Send + 'static>(
-    call: impl FnOnce() -> servo_agent_sdk::Result<T> + Send + 'static,
+    call: impl FnOnce() -> servo_agent_plugin_sdk::Result<T> + Send + 'static,
 ) -> Result<T, AuthError> {
     tokio::task::spawn_blocking(call)
         .await

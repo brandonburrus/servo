@@ -1,5 +1,5 @@
 use futures::StreamExt as _;
-use servo_agent_sdk::{ContentPart, MsgId, StreamItem, WatchFrom};
+use servo_agent_plugin_sdk::{ContentPart, MsgId, StreamItem, WatchFrom};
 
 use super::super::*;
 use super::*;

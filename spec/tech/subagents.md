@@ -23,7 +23,7 @@ The owner approved the commands, flags, config keys, file fields, and SDK names 
 
 - One model-facing tool: `agent` is a command run through `bash`.
 - The loop is fixed. An agent is an ordinary child session and runs the same loop.
-- Plugins depend only on `servo-agent-sdk`.
+- Plugins depend only on `servo-agent-plugin-sdk`.
 - An agent lives in its session's process, which can go on without a terminal
   ([detached sessions](detached-sessions.md)), and stops when that process does.
 - The prompt says what `agent` does. It does not say when to use it or when not to.

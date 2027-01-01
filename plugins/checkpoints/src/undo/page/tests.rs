@@ -248,7 +248,7 @@ async fn a_file_shows_the_lines_that_go_and_the_ones_that_come_back() {
         .iter()
         .map(|line| (line.side, line.text.as_str()))
         .collect();
-    use servo_agent_sdk::LineSide::{After, Before};
+    use servo_agent_plugin_sdk::LineSide::{After, Before};
     assert_eq!(lines, [(Before, "changed twice"), (After, "hello")]);
     assert_eq!(restored.find("HELLO"), [0]);
     assert_eq!(restored.find("old.txt"), [2]);

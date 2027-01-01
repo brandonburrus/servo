@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use servo_agent_sdk::OwnerNeed;
+use servo_agent_plugin_sdk::OwnerNeed;
 
 use super::*;
 

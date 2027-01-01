@@ -1,5 +1,5 @@
 use serde_json::json;
-use servo_agent_sdk::EndpointSecrets;
+use servo_agent_plugin_sdk::EndpointSecrets;
 
 use super::*;
 use crate::provider::http::Decoder as _;
@@ -107,18 +107,18 @@ fn a_reply_with_thinking_text_and_a_call_keeps_its_blocks_apart() {
         [
             ModelDelta::Reasoning(
                 ReasoningDelta::new("hm")
-                    .with_field(Some(servo_agent_sdk::ReasoningField::Native))
+                    .with_field(Some(servo_agent_plugin_sdk::ReasoningField::Native))
                     .with_block(Some(0))
             ),
             ModelDelta::Reasoning(
                 ReasoningDelta::new("")
-                    .with_field(Some(servo_agent_sdk::ReasoningField::Native))
+                    .with_field(Some(servo_agent_plugin_sdk::ReasoningField::Native))
                     .with_block(Some(0))
                     .with_opaque(opaque(json!({"type": "thinking", "signature": "sig"})))
             ),
             ModelDelta::Reasoning(
                 ReasoningDelta::new("")
-                    .with_field(Some(servo_agent_sdk::ReasoningField::Native))
+                    .with_field(Some(servo_agent_plugin_sdk::ReasoningField::Native))
                     .with_block(Some(1))
                     .with_opaque(opaque(json!({"type": "redacted_thinking", "data": "xyz"})))
             ),

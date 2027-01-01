@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     COMMAND_PERMISSION_KIND, ConfigScope, ConfiguredHook, Error, HandlerCtx, HookOutcome,
     HookPayload, HookPoint, Result, SecretsHandle, SpawnSpec,
 };

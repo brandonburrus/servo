@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
-use servo_agent_sdk::Rgb;
+use servo_agent_plugin_sdk::Rgb;
 
 use crate::app::{App, Spot};
 use crate::view::mixed;
@@ -96,7 +96,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use servo_agent_sdk::{TranscriptVerbosity, TurnReason};
+    use servo_agent_plugin_sdk::{TranscriptVerbosity, TurnReason};
 
     use super::*;
     use crate::app::log::{Log, opened};

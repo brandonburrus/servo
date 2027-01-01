@@ -7,7 +7,7 @@ use servo_agent_core::{
 };
 #[cfg(target_os = "macos")]
 use servo_agent_core::{GuardedFile, PermissionsConfig};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentDefinition, AgentProgram, AgentWorkspace, ApprovalReport, ChildSpawnSpec, ChildSpec,
     ProgramPlace, Sha256Hex, protocol::ApprovalPolicy,
 };
@@ -125,7 +125,7 @@ impl World {
         &self,
         spec: &ChildSpec,
         cwd: &Path,
-    ) -> servo_agent_sdk::Result<servo_agent_core::AgentSetup> {
+    ) -> servo_agent_plugin_sdk::Result<servo_agent_core::AgentSetup> {
         let redaction = RedactionBoundary::new(None, None);
         self.runtime.block_on(
             self.host
@@ -166,7 +166,7 @@ impl World {
         &self,
         recorded: &ChildSpawnSpec,
         session: Option<&SessionId>,
-    ) -> servo_agent_sdk::Result<(SessionId, String, Vec<String>)> {
+    ) -> servo_agent_plugin_sdk::Result<(SessionId, String, Vec<String>)> {
         self.open_below(&self.project, recorded, session)
     }
 
@@ -176,7 +176,7 @@ impl World {
         parent: &Path,
         recorded: &ChildSpawnSpec,
         session: Option<&SessionId>,
-    ) -> servo_agent_sdk::Result<(SessionId, String, Vec<String>)> {
+    ) -> servo_agent_plugin_sdk::Result<(SessionId, String, Vec<String>)> {
         let spec = spec("ignored");
         let redaction = RedactionBoundary::new(None, None);
         // The one opened before lets go of its log in tasks of its own.
@@ -205,7 +205,9 @@ impl World {
                 .expect("a log")
                 .iter()
                 .find_map(|event| match &event.payload {
-                    servo_agent_sdk::EventPayload::SessionCreated { cwd, .. } => Some(cwd.clone()),
+                    servo_agent_plugin_sdk::EventPayload::SessionCreated { cwd, .. } => {
+                        Some(cwd.clone())
+                    }
                     _ => None,
                 })
                 .expect("created");

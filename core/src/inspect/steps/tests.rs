@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{AgentState, Event, InspectedStep, Inspection, StepKind};
+use servo_agent_plugin_sdk::{AgentState, Event, InspectedStep, Inspection, StepKind};
 
 use crate::DiscardEvents;
 use crate::events::Fanout;
@@ -414,7 +414,11 @@ async fn a_review_is_on_the_command_it_was_about() {
         ]
     );
 
-    let sent = |id: &str| inspection.sent.review(&servo_agent_sdk::ReqId::from(id));
+    let sent = |id: &str| {
+        inspection
+            .sent
+            .review(&servo_agent_plugin_sdk::ReqId::from(id))
+    };
     let sent_1 = sent("side_1").expect("it is kept");
     assert_eq!(sent_1.state, "the line");
     assert_eq!(

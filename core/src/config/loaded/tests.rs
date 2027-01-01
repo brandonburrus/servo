@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
-use servo_agent_sdk::ListedModel;
+use servo_agent_plugin_sdk::ListedModel;
 
 use super::*;
 use crate::config::{

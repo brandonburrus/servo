@@ -64,7 +64,7 @@ async fn a_word_pauses_resumes_and_ends_it() {
     }
     let track = world.set(wish("x")).await;
     world.ends("turn_1", true).await;
-    track.turn_started(&servo_agent_sdk::TurnId::from("own_1"));
+    track.turn_started(&servo_agent_plugin_sdk::TurnId::from("own_1"));
     world.said();
     for word in ["pause", "resume", "end"] {
         assert_eq!(run(&world, &Screen::default(), word).await, "");

@@ -7,7 +7,7 @@
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use servo_agent_sdk::{KnownServer, PastCommand, PastWhat, display_safe};
+use servo_agent_plugin_sdk::{KnownServer, PastCommand, PastWhat, display_safe};
 
 use crate::kept::Shown;
 use crate::suggest::Fix;

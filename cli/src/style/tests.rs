@@ -111,6 +111,6 @@ fn what_is_there_to_copy_keeps_its_backticks() {
     assert_eq!(literal("run git -C 'a`b'"), "run git -C 'a`b'");
     assert_eq!(
         literal("a\u{1b}[31mb"),
-        servo_agent_sdk::display_safe("a\u{1b}[31mb")
+        servo_agent_plugin_sdk::display_safe("a\u{1b}[31mb")
     );
 }

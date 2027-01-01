@@ -331,7 +331,7 @@ fn a_round_that_got_no_reply_is_a_request_with_no_tokens() {
     assert_eq!(rows(&report), [("2026-12-18", "openai/gpt-5", 1, 1, 0, 0)]);
 }
 
-use servo_agent_sdk::{PriceCatalog, Pricing, Rates, Tier};
+use servo_agent_plugin_sdk::{PriceCatalog, Pricing, Rates, Tier};
 
 /// `openai/gpt-5` at $1 per million tokens in and $10 per million out.
 fn priced() -> PriceTable {
@@ -1419,7 +1419,7 @@ fn figures(turns: u64, requests: u64, input: u64, output: u64, cost: Option<f64>
         cache_write_tokens: None,
         cache_hit_rate: None,
         cost_usd: cost,
-        cost_units: cost.map(|usd| (usd * servo_agent_sdk::COST_UNITS_PER_USD) as u128),
+        cost_units: cost.map(|usd| (usd * servo_agent_plugin_sdk::COST_UNITS_PER_USD) as u128),
         estimated: Estimated::default(),
     }
 }
@@ -2054,7 +2054,7 @@ fn the_public_tally_and_report_accessors_expose_every_figure() {
     tally.add_request(true);
     let price = Pricing::per_mtok(1.0, 10.0).unwrap();
     tally.add_reply(
-        servo_agent_sdk::protocol::Usage::new(100, 20, Some(40), Some(10)),
+        servo_agent_plugin_sdk::protocol::Usage::new(100, 20, Some(40), Some(10)),
         Some(&price),
     );
     assert_eq!(tally.turns(), 1);
@@ -2126,7 +2126,7 @@ fn the_exact_cost_is_known_when_the_one_in_dollars_is() {
     let priced = report(&query, &priced()).report;
     let figures = priced.rows()[0].figures();
     let units = figures.cost_units().expect("it has a price");
-    let dollars = units as f64 / servo_agent_sdk::COST_UNITS_PER_USD;
+    let dollars = units as f64 / servo_agent_plugin_sdk::COST_UNITS_PER_USD;
     assert!((dollars - figures.cost_usd().expect("a price")).abs() < 1e-9);
 
     let unpriced = report(&query, &PriceTable::new()).report;
@@ -2202,10 +2202,10 @@ fn saved_usage_is_read_while_it_describes_the_log_and_a_stale_one_is_not() {
     let expected = report(&all(vec![source.clone()], None), &priced()).report;
 
     let requests = vec![
-        servo_agent_sdk::kept::KeptRequest::new("2026-12-18", "openai", "gpt-5")
+        servo_agent_plugin_sdk::kept::KeptRequest::new("2026-12-18", "openai", "gpt-5")
             .with_turn(Some(1))
             .with_round(Some(1))
-            .with_usage(Some(servo_agent_sdk::Usage::new(10, 1, None, None))),
+            .with_usage(Some(servo_agent_plugin_sdk::Usage::new(10, 1, None, None))),
     ];
     let saved = usage_file::SessionUsage::new(meta.len(), usage_file::modified_ns(&meta), requests);
     std::fs::write(usage_file::path(dir), serde_json::to_vec(&saved).unwrap()).unwrap();

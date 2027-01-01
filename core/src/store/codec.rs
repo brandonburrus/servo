@@ -272,7 +272,7 @@ pub(super) fn gate_log_header(dir: &Path) -> Result<(), StoreError> {
 /// Only the header is inspected, so a newer log is named as such rather than
 /// failing on the first field shape this build does not recognize.
 pub(super) fn gate_schema_line(path: &Path, line: &[u8], number: usize) -> Result<(), StoreError> {
-    let Ok(Some(schema)) = servo_agent_sdk::log_schema(line) else {
+    let Ok(Some(schema)) = servo_agent_plugin_sdk::log_schema(line) else {
         return Ok(());
     };
     let version = schema.version;
@@ -473,7 +473,7 @@ pub(super) fn spill_name<'a>(payload: &'a EventPayload, session: &SessionId) -> 
     match payload {
         EventPayload::ToolFinished {
             outcome:
-                servo_agent_sdk::protocol::ExecOutcome {
+                servo_agent_plugin_sdk::protocol::ExecOutcome {
                     output_path: Some(path),
                     ..
                 },
@@ -481,7 +481,7 @@ pub(super) fn spill_name<'a>(payload: &'a EventPayload, session: &SessionId) -> 
         }
         | EventPayload::ShellFinished {
             outcome:
-                servo_agent_sdk::protocol::ExecOutcome {
+                servo_agent_plugin_sdk::protocol::ExecOutcome {
                     output_path: Some(path),
                     ..
                 },

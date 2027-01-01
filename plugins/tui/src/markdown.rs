@@ -21,7 +21,7 @@ use pulldown_cmark::{
 };
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use servo_agent_sdk::Rgb;
+use servo_agent_plugin_sdk::Rgb;
 use syntect::parsing::SyntaxSet;
 
 use crate::diagram::Part;
@@ -65,8 +65,8 @@ pub(crate) struct Chrome {
 }
 
 impl Chrome {
-    pub(crate) fn new(palette: &servo_agent_sdk::palette::Palette) -> Self {
-        use servo_agent_sdk::palette::{Code, Role};
+    pub(crate) fn new(palette: &servo_agent_plugin_sdk::palette::Palette) -> Self {
+        use servo_agent_plugin_sdk::palette::{Code, Role};
         Self {
             dim: palette.style(Role::Dim),
             faint: palette.style(Role::Faint),

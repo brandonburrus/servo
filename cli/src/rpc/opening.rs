@@ -7,11 +7,11 @@ use std::time::{Duration, Instant};
 use servo_agent_core::{
     LoadedConfig, PendingSearch, ProjectWalk, SessionStore, StoreError, chats_folder,
 };
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     Answers, FolderTrust, Holder, Need, OldHost, OpenSession, OpenedSession, Opening,
     PresentSession, Shown, StartSession, TrustAnswer, TrustFolder, TrustNeed, Which,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BrowserLink, EmptyResult, Error, ErrorCode, GivenAgent, GivenServers, ProviderAdmin as _,
     RpcError, SessionId, SessionLibrary as _, SessionSource, Warning, WorktreeChoice,
 };

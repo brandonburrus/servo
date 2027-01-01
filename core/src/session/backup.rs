@@ -2,7 +2,7 @@
 //!
 //! The contract is `spec/tech/provider-setup.md#backup-models`.
 
-use servo_agent_sdk::{ErrorKind, ModelChangeReason, ModelRef};
+use servo_agent_plugin_sdk::{ErrorKind, ModelChangeReason, ModelRef};
 
 use super::model_round::{ModelRound, Sent};
 use super::*;

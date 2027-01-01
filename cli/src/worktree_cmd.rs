@@ -5,7 +5,7 @@
 //! plugin's, so both read as `/worktree` does. The removal itself is
 //! [`Worktrees::remove`], as for a session.
 
-use servo_agent_sdk::json::sorted;
+use servo_agent_plugin_sdk::json::sorted;
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -78,7 +78,7 @@ impl Context {
     }
 
     fn shown(&self, path: &Path) -> String {
-        servo_agent_sdk::shown_path(path, self.home.as_deref())
+        servo_agent_plugin_sdk::shown_path(path, self.home.as_deref())
     }
 }
 

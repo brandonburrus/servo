@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command as Process, ExitCode, Stdio};
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{CommandLevel, SubmitWhileRunning, TranscriptVerbosity};
+use servo_agent_plugin_sdk::{CommandLevel, SubmitWhileRunning, TranscriptVerbosity};
 
 use super::args::Fail;
 
@@ -802,7 +802,7 @@ fn a_start_with_no_frontend_still_deletes_a_run_that_was_not_saved() {
             store_session(root, id, root.to_str().expect("utf8"));
             let session = root.join("home/.servo/sessions").join(id);
             std::fs::write(
-                session.join(servo_agent_sdk::UNSAVED_FILE),
+                session.join(servo_agent_plugin_sdk::UNSAVED_FILE),
                 format!("{id}\n"),
             )
             .expect("the mark");
@@ -849,7 +849,7 @@ fn a_frontend_is_started_without_a_look_at_the_project() {
             );
             let shown = tui.shown;
             assert_eq!(shown.submit_while_running, SubmitWhileRunning::Queue);
-            assert_eq!(shown.editing_mode, servo_agent_sdk::EditingMode::Vim);
+            assert_eq!(shown.editing_mode, servo_agent_plugin_sdk::EditingMode::Vim);
             assert!(!shown.diff_tint);
             assert_eq!(shown.transcript, TranscriptVerbosity::Full);
             assert_ne!(

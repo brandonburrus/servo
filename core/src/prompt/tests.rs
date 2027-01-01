@@ -1,6 +1,6 @@
 use async_trait::async_trait;
-use servo_agent_sdk::Redactor as _;
-use servo_agent_sdk::{PromptBlock, Registry};
+use servo_agent_plugin_sdk::Redactor as _;
+use servo_agent_plugin_sdk::{PromptBlock, Registry};
 
 use super::changes::difference;
 use super::*;
@@ -630,7 +630,7 @@ async fn the_redactors_notice_does_not_cost_the_sections() {
         Some("deploy with key-12345-abcde please"),
     )
     .await;
-    let redactor = servo_agent_sdk::redaction::PatternRedactor::new();
+    let redactor = servo_agent_plugin_sdk::redaction::PatternRedactor::new();
     let known = ["key-12345-abcde".to_owned()];
     let rewrite = |text: &mut String| {
         let redaction = redactor.redact(text, &known);

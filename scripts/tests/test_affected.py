@@ -110,7 +110,7 @@ class SelectTest(unittest.TestCase):
         self.assertEqual(json.loads(planned["macos"]), ["unit", "cli", "e2e"])
 
     def test_the_sdk_affects_every_crate(self) -> None:
-        planned = affected.select(self.root, ["sdk/src/lib.rs"], self.crates)
+        planned = affected.select(self.root, ["protocol/src/lib.rs"], self.crates)
         self.assertEqual(planned.tested, set(self.crates.dirs))
 
     def test_the_end_to_end_tests_alone_need_no_unit_run(self) -> None:

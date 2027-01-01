@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use servo_agent_sdk::palette::Code;
+use servo_agent_plugin_sdk::palette::Code;
 
 use super::super::labels::Labels;
 use super::super::page::widest;

@@ -2,8 +2,8 @@
 
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use servo_agent_sdk::protocol::connection::Adornment;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::Adornment;
+use servo_agent_plugin_sdk::{
     PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan,
     StatusContribution, Waiting,
 };

@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::connection::{Moved, Settled};
-use servo_agent_sdk::{Error, Result, SessionHandle, Warning};
+use servo_agent_plugin_sdk::protocol::connection::{Moved, Settled};
+use servo_agent_plugin_sdk::{Error, Result, SessionHandle, Warning};
 use tokio::sync::{OwnedMutexGuard, OwnedRwLockReadGuard, RwLock};
 
 use super::server::{STATE_EVERY, Server, Shared};

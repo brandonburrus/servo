@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use servo_agent_sdk::testing::FakeSession;
-use servo_agent_sdk::{AutomationRun, QuestionHost, SessionId, SessionRef, Spawned};
+use servo_agent_plugin_sdk::testing::FakeSession;
+use servo_agent_plugin_sdk::{AutomationRun, QuestionHost, SessionId, SessionRef, Spawned};
 
 use super::*;
 use crate::desk::tests::Office;
@@ -57,7 +57,7 @@ impl SessionRef for Hosting {
 
 #[async_trait]
 impl SessionOps for Hosting {
-    async fn spawn(&self, spec: servo_agent_sdk::ChildSpec) -> Result<Spawned> {
+    async fn spawn(&self, spec: servo_agent_plugin_sdk::ChildSpec) -> Result<Spawned> {
         self.inner.spawn(spec).await
     }
 }

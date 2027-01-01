@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use servo_agent_sdk::Warning;
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::{BackgroundProcesses, BackgroundState, BackgroundStatus, SessionId};
+use servo_agent_plugin_sdk::Warning;
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::{BackgroundProcesses, BackgroundState, BackgroundStatus, SessionId};
 
 use super::*;
 use crate::manager;
@@ -198,8 +198,8 @@ async fn a_call_that_became_a_job_is_recorded_at_once() {
     let (ctx, warnings) = context(&session, &fake, false);
     fake.put_call("Run the tests", "make test");
     let record = session.join("plugins/jobs/1.json");
-    let output = servo_agent_sdk::BashOutput::new(
-        servo_agent_sdk::CallId::from("call_1"),
+    let output = servo_agent_plugin_sdk::BashOutput::new(
+        servo_agent_plugin_sdk::CallId::from("call_1"),
         None,
         None,
         false,

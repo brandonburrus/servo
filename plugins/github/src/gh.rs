@@ -10,14 +10,14 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use serde_json::Value;
-use servo_agent_sdk::GitHubRefusal;
-use servo_agent_sdk::helpers::program::{self, Missing};
+use servo_agent_plugin_sdk::GitHubRefusal;
+use servo_agent_plugin_sdk::helpers::program::{self, Missing};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::process::Command;
 
 use crate::repository::Repository;
 
-pub(crate) use servo_agent_sdk::GitHubProblem as Problem;
+pub(crate) use servo_agent_plugin_sdk::GitHubProblem as Problem;
 
 /// The most that is read of an answer, in bytes. A hundred pull requests with long texts are
 /// a few million.

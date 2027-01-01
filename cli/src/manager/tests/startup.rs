@@ -4,7 +4,7 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use servo_agent_core::{PendingSearch, ProjectContent, TRUST_FILE, TrustStore, project_walks};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandLevel, CommandSpec, Manifest, Plugin, PluginConfig, ProviderAdmin as _, Registry,
     StartupQuestion,
 };

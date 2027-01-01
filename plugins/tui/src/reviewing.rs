@@ -10,7 +10,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use servo_agent_sdk::protocol::{
+use servo_agent_plugin_sdk::protocol::{
     QuestionReview, ReviewChoice, ReviewField, ReviewMore, ReviewPart, ReviewReply,
 };
 

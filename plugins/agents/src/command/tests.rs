@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::testing::FakeSession;
-use servo_agent_sdk::{AgentState, ProgramPlace};
+use servo_agent_plugin_sdk::testing::FakeSession;
+use servo_agent_plugin_sdk::{AgentState, ProgramPlace};
 
 use super::*;
 use crate::testing::{self, Capture, Stage, agents, definition, event, with_programs};

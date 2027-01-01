@@ -9,7 +9,7 @@ use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use servo_agent_sdk::RunItem;
+use servo_agent_plugin_sdk::RunItem;
 
 use super::{Found, Known, Place, Source, listed, only};
 

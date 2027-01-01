@@ -1,7 +1,7 @@
 //! The workflow that a run starts, in place of a task for a model.
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{RunInput, RunItem, RunWorkflow};
+use servo_agent_plugin_sdk::{RunInput, RunItem, RunWorkflow};
 
 /// What opens and closes the name of a field of the item in a value.
 const OPENS: &str = "{{";

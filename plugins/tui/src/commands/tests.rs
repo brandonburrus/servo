@@ -1,20 +1,20 @@
 use async_trait::async_trait;
-use servo_agent_sdk::{SwitchTo, Switched};
+use servo_agent_plugin_sdk::{SwitchTo, Switched};
 use std::sync::Mutex;
 
 use futures::StreamExt as _;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ChildSpec, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, EndReason, EventStream,
     HistoryPage, ModelInfo, Moment, SessionSurfaces, Sessions, Spawned, StorageAdmin,
     StorageReport, ThemeAdmin, TrimReport, TrimRequest, TurnOutcome, Warning, WatchFrom, Watched,
 };
-use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
-use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
+use servo_agent_plugin_sdk::{SessionDriver, SessionOps, SessionRef};
+use servo_agent_plugin_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
 
 use super::testing::shipped;
 use super::*;
 use crate::surface::named;
-use servo_agent_sdk::{CreateOpts, ResumeOpts, ResumeTarget};
+use servo_agent_plugin_sdk::{CreateOpts, ResumeOpts, ResumeTarget};
 
 /// A session that is either mid-turn forever or idle the moment it is asked.
 ///
@@ -77,7 +77,7 @@ impl SessionDriver for Fake {
         Err(Error::Other("this session takes no tasks".into()))
     }
 
-    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
+    async fn send(&self, _input: servo_agent_plugin_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("this session takes no input".into()))
     }
 
@@ -119,22 +119,25 @@ struct NoManager;
 
 #[async_trait]
 impl Sessions for NoManager {
-    async fn create(&self, _opts: CreateOpts) -> Result<servo_agent_sdk::Opened> {
+    async fn create(&self, _opts: CreateOpts) -> Result<servo_agent_plugin_sdk::Opened> {
         Err(Error::Other("this manager opens nothing".into()))
     }
 
-    async fn resume(&self, _opts: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+    async fn resume(&self, _opts: ResumeOpts) -> Result<servo_agent_plugin_sdk::Opened> {
         Err(Error::Other("this manager resumes nothing".into()))
     }
 
-    async fn list(&self, _filter: ListFilter) -> Result<servo_agent_sdk::Listing> {
-        Ok(servo_agent_sdk::Listing::default())
+    async fn list(&self, _filter: ListFilter) -> Result<servo_agent_plugin_sdk::Listing> {
+        Ok(servo_agent_plugin_sdk::Listing::default())
     }
 
     async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
         Ok(())
     }
-    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+    async fn fork(
+        &self,
+        _opts: servo_agent_plugin_sdk::ForkOpts,
+    ) -> Result<servo_agent_plugin_sdk::Forked> {
         Err(Error::Invalid("this manager cannot fork".to_owned()))
     }
 }
@@ -146,7 +149,7 @@ impl SessionSurfaces for NoManager {}
 /// asked to come back.
 struct Manager {
     opened: Mutex<Option<Answer>>,
-    listing: Mutex<servo_agent_sdk::Listing>,
+    listing: Mutex<servo_agent_plugin_sdk::Listing>,
     created: Mutex<Vec<CreateOpts>>,
     resumed: Mutex<Vec<ResumeTarget>>,
 }
@@ -186,7 +189,7 @@ impl Manager {
         Self {
             opened: Mutex::new(Some(Answer::Opens(Fake::ready(), Vec::new()))),
             listing: Mutex::new(
-                servo_agent_sdk::Listing::default()
+                servo_agent_plugin_sdk::Listing::default()
                     .with_entries(entries)
                     .with_warnings(
                         warnings
@@ -208,7 +211,7 @@ impl Manager {
             opened: Mutex::new(Some(Answer::Fails(Error::Other(
                 "this manager opens nothing".into(),
             )))),
-            listing: Mutex::new(servo_agent_sdk::Listing::default()),
+            listing: Mutex::new(servo_agent_plugin_sdk::Listing::default()),
             created: Mutex::new(Vec::new()),
             resumed: Mutex::new(Vec::new()),
         }
@@ -230,7 +233,7 @@ impl Manager {
 
     /// Take the answer this manager was built with, which is spent by the
     /// first call that asks for it.
-    fn answer(&self) -> Result<servo_agent_sdk::Opened> {
+    fn answer(&self) -> Result<servo_agent_plugin_sdk::Opened> {
         match self
             .opened
             .lock()
@@ -238,7 +241,7 @@ impl Manager {
             .take()
         {
             Some(Answer::Opens(session, warnings)) => {
-                Ok(servo_agent_sdk::Opened::new(session).with_warnings(warnings))
+                Ok(servo_agent_plugin_sdk::Opened::new(session).with_warnings(warnings))
             }
             Some(Answer::Fails(error)) => Err(error),
             None => Err(Error::Other("this manager was asked twice".into())),
@@ -248,7 +251,7 @@ impl Manager {
 
 #[async_trait]
 impl Sessions for Manager {
-    async fn create(&self, opts: CreateOpts) -> Result<servo_agent_sdk::Opened> {
+    async fn create(&self, opts: CreateOpts) -> Result<servo_agent_plugin_sdk::Opened> {
         self.created
             .lock()
             .expect("the record is not poisoned")
@@ -256,7 +259,7 @@ impl Sessions for Manager {
         self.answer()
     }
 
-    async fn resume(&self, opts: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+    async fn resume(&self, opts: ResumeOpts) -> Result<servo_agent_plugin_sdk::Opened> {
         self.resumed
             .lock()
             .expect("the record is not poisoned")
@@ -264,14 +267,17 @@ impl Sessions for Manager {
         self.answer()
     }
 
-    async fn list(&self, _filter: ListFilter) -> Result<servo_agent_sdk::Listing> {
+    async fn list(&self, _filter: ListFilter) -> Result<servo_agent_plugin_sdk::Listing> {
         let listing = self.listing.lock().expect("the record is not poisoned");
-        Ok(servo_agent_sdk::Listing::default()
+        Ok(servo_agent_plugin_sdk::Listing::default()
             .with_entries(listing.entries.clone())
             .with_warnings(listing.warnings.clone()))
     }
 
-    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+    async fn fork(
+        &self,
+        _opts: servo_agent_plugin_sdk::ForkOpts,
+    ) -> Result<servo_agent_plugin_sdk::Forked> {
         Err(Error::Invalid("this manager cannot fork".to_owned()))
     }
 
@@ -298,7 +304,7 @@ pub(crate) fn meta(id: &str, title: Option<&str>) -> SessionMeta {
         None,
         0,
         None,
-        servo_agent_sdk::SessionStatus::Idle,
+        servo_agent_plugin_sdk::SessionStatus::Idle,
         "0.1.0".to_owned(),
     )
 }
@@ -309,7 +315,7 @@ pub(super) struct Said {
     pick: Option<usize>,
     said: Mutex<Vec<String>>,
     warned: Mutex<Vec<String>>,
-    pages: Mutex<Vec<servo_agent_sdk::Page>>,
+    pages: Mutex<Vec<servo_agent_plugin_sdk::Page>>,
     asked: Mutex<Vec<Vec<PickItem>>>,
     switched: Mutex<Vec<String>>,
     quit: Mutex<bool>,
@@ -395,7 +401,7 @@ impl FrontendServices for Said {
         Ok(String::new())
     }
 
-    async fn page(&self, page: servo_agent_sdk::Page) -> Result<()> {
+    async fn page(&self, page: servo_agent_plugin_sdk::Page) -> Result<()> {
         self.pages.lock().expect("not poisoned").push(page);
         Ok(())
     }
@@ -761,7 +767,7 @@ async fn changelog_opens_the_embedded_notes_on_the_running_version() {
     let [page] = &pages[..] else {
         panic!("{pages:?}");
     };
-    let servo_agent_sdk::PageContent::Browser { browser, .. } = &page.content else {
+    let servo_agent_plugin_sdk::PageContent::Browser { browser, .. } = &page.content else {
         panic!("{page:?}");
     };
     assert_eq!(page.title, "Changelog");
@@ -1021,7 +1027,7 @@ async fn copying_with_nothing_to_copy_or_a_bad_number_says_so() {
 fn a_long_title_is_cut_before_the_fork_mark_and_not_through_it() {
     let long = "write the whole parser again from the grammar up, lazily, in one pass";
     let mut fork = meta("01ARZ3NDEKTSV4RRFFQ69G5FAW", Some(long));
-    fork.forked_from = Some(servo_agent_sdk::ForkedFrom::new(
+    fork.forked_from = Some(servo_agent_plugin_sdk::ForkedFrom::new(
         SessionId::new("01ARZ3NDEKTSV4RRFFQ69G5FAV"),
         1,
         10,
@@ -1052,14 +1058,18 @@ fn a_long_title_is_cut_before_the_fork_mark_and_not_through_it() {
 #[test]
 fn a_short_title_keeps_all_of_itself_before_the_fork_mark() {
     let mut fork = meta("a", Some("a title"));
-    fork.forked_from = Some(servo_agent_sdk::ForkedFrom::new(SessionId::new("b"), 1, 1));
+    fork.forked_from = Some(servo_agent_plugin_sdk::ForkedFrom::new(
+        SessionId::new("b"),
+        1,
+        1,
+    ));
     assert_eq!(pick_label(&fork), "a title (forked)");
 }
 
 #[test]
 fn a_fork_is_listed_as_forked() {
     let mut fork = meta("01ARZ3NDEKTSV4RRFFQ69G5FAW", Some("a title"));
-    fork.forked_from = Some(servo_agent_sdk::ForkedFrom::new(
+    fork.forked_from = Some(servo_agent_plugin_sdk::ForkedFrom::new(
         SessionId::new("01ARZ3NDEKTSV4RRFFQ69G5FAV"),
         4,
         30,
@@ -1470,7 +1480,7 @@ impl ThemeManager {
             list: ThemeList::default().with_entries(
                 Theme::BUILTIN
                     .iter()
-                    .map(|name| servo_agent_sdk::ThemeEntry::new((*name).to_owned()))
+                    .map(|name| servo_agent_plugin_sdk::ThemeEntry::new((*name).to_owned()))
                     .collect(),
             ),
             refusal: None,
@@ -1480,7 +1490,7 @@ impl ThemeManager {
 
     fn with_user(mut self, name: &str, error: Option<&str>) -> Self {
         self.list.entries.push(
-            servo_agent_sdk::ThemeEntry::new(name.to_owned())
+            servo_agent_plugin_sdk::ThemeEntry::new(name.to_owned())
                 .with_path(Some(std::path::PathBuf::from(format!(
                     "/themes/{name}.json"
                 ))))
@@ -1499,22 +1509,25 @@ impl ThemeManager {
 
 #[async_trait]
 impl Sessions for ThemeManager {
-    async fn create(&self, _: CreateOpts) -> Result<servo_agent_sdk::Opened> {
+    async fn create(&self, _: CreateOpts) -> Result<servo_agent_plugin_sdk::Opened> {
         Err(Error::Other("this manager opens nothing".into()))
     }
 
-    async fn resume(&self, _: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+    async fn resume(&self, _: ResumeOpts) -> Result<servo_agent_plugin_sdk::Opened> {
         Err(Error::Other("this manager resumes nothing".into()))
     }
 
-    async fn list(&self, _: ListFilter) -> Result<servo_agent_sdk::Listing> {
-        Ok(servo_agent_sdk::Listing::default())
+    async fn list(&self, _: ListFilter) -> Result<servo_agent_plugin_sdk::Listing> {
+        Ok(servo_agent_plugin_sdk::Listing::default())
     }
 
     async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         Ok(())
     }
-    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+    async fn fork(
+        &self,
+        _opts: servo_agent_plugin_sdk::ForkOpts,
+    ) -> Result<servo_agent_plugin_sdk::Forked> {
         Err(Error::Invalid("this manager cannot fork".to_owned()))
     }
 }
@@ -1575,7 +1588,7 @@ impl ThemeAdmin for ThemeManager {
             Some(theme) => Ok(theme),
             None if self.list.entries.iter().any(|entry| entry.name == name) => Ok(Theme::dark()
                 .named(name)
-                .with_role(servo_agent_sdk::palette::Role::Accent, (1, 2, 3))),
+                .with_role(servo_agent_plugin_sdk::palette::Role::Accent, (1, 2, 3))),
             None => Err(Error::Invalid(format!("no theme is named `{name}`"))),
         }
     }

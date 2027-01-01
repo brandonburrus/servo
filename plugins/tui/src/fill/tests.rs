@@ -1,6 +1,6 @@
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::Completion;
+use servo_agent_plugin_sdk::Completion;
 
 use super::*;
 

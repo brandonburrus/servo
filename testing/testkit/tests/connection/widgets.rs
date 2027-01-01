@@ -3,8 +3,8 @@
 use super::remote::eventually;
 use super::*;
 use servo_agent_core::connection::{Connected, RemoteSession};
-use servo_agent_sdk::protocol::connection::ReadWidgetPage;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::ReadWidgetPage;
+use servo_agent_plugin_sdk::{
     SessionDriver as _, ShownWidget, WidgetAnswer, WidgetPage, WidgetPiece, WidgetPlace, Widgets,
 };
 

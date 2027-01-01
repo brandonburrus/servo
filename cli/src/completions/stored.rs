@@ -10,7 +10,7 @@ use servo_agent_core::{
     LoadedConfig, PRESETS, ProjectConfigPolicy, PromptSetup, Sources, TrustStore, config_key_text,
     plugin_config, read_user_config, storage,
 };
-use servo_agent_sdk::{HostContext, SessionMeta};
+use servo_agent_plugin_sdk::{HostContext, SessionMeta};
 
 use super::{Candidate, Context};
 use crate::args::HelpTopic;
@@ -205,7 +205,7 @@ impl Read<'_> {
     fn plugin<T, E>(
         &self,
         id: &str,
-        ask: impl FnOnce(&servo_agent_sdk::PluginConfig) -> Result<T, E>,
+        ask: impl FnOnce(&servo_agent_plugin_sdk::PluginConfig) -> Result<T, E>,
     ) -> Option<T> {
         let (setup, host) = self.reviewed()?;
         ask(&plugin_config(&setup.plugins, id, &host)).ok()

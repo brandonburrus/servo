@@ -13,9 +13,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use servo_agent_sdk::helpers::git::{Checkout, HostGit};
-use servo_agent_sdk::helpers::program;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::git::{Checkout, HostGit};
+use servo_agent_plugin_sdk::helpers::program;
+use servo_agent_plugin_sdk::{
     FileAccess, FileRule, GitHubRepository, GitHubWriter, PathGlob, PermissionAccess,
     PermissionVerdict, RunLimits, SandboxPosture, SecretValue, SessionCtx, SpawnSpec,
     open_unlinked,

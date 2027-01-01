@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use reqwest::Client;
-use servo_agent_sdk::StatusContribution;
+use servo_agent_plugin_sdk::StatusContribution;
 
 use crate::download::{FetchError, Progress, Store};
 use crate::models::Kit;

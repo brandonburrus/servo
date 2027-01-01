@@ -1,4 +1,4 @@
-use servo_agent_sdk::{KeptMemory, MemoryBy, PastPart, PastText, SlashCommand as _};
+use servo_agent_plugin_sdk::{KeptMemory, MemoryBy, PastPart, PastText, SlashCommand as _};
 
 use super::*;
 use crate::kept::now;
@@ -68,11 +68,11 @@ async fn page(world: &World, screen: Vec<Do>) -> (String, Vec<String>) {
     let slash = ReflectSlash::On(std::sync::Arc::clone(&world.reflection));
     slash.run("", &screen, world.handle()).await.unwrap();
     let pages = screen.shown.pages.lock().unwrap();
-    let servo_agent_sdk::PageContent::Browser { sheets, .. } = &pages[0].content else {
+    let servo_agent_plugin_sdk::PageContent::Browser { sheets, .. } = &pages[0].content else {
         panic!("it has rows");
     };
-    let details =
-        (0..6).map(|at| crate::testing::lines(sheets.read(at, servo_agent_sdk::Sheet::Details)));
+    let details = (0..6)
+        .map(|at| crate::testing::lines(sheets.read(at, servo_agent_plugin_sdk::Sheet::Details)));
     let details = details.map(|lines| lines.join("\n")).collect();
     drop(pages);
     (screen.page(), details)

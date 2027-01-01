@@ -1,4 +1,4 @@
-use servo_agent_sdk::{Checked, QuestionLine};
+use servo_agent_plugin_sdk::{Checked, QuestionLine};
 
 use super::*;
 use crate::check::script::{Approved as ApprovedScript, Scripts};

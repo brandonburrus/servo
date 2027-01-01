@@ -1,4 +1,4 @@
-use servo_agent_sdk::{CommittedPayload, LateAnswer, QuestionOutcome, QuestionRequest};
+use servo_agent_plugin_sdk::{CommittedPayload, LateAnswer, QuestionOutcome, QuestionRequest};
 
 use super::super::permission::tests::{app, drawn, event, type_in};
 use super::*;

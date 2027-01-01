@@ -9,7 +9,7 @@ use std::time::Duration;
 use reqwest::header::{ACCEPT, LOCATION, USER_AGENT};
 use reqwest::{Client, RequestBuilder, Response, StatusCode, Url, redirect};
 use serde_json::{Value, json};
-use servo_agent_sdk::{GitHubMethod, GitHubRefusal};
+use servo_agent_plugin_sdk::{GitHubMethod, GitHubRefusal};
 
 use crate::gh::{ANSWER_MAX, End, Problem};
 use crate::repository::{GITHUB, Repository};

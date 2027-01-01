@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use servo_agent_sdk::ImportReport;
+use servo_agent_plugin_sdk::ImportReport;
 
 use super::*;
 use crate::testing::{Fake, Said};

@@ -7,10 +7,10 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use servo_agent_sdk::packages::{
+use servo_agent_plugin_sdk::packages::{
     Package, PackagePiece, PackageServer, PackageTransport, PackageValue, PackageWarning, Packages,
 };
-use servo_agent_sdk::{ConfigScope, HostContext, SecretsHandle};
+use servo_agent_plugin_sdk::{ConfigScope, HostContext, SecretsHandle};
 use url::Url;
 
 use crate::config::{Address, Entry, Resolved, ServerDef, Start, Transport, ValueSource};

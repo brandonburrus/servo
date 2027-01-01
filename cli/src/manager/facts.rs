@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
-use servo_agent_sdk::{OpenOptions, SpendLimits};
+use servo_agent_plugin_sdk::{OpenOptions, SpendLimits};
 
 use crate::app::Prepared;
 use crate::args::Fail;

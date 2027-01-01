@@ -259,10 +259,10 @@ impl PreviewScroll {
         {
             return Arc::clone(lines);
         }
-        let (text, language) = servo_agent_sdk::preview_of(preview);
+        let (text, language) = servo_agent_plugin_sdk::preview_of(preview);
         let plain: Vec<String> = text
             .lines()
-            .map(|line| servo_agent_sdk::without_escapes(line).replace('\t', "    "))
+            .map(|line| servo_agent_plugin_sdk::without_escapes(line).replace('\t', "    "))
             .collect();
         let colors = match language {
             Some(language) => {

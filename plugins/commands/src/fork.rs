@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::ForkedFiles;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::ForkedFiles;
+use servo_agent_plugin_sdk::{
     CommandActivity, Completion, ContentPart, Error, EventPayload, ForkFiles, ForkOpts, Forked,
     FrontendServices, NoticeKind, Result, SessionHandle, SlashCommand, StoredSession, SwitchTo,
     TurnReason, display_safe, outside_words,

@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::RunOfWorkflow;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::RunOfWorkflow;
+use servo_agent_plugin_sdk::{
     AgentOutcome, AgentState, AgentWorkspace, Assigner, Assignment, Attachment, ChildHandle,
     ChildSpec, HandBackError, Invocation, Result, SessionOps, StepAgent,
 };
@@ -70,11 +70,12 @@ impl Live {
         work: usize,
         worker: &Worker,
     ) -> Result<Arc<dyn ChildHandle>> {
-        let gone = || servo_agent_sdk::Error::Invalid("the run has ended".to_owned());
+        let gone = || servo_agent_plugin_sdk::Error::Invalid("the run has ended".to_owned());
         let session = self.session().ok_or_else(gone)?;
         let job = self.post.get().ok_or_else(gone)?.id();
-        let token = task::token()
-            .map_err(|error| servo_agent_sdk::Error::Other(format!("no random token: {error}")))?;
+        let token = task::token().map_err(|error| {
+            servo_agent_plugin_sdk::Error::Other(format!("no random token: {error}"))
+        })?;
         let (step, name, label, mut text, named, folders) = {
             let held = self.held();
             let run = &held.run;
@@ -91,14 +92,14 @@ impl Live {
             )
         };
         let tree = self.tree(work, &named, &session).await;
-        let tree = tree.map_err(servo_agent_sdk::Error::Invalid)?;
+        let tree = tree.map_err(servo_agent_plugin_sdk::Error::Invalid)?;
         let looks = Looks {
             session: session.as_ref(),
             tree: tree.as_ref(),
             worker,
         };
         let images = self.images(work, &named, &looks).await;
-        let images = images.map_err(servo_agent_sdk::Error::Invalid)?;
+        let images = images.map_err(servo_agent_plugin_sdk::Error::Invalid)?;
         if let Some(told) = self.held().stored.steps.get_mut(&work) {
             if told.is_again {
                 text.push_str(AGAIN_HERE);
@@ -339,7 +340,7 @@ async fn limited(
         }
         let reason = format!(
             "it took longer than its time limit of {}",
-            servo_agent_sdk::protocol::time_taken(limit)
+            servo_agent_plugin_sdk::protocol::time_taken(limit)
         );
         if let Some(worker) = held.workers.get_mut(&work) {
             worker.stopped = Some(reason);

@@ -4,8 +4,8 @@ use std::io::{self, Write as _};
 
 use futures::FutureExt as _;
 use serde_json::json;
-use servo_agent_sdk::ViewStream;
-use servo_agent_sdk::view::{Block, BlockId};
+use servo_agent_plugin_sdk::ViewStream;
+use servo_agent_plugin_sdk::view::{Block, BlockId};
 
 use super::*;
 use crate::events::{DiscardEvents, EventSink};

@@ -1,16 +1,16 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use servo_agent_sdk::protocol::{FinishReason, ModelReply, ModelRequest, SessionId, Usage};
+use servo_agent_plugin_sdk::protocol::{FinishReason, ModelReply, ModelRequest, SessionId, Usage};
 use std::collections::BTreeMap;
 
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::{
     HookPoint, ModelRef, ModelRequestAnswer, ModelRequestHook, ModelRequestInput,
     ModelResponseAnswer, ModelResponseHook, ModelResponseInput, PriceCatalog, Pricing, Rates,
     StopKind, Tier, TurnStartAnswer, TurnStartHook, TurnStartInput,
 };
-use servo_agent_sdk::{SessionView, Warning};
+use servo_agent_plugin_sdk::{SessionView, Warning};
 
 use super::*;
 use crate::ledger::fixtures::Log;
@@ -164,7 +164,7 @@ fn request_of_bytes(bytes: usize) -> ModelRequest {
         serde_json::Map::new(),
         None,
         false,
-        servo_agent_sdk::Media::default(),
+        servo_agent_plugin_sdk::Media::default(),
     )
 }
 
@@ -254,7 +254,7 @@ fn each_hook_sits_at_its_point_and_the_request_gate_runs_after_the_mutators() {
         servo_home: None,
     });
     assert_eq!(
-        servo_agent_sdk::RegisteredHook::turn_start(
+        servo_agent_plugin_sdk::RegisteredHook::turn_start(
             "budgeting",
             Arc::new(CheckTurn(Arc::clone(&config)))
         )
@@ -262,7 +262,7 @@ fn each_hook_sits_at_its_point_and_the_request_gate_runs_after_the_mutators() {
         HookPoint::TurnStart
     );
     assert_eq!(
-        servo_agent_sdk::RegisteredHook::model_request(
+        servo_agent_plugin_sdk::RegisteredHook::model_request(
             "budgeting",
             Arc::new(GateRequest(Arc::clone(&config)))
         )
@@ -270,7 +270,7 @@ fn each_hook_sits_at_its_point_and_the_request_gate_runs_after_the_mutators() {
         HookPoint::ModelRequest
     );
     assert_eq!(
-        servo_agent_sdk::RegisteredHook::model_response(
+        servo_agent_plugin_sdk::RegisteredHook::model_response(
             "budgeting",
             Arc::new(RecordReply(Arc::clone(&config)))
         )
@@ -279,7 +279,7 @@ fn each_hook_sits_at_its_point_and_the_request_gate_runs_after_the_mutators() {
     );
     assert_eq!(
         GateRequest(config).phase(),
-        servo_agent_sdk::HookPhase::Late,
+        servo_agent_plugin_sdk::HookPhase::Late,
         "after the context-files and secrets mutators, so it sees the final request"
     );
 }

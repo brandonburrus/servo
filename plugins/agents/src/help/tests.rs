@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use serde_json::json;
-use servo_agent_sdk::{AgentProgram, ReasoningEffort};
+use servo_agent_plugin_sdk::{AgentProgram, ReasoningEffort};
 
 use super::*;
 use crate::testing::{agents, definition, with_programs};

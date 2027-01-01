@@ -17,7 +17,7 @@ mod view;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ContextPolicy, EditContextPolicy, HelpTopic, Manifest, Message, Plugin, PluginConfig, Registry,
     Result, SessionSnapshot, SlashCommandOptions,
 };
@@ -77,7 +77,7 @@ impl Plugin for Compaction {
 
     #[cfg(feature = "schema")]
     fn config_schema(&self) -> Option<serde_json::Value> {
-        Some(servo_agent_sdk::settings_schema::<settings::Settings>())
+        Some(servo_agent_plugin_sdk::settings_schema::<settings::Settings>())
     }
 }
 
@@ -93,7 +93,7 @@ impl ContextPolicy for CompactionPolicy {
     }
 
     fn wraps(&self) -> Option<&str> {
-        Some(servo_agent_sdk::EDIT_CONTEXT_POLICY_ID)
+        Some(servo_agent_plugin_sdk::EDIT_CONTEXT_POLICY_ID)
     }
 
     fn view(&self, snapshot: &SessionSnapshot) -> Vec<Message> {

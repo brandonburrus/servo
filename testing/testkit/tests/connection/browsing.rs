@@ -1,9 +1,9 @@
 //! The browser that a client offers the commands of a session.
 
 use serde_json::{Value, json};
-use servo_agent_sdk::protocol::connection::OfferBrowser;
-use servo_agent_sdk::testing::FakeSession;
-use servo_agent_sdk::{BrowserDone, BrowserLink};
+use servo_agent_plugin_sdk::protocol::connection::OfferBrowser;
+use servo_agent_plugin_sdk::testing::FakeSession;
+use servo_agent_plugin_sdk::{BrowserDone, BrowserLink};
 use tokio_util::sync::CancellationToken;
 
 use super::*;

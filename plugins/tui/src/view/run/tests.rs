@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex};
 
-use servo_agent_sdk::palette::{Palette, Theme};
-use servo_agent_sdk::protocol::{ExecOutcome, ShellRecord};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::{Palette, Theme};
+use servo_agent_plugin_sdk::protocol::{ExecOutcome, ShellRecord};
+use servo_agent_plugin_sdk::{
     AssistantBlock, CommittedPayload, ErrorKind, FinishReason, ReqId, ToolCallDelta, TurnId,
     TurnReason, Usage,
 };

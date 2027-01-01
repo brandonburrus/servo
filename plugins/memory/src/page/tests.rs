@@ -3,10 +3,10 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use servo_agent_sdk::PageContent;
+use servo_agent_plugin_sdk::PageContent;
 use tempfile::TempDir;
 
-use servo_agent_sdk::{BrowserRowKind, Sheet};
+use servo_agent_plugin_sdk::{BrowserRowKind, Sheet};
 
 use super::*;
 use crate::state::Sessions;

@@ -1,6 +1,6 @@
 use serde_json::json;
-use servo_agent_sdk::AgentWorkspace;
-use servo_agent_sdk::ProgramPlace;
+use servo_agent_plugin_sdk::AgentWorkspace;
+use servo_agent_plugin_sdk::ProgramPlace;
 
 use super::*;
 use crate::testing::{agents, definition, fake, with_programs};
@@ -348,7 +348,7 @@ fn a_definition_of_the_same_name_stands_before_a_program() {
     )]);
     let folder = tempfile::tempdir().unwrap();
     let load = |settings| {
-        let host = servo_agent_sdk::HostContext::new()
+        let host = servo_agent_plugin_sdk::HostContext::new()
             .with_servo_home(folder.path())
             .with_extension(found.clone());
         Agents::load(&crate::testing::config(settings, host)).unwrap()
@@ -387,7 +387,7 @@ fn a_program_is_no_definition_for_a_run_or_a_step() {
 }
 
 fn in_code(settings: serde_json::Value, defined: &[DescribedSubagent]) -> Agents {
-    let config = crate::testing::config(settings, servo_agent_sdk::HostContext::new());
+    let config = crate::testing::config(settings, servo_agent_plugin_sdk::HostContext::new());
     Agents::defined_in_code(&config, defined).unwrap()
 }
 

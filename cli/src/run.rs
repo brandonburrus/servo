@@ -15,17 +15,19 @@ use std::time::Duration;
 use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
 use servo_agent_core::{HandedBackground, LockedDir, ProjectConfigPolicy, SinkError, StoreError};
 use servo_agent_core::{Inherited, LastReply, ProjectContent, RunTrust, TuiConfig};
-use servo_agent_plugin_workflows::Ready;
-use servo_agent_sdk::protocol::{AnswerError, AnswerResult, WorkflowState};
-use servo_agent_sdk::signals::SignalWatcher;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{AnswerError, AnswerResult, WorkflowState};
+use servo_agent_plugin_sdk::signals::SignalWatcher;
+use servo_agent_plugin_sdk::{
     AgentWorkspace, BackgroundProcesses, BackgroundWakeEvent, CommandLevel, grouped, joined,
 };
-use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle, SessionId};
-use servo_agent_sdk::{EndReason, Error, PermissionMode, TurnOutcome, TurnReason, WorktreeChoice};
-use servo_agent_sdk::{HostContext, RunWorkflow, WorkflowOutlook};
-use servo_agent_sdk::{Reaped, SessionSource, SessionSurfaces as _, Warning};
-use servo_agent_sdk::{ReasoningEffort, SpendLimits, StopKind, StoppedBy};
+use servo_agent_plugin_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle, SessionId};
+use servo_agent_plugin_sdk::{
+    EndReason, Error, PermissionMode, TurnOutcome, TurnReason, WorktreeChoice,
+};
+use servo_agent_plugin_sdk::{HostContext, RunWorkflow, WorkflowOutlook};
+use servo_agent_plugin_sdk::{Reaped, SessionSource, SessionSurfaces as _, Warning};
+use servo_agent_plugin_sdk::{ReasoningEffort, SpendLimits, StopKind, StoppedBy};
+use servo_agent_plugin_workflows::Ready;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
 
@@ -434,7 +436,7 @@ async fn ready(
     ready.map_err(|error| unready(name, &error))
 }
 
-fn unready(name: &str, error: &servo_agent_sdk::Error) -> Fail {
+fn unready(name: &str, error: &servo_agent_plugin_sdk::Error) -> Fail {
     Fail::new(
         error.message(),
         format!("servo workflow show {name} has its inputs, and servo workflow ls lists all"),
@@ -1526,7 +1528,7 @@ pub(crate) fn misfit_lines(result: &AnswerResult, json: bool) -> Vec<String> {
     }
     let mut lines = vec![style::error("the answer does not fit --output-schema")];
     // Both quote the model.
-    let safe = |text: &str| servo_agent_sdk::display_safe(text).into_owned();
+    let safe = |text: &str| servo_agent_plugin_sdk::display_safe(text).into_owned();
     lines.extend(
         result
             .errors

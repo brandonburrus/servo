@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_sdk::Completion;
+use servo_agent_plugin_sdk::Completion;
 
 fn offered(rows: &[&str], elsewhere: Option<&str>) -> Completions {
     let title = |title: &&str| {

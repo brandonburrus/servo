@@ -28,8 +28,8 @@ The owner approved the command, its methods, and the form of a block, as below. 
 
 ## What is built
 
-All of this page, unless a line says otherwise. TypeScript types are generated from it. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
-`sdk/src/protocol/view.rs`. The rules that make blocks are in `core/src/view/fold.rs`.
+All of this page, unless a line says otherwise. TypeScript types are generated from it. The types are in `protocol/src/rpc.rs`, and those of the blocks in
+`protocol/src/view.rs`. The rules that make blocks are in `core/src/view/fold.rs`.
 
 ## The process
 
@@ -533,7 +533,7 @@ shows the same conversation.
 - **The raw events stay available** with `session.open`, for the inspector and for scripts.
 - **The terminal does not use blocks**, by [the owner's decision](../adr/0138-the-terminal-keeps-drawing-from-events.md). It draws what blocks leave out, such as the colors of a
   command's output and the output saved in a file, so it would read the events beside them, and it would not be faster. Both
-  share the lines of text that say what something was (`sdk/src/telling.rs`), and a test on each side holds them to the same
+  share the lines of text that say what something was (`protocol/src/telling.rs`), and a test on each side holds them to the same
   words for the logs of every release (`core/tests/fixtures/said`).
 
 ## What the session connection gains

@@ -20,12 +20,14 @@ use servo_agent_core::{
     PluginSet, ProgramFound, ProgramOpen, ProjectConfigPolicy, RedactionBoundary, Session,
     SessionStore, StoredConversation, commands_from, granted_from,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentProgram, AgentWorktree, ApprovalReport, ChildSpawnSpec, ProgramLaunch, ProgramPlace,
     ReasoningEffort, SharedWorktree, SpendLimits, WorktreeLeft,
 };
-use servo_agent_sdk::{CommandFilter, Error, Result as PluginResult};
-use servo_agent_sdk::{CommittedPayload, Event, EventPayload, SessionId, SessionMeta, Warning};
+use servo_agent_plugin_sdk::{CommandFilter, Error, Result as PluginResult};
+use servo_agent_plugin_sdk::{
+    CommittedPayload, Event, EventPayload, SessionId, SessionMeta, Warning,
+};
 
 use crate::agent::RunSandbox;
 use crate::app::{self, Given};

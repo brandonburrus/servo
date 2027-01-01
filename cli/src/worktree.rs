@@ -16,10 +16,10 @@ use servo_agent_core::{
     PluginSettings, ProjectContent, ProjectRoot, RunTrust, Standing, TRUST_FILE, TrustError,
     TrustStore,
 };
+use servo_agent_plugin_sdk::{ClosedFiles, PluginConfig, SessionId, Warning, WorktreeRemoved};
 use servo_agent_plugin_worktree::git::include::{INCLUDE_FILE, Included};
 use servo_agent_plugin_worktree::git::{self, Checkout};
 use servo_agent_plugin_worktree::{ID, Settings};
-use servo_agent_sdk::{ClosedFiles, PluginConfig, SessionId, Warning, WorktreeRemoved};
 
 use crate::app;
 use crate::args::Fail;
@@ -604,11 +604,10 @@ pub(crate) fn refused(refusal: git::Refusal) -> Fail {
 }
 
 /// A plugin error's message without the kind the SDK prefixes it with.
-fn plain(error: servo_agent_sdk::Error) -> String {
+fn plain(error: servo_agent_plugin_sdk::Error) -> String {
     match error {
-        servo_agent_sdk::Error::Invalid(message) | servo_agent_sdk::Error::Other(message) => {
-            message
-        }
+        servo_agent_plugin_sdk::Error::Invalid(message)
+        | servo_agent_plugin_sdk::Error::Other(message) => message,
         other => other.to_string(),
     }
 }

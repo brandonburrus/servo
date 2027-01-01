@@ -1,4 +1,4 @@
-use servo_agent_sdk::protocol::{BlobRef, CallId, Media};
+use servo_agent_plugin_sdk::protocol::{BlobRef, CallId, Media};
 
 use super::*;
 use crate::tests::{asks, body_of};

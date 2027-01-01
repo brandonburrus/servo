@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::ConfigScope;
+use servo_agent_plugin_sdk::ConfigScope;
 
 use super::error::ConfigError;
 use super::files::{self, KeyPath, Origins};

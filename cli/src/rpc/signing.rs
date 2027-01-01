@@ -4,11 +4,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_core::ProjectConfigPolicy;
 use servo_agent_plugin_github::{Account, SignInProblem, Via};
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     CancelGitHubSignIn, GitHubCode, GitHubSignInProblem, GitHubSignedIn, GitHubStanding, GitHubVia,
     ReadGitHub, SignInToGitHub, SignOutOfGitHub,
 };
-use servo_agent_sdk::{EmptyResult, ErrorCode, RpcError};
+use servo_agent_plugin_sdk::{EmptyResult, ErrorCode, RpcError};
 use tokio::task::AbortHandle;
 
 use super::pulling::PLUGIN;

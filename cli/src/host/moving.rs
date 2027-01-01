@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_core::connection::{Asker, Goes, Placing};
-use servo_agent_sdk::{Error, Result, SessionHandle};
+use servo_agent_plugin_sdk::{Error, Result, SessionHandle};
 
 use super::{Host, Published, Serving};
 use crate::args::Fail;

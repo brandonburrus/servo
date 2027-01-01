@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::{ChildSpec, SessionId, SessionRef, Spawned};
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::{ChildSpec, SessionId, SessionRef, Spawned};
 use tokio::io::AsyncReadExt as _;
 
 use super::*;

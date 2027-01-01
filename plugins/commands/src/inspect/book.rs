@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentState, Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource,
     BrowserView, CallId, EventPayload, InspectedStep, Inspection, ModelNames, PagePart, PriceTable,
     PromptReport, Role, SentRequests, SessionId, SessionMeta, Sheet, StepKind,

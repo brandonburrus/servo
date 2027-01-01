@@ -18,8 +18,8 @@ use servo_agent_core::{
     ConfigOverride, CorePlugin, LoadedConfig, PluginError, PluginSet, PluginSettings, Sources,
     admin,
 };
-use servo_agent_sdk::json::sorted;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::json::sorted;
+use servo_agent_plugin_sdk::{
     Dictation, Frontend, NameSource, OpeningText, Plugin, PluginConfig, PluginListing,
     PluginToggle, PriceTable, PromptAdornment, PromptAdornmentSlot, Registered,
     RegisteredPromptAdornment, RegisteredSlashCommand, RegisteredStatus, Registry, Result,

@@ -1,4 +1,4 @@
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     EditingMode, KeyNames, Logo, Notifications, PromptLights, Rows, SubmitWhileRunning,
     ThinkingVerbosity,
 };
@@ -6,7 +6,7 @@ use servo_agent_sdk::{
 use super::*;
 use crate::trust::{TRUST_FILE, TrustStore};
 use serde_json::json;
-use servo_agent_sdk::{CommandHook, StricterRule};
+use servo_agent_plugin_sdk::{CommandHook, StricterRule};
 use std::fs;
 
 /// A config directory with the given files, plus `.git` so it reads as a
@@ -102,11 +102,11 @@ fn a_role_resolves_to_the_model_the_config_gives_it_or_the_default() {
     }))
     .expect("loads");
     assert_eq!(
-        set.role_selector(servo_agent_sdk::ModelRole::Summarizer),
+        set.role_selector(servo_agent_plugin_sdk::ModelRole::Summarizer),
         "openai/gpt-5-mini"
     );
     assert_eq!(
-        set.role_selector(servo_agent_sdk::ModelRole::Default),
+        set.role_selector(servo_agent_plugin_sdk::ModelRole::Default),
         "openai/gpt-5"
     );
 
@@ -116,7 +116,7 @@ fn a_role_resolves_to_the_model_the_config_gives_it_or_the_default() {
     }))
     .expect("loads");
     assert_eq!(
-        unset.role_selector(servo_agent_sdk::ModelRole::Summarizer),
+        unset.role_selector(servo_agent_plugin_sdk::ModelRole::Summarizer),
         "openai/gpt-5",
         "an unset summarizer is the default model"
     );
@@ -150,7 +150,7 @@ fn a_role_on_another_provider_does_not_take_the_default_overrides() {
     )
     .expect("loads");
     let (model, endpoint) = same
-        .resolve_role(servo_agent_sdk::ModelRole::Summarizer, &env)
+        .resolve_role(servo_agent_plugin_sdk::ModelRole::Summarizer, &env)
         .expect("resolves");
     assert_eq!(
         (model.provider.as_str(), model.id.as_str()),
@@ -170,7 +170,7 @@ fn a_role_on_another_provider_does_not_take_the_default_overrides() {
     )
     .expect("loads");
     let (model, endpoint) = other
-        .resolve_role(servo_agent_sdk::ModelRole::Summarizer, &env)
+        .resolve_role(servo_agent_plugin_sdk::ModelRole::Summarizer, &env)
         .expect("resolves");
     assert_eq!(model.provider, "local");
     assert_eq!(
@@ -178,7 +178,7 @@ fn a_role_on_another_provider_does_not_take_the_default_overrides() {
         "its own endpoint"
     );
     let (_, default) = other
-        .resolve_role(servo_agent_sdk::ModelRole::Default, &env)
+        .resolve_role(servo_agent_plugin_sdk::ModelRole::Default, &env)
         .expect("resolves");
     assert_eq!(default.base_url, "https://override.test/v1");
 
@@ -191,7 +191,7 @@ fn a_role_on_another_provider_does_not_take_the_default_overrides() {
     )
     .expect("loads");
     let (model, _) = unset
-        .resolve_role(servo_agent_sdk::ModelRole::Summarizer, &env)
+        .resolve_role(servo_agent_plugin_sdk::ModelRole::Summarizer, &env)
         .expect("resolves");
     assert_eq!(
         model.id, "gpt-5",
@@ -2620,7 +2620,7 @@ fn a_key_variable_that_is_unset_or_empty_loads_and_is_checked_on_first_use() {
 #[test]
 fn an_api_this_build_does_not_ship_is_rejected_after_registration() {
     use crate::plugins::{CorePlugin, PluginSet};
-    use servo_agent_sdk::Plugin;
+    use servo_agent_plugin_sdk::Plugin;
     use std::sync::Arc;
 
     let dir = tree(&[(
@@ -3139,7 +3139,7 @@ fn the_sites_of_the_browser_are_the_owners_and_a_project_can_only_deny() {
         layer(ConfigScope::Project, sites(json!({"b.test": "deny"}))),
     ]);
     let mut config = read.expect("it reads");
-    let rule = |site: &str, is_allowed| servo_agent_sdk::SiteRule::new(site, is_allowed);
+    let rule = |site: &str, is_allowed| servo_agent_plugin_sdk::SiteRule::new(site, is_allowed);
     assert_eq!(
         config.sites,
         [
@@ -3749,7 +3749,7 @@ fn the_servo_variables_yield_to_an_override_of_the_same_key() {
     assert_eq!(switched.base_url, "https://c.test/v1");
     // So does a role resolved after the session opened.
     let (_, role) = config
-        .resolve_role(servo_agent_sdk::ModelRole::Default, &sources.env)
+        .resolve_role(servo_agent_plugin_sdk::ModelRole::Default, &sources.env)
         .unwrap();
     assert_eq!(role.base_url, "https://c.test/v1");
     // The flag still outranks `-c`.
@@ -4220,7 +4220,7 @@ fn what_the_owner_is_told_of_and_how_is_read_from_the_config() {
     assert_eq!(
         read(r#"{"method": "bell", "on": ["error"], "min_work_s": 0}"#),
         Ok(usual
-            .with_method(servo_agent_sdk::NotifyMethod::Bell)
+            .with_method(servo_agent_plugin_sdk::NotifyMethod::Bell)
             .with_needs_you(false)
             .with_finished(false)
             .with_min_work_s(0))
@@ -5003,7 +5003,7 @@ fn sandbox_settings_parse_the_executor_and_network_policy() {
     assert_eq!(config.sandbox.mode, "macos");
     assert_eq!(
         config.sandbox.network.mode,
-        servo_agent_sdk::NetworkMode::Allowlist
+        servo_agent_plugin_sdk::NetworkMode::Allowlist
     );
     assert_eq!(
         config
@@ -5082,7 +5082,7 @@ fn sandbox_network_deny_is_the_alias_for_off_and_can_be_read_without_a_model() {
     assert_eq!(setup.sandbox.mode, default_sandbox_mode());
     assert_eq!(
         setup.sandbox.network.mode,
-        servo_agent_sdk::NetworkMode::Off
+        servo_agent_plugin_sdk::NetworkMode::Off
     );
 }
 
@@ -5203,7 +5203,9 @@ fn a_project_file_can_narrow_mode_network_and_add_denies() {
     assert_eq!(deny, [("local.example.com", None)]);
 }
 
-use servo_agent_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result as SdkResult};
+use servo_agent_plugin_sdk::{
+    Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result as SdkResult,
+};
 
 /// A stand-in with budgeting's manifest, so the config tests exercise the
 /// generic narrowing engine rather than the plugin crate.
@@ -6996,7 +6998,7 @@ fn a_rule_that_cannot_hold_is_refused() {
 fn an_entry_is_approved_only_in_a_trusted_project() {
     let dir = trusted_project(&[("repo/.servo.json", "{}")]);
     let sources = project_sources(&dir);
-    let digest = servo_agent_sdk::Sha256Hex::new("a".repeat(64));
+    let digest = servo_agent_plugin_sdk::Sha256Hex::new("a".repeat(64));
     assert!(approve_plugin_entry(&sources, "hello", "one", &digest).expect("approved"));
     let content = ProjectContent::resolve(&sources.cwd).expect("the project");
     let store = TrustStore::for_env(&sources.env).expect("the store");

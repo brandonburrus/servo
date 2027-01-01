@@ -1,7 +1,7 @@
 use super::*;
 use crate::settings::{Merge, Settings};
 use crate::testing::{Does, Screen, Shape, World, drawn};
-use servo_agent_sdk::{PageAnswer, PageFilled, TurnId, TurnReason};
+use servo_agent_plugin_sdk::{PageAnswer, PageFilled, TurnId, TurnReason};
 
 const OPENS: Limits = Limits {
     fixes: 5,
@@ -207,7 +207,7 @@ async fn what_is_beside_a_row_can_be_read_and_searched() {
     assert!(text.contains("▲ Review  asks for changes"), "{text}");
     assert!(text.contains("○ Conflicts  GitHub is checking"), "{text}");
     assert!(text.contains("1 open, by @sam"), "{text}");
-    let servo_agent_sdk::PageContent::Browser {
+    let servo_agent_plugin_sdk::PageContent::Browser {
         browser,
         sheets: source,
     } = &page.content

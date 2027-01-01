@@ -1,7 +1,7 @@
 //! The run of a workflow, over a connection.
 
 use super::*;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ReadWorkflowStep, RepairWorkflowStep, RpcError, SaveWorkflow, SavedWorkflow, SessionWorkflows,
     WorkflowLook, WorkflowRun, WorkflowState, WorkflowStepDetail,
 };

@@ -2,7 +2,7 @@
 //! message that a prompt makes, and the text that the model or the person reads.
 
 use rmcp::model::ResourceContents;
-use servo_agent_sdk::Reference;
+use servo_agent_plugin_sdk::Reference;
 
 use crate::escape::{escape, escape_line};
 use crate::pictures::{Seen, is_picture};

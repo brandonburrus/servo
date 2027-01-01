@@ -16,14 +16,14 @@ copilot-sdk.workspace = true
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-servo-agent-sdk = { workspace = true, features = ["helpers"] }
+servo-agent-plugin-sdk = { workspace = true, features = ["helpers"] }
 sha2.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt", "process", "time", "sync", "io-util", "macros"] }
 
 [dev-dependencies]
 # Tests construct registries and session state with the host-side SDK APIs.
-servo-agent-sdk = { workspace = true, features = ["host"] }
+servo-agent-plugin-sdk = { workspace = true, features = ["host"] }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "test-util"] }
 
 [lints]

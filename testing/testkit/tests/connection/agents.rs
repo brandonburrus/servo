@@ -8,9 +8,9 @@ use servo_agent_core::{
     OpenedAgent, Place, RedactionBoundary, ResumeFindings, SessionStore, StoredConversation,
     StoredLog,
 };
-use servo_agent_sdk::protocol::connection::{ForAgent, Running};
-use servo_agent_sdk::redaction::PatternRedactor;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::{ForAgent, Running};
+use servo_agent_plugin_sdk::redaction::PatternRedactor;
+use servo_agent_plugin_sdk::{
     AgentInfo, AgentLoad, AgentSent, AgentState, AssistantBlock, ChildSpec, CommandGlob,
     CommittedPayload, ExecOutcome, PermissionAnswer, PermissionMode, PermissionPattern,
     PermissionVerdict, SessionId, SessionOps,
@@ -666,7 +666,7 @@ async fn an_agent_this_session_does_not_have_is_refused() {
 /// The calls that are for the session alone, from the schema of the protocol, which a
 /// check holds to the table every call is in: a new one is in here without being added.
 fn only_for_the_session() -> Vec<String> {
-    let schema = include_str!("../../../../sdk/tests/snapshots/schema/connection.json");
+    let schema = include_str!("../../../../protocol/tests/snapshots/schema/connection.json");
     let schema: serde_json::Value = serde_json::from_str(schema).expect("it is JSON");
     let methods = schema["methods"].as_object().expect("it has the methods");
     methods

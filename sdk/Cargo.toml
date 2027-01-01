@@ -1,6 +1,6 @@
 [package]
 name = "servo-agent-sdk"
-description = "Servo agent harness plugin development kit"
+description = "Build AI agents in code that run on the Servo agent harness"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,79 +9,31 @@ repository.workspace = true
 homepage.workspace = true
 publish = true
 license = "MIT"
-keywords = ["servo", "agent", "plugin", "sdk", "ai"]
+keywords = ["servo", "agent", "sdk", "llm", "ai"]
 categories = ["api-bindings", "development-tools"]
 
-[features]
-# The plugin contract and its wire types, what nearly every consumer wants.
-default = ["plugin"]
-# JSON-RPC clients, schema tooling, and log readers that need only the wire
-# types can turn the rest off and compile `protocol` alone.
-protocol = []
-# The seams a plugin implements and the host registry that freezes them.
-plugin = [
-  "protocol",
-  "dep:async-trait",
-  "dep:futures",
-  "dep:regex",
-  "dep:tokio",
-  "dep:tokio-util",
-]
-# The semantic colour table and terminal resolution.
-palette = ["plugin"]
-# Model pricing tables and cost arithmetic.
-pricing = ["plugin"]
-# The host-process executor, which uses Unix pipes and process signals.
-process = ["plugin", "helpers", "tokio/process", "tokio/net"]
-# Reading a file without following a link to it.
-files = ["helpers"]
-# What Servo does itself with files, other programs and git, for core and the plugins
-# alike. No part of the plugin contract.
-helpers = ["plugin", "dep:nix", "nix/fs"]
-# The YAML at the top of a file, as one of the helpers.
-front-matter = ["helpers", "dep:serde-saphyr"]
-# Derives JSON Schema for the protocol wire types. Off by default so plugins do
-# not pay for schemars; the contract snapshot test enables it, and so does a
-# plugin's `schema` feature, for `settings_schema`.
-schema = ["protocol", "dep:schemars"]
-# Host-only construction and state APIs. Plugins depend on the SDK without it.
-host = ["plugin"]
-# Agents that a program builds in code, which run in a `servo` that it starts.
-agent = [
-  "plugin",
-  "dep:nix",
-  "dep:schemars",
-  "tokio/macros",
-  "tokio/process",
-  "tokio/rt",
-]
-# The in-process session fakes plugins use in their own tests.
-testing = ["plugin"]
-
 [dependencies]
-async-trait = { workspace = true, optional = true }
-futures = { workspace = true, optional = true }
-memchr.workspace = true
+servo-agent-protocol = { workspace = true, features = ["framing"] }
+futures.workspace = true
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serde-saphyr = { workspace = true, optional = true }
-schemars = { workspace = true, optional = true }
-regex = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true, features = ["io-util", "time", "sync", "signal", "rt"] }
-tokio-util = { workspace = true, optional = true, features = ["rt"] }
+tokio = { workspace = true, features = [
+  "io-util",
+  "macros",
+  "process",
+  "rt",
+  "sync",
+  "time",
+] }
+tokio-util.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-libc.workspace = true
-nix = { workspace = true, optional = true, features = ["signal", "process", "time"] }
+nix = { workspace = true, features = ["signal", "process"] }
 
 [dev-dependencies]
-insta.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "rt"] }
-tempfile = { workspace = true }
-
-[[example]]
-name = "orders"
-required-features = ["agent"]
 
 [lints]
 workspace = true

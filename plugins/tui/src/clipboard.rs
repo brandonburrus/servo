@@ -12,8 +12,10 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use servo_agent_sdk::helpers::program::{self, Missing};
-use servo_agent_sdk::{Error, Event, EventPayload, Message, SessionHandle, WatchFrom, Watched};
+use servo_agent_plugin_sdk::helpers::program::{self, Missing};
+use servo_agent_plugin_sdk::{
+    Error, Event, EventPayload, Message, SessionHandle, WatchFrom, Watched,
+};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
@@ -219,7 +221,7 @@ pub(crate) async fn explanation(stderr: Option<&mut tokio::process::ChildStderr>
         return String::new();
     };
     let line = String::from_utf8_lossy(&said[..count]);
-    let line = servo_agent_sdk::display_safe(&line);
+    let line = servo_agent_plugin_sdk::display_safe(&line);
     line.lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
@@ -254,7 +256,7 @@ fn send(sequence: &str) -> std::io::Result<()> {
 /// and no link target), so a copy that kept them would paste something the
 /// person never saw. Line breaks and tabs stay, and so does every word.
 pub(crate) fn plain(text: &str) -> (String, usize) {
-    let kept = servo_agent_sdk::display_safe(text).into_owned();
+    let kept = servo_agent_plugin_sdk::display_safe(text).into_owned();
     let left_out = text.chars().count() - kept.chars().count();
     (kept, left_out)
 }

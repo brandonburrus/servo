@@ -3,7 +3,7 @@
 Both ends of the session connection: how a surface in another process drives a
 session. The contract is `spec/tech/protocols.md#session-connection`, the reasons are
 `spec/tech/detached-sessions.md`, and the types are
-`sdk/src/protocol/connection.rs`. Every session of a terminal is served by a host of its
+`protocol/src/connection.rs`. Every session of a terminal is served by a host of its
 own (`cli/src/host.rs`), and that is the one place that ships which opens a socket.
 
 ## How it fits

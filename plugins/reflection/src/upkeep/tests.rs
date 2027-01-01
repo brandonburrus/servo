@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 
-use servo_agent_sdk::PastSession;
+use servo_agent_plugin_sdk::PastSession;
 
 use super::*;
 use crate::kept::now;
@@ -247,7 +247,7 @@ async fn it_waits_when_it_cannot_look() {
 
 #[tokio::test]
 async fn the_owner_takes_one_out_or_writes_another() {
-    use servo_agent_sdk::SlashCommand as _;
+    use servo_agent_plugin_sdk::SlashCommand as _;
     let (world, root) = world();
     world
         .context
@@ -290,10 +290,10 @@ async fn the_owner_takes_one_out_or_writes_another() {
         "{first}"
     );
     let read = |row: usize| {
-        let servo_agent_sdk::PageContent::Browser { sheets, .. } = &pages[0].content else {
+        let servo_agent_plugin_sdk::PageContent::Browser { sheets, .. } = &pages[0].content else {
             panic!("it has rows");
         };
-        lines(sheets.read(row, servo_agent_sdk::Sheet::Details)).join("\n")
+        lines(sheets.read(row, servo_agent_plugin_sdk::Sheet::Details)).join("\n")
     };
     let gone = read(1);
     assert!(gone.contains("-- Run `scripts/lint.sh`"), "{gone}");

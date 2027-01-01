@@ -1,6 +1,6 @@
 //! How a background job is rendered in command output and `/jobs`.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentState, BackgroundEntry, BackgroundEntryState, BackgroundKind, Result, without_escapes,
 };
 

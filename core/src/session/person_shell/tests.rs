@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CallId, Event, EventPayload, FinishReason, Message, ModelDelta, ModelRequest, PromptEnv,
     Provider, Redaction, Redactor, SpawnSpec, TransientPayload, WireRequest,
 };
@@ -26,7 +26,7 @@ impl Provider for NoModel {
         "chat_completions"
     }
 
-    fn encode(&self, _: &ModelRequest) -> servo_agent_sdk::Result<WireRequest> {
+    fn encode(&self, _: &ModelRequest) -> servo_agent_plugin_sdk::Result<WireRequest> {
         Ok(WireRequest::new(b"{}".to_vec()))
     }
 
@@ -38,11 +38,13 @@ impl Provider for NoModel {
         &self,
         _: WireRequest,
         _: CancellationToken,
-    ) -> servo_agent_sdk::Result<BoxStream<'static, servo_agent_sdk::Result<ModelDelta>>> {
+    ) -> servo_agent_plugin_sdk::Result<
+        BoxStream<'static, servo_agent_plugin_sdk::Result<ModelDelta>>,
+    > {
         Ok(Box::pin(futures::stream::iter(vec![Ok(
             ModelDelta::Finish {
                 finish_reason: FinishReason::new(FinishReason::STOP),
-                usage: servo_agent_sdk::Usage::default(),
+                usage: servo_agent_plugin_sdk::Usage::default(),
             },
         )])))
     }
@@ -144,7 +146,7 @@ fn session_with(shell: ShellSettings, keeps: &Keeps) -> Session {
         settings,
         futures::FutureExt::now_or_never(crate::prompt::render(
             &PromptEnv::new("linux", "x86_64", "."),
-            &servo_agent_sdk::Contributions::default(),
+            &servo_agent_plugin_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
         ))
@@ -224,7 +226,7 @@ async fn a_persons_command_is_recorded_streamed_and_read_by_the_model() {
         msg_id,
         command,
         outcome:
-            servo_agent_sdk::protocol::ExecOutcome {
+            servo_agent_plugin_sdk::protocol::ExecOutcome {
                 exit_code,
                 signal,
                 timed_out,
@@ -284,7 +286,7 @@ async fn a_persons_command_is_recorded_streamed_and_read_by_the_model() {
 fn duration_of(payload: &EventPayload) -> u64 {
     match payload {
         EventPayload::ShellFinished {
-            outcome: servo_agent_sdk::protocol::ExecOutcome { duration_ms, .. },
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome { duration_ms, .. },
             ..
         } => *duration_ms,
         other => panic!("not a result: {other:?}"),
@@ -307,7 +309,7 @@ async fn the_command_runs_with_the_bash_tools_environment_but_no_agent_marker() 
 
     let EventPayload::ShellFinished {
         outcome:
-            servo_agent_sdk::protocol::ExecOutcome {
+            servo_agent_plugin_sdk::protocol::ExecOutcome {
                 output_inline,
                 exit_code,
                 ..
@@ -335,7 +337,7 @@ async fn a_failing_command_records_its_exit_code_and_the_model_reads_it() {
 
     let EventPayload::ShellFinished {
         outcome:
-            servo_agent_sdk::protocol::ExecOutcome {
+            servo_agent_plugin_sdk::protocol::ExecOutcome {
                 exit_code,
                 output_inline,
                 interrupted,
@@ -378,7 +380,7 @@ async fn a_command_that_outlives_the_timeout_is_stopped_and_says_so() {
     assert_eq!(started, Some(1), "the budget in force is the one recorded");
     let EventPayload::ShellFinished {
         outcome:
-            servo_agent_sdk::protocol::ExecOutcome {
+            servo_agent_plugin_sdk::protocol::ExecOutcome {
                 timed_out,
                 interrupted,
                 duration_ms,
@@ -414,7 +416,7 @@ async fn an_interrupt_stops_the_command_and_records_it_as_interrupted() {
 
     let EventPayload::ShellFinished {
         outcome:
-            servo_agent_sdk::protocol::ExecOutcome {
+            servo_agent_plugin_sdk::protocol::ExecOutcome {
                 interrupted,
                 timed_out,
                 duration_ms,
@@ -463,7 +465,7 @@ async fn a_long_output_is_saved_under_the_bash_numbering() {
         .filter_map(|payload| match payload {
             EventPayload::ShellFinished {
                 outcome:
-                    servo_agent_sdk::protocol::ExecOutcome {
+                    servo_agent_plugin_sdk::protocol::ExecOutcome {
                         output_path: Some(path),
                         ..
                     },
@@ -604,14 +606,18 @@ async fn a_secret_split_across_live_pieces_is_not_shown() {
                 text.matches("hunter2").count(),
             )
         }
-        fn redact_stream(&self, text: &str, known: &[String]) -> servo_agent_sdk::StreamRedaction {
+        fn redact_stream(
+            &self,
+            text: &str,
+            known: &[String],
+        ) -> servo_agent_plugin_sdk::StreamRedaction {
             // Holds back a tail that could still become the secret.
             let keep = (1.."hunter2".len())
                 .rev()
                 .find(|n| text.len() >= *n && "hunter2".starts_with(&text[text.len() - n..]))
                 .unwrap_or(0);
             let safe = &text[..text.len() - keep];
-            servo_agent_sdk::StreamRedaction::new(self.redact(safe, known).text, safe.len())
+            servo_agent_plugin_sdk::StreamRedaction::new(self.redact(safe, known).text, safe.len())
         }
     }
 
@@ -641,7 +647,7 @@ async fn a_command_that_cannot_be_run_ends_with_the_reason() {
 
     let EventPayload::ShellFinished {
         outcome:
-            servo_agent_sdk::protocol::ExecOutcome {
+            servo_agent_plugin_sdk::protocol::ExecOutcome {
                 exit_code,
                 output_inline,
                 interrupted,
@@ -672,7 +678,7 @@ async fn the_reason_a_command_could_not_run_is_redacted() {
     run(&mut session, "shell_1", "echo never").await;
 
     let EventPayload::ShellFinished {
-        outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome { output_inline, .. },
         ..
     } = keeps.finished()
     else {
@@ -752,7 +758,7 @@ async fn a_start_the_log_cannot_take_is_not_run_or_announced() {
 /// text, run by `bash -c`, with a null stdin.
 #[tokio::test]
 async fn the_executor_is_handed_the_command_as_typed() {
-    use servo_agent_sdk::{ExecChild, Executor, ExecutorInfo};
+    use servo_agent_plugin_sdk::{ExecChild, Executor, ExecutorInfo};
     struct Spy(Mutex<Vec<SpawnSpec>>);
     impl Executor for Spy {
         fn id(&self) -> &str {
@@ -761,7 +767,7 @@ async fn the_executor_is_handed_the_command_as_typed() {
         fn info(&self) -> ExecutorInfo {
             ExecutorInfo::new(false, "spy")
         }
-        fn spawn(&self, spec: SpawnSpec) -> servo_agent_sdk::Result<Box<dyn ExecChild>> {
+        fn spawn(&self, spec: SpawnSpec) -> servo_agent_plugin_sdk::Result<Box<dyn ExecChild>> {
             self.0.lock().expect("specs").push(spec.clone());
             LocalExecutor::new().spawn(spec)
         }

@@ -4,8 +4,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use servo_agent_sdk::protocol::rpc::DescribedSubagent;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::rpc::DescribedSubagent;
+use servo_agent_plugin_sdk::{
     AgentDefinition, AgentLoad, AgentProgram, AgentWorkspace, ChildHandle, ChildSpec,
     CommandFilter, Error, FoundProgram, FoundPrograms, PluginConfig, ReasoningEffort, Result,
     SessionOps, SessionRef, SpendLimits, StepAgent,

@@ -5,8 +5,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use servo_agent_sdk::protocol::ExecOutcome;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::ExecOutcome;
+use servo_agent_plugin_sdk::{
     CommittedPayload, ContentPart, Denial, EndReason, Error, Escalation, FrontendServices, MsgId,
     PermissionCause, PermissionItem, PermissionMode, PermissionVerdict, TurnId, TurnReason,
 };
@@ -272,7 +272,7 @@ fn question() -> CommittedPayload {
         multiple: false,
         allow_blank: false,
         own_words: false,
-        look: servo_agent_sdk::QuestionLook::default(),
+        look: servo_agent_plugin_sdk::QuestionLook::default(),
         page: None,
         agent: None,
         steps: Vec::new(),
@@ -1208,7 +1208,7 @@ async fn leaving_while_a_command_is_starting_asks_about_it() {
 
 impl Desk {
     /// Have the next session that is closed take until the test says what it comes to.
-    fn closes_slowly(&self) -> Arc<Step<servo_agent_sdk::Result<()>>> {
+    fn closes_slowly(&self) -> Arc<Step<servo_agent_plugin_sdk::Result<()>>> {
         let closes = Arc::new(Step::default());
         *self.host.closes.lock().expect("not poisoned") = Some(Arc::clone(&closes));
         closes

@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::{workflow_step, workflow_title};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{workflow_step, workflow_title};
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
     Page, PageAction, PageKey, PagePart, Role, Sheet, WorkflowState,
 };

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use rmcp::model::{ContentBlock, GetPromptResult, Role};
 use serde_json::{Map, Value};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandActivity, CommandSpec, Error, FrontendServices, Result, SessionHandle, SlashCommand,
     SlashCommandEntry, SlashCommandOptions, SlashCommandSource, Warning, reference_block,
 };

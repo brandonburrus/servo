@@ -2,11 +2,11 @@ use std::time::Duration;
 
 use futures::FutureExt as _;
 use proptest::prelude::*;
-use servo_agent_sdk::framing::{OPEN_MOST, READ_SIZE};
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::framing::{OPEN_MOST, READ_SIZE};
+use servo_agent_plugin_sdk::protocol::connection::{
     ClientKind, Hello, INVALID_REQUEST, Interrupt, LINE_LIMIT, Leave, PIECE_SIZE, Piece, RunSlash,
 };
-use servo_agent_sdk::{NewSession, SwitchTo, Switched};
+use servo_agent_plugin_sdk::{NewSession, SwitchTo, Switched};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use super::*;

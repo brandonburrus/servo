@@ -14,7 +14,7 @@ pub(crate) mod version;
 use std::io::{self, IsTerminal as _};
 
 use serde_json::json;
-use servo_agent_sdk::signals::SignalWatcher;
+use servo_agent_plugin_sdk::signals::SignalWatcher;
 
 use crate::args::{Fail, UpdateArgs};
 use crate::out::Out;

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::protocol::connection::PROTOCOL as SESSION_PROTOCOL;
-use servo_agent_sdk::protocol::rpc::PROTOCOL;
+use servo_agent_plugin_sdk::protocol::connection::PROTOCOL as SESSION_PROTOCOL;
+use servo_agent_plugin_sdk::protocol::rpc::PROTOCOL;
 use tokio::io::{
     AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,
 };
@@ -170,9 +170,9 @@ fn a_command_that_would_act_on_this_machine_says_so() {
     let kept: Vec<_> = ["theme", "sessions", "provider", "update"]
         .into_iter()
         .map(|name| {
-            Arc::new(servo_agent_sdk::SlashCommandEntry::ordinary(Arc::new(
-                Plain(name),
-            )))
+            Arc::new(servo_agent_plugin_sdk::SlashCommandEntry::ordinary(
+                Arc::new(Plain(name)),
+            ))
         })
         .collect();
     let commands = commands::of_the_terminal("mini", kept.clone());
@@ -190,7 +190,7 @@ fn a_command_that_would_act_on_this_machine_says_so() {
 struct Plain(&'static str);
 
 #[async_trait::async_trait]
-impl servo_agent_sdk::SlashCommand for Plain {
+impl servo_agent_plugin_sdk::SlashCommand for Plain {
     fn name(&self) -> &str {
         self.0
     }
@@ -202,16 +202,16 @@ impl servo_agent_sdk::SlashCommand for Plain {
         }
     }
 
-    fn activity(&self) -> servo_agent_sdk::CommandActivity {
-        servo_agent_sdk::CommandActivity::new("Working")
+    fn activity(&self) -> servo_agent_plugin_sdk::CommandActivity {
+        servo_agent_plugin_sdk::CommandActivity::new("Working")
     }
 
     async fn run(
         &self,
         _: &str,
-        _: &dyn servo_agent_sdk::FrontendServices,
-        _: Arc<dyn servo_agent_sdk::SessionHandle>,
-    ) -> servo_agent_sdk::Result<()> {
+        _: &dyn servo_agent_plugin_sdk::FrontendServices,
+        _: Arc<dyn servo_agent_plugin_sdk::SessionHandle>,
+    ) -> servo_agent_plugin_sdk::Result<()> {
         Ok(())
     }
 }

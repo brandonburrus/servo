@@ -3,7 +3,7 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use servo_agent_sdk::{Attachment, Error, Picture, PictureHost, Result, ShownPicture};
+use servo_agent_plugin_sdk::{Attachment, Error, Picture, PictureHost, Result, ShownPicture};
 
 mod fit;
 pub(crate) use fit::LARGEST;

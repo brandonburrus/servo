@@ -3,8 +3,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::workflow_title;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::workflow_title;
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserRowKind, BrowserSource, BrowserView, Page, PagePart,
     Role, Sheet,
 };
@@ -85,7 +85,7 @@ impl Files {
         // The heading is no place to be.
         let start = self.shown.iter().position(Option::is_some).unwrap_or(0);
         let is_one = self.shown.iter().flatten().count() == 1;
-        let columns = vec![servo_agent_sdk::BrowserColumn::new("Lines")];
+        let columns = vec![servo_agent_plugin_sdk::BrowserColumn::new("Lines")];
         let browser = Browser::new(
             vec![BrowserView::new("", vec![0])],
             columns,

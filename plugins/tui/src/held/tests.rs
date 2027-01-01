@@ -1,7 +1,7 @@
 use super::*;
 use std::ops::Range;
 
-use servo_agent_sdk::TurnReason;
+use servo_agent_plugin_sdk::TurnReason;
 
 use crate::input::Input;
 

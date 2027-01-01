@@ -1,10 +1,10 @@
 use async_trait::async_trait;
-use servo_agent_sdk::HookPoint;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::HookPoint;
+use servo_agent_plugin_sdk::{
     ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, HookOutcome, SessionControl,
     SessionDriver, SessionOps, SessionRef, Sessions, Theme, ThemeAdmin, ThemeList, WorktreeAdmin,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Page, PageAct, PageContent, Sheet, SwitchTo, Switched, TurnReason, TurnRecord,
 };
 use std::collections::{HashMap, VecDeque};
@@ -12,7 +12,7 @@ use std::fs;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ChildSpec, CommandDoc, EndReason, EventStream, Listing, ModelInfo, Opened, ResumeOpts,
     SessionId, SessionMeta, SessionSnapshot, SessionStatus, Spawned, TurnId, TurnOutcome, Warning,
     WorktreeChoice, WorktreeRemoved,
@@ -20,7 +20,7 @@ use servo_agent_sdk::{
 
 use super::*;
 use crate::git::testing::{commit, repository, run};
-use servo_agent_sdk::CreateOpts;
+use servo_agent_plugin_sdk::CreateOpts;
 
 /// A session that answers for its id and directory, is busy when told to
 /// be, and answers hook firings with the outcome it was given.
@@ -104,7 +104,7 @@ impl SessionDriver for Session {
         Err(Error::Invalid("not here".to_owned()))
     }
 
-    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
+    async fn send(&self, _input: servo_agent_plugin_sdk::Input) -> Result<TurnId> {
         Err(Error::Invalid("not here".to_owned()))
     }
 
@@ -268,7 +268,10 @@ impl Sessions for Manager {
         }
         Ok(())
     }
-    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+    async fn fork(
+        &self,
+        _opts: servo_agent_plugin_sdk::ForkOpts,
+    ) -> Result<servo_agent_plugin_sdk::Forked> {
         Err(Error::Invalid("this manager cannot fork".to_owned()))
     }
 }

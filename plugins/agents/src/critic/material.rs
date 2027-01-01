@@ -3,9 +3,9 @@
 
 use std::fmt::Write as _;
 
-use servo_agent_sdk::changes::AROUND;
-use servo_agent_sdk::protocol::{CommandFacts, CriticFacts};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::changes::AROUND;
+use servo_agent_plugin_sdk::protocol::{CommandFacts, CriticFacts};
+use servo_agent_plugin_sdk::{
     AgentBrief, AssistantBlock, ChangeSet, ChangeStatus, ChangeView, ChangedFile, ContentPart,
     EventPayload, FileDiff, Hunk, LineSide, OutsideText, Result, SessionHandle,
 };

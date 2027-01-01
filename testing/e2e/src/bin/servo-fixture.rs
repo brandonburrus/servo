@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use servo_agent_core::connection::Server;
 use servo_agent_core::{ChatCompletionsFactory, LocalExecutor};
-use servo_agent_sdk::palette::Role;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Role;
+use servo_agent_plugin_sdk::{
     ContentPart, ContextPolicy, CreateOpts, Executor, ExecutorContext, ExecutorFactory, Frontend,
     FrontendHost, FrontendStart, Manifest, Message, Plugin, PluginConfig, PromptAdornment,
     PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, Registry, Result, ResumeOpts,
@@ -161,7 +161,7 @@ impl ExecutorFactory for Local {
         "none"
     }
 
-    fn availability(&self) -> servo_agent_sdk::Result<()> {
+    fn availability(&self) -> servo_agent_plugin_sdk::Result<()> {
         Ok(())
     }
 

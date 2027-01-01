@@ -2,8 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::palette::{Palette, Role, Theme};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::{Palette, Role, Theme};
+use servo_agent_plugin_sdk::{
     BrowserCell, BrowserColumn, BrowserSource, BrowserView, ChangeStatus, DiffLine, FileDiff, Hunk,
     LineCounts, LineSide, PagePart,
 };

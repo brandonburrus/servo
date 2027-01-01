@@ -3,7 +3,7 @@
 //! Trust lives outside project config in `$SERVO_HOME/trust.json`, so this
 //! command needs neither a user config nor a model provider.
 
-use servo_agent_sdk::json::sorted;
+use servo_agent_plugin_sdk::json::sorted;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -14,10 +14,10 @@ use servo_agent_core::{
     ProjectTrustGate, ProjectWalk, Sources, Standing, TrustDenyBehavior, TrustError, TrustStore,
     are_default_dirs, in_repository, load_prompt_config_report, project_config_files,
 };
+use servo_agent_plugin_sdk::protocol::rpc::TrustNeed;
+use servo_agent_plugin_sdk::{CURSOR_MCP_FILE, PROJECT_MCP_FILE, StartupQuestion, Warning};
 use servo_agent_plugin_skills::COMMANDS_FOLDER;
 use servo_agent_plugin_worktree::git::include::INCLUDE_FILE;
-use servo_agent_sdk::protocol::rpc::TrustNeed;
-use servo_agent_sdk::{CURSOR_MCP_FILE, PROJECT_MCP_FILE, StartupQuestion, Warning};
 
 use crate::app;
 use crate::args::{Fail, TrustArgs};

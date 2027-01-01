@@ -78,7 +78,7 @@ keys relative to its own settings block:
 
 ```rust
 use async_trait::async_trait;
-use servo_agent_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
+use servo_agent_plugin_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
 
 const NARROW: &[NarrowRule] = &[
     NarrowRule::limit("limits.requests"),
@@ -723,7 +723,7 @@ pub trait SessionWorkflows: Send + Sync + 'static {
 
 ## Related
 
-- [Servo SDK](/reference/plugin-sdk/)
+- [Servo Plugin SDK](/reference/plugin-sdk/)
 - [Commands](/reference/plugin-sdk/commands/)
 - [Configuration](/reference/configuration/)
 
@@ -735,7 +735,7 @@ A plugin with no settings that adds one system prompt block:
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Manifest, Plugin, PluginConfig, PromptBlock, PromptContribution, PromptEnv, Registry, Result,
 };
 

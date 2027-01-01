@@ -1,6 +1,6 @@
 //! Whether a session is in the middle of a turn.
 
-use servo_agent_sdk::SessionHandle;
+use servo_agent_plugin_sdk::SessionHandle;
 
 /// Whether a turn is in flight, asked of the session and not of the screen.
 ///

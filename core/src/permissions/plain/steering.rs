@@ -4,7 +4,7 @@
 
 use std::path::{Component, Path};
 
-use servo_agent_sdk::folded_name;
+use servo_agent_plugin_sdk::folded_name;
 
 /// Folders whose `skills`, `agents`, and `commands` hold what a coding agent is told.
 const AGENT_FOLDERS: [&str; 9] = [

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use brush_parser::{Token, TokenizerOptions, uncached_tokenize_str};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalBy, AssistantBlock, CallId, ContentPart, Error, EventPayload, ExecOutcome, Logged,
     ModelRef, PastCommand, PastPart, PastSession, PastSessions, PastTask, PastText, PastWhat,
     PastWords, PermissionDecision, PermissionId, Result, SessionId, visit_committed,

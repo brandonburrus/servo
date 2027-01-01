@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use servo_agent_sdk::{Contributions, HostContext};
+use servo_agent_plugin_sdk::{Contributions, HostContext};
 
 use super::*;
 

@@ -13,10 +13,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::kept::KeptUsage;
-use servo_agent_sdk::protocol::{CacheTtl, TurnId};
-use servo_agent_sdk::usage_file;
-use servo_agent_sdk::{Estimated, PriceTable, Pricing};
+use servo_agent_plugin_sdk::kept::KeptUsage;
+use servo_agent_plugin_sdk::protocol::{CacheTtl, TurnId};
+use servo_agent_plugin_sdk::usage_file;
+use servo_agent_plugin_sdk::{Estimated, PriceTable, Pricing};
 
 use crate::cost;
 use crate::ledger;
@@ -506,7 +506,7 @@ impl Report {
         if let Heading::Here { root } = &self.heading {
             report["scope"]["root"] = json!(root);
         }
-        servo_agent_sdk::json::sorted(report)
+        servo_agent_plugin_sdk::json::sorted(report)
     }
 }
 
@@ -639,7 +639,11 @@ impl Tally {
     ///
     /// The bytes are counted once: the cached and written tokens are parts of the
     /// input, so only the cost tells them apart.
-    pub fn add_reply(&mut self, usage: servo_agent_sdk::protocol::Usage, price: Option<&Pricing>) {
+    pub fn add_reply(
+        &mut self,
+        usage: servo_agent_plugin_sdk::protocol::Usage,
+        price: Option<&Pricing>,
+    ) {
         self.accumulate(usage, None, price);
     }
 
@@ -673,7 +677,7 @@ impl Tally {
     /// Add what one reply used, and answer what it cost.
     fn accumulate(
         &mut self,
-        usage: servo_agent_sdk::protocol::Usage,
+        usage: servo_agent_plugin_sdk::protocol::Usage,
         ttl: Option<CacheTtl>,
         price: Option<&Pricing>,
     ) -> Option<u128> {

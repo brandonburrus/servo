@@ -1,6 +1,6 @@
 use std::sync::Mutex as StdMutex;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalDecision, ApprovalId, CallId, CommittedPayload, Event, OnAsk, PermissionAccess,
     PermissionAnswer, PermissionCause, PermissionId, PermissionItem, PermissionMode,
     PermissionPattern, PermissionVerdict, QuestionId, QuestionOutcome, QuestionReply,
@@ -266,7 +266,9 @@ fn a_choice_question_takes_only_offered_choices_and_respects_multiple() {
 
 #[test]
 fn a_review_takes_one_of_its_answers_or_none_for_now() {
-    use servo_agent_sdk::protocol::{QuestionPage, QuestionReview, ReviewChoice, ReviewReply};
+    use servo_agent_plugin_sdk::protocol::{
+        QuestionPage, QuestionReview, ReviewChoice, ReviewReply,
+    };
     let review = QuestionReview::default().with_answers(vec![ReviewChoice::new("ok", "Yes", "")]);
     let page = QuestionPage::default().with_review(Some(Box::new(review)));
     for (with_review, answer, fits) in [
@@ -454,8 +456,8 @@ fn an_answer_resolved_before_the_guard_settles_is_not_overwritten_by_cancellatio
     assert_eq!(events.len(), 2);
     assert!(matches!(
         events[1].payload,
-        servo_agent_sdk::EventPayload::QuestionResolved {
-            outcome: servo_agent_sdk::QuestionOutcome::Answered,
+        servo_agent_plugin_sdk::EventPayload::QuestionResolved {
+            outcome: servo_agent_plugin_sdk::QuestionOutcome::Answered,
             ..
         }
     ));
@@ -498,12 +500,12 @@ fn cancelling_a_call_removes_only_that_calls_unanswered_questions() {
     requests
         .resolve_question(&QuestionId::from("q_2"), QuestionReply::Declined)
         .expect("answered before the call ended");
-    answered.finish(servo_agent_sdk::QuestionOutcome::Cancelled);
+    answered.finish(servo_agent_plugin_sdk::QuestionOutcome::Cancelled);
 
     requests.cancel_questions_for_call(&call);
 
     assert!(first_receiver.blocking_recv().is_err());
-    first.finish(servo_agent_sdk::QuestionOutcome::Answered);
+    first.finish(servo_agent_plugin_sdk::QuestionOutcome::Answered);
     assert_eq!(
         requests.pending_questions(),
         1,
@@ -541,8 +543,8 @@ fn dropping_a_question_cancels_it_and_releases_once() {
     assert_eq!(events.len(), 2);
     assert!(matches!(
         events[1].payload,
-        servo_agent_sdk::EventPayload::QuestionResolved {
-            outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
+        servo_agent_plugin_sdk::EventPayload::QuestionResolved {
+            outcome: servo_agent_plugin_sdk::QuestionOutcome::Cancelled,
             ..
         }
     ));
@@ -783,7 +785,7 @@ fn the_end_of_a_session_records_what_became_of_each_question() {
     let ends = || -> Vec<(String, QuestionOutcome)> {
         let events = recorded.0.lock().unwrap();
         let ends = events.iter().filter_map(|event| match &event.payload {
-            servo_agent_sdk::EventPayload::QuestionResolved {
+            servo_agent_plugin_sdk::EventPayload::QuestionResolved {
                 question_id,
                 outcome,
                 said: None,

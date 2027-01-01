@@ -4,8 +4,8 @@ use std::sync::{Arc, OnceLock};
 
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
-use servo_agent_sdk::palette::Role;
-use servo_agent_sdk::{Snippet, SnippetInk, SnippetReader, SnippetSpan};
+use servo_agent_plugin_sdk::palette::Role;
+use servo_agent_plugin_sdk::{Snippet, SnippetInk, SnippetReader, SnippetSpan};
 
 use crate::markdown::Chrome;
 
@@ -64,7 +64,7 @@ pub(crate) fn spans(line: &[SnippetSpan], tone: Role, chrome: Chrome) -> Vec<Spa
 
 #[cfg(test)]
 pub(crate) mod testing {
-    use servo_agent_sdk::Code;
+    use servo_agent_plugin_sdk::Code;
 
     use super::*;
 

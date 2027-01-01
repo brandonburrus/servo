@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentWorkspace, ChildHandle, ChildSpec, EventPayload, PermissionAnswer, ProgramDriver,
     ReasoningEffort, SpendLimits, Transcript, Warning,
 };

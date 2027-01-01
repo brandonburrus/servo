@@ -4,9 +4,9 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 use servo_agent_plugin_mcp::parse_server;
-use servo_agent_sdk::SecretValue;
-use servo_agent_sdk::packages::{is_variable, placeholders};
-use servo_agent_sdk::redaction::PatternRedactor;
+use servo_agent_plugin_sdk::SecretValue;
+use servo_agent_plugin_sdk::packages::{is_variable, placeholders};
+use servo_agent_plugin_sdk::redaction::PatternRedactor;
 
 use super::Tool;
 

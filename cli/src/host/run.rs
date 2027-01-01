@@ -4,10 +4,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_plugin_workflows::Ready;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AutomationRun, ChildSpec, Input, OpenOptions, RunTells, RunTerms, RunWorkflow, SessionHandle,
 };
+use servo_agent_plugin_workflows::Ready;
 
 use crate::args::Fail;
 use crate::run::read_attachments;

@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use servo_agent_core::connection::{Client, Connected, RemoteSession};
 use servo_agent_core::host::{HostFiles, HostRecord, HostState};
 use servo_agent_core::{ConfigOverride, ProjectConfigPolicy, SessionStore, StoreError};
-use servo_agent_sdk::protocol::connection::{ClientKind, Hello};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::{ClientKind, Hello};
+use servo_agent_plugin_sdk::{
     Error, PermissionMode, ReasoningEffort, Result, SessionDriver as _, SessionId, SessionRef as _,
     Warning, WorktreeChoice,
 };

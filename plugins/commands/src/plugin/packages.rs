@@ -1,11 +1,11 @@
 //! Agent Plugins on the page of `/plugin`: their rows, and what is said of each, whether it
 //! is installed or not.
 
-use servo_agent_sdk::packages::{
+use servo_agent_plugin_sdk::packages::{
     PackageAbout, PackageGrant, PackageListing, PackagePart, PackageSkipped, PackageState,
     PackageVariable,
 };
-use servo_agent_sdk::{BrowserCell, BrowserRow, PageAction, PageKey, PagePart, Role};
+use servo_agent_plugin_sdk::{BrowserCell, BrowserRow, PageAction, PageKey, PagePart, Role};
 
 use super::page::{SETTINGS, TURN, WIDE};
 use crate::text::{cell, listed, many, padded, plain};

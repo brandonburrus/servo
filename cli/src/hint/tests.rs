@@ -1,4 +1,4 @@
-use servo_agent_sdk::ErrorKind;
+use servo_agent_plugin_sdk::ErrorKind;
 
 use super::*;
 

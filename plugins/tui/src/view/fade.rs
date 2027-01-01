@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
-use servo_agent_sdk::Rgb;
+use servo_agent_plugin_sdk::Rgb;
 
 /// How long after it came a letter is shown at the latest.
 const LATEST: Duration = Duration::from_millis(132);

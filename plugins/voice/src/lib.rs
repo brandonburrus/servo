@@ -17,7 +17,7 @@ mod wire;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Dictation, HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result,
     SlashCommandOptions,
 };
@@ -104,7 +104,7 @@ impl Plugin for VoicePlugin {
 
     #[cfg(feature = "schema")]
     fn config_schema(&self) -> Option<serde_json::Value> {
-        Some(servo_agent_sdk::settings_schema::<settings::Raw>())
+        Some(servo_agent_plugin_sdk::settings_schema::<settings::Raw>())
     }
 }
 

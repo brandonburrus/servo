@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use regex::RegexBuilder;
-use servo_agent_sdk::{PathGlob, PathPlaces};
+use servo_agent_plugin_sdk::{PathGlob, PathPlaces};
 
 use super::*;
 

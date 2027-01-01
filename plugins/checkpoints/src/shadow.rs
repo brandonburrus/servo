@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use servo_agent_sdk::read_unlinked;
+use servo_agent_plugin_sdk::read_unlinked;
 
 use crate::git::{self, Refusal, Repo};
 use crate::settings::Settings;

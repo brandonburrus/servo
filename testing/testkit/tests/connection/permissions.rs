@@ -2,8 +2,8 @@
 //! writes for "always".
 
 use servo_agent_core::CommandRule;
-use servo_agent_sdk::palette::Theme;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Theme;
+use servo_agent_plugin_sdk::{
     CommandGlob, ConfigApply, ConfigChange, ConfigEntry, ConfiguredHook, HookOutcome, HookPayload,
     HookPoint, PermissionAccess, PermissionAnswer, PermissionDecision, PermissionId,
     PermissionMode, PermissionPattern, PermissionVerdict, SessionId, ThemeAdmin, ThemeList,
@@ -625,7 +625,11 @@ impl ConfiguredHook for Allows {
         PATIENCE
     }
 
-    async fn call(&self, _: HookPayload, _: &servo_agent_sdk::HandlerCtx) -> Result<HookOutcome> {
+    async fn call(
+        &self,
+        _: HookPayload,
+        _: &servo_agent_plugin_sdk::HandlerCtx,
+    ) -> Result<HookOutcome> {
         Ok(HookOutcome::Allow {
             reason: "as always".to_owned(),
         })

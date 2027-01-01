@@ -1,5 +1,5 @@
 use serde_json::json;
-use servo_agent_sdk::LineName;
+use servo_agent_plugin_sdk::LineName;
 
 use super::*;
 use crate::definition::Definition;

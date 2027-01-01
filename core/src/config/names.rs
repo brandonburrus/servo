@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use servo_agent_sdk::{ListedModel, ModelNames, SecretStore};
+use servo_agent_plugin_sdk::{ListedModel, ModelNames, SecretStore};
 
 use super::{Config, KeySource, ProviderConfig};
 

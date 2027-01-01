@@ -5,9 +5,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use servo_agent_core::{ProjectConfigPolicy, RedactionBoundary};
+use servo_agent_plugin_sdk::protocol::rpc::{
+    ListWorkflows, OwnWorkflows, ReadWorkflow, WorkflowDetail,
+};
+use servo_agent_plugin_sdk::{ErrorCode, RpcError};
 use servo_agent_plugin_workflows::{ID, Runs, Shelf};
-use servo_agent_sdk::protocol::rpc::{ListWorkflows, OwnWorkflows, ReadWorkflow, WorkflowDetail};
-use servo_agent_sdk::{ErrorCode, RpcError};
 
 use super::widgets::refused;
 use super::workspaces::{Result, beside};

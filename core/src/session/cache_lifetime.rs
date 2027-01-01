@@ -6,7 +6,7 @@
 //! conversation that somebody pauses in. The first pause that outlasts five minutes shows
 //! that, and nothing is left of the cache then, so writing it for longer loses nothing.
 
-use servo_agent_sdk::{CacheTtl, Event, EventPayload};
+use servo_agent_plugin_sdk::{CacheTtl, Event, EventPayload};
 
 use crate::clock::millis_of;
 

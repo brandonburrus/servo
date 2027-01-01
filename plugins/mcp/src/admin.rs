@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use rmcp::model::Tool;
 use serde_json::Value;
-use servo_agent_sdk::{ConfigScope, Confinement, SecretsHandle, SettingChange, SettingEdit};
+use servo_agent_plugin_sdk::{ConfigScope, Confinement, SecretsHandle, SettingChange, SettingEdit};
 use url::Url;
 
 use crate::config::{self, Resolved, ServerDef, Transport};

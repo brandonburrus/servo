@@ -1,6 +1,6 @@
 use super::*;
 use servo_agent_core::{PluginSet, PluginSettings, render};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AssistantBlock, BlobRef, CallId, DefaultTimeout, FinishReason, MsgId, PromptEnv, ReqId,
     SessionId, Sha256Hex, ToolCall, TurnId, Usage, bash_tool_schema,
 };
@@ -9,7 +9,7 @@ use crate::plugins;
 
 /// What a pipe gets: no colour.
 fn plain() -> Ink {
-    Ink::new(&servo_agent_sdk::palette::Theme::dark(), false)
+    Ink::new(&servo_agent_plugin_sdk::palette::Theme::dark(), false)
 }
 
 /// The plugins a build with no optional ones has, which is what `inspect` runs.

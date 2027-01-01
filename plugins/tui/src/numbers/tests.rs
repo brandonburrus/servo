@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_sdk::Completion;
+use servo_agent_plugin_sdk::Completion;
 
 fn offered(rows: &[&str]) -> Completions {
     let rows = rows.iter().map(|row| Completion::new(*row, "issue"));

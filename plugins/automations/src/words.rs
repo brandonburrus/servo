@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use jiff::{Timestamp, ZonedDateTime};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     PermissionMode, QuestionLine, QuestionSection, Role, RunOutlook, Runner, check_variable,
     shown_path,
 };
@@ -706,7 +706,7 @@ pub(crate) fn spelled_out(line: &str) -> String {
     for c in line.chars() {
         match c {
             '\t' => said.push_str("    "),
-            c if c.is_control() || servo_agent_sdk::protocol::is_invisible(c) => {
+            c if c.is_control() || servo_agent_plugin_sdk::protocol::is_invisible(c) => {
                 said.push_str(&format!("<U+{:04X}>", u32::from(c)));
             }
             c => said.push(c),

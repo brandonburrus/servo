@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{SecretEntry, SecretsSlot};
+use servo_agent_plugin_sdk::{SecretEntry, SecretsSlot};
 
 use super::*;
 use crate::api::tests::{Got, Says, Server, json_of};
@@ -24,9 +24,9 @@ pub(crate) struct Safe {
 }
 
 impl Safe {
-    fn locked(&self) -> servo_agent_sdk::Result<()> {
+    fn locked(&self) -> servo_agent_plugin_sdk::Result<()> {
         match self.is_locked {
-            true => Err(servo_agent_sdk::Error::Secret {
+            true => Err(servo_agent_plugin_sdk::Error::Secret {
                 problem: "the keychain is locked".to_owned(),
                 hint: "unlock it".to_owned(),
             }),
@@ -53,16 +53,16 @@ impl SecretStore for Safe {
         "safe"
     }
 
-    fn get(&self, name: &str) -> servo_agent_sdk::Result<Option<SecretValue>> {
+    fn get(&self, name: &str) -> servo_agent_plugin_sdk::Result<Option<SecretValue>> {
         self.locked()?;
         let kept = self.kept.lock().expect("a lock");
         Ok(kept.get(name).map(SecretValue::new))
     }
 
-    fn set(&self, name: &str, value: &SecretValue) -> servo_agent_sdk::Result<()> {
+    fn set(&self, name: &str, value: &SecretValue) -> servo_agent_plugin_sdk::Result<()> {
         self.locked()?;
         if self.is_read_only {
-            return Err(servo_agent_sdk::Error::Secret {
+            return Err(servo_agent_plugin_sdk::Error::Secret {
                 problem: "the keychain takes nothing".to_owned(),
                 hint: "allow it".to_owned(),
             });
@@ -73,13 +73,13 @@ impl SecretStore for Safe {
         Ok(())
     }
 
-    fn remove(&self, name: &str) -> servo_agent_sdk::Result<bool> {
+    fn remove(&self, name: &str) -> servo_agent_plugin_sdk::Result<bool> {
         self.locked()?;
         let mut kept = self.kept.lock().expect("a lock");
         Ok(kept.remove(name).is_some())
     }
 
-    fn list(&self) -> servo_agent_sdk::Result<Vec<SecretEntry>> {
+    fn list(&self) -> servo_agent_plugin_sdk::Result<Vec<SecretEntry>> {
         Ok(Vec::new())
     }
 }

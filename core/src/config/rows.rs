@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{Row, RowEntry, RowScript, RowTemplate, Rows};
+use servo_agent_plugin_sdk::{Row, RowEntry, RowScript, RowTemplate, Rows};
 
 use super::error::ConfigError;
 use super::extract::located;
@@ -283,7 +283,7 @@ const ABSOLUTE: &str = "write the absolute path of a program";
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use servo_agent_sdk::{RowPart, RowValue};
+    use servo_agent_plugin_sdk::{RowPart, RowValue};
 
     use super::*;
 

@@ -1,7 +1,7 @@
 use std::io::Cursor;
 use std::sync::Arc;
 
-use servo_agent_sdk::PictureRegion;
+use servo_agent_plugin_sdk::PictureRegion;
 
 use super::*;
 

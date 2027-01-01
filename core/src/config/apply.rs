@@ -20,7 +20,7 @@
 //! The terminal frontend is the one plugin that owns a surface, so `tui.disabled`
 //! takes effect in the next session, as `/plugin` reports it.
 
-use servo_agent_sdk::ConfigApply;
+use servo_agent_plugin_sdk::ConfigApply;
 
 use super::experimental::ROOT;
 use super::schema::deepest;

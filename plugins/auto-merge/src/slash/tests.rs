@@ -1,7 +1,9 @@
 use super::*;
 use crate::settings::{Config, Merge};
 use crate::testing::{Does, Screen, Shape, World};
-use servo_agent_sdk::{GitHubProblem, PageAnswer, PageContent, PageFilled, TurnId, TurnReason};
+use servo_agent_plugin_sdk::{
+    GitHubProblem, PageAnswer, PageContent, PageFilled, TurnId, TurnReason,
+};
 
 fn filled(picked: &[usize], on: [bool; 5], level: usize) -> Does {
     let filled = PageFilled::new(picked.to_vec(), on.to_vec(), level);
@@ -235,7 +237,7 @@ async fn what_does_not_fit_is_said_and_changes_nothing() {
         assert!(said.contains(says), "{said}");
     }
     let world = World::new();
-    *world.hall.down.lock().unwrap() = Some(servo_agent_sdk::GitHubProblem::Unreachable);
+    *world.hall.down.lock().unwrap() = Some(servo_agent_plugin_sdk::GitHubProblem::Unreachable);
     let said = type_(&world, &Screen::doing([]), "").await;
     assert!(said.contains("couldn't reach GitHub"), "{said}");
 }
@@ -450,7 +452,10 @@ async fn completion_shows_each_pull_request_with_its_state() {
         (&*rows[0].value, rows[0].label.as_deref()),
         ("ci 312", Some("312"))
     );
-    assert_eq!(rows[0].state, Some(servo_agent_sdk::GithubState::Open));
+    assert_eq!(
+        rows[0].state,
+        Some(servo_agent_plugin_sdk::GithubState::Open)
+    );
     assert_eq!(
         command
             .completions("status ", &screen, world.handle())

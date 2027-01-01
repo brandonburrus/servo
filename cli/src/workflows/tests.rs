@@ -184,7 +184,7 @@ fn logged(news: &WorkflowNews) -> EventPayload {
 
 fn turn() -> EventPayload {
     EventPayload::TurnStarted {
-        turn_id: servo_agent_sdk::TurnId::new("turn-1"),
+        turn_id: servo_agent_plugin_sdk::TurnId::new("turn-1"),
     }
 }
 
@@ -204,7 +204,12 @@ fn a_run_that_began_with_a_workflow_fails_until_that_has_finished() {
     let events = [
         WorkflowNews::started("fix", 1, vec!["Test".to_owned()]),
         WorkflowNews::step_failed("fix", 1, "Test", None, "it exited with 1"),
-        WorkflowNews::repaired("fix", 1, "Test", servo_agent_sdk::WorkflowRepair::Redo),
+        WorkflowNews::repaired(
+            "fix",
+            1,
+            "Test",
+            servo_agent_plugin_sdk::WorkflowRepair::Redo,
+        ),
         WorkflowNews::paused("fix", 1, WorkflowState::Limited, "3 of 3 requests"),
         WorkflowNews::resumed("fix", 1, true),
         WorkflowNews::ended("fix", 1, WorkflowState::Stopped, 9),

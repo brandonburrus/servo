@@ -2,7 +2,9 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{PermissionAccess, PermissionMode, PermissionModeSource, PermissionVerdict};
+use servo_agent_plugin_sdk::{
+    PermissionAccess, PermissionMode, PermissionModeSource, PermissionVerdict,
+};
 
 use crate::config::{
     ConfigEdit, ConfigError, ConfigLayerState, LoadedConfig, Override, PermissionsConfig,

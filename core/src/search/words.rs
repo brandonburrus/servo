@@ -184,7 +184,8 @@ fn differs(line: &[u8]) -> bool {
 
 /// Whether `display_safe` takes `char` out.
 fn is_direction(char: char) -> bool {
-    !char.is_ascii() && servo_agent_sdk::display_safe(char.encode_utf8(&mut [0; 4])).is_empty()
+    !char.is_ascii()
+        && servo_agent_plugin_sdk::display_safe(char.encode_utf8(&mut [0; 4])).is_empty()
 }
 
 #[cfg(test)]

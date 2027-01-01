@@ -1,6 +1,6 @@
 //! Asking the owner before the session goes on with a backup model.
 
-use servo_agent_sdk::{QuestionReply, QuestionRequest};
+use servo_agent_plugin_sdk::{QuestionReply, QuestionRequest};
 
 use super::super::owner::asking::{Asked, ask};
 use super::*;

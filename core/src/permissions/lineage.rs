@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Event, EventPayload, FileRule, PathGlob, PermissionMode, PermissionModeSource,
     PermissionVerdict, Result,
 };

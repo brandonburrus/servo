@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::protocol::AutomationRun;
-use servo_agent_sdk::{HistoryPage, resume};
+use servo_agent_plugin_sdk::protocol::AutomationRun;
+use servo_agent_plugin_sdk::{HistoryPage, resume};
 
 use super::*;
 use crate::view::StoredConversation;
@@ -330,7 +330,10 @@ impl SessionStore {
 
     /// What a session did, read as [`SessionStore::committed`] reads its log, with that of
     /// its agents.
-    pub fn inspection(&self, id: &SessionId) -> Result<servo_agent_sdk::Inspection, StoreError> {
+    pub fn inspection(
+        &self,
+        id: &SessionId,
+    ) -> Result<servo_agent_plugin_sdk::Inspection, StoreError> {
         crate::inspect::inspect_stored(self, id)
     }
 

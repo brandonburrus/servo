@@ -336,6 +336,10 @@ test('changelog anchors, docs.rs links, and publication gating', () => {
     docsRsUrl('0.1.0'),
     'https://docs.rs/servo-agent-sdk/0.1.0/servo_agent_sdk/',
   );
+  assert.equal(
+    docsRsUrl('0.35.0-rc.1'),
+    'https://docs.rs/servo-agent-plugin-sdk/0.35.0-rc.1/servo_agent_plugin_sdk/',
+  );
 });
 
 test('plugin sdk navigation links the published Rust API below its pages', () => {

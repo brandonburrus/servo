@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use copilot_sdk::{Client, ClientMode, ErrorKind, ProtocolErrorKind};
 use serde_json::{Value, json};
-use servo_agent_sdk::helpers::program;
-use servo_agent_sdk::protocol::ReasoningEffort;
-use servo_agent_sdk::{BASE_ENV, Error, ListedModel, Result};
+use servo_agent_plugin_sdk::helpers::program;
+use servo_agent_plugin_sdk::protocol::ReasoningEffort;
+use servo_agent_plugin_sdk::{BASE_ENV, Error, ListedModel, Result};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, BufReader};
 use tokio::process::{Child, ChildStderr, Command};
 

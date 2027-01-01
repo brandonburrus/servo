@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::protocol::{CommandFacts, CommandNews, GoalFacts};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::protocol::{CommandFacts, CommandNews, GoalFacts};
+use servo_agent_plugin_sdk::{
     CallId, ChildSpec, CommandDoc, Error, EventStream, ExecutorInfo, FrontendServices, Input,
     ModelInfo, NoticeKind, OpenPage, OwnTurn, OwnerNews, Page, PageAct, PageAnswer, PageContent,
     PageFilled, PageQuestion, PermissionCheck, PermissionVerdict, PickItem, ProcessExecutor,
@@ -199,11 +199,14 @@ impl Spending for Purse {
         Ok(())
     }
 
-    fn reached(&self) -> Option<servo_agent_sdk::LimitReached> {
+    fn reached(&self) -> Option<servo_agent_plugin_sdk::LimitReached> {
         None
     }
 
-    fn reserve(&self, _: Option<servo_agent_sdk::Spend>) -> Option<servo_agent_sdk::LimitReached> {
+    fn reserve(
+        &self,
+        _: Option<servo_agent_plugin_sdk::Spend>,
+    ) -> Option<servo_agent_plugin_sdk::LimitReached> {
         None
     }
 
@@ -467,9 +470,9 @@ pub(crate) fn drawn(page: &Page) -> String {
         let cells: Vec<&str> = row.cells.iter().map(|cell| cell.text.as_str()).collect();
         let line = format!("{} {}  {}", row.mark.text, row.text, cells.join(" "));
         text.push_str(&format!("\n{}", line.trim()));
-        for part in sheets.read(at, servo_agent_sdk::Sheet::Details) {
+        for part in sheets.read(at, servo_agent_plugin_sdk::Sheet::Details) {
             match part {
-                servo_agent_sdk::PagePart::Field { name, value, .. } => {
+                servo_agent_plugin_sdk::PagePart::Field { name, value, .. } => {
                     text.push_str(&format!("\n  | {name}: {value}"));
                 }
                 other => text.push_str(&format!("\n  | {other:?}")),

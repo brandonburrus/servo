@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::{FutureExt, StreamExt};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentState, CallId, CommittedPayload, Error, Escalation, Event, Moment, ReqId, SessionDriver,
     StreamItem, TransientPayload, TurnReason, Warning,
 };
@@ -316,7 +316,7 @@ async fn a_request_that_waits_to_be_made_again_counts_down_from_when_it_failed()
         attempt: 1,
         max_attempts: Some(5),
         retry_in_ms: 60_000,
-        error_kind: servo_agent_sdk::ErrorKind::new("overloaded"),
+        error_kind: servo_agent_plugin_sdk::ErrorKind::new("overloaded"),
         status: Some(529),
         message: None,
     });
@@ -354,7 +354,7 @@ async fn what_waits_for_an_answer_is_asked() {
             items: Vec::new(),
             unreadable: None,
             rerun: false,
-            agent: Some(servo_agent_sdk::AskingAgent::new("1", "reviewer")),
+            agent: Some(servo_agent_plugin_sdk::AskingAgent::new("1", "reviewer")),
             shell: None,
         });
     let asked_long_ago = log.events.last().expect("it was asked").clone();
@@ -373,7 +373,7 @@ async fn what_waits_for_an_answer_is_asked() {
             multiple: false,
             allow_blank: false,
             own_words: false,
-            look: servo_agent_sdk::QuestionLook::default(),
+            look: servo_agent_plugin_sdk::QuestionLook::default(),
             page: None,
             agent: None,
             steps: Vec::new(),
@@ -499,10 +499,14 @@ async fn what_is_counted_over_the_log_does_not_depend_on_how_much_is_loaded() {
 async fn the_agents_at_work_are_those_the_session_has() {
     let of = |id, state| agent(id, "a label", state).with_definition(Some("reviewer".to_owned()));
     let session = FakeTree::of([
-        of("2", servo_agent_sdk::AgentState::Running),
-        of("2.1", servo_agent_sdk::AgentState::Running),
-        of("3", servo_agent_sdk::AgentState::Finished),
-        agent("4", "no definition", servo_agent_sdk::AgentState::Running),
+        of("2", servo_agent_plugin_sdk::AgentState::Running),
+        of("2.1", servo_agent_plugin_sdk::AgentState::Running),
+        of("3", servo_agent_plugin_sdk::AgentState::Finished),
+        agent(
+            "4",
+            "no definition",
+            servo_agent_plugin_sdk::AgentState::Running,
+        ),
     ]);
     let (app, _) = join(&*session, None, &[], None).await.expect("joined");
     let working = app.working.iter();

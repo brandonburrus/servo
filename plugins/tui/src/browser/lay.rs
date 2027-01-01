@@ -9,8 +9,10 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use serde::Deserialize;
 use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
-use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{ChangeStatus, FileDiff, LineCounts, PageAct, PagePart, Sheet, SnippetSpan};
+use servo_agent_plugin_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::{
+    ChangeStatus, FileDiff, LineCounts, PageAct, PagePart, Sheet, SnippetSpan,
+};
 
 use crate::changed::{Body, MOST_COLORED};
 use crate::highlight::{self, Styled};
@@ -948,7 +950,7 @@ fn uncoloured(text: &str) -> String {
 
 /// Prose of a page: spelled, with paths written from the home folder.
 fn said(text: &str) -> String {
-    spell(&servo_agent_sdk::tilde_said(text))
+    spell(&servo_agent_plugin_sdk::tilde_said(text))
 }
 
 /// A part with everything a terminal would act on spelled out. A record and an

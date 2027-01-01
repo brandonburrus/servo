@@ -1,6 +1,6 @@
 use proptest::prelude::*;
 
-use servo_agent_sdk::NAMES_IGNORE_CASE;
+use servo_agent_plugin_sdk::NAMES_IGNORE_CASE;
 
 use super::*;
 

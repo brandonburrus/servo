@@ -9,7 +9,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use servo_agent_sdk::{Denial, Error, ExecChild, ExitStatus, ProcessSignal, Signal};
+use servo_agent_plugin_sdk::{Denial, Error, ExecChild, ExitStatus, ProcessSignal, Signal};
 
 /// Ordinals handed out per guard directory.
 ///
@@ -153,7 +153,7 @@ impl Supervisor {
     }
 
     /// Signal the child's whole process group.
-    pub(crate) fn signal_group(&self, signal: Signal) -> servo_agent_sdk::Result<()> {
+    pub(crate) fn signal_group(&self, signal: Signal) -> servo_agent_plugin_sdk::Result<()> {
         self.child
             .as_ref()
             .expect("the supervisor still owns its child")
@@ -161,7 +161,7 @@ impl Supervisor {
     }
 
     /// Wait for the child to exit.
-    pub(crate) async fn wait(&mut self) -> servo_agent_sdk::Result<ExitStatus> {
+    pub(crate) async fn wait(&mut self) -> servo_agent_plugin_sdk::Result<ExitStatus> {
         self.child_mut().wait().await
     }
 
@@ -181,7 +181,7 @@ impl Supervisor {
     pub(crate) async fn stop(
         &mut self,
         grace: std::time::Duration,
-    ) -> servo_agent_sdk::Result<ExitStatus> {
+    ) -> servo_agent_plugin_sdk::Result<ExitStatus> {
         let _ = self.signal_group(Signal::Int);
         if let Ok(status) = tokio::time::timeout(grace, self.wait()).await {
             let _ = self.signal_group(Signal::Kill);
@@ -200,7 +200,7 @@ impl Supervisor {
     ///
     /// It is renamed, so there is one record at every moment, with the time that the
     /// command started.
-    pub(crate) fn move_guard(&mut self, path: &Path) -> servo_agent_sdk::Result<()> {
+    pub(crate) fn move_guard(&mut self, path: &Path) -> servo_agent_plugin_sdk::Result<()> {
         match &self.guard {
             Some(guard) => std::fs::rename(guard, path).map_err(|error| {
                 Error::Process(format!("its process record could not be moved: {error}"))

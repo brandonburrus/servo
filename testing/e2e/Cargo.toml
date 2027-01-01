@@ -21,7 +21,7 @@ path = "src/bin/program-stand-in.rs"
 async-trait.workspace = true
 servo-agent.workspace = true
 servo-agent-core = { workspace = true, features = ["otlp"] }
-servo-agent-sdk.workspace = true
+servo-agent-plugin-sdk.workspace = true
 servo-agent-fixture-plugin.workspace = true
 # Enable the explicit fixture-only secret backend constructor for `servo-fixture`.
 servo-agent-plugin-secrets = { workspace = true, features = ["fixtures"] }
@@ -42,7 +42,8 @@ agent-client-protocol-schema.workspace = true
 axum = { workspace = true, features = ["ws"] }
 futures = { workspace = true, features = ["async-await"] }
 schemars.workspace = true
-servo-agent-sdk = { workspace = true, features = ["agent"] }
+servo-agent-plugin-sdk.workspace = true
+servo-agent-sdk.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]

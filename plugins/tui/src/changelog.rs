@@ -7,9 +7,9 @@
 use std::ops::Range;
 
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
-use servo_agent_sdk::palette::Role;
-use servo_agent_sdk::protocol::rpc::{ReleaseNote, ReleaseNotes};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Role;
+use servo_agent_plugin_sdk::protocol::rpc::{ReleaseNote, ReleaseNotes};
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
     Page, PagePart, Sheet,
 };

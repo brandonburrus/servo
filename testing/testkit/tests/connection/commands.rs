@@ -1,6 +1,6 @@
 //! The progress line of a slash command, and commands that run on without a client.
 
-use servo_agent_sdk::protocol::connection::{Progress, Running};
+use servo_agent_plugin_sdk::protocol::connection::{Progress, Running};
 use tokio::sync::Notify;
 
 use super::*;

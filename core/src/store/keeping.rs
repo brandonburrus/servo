@@ -6,9 +6,9 @@
 
 use std::collections::HashMap;
 
-use servo_agent_sdk::kept::{self, KeptRequest, KeptUsage, Rounds};
-use servo_agent_sdk::usage_file::{self, SessionUsage};
-use servo_agent_sdk::{LOCKS_DIR, TurnId, resume};
+use servo_agent_plugin_sdk::kept::{self, KeptRequest, KeptUsage, Rounds};
+use servo_agent_plugin_sdk::usage_file::{self, SessionUsage};
+use servo_agent_plugin_sdk::{LOCKS_DIR, TurnId, resume};
 
 use super::*;
 use crate::metering::left_out;

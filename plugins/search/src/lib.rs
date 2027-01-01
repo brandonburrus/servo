@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     GivenAgent, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result, SessionCtx,
     SessionEndAnswer, SessionEndHook, SessionEndInput,
 };
@@ -100,7 +100,7 @@ impl Plugin for Search {
 
     #[cfg(feature = "schema")]
     fn config_schema(&self) -> Option<serde_json::Value> {
-        Some(servo_agent_sdk::settings_schema::<Settings>())
+        Some(servo_agent_plugin_sdk::settings_schema::<Settings>())
     }
 }
 

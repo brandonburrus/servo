@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel}
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use servo_agent_sdk::Command;
+use servo_agent_plugin_sdk::Command;
 
 use super::examine::Surroundings;
 use super::line::Reading;

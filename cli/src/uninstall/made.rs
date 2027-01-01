@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AUTOMATIONS_DIR, BROWSER_DIR, CACHE_DIR, CONFIG_FILE, DELETED_DIR, GRANTS_FILE, IMPORTS_FILE,
     KEPT_FILE, KEYBINDS_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, NETWORK_DENIALS_FILE,
     PACKAGE_CACHE_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR, RUN_DIR, SERVO_HOME_DIR,
@@ -257,7 +257,7 @@ fn entries(dir: &Path) -> io::Result<Vec<(String, PathBuf, bool)>> {
 
 #[cfg(test)]
 mod tests {
-    use servo_agent_sdk::{SERVO_HOME_PROTECTED, SERVO_HOME_READABLE};
+    use servo_agent_plugin_sdk::{SERVO_HOME_PROTECTED, SERVO_HOME_READABLE};
 
     use super::*;
 

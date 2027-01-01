@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     EndReason, Event, EventPayload, Input, OnAsk, QuestionOutcome, RunTerms, WorkOrigin,
 };
 
@@ -172,7 +172,7 @@ async fn a_plugin_has_news_for_the_owner() {
     top.model.tell_owner(OwnerNews::AutoMerged);
     let wanted = top.world.wanted.lock().expect("wanted").clone();
     let lines = wanted.iter().map(|(_, payload)| {
-        let owner = servo_agent_sdk::Notifications::default();
+        let owner = servo_agent_plugin_sdk::Notifications::default();
         owner.notice(payload).expect("worth one").line
     });
     assert_eq!(
@@ -242,14 +242,15 @@ async fn a_plugin_keeps_an_event_and_asks_for_the_config_only_while_the_session_
 
 /// Hands the project that `place` is in to a plugin that holds it, when one asks.
 fn can_be_held(place: &crate::Place) {
-    let make = |_| Ok(Arc::new(crate::LocalExecutor::new()) as Arc<dyn servo_agent_sdk::Executor>);
+    let make =
+        |_| Ok(Arc::new(crate::LocalExecutor::new()) as Arc<dyn servo_agent_plugin_sdk::Executor>);
     let executors = crate::HeldExecutors::new(Box::new(make), true);
     place.hold.install(executors);
 }
 
-fn hold_by(plugin: &str) -> servo_agent_sdk::HoldRequest {
+fn hold_by(plugin: &str) -> servo_agent_plugin_sdk::HoldRequest {
     let places = vec!["$SESSION/scratch".to_owned()];
-    servo_agent_sdk::HoldRequest::new(plugin, "Plan mode is on.", places)
+    servo_agent_plugin_sdk::HoldRequest::new(plugin, "Plan mode is on.", places)
 }
 
 /// The log has it, so that the session is held again when it is resumed.
@@ -300,7 +301,7 @@ async fn the_project_is_let_go_when_the_plugin_is_gone() {
 /// What it pins for a plugin takes the place of what it pinned for it before.
 #[tokio::test]
 async fn a_plugin_tells_the_model_something_that_stays() {
-    use servo_agent_sdk::Told;
+    use servo_agent_plugin_sdk::Told;
     let top = attended().await;
     let edits = || {
         let edits = top
@@ -333,7 +334,7 @@ async fn a_plugin_tells_the_model_something_that_stays() {
         .expect("told");
         eventually(|| said(text)).await;
         eventually(|| top.session.standing().finished.then_some(())).await;
-        let pins = servo_agent_sdk::plugin_pins(&edits());
+        let pins = servo_agent_plugin_sdk::plugin_pins(&edits());
         let expected = (
             said(text).expect("said"),
             "plan".to_owned(),
@@ -351,8 +352,8 @@ async fn a_plugin_tells_the_model_something_that_stays() {
 
 #[tokio::test]
 async fn a_review_is_answered_or_put_off() {
-    use servo_agent_sdk::protocol::{QuestionReview, ReviewChoice, ReviewPart, ReviewTab};
-    use servo_agent_sdk::{QuestionPage, ReviewReply};
+    use servo_agent_plugin_sdk::protocol::{QuestionReview, ReviewChoice, ReviewPart, ReviewTab};
+    use servo_agent_plugin_sdk::{QuestionPage, ReviewReply};
     let reviewed = || {
         let tab = ReviewTab::new("Plan", vec![ReviewPart::markdown("# Keep it")]);
         let answers = vec![ReviewChoice::new("approve", "Approve", "")];

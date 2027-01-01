@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AssistantBlock, ContentPart, Event, EventPayload, LogReadError, Logged, SessionId, SessionMeta,
     display_safe, split_mentions, visit_committed,
 };

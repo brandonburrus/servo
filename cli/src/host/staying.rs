@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use servo_agent_core::connection::{Attendance, Door, Left};
 use servo_agent_core::{Closer, LastTurn, OnDisconnect};
-use servo_agent_sdk::{EndReason, SessionHandle, Sessions, TurnId};
+use servo_agent_plugin_sdk::{EndReason, SessionHandle, Sessions, TurnId};
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;

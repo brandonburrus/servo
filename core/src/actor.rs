@@ -20,13 +20,13 @@ use std::task::{Context, Poll, Waker, ready};
 use async_trait::async_trait;
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use servo_agent_sdk::BackgroundEntryState;
-use servo_agent_sdk::protocol::RunningWorkflow;
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::BackgroundEntryState;
+use servo_agent_plugin_sdk::protocol::RunningWorkflow;
+use servo_agent_plugin_sdk::protocol::connection::{
     AskSession, HandoffDraft, HandoffTo, OUTPUT_PART_MOST, OutputPart, SessionAnswer, SessionReply,
     SessionWaited, TellSession, WaitForSession,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Activity, AgentInfo, AgentLoad, AnswerResult, Attachment, BTW_PURPOSE, BackgroundProcesses,
     BackgroundWakeEvent, BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec,
     ConfigApplied, ContentPart, Delivery, EndReason, Error, Event, EventPayload, EventStream,
@@ -36,12 +36,12 @@ use servo_agent_sdk::{
     SessionWait, Spawned, SpendingReport, Standing, StartRequest, TurnOutcome, Viewed, WakeTrigger,
     WatchFrom, Watched, Withdrawal, display_safe,
 };
-use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
+use servo_agent_plugin_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
-use servo_agent_sdk::{ApprovalDecision, ApprovalId, ApprovalReport};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{ApprovalDecision, ApprovalId, ApprovalReport};
+use servo_agent_plugin_sdk::{
     GlobCheck, GrantDecision, GrantId, PermissionAnswer, PermissionCheck, PermissionId,
     PermissionMode, PermissionPattern, PermissionReport,
 };
@@ -115,7 +115,7 @@ enum Call {
     },
     /// Rebuild config, plugins, and wiring; refused while a turn runs.
     Reload {
-        reply: oneshot::Sender<Result<servo_agent_sdk::ReloadReport>>,
+        reply: oneshot::Sender<Result<servo_agent_plugin_sdk::ReloadReport>>,
     },
     /// Do the same now, or when the turn that runs is over.
     Apply {
@@ -812,7 +812,7 @@ impl SessionRef for Driven {
         self.hosted.hooks_active(plugin)
     }
 
-    fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
+    fn sandbox(&self) -> Option<servo_agent_plugin_sdk::SandboxPosture> {
         self.hosted.sandbox()
     }
 
@@ -820,11 +820,11 @@ impl SessionRef for Driven {
         self.hosted.is_offline()
     }
 
-    fn assignment(&self) -> Option<servo_agent_sdk::Assignment> {
+    fn assignment(&self) -> Option<servo_agent_plugin_sdk::Assignment> {
         self.hosted.assignment()
     }
 
-    fn automation(&self) -> Option<servo_agent_sdk::AutomationRun> {
+    fn automation(&self) -> Option<servo_agent_plugin_sdk::AutomationRun> {
         self.hosted.automation()
     }
 
@@ -836,7 +836,7 @@ impl SessionRef for Driven {
         self.hosted.read_denied()
     }
 
-    fn background(&self) -> Option<Arc<dyn servo_agent_sdk::BackgroundProcesses>> {
+    fn background(&self) -> Option<Arc<dyn servo_agent_plugin_sdk::BackgroundProcesses>> {
         self.hosted.background()
     }
 
@@ -994,7 +994,7 @@ fn check_from(input: &Input) -> Result<()> {
         return Ok(());
     };
     check_outside_name(from)?;
-    if servo_agent_sdk::sending_session(from).is_some() {
+    if servo_agent_plugin_sdk::sending_session(from).is_some() {
         return Err(Error::Invalid(
             "text from another session comes by `session send`".to_owned(),
         ));
@@ -1131,7 +1131,7 @@ impl Driven {
     /// from reading something. An error when it could quote that.
     fn reply_to(
         &self,
-        closed: &servo_agent_sdk::protocol::connection::ReadLimits,
+        closed: &servo_agent_plugin_sdk::protocol::connection::ReadLimits,
         text: &str,
         message_limit: u64,
     ) -> Result<SessionReply> {
@@ -1241,7 +1241,7 @@ impl Driven {
 
 #[async_trait]
 impl SessionOps for Driven {
-    async fn models(&self, refresh: bool) -> Result<servo_agent_sdk::ModelOffers> {
+    async fn models(&self, refresh: bool) -> Result<servo_agent_plugin_sdk::ModelOffers> {
         reached_itself(&self.hosted.id())?;
         let (reply, answer) = oneshot::channel();
         if self.calls.send(Call::Offers { reply }).is_err() {
@@ -1254,19 +1254,19 @@ impl SessionOps for Driven {
 
     async fn fire_hook(
         &self,
-        payload: servo_agent_sdk::HookPayload,
-    ) -> servo_agent_sdk::HookOutcome {
+        payload: servo_agent_plugin_sdk::HookPayload,
+    ) -> servo_agent_plugin_sdk::HookOutcome {
         self.hosted.fire_hook(payload).await
     }
 
-    fn plugin_ctx(&self, plugin: &str) -> Option<servo_agent_sdk::SessionCtx> {
+    fn plugin_ctx(&self, plugin: &str) -> Option<servo_agent_plugin_sdk::SessionCtx> {
         self.hosted.plugin_ctx(plugin)
     }
 
     async fn elicit(
         &self,
-        request: servo_agent_sdk::ElicitationRequest,
-    ) -> servo_agent_sdk::ElicitationOutcome {
+        request: servo_agent_plugin_sdk::ElicitationRequest,
+    ) -> servo_agent_plugin_sdk::ElicitationOutcome {
         self.hosted.elicit(request).await
     }
 
@@ -1274,7 +1274,7 @@ impl SessionOps for Driven {
         &self,
         ports: &[u16],
         command: &str,
-        call_id: Option<&servo_agent_sdk::CallId>,
+        call_id: Option<&servo_agent_plugin_sdk::CallId>,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<Vec<u16>> {
         self.hosted
@@ -1284,14 +1284,14 @@ impl SessionOps for Driven {
 
     async fn ask_browser(
         &self,
-        wants: servo_agent_sdk::GrantRequest,
-        call_id: Option<&servo_agent_sdk::CallId>,
+        wants: servo_agent_plugin_sdk::GrantRequest,
+        call_id: Option<&servo_agent_plugin_sdk::CallId>,
         cancel: &tokio_util::sync::CancellationToken,
-    ) -> Result<servo_agent_sdk::BrowserAllowed> {
+    ) -> Result<servo_agent_plugin_sdk::BrowserAllowed> {
         self.hosted.ask_browser(wants, call_id, cancel).await
     }
 
-    fn tell_owner(&self, news: servo_agent_sdk::OwnerNews) {
+    fn tell_owner(&self, news: servo_agent_plugin_sdk::OwnerNews) {
         self.hosted.tell_owner(news);
     }
 
@@ -1299,7 +1299,7 @@ impl SessionOps for Driven {
         self.hosted.goes_on()
     }
 
-    fn stay_open(&self) -> Option<servo_agent_sdk::StayOpen> {
+    fn stay_open(&self) -> Option<servo_agent_plugin_sdk::StayOpen> {
         self.hosted.stay_open()
     }
 
@@ -1315,14 +1315,14 @@ impl SessionOps for Driven {
         self.hosted.host_job(job).await
     }
 
-    async fn start_turn(&self, turn: servo_agent_sdk::OwnTurn) -> Result<TurnId> {
+    async fn start_turn(&self, turn: servo_agent_plugin_sdk::OwnTurn) -> Result<TurnId> {
         self.hosted.start_turn(turn).await
     }
 
     async fn ask_owner(
         &self,
-        question: servo_agent_sdk::QuestionRequest,
-    ) -> Result<Option<servo_agent_sdk::QuestionReply>> {
+        question: servo_agent_plugin_sdk::QuestionRequest,
+    ) -> Result<Option<servo_agent_plugin_sdk::QuestionReply>> {
         self.hosted.ask_owner(question).await
     }
 
@@ -1347,16 +1347,16 @@ impl SessionOps for Driven {
 
     fn own_model(
         &self,
-        choice: &servo_agent_sdk::OwnChoice,
-    ) -> Result<Arc<dyn servo_agent_sdk::OwnModel>> {
+        choice: &servo_agent_plugin_sdk::OwnChoice,
+    ) -> Result<Arc<dyn servo_agent_plugin_sdk::OwnModel>> {
         self.hosted.own_model(choice)
     }
 
-    fn other_sessions(&self) -> Result<Arc<dyn servo_agent_sdk::OtherSessions>> {
+    fn other_sessions(&self) -> Result<Arc<dyn servo_agent_plugin_sdk::OtherSessions>> {
         self.hosted.other_sessions()
     }
 
-    fn past_sessions(&self) -> Result<Arc<dyn servo_agent_sdk::PastSessions>> {
+    fn past_sessions(&self) -> Result<Arc<dyn servo_agent_plugin_sdk::PastSessions>> {
         self.hosted.past_sessions()
     }
 
@@ -1368,7 +1368,7 @@ impl SessionOps for Driven {
         self.hosted.stop_job(id, by_owner).await
     }
 
-    fn tell_model(&self, told: servo_agent_sdk::Told) -> Result<()> {
+    fn tell_model(&self, told: servo_agent_plugin_sdk::Told) -> Result<()> {
         self.hosted.tell_model(told)
     }
 
@@ -1384,21 +1384,21 @@ impl SessionOps for Driven {
         self.hosted.run_line(line, cancel).await
     }
 
-    async fn start_worktree(&self, label: &str) -> Result<servo_agent_sdk::SharedWorktree> {
+    async fn start_worktree(&self, label: &str) -> Result<servo_agent_plugin_sdk::SharedWorktree> {
         self.hosted.start_worktree(label).await
     }
 
     async fn end_worktree(
         &self,
-        worktree: &servo_agent_sdk::protocol::AgentWorktree,
-    ) -> servo_agent_sdk::WorktreeLeft {
+        worktree: &servo_agent_plugin_sdk::protocol::AgentWorktree,
+    ) -> servo_agent_plugin_sdk::WorktreeLeft {
         self.hosted.end_worktree(worktree).await
     }
 
     async fn allow_start(
         &self,
         start: StartRequest,
-        call_id: Option<&servo_agent_sdk::CallId>,
+        call_id: Option<&servo_agent_plugin_sdk::CallId>,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<()> {
         self.hosted.allow_start(start, call_id, cancel).await
@@ -1422,8 +1422,8 @@ impl SessionOps for Driven {
 
     async fn hold_project(
         &self,
-        request: servo_agent_sdk::HoldRequest,
-    ) -> Result<servo_agent_sdk::ProjectHold> {
+        request: servo_agent_plugin_sdk::HoldRequest,
+    ) -> Result<servo_agent_plugin_sdk::ProjectHold> {
         self.hosted.hold_project(request).await
     }
 
@@ -1431,7 +1431,7 @@ impl SessionOps for Driven {
         self.hosted.release_project(plugin)
     }
 
-    fn project_hold(&self) -> Option<servo_agent_sdk::ProjectHold> {
+    fn project_hold(&self) -> Option<servo_agent_plugin_sdk::ProjectHold> {
         self.hosted.project_hold()
     }
 
@@ -1439,7 +1439,7 @@ impl SessionOps for Driven {
         self.hosted.only_command()
     }
 
-    fn work_origin(&self) -> Option<servo_agent_sdk::WorkOrigin> {
+    fn work_origin(&self) -> Option<servo_agent_plugin_sdk::WorkOrigin> {
         self.hosted.work_origin()
     }
 
@@ -1447,23 +1447,31 @@ impl SessionOps for Driven {
         self.hosted.allowed_by_name(argv)
     }
 
-    async fn record_take(&self, take: servo_agent_sdk::ForkTake) -> Result<()> {
+    async fn record_take(&self, take: servo_agent_plugin_sdk::ForkTake) -> Result<()> {
         self.hosted.record_take(take).await
     }
 
-    async fn context(&self) -> Result<servo_agent_sdk::ContextInfo> {
+    async fn context(&self) -> Result<servo_agent_plugin_sdk::ContextInfo> {
         self.hosted.context().await
     }
 
-    async fn edit_context(&self, edit: servo_agent_sdk::ContextEdit) -> Result<()> {
+    async fn edit_context(&self, edit: servo_agent_plugin_sdk::ContextEdit) -> Result<()> {
         self.hosted.edit_context(edit).await
     }
 
-    async fn warn_owner(&self, code: &str, warning: &servo_agent_sdk::Warning) -> Result<()> {
+    async fn warn_owner(
+        &self,
+        code: &str,
+        warning: &servo_agent_plugin_sdk::Warning,
+    ) -> Result<()> {
         self.hosted.warn_owner(code, warning).await
     }
 
-    async fn log_warning(&self, code: &str, warning: &servo_agent_sdk::Warning) -> Result<()> {
+    async fn log_warning(
+        &self,
+        code: &str,
+        warning: &servo_agent_plugin_sdk::Warning,
+    ) -> Result<()> {
         self.hosted.log_warning(code, warning).await
     }
 
@@ -1473,22 +1481,22 @@ impl SessionOps for Driven {
         self.hosted.rename(title).await
     }
 
-    async fn context_text(&self, ids: &[servo_agent_sdk::MsgId]) -> Result<String> {
+    async fn context_text(&self, ids: &[servo_agent_plugin_sdk::MsgId]) -> Result<String> {
         self.hosted.context_text(ids).await
     }
 
     async fn ask_summarizer(
         &self,
-        request: servo_agent_sdk::SummarizerRequest,
-    ) -> Result<servo_agent_sdk::SummarizerReply> {
+        request: servo_agent_plugin_sdk::SummarizerRequest,
+    ) -> Result<servo_agent_plugin_sdk::SummarizerReply> {
         self.hosted.ask_summarizer(request).await
     }
 
-    async fn complete(&self, typed: &str) -> Result<servo_agent_sdk::Completions> {
+    async fn complete(&self, typed: &str) -> Result<servo_agent_plugin_sdk::Completions> {
         Ok(self.names.complete(typed).await)
     }
 
-    async fn complete_reference(&self, typed: &str) -> Result<servo_agent_sdk::Completions> {
+    async fn complete_reference(&self, typed: &str) -> Result<servo_agent_plugin_sdk::Completions> {
         Ok(self.names.sources.complete_reference(typed).await)
     }
 
@@ -1496,11 +1504,11 @@ impl SessionOps for Driven {
         &self,
         typed: &str,
         all: bool,
-    ) -> Result<servo_agent_sdk::Completions> {
+    ) -> Result<servo_agent_plugin_sdk::Completions> {
         // One that takes no part in this has none that could be named.
         match self.hosted.other_sessions() {
             Ok(others) => others.complete(typed, all).await,
-            Err(_) => Ok(servo_agent_sdk::Completions::default().with_absent(true)),
+            Err(_) => Ok(servo_agent_plugin_sdk::Completions::default().with_absent(true)),
         }
     }
 }
@@ -1639,7 +1647,7 @@ impl SessionDriver for Driven {
 
     // The same published cell as the context: what the next request carries is
     // read, not asked for, so it answers while a turn runs.
-    async fn system_prompt(&self) -> Result<servo_agent_sdk::PromptReport> {
+    async fn system_prompt(&self) -> Result<servo_agent_plugin_sdk::PromptReport> {
         self.published.prompt().ok_or_else(|| {
             Error::Other("the session has not published its system prompt".to_owned())
         })
@@ -1647,7 +1655,7 @@ impl SessionDriver for Driven {
 
     // From the committed events the fanout keeps and the log on disk, never from the
     // session the turn that is running owns, so it answers while a turn runs.
-    async fn inspect(&self) -> Result<servo_agent_sdk::Inspection> {
+    async fn inspect(&self) -> Result<servo_agent_plugin_sdk::Inspection> {
         let Some(fanout) = &self.fanout else {
             return Err(Error::Other(
                 "this session handle cannot be inspected".to_owned(),
@@ -1907,7 +1915,7 @@ impl SessionDriver for Driven {
         answer.await.map_err(|_| gone(&"the session"))?
     }
 
-    async fn reload(&self) -> Result<servo_agent_sdk::ReloadReport> {
+    async fn reload(&self) -> Result<servo_agent_plugin_sdk::ReloadReport> {
         reached_itself(&self.hosted.id())?;
         if self.idle.busy() > 0 {
             return Err(Error::Invalid(
@@ -3334,7 +3342,7 @@ async fn run(
             // went wrong. The warning goes to the log and to whoever is reading.
             session
                 .emitter()
-                .commit(servo_agent_sdk::CommittedPayload::Warning {
+                .commit(servo_agent_plugin_sdk::CommittedPayload::Warning {
                     code: "turn.failed".to_owned(),
                     message: error.to_string(),
                     hint: Some(

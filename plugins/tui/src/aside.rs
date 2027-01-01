@@ -20,8 +20,8 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
-use servo_agent_sdk::Result;
-use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::Result;
+use servo_agent_plugin_sdk::palette::{Palette, Role};
 
 use crate::commands::SIDE_QUESTION;
 use crate::frontend::route;
@@ -262,7 +262,7 @@ impl Aside {
     pub(crate) fn answer(&mut self, reply: Result<String>) {
         self.state = match reply {
             Ok(text) => State::Answered(text),
-            Err(error) => match servo_agent_sdk::SecretError::try_from(error) {
+            Err(error) => match servo_agent_plugin_sdk::SecretError::try_from(error) {
                 Ok(secret) => State::Failed {
                     problem: secret.problem,
                     hint: secret.hint,

@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use servo_agent_sdk::{HelpEntry, SessionId};
+use servo_agent_plugin_sdk::{HelpEntry, SessionId};
 
 use crate::app::App;
 use crate::words::Words;

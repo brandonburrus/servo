@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::{AutoMergeFacts, CommandFacts, CommandNews, WhoMerges};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{AutoMergeFacts, CommandFacts, CommandNews, WhoMerges};
+use servo_agent_plugin_sdk::{
     CommandActivity, CommandDoc, Completion, ConfigAdmin, FrontendServices, GitHubNeed,
     GitHubReader, GitHubRepository, NoticeKind, Page, PageAnswer, PickItem, Result, SessionHandle,
     SlashCommand,

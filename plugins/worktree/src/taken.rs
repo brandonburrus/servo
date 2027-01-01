@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::{
     Result, SessionCtx, UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch,
 };
 
@@ -107,8 +107,8 @@ pub(crate) struct Tell;
 
 #[async_trait]
 impl UserMessageHook for Tell {
-    fn fault_policy(&self) -> servo_agent_sdk::FaultPolicy {
-        servo_agent_sdk::FaultPolicy::FailOpen
+    fn fault_policy(&self) -> servo_agent_plugin_sdk::FaultPolicy {
+        servo_agent_plugin_sdk::FaultPolicy::FailOpen
     }
 
     async fn call(&self, input: UserMessageInput, ctx: &SessionCtx) -> Result<UserMessageAnswer> {

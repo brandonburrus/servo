@@ -1,6 +1,6 @@
 use super::*;
 use crate::testing::{Project, SECRET, Shape};
-use servo_agent_sdk::{BashCall, BashOutput, CallId, HookPoint};
+use servo_agent_plugin_sdk::{BashCall, BashOutput, CallId, HookPoint};
 
 fn labels(project: &Project) -> Vec<String> {
     project.rows().into_iter().map(|row| row.label).collect()
@@ -616,8 +616,8 @@ async fn the_end_of_a_turn_holds_nobody_up_and_whoever_reads_it_waits() {
     let kept = project.plugin_dir().join("repo/refs/servo/turn-end");
     let ctx = project.ctx();
     let input = TurnEndInput::new(
-        servo_agent_sdk::TurnId::from("turn_1"),
-        servo_agent_sdk::TurnReason::Completed,
+        servo_agent_plugin_sdk::TurnId::from("turn_1"),
+        servo_agent_plugin_sdk::TurnReason::Completed,
     );
     let shared = Arc::new(Shared::new(Settings::default()));
     // Nothing else runs on this thread until something waits.

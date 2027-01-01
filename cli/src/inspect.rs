@@ -5,7 +5,7 @@
 //! because the schema is not in the prompt's budget: it travels beside the
 //! prompt on every request, and it is the largest single thing a session sends.
 
-use servo_agent_sdk::json::sorted;
+use servo_agent_plugin_sdk::json::sorted;
 use std::fmt::Write as _;
 use std::io::IsTerminal as _;
 
@@ -13,8 +13,8 @@ use servo_agent_core::{
     BASE_PROMPT_MAX_TOKENS, IndexEntry, Prompt, Replay, ReplayError, ResponseError, SessionStore,
     StoredReply, estimate_tokens, replay, response as read_response,
 };
-use servo_agent_sdk::palette::Role;
-use servo_agent_sdk::{PromptSection, SessionId, ToolDefinition};
+use servo_agent_plugin_sdk::palette::Role;
+use servo_agent_plugin_sdk::{PromptSection, SessionId, ToolDefinition};
 
 use crate::args::Fail;
 use crate::out::Out;

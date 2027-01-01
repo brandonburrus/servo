@@ -3,8 +3,8 @@ use std::time::Duration;
 use crossterm::event::{KeyCode, KeyModifiers, MouseEventKind};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::palette::{Palette, Theme};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::{Palette, Theme};
+use servo_agent_plugin_sdk::{
     Estimated, ModelNames, SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind,
     SpendingMessage, SpendingSession, Usage,
 };

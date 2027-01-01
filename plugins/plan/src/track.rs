@@ -10,9 +10,11 @@ mod work;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::protocol::{CommandFacts, CommandNews, PlanFacts, PlanState, QuestionReview};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::protocol::{
+    CommandFacts, CommandNews, PlanFacts, PlanState, QuestionReview,
+};
+use servo_agent_plugin_sdk::{
     AgentState, BackgroundKind, ContextEdit, HoldRequest, MsgId, NoticeKind, PlanGoals, PlanNote,
     SESSION_PLAN_DIR, ServiceHandle, SessionCtx, SessionId, SessionOps, TurnId,
 };
@@ -519,7 +521,7 @@ async fn pins(session: &dyn SessionOps) -> Vec<(MsgId, String)> {
     let Ok(context) = session.context().await else {
         return Vec::new();
     };
-    let pins = servo_agent_sdk::plugin_pins(&context.edits).into_iter();
+    let pins = servo_agent_plugin_sdk::plugin_pins(&context.edits).into_iter();
     pins.filter(|(_, plugin, _)| plugin == ID)
         .map(|(id, _, says)| (id, says))
         .collect()

@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_sdk::SettingsLayer;
+use servo_agent_plugin_sdk::SettingsLayer;
 
 fn parse(entry: Value) -> Result<ServerDef, McpError> {
     parse_server("github", &entry, "config.json")
@@ -606,7 +606,7 @@ fn a_cwd_must_be_a_non_empty_string_and_stdio_only() {
     }
 }
 
-fn hosted(layers: Vec<SettingsLayer>, host: servo_agent_sdk::HostContext) -> Resolved {
+fn hosted(layers: Vec<SettingsLayer>, host: servo_agent_plugin_sdk::HostContext) -> Resolved {
     let config = PluginConfig::new(Map::new())
         .with_extension(layers)
         .with_host(host);
@@ -630,7 +630,7 @@ fn user_scope_gets_one_neutral_cwd_from_the_host_and_project_scope_gets_none() {
 
     let with_servo_home = hosted(
         layers.clone(),
-        servo_agent_sdk::HostContext::new()
+        servo_agent_plugin_sdk::HostContext::new()
             .with_home("/home/me")
             .with_servo_home("/custom/servo"),
     );
@@ -642,14 +642,14 @@ fn user_scope_gets_one_neutral_cwd_from_the_host_and_project_scope_gets_none() {
 
     let with_home = hosted(
         layers.clone(),
-        servo_agent_sdk::HostContext::new().with_home("/home/me"),
+        servo_agent_plugin_sdk::HostContext::new().with_home("/home/me"),
     );
     assert_eq!(
         with_home.servers["global"].default_cwd.as_deref(),
         Some(Path::new("/home/me/.servo"))
     );
 
-    let without_a_home = hosted(layers, servo_agent_sdk::HostContext::new());
+    let without_a_home = hosted(layers, servo_agent_plugin_sdk::HostContext::new());
     assert_eq!(without_a_home.servers["global"].default_cwd, None);
 }
 
@@ -661,7 +661,7 @@ fn a_project_root_travels_with_the_resolution() {
             "/repo/.servo.json",
             json!({ "servers": { "local": { "command": "l" } } }),
         )])
-        .with_host(servo_agent_sdk::HostContext::new().with_project("/repo", true));
+        .with_host(servo_agent_plugin_sdk::HostContext::new().with_project("/repo", true));
     assert_eq!(
         resolve(&config).expect("resolves").project_root.as_deref(),
         Some(Path::new("/repo"))
@@ -685,7 +685,7 @@ fn relative_commands_and_cwds_anchor_to_the_defining_file_but_bare_commands_do_n
                     "parent": { "command": "../tools/server", "cwd": "../other" }
                 } }),
         )],
-        servo_agent_sdk::HostContext::new(),
+        servo_agent_plugin_sdk::HostContext::new(),
     );
     assert!(
         matches!(&resolved.servers["script"].def.transport,
@@ -795,7 +795,7 @@ fn project_servers_resolve_unapproved_until_the_exact_definition_is_approved() {
             json!({ "servers": { "local": { "command": "l" } } }),
         ),
     ];
-    let resolve_with = |host: servo_agent_sdk::HostContext| {
+    let resolve_with = |host: servo_agent_plugin_sdk::HostContext| {
         resolve(
             &PluginConfig::new(Map::new())
                 .with_extension(layers.clone())
@@ -803,33 +803,37 @@ fn project_servers_resolve_unapproved_until_the_exact_definition_is_approved() {
         )
         .expect("resolves")
     };
-    let untrusted = resolve_with(servo_agent_sdk::HostContext::new());
+    let untrusted = resolve_with(servo_agent_plugin_sdk::HostContext::new());
     assert!(untrusted.servers["global"].approved);
     assert!(!untrusted.servers["local"].approved);
     let digest = untrusted.servers["local"].def.definition_sha256();
 
-    let trusted = servo_agent_sdk::HostContext::new().with_project("/repo", true);
+    let trusted = servo_agent_plugin_sdk::HostContext::new().with_project("/repo", true);
     let unapproved = resolve_with(trusted.clone());
     assert!(!unapproved.servers["local"].approved);
 
     let approved = resolve_with(trusted.clone().with_approval(
-        servo_agent_sdk::ProjectApproval::new("mcp", "local", digest.clone()),
+        servo_agent_plugin_sdk::ProjectApproval::new("mcp", "local", digest.clone()),
     ));
     assert!(approved.servers["local"].approved);
 
     let wrong_digest = resolve_with(trusted.clone().with_approval(
-        servo_agent_sdk::ProjectApproval::new("mcp", "local", Sha256Hex::new("0".repeat(64))),
+        servo_agent_plugin_sdk::ProjectApproval::new(
+            "mcp",
+            "local",
+            Sha256Hex::new("0".repeat(64)),
+        ),
     ));
     assert!(!wrong_digest.servers["local"].approved);
 
     let wrong_plugin = resolve_with(trusted.clone().with_approval(
-        servo_agent_sdk::ProjectApproval::new("skills", "local", digest.clone()),
+        servo_agent_plugin_sdk::ProjectApproval::new("skills", "local", digest.clone()),
     ));
     assert!(!wrong_plugin.servers["local"].approved);
 
-    let wrong_name = resolve_with(trusted.with_approval(servo_agent_sdk::ProjectApproval::new(
-        "mcp", "other", digest,
-    )));
+    let wrong_name = resolve_with(trusted.with_approval(
+        servo_agent_plugin_sdk::ProjectApproval::new("mcp", "other", digest),
+    ));
     assert!(!wrong_name.servers["local"].approved);
 }
 
@@ -837,7 +841,7 @@ fn project_servers_resolve_unapproved_until_the_exact_definition_is_approved() {
 fn a_stand_in_layer_with_no_file_parent_leaves_relative_paths_alone() {
     let settings = json!({ "servers": { "github": { "command": "./bin/server", "cwd": "work" } } });
     let config = PluginConfig::new(settings.as_object().cloned().unwrap())
-        .with_host(servo_agent_sdk::HostContext::new().with_home("/home/me"));
+        .with_host(servo_agent_plugin_sdk::HostContext::new().with_home("/home/me"));
     let resolved = resolve(&config).expect("resolves");
     assert!(
         matches!(&resolved.servers["github"].def.transport,
@@ -855,7 +859,7 @@ fn a_stand_in_layer_with_no_file_parent_leaves_relative_paths_alone() {
 #[test]
 fn an_approval_inherited_from_the_main_checkout_covers_relative_paths() {
     let settings = json!({ "servers": { "local": { "command": "./bin/server", "cwd": "work" } } });
-    let resolve_in = |root: &str, host: servo_agent_sdk::HostContext| {
+    let resolve_in = |root: &str, host: servo_agent_plugin_sdk::HostContext| {
         let layers = vec![layer(
             ConfigScope::Project,
             &format!("{root}/.servo.json"),
@@ -868,11 +872,11 @@ fn an_approval_inherited_from_the_main_checkout_covers_relative_paths() {
         )
         .expect("resolves")
     };
-    let trusted = |root: &str| servo_agent_sdk::HostContext::new().with_project(root, true);
+    let trusted = |root: &str| servo_agent_plugin_sdk::HostContext::new().with_project(root, true);
     let digest = resolve_in("/main", trusted("/main")).servers["local"]
         .def
         .definition_sha256();
-    let given = servo_agent_sdk::ProjectApproval::new("mcp", "local", digest);
+    let given = servo_agent_plugin_sdk::ProjectApproval::new("mcp", "local", digest);
 
     let inherited = resolve_in(
         "/worktree",
@@ -896,7 +900,7 @@ fn an_approval_inherited_from_the_main_checkout_covers_relative_paths() {
 
     let untrusted = resolve_in(
         "/worktree",
-        servo_agent_sdk::HostContext::new()
+        servo_agent_plugin_sdk::HostContext::new()
             .with_project("/worktree", false)
             .with_approval(given.given_in("/main")),
     );

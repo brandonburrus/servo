@@ -10,7 +10,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Command, PathPlaces, PermissionAccess, PermissionCause, PermissionCheck, PermissionCheckPart,
     PermissionMode, PermissionModeSource, PermissionVerdict,
 };

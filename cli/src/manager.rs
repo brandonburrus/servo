@@ -17,7 +17,7 @@ use servo_agent_core::{
     PendingSearch, ProjectConfigPolicy, ProjectWalk, SessionStore, Started, StoreError, StoredLog,
     is_in_chats,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ConfigAdmin, CreateOpts, EndReason, Error, FileDiff, ForkChanges, ForkOpts, ForkStart, Forked,
     HookPayload, ListFilter, Listing, ModelNames, OpenOptions, Opened, PermissionMode,
     PermissionModeSource, Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment,
@@ -26,7 +26,7 @@ use servo_agent_sdk::{
     StartupStep, StatusContribution, Taken, ThemeAdmin, TurnHold, WorktreeAdmin, WorktreeChoice,
     WorktreeRemoved, WorktreeSource,
 };
-use servo_agent_sdk::{SessionId, SessionMeta, Warning};
+use servo_agent_plugin_sdk::{SessionId, SessionMeta, Warning};
 use tokio::task::JoinHandle;
 
 use crate::agent::RunAs;
@@ -205,8 +205,8 @@ fn listing(listed: servo_agent_core::Listed, limit: usize) -> Listing {
     entries.truncate(limit);
     let warnings = sessions::skipped_warnings(&listed.skipped);
     let unread = listed.skipped.into_iter();
-    let unread =
-        unread.map(|skipped| servo_agent_sdk::Skipped::new(skipped.id, skipped.error.to_string()));
+    let unread = unread
+        .map(|skipped| servo_agent_plugin_sdk::Skipped::new(skipped.id, skipped.error.to_string()));
     Listing::default()
         .with_entries(entries)
         .with_unread(unread.collect())
@@ -748,7 +748,7 @@ impl Manager {
         session: Option<&Arc<dyn SessionHandle>>,
         name: &str,
         enabled: bool,
-    ) -> Result<servo_agent_sdk::PluginToggle> {
+    ) -> Result<servo_agent_plugin_sdk::PluginToggle> {
         self.toggle(session, name, enabled).map_err(failed)
     }
 
@@ -759,7 +759,7 @@ impl Manager {
         session: Option<&Arc<dyn SessionHandle>>,
         name: &str,
         enabled: bool,
-    ) -> std::result::Result<servo_agent_sdk::PluginToggle, Fail> {
+    ) -> std::result::Result<servo_agent_plugin_sdk::PluginToggle, Fail> {
         // An edit is one that whatever opens next has to see.
         self.take_startup();
         let Uses {
@@ -898,9 +898,9 @@ impl Manager {
         session: Option<&Arc<dyn SessionHandle>>,
         write: impl FnOnce(
             &servo_agent_core::Sources,
-            &dyn Fn(&str, bool) -> std::result::Result<servo_agent_sdk::PluginToggle, Fail>,
-        ) -> std::result::Result<servo_agent_sdk::ConfigChange, Fail>,
-    ) -> Result<servo_agent_sdk::ConfigChange> {
+            &dyn Fn(&str, bool) -> std::result::Result<servo_agent_plugin_sdk::PluginToggle, Fail>,
+        ) -> std::result::Result<servo_agent_plugin_sdk::ConfigChange, Fail>,
+    ) -> Result<servo_agent_plugin_sdk::ConfigChange> {
         // An edit is one that whatever opens next has to see.
         self.take_startup();
         let sources = self.user_sources().with_walk(self.seen());
@@ -1752,35 +1752,35 @@ impl SessionSurfaces for Manager {
     fn auto_merge(
         &self,
         session: &Arc<dyn SessionHandle>,
-    ) -> Option<Arc<dyn servo_agent_sdk::AutoMerge>> {
+    ) -> Option<Arc<dyn servo_agent_plugin_sdk::AutoMerge>> {
         self.installed(session, |installed| installed.auto_merge.clone())?
     }
 
     fn jobs(
         &self,
         session: &Arc<dyn SessionHandle>,
-    ) -> Option<Arc<dyn servo_agent_sdk::SessionJobs>> {
+    ) -> Option<Arc<dyn servo_agent_plugin_sdk::SessionJobs>> {
         self.installed(session, |installed| installed.jobs.clone())?
     }
 
     fn workflows(
         &self,
         session: &Arc<dyn SessionHandle>,
-    ) -> Option<Arc<dyn servo_agent_sdk::SessionWorkflows>> {
+    ) -> Option<Arc<dyn servo_agent_plugin_sdk::SessionWorkflows>> {
         self.installed(session, |installed| installed.workflows.clone())?
     }
 
     fn widgets(
         &self,
         session: &Arc<dyn SessionHandle>,
-    ) -> Option<Arc<dyn servo_agent_sdk::Widgets>> {
+    ) -> Option<Arc<dyn servo_agent_plugin_sdk::Widgets>> {
         self.installed(session, |installed| installed.widgets.clone())?
     }
 
     fn dictations(
         &self,
         session: &Arc<dyn SessionHandle>,
-    ) -> Option<Vec<Arc<dyn servo_agent_sdk::Dictation>>> {
+    ) -> Option<Vec<Arc<dyn servo_agent_plugin_sdk::Dictation>>> {
         self.installed(session, |installed| installed.dictations.clone())
     }
 }
@@ -1795,7 +1795,7 @@ struct Uses {
 
 #[async_trait]
 impl PluginAdmin for Manager {
-    async fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
+    async fn plugins(&self) -> Result<Vec<servo_agent_plugin_sdk::PluginListing>> {
         self.on_blocking_pool("the plugin listing", |manager| {
             let folder = manager.surface_dir();
             let sources = app::sources_at(folder.as_deref(), manager.policy(), manager.given())
@@ -1812,7 +1812,7 @@ impl PluginAdmin for Manager {
     async fn plugins_for_session(
         &self,
         session: &Arc<dyn SessionHandle>,
-    ) -> Result<Vec<servo_agent_sdk::PluginListing>> {
+    ) -> Result<Vec<servo_agent_plugin_sdk::PluginListing>> {
         let session = Arc::clone(session);
         self.on_blocking_pool("the plugin listing", move |manager| {
             let uses = manager.uses(Some(&session)).map_err(failed)?;
@@ -1830,7 +1830,7 @@ impl PluginAdmin for Manager {
         &self,
         name: &str,
         enabled: bool,
-    ) -> Result<servo_agent_sdk::PluginToggle> {
+    ) -> Result<servo_agent_plugin_sdk::PluginToggle> {
         let name = name.to_owned();
         self.on_blocking_pool("the plugin change", move |manager| {
             manager.toggle_plugin(None, &name, enabled)
@@ -1843,7 +1843,7 @@ impl PluginAdmin for Manager {
         session: &Arc<dyn SessionHandle>,
         name: &str,
         enabled: bool,
-    ) -> Result<servo_agent_sdk::PluginToggle> {
+    ) -> Result<servo_agent_plugin_sdk::PluginToggle> {
         let (session, name) = (Arc::clone(session), name.to_owned());
         self.on_blocking_pool("the plugin change", move |manager| {
             manager.toggle_plugin(Some(&session), &name, enabled)
@@ -1853,8 +1853,8 @@ impl PluginAdmin for Manager {
 
     async fn edit_plugin_setting(
         &self,
-        edit: &servo_agent_sdk::SettingEdit,
-    ) -> Result<servo_agent_sdk::SettingEditReport> {
+        edit: &servo_agent_plugin_sdk::SettingEdit,
+    ) -> Result<servo_agent_plugin_sdk::SettingEditReport> {
         let edit = edit.clone();
         if edit.keep_trust {
             for_a_person("a project's trust is not renewed")?;
@@ -1876,7 +1876,7 @@ impl PluginAdmin for Manager {
         &self,
         plugin: &str,
         name: &str,
-        definition: &servo_agent_sdk::Sha256Hex,
+        definition: &servo_agent_plugin_sdk::Sha256Hex,
     ) -> Result<()> {
         for_a_person("nothing is approved")?;
         let (plugin, name) = (plugin.to_owned(), name.to_owned());
@@ -1895,7 +1895,7 @@ impl PluginAdmin for Manager {
         .await
     }
 
-    fn packages(&self) -> Option<Arc<dyn servo_agent_sdk::packages::PackageAdmin>> {
+    fn packages(&self) -> Option<Arc<dyn servo_agent_plugin_sdk::packages::PackageAdmin>> {
         for_a_person("no Agent Plugin is changed").ok()?;
         Some(Arc::new(Owned::new(self.user_sources())))
     }
@@ -1913,7 +1913,7 @@ pub(crate) fn for_a_person(what: &str) -> Result<()> {
 
 #[async_trait]
 impl ConfigAdmin for Manager {
-    async fn config_list(&self) -> Result<Vec<servo_agent_sdk::ConfigEntry>> {
+    async fn config_list(&self) -> Result<Vec<servo_agent_plugin_sdk::ConfigEntry>> {
         self.on_blocking_pool("the config listing", |manager| {
             let sources = manager.config_sources().map_err(failed)?;
             config::entries(&sources).map_err(failed)
@@ -1924,7 +1924,7 @@ impl ConfigAdmin for Manager {
     async fn config_settings(
         &self,
         session: &Arc<dyn SessionHandle>,
-    ) -> Result<Vec<servo_agent_sdk::ConfigSetting>> {
+    ) -> Result<Vec<servo_agent_plugin_sdk::ConfigSetting>> {
         let session = Arc::clone(session);
         self.on_blocking_pool("the settings", move |manager| {
             let folder = manager.workspace_of(&session)?;
@@ -1948,7 +1948,11 @@ impl ConfigAdmin for Manager {
         .await
     }
 
-    async fn config_set(&self, key: &str, value: &str) -> Result<servo_agent_sdk::ConfigChange> {
+    async fn config_set(
+        &self,
+        key: &str,
+        value: &str,
+    ) -> Result<servo_agent_plugin_sdk::ConfigChange> {
         let (key, value) = (key.to_owned(), value.to_owned());
         self.on_blocking_pool("the config write", move |manager| {
             manager.write_config(None, |sources, toggle| {
@@ -1958,7 +1962,7 @@ impl ConfigAdmin for Manager {
         .await
     }
 
-    async fn config_unset(&self, key: &str) -> Result<servo_agent_sdk::ConfigChange> {
+    async fn config_unset(&self, key: &str) -> Result<servo_agent_plugin_sdk::ConfigChange> {
         let key = key.to_owned();
         self.on_blocking_pool("the config write", move |manager| {
             manager.write_config(None, |sources, toggle| config::unset(sources, &key, toggle))
@@ -1971,7 +1975,7 @@ impl ConfigAdmin for Manager {
         session: &Arc<dyn SessionHandle>,
         key: &str,
         value: &str,
-    ) -> Result<servo_agent_sdk::ConfigChange> {
+    ) -> Result<servo_agent_plugin_sdk::ConfigChange> {
         let session = Arc::clone(session);
         let (key, value) = (key.to_owned(), value.to_owned());
         self.on_blocking_pool("the config write", move |manager| {
@@ -1990,7 +1994,7 @@ impl ConfigAdmin for Manager {
         &self,
         session: &Arc<dyn SessionHandle>,
         key: &str,
-    ) -> Result<servo_agent_sdk::ConfigChange> {
+    ) -> Result<servo_agent_plugin_sdk::ConfigChange> {
         let (session, key) = (Arc::clone(session), key.to_owned());
         self.on_blocking_pool("the config write", move |manager| {
             let change = manager.write_config(Some(&session), |sources, toggle| {
@@ -2007,8 +2011,8 @@ impl ConfigAdmin for Manager {
     async fn draft_project_rule(
         &self,
         session: &Arc<dyn SessionHandle>,
-        rule: &servo_agent_sdk::StricterRule,
-    ) -> Result<Option<servo_agent_sdk::ConfigDraft>> {
+        rule: &servo_agent_plugin_sdk::StricterRule,
+    ) -> Result<Option<servo_agent_plugin_sdk::ConfigDraft>> {
         let (cwd, rule) = (session.cwd(), rule.clone());
         self.on_blocking_pool("the project's rules", move |manager| {
             let sources = manager.project_sources(cwd)?;
@@ -2021,8 +2025,8 @@ impl ConfigAdmin for Manager {
     async fn add_project_rule(
         &self,
         session: &Arc<dyn SessionHandle>,
-        rule: &servo_agent_sdk::StricterRule,
-        draft: &servo_agent_sdk::ConfigDraft,
+        rule: &servo_agent_plugin_sdk::StricterRule,
+        draft: &servo_agent_plugin_sdk::ConfigDraft,
     ) -> Result<bool> {
         for_a_person("a project's trust is not renewed")?;
         let (cwd, rule, draft) = (session.cwd(), rule.clone(), draft.clone());
@@ -2037,8 +2041,8 @@ impl ConfigAdmin for Manager {
     async fn draft_project_hook(
         &self,
         session: &Arc<dyn SessionHandle>,
-        hook: &servo_agent_sdk::CommandHook,
-    ) -> Result<Option<servo_agent_sdk::ConfigDraft>> {
+        hook: &servo_agent_plugin_sdk::CommandHook,
+    ) -> Result<Option<servo_agent_plugin_sdk::ConfigDraft>> {
         let (cwd, hook) = (session.cwd(), hook.clone());
         self.on_blocking_pool("the project's hooks", move |manager| {
             let sources = manager.project_sources(cwd)?;
@@ -2051,8 +2055,8 @@ impl ConfigAdmin for Manager {
     async fn add_project_hook(
         &self,
         session: &Arc<dyn SessionHandle>,
-        hook: &servo_agent_sdk::CommandHook,
-        draft: &servo_agent_sdk::ConfigDraft,
+        hook: &servo_agent_plugin_sdk::CommandHook,
+        draft: &servo_agent_plugin_sdk::ConfigDraft,
     ) -> Result<bool> {
         for_a_person("a project's trust is not renewed")?;
         let (cwd, hook, draft) = (session.cwd(), hook.clone(), draft.clone());
@@ -2085,14 +2089,14 @@ impl ConfigAdmin for Manager {
 
 #[async_trait]
 impl ThemeAdmin for Manager {
-    async fn themes(&self) -> Result<servo_agent_sdk::ThemeList> {
+    async fn themes(&self) -> Result<servo_agent_plugin_sdk::ThemeList> {
         self.on_blocking_pool("the theme listing", |manager| {
             Ok(servo_agent_core::list_themes(&manager.user_sources()))
         })
         .await
     }
 
-    async fn theme(&self, name: &str) -> Result<servo_agent_sdk::palette::Theme> {
+    async fn theme(&self, name: &str) -> Result<servo_agent_plugin_sdk::palette::Theme> {
         let name = name.to_owned();
         self.on_blocking_pool("the theme read", move |manager| {
             servo_agent_core::load_theme(&manager.user_sources(), &name)

@@ -15,7 +15,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_sdk::{Event, EventPayload};
+use servo_agent_plugin_sdk::{Event, EventPayload};
 
 use super::{PAGE_BYTES, asks_anew, opens_work};
 use crate::durable::open_regular;

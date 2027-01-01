@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::Map;
-use servo_agent_sdk::{Error, Provider as _, WireRequest};
+use servo_agent_plugin_sdk::{Error, Provider as _, WireRequest};
 use tokio_util::sync::CancellationToken;
 
 use super::*;

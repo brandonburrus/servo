@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use servo_agent_sdk::{CacheRates, Pricing};
+use servo_agent_plugin_sdk::{CacheRates, Pricing};
 
 use super::*;
 use crate::ledger::fixtures::{Log as Written, created_record, request_record};
@@ -21,7 +21,7 @@ impl Home {
         let price = Pricing::per_mtok(2.0, 10.0)
             .unwrap()
             .with_cache_rates(rates);
-        let prices = servo_agent_sdk::PriceTable::new().with_provider("openai", price);
+        let prices = servo_agent_plugin_sdk::PriceTable::new().with_provider("openai", price);
         let config = Config {
             generation: 1,
             limits,

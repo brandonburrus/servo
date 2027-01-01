@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use boon::{CompileError, Compiler, SchemaIndex, Schemas, UrlLoader, ValidationError};
 use serde_json::{Map, Value};
-use servo_agent_sdk::protocol::AnswerError;
+use servo_agent_plugin_sdk::protocol::AnswerError;
 
 use crate::args::Fail;
 

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use servo_agent_core::connection::RemoteSession;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Dictation, Error, Result, SessionHandle, SessionId, SessionRef as _, SlashCommandEntry,
     StatusContribution,
 };

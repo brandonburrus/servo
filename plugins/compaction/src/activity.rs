@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use servo_agent_sdk::StatusContribution;
+use servo_agent_plugin_sdk::StatusContribution;
 
 /// What the person is shown in the conversation until the outcome takes its place.
 pub(crate) const RUNNING: &str = "Compaction is running...";

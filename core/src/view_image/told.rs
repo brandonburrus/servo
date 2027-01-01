@@ -3,7 +3,7 @@
 //! The index of commands in the prompt leaves it out: most sessions have no picture. The
 //! model is told once a picture file is named in what it reads or runs.
 
-use servo_agent_sdk::{ContentPart, Message};
+use servo_agent_plugin_sdk::{ContentPart, Message};
 
 use super::SPEC_NAME;
 

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use servo_agent_sdk::SessionRef as _;
+use servo_agent_plugin_sdk::SessionRef as _;
 
 use super::*;
 use crate::testing::{Reply, Stage};

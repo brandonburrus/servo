@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::workflow_title;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::workflow_title;
+use servo_agent_plugin_sdk::{
     CommandActivity, CommandDoc, Completion, CompletionKind, ConfigApplied, Error,
     FrontendServices, HelpEntry, HelpSection, InputForm, Result, SessionHandle, SessionOps,
     SlashCommand, TakesHandoff,

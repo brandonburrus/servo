@@ -9,7 +9,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use servo_agent_sdk::{CallId, FileRule};
+use servo_agent_plugin_sdk::{CallId, FileRule};
 
 use crate::permissions::ModelOnlyPlace;
 use subtle::ConstantTimeEq as _;

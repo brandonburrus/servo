@@ -8,8 +8,8 @@ use std::collections::{HashSet, btree_map::Entry};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::CommandSpec;
-use servo_agent_sdk::packages::plain_name;
+use servo_agent_plugin_sdk::CommandSpec;
+use servo_agent_plugin_sdk::packages::plain_name;
 
 use crate::catalog::{Catalog, Scope, Shadowed, Skipped, read_text};
 use crate::settings::Dirs;

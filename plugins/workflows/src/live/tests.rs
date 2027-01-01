@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::WorkflowRepair;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::WorkflowRepair;
+use servo_agent_plugin_sdk::{
     AgentWorkspace, JobSpent, SessionRef as _, Spend, SpendCap, SpendLimit, WorkflowState,
 };
 

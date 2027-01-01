@@ -1,4 +1,4 @@
-use servo_agent_sdk::PageContent;
+use servo_agent_plugin_sdk::PageContent;
 
 use super::*;
 
@@ -104,7 +104,7 @@ fn the_notes_are_read() {
     assert_eq!(other.entries[0].headline, "It stands under no kind");
 }
 
-fn opened(notes: &str, running: &str) -> (Browser, servo_agent_sdk::BrowserSheets) {
+fn opened(notes: &str, running: &str) -> (Browser, servo_agent_plugin_sdk::BrowserSheets) {
     let page = page(notes, running).expect("there are releases");
     match page.content {
         PageContent::Browser { browser, sheets } => (browser, sheets),

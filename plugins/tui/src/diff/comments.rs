@@ -7,8 +7,8 @@ use std::fmt::Write as _;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
-use servo_agent_sdk::changes::MOST_BYTES;
-use servo_agent_sdk::{LineSide, display_safe};
+use servo_agent_plugin_sdk::changes::MOST_BYTES;
+use servo_agent_plugin_sdk::{LineSide, display_safe};
 
 use super::unique;
 use crate::changed::{Lines, Row, spelled};

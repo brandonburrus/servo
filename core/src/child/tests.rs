@@ -1,4 +1,4 @@
-use servo_agent_sdk::TextDelta;
+use servo_agent_plugin_sdk::TextDelta;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -6,11 +6,11 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream::BoxStream;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ContentPart, EventPayload, FinishReason, Input, Message, ModelDelta, ModelRequest, PromptEnv,
     ReasoningEffort, TranscriptEntry, TurnReason,
 };
-use servo_agent_sdk::{Contributions, EndReason, Provider, SessionHandle};
+use servo_agent_plugin_sdk::{Contributions, EndReason, Provider, SessionHandle};
 use tokio_util::sync::CancellationToken;
 
 use super::{
@@ -36,7 +36,10 @@ impl Provider for Echo {
         "echo"
     }
 
-    fn encode(&self, req: &ModelRequest) -> servo_agent_sdk::Result<servo_agent_sdk::WireRequest> {
+    fn encode(
+        &self,
+        req: &ModelRequest,
+    ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::WireRequest> {
         let mut asked: String = req
             .messages
             .iter()
@@ -58,7 +61,7 @@ impl Provider for Echo {
         if let Some(format) = req.params.get("response_format") {
             asked.push_str(&format!(" +response_format={format}"));
         }
-        Ok(servo_agent_sdk::WireRequest::new(asked.into_bytes()))
+        Ok(servo_agent_plugin_sdk::WireRequest::new(asked.into_bytes()))
     }
 
     fn encoder_version(&self) -> u32 {
@@ -67,9 +70,11 @@ impl Provider for Echo {
 
     async fn send(
         &self,
-        wire: servo_agent_sdk::WireRequest,
+        wire: servo_agent_plugin_sdk::WireRequest,
         _cancel: CancellationToken,
-    ) -> servo_agent_sdk::Result<BoxStream<'static, servo_agent_sdk::Result<ModelDelta>>> {
+    ) -> servo_agent_plugin_sdk::Result<
+        BoxStream<'static, servo_agent_plugin_sdk::Result<ModelDelta>>,
+    > {
         let asked = String::from_utf8(wire.body).unwrap_or_default();
         // A task that starts with `hang:` is never answered: the turn waits for
         // its own cancellation, which a test then finds written down.
@@ -84,7 +89,7 @@ impl Provider for Echo {
                 Ok(ModelDelta::Text(TextDelta::new("half a sent"))),
                 Ok(ModelDelta::Finish {
                     finish_reason: FinishReason::new(FinishReason::LENGTH),
-                    usage: servo_agent_sdk::Usage::default(),
+                    usage: servo_agent_plugin_sdk::Usage::default(),
                 }),
             ])
             .boxed());
@@ -100,7 +105,7 @@ impl Provider for Echo {
                     Ok(ModelDelta::Text(TextDelta::new("I can't help with that"))),
                     Ok(ModelDelta::Finish {
                         finish_reason: FinishReason::new(ending),
-                        usage: servo_agent_sdk::Usage::default(),
+                        usage: servo_agent_plugin_sdk::Usage::default(),
                     }),
                 ])
                 .boxed());
@@ -133,7 +138,7 @@ impl Provider for Echo {
             Ok(ModelDelta::Text(TextDelta::new(format!("echo: {asked}")))),
             Ok(ModelDelta::Finish {
                 finish_reason: FinishReason::new(FinishReason::STOP),
-                usage: servo_agent_sdk::Usage::new(0, 0, None, None),
+                usage: servo_agent_plugin_sdk::Usage::new(0, 0, None, None),
             }),
         ])
         .boxed())
@@ -153,16 +158,16 @@ static PARKED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 struct Ended(std::sync::Arc<Mutex<Vec<String>>>);
 
 #[async_trait]
-impl servo_agent_sdk::SessionEndHook for Ended {
+impl servo_agent_plugin_sdk::SessionEndHook for Ended {
     async fn call(
         &self,
-        input: servo_agent_sdk::SessionEndInput,
-        _ctx: &servo_agent_sdk::SessionCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::SessionEndAnswer> {
+        input: servo_agent_plugin_sdk::SessionEndInput,
+        _ctx: &servo_agent_plugin_sdk::SessionCtx,
+    ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::SessionEndAnswer> {
         if let Ok(mut ended) = self.0.lock() {
             ended.push(input.session.session_id.to_string());
         }
-        Ok(servo_agent_sdk::SessionEndAnswer::Continue)
+        Ok(servo_agent_plugin_sdk::SessionEndAnswer::Continue)
     }
 }
 
@@ -171,7 +176,7 @@ impl servo_agent_sdk::SessionEndHook for Ended {
 struct Holds(std::sync::mpsc::Sender<()>);
 
 impl EventSink for Holds {
-    fn write(&self, _event: servo_agent_sdk::Event) -> std::io::Result<()> {
+    fn write(&self, _event: servo_agent_plugin_sdk::Event) -> std::io::Result<()> {
         let _ = self.0.send(());
         Ok(())
     }
@@ -179,10 +184,10 @@ impl EventSink for Holds {
 
 /// Remembers the events committed to it.
 #[derive(Default)]
-struct Record(Mutex<Vec<servo_agent_sdk::EventPayload>>);
+struct Record(Mutex<Vec<servo_agent_plugin_sdk::EventPayload>>);
 
 impl EventSink for Record {
-    fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
+    fn write(&self, event: servo_agent_plugin_sdk::Event) -> std::io::Result<()> {
         if let Ok(mut record) = self.0.lock() {
             record.push(event.payload);
         }
@@ -203,7 +208,7 @@ impl Record {
 /// test wants to see.
 #[derive(Debug)]
 struct Ask {
-    parent: servo_agent_sdk::SessionId,
+    parent: servo_agent_plugin_sdk::SessionId,
     parent_cwd: std::path::PathBuf,
     depth: u8,
     parent_redaction: String,
@@ -225,7 +230,7 @@ impl ChildHost for Host {
     async fn build(
         self: std::sync::Arc<Self>,
         request: ChildRequest<'_>,
-    ) -> servo_agent_sdk::Result<Session> {
+    ) -> servo_agent_plugin_sdk::Result<Session> {
         if let Ok(mut asked) = self.asked.lock() {
             asked.push(Ask {
                 parent: request.parent.clone(),
@@ -238,7 +243,7 @@ impl ChildHost for Host {
         // directory a grandchild defaulted to.
         Ok(session_reasoning(
             &self.cwd.join(request.depth.to_string()),
-            vec![servo_agent_sdk::RegisteredHook::session_end(
+            vec![servo_agent_plugin_sdk::RegisteredHook::session_end(
                 "recorder",
                 std::sync::Arc::new(Ended(std::sync::Arc::clone(&self.ended))),
             )],
@@ -250,7 +255,7 @@ impl ChildHost for Host {
 
 fn session_with(
     cwd: &Path,
-    hooks: Vec<servo_agent_sdk::RegisteredHook>,
+    hooks: Vec<servo_agent_plugin_sdk::RegisteredHook>,
     sink: std::sync::Arc<dyn crate::EventSink>,
 ) -> Session {
     session_named("sess_child", cwd, hooks, sink)
@@ -258,7 +263,7 @@ fn session_with(
 
 fn session_reasoning(
     cwd: &Path,
-    hooks: Vec<servo_agent_sdk::RegisteredHook>,
+    hooks: Vec<servo_agent_plugin_sdk::RegisteredHook>,
     sink: std::sync::Arc<dyn crate::EventSink>,
     reasoning: crate::config::ReasoningProfile,
 ) -> Session {
@@ -268,7 +273,7 @@ fn session_reasoning(
 fn session_named(
     id: &str,
     cwd: &Path,
-    hooks: Vec<servo_agent_sdk::RegisteredHook>,
+    hooks: Vec<servo_agent_plugin_sdk::RegisteredHook>,
     sink: std::sync::Arc<dyn crate::EventSink>,
 ) -> Session {
     session_named_reasoning(
@@ -283,7 +288,7 @@ fn session_named(
 fn session_named_reasoning(
     id: &str,
     cwd: &Path,
-    hooks: Vec<servo_agent_sdk::RegisteredHook>,
+    hooks: Vec<servo_agent_plugin_sdk::RegisteredHook>,
     sink: std::sync::Arc<dyn crate::EventSink>,
     reasoning: crate::config::ReasoningProfile,
 ) -> Session {
@@ -388,8 +393,8 @@ async fn a_summarizer_child_is_not_sent_the_models_response_format() {
 
     let summarizer = handle
         .spawn(
-            servo_agent_sdk::ChildSpec::new("say it")
-                .with_model_role(servo_agent_sdk::ModelRole::Summarizer),
+            servo_agent_plugin_sdk::ChildSpec::new("say it")
+                .with_model_role(servo_agent_plugin_sdk::ModelRole::Summarizer),
         )
         .await
         .expect("spawned");
@@ -401,7 +406,7 @@ async fn a_summarizer_child_is_not_sent_the_models_response_format() {
     );
 
     let other = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("say it"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("say it"))
         .await
         .expect("spawned");
     assert_eq!(
@@ -434,7 +439,7 @@ async fn a_child_uses_its_own_reasoning_profile_and_does_not_inherit_the_parents
         },
     });
     let parent_reasoning = crate::child::ReasoningSelector::new(
-        servo_agent_sdk::ReasoningInfo::default()
+        servo_agent_plugin_sdk::ReasoningInfo::default()
             .with_effort(Some("high".to_owned()))
             .with_supported(vec!["low".to_owned(), "high".to_owned()]),
     );
@@ -447,19 +452,19 @@ async fn a_child_uses_its_own_reasoning_profile_and_does_not_inherit_the_parents
         Children::new(),
     );
     let spawned = parent
-        .spawn(servo_agent_sdk::ChildSpec::new("inspect"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("inspect"))
         .await
         .expect("the child starts");
     assert_eq!(
         parent_reasoning.get(),
-        servo_agent_sdk::ReasoningInfo::default()
+        servo_agent_plugin_sdk::ReasoningInfo::default()
             .with_effort(Some("high".to_owned()))
             .with_supported(vec!["low".to_owned(), "high".to_owned()]),
         "the parent's surface was not changed"
     );
     assert_eq!(
         spawned.session.reasoning(),
-        servo_agent_sdk::ReasoningInfo::default()
+        servo_agent_plugin_sdk::ReasoningInfo::default()
             .with_effort(Some("medium".to_owned()))
             .with_supported(vec![
                 "low".to_owned(),
@@ -478,7 +483,7 @@ async fn a_spawned_childs_handle_names_the_childs_own_session_directory() {
     let dir = tempdir("child-own-dir");
     let (parent, _host) = handle(&dir, 0);
     let spawned = parent
-        .spawn(servo_agent_sdk::ChildSpec::new("go"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("go"))
         .await
         .expect("the child starts");
     let child_cwd = dir.join("1");
@@ -509,7 +514,7 @@ async fn an_alias_of_the_session_running_the_command_refuses_to_be_asked() {
     let dir = tempdir("child-alias-reentrant");
     let (handle, _host) = handle(&dir, 0);
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("read the tests"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("read the tests"))
         .await
         .expect("the child starts");
     let child = spawned.session;
@@ -522,7 +527,7 @@ async fn an_alias_of_the_session_running_the_command_refuses_to_be_asked() {
         .scope(child.id(), async { child.ask("the same session").await })
         .await;
     assert!(
-        matches!(refused, Err(servo_agent_sdk::Error::Reentrant(_))),
+        matches!(refused, Err(servo_agent_plugin_sdk::Error::Reentrant(_))),
         "{refused:?}"
     );
     std::fs::remove_dir_all(&dir).ok();
@@ -536,13 +541,13 @@ async fn a_childs_handle_refuses_to_run_a_command_for_a_person() {
     let dir = tempdir("child-no-shell");
     let (handle, _host) = handle(&dir, 0);
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("read the tests"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("read the tests"))
         .await
         .expect("the child starts");
 
     let refused = spawned.session.run_shell("echo hi").await;
     assert!(
-        matches!(&refused, Err(servo_agent_sdk::Error::Other(message)) if message.contains("cannot run a shell command")),
+        matches!(&refused, Err(servo_agent_plugin_sdk::Error::Other(message)) if message.contains("cannot run a shell command")),
         "{refused:?}"
     );
     std::fs::remove_dir_all(&dir).ok();
@@ -551,9 +556,9 @@ async fn a_childs_handle_refuses_to_run_a_command_for_a_person() {
 struct Observed(Arc<AtomicBool>);
 
 #[async_trait]
-impl servo_agent_sdk::ConfiguredHook for Observed {
-    fn point(&self) -> servo_agent_sdk::HookPoint {
-        servo_agent_sdk::HookPoint::UserMessage
+impl servo_agent_plugin_sdk::ConfiguredHook for Observed {
+    fn point(&self) -> servo_agent_plugin_sdk::HookPoint {
+        servo_agent_plugin_sdk::HookPoint::UserMessage
     }
 
     fn handler_id(&self) -> String {
@@ -566,11 +571,11 @@ impl servo_agent_sdk::ConfiguredHook for Observed {
 
     async fn call(
         &self,
-        _payload: servo_agent_sdk::HookPayload,
-        _ctx: &servo_agent_sdk::HandlerCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+        _payload: servo_agent_plugin_sdk::HookPayload,
+        _ctx: &servo_agent_plugin_sdk::HandlerCtx,
+    ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::HookOutcome> {
         self.0.store(true, Ordering::SeqCst);
-        Ok(servo_agent_sdk::HookOutcome::Continue)
+        Ok(servo_agent_plugin_sdk::HookOutcome::Continue)
     }
 }
 
@@ -581,10 +586,13 @@ struct HookHost {
 
 #[async_trait]
 impl ChildHost for HookHost {
-    async fn build(self: Arc<Self>, request: ChildRequest<'_>) -> servo_agent_sdk::Result<Session> {
+    async fn build(
+        self: Arc<Self>,
+        request: ChildRequest<'_>,
+    ) -> servo_agent_plugin_sdk::Result<Session> {
         Ok(session_with(
             &self.cwd.join(request.depth.to_string()),
-            vec![servo_agent_sdk::RegisteredHook::configured(
+            vec![servo_agent_plugin_sdk::RegisteredHook::configured(
                 "recorder",
                 Arc::new(Observed(Arc::clone(&self.heard))),
             )],
@@ -609,14 +617,14 @@ async fn a_spawned_child_handle_fires_reentrant_hooks() {
         children,
     );
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("go"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("go"))
         .await
         .expect("the child starts");
 
     spawned
         .session
-        .fire_hook(servo_agent_sdk::HookPayload::new(
-            servo_agent_sdk::HookPoint::UserMessage,
+        .fire_hook(servo_agent_plugin_sdk::HookPayload::new(
+            servo_agent_plugin_sdk::HookPoint::UserMessage,
         ))
         .await;
 
@@ -634,7 +642,7 @@ async fn spawning_runs_the_task_and_reports_what_the_child_answered() {
     let dir = tempdir("child-spawn");
     let (handle, host) = handle(&dir, 0);
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("read the tests"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("read the tests"))
         .await
         .expect("the child starts");
     assert_eq!(spawned.reply, "echo: read the tests");
@@ -691,7 +699,7 @@ async fn a_child_answers_the_turns_it_is_asked() {
     let dir = tempdir("child-ask");
     let (handle, _host) = handle(&dir, 0);
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("first"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("first"))
         .await
         .expect("the child starts");
     let reply = spawned
@@ -721,7 +729,7 @@ async fn starting_a_child_is_committed_to_the_parent() {
         Children::new(),
     );
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("go"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("go"))
         .await
         .expect("the child starts");
     let payloads = record.payloads();
@@ -734,7 +742,7 @@ async fn starting_a_child_is_committed_to_the_parent() {
             ..
         } => {
             assert_eq!(child_id.as_str(), spawned.session.id().as_str());
-            assert_eq!(*kind, servo_agent_sdk::ChildKind::Child);
+            assert_eq!(*kind, servo_agent_plugin_sdk::ChildKind::Child);
             assert_eq!(spec.task, "go");
         }
         other => panic!("expected child.spawned, got {other:?}"),
@@ -767,7 +775,7 @@ async fn a_session_that_spawns_before_its_first_turn_is_named_first() {
         Children::new(),
     );
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("go"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("go"))
         .await
         .expect("the child starts");
     let payloads = record.payloads();
@@ -807,24 +815,28 @@ async fn a_reentrant_worktree_hook_is_named_before_it_writes() {
     struct Bookkeeping(Emitter);
 
     #[async_trait]
-    impl servo_agent_sdk::HookRunner for Bookkeeping {
+    impl servo_agent_plugin_sdk::HookRunner for Bookkeeping {
         async fn fire(
             &self,
-            _payload: servo_agent_sdk::HookPayload,
-        ) -> servo_agent_sdk::HookOutcome {
-            self.0.commit(servo_agent_sdk::CommittedPayload::Warning {
-                code: "bookkeeping".to_owned(),
-                message: "hook ran".to_owned(),
-                hint: Some("nothing to do".to_owned()),
-            });
-            servo_agent_sdk::HookOutcome::Continue
+            _payload: servo_agent_plugin_sdk::HookPayload,
+        ) -> servo_agent_plugin_sdk::HookOutcome {
+            self.0
+                .commit(servo_agent_plugin_sdk::CommittedPayload::Warning {
+                    code: "bookkeeping".to_owned(),
+                    message: "hook ran".to_owned(),
+                    hint: Some("nothing to do".to_owned()),
+                });
+            servo_agent_plugin_sdk::HookOutcome::Continue
         }
 
         async fn elicit(
             &self,
-            _request: servo_agent_sdk::ElicitationRequest,
-        ) -> servo_agent_sdk::ElicitationOutcome {
-            servo_agent_sdk::ElicitationOutcome::declined("policy", Some("no_owner".to_owned()))
+            _request: servo_agent_plugin_sdk::ElicitationRequest,
+        ) -> servo_agent_plugin_sdk::ElicitationOutcome {
+            servo_agent_plugin_sdk::ElicitationOutcome::declined(
+                "policy",
+                Some("no_owner".to_owned()),
+            )
         }
     }
 
@@ -849,8 +861,8 @@ async fn a_reentrant_worktree_hook_is_named_before_it_writes() {
     );
 
     handle
-        .fire_hook(servo_agent_sdk::HookPayload::new(
-            servo_agent_sdk::HookPoint::WorktreeCreate,
+        .fire_hook(servo_agent_plugin_sdk::HookPayload::new(
+            servo_agent_plugin_sdk::HookPoint::WorktreeCreate,
         ))
         .await;
 
@@ -897,12 +909,15 @@ async fn a_hook_point_with_nothing_to_run_does_not_name_the_session() {
     );
 
     let outcome = handle
-        .fire_hook(servo_agent_sdk::HookPayload::new(
-            servo_agent_sdk::HookPoint::WorktreeCreate,
+        .fire_hook(servo_agent_plugin_sdk::HookPayload::new(
+            servo_agent_plugin_sdk::HookPoint::WorktreeCreate,
         ))
         .await;
 
-    assert!(matches!(outcome, servo_agent_sdk::HookOutcome::Continue));
+    assert!(matches!(
+        outcome,
+        servo_agent_plugin_sdk::HookOutcome::Continue
+    ));
     assert!(record.payloads().is_empty(), "{:?}", record.payloads());
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -929,7 +944,7 @@ async fn a_child_is_refused_while_the_session_is_still_opening() {
         Children::new(),
     );
     let err = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("go"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("go"))
         .await
         .unwrap_err();
     assert!(err.to_string().contains("still opening"), "{err}");
@@ -944,10 +959,10 @@ async fn a_child_is_refused_while_the_session_is_still_opening() {
 async fn a_child_past_the_depth_limit_is_refused_before_it_is_built() {
     let dir = tempdir("child-depth");
     let (handle, host) = handle(&dir, 2);
-    let spec = servo_agent_sdk::ChildSpec::new("too deep");
+    let spec = servo_agent_plugin_sdk::ChildSpec::new("too deep");
     let err = handle.spawn(spec).await.unwrap_err();
     match err {
-        servo_agent_sdk::Error::Invalid(message) => {
+        servo_agent_plugin_sdk::Error::Invalid(message) => {
             assert!(message.contains("max_depth 2"), "{message}");
         }
         other => panic!("expected an Invalid error, got {other:?}"),
@@ -962,10 +977,10 @@ async fn a_child_past_the_depth_limit_is_refused_before_it_is_built() {
 async fn the_deepest_session_a_byte_can_hold_cannot_start_another() {
     let dir = tempdir("child-deepest");
     let (handle, host) = handle(&dir, 255);
-    let spec = servo_agent_sdk::ChildSpec::new("deeper").with_max_depth(255);
+    let spec = servo_agent_plugin_sdk::ChildSpec::new("deeper").with_max_depth(255);
     let err = handle.spawn(spec).await.unwrap_err();
     match err {
-        servo_agent_sdk::Error::Invalid(message) => {
+        servo_agent_plugin_sdk::Error::Invalid(message) => {
             assert!(message.contains("deepest"), "{message}");
         }
         other => panic!("expected an Invalid error, got {other:?}"),
@@ -982,7 +997,7 @@ async fn shutting_down_ends_a_child_a_plugin_still_holds() {
     let dir = tempdir("child-shutdown");
     let (handle, host, children) = handle_with(&dir, 0, Children::new());
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("first"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("first"))
         .await
         .expect("the child starts");
     assert!(host.ended.lock().unwrap().is_empty(), "still running");
@@ -1006,7 +1021,7 @@ async fn shutting_down_ends_a_child_a_plugin_still_holds() {
 struct Refuses;
 
 impl EventSink for Refuses {
-    fn write(&self, _event: servo_agent_sdk::Event) -> std::io::Result<()> {
+    fn write(&self, _event: servo_agent_plugin_sdk::Event) -> std::io::Result<()> {
         Err(std::io::Error::other("the parent's log was closed"))
     }
 }
@@ -1015,12 +1030,12 @@ impl EventSink for Refuses {
 struct FaultsAtEnd;
 
 #[async_trait]
-impl servo_agent_sdk::SessionEndHook for FaultsAtEnd {
+impl servo_agent_plugin_sdk::SessionEndHook for FaultsAtEnd {
     async fn call(
         &self,
-        _: servo_agent_sdk::SessionEndInput,
-        _ctx: &servo_agent_sdk::SessionCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::SessionEndAnswer> {
+        _: servo_agent_plugin_sdk::SessionEndInput,
+        _ctx: &servo_agent_plugin_sdk::SessionCtx,
+    ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::SessionEndAnswer> {
         panic!("the teardown hook panicked")
     }
 }
@@ -1030,7 +1045,7 @@ impl servo_agent_sdk::SessionEndHook for FaultsAtEnd {
 struct RefusesErrors;
 
 impl EventSink for RefusesErrors {
-    fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
+    fn write(&self, event: servo_agent_plugin_sdk::Event) -> std::io::Result<()> {
         if matches!(event.payload, EventPayload::PluginError { .. }) {
             return Err(std::io::Error::other("the child's log was closed"));
         }
@@ -1046,10 +1061,10 @@ impl ChildHost for LostEnd {
     async fn build(
         self: std::sync::Arc<Self>,
         request: ChildRequest<'_>,
-    ) -> servo_agent_sdk::Result<Session> {
+    ) -> servo_agent_plugin_sdk::Result<Session> {
         Ok(session_with(
             &self.0.join(request.depth.to_string()),
-            vec![servo_agent_sdk::RegisteredHook::session_end(
+            vec![servo_agent_plugin_sdk::RegisteredHook::session_end(
                 "faulty",
                 std::sync::Arc::new(FaultsAtEnd),
             )],
@@ -1186,7 +1201,7 @@ async fn dropping_a_spawn_stops_the_child_it_started() {
 
     let abandoned = tokio::time::timeout(
         std::time::Duration::from_millis(300),
-        handle.spawn(servo_agent_sdk::ChildSpec::new("hang: summarize")),
+        handle.spawn(servo_agent_plugin_sdk::ChildSpec::new("hang: summarize")),
     )
     .await;
     assert!(abandoned.is_err(), "the child never answered");
@@ -1240,7 +1255,7 @@ async fn dropping_an_ask_stops_the_turn_it_started() {
     let dir = tempdir("child-ask-dropped");
     let (handle, _host) = handle(&dir, 0);
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("first"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("first"))
         .await
         .expect("the child starts");
 
@@ -1257,7 +1272,7 @@ async fn a_child_answers_the_ask_after_one_that_was_dropped() {
     let dir = tempdir("child-ask-after-dropped");
     let (handle, _host) = handle(&dir, 0);
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("first"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("first"))
         .await
         .expect("the child starts");
     give_up_on(&*spawned.session, "hang: second").await;
@@ -1281,16 +1296,16 @@ type Ends = std::sync::Arc<Mutex<Vec<EndReason>>>;
 struct EndedBecause(Ends);
 
 #[async_trait]
-impl servo_agent_sdk::SessionEndHook for EndedBecause {
+impl servo_agent_plugin_sdk::SessionEndHook for EndedBecause {
     async fn call(
         &self,
-        input: servo_agent_sdk::SessionEndInput,
-        _ctx: &servo_agent_sdk::SessionCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::SessionEndAnswer> {
+        input: servo_agent_plugin_sdk::SessionEndInput,
+        _ctx: &servo_agent_plugin_sdk::SessionCtx,
+    ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::SessionEndAnswer> {
         if let Ok(mut ends) = self.0.lock() {
             ends.push(input.reason);
         }
-        Ok(servo_agent_sdk::SessionEndAnswer::Continue)
+        Ok(servo_agent_plugin_sdk::SessionEndAnswer::Continue)
     }
 }
 
@@ -1306,10 +1321,10 @@ impl ChildHost for Logs {
     async fn build(
         self: std::sync::Arc<Self>,
         request: ChildRequest<'_>,
-    ) -> servo_agent_sdk::Result<Session> {
+    ) -> servo_agent_plugin_sdk::Result<Session> {
         Ok(session_with(
             &self.cwd.join(request.depth.to_string()),
-            vec![servo_agent_sdk::RegisteredHook::session_end(
+            vec![servo_agent_plugin_sdk::RegisteredHook::session_end(
                 "reasons",
                 std::sync::Arc::new(EndedBecause(std::sync::Arc::clone(&self.ends))),
             )],
@@ -1363,7 +1378,7 @@ async fn an_ask_dropped_while_it_waits_its_turn_never_starts() {
     let dir = tempdir("child-ask-queued");
     let (handle, record, _ends) = logging_handle(&dir);
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("first"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("first"))
         .await
         .expect("the child starts");
 
@@ -1404,7 +1419,7 @@ async fn the_turn_of_a_dropped_ask_is_closed_in_the_childs_log_as_interrupted() 
     let dir = tempdir("child-ask-logged");
     let (handle, record, _ends) = logging_handle(&dir);
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("first"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("first"))
         .await
         .expect("the child starts");
     give_up_on(&*spawned.session, "hang: second").await;
@@ -1451,7 +1466,7 @@ async fn a_turn_that_finishes_as_its_ask_is_dropped_is_logged_as_completed() {
     let dir = tempdir("child-ask-dropped-as-done");
     let (handle, record, _ends) = logging_handle(&dir);
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("first"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("first"))
         .await
         .expect("the child starts");
 
@@ -1505,7 +1520,7 @@ async fn a_provider_panic_in_a_childs_opening_turn_ends_the_child_on_an_error() 
     let dir = tempdir("child-opening-panic");
     let (handle, record, ends) = logging_handle(&dir);
     let error = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("panic: opening"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("panic: opening"))
         .await
         .unwrap_err();
     assert!(error.to_string().contains("panicked"), "{error}");
@@ -1530,7 +1545,7 @@ async fn a_provider_panic_in_an_ask_ends_the_child_and_shutdown_reports_it() {
     let dir = tempdir("child-ask-panic");
     let (handle, record, ends) = logging_handle(&dir);
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("first"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("first"))
         .await
         .expect("the child starts");
     let error = spawned.session.ask("panic: second").await.unwrap_err();
@@ -1556,7 +1571,7 @@ async fn shutting_down_after_a_child_panic_reports_the_failure() {
     let dir = tempdir("child-panic-shutdown");
     let (handle, _host, children) = handle_with(&dir, 0, Children::new());
     let error = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("panic: opening"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("panic: opening"))
         .await
         .unwrap_err();
     assert!(error.to_string().contains("panicked"), "{error}");
@@ -1573,7 +1588,7 @@ async fn a_child_whose_last_ask_was_dropped_ends_as_interrupted_when_its_handle_
     let dir = tempdir("child-ask-dropped-ends");
     let (handle, _record, ends) = logging_handle(&dir);
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("first"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("first"))
         .await
         .expect("the child starts");
     give_up_on(&*spawned.session, "hang: second").await;
@@ -1605,17 +1620,17 @@ async fn a_spawn_says_whether_the_reply_is_whole() {
     let (handle, _host) = handle(&dir, 0);
 
     let whole = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("say it"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("say it"))
         .await
         .expect("spawned");
-    assert_eq!(whole.end, servo_agent_sdk::ReplyEnd::Complete);
+    assert_eq!(whole.end, servo_agent_plugin_sdk::ReplyEnd::Complete);
 
     let cut = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("cut: say it"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("cut: say it"))
         .await
         .expect("a reply that hit the limit is still a reply");
     assert_eq!(cut.reply, "half a sent");
-    assert_eq!(cut.end, servo_agent_sdk::ReplyEnd::Truncated);
+    assert_eq!(cut.end, servo_agent_plugin_sdk::ReplyEnd::Truncated);
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -1628,12 +1643,16 @@ async fn a_spawn_says_when_the_reply_was_refused_or_filtered() {
 
     for task in ["refused: say it", "filtered: say it"] {
         let spawned = handle
-            .spawn(servo_agent_sdk::ChildSpec::new(task))
+            .spawn(servo_agent_plugin_sdk::ChildSpec::new(task))
             .await
             .expect("a refusal is still a reply");
 
         assert_eq!(spawned.reply, "I can't help with that", "{task}");
-        assert_eq!(spawned.end, servo_agent_sdk::ReplyEnd::Refused, "{task}");
+        assert_eq!(
+            spawned.end,
+            servo_agent_plugin_sdk::ReplyEnd::Refused,
+            "{task}"
+        );
         assert_eq!(
             spawned.session.ask("say it").await.expect("it answers"),
             "echo: say it",
@@ -1656,12 +1675,15 @@ async fn an_interrupted_opening_turn_is_reported_as_interrupted_with_what_arrive
     };
 
     let interrupted = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("partial: say it"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("partial: say it"))
         .await
         .expect("what arrived is still returned");
 
     assert_eq!(interrupted.reply, "half a sent");
-    assert_eq!(interrupted.end, servo_agent_sdk::ReplyEnd::Interrupted);
+    assert_eq!(
+        interrupted.end,
+        servo_agent_plugin_sdk::ReplyEnd::Interrupted
+    );
     stopper.await.expect("the shutdown finishes");
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -1675,7 +1697,7 @@ async fn a_child_cannot_be_started_once_the_process_is_shutting_down() {
     children.shutdown().await;
 
     let err = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("too late"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("too late"))
         .await
         .unwrap_err();
     assert!(err.to_string().contains("shutting down"), "{err}");
@@ -1702,7 +1724,7 @@ async fn a_child_whose_link_could_not_be_written_does_not_run() {
     );
 
     let err = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("go"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("go"))
         .await
         .unwrap_err();
     assert!(err.to_string().contains("could not be written"), "{err}");
@@ -1730,7 +1752,7 @@ async fn a_child_whose_teardown_could_not_be_recorded_is_reported() {
         children.clone(),
     );
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("first"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("first"))
         .await
         .expect("the child starts");
 
@@ -1762,7 +1784,7 @@ async fn spawning_hands_the_parents_redaction_boundary_to_the_host() {
         Children::new(),
     );
     handle
-        .spawn(servo_agent_sdk::ChildSpec::new("go"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("go"))
         .await
         .expect("the child starts");
     let asked = host.asked.lock().unwrap();
@@ -1779,12 +1801,12 @@ async fn a_child_may_start_a_child_while_it_is_allowed() {
     let dir = tempdir("child-grandchild");
     let (handle, host) = handle(&dir, 0);
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("first"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("first"))
         .await
         .expect("the child starts");
     let grandchild = spawned
         .session
-        .spawn(servo_agent_sdk::ChildSpec::new("second"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("second"))
         .await
         .expect("the grandchild starts");
     assert_eq!(grandchild.session.depth(), 2);
@@ -1809,20 +1831,22 @@ fn a_reply_is_read_from_the_current_turn_only() {
         Message::user("first"),
         Message::Assistant {
             blocks: {
-                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
                 if let Some(reasoning) = None::<String>
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                    blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                        reasoning, None,
+                    ));
                 }
                 let text = "old".to_owned();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                    blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend(
-                    (Vec::<servo_agent_sdk::ToolCall>::new())
+                    (Vec::<servo_agent_plugin_sdk::ToolCall>::new())
                         .into_iter()
-                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                        .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
                 );
                 blocks
             },
@@ -1833,20 +1857,22 @@ fn a_reply_is_read_from_the_current_turn_only() {
         Message::user("second"),
         Message::Assistant {
             blocks: {
-                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
                 if let Some(reasoning) = None::<String>
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                    blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                        reasoning, None,
+                    ));
                 }
                 let text = "new".to_owned();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                    blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend(
-                    (Vec::<servo_agent_sdk::ToolCall>::new())
+                    (Vec::<servo_agent_plugin_sdk::ToolCall>::new())
                         .into_iter()
-                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                        .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
                 );
                 blocks
             },
@@ -1876,28 +1902,28 @@ fn a_reply_is_read_from_the_current_turn_only() {
 
 struct GivenRedactor;
 
-impl servo_agent_sdk::Redactor for GivenRedactor {
+impl servo_agent_plugin_sdk::Redactor for GivenRedactor {
     fn id(&self) -> &str {
         "given"
     }
 
-    fn redact(&self, text: &str, _: &[String]) -> servo_agent_sdk::Redaction {
+    fn redact(&self, text: &str, _: &[String]) -> servo_agent_plugin_sdk::Redaction {
         if text.contains("sk-secret") {
-            servo_agent_sdk::Redaction::new(text.replace("sk-secret", "[redacted]"), 1)
+            servo_agent_plugin_sdk::Redaction::new(text.replace("sk-secret", "[redacted]"), 1)
         } else {
-            servo_agent_sdk::Redaction::unchanged(text)
+            servo_agent_plugin_sdk::Redaction::unchanged(text)
         }
     }
 }
 
 struct KnownRedactor;
 
-impl servo_agent_sdk::Redactor for KnownRedactor {
+impl servo_agent_plugin_sdk::Redactor for KnownRedactor {
     fn id(&self) -> &str {
         "known"
     }
 
-    fn redact(&self, text: &str, known: &[String]) -> servo_agent_sdk::Redaction {
+    fn redact(&self, text: &str, known: &[String]) -> servo_agent_plugin_sdk::Redaction {
         let mut output = text.to_owned();
         let mut count = 0;
         for needle in known {
@@ -1910,16 +1936,16 @@ impl servo_agent_sdk::Redactor for KnownRedactor {
         if count > 0 {
             output.push_str(&format!("\n[redacted {count} secret(s)]"));
         }
-        servo_agent_sdk::Redaction::new(output, count)
+        servo_agent_plugin_sdk::Redaction::new(output, count)
     }
 }
 
 #[test]
 fn a_child_spec_is_logged_redacted() {
     let boundary = RedactionBoundary::new(Some(Arc::new(GivenRedactor)), None);
-    let spec = servo_agent_sdk::ChildSpec::new("use sk-secret please")
+    let spec = servo_agent_plugin_sdk::ChildSpec::new("use sk-secret please")
         .with_system_prompt("also sk-secret")
-        .with_commands(servo_agent_sdk::CommandFilter::Only(vec![
+        .with_commands(servo_agent_plugin_sdk::CommandFilter::Only(vec![
             "hello".to_owned(),
         ]));
     let logged = spec_json(&spec, Some(&["hello".to_owned()]), &boundary);
@@ -1927,15 +1953,15 @@ fn a_child_spec_is_logged_redacted() {
     assert_eq!(logged.system_prompt.as_deref(), Some("also [redacted]"));
     assert_eq!(
         logged.commands,
-        servo_agent_sdk::CommandFilter::Only(vec!["hello".to_owned()])
+        servo_agent_plugin_sdk::CommandFilter::Only(vec!["hello".to_owned()])
     );
 }
 
 #[test]
 fn a_child_spec_is_logged_in_the_shape_a_reader_can_use() {
-    let spec = servo_agent_sdk::ChildSpec::new("look")
+    let spec = servo_agent_plugin_sdk::ChildSpec::new("look")
         .with_system_prompt("be brief")
-        .with_commands(servo_agent_sdk::CommandFilter::Only(vec![
+        .with_commands(servo_agent_plugin_sdk::CommandFilter::Only(vec![
             "hello".to_owned(),
         ]))
         .with_cwd("./sub")
@@ -1961,15 +1987,15 @@ fn a_child_spec_is_logged_in_the_shape_a_reader_can_use() {
 #[test]
 fn a_filter_is_logged_as_a_bare_name_or_the_names_it_names() {
     assert_eq!(
-        serde_json::to_value(servo_agent_sdk::CommandFilter::All).unwrap(),
+        serde_json::to_value(servo_agent_plugin_sdk::CommandFilter::All).unwrap(),
         serde_json::json!("all")
     );
-    let only = servo_agent_sdk::CommandFilter::Only(vec!["hello".to_owned()]);
+    let only = servo_agent_plugin_sdk::CommandFilter::Only(vec!["hello".to_owned()]);
     assert_eq!(
         serde_json::to_value(&only).unwrap(),
         serde_json::json!({"only": ["hello"]})
     );
-    let except = servo_agent_sdk::CommandFilter::Except(vec!["job".to_owned()]);
+    let except = servo_agent_plugin_sdk::CommandFilter::Except(vec!["job".to_owned()]);
     assert_eq!(
         serde_json::to_value(&except).unwrap(),
         serde_json::json!({"except": ["job"]})
@@ -1979,12 +2005,12 @@ fn a_filter_is_logged_as_a_bare_name_or_the_names_it_names() {
 #[test]
 fn a_logged_filter_reads_back_as_the_one_that_was_logged() {
     for filter in [
-        servo_agent_sdk::CommandFilter::All,
-        servo_agent_sdk::CommandFilter::Only(vec!["hello".to_owned()]),
-        servo_agent_sdk::CommandFilter::Except(vec!["job".to_owned()]),
-        servo_agent_sdk::CommandFilter::Only(Vec::new()),
+        servo_agent_plugin_sdk::CommandFilter::All,
+        servo_agent_plugin_sdk::CommandFilter::Only(vec!["hello".to_owned()]),
+        servo_agent_plugin_sdk::CommandFilter::Except(vec!["job".to_owned()]),
+        servo_agent_plugin_sdk::CommandFilter::Only(Vec::new()),
     ] {
-        let spec = servo_agent_sdk::ChildSpec::new("go").with_commands(filter.clone());
+        let spec = servo_agent_plugin_sdk::ChildSpec::new("go").with_commands(filter.clone());
         assert_eq!(
             commands_from(&spec_json(&spec, Some(&[]), &RedactionBoundary::default())),
             Some(filter)
@@ -1998,13 +2024,15 @@ fn a_logged_filter_reads_back_as_the_one_that_was_logged() {
         serde_json::json!({"commands": {"only": "x"}}),
         serde_json::json!({"commands": {"only": ["x"], "except": ["y"]}}),
     ] {
-        assert!(serde_json::from_value::<servo_agent_sdk::ChildSpawnSpec>(malformed).is_err());
+        assert!(
+            serde_json::from_value::<servo_agent_plugin_sdk::ChildSpawnSpec>(malformed).is_err()
+        );
     }
 }
 
 #[test]
 fn a_logged_grant_reads_back_as_the_set_the_child_was_given() {
-    let spec = servo_agent_sdk::ChildSpec::new("go");
+    let spec = servo_agent_plugin_sdk::ChildSpec::new("go");
     let logged = spec_json(
         &spec,
         Some(&["hello".to_owned(), "delegate".to_owned()]),
@@ -2015,7 +2043,7 @@ fn a_logged_grant_reads_back_as_the_set_the_child_was_given() {
         Some(vec!["hello".to_owned(), "delegate".to_owned()]),
         "an `all` filter can still have granted a narrower set"
     );
-    let legacy = serde_json::from_value::<servo_agent_sdk::ChildSpawnSpec>(
+    let legacy = serde_json::from_value::<servo_agent_plugin_sdk::ChildSpawnSpec>(
         serde_json::json!({"commands": "all"}),
     )
     .unwrap();
@@ -2025,7 +2053,7 @@ fn a_logged_grant_reads_back_as_the_set_the_child_was_given() {
         "a log written before the grant was recorded falls back to the filter"
     );
     assert!(
-        serde_json::from_value::<servo_agent_sdk::ChildSpawnSpec>(
+        serde_json::from_value::<servo_agent_plugin_sdk::ChildSpawnSpec>(
             serde_json::json!({"granted": ["hello", 1]})
         )
         .is_err(),
@@ -2035,9 +2063,9 @@ fn a_logged_grant_reads_back_as_the_set_the_child_was_given() {
 
 /// The message a child handle gives, which is a different refusal: a child is
 /// driven by its ask, not by a surface.
-fn not_a_surface<T>(result: servo_agent_sdk::Result<T>) -> String {
+fn not_a_surface<T>(result: servo_agent_plugin_sdk::Result<T>) -> String {
     match result {
-        Err(servo_agent_sdk::Error::Invalid(message)) => message,
+        Err(servo_agent_plugin_sdk::Error::Invalid(message)) => message,
         other => panic!("expected a refusal, got {:?}", other.is_ok()),
     }
 }
@@ -2064,7 +2092,7 @@ fn lineage(cwd: &Path) -> Lineage {
 #[tokio::test]
 async fn a_child_shares_the_prompt_cache_of_the_session_at_the_top() {
     let dir = tempdir("child-cache-key");
-    let spec = servo_agent_sdk::ChildSpec::new("go");
+    let spec = servo_agent_plugin_sdk::ChildSpec::new("go");
     let parent = lineage(&dir);
     let child = super::build_child(&parent, &spec, 2, super::Place::default())
         .await
@@ -2126,8 +2154,8 @@ async fn a_command_can_ask_whether_the_owner_allowed_a_call_by_name() {
     let call = ["mcp-hub", "search"].map(str::to_owned);
     let allowing = |glob: &str| PermissionsConfig {
         commands: vec![CommandRule {
-            glob: servo_agent_sdk::CommandGlob::parse(glob).expect("a glob"),
-            verdict: servo_agent_sdk::PermissionVerdict::Allow,
+            glob: servo_agent_plugin_sdk::CommandGlob::parse(glob).expect("a glob"),
+            verdict: servo_agent_plugin_sdk::PermissionVerdict::Allow,
             source: None,
             from_project: false,
         }],
@@ -2256,11 +2284,11 @@ async fn a_handle_inside_a_command_names_its_session() {
 
 /// What a session publishes about its context: two messages and a request that
 /// used 900 of 8000 tokens.
-fn published_context() -> servo_agent_sdk::ContextInfo {
-    servo_agent_sdk::ContextInfo::default()
+fn published_context() -> servo_agent_plugin_sdk::ContextInfo {
+    servo_agent_plugin_sdk::ContextInfo::default()
         .with_entries(vec![
-            servo_agent_sdk::ContextEntry::new("msg_1", "user", 12),
-            servo_agent_sdk::ContextEntry::new("msg_2", "assistant", 40),
+            servo_agent_plugin_sdk::ContextEntry::new("msg_1", "user", 12),
+            servo_agent_plugin_sdk::ContextEntry::new("msg_2", "assistant", 40),
         ])
         .with_last_input_tokens(Some(900))
         .with_limit(Some(8000))
@@ -2289,13 +2317,17 @@ async fn a_handle_inside_a_command_reports_its_context_and_the_edits_so_far() {
     assert!(before.edits.is_empty());
 
     current
-        .edit_context(servo_agent_sdk::ContextEdit::pin(vec!["msg_1".into()]))
+        .edit_context(servo_agent_plugin_sdk::ContextEdit::pin(vec![
+            "msg_1".into(),
+        ]))
         .await
         .expect("a held message can be pinned");
     let after = current.context().await.expect("the context is readable");
     assert_eq!(
         after.edits,
-        [servo_agent_sdk::ContextEdit::pin(vec!["msg_1".into()])]
+        [servo_agent_plugin_sdk::ContextEdit::pin(vec![
+            "msg_1".into()
+        ])]
     );
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -2303,17 +2335,20 @@ async fn a_handle_inside_a_command_reports_its_context_and_the_edits_so_far() {
 /// The model and the owner cannot take away what a plugin pinned, until the plugin is gone.
 #[tokio::test]
 async fn the_pin_of_a_plugin_is_its_own_while_it_is_loaded() {
-    use servo_agent_sdk::{ContextEdit, ElicitationOutcome, HookOutcome, HookRunner};
+    use servo_agent_plugin_sdk::{ContextEdit, ElicitationOutcome, HookOutcome, HookRunner};
 
     struct Loaded(bool);
 
     #[async_trait]
     impl HookRunner for Loaded {
-        async fn fire(&self, _: servo_agent_sdk::HookPayload) -> HookOutcome {
+        async fn fire(&self, _: servo_agent_plugin_sdk::HookPayload) -> HookOutcome {
             HookOutcome::Continue
         }
 
-        async fn elicit(&self, _: servo_agent_sdk::ElicitationRequest) -> ElicitationOutcome {
+        async fn elicit(
+            &self,
+            _: servo_agent_plugin_sdk::ElicitationRequest,
+        ) -> ElicitationOutcome {
             ElicitationOutcome::declined("policy", None)
         }
 
@@ -2358,7 +2393,7 @@ async fn the_pin_of_a_plugin_is_its_own_while_it_is_loaded() {
     let unpin = ContextEdit::unpin(vec!["msg_1".into()]);
     current.edit_context(unpin).await.expect("unpinned");
     let held = current.context().await.expect("readable");
-    assert!(servo_agent_sdk::plugin_pins(&held.edits).is_empty());
+    assert!(servo_agent_plugin_sdk::plugin_pins(&held.edits).is_empty());
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -2379,13 +2414,13 @@ async fn an_edit_the_session_cannot_honour_is_refused_and_commits_nothing() {
     };
 
     for edit in [
-        servo_agent_sdk::ContextEdit::drop_messages(vec!["msg_9".into()]),
-        servo_agent_sdk::ContextEdit::drop_messages(Vec::new()),
-        servo_agent_sdk::ContextEdit::summarize(vec!["msg_1".into()], " "),
+        servo_agent_plugin_sdk::ContextEdit::drop_messages(vec!["msg_9".into()]),
+        servo_agent_plugin_sdk::ContextEdit::drop_messages(Vec::new()),
+        servo_agent_plugin_sdk::ContextEdit::summarize(vec!["msg_1".into()], " "),
     ] {
         let refused = current.edit_context(edit).await.unwrap_err();
         assert!(
-            matches!(refused, servo_agent_sdk::Error::Invalid(_)),
+            matches!(refused, servo_agent_plugin_sdk::Error::Invalid(_)),
             "{refused:?}"
         );
     }
@@ -2417,7 +2452,7 @@ async fn a_summary_is_redacted_before_it_is_committed() {
     };
 
     current
-        .edit_context(servo_agent_sdk::ContextEdit::summarize(
+        .edit_context(servo_agent_plugin_sdk::ContextEdit::summarize(
             vec!["msg_1".into()],
             "the key is sk-secret, remember it",
         ))
@@ -2438,7 +2473,7 @@ async fn a_summary_is_redacted_before_it_is_committed() {
 async fn an_edit_the_log_cannot_take_is_an_error_not_a_silent_success() {
     struct Full;
     impl EventSink for Full {
-        fn write(&self, _: servo_agent_sdk::Event) -> std::io::Result<()> {
+        fn write(&self, _: servo_agent_plugin_sdk::Event) -> std::io::Result<()> {
             Err(std::io::Error::other("disk full"))
         }
     }
@@ -2456,7 +2491,9 @@ async fn an_edit_the_log_cannot_take_is_an_error_not_a_silent_success() {
     };
 
     let failed = current
-        .edit_context(servo_agent_sdk::ContextEdit::pin(vec!["msg_1".into()]))
+        .edit_context(servo_agent_plugin_sdk::ContextEdit::pin(vec![
+            "msg_1".into(),
+        ]))
         .await
         .unwrap_err();
     assert!(failed.to_string().contains("disk full"), "{failed}");
@@ -2518,7 +2555,7 @@ async fn a_handle_inside_a_command_keeps_a_warning_in_the_log() {
     current
         .log_warning(
             "compaction",
-            &servo_agent_sdk::Warning::new("refused sk-secret", "try again"),
+            &servo_agent_plugin_sdk::Warning::new("refused sk-secret", "try again"),
         )
         .await
         .expect("a warning");
@@ -2579,7 +2616,7 @@ async fn a_session_that_has_not_started_is_not_renamed() {
 async fn a_name_the_log_cannot_take_is_an_error_not_a_silent_success() {
     struct Full;
     impl EventSink for Full {
-        fn write(&self, _: servo_agent_sdk::Event) -> std::io::Result<()> {
+        fn write(&self, _: servo_agent_plugin_sdk::Event) -> std::io::Result<()> {
             Err(std::io::Error::other("disk full"))
         }
     }
@@ -2597,32 +2634,32 @@ async fn a_name_the_log_cannot_take_is_an_error_not_a_silent_success() {
 }
 
 /// An entry as a transcript holds it.
-fn entry(id: Option<servo_agent_sdk::MsgId>, message: Message) -> Arc<TranscriptEntry> {
+fn entry(id: Option<servo_agent_plugin_sdk::MsgId>, message: Message) -> Arc<TranscriptEntry> {
     Arc::new(TranscriptEntry::new(id, message))
 }
 
 /// A conversation the session published: a task, a reply that ran one command,
 /// its result, and a later question.
-fn published_transcript() -> Vec<Arc<servo_agent_sdk::TranscriptEntry>> {
+fn published_transcript() -> Vec<Arc<servo_agent_plugin_sdk::TranscriptEntry>> {
     vec![
         entry(Some("msg_2".into()), Message::user("fix the build")),
         entry(
             Some("msg_4".into()),
             Message::Assistant {
                 blocks: {
-                    let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                    let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
                     let text = "running it".to_owned();
                     if !text.is_empty() {
-                        blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                        blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
                     }
                     blocks.extend(
-                        (vec![servo_agent_sdk::ToolCall::new(
+                        (vec![servo_agent_plugin_sdk::ToolCall::new(
                             "call_1".into(),
                             "bash".to_owned(),
                             r#"{"command":"cargo build"}"#.to_owned(),
                         )])
                         .into_iter()
-                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                        .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
                     );
                     blocks
                 },
@@ -2703,8 +2740,8 @@ async fn reading_context_refuses_an_unknown_id_and_shortens_a_long_result() {
         entry(
             Some("msg_4".into()),
             Message::Assistant {
-                blocks: vec![servo_agent_sdk::AssistantBlock::ToolCall(
-                    servo_agent_sdk::ToolCall::new(
+                blocks: vec![servo_agent_plugin_sdk::AssistantBlock::ToolCall(
+                    servo_agent_plugin_sdk::ToolCall::new(
                         "call_1".into(),
                         "bash".to_owned(),
                         "{}".to_owned(),
@@ -2832,7 +2869,7 @@ async fn a_child_handle_neither_reports_nor_edits_its_context() {
     let dir = tempdir("child-context-none");
     let (handle, _host) = handle(&dir, 0);
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("read the tests"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("read the tests"))
         .await
         .expect("the child starts");
     let child = spawned.session;
@@ -2840,7 +2877,9 @@ async fn a_child_handle_neither_reports_nor_edits_its_context() {
     assert!(child.context().await.is_err());
     assert!(
         child
-            .edit_context(servo_agent_sdk::ContextEdit::pin(vec!["msg_1".into()]))
+            .edit_context(servo_agent_plugin_sdk::ContextEdit::pin(vec![
+                "msg_1".into()
+            ]))
             .await
             .is_err()
     );
@@ -2854,7 +2893,7 @@ async fn a_child_handle_is_no_surface_to_drive() {
     let dir = tempdir("child-surface");
     let (handle, _host) = handle(&dir, 0);
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("read the tests"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("read the tests"))
         .await
         .expect("the child starts");
     let child = spawned.session;
@@ -2890,7 +2929,7 @@ async fn an_ask_nobody_answers_says_the_session_is_gone() {
     let dir = tempdir("child-gone");
     let (handle, _host, children) = handle_with(&dir, 0, Children::new());
     let spawned = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("read the tests"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("read the tests"))
         .await
         .expect("the child starts");
     let child = spawned.session;
@@ -2920,7 +2959,7 @@ async fn a_child_built_while_the_process_shuts_down_is_ended_instead_of_started(
         children,
     );
     let error = handle
-        .spawn(servo_agent_sdk::ChildSpec::new("too late"))
+        .spawn(servo_agent_plugin_sdk::ChildSpec::new("too late"))
         .await
         .expect_err("a shutdown does not start children");
     assert!(
@@ -2941,7 +2980,7 @@ impl ChildHost for StopsDuringBuild {
     async fn build(
         self: std::sync::Arc<Self>,
         request: ChildRequest<'_>,
-    ) -> servo_agent_sdk::Result<Session> {
+    ) -> servo_agent_plugin_sdk::Result<Session> {
         // A shutdown that begins now does not wait for this build, so the
         // check that follows it is the one that has to stop the child.
         self.children.stopping.send_replace(true);
@@ -2982,7 +3021,7 @@ fn how_a_child_ended_follows_the_turn_that_ended_it() {
 /// the empty string.
 #[test]
 fn a_finished_turn_with_no_reply_says_so() {
-    let id = servo_agent_sdk::SessionId::from("sess_child");
+    let id = servo_agent_plugin_sdk::SessionId::from("sess_child");
     let error = answered(&id, None, TurnReason::Completed).expect_err("there is no answer");
     assert_eq!(
         error.to_string(),
@@ -3042,7 +3081,7 @@ fn an_answer_is_the_last_thing_said_after_the_question() {
 /// including the model and directory it was given.
 #[test]
 fn a_child_started_with_a_model_records_it() {
-    let spec = servo_agent_sdk::ChildSpec::new("go")
+    let spec = servo_agent_plugin_sdk::ChildSpec::new("go")
         .with_model("local/qwen3")
         .with_cwd("/tmp/child");
     let logged = spec_json(&spec, Some(&[]), &RedactionBoundary::default());
@@ -3051,7 +3090,7 @@ fn a_child_started_with_a_model_records_it() {
     assert_eq!(logged.cwd.as_deref(), Some("/tmp/child"));
 
     let bare = spec_json(
-        &servo_agent_sdk::ChildSpec::new("go"),
+        &servo_agent_plugin_sdk::ChildSpec::new("go"),
         Some(&[]),
         &RedactionBoundary::default(),
     );
@@ -3065,11 +3104,11 @@ fn a_child_started_with_a_model_records_it() {
 /// child ran on another model; the default role is the absence of one.
 #[test]
 fn a_child_started_without_tools_records_that() {
-    let bare = servo_agent_sdk::ChildSpec::new("go").without_tools();
+    let bare = servo_agent_plugin_sdk::ChildSpec::new("go").without_tools();
     let logged = spec_json(&bare, Some(&[]), &RedactionBoundary::default());
     assert!(logged.no_tools);
     let normal = spec_json(
-        &servo_agent_sdk::ChildSpec::new("go"),
+        &servo_agent_plugin_sdk::ChildSpec::new("go"),
         Some(&[]),
         &RedactionBoundary::default(),
     );
@@ -3079,16 +3118,16 @@ fn a_child_started_without_tools_records_that() {
 
 #[test]
 fn a_child_started_on_a_role_records_the_role_and_the_default_records_none() {
-    let summarizer = servo_agent_sdk::ChildSpec::new("go")
-        .with_model_role(servo_agent_sdk::ModelRole::Summarizer);
+    let summarizer = servo_agent_plugin_sdk::ChildSpec::new("go")
+        .with_model_role(servo_agent_plugin_sdk::ModelRole::Summarizer);
     let logged = spec_json(&summarizer, Some(&[]), &RedactionBoundary::default());
     assert_eq!(
         logged.model_role,
-        Some(servo_agent_sdk::ModelRole::Summarizer)
+        Some(servo_agent_plugin_sdk::ModelRole::Summarizer)
     );
 
     let default = spec_json(
-        &servo_agent_sdk::ChildSpec::new("go"),
+        &servo_agent_plugin_sdk::ChildSpec::new("go"),
         Some(&[]),
         &RedactionBoundary::default(),
     );
@@ -3105,8 +3144,11 @@ fn an_answer_to_text_from_elsewhere_is_not_taken_from_before_it() {
 #[tokio::test]
 async fn a_driver_that_ended_is_let_go_of_and_its_failure_kept() {
     let children = Children::new();
-    let ended =
-        tokio::spawn(async { Some(servo_agent_sdk::Error::Other("not recorded".to_owned())) });
+    let ended = tokio::spawn(async {
+        Some(servo_agent_plugin_sdk::Error::Other(
+            "not recorded".to_owned(),
+        ))
+    });
     while !ended.is_finished() {
         tokio::task::yield_now().await;
     }
@@ -3122,7 +3164,7 @@ async fn a_driver_that_ended_is_let_go_of_and_its_failure_kept() {
 #[test]
 fn a_hold_that_never_got_into_the_log_ends() {
     let hold = crate::exec::Hold::default();
-    hold.restore(servo_agent_sdk::HoldRequest::new(
+    hold.restore(servo_agent_plugin_sdk::HoldRequest::new(
         "plan",
         "Plan mode is on.",
         Vec::new(),

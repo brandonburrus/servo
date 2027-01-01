@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::{RunLimits, SessionCtx, SpawnSpec};
+use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::{RunLimits, SessionCtx, SpawnSpec};
 
 use crate::parse::{self, Draft};
 use crate::words::{SCRATCH, folder};
@@ -182,7 +182,7 @@ async fn run(
     ctx: &SessionCtx,
     mut spec: SpawnSpec,
     most: usize,
-) -> Result<servo_agent_sdk::Finished, String> {
+) -> Result<servo_agent_plugin_sdk::Finished, String> {
     spec.errors_apart = true;
     let confinement = ctx.confinement().ok_or("this session runs no commands")?;
     let ran = confinement

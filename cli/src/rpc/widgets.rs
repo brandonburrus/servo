@@ -4,11 +4,11 @@
 use std::sync::Arc;
 
 use servo_agent_core::{ProjectConfigPolicy, RedactionBoundary};
-use servo_agent_plugin_widgets::Library;
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     ListWidgets, LookAtWidget, OwnWidgets, RemoveWidget, SetWidget, TurnOnWidget, WidgetOffer,
 };
-use servo_agent_sdk::{EmptyResult, Error, ErrorCode, RpcError};
+use servo_agent_plugin_sdk::{EmptyResult, Error, ErrorCode, RpcError};
+use servo_agent_plugin_widgets::Library;
 
 use super::workspaces::{Result, beside};
 use super::{App, failure, refusal};

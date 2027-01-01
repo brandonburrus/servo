@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use servo_agent_sdk::{Error, FileHost, PictureHost};
+use servo_agent_plugin_sdk::{Error, FileHost, PictureHost};
 
 use super::*;
 

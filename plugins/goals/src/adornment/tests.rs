@@ -1,6 +1,6 @@
 use super::*;
 use crate::testing::{World, wish};
-use servo_agent_sdk::{SessionRef, TurnReason};
+use servo_agent_plugin_sdk::{SessionRef, TurnReason};
 
 fn text(line: &Line) -> Option<String> {
     let env = PromptAdornmentEnv::new("/", "m");

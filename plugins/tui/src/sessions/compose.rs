@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crossterm::event::{KeyEvent, KeyEventKind, MouseEvent};
-use servo_agent_sdk::{Machine, resume};
+use servo_agent_plugin_sdk::{Machine, resume};
 
 use super::drafts::Drafts;
 use super::preview::{Look, goes_back};

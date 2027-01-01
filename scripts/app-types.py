@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SCHEMAS = ROOT / "sdk/tests/snapshots/schema"
+SCHEMAS = ROOT / "protocol/tests/snapshots/schema"
 TYPESCRIPT = ROOT / "app/page/src/servo-protocol.ts"
 RECORDED = ROOT / "core/tests/fixtures/app/conversation.jsonl"
 

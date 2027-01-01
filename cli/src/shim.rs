@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use crate::style;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     InvokeParams, InvokeResult, METHOD_INVOKE, Notification, OutputParams, REQUEST_LIMIT, Request,
     Response, STDIN_LIMIT, Stream, VERSION,
 };

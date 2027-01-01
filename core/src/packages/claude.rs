@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::packages::placeholders;
+use servo_agent_plugin_sdk::packages::placeholders;
 
 use super::contents::{
     self, CommandText, Contents, Format, Http, SKILL_FILE, Stdio, Transport, unreadable,

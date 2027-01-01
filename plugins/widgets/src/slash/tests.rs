@@ -1,6 +1,6 @@
 use super::*;
 use crate::testing::{Does, Owner, Screen, World, until, widget};
-use servo_agent_sdk::WidgetPlace;
+use servo_agent_plugin_sdk::WidgetPlace;
 
 const LINE: &str = r#","line":"top""#;
 const TICKS: &str = r#"  [ "$method" = tick ] && show '{"line":["ticks"]}'"#;
@@ -236,7 +236,7 @@ async fn a_widget_answers_its_command_and_keeps_its_page_up() {
 impl crate::hub::Shown {
     /// Look at it, as a surface does. It has a page and nothing on the screen.
     fn shows_nothing(&self, world: &World) {
-        for shown in servo_agent_sdk::Widgets::shown(self, &world.handle()) {
+        for shown in servo_agent_plugin_sdk::Widgets::shown(self, &world.handle()) {
             assert!(shown.page.is_some() && shown.line.is_empty() && shown.entry.is_empty());
         }
     }

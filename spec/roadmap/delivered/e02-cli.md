@@ -108,7 +108,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S789** — Forget a server's login and keep its entry with `servo mcp logout <name>`.
   - [x] **S790** — Add a server from the JSON its documentation gives with `servo mcp add-json`.
   - [x] **S794** — Show only the newest sessions with `servo session ls --limit N`.
-  - [x] **S902** — Warn once of all sessions that a newer Servo wrote, and list what cannot be read with `servo session ls --unreadable`. Other warnings that say the same of several items name them all in one line. ([sessions.rs](../../../cli/src/sessions.rs), [grouping.rs](../../../sdk/src/grouping.rs))
+  - [x] **S902** — Warn once of all sessions that a newer Servo wrote, and list what cannot be read with `servo session ls --unreadable`. Other warnings that say the same of several items name them all in one line. ([sessions.rs](../../../cli/src/sessions.rs), [grouping.rs](../../../protocol/src/grouping.rs))
 - [x] **F171 — Shell completions** (M12) (P3) (after `F169`, `F170`) ([spec](../../tech/surfaces.md#shell-completions), [answers](../../../cli/src/completions.rs), [verb table](../../../cli/src/verbs.rs), [E2E](../../../testing/e2e/tests/completions.rs))
   - [x] **S780** — Print a completion script for zsh, bash, or fish with `servo completions <shell>`, covering every command, alias, and flag, made from the table of verbs so that it cannot fall behind.
   - [x] **S781** — Complete what is stored here, such as session IDs with their titles, models, skills, and MCP servers, without a request to the network or reading a secret.
@@ -141,7 +141,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [x] **F174 — Hooks outside a session** (M12) (P3) (after `F170`) ([spec](../../tech/plugin-system.md), [ADR-0113](../../adr/0113-a-configured-hook-can-run-without-a-session.md), [code](../../../cli/src/bare_hooks.rs), [E2E](../../../testing/e2e/tests/worktree.rs))
   - [x] **S795** — Run `worktree_remove` hooks for `servo worktree rm` and for the worktree of a deleted session, with no session ID, naming a hook that fails and keeping the worktree when one blocks.
 - [x] **F200 — Home-relative paths in human-facing text** (P3) ([spec](../../tech/surfaces.md#showing-paths))
-  - [x] **S945** — Show paths under the user's home as `~/...` in CLI tables, errors, hints, terminal text, questions, and `servo doctor`'s diagnostic bundle, leaving `--json` and model-facing text absolute. ([helpers](../../../sdk/src/home.rs), [output](../../../cli/src/style.rs), [E2E](../../../testing/e2e/tests/session_archive.rs))
+  - [x] **S945** — Show paths under the user's home as `~/...` in CLI tables, errors, hints, terminal text, questions, and `servo doctor`'s diagnostic bundle, leaving `--json` and model-facing text absolute. ([helpers](../../../plugin-sdk/src/home.rs), [output](../../../cli/src/style.rs), [E2E](../../../testing/e2e/tests/session_archive.rs))
 - [x] **F157 — `servo rpc`** (M14) (P3) (after `F136`, `F139`) ([ADR-0082](../../adr/0082-native-mac-app-over-servo-rpc.md), [spec](../../tech/rpc.md))
   - [x] **S717** — Serve a whole app over standard input and output with `servo rpc`: find, watch, open, and end sessions, ask about trust first, and pass each session's own messages on.
   - [x] **S718** — Make the conversation in the session's host, as blocks that every app draws, and hold the terminal to the same words with a test ([ADR-0138](../../adr/0138-the-terminal-keeps-drawing-from-events.md)).

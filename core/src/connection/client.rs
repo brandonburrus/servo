@@ -9,12 +9,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use serde_json::value::RawValue;
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::protocol::connection::{
     AgentClosed, Aside, AskOnPage, Call, CallFacts, ChangePage, FillIn, FillPrompt, ForAgent,
     Hello, INVALID_PARAMS, INVALID_REQUEST, PROTOCOL, Passes, PickModel, Print, Progress, RunSlash,
     SayOnPage, SetUpProvider, ShowAgent, ShowPage, State, Tell, UNKNOWN_METHOD, Welcome,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AskParams, Error, EventPayload, PickParams, Result, RpcError, StreamItem, SubmitParams,
     SwitchTo, TransientPayload, WarnParams,
 };

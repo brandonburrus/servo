@@ -1,8 +1,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::{
     BashOutput, CallId, FinishReason, HookPhase, HookPoint, ModelReply, RegisteredHook, SessionCtx,
     SessionId, ToolAfterAnswer, Usage,
 };

@@ -2,7 +2,7 @@
 //! command, the place of a session, a switch to another one, a turn settling, and leaving.
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use servo_agent_sdk::{CommittedPayload, PermissionMode, TurnReason};
+use servo_agent_plugin_sdk::{CommittedPayload, PermissionMode, TurnReason};
 
 use super::command::{DETAIL, DONE, OFFERED, ROW};
 use super::desk::{Desk, TYPED};

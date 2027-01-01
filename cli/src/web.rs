@@ -6,7 +6,7 @@ use crate::args::{Fail, WebArgs};
 
 /// Where it listens unless told otherwise.
 #[cfg(feature = "web")]
-const PORT: u16 = servo_agent_sdk::DEFAULT_WEB_PORT;
+const PORT: u16 = servo_agent_plugin_sdk::DEFAULT_WEB_PORT;
 
 #[cfg(not(feature = "web"))]
 pub(crate) fn run(_: WebArgs, _: &[ConfigOverride]) -> Result<u8, Fail> {
@@ -27,11 +27,11 @@ mod serving {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use serde_json::json;
+    use servo_agent_plugin_sdk::signals::SignalWatcher;
+    use servo_agent_plugin_sdk::{Role, WEB_DIR};
     use servo_agent_plugin_web::{
         Control, Link, Listeners, PAGE, Password, Reply, Request, Seen, Web, listen, tell,
     };
-    use servo_agent_sdk::signals::SignalWatcher;
-    use servo_agent_sdk::{Role, WEB_DIR};
     use tokio_util::task::TaskTracker;
 
     use super::{ConfigOverride, Fail, PORT, WebArgs};
@@ -428,7 +428,7 @@ mod serving {
 
     #[cfg(test)]
     mod tests {
-        use servo_agent_sdk::palette::{Palette, Theme};
+        use servo_agent_plugin_sdk::palette::{Palette, Theme};
 
         use super::*;
 

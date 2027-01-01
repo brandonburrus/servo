@@ -9,7 +9,7 @@ use std::sync::{Arc, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use futures::future::join_all;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, ErrorKind, ListedModel, ModelOffers, OfferedModel, OfferedPrice, OffersState,
     PriceTable, ProviderOffers, Result, Unusable, Usage,
 };
@@ -48,7 +48,7 @@ impl ConfiguredProviders {
             let prices = this.config.price_table();
             let default = this
                 .config
-                .role_selector(servo_agent_sdk::ModelRole::Default);
+                .role_selector(servo_agent_plugin_sdk::ModelRole::Default);
             let providers = named
                 .iter()
                 .zip(listed)

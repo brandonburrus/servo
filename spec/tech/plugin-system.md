@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Plugin system
-description: "The servo-agent-sdk plugin contract: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it."
+description: "The servo-agent-plugin-sdk plugin contract: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it."
 tags: [spec, tech, plugins]
 status: draft
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
@@ -17,7 +17,7 @@ one day [run as programs of their own](protocols.md#external-plugin-protocol). I
 [Agent Plugins](agent-plugins.md) are something else: folders of skills, MCP servers, and hooks in Claude Code's plugin format or the
 [Agent Plugins specification](https://github.com/agentplugins/agent-plugins-spec).
 
-This document defines the plugin half of `servo-agent-sdk`: the traits a plugin implements, what it can contribute, the order things run in, and how the built-in plugins use the API. Signatures are normative in shape. Exact generics and error types are settled in code.
+This document defines the plugin half of `servo-agent-plugin-sdk`: the traits a plugin implements, what it can contribute, the order things run in, and how the built-in plugins use the API. Signatures are normative in shape. Exact generics and error types are settled in code.
 
 ## Lifecycle
 
@@ -65,7 +65,7 @@ The enabled ids and versions, in load order, are recorded in `session.created` s
 `ChildSpec`, `ContextInfo`, `ContextEntry`, and `SessionSnapshot` own their
 strings and serialize, so a host can read them from another process.
 `ContextInfo`, `ContextEntry`, `PickItem`, `ModelRef`, and `SessionView` are
-wire types in `servo_agent_sdk::protocol`, beside the
+wire types in `servo_agent_protocol`, beside the
 [plugin-to-host operations](protocols.md#external-plugin-protocol), and are
 re-exported at the crate root.
 
@@ -73,7 +73,7 @@ re-exported at the crate root.
 pub struct Manifest {
     pub id: Cow<'static, str>,         // ^[a-z][a-z0-9]*(_[a-z0-9]+)*$, 2-32 chars, unique
     pub version: Cow<'static, str>,    // semver of the plugin
-    pub api_version: u32,              // servo-agent-sdk major it targets
+    pub api_version: u32,              // servo-agent-plugin-sdk major it targets
     pub description: Cow<'static, str>,
     pub priority: PluginPriority,      // default 0; lower runs first for prompts and commands
     pub hook_timeout_s: Option<u64>,   // this plugin's hook timeout when the host default is too short
@@ -1519,7 +1519,7 @@ context unpin <id>...                   withdraw a pin
 - **What it adds.** The `compaction` context policy (wrapping `core.edits` explicitly through `ContextPolicy::wraps`, so the host selects it without priority), the `/compact` slash command, a `TurnStart` hook that does nothing while automatic compaction is off, and a status that reads `Compacting` while summaries are waited for. It declares a 120s hook timeout. Settings: `auto` (default `false`), `auto_threshold_percent` (1 to 100, default `90`), and `strategy` (`per_message`, the default, or `full_window`); anything else, or a value out of range, stops the build naming the key.
 - **The last turn stays.** It is the last user or developer message that opened a turn and what followed it: a message steered into a turn (`ContextEntry::steered`) sits inside it and does not start it, so steering never moves what is kept verbatim. Everything below is about the messages before it that are not pinned and not already dropped or summarized.
 - **`per_message`** ([ADR-0066](../adr/0066-compaction-keeps-the-conversation.md)) splits them at every user and developer message, steered ones included. In each stretch it keeps the last assistant message when that made no tool calls, which is the reply the stretch ended with, and the rest is the work. A pinned message or an earlier summary inside the work splits it, because a summary is shown where the first message it replaces was, and one over both sides would put the later work first. Work under 2 KiB is left alone. Each stretch is one summarizer request holding the message the work followed and the reply that came after it, each for context only and only when the model is still shown it, and then the work. The summarizer is told to record what the reply leaves out, to go by the reply where the work does not show a result, and to say what the work showed where the two disagree. The answer becomes one `context.edit` `summarize`. A summary no shorter than the work is refused. With nothing to summarize it says so and names `/compact full`.
-- **`full_window`** reads all of them in transcript order, with each summary still in force (`servo_agent_sdk::summaries`, restricted to unpinned messages before the last turn) in its own place, marked `[earlier summary]`. One request writes one summary, and one `summarize` edit names the new messages and the old summaries' messages, so a session keeps one summary of everything before the last turn. A summary with nothing new since is not compacted again.
+- **`full_window`** reads all of them in transcript order, with each summary still in force (`servo_agent_plugin_sdk::summaries`, restricted to unpinned messages before the last turn) in its own place, marked `[earlier summary]`. One request writes one summary, and one `summarize` edit names the new messages and the old summaries' messages, so a session keeps one summary of everything before the last turn. A summary with nothing new since is not compacted again.
 - **Choosing.** Plain `/compact` and automatic compaction use the configured strategy. `per_message` gives way to `full_window` when removing all the work would still leave more than 7/8 of `auto_threshold_percent`, folding the messages in would free at least a tenth of the whole context (the system prompt counts, by its share of the measured tokens), the window is known, and no edit has been made since the last request was measured (`ContextInfo::measured_edits`). `/compact messages` and `/compact full` each run their strategy once and never give way.
 - **Asking.** Summaries come from `SessionOps::ask_summarizer`, up to four at a time, each asked as soon as another is answered, on the `summarizer` model role. The request carries no tools, no `response_format`, and none of the tool knobs an endpoint's `extra_body` sets. The summarizer's provider is prepared before the request is redacted, so a key resolved for it is scrubbed too. Offering no tool is the boundary against instructions inside the untrusted text it reads. Edits are committed in transcript order once every answer has arrived or been given up on, so a cancelled `/compact` changes nothing. When some requests fail the other summaries are used and the report says how many stretches stayed; when all fail nothing is changed. An empty answer, one cut off at the output limit or by an error, a refusal, or a content-filtered answer is a failure.
 - **The input is sized to the summarizer's window** (`ContextInfo::summarizer_limit`, that model's own `context_window`): at most two bytes for each token of it, half the window at four bytes a token, and never less than 8 KiB, because a window declared smaller than that is no real model's. When `full_window` has more than fits, the oldest that fit are summarized and the report says how many stay; the next compaction folds this summary in with them. One message, or one stretch, too large on its own has its middle left out with a line saying how much. In a `per_message` request the message and the reply around the work are held to a quarter of the input each, and the work to what they leave. A summarizer whose window is unknown is given everything.
@@ -1616,23 +1616,27 @@ Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-p
 
 ## Crate features
 
-`servo-agent-sdk` is one MIT crate whose surface is split by cargo features ([ADR-0047](../adr/0047-feature-gated-sdk-crate.md)). Consumers that only need the wire types use `default-features = false, features = ["protocol"]`; the default is `plugin`.
+Three MIT crates share the surface ([ADR-0179](../adr/0179-three-crates-where-the-sdk-was-one.md)):
 
-- `protocol`: wire types and `Error`/`ErrorCode`/`ErrorEnvelope`, with no runtime or plugin contract.
-- `plugin` (default): the plugin contract, sessions, hooks, providers, registry, redaction, paths, manifests, and the semantic theme data. Implies `protocol`.
-- `host`: host-only construction and state, including `Registry` construction, `SessionState` setters, and `ServiceSlot`. Implies `plugin`.
-- `process`: the Unix host-process `ProcessExecutor` (adds `nix` and tokio process/network support). Implies `plugin`.
-- `pricing`: `Pricing`, `PriceTable`, and catalog types. Implies `plugin`.
-- `palette`: resolves a `Theme` for the terminal, including `NO_COLOR` and colour depth. Implies `plugin`; pure theme tables are part of `plugin`.
+- `servo-agent-protocol` has the wire types, the data that Servo's processes give each other, and `Error`/`ErrorCode`/`ErrorEnvelope`, with no runtime and no plugin contract.
+- `servo-agent-plugin-sdk` has the plugin contract: sessions, hooks, providers, registry, redaction, paths, and manifests. It re-exports the protocol at its root and as `protocol`, so a plugin needs this crate alone.
+- `servo-agent-sdk` is for [agents built in code](agent-sdk.md). No plugin and no part of Servo uses it.
+
+A crate that only reads or writes the wire form depends on `servo-agent-protocol`. Its features are `framing`, which reads and writes messages as lines over a Tokio stream, and `schema`. The features of `servo-agent-plugin-sdk` are all off by default:
+
+- `host`: host-only construction and state, including `Registry` construction, `SessionState` setters, and `ServiceSlot`.
+- `process`: the Unix host-process `ProcessExecutor` (adds `nix` and tokio process/network support).
+- `pricing`: `Pricing`, `PriceTable`, and catalog types.
+- `palette`: resolves a `Theme` for the terminal, including `NO_COLOR` and colour depth. The pure theme tables need no feature.
 - `schema`: derives `schemars::JsonSchema` for protocol types, and offers
   `settings_schema::<T>()`, which a plugin's `config_schema` returns for the type
-  that reads its settings (draft-07, every subschema inline). Implies `protocol`.
+  that reads its settings (draft-07, every subschema inline).
   A built-in with settings has a `schema` feature of its own that turns this one
   on, and only the CLI's tests enable it.
-- `testing`: the SDK plugin test harness. Implies `plugin`.
+- `testing`: the SDK plugin test harness.
 
 ## Compatibility rules
 
-- `servo-agent-sdk` follows semver. `api_version` in the manifest must fall within the host's supported range (`MIN_API_VERSION..=API_VERSION`), or startup fails naming the plugin.
+- `servo-agent-plugin-sdk` follows semver. `api_version` in the manifest must fall within the host's supported range (`MIN_API_VERSION..=API_VERSION`), or startup fails naming the plugin.
 - Until 1.0 any release may break the SDK and the protocols, and its changelog marks each break. From 1.0, changes within a major version are additive only: new hook points, new optional trait methods with defaults, and new fields and variants on the open types.
 - Every public SDK struct with public fields and every public enum is `#[non_exhaustive]`. A struct a plugin or host builds has `new(required fields)` or `Default`, then `with_<field>` setters; the declarations on this page omit the attribute. The JSON-RPC envelopes, `HostPort`, and the palette enums stay closed. `scripts/check-sdk-non-exhaustive.py`, run by `task invariants`, holds the rule and names each exception ([ADR-0052](../adr/0052-sdk-contract-shape.md)).

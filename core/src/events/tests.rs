@@ -3,7 +3,9 @@ use std::sync::{Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use servo_agent_sdk::{ChildKind, ChildSpawnSpec, CommittedPayload, TransientPayload, TurnReason};
+use servo_agent_plugin_sdk::{
+    ChildKind, ChildSpawnSpec, CommittedPayload, TransientPayload, TurnReason,
+};
 
 use super::*;
 
@@ -949,7 +951,7 @@ fn a_turn_reason_survives_the_round_trip_through_a_sink() {
     let recorder = recorder();
     let emitter = Emitter::new(recorder.clone());
     emitter.commit(CommittedPayload::TurnFinished {
-        turn_id: servo_agent_sdk::TurnId::new("turn_1"),
+        turn_id: servo_agent_plugin_sdk::TurnId::new("turn_1"),
         reason: TurnReason::Completed,
         stopped_by: None,
     });
@@ -982,13 +984,13 @@ fn logging_observes_only_events_whose_durable_write_succeeded() {
     let (dir, log, handle) = temp_log(crate::config::LogLevel::Info);
     let failed = Arc::new(Full(Mutex::new(0)));
     let emitter = Emitter::new(failed);
-    emitter.attach_logging(&handle, &servo_agent_sdk::SessionId::from("ses_1"));
+    emitter.attach_logging(&handle, &servo_agent_plugin_sdk::SessionId::from("ses_1"));
     emitter.commit(payload());
     assert!(!dir.path().join("logs").join("servo.log").exists());
 
     let recorder = recorder();
     let emitter = Emitter::with_clock(recorder.clone(), || "1970-01-01T00:00:00.000Z".into());
-    emitter.attach_logging(&handle, &servo_agent_sdk::SessionId::from("ses_1"));
+    emitter.attach_logging(&handle, &servo_agent_plugin_sdk::SessionId::from("ses_1"));
     emitter.commit(payload());
     log.flush();
     let text = std::fs::read_to_string(dir.path().join("logs").join("servo.log")).expect("log");
@@ -1008,7 +1010,7 @@ fn a_logging_failure_reports_one_warning_without_failing_the_emitter() {
     let handle = log.session(crate::config::LogLevel::Info, true, Vec::new());
     let recorder = recorder();
     let emitter = Emitter::new(recorder.clone());
-    let session = servo_agent_sdk::SessionId::from("ses_visible");
+    let session = servo_agent_plugin_sdk::SessionId::from("ses_visible");
     emitter.attach_logging(&handle, &session);
     emitter.commit(payload());
     assert!(
@@ -1042,7 +1044,7 @@ fn a_child_emitter_logs_but_does_not_consume_the_process_warning() {
     let child = Emitter::new(child_recorder.clone());
     child.attach_logging_with_warning(
         &handle,
-        &servo_agent_sdk::SessionId::from("ses_child"),
+        &servo_agent_plugin_sdk::SessionId::from("ses_child"),
         false,
     );
     child.commit(payload());
@@ -1054,7 +1056,10 @@ fn a_child_emitter_logs_but_does_not_consume_the_process_warning() {
 
     let visible_recorder = recorder();
     let visible = Emitter::new(visible_recorder.clone());
-    visible.attach_logging(&handle, &servo_agent_sdk::SessionId::from("ses_visible"));
+    visible.attach_logging(
+        &handle,
+        &servo_agent_plugin_sdk::SessionId::from("ses_visible"),
+    );
     visible.commit(payload());
     let events = visible_recorder.events();
     assert_eq!(events.len(), 2);
@@ -1077,7 +1082,7 @@ fn an_unclaimed_logging_failure_prints_once_at_shutdown() {
     let child = Emitter::new(recorder.clone());
     child.attach_logging_with_warning(
         &handle,
-        &servo_agent_sdk::SessionId::from("ses_child"),
+        &servo_agent_plugin_sdk::SessionId::from("ses_child"),
         false,
     );
     child.commit(payload());
@@ -1093,8 +1098,8 @@ fn hook_spans_write_their_boundaries_to_the_local_log() {
     let (dir, log, handle) = temp_log(crate::config::LogLevel::Debug);
     let recorder = recorder();
     let emitter = Emitter::new(recorder);
-    emitter.attach_logging(&handle, &servo_agent_sdk::SessionId::from("ses_1"));
-    let span = emitter.start_hook_span(servo_agent_sdk::HookPoint::ToolBefore, "guard");
+    emitter.attach_logging(&handle, &servo_agent_plugin_sdk::SessionId::from("ses_1"));
+    let span = emitter.start_hook_span(servo_agent_plugin_sdk::HookPoint::ToolBefore, "guard");
     span.finish("continue", false, Some("hidden"));
     log.flush();
     let text = std::fs::read_to_string(dir.path().join("logs").join("servo.log")).expect("log");
@@ -1181,7 +1186,7 @@ fn asked(text: &str) -> CommittedPayload {
         typed: None,
         drafted: false,
         msg_id: "msg_1".into(),
-        content: vec![servo_agent_sdk::ContentPart::Text {
+        content: vec![servo_agent_plugin_sdk::ContentPart::Text {
             text: text.to_owned(),
         }],
         steered: false,
@@ -1198,7 +1203,7 @@ fn started(turn: u32) -> CommittedPayload {
 fn finished(turn: u32) -> CommittedPayload {
     CommittedPayload::TurnFinished {
         turn_id: format!("turn_{turn}").into(),
-        reason: servo_agent_sdk::TurnReason::Completed,
+        reason: servo_agent_plugin_sdk::TurnReason::Completed,
         stopped_by: None,
     }
 }
@@ -1423,9 +1428,14 @@ async fn a_reader_that_lost_the_last_queue_is_given_it_again() {
     let queue = |texts: &[&str]| TransientPayload::QueueChanged {
         queue: texts
             .iter()
-            .map(|text| servo_agent_sdk::QueuedInput::new("queue_1".into(), "turn_2".into(), *text))
+            .map(|text| {
+                servo_agent_plugin_sdk::QueuedInput::new("queue_1".into(), "turn_2".into(), *text)
+            })
             .collect(),
-        unsent: vec![servo_agent_sdk::UnsentInput::new("queue_0".into(), "left")],
+        unsent: vec![servo_agent_plugin_sdk::UnsentInput::new(
+            "queue_0".into(),
+            "left",
+        )],
     };
     let mut events = fanout.subscribe(None);
     emitter.transient(queue(&["waits"]));
@@ -1503,12 +1513,12 @@ async fn a_fanout_goes_on_from_a_moment_of_another() {
     emitter.commit(asked("go"));
     emitter.transient(transient_payload());
     emitter.transient(TransientPayload::QueueChanged {
-        queue: vec![servo_agent_sdk::QueuedInput::new(
+        queue: vec![servo_agent_plugin_sdk::QueuedInput::new(
             "queue_1".into(),
             "turn_2".into(),
             "waits",
         )],
-        unsent: vec![servo_agent_sdk::UnsentInput::new(
+        unsent: vec![servo_agent_plugin_sdk::UnsentInput::new(
             "queue_2".into(),
             "was left",
         )],
@@ -1522,7 +1532,7 @@ async fn a_fanout_goes_on_from_a_moment_of_another() {
         multiple: false,
         allow_blank: false,
         own_words: false,
-        look: servo_agent_sdk::QuestionLook::default(),
+        look: servo_agent_plugin_sdk::QuestionLook::default(),
         page: None,
         agent: None,
         steps: Vec::new(),
@@ -1567,7 +1577,7 @@ async fn a_reader_that_lost_what_wants_the_owner_is_told_the_last_of_it() {
     let fanout = fanout(2);
     let emitter = emitter_over(&fanout);
     let wants = |line: &str| TransientPayload::Attention {
-        kind: servo_agent_sdk::AttentionKind::NeedsYou,
+        kind: servo_agent_plugin_sdk::AttentionKind::NeedsYou,
         line: line.to_owned(),
         work_ms: None,
         agents: None,
@@ -1791,7 +1801,7 @@ fn nothing_is_committed_after_the_last_event() {
                 }
             });
             let last = CommittedPayload::RunResult {
-                result: servo_agent_sdk::protocol::AnswerResult::fits(true.into()),
+                result: servo_agent_plugin_sdk::protocol::AnswerResult::fits(true.into()),
             };
             emitter.release_after(Some(last));
             late.join().expect("it ends");
@@ -1810,7 +1820,7 @@ fn a_session_is_used_once_it_holds_something_its_owner_did() {
         title: "a name".to_owned(),
         generated,
     };
-    let mode = servo_agent_sdk::PermissionMode::All;
+    let mode = servo_agent_plugin_sdk::PermissionMode::All;
     let mut wrong = Vec::new();
     for (payload, used) in [
         (started(1), false),
@@ -1823,7 +1833,7 @@ fn a_session_is_used_once_it_holds_something_its_owner_did() {
                 provider: "p".to_owned(),
                 model: "m".to_owned(),
                 api: "chat_completions".to_owned(),
-                reason: servo_agent_sdk::ModelChangeReason::Owner,
+                reason: servo_agent_plugin_sdk::ModelChangeReason::Owner,
                 from: None,
                 error_kind: None,
             },
@@ -1856,7 +1866,7 @@ fn a_session_is_used_once_it_holds_something_its_owner_did() {
         ),
         (
             CommittedPayload::PermissionRemembered {
-                kind: servo_agent_sdk::PermissionKind::Command,
+                kind: servo_agent_plugin_sdk::PermissionKind::Command,
                 pattern: "git *".to_owned(),
                 access: None,
             },
@@ -1873,8 +1883,8 @@ fn a_session_is_used_once_it_holds_something_its_owner_did() {
         (
             CommittedPayload::SessionReloaded {
                 system_prompt_layout: None,
-                system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
-                system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+                system_prompt_sha256: servo_agent_plugin_sdk::Sha256Hex::new("abc"),
+                system_prompt_blob: servo_agent_plugin_sdk::BlobRef::new("sha256:abc"),
                 plugins: Vec::new(),
                 api: None,
                 executor: None,
@@ -1931,9 +1941,9 @@ fn a_snapshot_says_when_a_rerun_was_asked_for() {
             seq,
             "2026-12-09T10:00:00.250Z",
             CommittedPayload::ApprovalRequested {
-                approval_id: servo_agent_sdk::ApprovalId::new(id),
-                call_id: servo_agent_sdk::CallId::new("call_1"),
-                detail: servo_agent_sdk::Escalation::new(None, Vec::new(), None),
+                approval_id: servo_agent_plugin_sdk::ApprovalId::new(id),
+                call_id: servo_agent_plugin_sdk::CallId::new("call_1"),
+                detail: servo_agent_plugin_sdk::Escalation::new(None, Vec::new(), None),
             },
         )
     };

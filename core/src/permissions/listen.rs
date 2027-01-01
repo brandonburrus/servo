@@ -5,7 +5,7 @@
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 
-use servo_agent_sdk::{CallId, GrantRequest, NetworkMode, SandboxPosture};
+use servo_agent_plugin_sdk::{CallId, GrantRequest, NetworkMode, SandboxPosture};
 use tokio::net::TcpSocket;
 use tokio_util::sync::CancellationToken;
 
@@ -22,15 +22,15 @@ impl Permissions {
         ports: &[u16],
         command: &str,
         call_id: Option<&CallId>,
-        agent: Option<&servo_agent_sdk::AskingAgent>,
+        agent: Option<&servo_agent_plugin_sdk::AskingAgent>,
         posture: Option<&SandboxPosture>,
         cancel: &CancellationToken,
-    ) -> servo_agent_sdk::Result<Vec<u16>> {
+    ) -> servo_agent_plugin_sdk::Result<Vec<u16>> {
         if ports.is_empty() {
             return Ok(Vec::new());
         }
-        let web = servo_agent_sdk::web_ports(self.servo_home().as_deref());
-        servo_agent_sdk::check_listen(ports, &web)?;
+        let web = servo_agent_plugin_sdk::web_ports(self.servo_home().as_deref());
+        servo_agent_plugin_sdk::check_listen(ports, &web)?;
         let unique = ports.to_vec();
         let sandboxed = posture.is_some_and(|posture| posture.sandboxed);
         let mode = posture.map_or(NetworkMode::Open, |posture| posture.network.mode);
@@ -71,13 +71,13 @@ impl Permissions {
         match answered {
             Answered::Allowed(_) => {}
             Answered::Refused => {
-                return Err(servo_agent_sdk::Error::Invalid(format!(
+                return Err(servo_agent_plugin_sdk::Error::Invalid(format!(
                     "the user refused this job listening on {}",
                     ports_text(&missing)
                 )));
             }
             Answered::Nobody => {
-                return Err(servo_agent_sdk::Error::Invalid(format!(
+                return Err(servo_agent_plugin_sdk::Error::Invalid(format!(
                     "the job could not listen on {}: {}",
                     ports_text(&missing),
                     Nobody::WHY
@@ -104,14 +104,14 @@ fn ports_text(ports: &[u16]) -> String {
 }
 
 /// Refuse `ports` when something else listens on one of them.
-fn check_free(ports: &[u16]) -> servo_agent_sdk::Result<()> {
+fn check_free(ports: &[u16]) -> servo_agent_plugin_sdk::Result<()> {
     for port in ports {
         if !port_is_free(*port).map_err(|error| {
-            servo_agent_sdk::Error::Process(format!(
+            servo_agent_plugin_sdk::Error::Process(format!(
                 "could not check whether port {port} is free: {error}"
             ))
         })? {
-            return Err(servo_agent_sdk::Error::Invalid(format!(
+            return Err(servo_agent_plugin_sdk::Error::Invalid(format!(
                 "port {port} is already in use"
             )));
         }

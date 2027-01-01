@@ -1,4 +1,4 @@
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalId, CommittedPayload, Escalation, PermissionDecision,
     PermissionId, QueueId, ReqId, ToolCallDelta, TurnId, TurnReason, UnsentInput,
 };
@@ -129,7 +129,9 @@ fn a_retry_drops_the_reply_it_abandoned() {
             req_id: ReqId::new("req_1"),
             attempt: 1,
             max_attempts: None,
-            error_kind: servo_agent_sdk::ErrorKind::new(servo_agent_sdk::ErrorKind::STREAM),
+            error_kind: servo_agent_plugin_sdk::ErrorKind::new(
+                servo_agent_plugin_sdk::ErrorKind::STREAM,
+            ),
             status: None,
             retry_in_ms: 1,
             message: None,

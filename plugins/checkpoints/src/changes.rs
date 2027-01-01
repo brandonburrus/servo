@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ChangeCause, ChangeSet, ChangeSource, ChangeView, Error, FileDiff, Result, SessionOps,
 };
 

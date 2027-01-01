@@ -9,20 +9,20 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
-use servo_agent_sdk::changes::{ChangeView, FileDiff};
-use servo_agent_sdk::framing::FrameError;
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::changes::{ChangeView, FileDiff};
+use servo_agent_plugin_sdk::framing::FrameError;
+use servo_agent_plugin_sdk::protocol::connection::{
     Attach, AttachmentId, Call, GiveServers, GivenServer, INVALID_PARAMS, INVALID_REQUEST,
     PARSE_ERROR, ReadChanges, ReadContextUse, ReadFileChanges, ReadModels, Tell, UNKNOWN_METHOD,
     ViewOpen,
 };
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     Answers, App, CloseSession, Hello, IN_SESSION, InSession, LIST_LIMIT, ListSessions, Need,
     OpenSession, OpenedSession, Opening, SessionEnded, SessionMoved, StartSession, TrustAnswer,
     TrustNeed, Which,
 };
-use servo_agent_sdk::view::{Block, BlocksFrom, ReadBlocks, VIEW_LIMIT, ViewMoment};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::view::{Block, BlocksFrom, ReadBlocks, VIEW_LIMIT, ViewMoment};
+use servo_agent_plugin_sdk::{
     AskParams, AskResult, ErrorCode, RpcError, SessionId, TurnId, WorktreeChoice,
 };
 use tokio::io::{AsyncRead, AsyncWrite};

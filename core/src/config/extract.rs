@@ -3,14 +3,14 @@
 //! Every semantic check lives here, and every failure attaches the file that
 //! supplied the offending value when one did.
 
-use servo_agent_sdk::ApprovalPolicy;
+use servo_agent_plugin_sdk::ApprovalPolicy;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path as FsPath, PathBuf};
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::palette::Theme;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Theme;
+use servo_agent_plugin_sdk::{
     CacheRates, CacheTtl, CommandLevel, HostPort, NetworkMode, NetworkPolicy, Pricing,
     ReasoningEcho, ReasoningEffort, SystemRole, TranscriptVerbosity, parse_size,
 };
@@ -1426,7 +1426,7 @@ pub(super) fn extract_sandbox(
         ));
     }
     let read_deny = match sandbox.and_then(|value| value.get("read_deny")) {
-        None => servo_agent_sdk::default_read_deny(),
+        None => servo_agent_plugin_sdk::default_read_deny(),
         Some(values) => extract_strings(values, origins, &key("sandbox.read_deny"))?,
     };
     for entry in &read_deny {
@@ -1448,7 +1448,7 @@ pub(super) fn extract_sandbox(
         }
     }
     let env_allow = match sandbox.and_then(|value| value.get("env_allow")) {
-        None => servo_agent_sdk::default_env_allow(),
+        None => servo_agent_plugin_sdk::default_env_allow(),
         Some(values) => extract_strings(values, origins, &key("sandbox.env_allow"))?,
     };
     for pattern in &env_allow {
@@ -2100,7 +2100,7 @@ fn extract_telemetry(merged: &Value, origins: &Origins) -> Result<TelemetryConfi
 }
 
 /// The key under which each plugin entry carries what every config file said on its
-/// own, for [`PluginConfig::layers`](servo_agent_sdk::PluginConfig::layers).
+/// own, for [`PluginConfig::layers`](servo_agent_plugin_sdk::PluginConfig::layers).
 ///
 /// Like `disabled` and `hook_timeout_s` it is the host's, and the plugin set removes
 /// it before a plugin reads its settings. It starts with `$`, which no plugin

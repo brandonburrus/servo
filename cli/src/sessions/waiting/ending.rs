@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use serde::Serialize;
 use servo_agent_core::connection::Waited;
 use servo_agent_core::{HeldRun, leaves_agents};
-use servo_agent_sdk::protocol::AnswerResult;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::AnswerResult;
+use servo_agent_plugin_sdk::{
     AssistantBlock, Event, EventPayload, QueueId, SessionId, StoppedBy, TurnId, TurnReason,
 };
 

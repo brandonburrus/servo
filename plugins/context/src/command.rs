@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Command, CommandEffect, CommandIo, CommandSpec, ContextEdit, ContextInfo, ContextOp,
     Invocation, MsgId, Result, pinned_ids, removed_ids,
 };

@@ -29,14 +29,14 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalBy, AskingAgent, AskingShell, CallId, PermissionAccess, PermissionAnswer,
     PermissionCause, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
     PermissionMode, PermissionModeSource, PermissionPattern, PermissionReport, ToolCallDelta,
     is_hidden,
 };
 
-use servo_agent_sdk::protocol::WorkflowStart;
+use servo_agent_plugin_sdk::protocol::WorkflowStart;
 
 use super::{
     Action, AgentAsk, App, Block, Conversation, Front, PATH_CELLS, Standing, cut, shorten,

@@ -1,7 +1,7 @@
 //! The `job` command and the argument parser `/jobs` shares with it.
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BackgroundKind, Command, CommandEffect, CommandIo, CommandSpec, Invocation, Result,
 };
 use tokio::io::AsyncWriteExt;
@@ -446,10 +446,10 @@ fn parse_start(args: &[String]) -> std::result::Result<Request, String> {
             if ports.contains(&port) {
                 return Err(format!("--port {port} may be given only once"));
             }
-            if ports.len() >= servo_agent_sdk::MAX_LISTEN_PORTS {
+            if ports.len() >= servo_agent_plugin_sdk::MAX_LISTEN_PORTS {
                 return Err(format!(
                     "a job may listen on at most {} ports",
-                    servo_agent_sdk::MAX_LISTEN_PORTS
+                    servo_agent_plugin_sdk::MAX_LISTEN_PORTS
                 ));
             }
             ports.push(port);

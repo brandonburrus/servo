@@ -1,10 +1,10 @@
 //! Looking for another version of an Agent Plugin, and what differs in it.
 
-use servo_agent_sdk::packages::{
+use servo_agent_plugin_sdk::packages::{
     PackageAbout, PackageDifference, PackageFile, PackageOffer, PackagePart, PackageRun,
     PackageUpdate, PackageVariable,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, ChangedFile, Error, FileDiff,
     Page, PageAction, PageAnswer, PageChoice, PageKey, PagePart, PageQuestion, Result, Role, Sheet,
 };

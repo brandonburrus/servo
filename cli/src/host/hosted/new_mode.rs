@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use servo_agent_core::connection::RemoteSession;
-use servo_agent_sdk::{PermissionMode, PermissionModeSource, PermissionReport, SessionDriver as _};
+use servo_agent_plugin_sdk::{
+    PermissionMode, PermissionModeSource, PermissionReport, SessionDriver as _,
+};
 
 use crate::update::daily;
 
@@ -63,7 +65,7 @@ fn line_for(report: &PermissionReport) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use servo_agent_sdk::ReviewerReport;
+    use servo_agent_plugin_sdk::ReviewerReport;
 
     use super::*;
 

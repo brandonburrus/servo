@@ -3,7 +3,7 @@
 //! The contract is `spec/tech/provider-setup.md#backup-models`. A session's own backups
 //! are in `core/src/session/backup.rs`.
 
-use servo_agent_sdk::Error;
+use servo_agent_plugin_sdk::Error;
 
 /// Why a backup model is passed over when a limit on cost could not count it.
 pub(crate) const NO_PRICE: &str = "a cost limit is set, and its price is not known";

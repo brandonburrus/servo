@@ -10,7 +10,7 @@ fn a_shell_tag_is_neutralised_whatever_its_case() {
     assert_eq!(neutralised(""), "");
 }
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AssistantBlock, BlobRef, CallId, CommittedPayload, ContentPart, ContextEdit, ErrorKind,
     EventPayload, FinishReason, Message, MsgId, NetworkGrant, ReapOutcome, ReapedRecord,
     ReasoningField, ReqId, SessionId, Sha256Hex, ToolCall, TurnId, TurnReason, Usage, is_history,
@@ -21,14 +21,14 @@ use super::*;
 #[test]
 fn approvals_are_history_so_a_live_snapshot_keeps_them() {
     let asked = CommittedPayload::ApprovalRequested {
-        approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+        approval_id: servo_agent_plugin_sdk::ApprovalId::from("apr_1"),
         call_id: CallId::from("call_1"),
-        detail: servo_agent_sdk::Escalation::new(Some(1), Vec::new(), None),
+        detail: servo_agent_plugin_sdk::Escalation::new(Some(1), Vec::new(), None),
     };
     let answered = CommittedPayload::ApprovalResolved {
-        approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
-        decision: servo_agent_sdk::ApprovalDecision::Deny,
-        by: servo_agent_sdk::ApprovalBy::Policy,
+        approval_id: servo_agent_plugin_sdk::ApprovalId::from("apr_1"),
+        decision: servo_agent_plugin_sdk::ApprovalDecision::Deny,
+        by: servo_agent_plugin_sdk::ApprovalBy::Policy,
     };
     assert!(is_history(asked.event_type()) && is_history(answered.event_type()));
 
@@ -82,7 +82,7 @@ fn committed(seq: u64, payload: CommittedPayload) -> Event {
 #[test]
 fn questions_fold_into_the_snapshot_and_never_the_transcript() {
     let requested = CommittedPayload::QuestionRequested {
-        question_id: servo_agent_sdk::QuestionId::from("q_1"),
+        question_id: servo_agent_plugin_sdk::QuestionId::from("q_1"),
         call_id: CallId::from("call_1"),
         question: "which environment?".to_owned(),
         title: Some("Environment".to_owned()),
@@ -90,15 +90,15 @@ fn questions_fold_into_the_snapshot_and_never_the_transcript() {
         multiple: true,
         allow_blank: false,
         own_words: false,
-        look: servo_agent_sdk::QuestionLook::default(),
+        look: servo_agent_plugin_sdk::QuestionLook::default(),
         page: None,
         agent: None,
         steps: Vec::new(),
         later: false,
     };
     let resolved = CommittedPayload::QuestionResolved {
-        question_id: servo_agent_sdk::QuestionId::from("q_1"),
-        outcome: servo_agent_sdk::QuestionOutcome::Answered,
+        question_id: servo_agent_plugin_sdk::QuestionId::from("q_1"),
+        outcome: servo_agent_plugin_sdk::QuestionOutcome::Answered,
         said: None,
     };
     let snapshot = fold([
@@ -117,7 +117,7 @@ fn questions_fold_into_the_snapshot_and_never_the_transcript() {
     assert!(snapshot.questions[0].multiple);
     assert_eq!(
         snapshot.questions[0].outcome,
-        Some(servo_agent_sdk::QuestionOutcome::Answered)
+        Some(servo_agent_plugin_sdk::QuestionOutcome::Answered)
     );
     assert_eq!(snapshot.messages, [Message::user("deploy it")]);
 }
@@ -149,12 +149,12 @@ fn response(
         blocks: {
             let mut blocks = Vec::new();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 tool_calls
                     .into_iter()
-                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                    .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
             );
             blocks
         },
@@ -183,9 +183,9 @@ fn finished(call_id: &str, exit_code: Option<i32>) -> CommittedPayload {
     CommittedPayload::ToolFinished {
         call_id: CallId::from(call_id),
         shell_reset: false,
-        shell: servo_agent_sdk::protocol::ShellRecord::default(),
+        shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
         cwd: None,
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(1200, "a.txt".to_owned())
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(1200, "a.txt".to_owned())
             .with_exit_code(exit_code)
             .with_signal(None)
             .with_timed_out(false)
@@ -204,15 +204,15 @@ fn finished(call_id: &str, exit_code: Option<i32>) -> CommittedPayload {
 #[test]
 fn context_edits_fold_in_log_order_and_leave_the_transcript_whole() {
     let pin = CommittedPayload::ContextEdit {
-        edit: servo_agent_sdk::ContextEdit::new(
-            servo_agent_sdk::ContextOp::Pin,
+        edit: servo_agent_plugin_sdk::ContextEdit::new(
+            servo_agent_plugin_sdk::ContextOp::Pin,
             vec![MsgId::from("msg_1")],
             None,
         ),
     };
     let summarize = CommittedPayload::ContextEdit {
-        edit: servo_agent_sdk::ContextEdit::new(
-            servo_agent_sdk::ContextOp::Summarize,
+        edit: servo_agent_plugin_sdk::ContextEdit::new(
+            servo_agent_plugin_sdk::ContextOp::Summarize,
             vec![MsgId::from("msg_1")],
             Some("asked for a listing".to_owned()),
         ),
@@ -229,12 +229,12 @@ fn context_edits_fold_in_log_order_and_leave_the_transcript_whole() {
         snapshot.edits,
         [
             ContextEdit::new(
-                servo_agent_sdk::ContextOp::Pin,
+                servo_agent_plugin_sdk::ContextOp::Pin,
                 vec![MsgId::from("msg_1")],
                 None
             ),
             ContextEdit::new(
-                servo_agent_sdk::ContextOp::Summarize,
+                servo_agent_plugin_sdk::ContextOp::Summarize,
                 vec![MsgId::from("msg_1")],
                 Some("asked for a listing".to_owned())
             ),
@@ -276,8 +276,8 @@ fn a_turn_folds_to_user_tool_and_assistant_messages() {
         snapshot.messages[1],
         Message::Assistant {
             blocks: vec![
-                servo_agent_sdk::AssistantBlock::text("checking"),
-                servo_agent_sdk::AssistantBlock::ToolCall(call("call_1"))
+                servo_agent_plugin_sdk::AssistantBlock::text("checking"),
+                servo_agent_plugin_sdk::AssistantBlock::ToolCall(call("call_1"))
             ],
             reasoning_details: None,
             reasoning_field: None,
@@ -323,9 +323,9 @@ fn an_interrupted_reply_keeps_only_the_calls_that_answered() {
             CommittedPayload::ToolFinished {
                 call_id: CallId::from("call_1"),
                 shell_reset: false,
-                shell: servo_agent_sdk::protocol::ShellRecord::default(),
+                shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
                 cwd: None,
-                outcome: servo_agent_sdk::protocol::ExecOutcome::new(3, String::new())
+                outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(3, String::new())
                     .with_exit_code(Some(0))
                     .with_signal(None)
                     .with_timed_out(false)
@@ -346,7 +346,9 @@ fn an_interrupted_reply_keeps_only_the_calls_that_answered() {
     assert_eq!(
         snapshot.messages[1],
         Message::Assistant {
-            blocks: vec![servo_agent_sdk::AssistantBlock::ToolCall(call("call_1"))],
+            blocks: vec![servo_agent_plugin_sdk::AssistantBlock::ToolCall(call(
+                "call_1"
+            ))],
             reasoning_details: None,
             reasoning_field: None,
             name: None
@@ -427,7 +429,7 @@ fn a_developer_message_folds_to_a_developer_message() {
             prompt_changes: Vec::new(),
             msg_id: MsgId::from("msg_5"),
             content: "a background job settled".to_owned(),
-            trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
+            trigger: Some(servo_agent_plugin_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
             steered: false,
             quiet: false,
         },
@@ -486,7 +488,7 @@ fn shell_finished(msg_id: &str, command: &str, output: &str) -> CommittedPayload
         shell_id: CallId::from("shell_2"),
         msg_id: MsgId::from(msg_id),
         command: command.to_owned(),
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(1200, output.to_owned())
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(1200, output.to_owned())
             .with_exit_code(Some(0))
             .with_signal(None)
             .with_timed_out(false)
@@ -765,7 +767,7 @@ fn a_resume_replaces_the_prompt_hash_and_the_model() {
             2,
             CommittedPayload::SessionResumed {
                 system_prompt_layout: None,
-                schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
+                schema_version: servo_agent_plugin_sdk::EVENT_SCHEMA_VERSION,
                 recovered_events: 1,
                 dropped_bytes: 9,
                 servo_version: "9.9.9".to_owned(),
@@ -796,7 +798,7 @@ fn a_resume_replaces_the_prompt_hash_and_the_model() {
 fn reasoning_effort_folds_from_creation_resume_and_changes() {
     let resume = |effort: Option<&str>| CommittedPayload::SessionResumed {
         system_prompt_layout: None,
-        schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
+        schema_version: servo_agent_plugin_sdk::EVENT_SCHEMA_VERSION,
         recovered_events: 1,
         dropped_bytes: 0,
         servo_version: "0.0.0".to_owned(),
@@ -804,7 +806,8 @@ fn reasoning_effort_folds_from_creation_resume_and_changes() {
         system_prompt_blob: BlobRef::new("sha256:abc"),
         model: None,
         provider: None,
-        reasoning_effort: effort.map(|e| servo_agent_sdk::ReasoningEffort::parse(e).unwrap()),
+        reasoning_effort: effort
+            .map(|e| servo_agent_plugin_sdk::ReasoningEffort::parse(e).unwrap()),
         executor: None,
     };
     let resumed = fold(vec![
@@ -813,7 +816,7 @@ fn reasoning_effort_folds_from_creation_resume_and_changes() {
     ]);
     assert_eq!(
         resumed.session.unwrap().reasoning_effort,
-        Some(servo_agent_sdk::ReasoningEffort::parse("high").unwrap())
+        Some(servo_agent_plugin_sdk::ReasoningEffort::parse("high").unwrap())
     );
 
     let retained = fold(vec![
@@ -823,7 +826,7 @@ fn reasoning_effort_folds_from_creation_resume_and_changes() {
     ]);
     assert_eq!(
         retained.session.unwrap().reasoning_effort,
-        Some(servo_agent_sdk::ReasoningEffort::parse("high").unwrap())
+        Some(servo_agent_plugin_sdk::ReasoningEffort::parse("high").unwrap())
     );
 
     let changed = fold(vec![
@@ -831,13 +834,15 @@ fn reasoning_effort_folds_from_creation_resume_and_changes() {
         committed(
             2,
             CommittedPayload::ReasoningChanged {
-                reasoning_effort: Some(servo_agent_sdk::ReasoningEffort::parse("low").unwrap()),
+                reasoning_effort: Some(
+                    servo_agent_plugin_sdk::ReasoningEffort::parse("low").unwrap(),
+                ),
             },
         ),
     ]);
     assert_eq!(
         changed.session.unwrap().reasoning_effort,
-        Some(servo_agent_sdk::ReasoningEffort::parse("low").unwrap())
+        Some(servo_agent_plugin_sdk::ReasoningEffort::parse("low").unwrap())
     );
 
     let cleared = fold(vec![
@@ -845,7 +850,9 @@ fn reasoning_effort_folds_from_creation_resume_and_changes() {
         committed(
             2,
             CommittedPayload::ReasoningChanged {
-                reasoning_effort: Some(servo_agent_sdk::ReasoningEffort::parse("low").unwrap()),
+                reasoning_effort: Some(
+                    servo_agent_plugin_sdk::ReasoningEffort::parse("low").unwrap(),
+                ),
             },
         ),
         committed(
@@ -867,7 +874,7 @@ fn a_resume_without_an_override_keeps_the_stored_model() {
             2,
             CommittedPayload::SessionResumed {
                 system_prompt_layout: None,
-                schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
+                schema_version: servo_agent_plugin_sdk::EVENT_SCHEMA_VERSION,
                 recovered_events: 1,
                 dropped_bytes: 0,
                 servo_version: "0.0.0".to_owned(),
@@ -898,7 +905,7 @@ fn the_last_model_change_is_the_one_a_resume_reaches() {
                 provider: "first".to_owned(),
                 model: "one".to_owned(),
                 api: "chat_completions".to_owned(),
-                reason: servo_agent_sdk::ModelChangeReason::Owner,
+                reason: servo_agent_plugin_sdk::ModelChangeReason::Owner,
                 from: None,
                 error_kind: None,
             },
@@ -909,7 +916,7 @@ fn the_last_model_change_is_the_one_a_resume_reaches() {
                 provider: "second".to_owned(),
                 model: "two".to_owned(),
                 api: "chat_completions".to_owned(),
-                reason: servo_agent_sdk::ModelChangeReason::Owner,
+                reason: servo_agent_plugin_sdk::ModelChangeReason::Owner,
                 from: None,
                 error_kind: None,
             },
@@ -932,9 +939,9 @@ fn display_unsafe_characters_are_removed_where_a_surface_reads_them() {
             CommittedPayload::ToolFinished {
                 call_id: CallId::from("call_1"),
                 shell_reset: false,
-                shell: servo_agent_sdk::protocol::ShellRecord::default(),
+                shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
                 cwd: None,
-                outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, output.to_owned())
+                outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(1, output.to_owned())
                     .with_exit_code(Some(0))
                     .with_signal(None)
                     .with_timed_out(false)
@@ -958,15 +965,15 @@ fn display_unsafe_characters_are_removed_where_a_surface_reads_them() {
         committed(
             5,
             CommittedPayload::ApprovalRequested {
-                approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+                approval_id: servo_agent_plugin_sdk::ApprovalId::from("apr_1"),
                 call_id: CallId::from("call_1"),
-                detail: servo_agent_sdk::Escalation::new(
+                detail: servo_agent_plugin_sdk::Escalation::new(
                     Some(1),
-                    vec![servo_agent_sdk::Denial::new(
+                    vec![servo_agent_plugin_sdk::Denial::new(
                         "write \u{202a}file",
                         "/tmp/\u{2068}target",
                     )],
-                    Some(servo_agent_sdk::Capabilities::new(
+                    Some(servo_agent_plugin_sdk::Capabilities::new(
                         vec!["/tmp/\u{202b}allowed".to_owned()],
                         Some(NetworkGrant::Hosts(vec!["\u{2069}host".to_owned()])),
                     )),
@@ -1035,7 +1042,7 @@ fn the_field_a_thought_arrived_in_folds_onto_the_assistant_message() {
         };
         blocks.insert(
             0,
-            servo_agent_sdk::AssistantBlock::reasoning("a thought", None),
+            servo_agent_plugin_sdk::AssistantBlock::reasoning("a thought", None),
         );
         *reasoning_field = field;
         let snapshot = fold([
@@ -1123,11 +1130,11 @@ fn a_length_is_measured_as_the_text_would_render() {
 /// terminal, so no control sequence it wrote may reach the snapshot.
 #[test]
 fn an_escalation_is_stripped_of_terminal_control_sequences_when_folded() {
-    use servo_agent_sdk::{Capabilities, Denial, Escalation, NetworkGrant};
+    use servo_agent_plugin_sdk::{Capabilities, Denial, Escalation, NetworkGrant};
 
     let hostile = "\u{1b}[2J\u{1b}]0;title\u{7}evil";
     let asked = CommittedPayload::ApprovalRequested {
-        approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+        approval_id: servo_agent_plugin_sdk::ApprovalId::from("apr_1"),
         call_id: CallId::from("call_1"),
         detail: Escalation::new(
             Some(1),
@@ -1161,7 +1168,7 @@ fn an_owner_question_is_cleaned_where_a_surface_reads_it() {
         committed(
             2,
             CommittedPayload::QuestionRequested {
-                question_id: servo_agent_sdk::QuestionId::from("q_1"),
+                question_id: servo_agent_plugin_sdk::QuestionId::from("q_1"),
                 call_id: CallId::from("call_1"),
                 question: "delete \u{202e}it?\nsecond line".to_owned(),
                 title: Some("\u{2066}Confirm".to_owned()),
@@ -1169,7 +1176,7 @@ fn an_owner_question_is_cleaned_where_a_surface_reads_it() {
                 multiple: false,
                 allow_blank: false,
                 own_words: false,
-                look: servo_agent_sdk::QuestionLook::default(),
+                look: servo_agent_plugin_sdk::QuestionLook::default(),
                 page: None,
                 agent: None,
                 steps: Vec::new(),

@@ -3,10 +3,10 @@
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use serde_json::Value;
-use servo_agent_sdk::protocol::{
+use servo_agent_plugin_sdk::protocol::{
     CallId, ErrorKind, FinishReason, ModelDelta, ReasoningDelta, Routed, ServedBy, TextDelta, Usage,
 };
-use servo_agent_sdk::{ApiError, Error};
+use servo_agent_plugin_sdk::{ApiError, Error};
 
 use crate::body::{AUTO, Call, FUSION};
 use crate::runtime::signed_out;

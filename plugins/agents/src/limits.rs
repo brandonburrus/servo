@@ -1,7 +1,7 @@
 //! What an agent may spend, as config and a definition each write it.
 
 use serde_json::Value;
-use servo_agent_sdk::SpendLimits;
+use servo_agent_plugin_sdk::SpendLimits;
 
 /// Read `requests`, `tokens`, and `cost` from the object found at `key`. A limit that
 /// is null is one left out, as it is for `budgeting`.

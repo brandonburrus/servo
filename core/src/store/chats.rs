@@ -16,7 +16,7 @@ use nix::dir::Dir;
 use nix::errno::Errno;
 use nix::fcntl::{OFlag, openat, readlinkat};
 use nix::sys::stat::Mode;
-use servo_agent_sdk::CHATS_DIR;
+use servo_agent_plugin_sdk::CHATS_DIR;
 
 use super::*;
 

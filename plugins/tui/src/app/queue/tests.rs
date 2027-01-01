@@ -1,5 +1,5 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Attachment, CommittedPayload, ContentPart, Delivery, Event, Input, QueueId, QueuedInput,
     StreamItem, TranscriptVerbosity, TransientPayload, TurnId, TurnReason, Withdrawal,
 };

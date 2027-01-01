@@ -1963,7 +1963,7 @@ export interface ClosedIssue {
  * before the command begins. Each begins with a verb in its `-ing` form and names the thing:
  *
  * ```
- * # use servo_agent_sdk::CommandActivity;
+ * # use servo_agent_protocol::CommandActivity;
  * let jobs = CommandActivity::new("Opening background jobs")
  *     .with_form("logs", "Reading the log")
  *     .with_form("kill", "Stopping {}");

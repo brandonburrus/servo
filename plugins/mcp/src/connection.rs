@@ -15,8 +15,8 @@ use rmcp::model::{
     ReadResourceRequestParams, ReadResourceResult, Task, TaskStatus, Tool,
 };
 use rmcp::service::{Peer, ServiceError};
-use servo_agent_sdk::helpers::groups;
-use servo_agent_sdk::{ConfigScope, Confinement, GivenServers, SecretsHandle};
+use servo_agent_plugin_sdk::helpers::groups;
+use servo_agent_plugin_sdk::{ConfigScope, Confinement, GivenServers, SecretsHandle};
 use tokio::sync::{Mutex as AsyncMutex, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;

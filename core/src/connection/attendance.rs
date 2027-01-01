@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
-use servo_agent_sdk::protocol::connection::OnLost;
+use servo_agent_plugin_sdk::protocol::connection::OnLost;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 

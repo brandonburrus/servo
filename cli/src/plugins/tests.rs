@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_sdk::{Manifest, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput};
+use servo_agent_plugin_sdk::{Manifest, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput};
 
 fn ids() -> Vec<&'static str> {
     builtins()
@@ -436,14 +436,14 @@ struct First;
 
 #[async_trait::async_trait]
 impl ToolBeforeHook for First {
-    fn phase(&self) -> servo_agent_sdk::HookPhase {
-        servo_agent_sdk::HookPhase::Early
+    fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
+        servo_agent_plugin_sdk::HookPhase::Early
     }
 
     async fn call(
         &self,
         _input: ToolBeforeInput,
-        _ctx: &servo_agent_sdk::SessionCtx,
+        _ctx: &servo_agent_plugin_sdk::SessionCtx,
     ) -> Result<ToolBeforeAnswer> {
         Ok(ToolBeforeAnswer::unchanged())
     }
@@ -495,7 +495,7 @@ fn a_plugin_is_listed_with_the_hooks_it_registered() {
 #[test]
 fn a_plugin_is_listed_with_the_commands_it_registered() {
     use async_trait::async_trait;
-    use servo_agent_sdk::{Command, CommandIo, CommandSpec, Invocation};
+    use servo_agent_plugin_sdk::{Command, CommandIo, CommandSpec, Invocation};
 
     struct First;
 
@@ -558,21 +558,23 @@ fn a_listing_row_json_carries_every_contribution_kind() {
         .with_enabled(true)
         .with_reads_sessions(true)
         .with_contributions(
-            servo_agent_sdk::PluginContributionsListing::default()
+            servo_agent_plugin_sdk::PluginContributionsListing::default()
                 .with_commands(vec!["run".to_owned()])
-                .with_hooks(vec![servo_agent_sdk::HookListing::new(
+                .with_hooks(vec![servo_agent_plugin_sdk::HookListing::new(
                     "session.start",
                     "late",
                 )])
-                .with_prompts(vec![servo_agent_sdk::PluginPromptListing::new("block", 10)])
+                .with_prompts(vec![servo_agent_plugin_sdk::PluginPromptListing::new(
+                    "block", 10,
+                )])
                 .with_frontends(vec!["tui".to_owned()])
                 .with_slash_commands(vec!["thing".to_owned()])
-                .with_prompt_adornments(vec![servo_agent_sdk::PluginAdornmentListing::new(
+                .with_prompt_adornments(vec![servo_agent_plugin_sdk::PluginAdornmentListing::new(
                     "jobs",
-                    servo_agent_sdk::PromptAdornmentSlot::AboveRight,
+                    servo_agent_plugin_sdk::PromptAdornmentSlot::AboveRight,
                     5,
                 )])
-                .with_statuses(vec![servo_agent_sdk::PluginStatusListing::new(
+                .with_statuses(vec![servo_agent_plugin_sdk::PluginStatusListing::new(
                     "waiting", 2,
                 )])
                 .with_secret_stores(vec!["store".to_owned()])
@@ -618,7 +620,7 @@ fn a_listing_row_json_carries_every_contribution_kind() {
 #[test]
 fn a_toggle_reports_what_changed_where_and_when_it_applies() {
     let listing = PluginListing::new("alpha", "1.2.3", "test");
-    let toggle = PluginToggle::new(listing, servo_agent_sdk::PluginApply::Reload)
+    let toggle = PluginToggle::new(listing, servo_agent_plugin_sdk::PluginApply::Reload)
         .with_config_path(Some("/home/me/.servo/config.json".to_owned()))
         .with_changed(true);
     let text = render_toggle(&toggle, false);
@@ -703,7 +705,7 @@ struct Reporter {
 impl Plugin for Reporter {
     fn manifest(&self) -> Manifest {
         let mut manifest = Manifest::new(self.id, "1.0.0", "reports a live status");
-        manifest.priority = servo_agent_sdk::PluginPriority::new(self.priority);
+        manifest.priority = servo_agent_plugin_sdk::PluginPriority::new(self.priority);
         manifest
     }
 

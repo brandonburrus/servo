@@ -23,8 +23,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::connection::OutputPart;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::OutputPart;
+use servo_agent_plugin_sdk::{
     AgentBrief, AgentInfo, AgentOutcome, AgentProgram, AgentSent, AgentState, AgentWorkspace,
     AskingAgent, Assignment, BackgroundEntry, ChildHandle, ChildSpawnSpec, ChildSpec,
     CommittedPayload, EndReason, Error, Event, EventStream, HistoryPage, HostedWork, Input,

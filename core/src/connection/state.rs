@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures::FutureExt as _;
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::protocol::connection::{
     ActivityState, Adornment, AgentsState, GuardState, ModelState, Phase, PromptState,
     SessionState, SlashState, State, TurnEnd,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentInfo, CHATS_DIR, CommandDoc, FrontendHost, Presentation, PromptAdornment,
     PromptAdornmentEnv, SandboxPosture, SessionHandle, ShownWidget, SlashCommandEntry,
     StatusContribution, Widgets,

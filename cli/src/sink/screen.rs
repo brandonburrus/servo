@@ -4,7 +4,7 @@
 //! a file.
 
 use servo_agent_core::TuiConfig;
-use servo_agent_sdk::CommandLevel;
+use servo_agent_plugin_sdk::CommandLevel;
 
 #[cfg(feature = "tui")]
 pub(super) use servo_agent_tui::RunOutput as Screen;
@@ -20,7 +20,7 @@ pub(super) fn open(
 ) -> Option<Screen> {
     use std::io::Write;
 
-    use servo_agent_sdk::palette::Palette;
+    use servo_agent_plugin_sdk::palette::Palette;
     use servo_agent_tui::{RunLook, RunStreams};
 
     use crate::style::stream_color_on;
@@ -49,7 +49,7 @@ pub(super) use without::{Screen, open};
 mod without {
     use std::collections::BTreeMap;
 
-    use servo_agent_sdk::{Event, MsgId};
+    use servo_agent_plugin_sdk::{Event, MsgId};
 
     use super::{CommandLevel, TuiConfig};
 

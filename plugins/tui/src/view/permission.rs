@@ -13,8 +13,8 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use servo_agent_sdk::PermissionDecision;
-use servo_agent_sdk::protocol::{WorkflowStart, workflow_title};
+use servo_agent_plugin_sdk::PermissionDecision;
+use servo_agent_plugin_sdk::protocol::{WorkflowStart, workflow_title};
 
 use super::{
     FIELD_INSET, Hint, Palette, Role, View, cells, clip, field_edge, moving, prompt_cursor,

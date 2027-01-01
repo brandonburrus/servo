@@ -1,12 +1,12 @@
 //! Compacting on its own: remember each reply's size, and at the start of a turn
 //! compact when the last request came within the threshold of the window.
 
-use servo_agent_sdk::CHANGED_NOTHING;
+use servo_agent_plugin_sdk::CHANGED_NOTHING;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ContextInfo, FaultPolicy, ModelRef, NoticeKind, Result, SessionCtx, TurnStartAnswer,
     TurnStartHook, TurnStartInput,
 };

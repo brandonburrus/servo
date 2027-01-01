@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CallId, Contributions, Decider, Decision, Error, EventPayload, Manifest, PermissionAnswer,
     PermissionMode, Plugin, PluginConfig, Registry, Reviewer, SessionCtx, Speaker, TurnReason,
     UndoCheck,
@@ -48,12 +48,12 @@ impl Reviewer for Scripted {
 struct NoModel;
 
 #[async_trait]
-impl servo_agent_sdk::DecisionModel for NoModel {
+impl servo_agent_plugin_sdk::DecisionModel for NoModel {
     async fn decide(
         &self,
-        _: &servo_agent_sdk::DecisionRequest,
+        _: &servo_agent_plugin_sdk::DecisionRequest,
         _: CancellationToken,
-    ) -> Result<servo_agent_sdk::Probabilities> {
+    ) -> Result<servo_agent_plugin_sdk::Probabilities> {
         Err(Error::Other("nobody asks it".to_owned()))
     }
 }
@@ -120,7 +120,7 @@ fn reviewing(reviewer: &Scripted, can_undo: &'static [bool]) -> Reviewing {
 }
 
 fn patterns() -> crate::plugins::RedactionBoundary {
-    let redactor = servo_agent_sdk::redaction::PatternRedactor::new();
+    let redactor = servo_agent_plugin_sdk::redaction::PatternRedactor::new();
     crate::plugins::RedactionBoundary::new(Some(Arc::new(redactor)), None)
 }
 
@@ -307,14 +307,14 @@ async fn a_used_up_limit_stops_the_review_and_the_command() {
     let (mut session, reviewer) = auto(&["sleep 0"], Vec::new(), true, &log);
     session.place.tree.configure(
         &SessionId::from("sess_1"),
-        servo_agent_sdk::SpendCap::new(None, Some(1), None),
-        servo_agent_sdk::PriceTable::new(),
+        servo_agent_plugin_sdk::SpendCap::new(None, Some(1), None),
+        servo_agent_plugin_sdk::PriceTable::new(),
     );
     session.place.tree.charge(
         &SessionId::from("sess_1"),
         crate::tree::Bill {
-            model: servo_agent_sdk::ModelRef::new("test", "jev"),
-            usage: servo_agent_sdk::Usage::new(5, 0, None, None),
+            model: servo_agent_plugin_sdk::ModelRef::new("test", "jev"),
+            usage: servo_agent_plugin_sdk::Usage::new(5, 0, None, None),
             cache_ttl: None,
         },
     );
@@ -344,19 +344,19 @@ async fn a_message_from_the_owner_clears_what_was_flagged() {
 #[derive(Debug)]
 struct Confines(crate::LocalExecutor, NetworkPolicy);
 
-impl servo_agent_sdk::Executor for Confines {
+impl servo_agent_plugin_sdk::Executor for Confines {
     fn id(&self) -> &str {
         "confines"
     }
 
-    fn info(&self) -> servo_agent_sdk::ExecutorInfo {
-        servo_agent_sdk::ExecutorInfo::new(true, "the project only")
+    fn info(&self) -> servo_agent_plugin_sdk::ExecutorInfo {
+        servo_agent_plugin_sdk::ExecutorInfo::new(true, "the project only")
     }
 
     fn spawn(
         &self,
-        spec: servo_agent_sdk::SpawnSpec,
-    ) -> Result<Box<dyn servo_agent_sdk::ExecChild>> {
+        spec: servo_agent_plugin_sdk::SpawnSpec,
+    ) -> Result<Box<dyn servo_agent_plugin_sdk::ExecChild>> {
         self.0.spawn(spec)
     }
 
@@ -383,7 +383,7 @@ fn confined(
         Arc::new(Confines(crate::LocalExecutor::new(), network)),
         lines,
         &PermissionsConfig::default(),
-        servo_agent_sdk::ApprovalReport::new(servo_agent_sdk::ApprovalPolicy::Never),
+        servo_agent_plugin_sdk::ApprovalReport::new(servo_agent_plugin_sdk::ApprovalPolicy::Never),
         log,
     );
     let permissions = Permissions::new(&config(PermissionMode::Auto, &[]));
@@ -431,7 +431,7 @@ async fn an_edit_runs_unreviewed_only_when_every_check_can_undo_it() {
 async fn the_reviewer_is_told_what_the_sandbox_lets_a_line_reach() {
     let mut listed = NetworkPolicy::default();
     listed.mode = NetworkMode::Allowlist;
-    listed.allow = servo_agent_sdk::HostPort::parse("x.example:443")
+    listed.allow = servo_agent_plugin_sdk::HostPort::parse("x.example:443")
         .into_iter()
         .collect();
     let mut open = NetworkPolicy::default();
@@ -456,7 +456,7 @@ fn a_host_is_held_against_the_sandboxs_list() {
     network.mode = NetworkMode::Allowlist;
     network.allow = ["x.example", "y.example:8080"]
         .into_iter()
-        .filter_map(servo_agent_sdk::HostPort::parse)
+        .filter_map(servo_agent_plugin_sdk::HostPort::parse)
         .collect();
     for (host, expected) in [
         ("X.example", true),

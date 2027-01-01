@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use servo_agent_core::{LockedDir, SessionStore, StoreError};
-use servo_agent_sdk::{AgentWorktree, EventPayload, Reaped, SessionId};
+use servo_agent_plugin_sdk::{AgentWorktree, EventPayload, Reaped, SessionId};
 
 use crate::app::Given;
 use crate::{agent, deleting, run, sessions, style};

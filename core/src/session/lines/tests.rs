@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalBy, PermissionAnswer, PermissionDecision, PermissionMode, RegisteredHook,
     ToolBeforeAnswer, ToolBeforeInput,
 };
@@ -289,7 +289,7 @@ async fn the_owners_rules_hold_for_a_line() {
 #[tokio::test]
 async fn work_is_asked_about_in_every_mode_until_an_answer_is_kept() {
     let bench = Bench::new(PermissionMode::All, &[]);
-    let glob = servo_agent_sdk::PermissionPattern::command("workflow start fix");
+    let glob = servo_agent_plugin_sdk::PermissionPattern::command("workflow start fix");
     let (begun, ()) = tokio::join!(
         bench.start(request("fix")),
         bench.answer(0, PermissionAnswer::Session(vec![glob]))
@@ -369,18 +369,18 @@ async fn nothing_runs_once_the_session_is_gone() {
 struct Edits<F>(F);
 
 #[async_trait::async_trait]
-impl<F> servo_agent_sdk::ToolBeforeHook for Edits<F>
+impl<F> servo_agent_plugin_sdk::ToolBeforeHook for Edits<F>
 where
     F: Fn(BashArgs) -> ToolBeforeAnswer + Send + Sync + 'static,
 {
-    fn phase(&self) -> servo_agent_sdk::HookPhase {
-        servo_agent_sdk::HookPhase::Normal
+    fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
+        servo_agent_plugin_sdk::HookPhase::Normal
     }
 
     async fn call(
         &self,
         input: ToolBeforeInput,
-        _: &servo_agent_sdk::SessionCtx,
+        _: &servo_agent_plugin_sdk::SessionCtx,
     ) -> Result<ToolBeforeAnswer> {
         Ok((self.0)(input.call.args))
     }
@@ -505,11 +505,11 @@ impl Executor for Told {
         "told"
     }
 
-    fn info(&self) -> servo_agent_sdk::ExecutorInfo {
-        servo_agent_sdk::ExecutorInfo::new(true, "test")
+    fn info(&self) -> servo_agent_plugin_sdk::ExecutorInfo {
+        servo_agent_plugin_sdk::ExecutorInfo::new(true, "test")
     }
 
-    fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn servo_agent_sdk::ExecChild>> {
+    fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn servo_agent_plugin_sdk::ExecChild>> {
         self.0.lock().unwrap().push(spec.offline);
         Err(Error::Invalid("a test".to_owned()))
     }

@@ -24,7 +24,7 @@ use std::io;
 use std::path::PathBuf;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BlobRef, CacheTtl, ContentPart, Dialect, Event, EventPayload, Message, ModelRequest, MsgId,
     PromptSection, ReasoningEffort, ReqId, SentRequest, SessionId, Sha256Hex, ToolDefinition,
     TurnId,
@@ -790,8 +790,8 @@ fn attachments_of(
     dir: &std::path::Path,
     messages: &[Message],
     seq: u64,
-) -> Result<servo_agent_sdk::Media, ReplayError> {
-    let mut media = servo_agent_sdk::Media::default();
+) -> Result<servo_agent_plugin_sdk::Media, ReplayError> {
+    let mut media = servo_agent_plugin_sdk::Media::default();
     for message in messages {
         let (Message::User { content, .. }
         | Message::Outside { content, .. }
@@ -852,11 +852,11 @@ fn transcript(
     context_edits: u64,
     seq: u64,
 ) -> Result<Vec<Message>, ReplayError> {
-    let transcript = servo_agent_sdk::Transcript::from_events_ref(events);
+    let transcript = servo_agent_plugin_sdk::Transcript::from_events_ref(events);
     let logged: Vec<&MsgId> = transcript.logged_ids().collect();
     let reconciled = if cited.is_empty() {
         logged.len() as u64 == count
-            && servo_agent_sdk::message_ids_hash(logged.iter().copied()) == hash
+            && servo_agent_plugin_sdk::message_ids_hash(logged.iter().copied()) == hash
     } else {
         logged.len() == cited.len()
             && logged

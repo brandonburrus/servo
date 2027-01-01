@@ -2,7 +2,7 @@ use super::*;
 
 fn palette() -> &'static Palette {
     static ONCE: std::sync::OnceLock<Palette> = std::sync::OnceLock::new();
-    ONCE.get_or_init(|| Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false))
+    ONCE.get_or_init(|| Palette::new(servo_agent_plugin_sdk::palette::Theme::dark(), true, false))
 }
 
 /// A list opens with the cursor where it is told to, scrolled into view, and a

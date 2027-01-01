@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ModelPick, ProviderAdded, ProviderChecked, ProviderChoices, ProviderRemoved, ProviderSetUp,
     ProviderSetup,
 };

@@ -8,9 +8,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, PoisonError};
 
-use servo_agent_sdk::protocol::QueuedFile;
-use servo_agent_sdk::protocol::connection::{AttachmentId, ReleaseAttachment};
-use servo_agent_sdk::{Attachment, QueueId};
+use servo_agent_plugin_sdk::protocol::QueuedFile;
+use servo_agent_plugin_sdk::protocol::connection::{AttachmentId, ReleaseAttachment};
+use servo_agent_plugin_sdk::{Attachment, QueueId};
 
 use crate::connection::client::{Client, lane_of};
 use crate::events::Fanout;

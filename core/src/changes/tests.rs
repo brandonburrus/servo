@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ChangeCause, ChangeStatus, ChangedFile, ChildSpec, Registry, SessionId, SessionRef, Spawned,
 };
 

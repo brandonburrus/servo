@@ -4,7 +4,7 @@ use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 
 use servo_agent_core::sha256_hex;
-use servo_agent_sdk::Runner;
+use servo_agent_plugin_sdk::Runner;
 
 use super::{brewed, current, find, needs};
 

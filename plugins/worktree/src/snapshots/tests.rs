@@ -1,8 +1,8 @@
 use std::fs;
 use std::sync::Arc;
 
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::{
     BashArgs, BashCall, CallId, ExecutorInfo, ProcessExecutor, SessionId, SessionView, TurnId,
     TurnReason,
 };

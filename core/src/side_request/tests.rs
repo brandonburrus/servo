@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Event, EventPayload, EventSink, PriceTable, Pricing, ReasoningEffort, SpendCap, TextDelta,
     WireRequest,
 };
@@ -146,13 +146,13 @@ impl EventSink for Log {
 
 pub(crate) struct Hides;
 
-impl servo_agent_sdk::Redactor for Hides {
+impl servo_agent_plugin_sdk::Redactor for Hides {
     fn id(&self) -> &str {
         "hides"
     }
 
-    fn redact(&self, text: &str, _: &[String]) -> servo_agent_sdk::Redaction {
-        servo_agent_sdk::Redaction::new(
+    fn redact(&self, text: &str, _: &[String]) -> servo_agent_plugin_sdk::Redaction {
+        servo_agent_plugin_sdk::Redaction::new(
             text.replace("sk-secret", "[redacted]"),
             text.matches("sk-secret").count(),
         )
@@ -295,17 +295,17 @@ async fn a_secret_is_scrubbed_from_what_is_sent_and_from_what_comes_back() {
 /// Scrubs whatever values it is told are known, and nothing else.
 struct HidesKnown;
 
-impl servo_agent_sdk::Redactor for HidesKnown {
+impl servo_agent_plugin_sdk::Redactor for HidesKnown {
     fn id(&self) -> &str {
         "hides-known"
     }
 
-    fn redact(&self, text: &str, known: &[String]) -> servo_agent_sdk::Redaction {
+    fn redact(&self, text: &str, known: &[String]) -> servo_agent_plugin_sdk::Redaction {
         let count = known.iter().map(|value| text.matches(value).count()).sum();
         let text = known.iter().fold(text.to_owned(), |text, value| {
             text.replace(value, "[redacted]")
         });
-        servo_agent_sdk::Redaction::new(text, count)
+        servo_agent_plugin_sdk::Redaction::new(text, count)
     }
 }
 

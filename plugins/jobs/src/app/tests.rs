@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use servo_agent_sdk::{AgentState, SessionOps};
+use servo_agent_plugin_sdk::{AgentState, SessionOps};
 
 use super::*;
 use crate::stubs::StubSession;

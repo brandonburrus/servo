@@ -10,10 +10,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::{
+use servo_agent_plugin_sdk::protocol::{
     ContentPart, EventPayload, MsgId, SessionId, SpendLimits, Usage, outside_words,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, Estimated, Result, SessionOps, SpendingCost, SpendingEntry, SpendingLimit,
     SpendingLimitKind, SpendingMessage, SpendingReport, SpendingSession, SpendingSource,
     TITLE_PURPOSE,

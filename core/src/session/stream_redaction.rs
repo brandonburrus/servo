@@ -100,7 +100,7 @@ const MAX_FALLBACK_HOLD: usize = 16 * 1024;
 #[derive(Default)]
 struct StreamedField {
     pending: String,
-    stream: Option<Box<dyn servo_agent_sdk::RedactionStream>>,
+    stream: Option<Box<dyn servo_agent_plugin_sdk::RedactionStream>>,
     withheld: bool,
 }
 

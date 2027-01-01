@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_sdk::BackgroundKill;
+use servo_agent_plugin_sdk::BackgroundKill;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::oneshot;
 
