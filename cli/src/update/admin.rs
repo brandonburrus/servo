@@ -92,6 +92,13 @@ impl Updates {
         Ok(self.installed.get_or_init(|| installed))
     }
 
+    /// Take `program` for the installed one, which came `by` that way.
+    #[cfg(test)]
+    pub(crate) fn is_installed_at(&self, program: std::path::PathBuf, by: By) {
+        let installed = Installed { program, by };
+        assert!(self.installed.set(installed).is_ok(), "nobody has looked");
+    }
+
     pub(super) fn moving(&self) -> &Moving {
         &self.moving
     }
