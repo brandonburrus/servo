@@ -107,17 +107,7 @@ impl GivenPlugins {
                     ));
                 }
                 ids.push(folder.id.clone());
-                plugins.push(Arc::new(Outside(Arc::new(Held {
-                    link: ProgramLink::named(format!("the plugin {}", folder.id)),
-                    folder,
-                    current: Mutex::default(),
-                    joined: Mutex::default(),
-                    opened: Mutex::default(),
-                    status: Mutex::default(),
-                    slash: Mutex::default(),
-                    last: AtomicU64::new(0),
-                    used: AtomicU64::new(0),
-                }))));
+                plugins.push(Arc::new(Outside(Arc::new(Held::of(folder)))));
             }
             *made = plugins;
         }
@@ -171,6 +161,20 @@ struct Opened {
 }
 
 impl Held {
+    fn of(folder: Folder) -> Self {
+        Self {
+            link: ProgramLink::named(format!("the plugin {}", folder.id)),
+            folder,
+            current: Mutex::default(),
+            joined: Mutex::default(),
+            opened: Mutex::default(),
+            status: Mutex::default(),
+            slash: Mutex::default(),
+            last: AtomicU64::new(0),
+            used: AtomicU64::new(0),
+        }
+    }
+
     fn id(&self) -> &str {
         &self.folder.id
     }
@@ -715,3 +719,6 @@ async fn show(said: Said, services: &dyn FrontendServices) -> Result<Value> {
         other => Err(Error::Invalid(format!("Servo has no {other}"))),
     }
 }
+
+#[cfg(test)]
+mod tests;
