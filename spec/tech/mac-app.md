@@ -137,6 +137,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   continues in the app is shown from then on. A session whose [source](rpc.md#about-sessions) is `run`, or that has none, counts as the terminal's.
 - **A workspace can leave the sidebar** with `Remove from Sidebar` in its context menu. Nothing of it is deleted, and opening the folder brings it back.
 - **Its right edge drags**, from 200 to 480 points wide, as long as the conversation keeps its room. The width stays for the next start, and a double click goes back to the usual 272.
+- **The conversation slides with it** when it opens or closes, and with the side panel too, in line with the message field. It is laid out once before it moves, so a long one slides as evenly.
 - **At the top are the button for a new session**, a pen on a square, and under it a field that opens [the search](#search-everything).
 - **The button for a new session opens a menu**: `New Session` (`⌘N`), `New Project…` (`⇧⌘N`), and `Open Folder…` (`⌘O`). It is the same while the sidebar is hidden.
   The `+` of a workspace starts a session there at once. A new session never opens the panel when it was closed.
@@ -384,7 +385,7 @@ opens the session there, with the field of `⌘F` open on the longest word that 
 - **The title bar has no ground of its own**: no band and no line. The conversation fades out below it.
 - **`⌘+` and `⌘-` zoom every window as a browser does**, from 75% to 200%, and `⌘0` goes back. `⌘=` zooms in too. The
   app remembers it. The window's own buttons keep their size, so what is beside them stays clear of them
-  and level with them at any zoom: from 125% on, what is in the top strip grows only as far as it has room there. In full screen macOS hides the buttons, and their gap closes.
+  and level with them at any zoom: from 125% on, what is in the top strip grows only as far as it has room there. In full screen macOS hides the buttons, and their gap closes: the sidebar's button then stands over the icon of the search, also while the sidebar is hidden.
 - **A menu stands 6 points from its button**, or from the group that the button is in, and at one line with a side of it. Where the window ends it moves in.
   Its lines and what its rows begin with are 16 from its edge, and a small button in a row has the same room above, below, and beside it. A test measures that in every menu.
 - **Everything answers the pointer.** What can be clicked has the hand and a hover state, text and the message field have the text cursor, and an

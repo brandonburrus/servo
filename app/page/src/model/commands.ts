@@ -20,6 +20,8 @@ const KNOWN: [group: string, commands: Known[]][] = [
     { name: "new", icon: "plus", note: "Start a new session", keys: "⌘N" },
     { name: "fork", icon: "git-fork", note: "Try another direction in a copy" },
     { name: "rename", icon: "pencil", note: "Give this session a name" },
+    { name: "handoff", icon: "handoff", note: "Go on in a new session with a message you can edit" },
+    { name: "plan", icon: "list-todo", note: "Plan with Servo before it changes anything" },
     { name: "goal", icon: "goal", note: "Say what has to be true at the end" },
     { name: "critic", icon: "eye", note: "Have another company’s model look for problems" },
     { name: "btw", icon: "messages-square", note: "Ask a side question" },
@@ -62,6 +64,9 @@ const KNOWN: [group: string, commands: Known[]][] = [
     { name: "changelog", icon: "sparkles", note: "See what is new in Servo" },
   ]],
 ];
+
+/** Whether the app has a command in its own words, or leaves it out. */
+export const isPlaced = (name: string) => HIDDEN.has(name) || iconOf(name) !== null;
 
 /** What the app has menus of its own for, or what only a terminal needs. */
 const HIDDEN = new Set(["sessions", "theme", "keybinds", "help", "detach", "quit", "voice", "import", "update"]);

@@ -188,7 +188,8 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
           <>
             <div className="ptop" ref={top}>
               <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", marginBottom: 2, padding: `0 9px 0 ${isWide && !hasSide ? "var(--clear)" : "12px"}` }}>
-                <Segments label="Show" className="segs tabs">
+                {/* Without a tab, its ground would stay as a dark spot. */}
+                {tabs.length > 0 && <Segments label="Show" className="segs tabs">
                   {tabs.map(({ id: it, name, icon, canvas: page }) => {
                     const close = page ? () => canvases.closes(page.name) : icon && icon !== LASTING && !at.isChat ? () => at.closeTab(icon) : null;
                     const isNew = (it === "Browser" && at.hasNewBrowser) || (page && canvases.hasNews(page.name));
@@ -210,7 +211,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
                       </Fragment>
                     );
                   })}
-                </Segments>
+                </Segments>}
                 <TabMenu at={at} parts={at.closedTabs} />
                 <span data-free style={{ flex: 1 }} data-tauri-drag-region />
                 {isWide && <Attached at={at} press={flipWide} />}

@@ -6,3 +6,5 @@ type: Log Entry
 - [A start](../tech/mac-app.md#how-it-looks-and-moves) shows an empty window and soon the logo, and no longer the shape of the window.
 - A workspace in [the sidebar](../tech/mac-app.md#the-sidebar) has one button for new sessions. A click opens its menu, and a double click begins a plain one.
 - [The model, the effort, and the permission mode](../tech/mac-app.md#the-window) under the message field have a skeleton until they are known.
+- The conversation [slides](../tech/mac-app.md#the-sidebar) with the sidebar and the side panel again, which it no longer did since it stands in a box of its own.
+- In full screen [the sidebar's](../tech/mac-app.md#the-sidebar) button stands over the icon of the search.
