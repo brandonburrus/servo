@@ -92,9 +92,13 @@ interface Chosen {
 
 /** The parts of the side panel, in their order. The pages of widgets come after them. */
 export const TABS = ["Files", "Changes", "Terminal", "Browser", "Agents", "Workflow", "Pull requests"] as const;
+export type Part = (typeof TABS)[number];
+/** The one that is always there. */
+export const LASTING: Part = "Files";
+const isPart = (tab: Tab): tab is Part => (TABS as readonly string[]).includes(tab);
 const WIDGET = "widget:";
 const CANVAS = "canvas:";
-export type Tab = (typeof TABS)[number] | `${typeof WIDGET | typeof CANVAS}${string}`;
+export type Tab = Part | `${typeof WIDGET | typeof CANVAS}${string}`;
 /** The tab with the page of the widget `name`, and the widget of a tab that is one. */
 export const tabOf = (name: string): Tab => `${WIDGET}${name}`;
 /** The tab of the canvas `name`, and the canvas of a tab that is one. */
@@ -147,6 +151,12 @@ export class Conversation extends Store {
   hasSilentReviewer = false;
   /** The mode that it starts in when the owner chooses none. */
   usualMode: Servo.PermissionMode | null = null;
+  /** Whether Servo has said so, or could not. */
+  private hasUsual = false;
+  /** Its mode is not known yet, and will be in a moment. */
+  get isModeComing() {
+    return !this.now.mode && (this.isNew ? !this.hasUsual : this.stage.is === "opening");
+  }
   context: Servo.ContextUse | null = null;
   spending: Servo.SpendingTotals | null = null;
   /** What a message does during a turn when nothing else is said. */
@@ -207,6 +217,8 @@ export class Conversation extends Store {
   /** What the side panel shows, once the owner or a command said so. */
   private tab: Tab | null = null;
   private hasChanged = false;
+  /** Something ran, and whether it changed files is asked once the panel shows something else. */
+  private owesLook = false;
   private looksForChanges: ReturnType<typeof setTimeout> | null = null;
   /** The dialog that puts files back, while it is open. */
   undo: Undo | null = null;
@@ -1239,6 +1251,43 @@ export class Conversation extends Store {
       default: return !this.isChat;
     }
   }
+  /** The parts that the owner opened with the `+` or a click, and those they closed. Any other comes by itself. */
+  private readonly chosenTabs = new Map<Part, boolean>();
+  /** Whether there is something to see in `tab` that nobody asked for. */
+  private comesItself(tab: Part): boolean {
+    switch (tab) {
+      // What is not committed before the first message is not the session's.
+      case "Changes": return !this.isNew && (this.hasChanged || (this.changes.view.kind === "session" && !!this.changes.set?.files.length));
+      case "Terminal": return !!this.terminals?.all.length;
+      case "Browser": return this.hasNewBrowser || !!this.browser?.leaves.length;
+      case "Agents": return this.agents.length > 0;
+      case "Pull requests": return this.pull !== null;
+      default: return true;
+    }
+  }
+  /** The parts that have a tab now. The one in front always does. */
+  get openTabs(): Part[] {
+    return TABS.filter((it) => this.hasTab(it) && (it === this.panelTab || (this.chosenTabs.get(it) ?? this.comesItself(it))));
+  }
+  /** Those that the `+` offers. */
+  get closedTabs(): Part[] {
+    const open = this.openTabs;
+    return TABS.filter((it) => this.hasTab(it) && !open.includes(it));
+  }
+  /** Take the tab away, and nothing that is in it. The one before it comes to the front in its place. */
+  closeTab(tab: Part) {
+    if (tab === LASTING) return;
+    const open = this.openTabs;
+    if (this.panelTab === tab) this.tab = open[open.indexOf(tab) - 1] ?? open.find((it) => it !== tab) ?? null;
+    this.chosenTabs.set(tab, false);
+    this.changed();
+  }
+  /** Read what the panel can show before it is asked for. That starts no session, and asks GitHub at most once a minute. */
+  readsAhead() {
+    if (this.isChat || this.inside) return;
+    this.files.ahead();
+    this.repository.ahead(this.pulls.at(this.pull));
+  }
   /** What the panel shows: what was chosen here last, and the files before that. */
   get panelTab(): Tab {
     // Nothing is said about them once Servo can't see them, and the browser can be turned off.
@@ -1253,18 +1302,22 @@ export class Conversation extends Store {
     if (is && !this.hasTab(tab ?? this.panelTab) && this.isChat) return;
     this.panel = is;
     this.tab = tab ?? this.tab;
+    if (is && tab && isPart(tab)) this.chosenTabs.set(tab, true);
     if (is && tab === "Terminal") this.terminals?.opened();
+    if (is && this.owesLook && this.looksForChanges === null && this.panelTab !== "Files" && this.panelTab !== "Changes") this.looksAtChanges();
     this.changed();
   }
   /** It has no side panel until there is a reason for one again. */
   shutPanel() {
     this.panel = null;
-    this.hasChanged = false;
+    this.hasChanged = this.owesLook = false;
     this.changed();
   }
   /** The model opened its first page, or needs the owner in one. Only for that the browser opens by itself. */
   private showsBrowser(isUrgent: boolean) {
     if (isUrgent) return this.showPanel(true, "Browser");
+    // It is something new, also for somebody who closed the tab before.
+    this.chosenTabs.delete("Browser");
     this.browserSince = this.transcript.newest ?? 0;
     this.hasNewBrowser = !this.isPanelOpen || this.panelTab !== "Browser";
     this.changed();
@@ -1310,7 +1363,14 @@ export class Conversation extends Store {
     this.changes.touch();
     this.files.touch();
     this.seeksWork();
-    if (this.panel !== null || this.hasChanged || this.looksForChanges !== null) return;
+    // Somebody who closed the panel needs to know nothing, and who looks at the files in it is told by them.
+    const isSeen = this.isPanelOpen && this.changes.view.kind === "session" && (this.panelTab === "Files" || this.panelTab === "Changes");
+    if (this.hasChanged || this.looksForChanges !== null) return;
+    this.owesLook = this.panel === false || isSeen;
+    if (!this.owesLook) this.looksAtChanges();
+  }
+  private looksAtChanges() {
+    this.owesLook = false;
     this.looksForChanges = setTimeout(async () => {
       const { handle } = this;
       this.hasChanged = !!handle && (await Changes.hasAny({ ask: (method, params) => this.server.askIn(handle, method, params) }));
@@ -2301,9 +2361,16 @@ export class Conversation extends Store {
 
   /** The models that this session could ask. */
   offers(): Promise<Servo.ModelOffers> {
-    return this.handle && this.hasView
-      ? this.server.askIn(this.handle, "session.models", {})
-      : this.server.ask("models.list", { cwd: this.folder });
+    if (this.handle && this.hasView) return this.server.askIn(this.handle, "session.models", {});
+    const { folder } = this;
+    return this.server.ask("models.list", { cwd: folder }).then((it) => {
+      this.desk.offers.set(folder ?? "", it);
+      return it;
+    });
+  }
+  /** Those that were found in its folder the last time, to show until they are read again. */
+  get knownOffers(): Servo.ModelOffers | null {
+    return this.desk.offers.get(this.folder ?? "") ?? null;
   }
 
   /** Read what it starts with, as long as it has not begun. */
@@ -2313,6 +2380,7 @@ export class Conversation extends Store {
     this.server.call("config.app", { cwd: this.folder }, (it) => {
       if (cwd !== this.cwd) return;
       this.usualMode = (it instanceof Problem ? null : it.permission_mode) ?? null;
+      this.hasUsual = true;
       this.changed();
     });
   }
@@ -2331,6 +2399,7 @@ export class Conversation extends Store {
     this.files.touch();
     this.changes.starts();
     this.usualMode = null;
+    this.hasUsual = false;
     this.attachments.moves();
     if (this.draft) return this.wrote(this.draft);
     this.restore(this.desk.draftOf(this.desk.draftKey(this)));

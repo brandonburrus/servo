@@ -42,8 +42,8 @@ This document has all of them but the browser, which has [its own](browser.md).
 
 - **Each is a tab of [the side panel](mac-app.md#the-panel)**, beside `Changes` and `Agents`, in the Mac app and the
   web interface alike. The tab in front has a × that closes it. What was in it stays.
-- **A `+` beside the tabs** lists what can be opened: canvases that were closed, and those of plugins. It is there
-  when there is something to open.
+- **A `+` beside the tabs** lists what can be opened: [the parts of the panel](mac-app.md#the-panel) without a tab, canvases that were closed,
+  and those of plugins. It is there when there is something to open.
 - **The conversation has a line for each**, where it was shown, and a click opens it. In the terminal and on other
   surfaces it is a [note](rpc.md#the-conversation-as-blocks), `Canvas: Costs`, and the surface that shows canvases finds the
   name in the `canvas` of the block.

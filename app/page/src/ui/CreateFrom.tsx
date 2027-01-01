@@ -10,10 +10,12 @@ import { useStore } from "../model/store";
 import type icons from "../design/ui.json";
 import { ComingRows } from "./Coming";
 import { Icon, Ui } from "./icons";
-import { useMenuKeys } from "./RowMenu";
+import { MenuItem, useMenuKeys } from "./RowMenu";
 
 type What = "branch" | "pull" | "worktree";
 const NAMES: Record<What, string> = { branch: "A branch", pull: "A pull request", worktree: "An existing worktree" };
+/** Who has the menu open for so long wants something in it, in milliseconds. */
+const STAYS = 300;
 /** From this many on, a list can be searched. */
 const SEARCHED = 9;
 
@@ -25,8 +27,8 @@ interface Choice {
   pick: () => void;
 }
 
-/** What a new session in a workspace can go on from: first what kind of thing, then which one. */
-export function CreateFrom({ root, x, y, desk, place, close }: { root: string; x: number; y: number; desk: Desk; place: Place; close: () => void }) {
+/** A new session in a project: a plain one, or one that goes on from something, first what kind of thing and then which one. */
+export function CreateFrom({ root, x, y, above, desk, place, close }: { root: string; x: number; y: number; above: number; desk: Desk; place: Place; close: () => void }) {
   useStore(desk);
   const pulls = useStore(desk.pullsOf(root));
   const [what, setWhat] = useState<What | null>(null);
@@ -38,6 +40,13 @@ export function CreateFrom({ root, x, y, desk, place, close }: { root: string; x
     desk.server.call("workspaces.branches", { folder: root }, (it) => void (isHere && setNow(it)));
     return () => void (isHere = false);
   }, [root]);
+  // They are there once the owner wants to choose one. A double click that only passes by asks GitHub nothing.
+  useEffect(() => {
+    const timer = setTimeout(() => pulls.ahead(null), STAYS);
+    return () => clearTimeout(timer);
+  }, [pulls, pulls.isShown]);
+  // It never lies over its button, where the second click of two goes. Without room below it is above.
+  const isAbove = y > innerHeight - 196;
   const signedOut = desk.github?.via === "none";
 
   const go = (does: () => void) => () => {
@@ -64,7 +73,7 @@ export function CreateFrom({ root, x, y, desk, place, close }: { root: string; x
       type="button" className="opt" role="menuitem" onClick={() => {
         setTyped("");
         setWhat(it);
-        if (it === "pull") pulls.readOpen();
+        if (it === "pull") pulls.openAt ? pulls.ahead(null) : pulls.readOpen();
         keys.ref.current?.focus();
       }}
     >
@@ -74,12 +83,14 @@ export function CreateFrom({ root, x, y, desk, place, close }: { root: string; x
   );
   return (
     <div
-      {...keys} className="glass pop tl2 on" role="menu" aria-label="Create from"
-      style={{ position: "absolute", left: x, top: Math.max(8, Math.min(y, innerHeight - (what ? 360 : 150))), width: what ? 272 : 214, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
+      {...keys} className="glass pop tl2 on" role="menu" aria-label="New session"
+      style={{ position: "absolute", left: x, ...(isAbove ? { bottom: innerHeight - above } : { top: Math.max(8, Math.min(y, innerHeight - (what ? 360 : 196))) }), width: what ? 272 : 226, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
     >
       {!what ? (
         <>
-          <h3 className="mh">Start a session from</h3>
+          <MenuItem name="New Session" icon="message-square-plus" pick={go(() => place.new(root))} />
+          <div className="sepl" />
+          <h3 className="mh">Or start from</h3>
           {kind("branch", "git-branch")}
           {pulls.isShown ? kind("pull", "git-pull-request")
           : signedOut && (

@@ -62,6 +62,8 @@ test("the browser is turned off and on, and forgets what the owner takes back", 
     await app.send("Hello");
     await app.says("Hello.");
     await app.click('button[aria-label="Show the side panel"]');
+    await app.click('aside button[aria-label="Open a tab"]');
+    await app.click('aside .pop [role="menuitem"]', "Browser");
     await app.box('[aria-label="Show"] button.sg', "Browser");
 
     const settings = await app.settings();
