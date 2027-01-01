@@ -238,6 +238,22 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S1100** — Read the session that the owner is in at once with `/reflect here`, also with `reflection.auto` off, and say in the conversation what came of it (after `S930`).
   - [x] **S931** — Watch an accepted line for 30 days, and suggest a question before the command when the owner has to repeat themself (after `S928`), or a hook (`S1053`).
   - [x] **S932** — Measure false and missed lessons with evals on long sessions that hold hidden instructions. (`quality/src/servo_bench/evals/suites/reflection.py`, results in #536 and #555)
+- [x] **F53 — Plugins that are programs of their own** (M20) (P3) (after `F37`, `F81`) ([ADR-0181](../../adr/0181-a-plugin-from-outside-is-a-program-beside-its-session.md), [spec](../../tech/plugin-system.md#plugins-that-are-programs))
+  - [x] **S142** — Start the program in a folder that `--plugin` names, for `servo`, `servo run`, and a resume, and have it say what it adds. Refuse the flag from a command of the model.
+  - [x] **S143** — Run its tools as commands in the model's shell, with flags from their schemas.
+  - [x] **S242** — Put its text into the prompt.
+  - [x] **S243** — Ask its hooks before and after each line and before each request. A fault in one that guards lets nothing through.
+  - [x] **S244** — Run its slash commands, which can print, pick, show a page, and fill the message field.
+  - [x] **S145** — Say so when the program ends, and start it again when its files are as they were.
+  - [x] **S210** — Refuse a program that speaks another version of the protocol.
+  - [x] **S144** — Put the TypeScript SDK beside a plugin, and describe it in a guide that the tests follow. ([E2E](../../../testing/e2e/tests/outside_plugins.rs))
+  - [x] **S1139** — Let a plugin define [canvases](../../tech/canvases.md#the-canvas-of-a-plugin), tabs of the side panel with a page of its own, in an app and with `servo web --plugin`. ([test](../../../app/page/e2e/canvas.test.ts))
+  - [x] **S1140** — [Install a plugin](../../tech/agent-plugins.md#a-plugin-for-servo-itself) from a folder or a repository, after one question that shows what it is, and load it in every session. ([terminal](../../../cli/src/packages/tests.rs), [app](../../../app/page/e2e/canvas.test.ts))
+  - [x] **S214** — Write one in Rust with `servo-agent-plugin-sdk`, and have it run as a program of its own. ([E2E](../../../testing/e2e/tests/outside_plugins.rs))
+  - [x] **S1141** — Write one in Python. ([E2E](../../../testing/e2e/tests/outside_plugins.rs), [SDK](../../../scripts/tests/test_python_plugin_sdk.py))
+  - [x] **S1153** — Change what the model still reads, as a context policy does. ([E2E](../../../testing/e2e/tests/outside_plugins.rs))
+  - [x] **S1154** — Answer for a model provider from outside, in a format of the plugin's or in one of Servo's that it signs in to. ([E2E](../../../testing/e2e/tests/outside_plugins.rs))
+  - [x] **S1142** — Run commands in a sandbox from outside, such as a container. ([E2E](../../../testing/e2e/tests/outside_plugins.rs))
 - [x] **F85 — What a plugin from outside can do in its session** (M20) (P3) (after `F53`)
   - [x] **S245** — Start a turn, tell the model something, read the conversation, name the session, leave a line in it, and show a status.
   - [x] **S246** — Ask the owner, and ask a model beside the conversation.

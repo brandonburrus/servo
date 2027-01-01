@@ -1129,7 +1129,7 @@ const SANDBOX: Node = Node::Object(&[
              unconfined. `macos` runs them under `sandbox-exec` with a generated Seatbelt \
              profile; it is available only on macOS when `/usr/bin/sandbox-exec` exists. \
              `linux` runs them under bubblewrap; it is available only on Linux where \
-             bubblewrap is installed and can start. \
+             bubblewrap is installed and can start. A harness plugin can add others. \
              An unknown or unavailable id is validated after plugins load and is an error \
              naming the key and registered executors.",
         ),
@@ -2395,9 +2395,8 @@ fn walk_root(
 
 /// Refuse host-owned external plugin fields, which nothing reads.
 ///
-/// The plugin host never reads `command` or `args` today, so accepting them
-/// would silently run the in-process plugin with that id instead of the program
-/// the config names.
+/// Accepting `command` or `args` would silently run the in-process plugin with that id
+/// instead of the program the config names.
 fn reject_subprocess_fields(
     plugin: &str,
     value: &Value,
@@ -2411,8 +2410,7 @@ fn reject_subprocess_fields(
             return Err(ConfigError::file(
                 source,
                 format!("sets {plugin}.{field}, which this build does not read"),
-                "remove the field; Servo runs only the plugins built into it, not an external \
-                 program",
+                "remove the field; add a plugin that is a program with servo plugin add",
             ));
         }
     }

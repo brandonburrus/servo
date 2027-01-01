@@ -530,7 +530,7 @@ pub(crate) fn prepare_from(
         }
     }
     .with_session_messages(config.session.messages)
-    .with_other_apis(crate::outside::provider_apis(sources));
+    .with_outside(crate::outside::installed_adds(sources));
     plugins.validate_config(&config).map_err(fail_plugin)?;
     if plugins.contributions().reviewers().is_empty() {
         config.permissions.without_reviewer();
@@ -618,7 +618,7 @@ async fn render_prompt_from(
     )
     .map_err(fail_plugin)?
     .with_session_messages(setup.messages)
-    .with_other_apis(crate::outside::provider_apis(loaded.sources()));
+    .with_outside(crate::outside::installed_adds(loaded.sources()));
     plugins
         .validate_runtime(&setup.runtime)
         .map_err(fail_plugin)?;
@@ -1356,7 +1356,11 @@ pub(crate) fn create_executor(
             .collect();
         return Err(Fail::new(
             format!("this build has no executor for {mode}"),
-            format!("set sandbox.mode to one of: {}", available.join(", ")),
+            format!(
+                "if it is that of a plugin, servo plugin check says why it did not start; or set \
+                 sandbox.mode to one of: {}",
+                available.join(", ")
+            ),
         ));
     };
     if let Err(reason) = registered.item().availability() {
