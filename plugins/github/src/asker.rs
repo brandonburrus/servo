@@ -90,6 +90,18 @@ impl Asker {
         self.gh.job_log(folder, repository, job, most, limit).await
     }
 
+    /// The picture of somebody on github.com. It needs no login, whoever has the one for the rest.
+    pub(crate) async fn face(
+        &self,
+        repository: &Repository,
+        address: &str,
+        most: usize,
+        limit: Duration,
+    ) -> Result<Vec<u8>, Problem> {
+        let account = self.account_for(repository).ok_or(Problem::NoSuch)?;
+        account.api().face(address, most, limit).await
+    }
+
     /// What changes `repository` with the login of `gh`.
     ///
     /// # Errors

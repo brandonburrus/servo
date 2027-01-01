@@ -19,6 +19,8 @@ const CONNECTING: Duration = Duration::from_secs(10);
 const VERSION: &str = "2022-11-28";
 /// The most redirects of one question, such as those of a repository that was renamed.
 const REDIRECTS: usize = 5;
+/// How wide the picture of somebody is asked for, in pixels: enough for the largest on a sharp screen.
+const FACE: &str = "64";
 
 /// What is asked of the API.
 #[derive(Clone, Copy, Debug)]
@@ -44,12 +46,17 @@ pub(crate) struct Api {
     /// Where one signs in, and where everything else is asked. Both end with a slash.
     web: String,
     rest: String,
+    /// Where the pictures of people are, which ends with a slash too.
+    faces: String,
     client: OnceLock<Option<Client>>,
 }
 
 impl Default for Api {
     fn default() -> Self {
-        Self::at("https://github.com/", "https://api.github.com/")
+        Self {
+            faces: "https://avatars.githubusercontent.com/".to_owned(),
+            ..Self::at("https://github.com/", "https://api.github.com/")
+        }
     }
 }
 
@@ -58,13 +65,17 @@ impl Api {
         Self {
             web: web.to_owned(),
             rest: rest.to_owned(),
+            faces: web.to_owned(),
             client: OnceLock::new(),
         }
     }
 
     /// The same GitHub with connections of its own, for work on another runtime.
     pub(crate) fn apart(&self) -> Self {
-        Self::at(&self.web, &self.rest)
+        Self {
+            faces: self.faces.clone(),
+            ..Self::at(&self.web, &self.rest)
+        }
     }
 
     fn client(&self) -> Result<&Client, Problem> {
@@ -177,6 +188,21 @@ impl Api {
         Err(GitHubRefusal::new(problem, Some(status.as_u16()), answer))
     }
 
+    /// The picture of somebody at `address`, as [`face_at`] has it. No token goes there.
+    pub(crate) async fn face(
+        &self,
+        address: &str,
+        most: usize,
+        limit: Duration,
+    ) -> Result<Vec<u8>, Problem> {
+        let there = face_at(&self.faces, address).ok_or(Problem::NoSuch)?;
+        within(limit, async {
+            let said = good(sent(self.client()?.get(there)).await?).await?;
+            at_most(said, most).await
+        })
+        .await
+    }
+
     /// The last `most` bytes of the log of an Actions job, which GitHub keeps elsewhere.
     pub(crate) async fn job_log(
         &self,
@@ -210,6 +236,23 @@ impl Api {
         })
         .await
     }
+}
+
+/// `address` for a picture of [`FACE`] pixels, if it is on the server `faces`.
+fn face_at(faces: &str, address: &str) -> Option<Url> {
+    let mut address = Url::parse(address).ok()?;
+    let is_there = Url::parse(faces).ok()?.origin() == address.origin();
+    if !is_there || !address.username().is_empty() || address.password().is_some() {
+        return None;
+    }
+    let kept: Vec<(String, String)> = address.query_pairs().into_owned().collect();
+    let kept = kept.iter().filter(|(name, _)| name != "s");
+    address
+        .query_pairs_mut()
+        .clear()
+        .extend_pairs(kept)
+        .append_pair("s", FACE);
+    Some(address)
 }
 
 fn signed(request: RequestBuilder, token: &str) -> RequestBuilder {
@@ -246,10 +289,14 @@ async fn within<T>(
 }
 
 /// All of an answer, unless it is more than anything that is asked for can be.
-async fn whole(mut response: Response) -> Result<Vec<u8>, Problem> {
+async fn whole(response: Response) -> Result<Vec<u8>, Problem> {
+    at_most(response, ANSWER_MAX as usize).await
+}
+
+async fn at_most(mut response: Response, most: usize) -> Result<Vec<u8>, Problem> {
     let mut read = Vec::new();
     while let Some(piece) = response.chunk().await.map_err(|_| Problem::Unreachable)? {
-        if (read.len() + piece.len()) as u64 > ANSWER_MAX {
+        if read.len() + piece.len() > most {
             return Err(Problem::Unreadable);
         }
         read.extend_from_slice(&piece);

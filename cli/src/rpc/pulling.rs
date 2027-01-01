@@ -16,15 +16,17 @@ use servo_agent_core::{
     LoadedConfig, PluginSet, PluginSettings, ProjectConfigPolicy, RedactionBoundary,
 };
 use servo_agent_plugin_sdk::protocol::rpc::{
-    BranchPull, BranchPulls, ChangePull, CheckLog, FindReferences, ListOpenPulls, ListPullChoices,
-    ListPulls, NoPulls, OpenPulls, PullAnswer, PullChoices, PullState, ReadCheckLog, ReadPull,
-    RerunCheck,
+    BranchPull, BranchPulls, ChangePull, CheckLog, Face, FindReferences, ListOpenPulls,
+    ListPullChoices, ListPulls, NoPulls, OpenPulls, PullAnswer, PullChoices, PullState,
+    ReadCheckLog, ReadFace, ReadPull, RerunCheck,
 };
 use servo_agent_plugin_sdk::{
     Completions, EmptyResult, ErrorCode, GitHubProblem, GitHubReader, GitHubRepository,
     HostContext, NameSign, NameSource, RpcError, display_safe,
 };
 use tokio::time::Instant;
+
+use faces::Faces;
 
 use super::App;
 use super::workspaces::{Result, beside};
@@ -102,6 +104,7 @@ pub(super) struct Pulling {
     open: Kept<GitHubRepository, OpenPulls>,
     whole: Kept<(GitHubRepository, u64), PullAnswer>,
     choices: Kept<GitHubRepository, PullChoices>,
+    faces: Faces,
     /// What knows the numbers of each project, which reads them once for all that is typed.
     numbers: Mutex<HashMap<PathBuf, (Instant, Numbers)>>,
 }
@@ -184,6 +187,7 @@ impl Pulling {
     pub(super) fn forget(&self) {
         self.changed();
         self.choices.forget();
+        self.faces.forget();
         self.numbers().clear();
     }
 
@@ -414,6 +418,11 @@ pub(super) async fn log(app: Arc<App>, asked: ReadCheckLog) -> Result<CheckLog> 
     change::read_log(&*reader, &hide, &asked).await
 }
 
+pub(super) async fn face(app: Arc<App>, asked: ReadFace) -> Result<Face> {
+    let (reader, _) = needed(&app, asked.root).await?;
+    Ok(app.pulling.faces.get(&*reader, &asked.login).await)
+}
+
 pub(super) async fn rerun(app: Arc<App>, asked: RerunCheck) -> Result<EmptyResult> {
     let (reader, hide) = needed(&app, asked.root.clone()).await?;
     app.pulling.rerun(&*reader, &hide, &asked).await?;
@@ -421,6 +430,7 @@ pub(super) async fn rerun(app: Arc<App>, asked: RerunCheck) -> Result<EmptyResul
 }
 
 mod change;
+mod faces;
 mod open;
 #[cfg(test)]
 mod tests;

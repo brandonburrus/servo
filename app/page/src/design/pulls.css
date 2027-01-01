@@ -31,6 +31,9 @@
 .fxq{flex:1;min-width:0;display:flex;align-items:center;gap:8px}.fxq>svg{margin-top:-1px}
 
 .ptabs{overflow-x:auto;scrollbar-width:none}.ptabs::-webkit-scrollbar{display:none}.ptab{flex:none}.ptab.on:after{bottom:0}
+/* A name takes the room of its bold self, so that no tab moves when another one is chosen. */
+.ptn{display:inline-grid;justify-items:center}.ptn:after{content:attr(data-name);height:0;overflow:hidden;visibility:hidden;font-weight:600}
+.av{overflow:hidden}.av img{display:block;width:100%;height:100%;object-fit:cover}.av.is-coming{background:none}.av.is-coming .sk,.av.is-coming i{width:100%;height:100%;border-radius:50%}.av.is-coming .sk{display:block}
 .cmh{margin-block:0 -4px}.tic2{display:flex;color:var(--dim)}.tic2.nope{color:var(--bad)}.tic2.yes{color:var(--ok)}
 .arg{display:flex;flex-direction:column;gap:12px}.arl{display:flex;flex-direction:column;gap:1px;margin:0 -6px}.arr{display:flex;align-items:flex-start;gap:10px;width:100%;box-sizing:border-box;padding:7px 10px!important;border-radius:10px;text-align:left}.arr.on{background:var(--fill)}.ari{display:flex;align-items:center;height:20px;color:var(--dim)}
 .ard{flex:1;min-width:0}.aro{margin:0 14px 12px}.arn{display:flex;flex-direction:column;align-items:center;gap:6px;padding:28px 24px 30px;text-align:center;font-size:13.5px;line-height:20px;color:var(--dim)}.arn b{margin-top:4px}.arn p{margin:0;max-width:380px;text-wrap:pretty}.arn .ch{margin-top:8px}

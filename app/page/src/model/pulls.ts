@@ -1,6 +1,7 @@
 import type * as Servo from "servo-protocol";
 import type ui from "../design/ui.json";
 import { Diff, type Picked, languageOf } from "./diff";
+import { Faces } from "./faces";
 import { spelled } from "./seen";
 import { Problem, type Server } from "./server";
 import { Store } from "./store";
@@ -76,6 +77,7 @@ export class Pulls extends Store {
   private pages = new Map<number, Page>();
   /** Counts what was forgotten, so that an answer for another login is not taken. */
   private since = 0;
+  readonly faces = new Faces((login) => this.server().ask("pulls.face", { root: this.root, login }));
 
   constructor(private readonly server: () => Server, readonly root: string, private readonly told: () => void) {
     super();
@@ -226,6 +228,7 @@ export class Pulls extends Store {
     this.branchesAt = this.openAt = 0;
     this.pages.clear();
     this.askedAt.clear();
+    this.faces.forget();
     this.says();
   }
 

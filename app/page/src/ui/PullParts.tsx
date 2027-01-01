@@ -1,9 +1,10 @@
 import type * as Servo from "servo-protocol";
-import { type ReactNode, useContext, useMemo } from "react";
+import { type ReactNode, createContext, useContext, useEffect, useMemo } from "react";
 import type { Remark } from "../model/attach";
 import { colored, inked } from "../model/colors";
 import type { Conversation } from "../model/conversation";
 import { languageOf } from "../model/diff";
+import { Faces } from "../model/faces";
 import type { Request } from "../model/fixes";
 import { type PullMark, type Thread, type Tone, codeOf, countOf, isOpen, lookOf, named } from "../model/pulls";
 import { spelled } from "../model/seen";
@@ -43,8 +44,18 @@ export const When = ({ at }: { at: string | number | null | undefined }) => {
   return <span className="sm2" style={{ marginLeft: 3 }} title={new Date(time).toLocaleString()}>{since === "now" ? "just now" : `${since} ago`}</span>;
 };
 
-/** Servo loads no pictures of people, so everybody has their first letter. */
-export const Face = ({ who }: { who: string | null | undefined }) => <span className="av" aria-hidden="true">{(who ?? "?").slice(0, 1).toUpperCase()}</span>;
+/** Whose pictures are drawn: those of the repository in view. */
+export const FacesOf = createContext(new Faces(() => Promise.resolve({})));
+/** The picture of somebody, its shape while it is read, or their first letter when there is none. */
+export function Face({ who }: { who: string | null | undefined }) {
+  const faces = useStore(useContext(FacesOf));
+  const url = who ? faces.of(who) : null;
+  useEffect(() => {
+    if (who) faces.want(who);
+  }, [faces, who]);
+  if (url === undefined) return <span className="av is-coming" aria-hidden="true"><span className="soon"><span className="sk"><i /></span></span></span>;
+  return <span className="av" aria-hidden="true">{url ? <img src={url} alt="" draggable={false} onError={() => faces.isBroken(who!)} /> : (who ?? "?").slice(0, 1).toUpperCase()}</span>;
+}
 export const nameOf = (who: string | null | undefined, me: string | null) => {
   const name = who ? named(who, me) : "Somebody";
   return name === "you" ? "You" : name;
