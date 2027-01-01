@@ -1127,6 +1127,10 @@ impl Driven {
         text: &str,
         message_limit: u64,
     ) -> Result<SessionReply> {
+        // The other one could write for it.
+        if self.hosted.read_only() {
+            return Err(Error::Invalid("that session is read-only".to_owned()));
+        }
         let posture = self.hosted.sandbox();
         let is_confined = posture.as_ref().is_some_and(|posture| posture.sandboxed);
         let denied = self.hosted.read_denied();

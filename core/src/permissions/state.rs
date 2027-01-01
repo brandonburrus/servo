@@ -642,6 +642,22 @@ impl Permissions {
         self.look().chose.written.is_offline()
     }
 
+    /// Say in `offline` whether the commands go without a network: where a session that wrote
+    /// keeps them from it, or `otherwise` does, which gets what it said before.
+    ///
+    /// Under the lock that the limits are taken in with, so ones that come meanwhile are not
+    /// overwritten.
+    pub(crate) fn settle_offline(
+        &self,
+        offline: &AtomicBool,
+        otherwise: impl FnOnce(bool) -> bool,
+    ) {
+        let state = self.look();
+        let otherwise = otherwise(offline.load(Ordering::SeqCst));
+        let held = state.chose.written.is_offline();
+        offline.store(held || otherwise, Ordering::SeqCst);
+    }
+
     /// Whether the session can be held to `limits`. The reviewer that `auto` needs is got
     /// ready for it, which can wait for the keychain.
     pub(crate) fn check_limits(&self, limits: &SessionLimits) -> Result<()> {

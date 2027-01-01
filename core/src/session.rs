@@ -2760,9 +2760,7 @@ impl Session {
         }
         self.follow_history(&permissions, true);
         permissions.restore(self.remembered.clone());
-        if permissions.is_held_offline() {
-            self.place.offline.store(true, Ordering::SeqCst);
-        }
+        permissions.settle_offline(&self.place.offline, |before| before);
         let workspace = &self.shell.settings().workspace_root;
         permissions.work_in(permission::checkout_of(workspace, workspace));
         self.permissions = permissions;
@@ -4446,8 +4444,11 @@ impl Session {
         {
             self.place.tree.attention().owner_spoke(sent);
         }
-        // What another session wrote goes on holding until the model has read it.
+        // What another session wrote goes on holding until the model has read it, and the task
+        // of an automation is nothing that the owner writes now.
+        let is_task = self.takes_task();
         if self.depth() == 0
+            && !is_task
             && !self.turn.steering.has_one_of_a_session()
             && self
                 .permissions
@@ -4931,9 +4932,10 @@ impl Session {
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         let outside = match &origin {
-            // What a plugin starts a turn with can hold a stranger's comment.
+            // What a plugin starts a turn with can hold a stranger's comment, and the last
+            // reply of a session that this one waited for is another model's.
             TurnOrigin::Developer {
-                trigger: Some(WakeTrigger::Plugin { .. }),
+                trigger: Some(WakeTrigger::Plugin { .. } | WakeTrigger::Session { .. }),
             } => true,
             // It has what the turn before it had, which is not known of one that ran
             // before the session was opened again.

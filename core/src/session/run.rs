@@ -197,6 +197,8 @@ pub(super) struct Run {
     time: RunTime,
     /// Its last turn, and how that went once it is over.
     turn: Option<TurnId>,
+    /// Whether the next message is the task of an automation.
+    awaits_task: bool,
     went: Option<Went>,
     /// The jobs that ran before it, for one that began in a session that goes on. What it
     /// started itself ends with it.
@@ -283,9 +285,6 @@ impl Session {
         self.approvals.hold_to(&run.terms);
         self.permissions.hold_run(&run.terms, begins);
         self.place.set_automation(run.terms.automation.clone());
-        self.place
-            .offline
-            .store(run.terms.offline, Ordering::SeqCst);
         let lent = self.lend_for_run();
         self.run_note = lent_note(&lent).filter(|_| begins);
         if run.terms.on_ask == Some(OnAsk::Fail) {
@@ -293,12 +292,14 @@ impl Session {
         }
         self.run_at_work.set(begins);
         self.run = Some(Run {
+            awaits_task: begins && run.terms.automation.is_some(),
             held: run,
             time,
             turn: None,
             went: None,
             others: None,
         });
+        self.settle_network();
         Ok(())
     }
 
@@ -490,6 +491,13 @@ impl Session {
         self.run_at_work.set(false);
     }
 
+    /// Whether the message that is read now is the task of an automation, which only the first
+    /// one of its run is.
+    pub(crate) fn takes_task(&mut self) -> bool {
+        let run = self.run.as_mut();
+        run.is_some_and(|run| std::mem::take(&mut run.awaits_task))
+    }
+
     /// Whether limits of a run that is over still hold.
     pub(crate) fn run_limits_stay(&self) -> bool {
         self.run_limits
@@ -507,12 +515,11 @@ impl Session {
     /// Have the commands reach the network again, unless a run or another session that wrote
     /// still keeps them from it.
     pub(crate) fn settle_network(&self) {
-        let by_run = match &self.run {
-            Some(run) => run.held.terms.offline,
-            None => self.run_limits && self.place.offline.load(Ordering::SeqCst),
-        };
-        let held = self.permissions.is_held_offline();
-        self.place.offline.store(by_run || held, Ordering::SeqCst);
+        let by_run = self.run.as_ref().map(|run| run.held.terms.offline);
+        self.permissions
+            .settle_offline(&self.place.offline, |before| {
+                by_run.unwrap_or(self.run_limits && before)
+            });
     }
 
     /// Why the last reply is not a whole answer. Its text can still be valid JSON, as `12`

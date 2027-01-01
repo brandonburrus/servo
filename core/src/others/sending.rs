@@ -54,9 +54,11 @@ pub(crate) fn cut(text: &str) -> String {
 
 /// When the owner last wrote in the session that `committed` is of.
 pub(crate) fn owner_wrote(committed: &[Event]) -> Option<String> {
-    let mut events = committed.iter().rev();
-    let last = events.find(|it| matches!(it.payload, EventPayload::UserMessage { .. }));
-    last?.ts().map(str::to_owned)
+    let mut owners = Owners::default();
+    let wrote = committed
+        .iter()
+        .filter(|event| owners.wrote(&event.payload));
+    wrote.last()?.ts().map(str::to_owned)
 }
 
 /// What a session knows of what it is held to.
@@ -141,15 +143,45 @@ pub(super) fn hold(
     Ok(())
 }
 
+/// Which messages of a log the owner wrote after all that another session did, going through
+/// it from its start.
+#[derive(Debug, Default)]
+struct Owners {
+    /// The next one is the task of an automation.
+    task: bool,
+    /// Limits of another session hold, which a message of the owner's ends first.
+    held: bool,
+}
+
+impl Owners {
+    /// Whether the event is such a message.
+    fn wrote(&mut self, payload: &EventPayload) -> bool {
+        match payload {
+            EventPayload::RunStarted { terms } => self.task = terms.automation.is_some(),
+            EventPayload::RunEnded { .. } => self.task = false,
+            EventPayload::SessionHeld { .. } => self.held = true,
+            EventPayload::SessionReleased { .. } => self.held = false,
+            EventPayload::UserMessage { .. } => {
+                return !std::mem::take(&mut self.task) && !self.held;
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
 /// How many messages went between the session that `committed` is of and `other` since the
 /// owner wrote in either, which was at `since` in the other one.
 pub(super) fn exchanged(committed: &[Event], other: &SessionId, since: Option<&str>) -> u64 {
     let mut count = 0;
+    let mut owners = Owners::default();
     for event in committed {
         // The log writes every time in one form, so they compare as text.
         let is_new = since.is_none_or(|since| event.ts().is_some_and(|at| at > since));
+        if owners.wrote(&event.payload) {
+            count = 0;
+        }
         match &event.payload {
-            EventPayload::UserMessage { .. } => count = 0,
             EventPayload::SessionHeld { from: with, .. }
             | EventPayload::SessionSent { to: with }
                 if with == other && is_new =>
@@ -173,15 +205,14 @@ struct OwnerSaid {
 
 fn owner_said(log: &Path) -> Result<OwnerSaid> {
     let mut said = OwnerSaid::default();
+    let mut owners = Owners::default();
     let visited = visit_committed(log, |_, line| {
         if let Logged::Known(event) = Logged::parse_line(line)? {
+            if owners.wrote(&event.payload) {
+                said.at = event.ts().map(str::to_owned);
+            }
             match &event.payload {
-                EventPayload::UserMessage { .. } => {
-                    said = OwnerSaid {
-                        at: event.ts().map(str::to_owned),
-                        named: Vec::new(),
-                    };
-                }
+                EventPayload::UserMessage { .. } => said.named.clear(),
                 EventPayload::DeveloperMessage {
                     content,
                     quiet: true,
@@ -281,7 +312,7 @@ impl Others {
 
 #[cfg(test)]
 mod tests {
-    use servo_agent_sdk::PermissionMode;
+    use servo_agent_sdk::{AutomationRun, PermissionMode, RunTerms};
 
     use super::*;
 
@@ -306,6 +337,11 @@ mod tests {
         event(seq, CommittedPayload::SessionSent { to })
     }
 
+    fn released(seq: u64) -> Event {
+        let mode = PermissionMode::All;
+        event(seq, CommittedPayload::SessionReleased { mode })
+    }
+
     fn wrote(seq: u64) -> Event {
         let written = r#"{"type":"user.message","msg_id":"m","content":[]}"#;
         event(seq, serde_json::from_str(written).expect("a message"))
@@ -323,10 +359,30 @@ mod tests {
         assert_eq!(exchanged(&log, &a, None), 3);
         // They wrote in the other one meanwhile.
         assert_eq!(exchanged(&log, &a, Some("2026-12-31T10:00:02.000Z")), 1);
+        // That message waited since before the other session wrote.
         log.push(wrote(5));
+        assert_eq!(exchanged(&log, &a, None), 3);
+        assert_eq!(owner_wrote(&log), None);
+        log.extend([released(6), wrote(7)]);
         assert_eq!(exchanged(&log, &a, None), 0);
-        log.push(sent(6, "01A"));
+        assert_eq!(
+            owner_wrote(&log).as_deref(),
+            Some("2026-12-31T10:00:07.000Z")
+        );
+        log.push(sent(8, "01A"));
         assert_eq!(exchanged(&log, &a, None), 1);
+    }
+
+    #[test]
+    fn the_task_of_an_automation_is_not_a_word_of_the_owners() {
+        let a = SessionId::new("01A");
+        let terms = RunTerms::default().with_automation(Some(AutomationRun::new("nightly")));
+        let started = event(2, CommittedPayload::RunStarted { terms });
+        let mut log = vec![sent(1, "01A"), started, wrote(3)];
+        assert_eq!(exchanged(&log, &a, None), 1);
+        assert_eq!(owner_wrote(&log), None);
+        log.push(wrote(4));
+        assert_eq!(exchanged(&log, &a, None), 0);
     }
 
     #[test]

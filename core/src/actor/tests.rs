@@ -858,6 +858,22 @@ async fn a_frontend_handle_names_the_directory_of_the_session_it_drives() {
     assert!(!handle.is_offline());
     offline.store(true, std::sync::atomic::Ordering::SeqCst);
     assert!(handle.is_offline());
+
+    // What a read-only session says last could have another one write for it, as a message of
+    // its could.
+    let reply = |read_only| {
+        let place = crate::Place {
+            read_only,
+            ..crate::Place::default()
+        };
+        let hosting = crate::child::Hosting::new(id(), 0, "/work").with_place(place);
+        let limits = servo_agent_sdk::protocol::connection::ReadLimits::default();
+        let reply = driven(hosting).reply_to(&limits, "done", 20);
+        reply.map(|reply| reply.text).map_err(|why| why.to_string())
+    };
+    // Nothing here says what confines either, which is asked only after that.
+    assert!(!reply(false).expect_err("unknown").contains("read-only"));
+    assert!(reply(true).expect_err("left out").contains("read-only"));
 }
 
 /// A frontend's handle reads and edits the context through the session's own

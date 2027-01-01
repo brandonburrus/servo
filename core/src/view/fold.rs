@@ -106,8 +106,8 @@ pub(crate) struct Fold {
     agents: HashMap<String, Agent>,
     /// The owner's last message.
     user: Option<u64>,
-    /// What the sessions that wrote to this one are called, by ID.
-    senders: BTreeMap<String, Option<String>>,
+    /// What the sessions that wrote to this one are called, by ID, and the event that said so.
+    senders: BTreeMap<String, (u32, Option<String>)>,
     /// The owner's message that set the newest goal, and the line that started the newest workflow.
     goal: Option<u64>,
     workflow: Option<u64>,
@@ -535,7 +535,7 @@ impl Fold {
                 instead_of,
             } => {
                 self.senders
-                    .insert(from.to_string(), title.as_deref().map(safe));
+                    .insert(from.to_string(), (self.now, title.as_deref().map(safe)));
                 if let Some(before) = instead_of {
                     let line = held_line(title.as_deref(), *before, limits.mode);
                     self.note(NoteAbout::Other, safe(&line));
@@ -577,17 +577,16 @@ impl Fold {
                 let content = outside_words(content);
                 let mut outside = OutsideBlock::default();
                 outside.msg_id = Some(msg_id.clone());
-                outside.from = match sending_session(from) {
-                    Some(id) => self.senders.get(id).cloned().flatten(),
-                    None => None,
-                }
-                .unwrap_or_else(|| safe(from));
+                let sender = sending_session(from).and_then(|id| self.senders.get(id).cloned());
+                let (named_by, title) = sender.unwrap_or_default();
+                outside.from = title.unwrap_or_else(|| safe(from));
                 outside.message = words(content);
                 outside.attachments = content.iter().filter_map(AttachedFile::of).collect();
                 outside.steered = *steered;
                 outside.queue_id.clone_from(queue_id);
                 let text = format!("From {}: {}", outside.from, line(&outside.message));
-                self.message(msg_id, BlockKind::Outside(outside), text);
+                let order = self.message(msg_id, BlockKind::Outside(outside), text);
+                self.needs(order, named_by);
             }
             EventPayload::DeveloperMessage {
                 content,
@@ -1144,11 +1143,26 @@ impl Fold {
 
     // ---- Messages and turns ----
 
-    fn message(&mut self, id: &MsgId, kind: BlockKind, text: String) {
+    fn message(&mut self, id: &MsgId, kind: BlockKind, text: String) -> u64 {
         self.begun = true;
         self.heard.push((self.now, id.clone()));
         let order = self.add(kind, text);
         self.opens(order);
+        order
+    }
+
+    /// The block at `order` can't be made again without the event `seq` from before it, or 0.
+    fn needs(&mut self, order: u64, seq: u32) {
+        let Some(at) = self.at(order).filter(|_| seq > 0) else {
+            return;
+        };
+        let entry = &mut self.entries[at];
+        if !entry.links.contains(&seq) {
+            let mut links = std::mem::take(&mut entry.links).into_vec();
+            links.push(seq);
+            links.sort_unstable();
+            entry.links = links.into();
+        }
     }
 
     /// The block at `order` is part of the next turn, unless it is of the one that runs.

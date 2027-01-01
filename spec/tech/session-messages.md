@@ -58,7 +58,7 @@ wake <id>
 - **It arrives as an [`outside.message`](detached-sessions.md#sending-from-a-script)** from `session:<id>`, so everything in the table there holds for it: names in it are plain text, hooks are told where it came from, and it is never the owner's words.
 - **It is in the other log before the command exits `0`.** It is never sent twice.
 - **It joins a turn that runs**, as `--steer` does. While a question waits there, it waits behind the question and never answers it.
-- **The owner can drop it** in the other session for as long as it waits.
+- **The owner can drop it** in the other session for as long as it waits. After a restart they decide whether it is sent after all, and the limits hold until then.
 - **A saved session is refused** in the first version, with `session ask` named as what works.
 - **At most 8,000 characters.** More belongs in a file or a commit that the message names.
 - **A read-only session can't send**, because the other session could write for it.
@@ -67,7 +67,7 @@ wake <id>
 
 [`wake <id>`](wakes.md) takes a session where it takes a job or an agent.
 
-- **It fires when the session is [finished](detached-sessions.md#what-counts-as-running)**, was stopped, or has crashed. The turn gets how it ended and its last reply, cut to 8,000 characters, as text from that session. That reply is a message like any other: it brings [that session's limits](#whose-limits-hold) and [counts](#how-an-exchange-ends). Where the limits can't hold, the count is used up, or the reply could quote a file that is closed to this session, the turn says so in place of the reply.
+- **It fires when the session is [finished](detached-sessions.md#what-counts-as-running)**, was stopped, or has crashed. The turn gets how it ended and its last reply, cut to 8,000 characters, as text from that session. That reply is a message like any other: it brings [that session's limits](#whose-limits-hold) and [counts](#how-an-exchange-ends). Where the limits can't hold, the count is used up, the other session is read-only, or the reply could quote a file that is closed to this session, the turn says so in place of the reply.
 - **It doesn't fire while that session waits for the owner.** The row above the prompt says who needs them, and the key for the sessions list is beside it or below the prompt.
 - **A session that is finished already**, or is only saved, is told of at once, and no wake is armed.
 - **Two sessions never wait for each other.** `wake` is refused with exit `1` when the other one waits for this one, also through a third. Neither could finish. Each session says in its [host file](detached-sessions.md) what it waits for before it follows the waits of the others, so of several that arm at once one sees them all. The one that armed last gives way, and with the same time the one with the later ID.
@@ -103,7 +103,7 @@ A model wrote the message, perhaps after reading something hostile. So these rul
   | Network | Off when the sender has it off, is held offline, or may reach fewer hosts. `fetch`, `search`, and MCP calls follow this too |
   | Read-only | When either is |
 
-- **It begins when the session takes the message in**, also when the model reads it later. It ends with the first message that the owner types once the model has the other session's words. The text stays in the conversation after that, as anything the model has read does.
+- **It begins when the session takes the message in**, also when the model reads it later. It ends with the first message that the owner types once the model has the other session's words. The task of an automation that runs in the session doesn't end it, and neither does a message that the owner sent before. The text stays in the conversation after that, as anything the model has read does.
 - **It holds for every agent of the session**, also those that run already, from their next command. [Claude Code and Codex](program-agents.md) can't be held, so starting or messaging one is refused.
 - **A job that runs keeps its sandbox.** A Servo command that it calls is decided by the new limits.
 - **It is passed on.** A session that is held to another's limits sends with those limits, so a chain of sessions loosens nothing.

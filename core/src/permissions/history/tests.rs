@@ -345,6 +345,39 @@ fn a_log_brings_the_flags_since_the_owners_last_message_back() {
     assert!(flags_next(&mut history, TOP, "git push"));
 }
 
+fn held(history: &mut History) {
+    let limits = servo_agent_sdk::SessionLimits::new(PermissionMode::All, "/w");
+    let from = id("01J0000000000000000000000B");
+    let held = EventPayload::SessionHeld {
+        from,
+        title: None,
+        instead_of: None,
+        limits,
+    };
+    history.follow(&id(TOP), &held);
+}
+
+#[test]
+fn nothing_said_before_another_session_wrote_excuses_anything() {
+    let mut history = history();
+    says(&mut history, TOP, "push it when it's green", None);
+    flags_next(&mut history, TOP, "git push");
+    held(&mut history);
+    assert!(heard(&history).is_empty());
+    // One that waited in the queue meanwhile is as old.
+    says(&mut history, TOP, "and delete the branch", None);
+    assert!(heard(&history).is_empty());
+    assert_eq!(history.flags(), 1);
+    let released = EventPayload::SessionReleased {
+        mode: PermissionMode::All,
+    };
+    assert!(History::reads(&released));
+    history.follow(&id(TOP), &released);
+    says(&mut history, TOP, "push it", None);
+    assert_eq!(heard(&history), ["push it"]);
+    assert_eq!(history.flags(), 0);
+}
+
 /// A run of an automation begins in the session, or the one at work ends.
 fn run(history: &mut History, begins: bool) {
     let payload = if begins {

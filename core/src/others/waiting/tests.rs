@@ -35,7 +35,8 @@ fn a_ring_is_found_through_any_number_of_sessions_and_the_last_to_begin_gives_wa
         host("A", &[("D", "1"), ("B", "1")]),
         host("B", &[("C", "3")]),
         host("C", &[]),
-        host("D", &[("B", "1")]),
+        host("D", &[]),
+        host("E", &[("B", "1")]),
     ];
     assert_eq!(ring(&id("A"), &hosts), None);
     hosts[2] = host("C", &[("A", "2")]);
@@ -44,7 +45,7 @@ fn a_ring_is_found_through_any_number_of_sessions_and_the_last_to_begin_gives_wa
     assert!(is_last(&id("B"), &found));
     assert!(!is_last(&id("A"), &found) && !is_last(&id("C"), &found));
     // One that waits for a ring it isn't in closes none.
-    assert_eq!(ring(&id("D"), &hosts), None);
+    assert_eq!(ring(&id("E"), &hosts), None);
     // Two that began at once go by their IDs.
     let pair = [host("A", &[("B", "1")]), host("B", &[("A", "1")])];
     let found = ring(&id("A"), &pair).expect("they wait for each other");
