@@ -205,8 +205,44 @@ impl CanvasAction {
     );
 }
 
+/// What came of opening a canvas.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct CanvasOpened {
+    /// What its page is given to show.
+    pub data: Value,
+    /// Where a server of the plugin has the page, such as `http://127.0.0.1:4000/?team=web`. It
+    /// has to be on this computer. The page then reaches that server and nothing else, and
+    /// [`Canvas::page`] is not asked.
+    pub address: Option<String>,
+    /// What it is called from now on, in place of [`CanvasSpec::title`].
+    pub title: Option<String>,
+}
+
+impl CanvasOpened {
+    /// It shows `data` in the page that the plugin brought.
+    #[must_use]
+    pub fn with(data: Value) -> Self {
+        Self {
+            data,
+            ..Self::default()
+        }
+    }
+
+    /// Its page comes from `address`.
+    #[must_use]
+    pub fn at(address: impl Into<String>) -> Self {
+        Self {
+            address: Some(address.into()),
+            ..Self::default()
+        }
+    }
+
+    with_fields!(with_title => title: Option<String>);
+}
+
 /// A canvas that came with a plugin. Its page runs in a frame that reaches nothing but the
-/// actions here.
+/// actions here, or nothing but the plugin's own server.
 #[async_trait]
 pub trait Canvas: Send + Sync {
     fn spec(&self) -> CanvasSpec;
@@ -214,11 +250,15 @@ pub trait Canvas: Send + Sync {
     /// Its page, as one HTML file.
     async fn page(&self) -> Result<String>;
 
-    /// It is opened with `input`, and its page shows the answer.
-    async fn open(&self, ctx: &SessionCtx, input: Value) -> Result<Value>;
+    /// It is opened with `input`, also when it is open already, and again with the same after a
+    /// restart of the session or the plugin, when its page comes from a server.
+    async fn open(&self, ctx: &SessionCtx, input: Value) -> Result<CanvasOpened>;
 
     /// Its page, or the model, runs `action`.
     async fn act(&self, ctx: &SessionCtx, action: &str, input: Value) -> Result<Value>;
+
+    /// Its tab was closed, so nobody needs a server that it has.
+    fn closed(&self, _ctx: &SessionCtx) {}
 }
 
 /// Keeps the canvases of sessions.
@@ -272,6 +312,10 @@ pub trait SessionCanvases: Send + Sync + 'static {
     ///
     /// It is not open.
     fn update(&self, ctx: &SessionCtx, name: &str, data: Value) -> Result<()>;
+
+    /// The plugin of `names` started again. Those that were open and have their page from its
+    /// server are opened once more, because that server is another one.
+    async fn started_again(&self, ctx: &SessionCtx, names: &[String]);
 }
 
 crate::service::services!(dyn SessionCanvases => "what keeps canvases");

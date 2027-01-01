@@ -14,6 +14,7 @@ import http.server
 import io
 import json
 import os
+import shutil
 import signal
 import socketserver
 import subprocess
@@ -64,6 +65,28 @@ class Site(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_: object) -> None:
         pass
 
+
+LIVE = """
+import { createServer } from "node:http";
+import { createCanvas, joinSession } from "servo-agent-plugin-sdk";
+const page = `<!doctype html><title>Live</title><style>body{margin:0;height:100vh}</style><script>
+new EventSource("/events").onmessage = (it) => { document.body.style.background = it.data; };
+const waits = new AbortController();
+setTimeout(() => waits.abort(), 1000);
+fetch("http://127.0.0.1:OUTSIDE/", { mode: "no-cors", signal: waits.signal }).catch(() => {});
+</script>`;
+const server = createServer((request, response) => {
+  const isPage = request.url !== "/events";
+  response.writeHead(200, { "Content-Type": isPage ? "text/html" : "text/event-stream" });
+  if (isPage) return response.end(page);
+  response.write("data: #00ff00\\n\\n");
+  setTimeout(() => response.write("data: #ff00c8\\n\\n"), 500);
+});
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+const live = createCanvas({ name: "live", title: "Live", about: "A color", open: () => ({ url: `http://127.0.0.1:${server.address().port}/` }) });
+await joinSession({ canvases: [live] });
+"""
+"""A plugin with a server of its own, whose page gets its color later."""
 
 Shades = tuple[tuple[int, int], tuple[int, int], tuple[int, int]]
 """From and to, of red, green, and blue. A screen changes a color a little."""
@@ -476,6 +499,41 @@ def opens_folders(app: Path, running: App, home: Path) -> None:
     os.kill(pid, signal.SIGTERM)
 
 
+def shows_a_live_canvas(app: Path) -> None:
+    """The page of a plugin's own server. Whether WebKit asks the window's proxy for it or goes there itself, it has to be there."""
+    came: list[str] = []
+
+    class Outside(Site):
+        def do_GET(self) -> None:  # noqa: N802
+            came.append(self.path)
+            super().do_GET()
+
+    outside = Server(("127.0.0.1", 0), Outside)
+    threading.Thread(target=outside.serve_forever, daemon=True).start()
+    with tempfile.TemporaryDirectory() as folder:
+        plugin = Path(folder) / "live"
+        plugin.mkdir()
+        (plugin / "plugin.ts").write_text(LIVE.replace("OUTSIDE", str(outside.server_port)))
+        # The app has no way to name a plugin yet, so its `servo` is one that always has this.
+        other = Path(folder) / "Servo.app"
+        shutil.copytree(app, other, symlinks=True)
+        servo = other / "Contents/Helpers/servo"
+        servo.rename(servo.with_name("servo-itself"))
+        servo.write_text(f'#!/bin/sh\nif [ "$1" = rpc ]; then set -- "$@" --plugin "{plugin}"; fi\nexec "$(dirname "$0")/servo-itself" "$@"\n')
+        servo.chmod(0o755)
+        replies = [{"run": ["canvas open live"]}, {"text": "Here it is"}]
+        with runs(other, {"theme": "dark"}, replies) as (running, _):
+            running.press("Message", "AXTextArea", seconds=60)
+            write("show it")
+            key(RETURN)
+            check("live: the canvas is opened", running.find("Here it is", seconds=40, starts=True) is not None)
+            seen("live: the page is there, with what its server sent later", is_whole, 20)
+            Screen().show("live")
+            check(f"live: the page reached nothing else ({came})", not came)
+            if FAILED:
+                print(running.says()[:3000], flush=True)
+
+
 def main() -> None:
     app = Path(sys.argv[1]).resolve()
     site = Server(("127.0.0.1", 0), Site)
@@ -489,6 +547,7 @@ def main() -> None:
             check(f"{theme}: the app still runs", running.process.poll() is None)
             if theme == "light":
                 opens_folders(app, running, home)
+    shows_a_live_canvas(app)
     if FAILED:
         sys.exit(f"{len(FAILED)} did not hold")
 

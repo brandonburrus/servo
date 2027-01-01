@@ -633,6 +633,7 @@ impl SessionCanvases for Board {
     fn update(&self, _: &SessionCtx, name: &str, _: serde_json::Value) -> Result<()> {
         self.hears(name, "updates")
     }
+    async fn started_again(&self, _: &SessionCtx, _: &[String]) {}
 }
 
 struct HasBoard(Arc<Board>);

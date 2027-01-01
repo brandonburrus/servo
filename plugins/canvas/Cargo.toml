@@ -15,7 +15,7 @@ base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 servo-agent-plugin-sdk = { workspace = true, features = ["helpers"] }
-tokio = { workspace = true, features = ["io-util", "time"] }
+tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
 
 [dev-dependencies]
 # Tests construct registries and session state with the host-side SDK APIs.

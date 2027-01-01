@@ -156,4 +156,38 @@ test("the frame has the same policy on the web as in the Mac app", () => {
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
   const [, web] = /FRAME_POLICY: &str = "([^"]+)"/.exec(read("../../../plugins/web/src/server.rs"))!;
   expect(web!.replace(/\\\s+/g, "")).toBe(`${read("../../shell/frame-policy.txt").trim()}; frame-ancestors 'self'`);
+  const [, live] = /LIVE_POLICY: &str = "([^"]+)"/.exec(read("../../../plugins/web/src/server.rs"))!;
+  expect(live!.replace(/\\\s+/g, "")).toBe(`${read("../../shell/live-policy.txt").trim()}; frame-ancestors 'self'`);
+});
+
+test("a page from a server is let through first, and its frame gets only its address", async () => {
+  const to = { ...around(), reaches: vi.fn(async () => {}) };
+  to.ask.mockImplementation(async (method: string) => (method === "canvas.get" ? { version: 1, html: "", address: "http://127.0.0.1:4000/a?b" } : {}));
+  const canvases = canvasesIn(to);
+  canvases.changes({ canvases: [facts("a")] });
+  const leaf = (await canvases.reads("a"))!;
+  expect(to.reaches).toHaveBeenCalledWith("http://127.0.0.1:4000/a?b");
+  const postMessage = vi.fn();
+  leaf.takes({ contentWindow: { postMessage } } as never, "dark");
+  expect(postMessage.mock.calls[0]![0]).toEqual({ address: "http://127.0.0.1:4000/a?b", theme: "dark" });
+  const port = postMessage.mock.calls[0]![2][0] as MessagePort;
+  port.postMessage({ drawn: ["one"] });
+  await leaf.drawn;
+  expect(canvases.errorsOf("a").map((it) => it.title)).toEqual(["one"]);
+  port.close();
+});
+
+test("a page from a server that is not there says so", async () => {
+  vi.useFakeTimers();
+  try {
+    const to = around();
+    to.ask.mockImplementation(async (method: string) => (method === "canvas.get" ? { version: 1, html: "", address: "http://127.0.0.1:4000/" } : {}));
+    const canvases = canvasesIn(to);
+    canvases.changes({ canvases: [facts("a")] });
+    await canvases.reads("a");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(canvases.errorsOf("a")[0]?.title).toContain("did not load");
+  } finally {
+    vi.useRealTimers();
+  }
 });
