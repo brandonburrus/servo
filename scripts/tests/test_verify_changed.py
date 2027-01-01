@@ -111,7 +111,7 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(checker.plan(True, set(), set()), [*checker.ALWAYS, *gates])
 
     def test_a_crate_that_the_invariants_read_adds_them_alone(self) -> None:
-        crate = {"servo-agent-sdk"}
+        crate = {"servo-agent-protocol"}
         commands = checker.plan(False, crate, crate, invariants=True)
         self.assertIn(["task", "invariants"], commands)
         self.assertNotIn(["task", "deny"], commands)
