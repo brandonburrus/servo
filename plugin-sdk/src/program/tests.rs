@@ -549,7 +549,10 @@ async fn the_end_of_the_session_takes_down_every_sandbox() {
             tokio::time::sleep(Duration::from_millis(50)).await;
             let close = move || {
                 let counts = Arc::clone(&counts);
-                async move { Ok::<_, Infallible>(drop(counts.fetch_add(1, Ordering::SeqCst))) }
+                async move {
+                    counts.fetch_add(1, Ordering::SeqCst);
+                    Ok::<_, Infallible>(())
+                }
             };
             Ok::<_, Infallible>(OpenSandbox::new(["box"]).on_close(close))
         }
