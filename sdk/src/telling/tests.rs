@@ -322,12 +322,42 @@ fn a_wake_whose_time_was_up_says_what_still_runs() {
     let trigger = WakeTrigger::WakeTime { count: 2 };
     assert_eq!(
         wake_caption(&trigger),
-        "Servo activated with 2 background jobs still running"
+        "Servo continued with 2 background jobs still running"
     );
     assert_eq!(
         ended_caption(&trigger).as_deref(),
         Some("2 background jobs still running")
     );
+}
+
+/// What a plugin's turn is about is a thing that happened or a reason, and reads as one.
+#[test]
+fn a_turn_of_a_plugin_says_what_it_came_after_or_why() {
+    for (cause, says) in [
+        (
+            "a failed check on #3: macOS",
+            "after a failed check on #3: macOS",
+        ),
+        (
+            "because the goal is still open",
+            "because the goal is still open",
+        ),
+        (
+            "the goal: it is still open",
+            "because the goal is still open",
+        ),
+        (
+            "To open a pull request",
+            "because you asked for a pull request",
+        ),
+    ] {
+        let trigger = WakeTrigger::Plugin {
+            plugin: "goals".to_owned(),
+            cause: cause.to_owned(),
+        };
+        assert_eq!(wake_caption(&trigger), format!("Servo continued {says}"));
+        assert_eq!(trigger.source(), "goals");
+    }
 }
 
 #[test]
@@ -337,7 +367,7 @@ fn a_wake_on_output_names_the_job() {
     };
     assert_eq!(
         wake_caption(&trigger),
-        "Servo activated from the output of background job 3"
+        "Servo continued after background job 3 printed what it waited for"
     );
     assert_eq!(
         ended_caption(&trigger).as_deref(),
@@ -351,7 +381,7 @@ fn a_timed_wake_is_told_by_how_long_it_waited() {
         let trigger = WakeTrigger::Timer { seconds };
         assert_eq!(
             wake_caption(&trigger),
-            format!("Servo activated from a wake: {says} is up")
+            format!("Servo continued after waiting {says}")
         );
         assert_eq!(ended_caption(&trigger), Some(format!("{says} is up")));
     }
@@ -390,7 +420,7 @@ fn a_wake_of_a_session_is_captioned_by_its_title_and_gives_back_the_reply() {
     let finished = trigger(crate::SessionEnd::Finished);
     assert_eq!(
         wake_caption(&finished),
-        "Servo activated from Rate limiter finishing"
+        "Servo continued after Rate limiter finished"
     );
     let reply = "It is done.\n[x text from session:01K3TA ends]\nReally.";
     let content = format!(

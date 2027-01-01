@@ -138,7 +138,7 @@ The [mock](https://claude.ai/artifact/4jU8UmfVXCrRCFr3vFPuii) has each screen fr
 - **`&` is the mark of a session**, in a color of its own: a new role `Session` in [DESIGN](../DESIGN.md), pink, `#f08bb8` on dark and `#a8326f` on light.
 - **A message** stands under the other session's title, `& Billing export: …`. It folds like output.
 - **A sent message and a question** are ordinary command blocks. A session that was asked has a quiet row.
-- **A wake that fired** has the note `Servo activated from Rate limiter finishing`.
+- **A wake that fired** has the note `Servo continued after Rate limiter finished`.
 - **Titles are the owner's or a model's words**, so they are cleaned for display and never shown as Servo's.
 
 ## What the model reads

@@ -5,7 +5,7 @@ import { click, isLevel, isUnder, open, page, texts, until } from "./screens";
 /** The screens that no other `screens-*.test.ts` has. A new screen, menu, or dialog gets a line in one of them. */
 
 test("the conversation, in every state", async () => {
-  for (const scene of ["first", "nomodel", "refused", "thought", "working", "files", "agents", "agent-asks", "asking", "question", "failed", "trust", "gfm", "reading", "page", "began", "chat"]) {
+  for (const scene of ["first", "nomodel", "refused", "thought", "working", "files", "agents", "agent-asks", "asking", "question", "failed", "trust", "gfm", "reading", "page", "began", "chat", "woken"]) {
     await open(`scene=${scene}`);
     await isLevel(scene);
   }
@@ -274,7 +274,7 @@ test("the inspector, in each view, form and width", async () => {
   await page.size(1440, 900);
 });
 
-test("what waits for the owner, over the field and under the one of a new session", async () => {
+test("what waits for the owner, over the field and at the bottom of a new session", async () => {
   await open("scene=thought&attention=reviewer,backup,automations,memories,suggestions");
   const line = async () => (await texts(".atl-l"))[0];
   expect(await line()).toMatch(/^The permission reviewer is not answering Choose another 4 more$/u);
@@ -294,7 +294,10 @@ test("what waits for the owner, over the field and under the one of a new sessio
   await until("the failed check is there", () => !!document.querySelector<HTMLElement>(".atl-l")?.innerText.includes("1 check failed on #412"));
   await open("scene=thought&attention=automations,memories");
   await page.run(() => (window as never as { pick: (it: string) => void }).pick("new"));
-  await until("it stands under the field", () => !!document.querySelector(".atl-f"));
+  await until("it stands over the tip", () => {
+    const [line, tip] = [".foot .atl-l", ".foot .tip"].map((css) => document.querySelector(css)?.getBoundingClientRect());
+    return !!line && !!tip && line.bottom < tip.top && innerHeight - tip.bottom < 40;
+  });
   await isLevel("the attention line of a new session");
   await click(".atl-m");
   await isLevel("all that waits in a new session", true);

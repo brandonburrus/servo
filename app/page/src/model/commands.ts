@@ -70,6 +70,12 @@ export function iconOf(name: string): ReturnType<typeof drawing> | null {
   const icon = KNOWN.flatMap(([, all]) => all).find((it) => it.name === name)?.icon;
   return icon ? drawing(icon) : null;
 }
+/** What had Servo go on by itself, as `woken_by` of a note names it, beside the icon for that. */
+const WAKES: Record<string, string> = {
+  background_jobs: "monitor-cog", job_output: "monitor-cog", wake_time: "alarm-clock", timer: "alarm-clock", agents: "bot", workflow: "workflow",
+  session: "message-square-reply", goals: "goal", "auto-merge": "git-pull-request",
+};
+export const wakeIcon = (by: string | null | undefined): string => ICONS[WAKES[by ?? ""] ?? "zap"]!;
 /** The icon beside what a command says. */
 export const drawingOf = (name: string): Drawing => iconOf(name) ?? drawing("slash");
 

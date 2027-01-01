@@ -1,4 +1,4 @@
-/* The attention line: one thing at a time over the message field, at the left of the Agents button, and under the field in a new session. */
+/* The attention line: one thing at a time over the message field, at the left of the Agents button. */
 .atl-w{position:relative;flex:0 1 auto;min-width:0;margin-right:auto}
 .atl-l{display:flex;align-items:center;gap:8px;height:28px;box-sizing:border-box;padding:0 4px 0 11px;border-radius:14px;font-size:12.5px;line-height:18px;color:var(--ink);background:linear-gradient(180deg,var(--g1),var(--g2)),var(--sheet);transition:opacity calc(var(--t)*600ms) linear}.atl-l.gone{opacity:0}
 .atl-l .cut{min-width:0}.atl-l button{flex:none}
@@ -9,6 +9,6 @@
 .atl-r{display:flex;align-items:center;gap:10px;padding:5px 6px 5px 10px;min-height:28px;border-radius:10px;font-size:13px;line-height:18px}.atl-r>span{flex:1;min-width:0}.atl-r>.ch{flex:none}.atl-r>svg{margin-top:-1px}
 /* The button that goes to the end stands over the line, which can be as long as the field. */
 .dock:has(.pills .atl-l) .toend{top:-80px}
-.atl-f{position:absolute;top:calc(100% + 20px);left:0;right:0;display:flex;justify-content:center}.atl-f .atl-w{margin:0;max-width:100%}
-.sv .atl-f .atl-p{bottom:auto;top:36px;left:50%;margin-left:calc(min(540px,100cqw - 48px)/-2);transform-origin:50% 0}
-.atl-f .atl-m svg{transform:none}.atl-f .atl-m[aria-expanded="true"] svg{transform:rotate(180deg)}
+/* In a new session the line stands at the bottom, over the tip. */
+.foot{position:absolute;left:24px;right:24px;bottom:22px;display:flex;flex-direction:column;align-items:center;gap:12px;pointer-events:none}.foot>*{pointer-events:auto}.foot .tip{position:static}.foot .tip>:first-child{color:var(--ink)}
+.foot .atl-w{margin:0;max-width:100%}.sv .foot .atl-p{left:50%;margin-left:calc(min(540px,100cqw - 48px)/-2);transform-origin:50% 100%}

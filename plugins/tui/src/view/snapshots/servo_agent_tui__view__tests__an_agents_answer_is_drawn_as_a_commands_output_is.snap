@@ -6,7 +6,7 @@ expression: drawn
 
  ◆ review the parser
 
- ↵ Servo activated from 1 agent ending
+ ↵ Servo continued after 1 agent finished
 
  $ reviewer agent completed                          ✓ 3.2s
    ## Findings                                  (+ 3 lines)

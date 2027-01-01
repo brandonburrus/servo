@@ -6,7 +6,7 @@ use servo_agent_e2e::common::agents::{runs, says};
 use super::*;
 
 const CLAIM: &str = "\"claim\"";
-const CAUSE: &str = "Servo activated from the goal: it is still open";
+const CAUSE: &str = "Servo continued because the goal is still open";
 
 struct Desk {
     workspace: Workspace,
