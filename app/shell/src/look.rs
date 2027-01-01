@@ -19,8 +19,8 @@ use std::{
     time::Duration,
 };
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, Manager, Theme, TitleBarStyle, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, Window,
+    AppHandle, Emitter, LogicalPosition, Manager, Theme, TitleBarStyle, Webview, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, Window,
     http::{HeaderValue, Request, Response},
     utils::config::BackgroundThrottlingPolicy,
     window::{Effect, EffectState, EffectsBuilder},
@@ -430,6 +430,8 @@ fn settings_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     .traffic_light_position(BUTTONS)
     .transparent(true)
     .visible(false)
+    // Else its page would bring the app to the front, over the one that the owner went to in the meantime.
+    .focused(false)
     // It has to be there at once, however long ago it was seen.
     .background_throttling(BackgroundThrottlingPolicy::Disabled)
     .on_navigation(|url| url.scheme() == "tauri")
@@ -476,7 +478,9 @@ fn open_settings(app: &AppHandle, page: Option<String>) -> tauri::Result<()> {
     // The window is seen at once, also before its page is drawn. What it shows follows a moment later.
     window.unminimize()?;
     window.show()?;
-    window.set_focus()
+    window.set_focus()?;
+    // The window has the keyboard now, and its page has to have it too.
+    AsRef::<Webview>::as_ref(&window).set_focus()
 }
 
 /// The owner closed the settings. Their window goes, and stays ready for the next time.
