@@ -392,8 +392,14 @@ async fn choosing_the_backup_makes_it_the_main_model() {
         (SECOND, answers("the second one")),
     ]));
     let (mut session, keeps) = stage.session(|_| {});
+    let model = session.shared_model();
+    session.share_model(&model);
+    assert_eq!(model.main(), None);
     say(&mut session, "one").await.expect("the backup answers");
+    assert_eq!(model.get(), FIRST);
+    assert_eq!(model.main().as_deref(), Some(MAIN), "surfaces say so");
     session.set_model(FIRST).await.expect("it can be chosen");
+    assert_eq!(model.main(), None);
 
     say(&mut session, "two").await.expect("a backup answers");
 

@@ -150,7 +150,8 @@ impl Surfaces {
             .map(|background| background.served_ports())
             .unwrap_or_default();
         let load = session.agent_load();
-        let model = ModelState::new(session.model(), session.reasoning());
+        let model =
+            ModelState::new(session.model(), session.reasoning()).with_main(session.main_model());
         // A path that is not UTF-8 cannot be told, and would keep the rest from being.
         let cwd = session.cwd().filter(|cwd| cwd.to_str().is_some());
         let sandbox = session.sandbox().filter(writable);

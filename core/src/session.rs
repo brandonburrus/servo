@@ -1786,6 +1786,12 @@ impl Session {
         format!("{}/{}", self.settings.provider, self.settings.model)
     }
 
+    /// The model the owner chose, while a backup of it answers.
+    fn main_selector(&self) -> Option<String> {
+        let main = self.main_model.as_ref()?;
+        Some(format!("{}/{}", main.provider, main.model))
+    }
+
     /// The model this session asks now.
     #[must_use]
     pub fn model_choice(&self) -> ModelChoice {
@@ -1939,6 +1945,9 @@ impl Session {
             return Err(store_error(error));
         }
         self.main_model = None;
+        if let Some(selector) = &self.selector {
+            selector.set(self.model_selector(), None);
+        }
         Ok(())
     }
 
@@ -2090,7 +2099,7 @@ impl Session {
             _ => None,
         };
         if let Some(selector) = &self.selector {
-            selector.set(self.model_selector());
+            selector.set(self.model_selector(), self.main_selector());
         }
         self.sync_reasoning();
         self.publish_aside();
@@ -2758,7 +2767,7 @@ impl Session {
     /// it also writes the model the session asks now, so a switch made before it
     /// was installed is not lost.
     pub fn share_model(&mut self, selector: &ModelSelector) {
-        selector.set(self.model_selector());
+        selector.set(self.model_selector(), self.main_selector());
         self.selector = Some(selector.clone());
     }
 

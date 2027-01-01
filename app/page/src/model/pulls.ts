@@ -225,6 +225,14 @@ export class Pulls extends Store {
     return null;
   }
 
+  /** How many checks of an open one failed, as far as that was read. */
+  failedOf(number: number): number {
+    const page = this.pages.get(number);
+    const listed = this.open.find((it) => it.number === number);
+    const it = page?.pull && (!listed || page.readAt > this.openAt) ? page.pull.summary : listed;
+    return it?.checks.failed ?? 0;
+  }
+
   /** The newest one of `branch`, by whatever was read last. */
   of(branch: string | null): PullMark | null {
     if (!branch) return null;

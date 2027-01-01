@@ -639,6 +639,11 @@ pub trait SessionRef: Send + Sync {
     fn model(&self) -> String {
         String::new()
     }
+    /// The model the owner chose, as `provider/model`, while it does not answer and
+    /// [`model`](Self::model) is a backup of it.
+    fn main_model(&self) -> Option<String> {
+        None
+    }
     /// The directory the session works in, when the handle can say.
     ///
     /// Like [`model`](Self::model) it is the session's own answer: a session that

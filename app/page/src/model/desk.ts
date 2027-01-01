@@ -1,4 +1,5 @@
 import type * as Servo from "servo-protocol";
+import { Attention } from "./attention";
 import { Automations } from "./automations";
 import type { Browser } from "./browser/browser";
 import { Views } from "./browser/views";
@@ -47,6 +48,7 @@ export class Desk extends Store implements Listener {
   readonly manage: Manage;
   /** What starts by itself. */
   readonly automations: Automations;
+  readonly attention: Attention;
   readonly flows: Flows;
   /** The browser of the app, where it has one. */
   readonly views: Views | null;
@@ -103,6 +105,7 @@ export class Desk extends Store implements Listener {
     this.manage = new Manage(this);
     this.automations = new Automations(this.server, (text, session) =>
       this.manage.tell(text, session ? { name: "Open", does: () => { this.manage.hush(); this.manage.opens(session); } } : undefined));
+    this.attention = new Attention(() => this.server);
     this.flows = new Flows(this.server, () => this.own.roots);
     this.views = host.chromium ? new Views(host.chromium, () => this.server) : null;
   }
@@ -286,6 +289,7 @@ export class Desk extends Store implements Listener {
     this.readSettings();
     this.readWidgets();
     void this.automations.read();
+    this.attention.begin();
     for (const it of this.everyone) {
       if (it.viewers > 0) it.look();
       // What was on its way is sent again, in the same words and once.

@@ -10938,6 +10938,13 @@
     "ModelState": {
       "description": "What the next turn asks.",
       "properties": {
+        "main": {
+          "description": "The model the owner chose, as `provider/model`, while it does not answer and `name` is a\nbackup of it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "name": {
           "description": "The model, as `provider/model`.",
           "type": "string"

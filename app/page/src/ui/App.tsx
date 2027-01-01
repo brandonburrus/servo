@@ -406,7 +406,7 @@ function Main({ desk, place, hasSide, isGone, show, showPanel }: {
         <>
           {/* It stays as it is behind the inspector, so that it is where it was after it. */}
           <div style={inspector ? { display: "contents", visibility: "hidden" } : { display: "contents" }} inert={!!inspector}>
-            <Session key={keyOf(view)} at={view} desk={desk} place={place} />
+            <Session key={keyOf(view)} at={view} desk={desk} place={place} hasSide={hasSide} />
           </div>
           {inspector && <Inspector key={`steps ${keyOf(inspector)}`} it={inspector} place={place} />}
         </>

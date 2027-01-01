@@ -15,6 +15,8 @@ fn an_app_lists_reads_and_removes_the_automations_of_the_owner() {
             let at = root.join("home/.servo/automations");
             std::fs::create_dir_all(&at).expect("a folder");
             std::fs::write(at.join("news.md"), NEWS).expect("written");
+            let ran = other.call("automations.news", json!({})).await;
+            assert_eq!(ran["result"], json!({"ran": 0, "unfinished": 0}), "{ran}");
             let listed = other.call("automations.list", json!({})).await;
             let news = &listed["result"]["automations"][0];
             assert_eq!(news["state"], "off", "{listed}");
