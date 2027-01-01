@@ -367,7 +367,7 @@ async fn without_one_the_model_prepares_it_and_servo_opens_it() {
     let tip = world.commit("retry", "b.txt", "two\n", "Add a retry");
     type_(&world, &Screen::doing([]), "ci").await;
     let turns = world.turns();
-    assert_eq!(turns[0].cause, "Auto-Merge, to open a pull request");
+    assert_eq!(turns[0].cause, "because you asked for a pull request");
     assert!(
         turns[0].text.contains("auto-merge open"),
         "{}",

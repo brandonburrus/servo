@@ -15,7 +15,7 @@ use super::connection::{
 };
 use crate::Completions;
 use crate::admin::ConfigChange;
-use crate::changes::FileDiff;
+use crate::changes::{ChangeSet, FileDiff};
 use crate::library::{Deleted, Deletion, UsageReport};
 use crate::manager::{ForkChanges, WorktreeChoice};
 use crate::offers::ModelOffers;
@@ -62,7 +62,8 @@ pub use automations::{
     TurnOffAutomation, TurnOnAutomation,
 };
 pub use branches::{
-    BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, SwitchBranch, WorktreeRow,
+    BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, ReadUncommitted,
+    ReadUncommittedFile, SwitchBranch, WorktreeRow,
 };
 pub use browser::{
     AdmitBrowser, BrowserAdmitted, BrowserConfigSite, BrowserProject, BrowserProjects,
@@ -240,6 +241,8 @@ methods! {
         ListPulls => "workspaces.pulls" -> BranchPulls,
         ListBranches => "workspaces.branches" -> Branches,
         SwitchBranch => "workspaces.switch" -> Branches,
+        ReadUncommitted => "workspaces.changes" -> ChangeSet,
+        ReadUncommittedFile => "workspaces.file_changes" -> FileDiff,
         ListOpenPulls => "pulls.list" -> OpenPulls,
         ReadPull => "pulls.read" -> PullAnswer,
         ListPullChoices => "pulls.choices" -> PullChoices,

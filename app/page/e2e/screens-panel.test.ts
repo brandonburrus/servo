@@ -94,3 +94,26 @@ test("a button under the pointer stands out from its card in light", async () =>
   await click("aside .segs .sg", "Pull requests");
   await over("aside .gate .ch", "Ask to fix");
 });
+
+test("the tabs give up their names before anything beside them is cut off", async () => {
+  await open("scene=flowworks&github=servo");
+  if (await page.run(look, 'button[aria-label="Show the side panel"]', null, false)) await click('button[aria-label="Show the side panel"]');
+  await click("aside .segs .sg", "Pull requests");
+  const fits = new Set<string>();
+  for (const width of [1440, 1200, 1100, 980]) {
+    await page.size(width, 900);
+    await wait(400);
+    const { fit, isOnSeen, cut } = await page.run(() => {
+      const row = document.querySelector<HTMLElement>(".ptop")!;
+      const end = document.querySelector("aside")!.getBoundingClientRect().right;
+      const [tabs, on] = [".tabs", ".sg.on"].map((css) => row.querySelector(css)!.getBoundingClientRect());
+      return { fit: row.dataset.fit!, isOnSeen: on!.left >= tabs!.left && on!.right <= tabs!.right + 0.5, cut: [...row.querySelectorAll("button")].filter((it) => it.getBoundingClientRect().right > end).length };
+    });
+    fits.add(fit);
+    expect(isOnSeen, `the one that is on at ${width}`).toBe(true);
+    expect(cut, `at ${width}`).toBe(0);
+    await isLevel(`the tabs of the panel at ${width}`);
+  }
+  expect([...fits].sort()).toEqual(["1", "2"]);
+  await page.size(1440, 900);
+});

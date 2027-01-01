@@ -12,7 +12,8 @@ use serde_json::Value;
 
 use crate::Result;
 use crate::protocol::{
-    AgentState, Event, EventPayload, Message, MsgId, ReqId, SessionId, ToolDefinition,
+    AgentState, Event, EventPayload, Message, MsgId, PromptSection, ReqId, SessionId,
+    ToolDefinition,
 };
 use crate::session::StoredRecord;
 
@@ -182,6 +183,8 @@ pub struct SentRequest {
     /// What else was asked for, such as the reasoning effort, by the names the log uses.
     pub settings: Vec<(String, Value)>,
     pub system_prompt: String,
+    /// Where each contribution stands in `system_prompt`. Empty when the log does not say.
+    pub sections: Vec<PromptSection>,
     pub tools: Vec<ToolDefinition>,
     pub messages: Vec<Message>,
     /// How many of `messages`, from the first, the request before this one had too.
@@ -210,6 +213,7 @@ impl SentRequest {
             attempt: 1,
             settings: Vec::new(),
             system_prompt: String::new(),
+            sections: Vec::new(),
             tools: Vec::new(),
             messages: Vec::new(),
             earlier: 0,

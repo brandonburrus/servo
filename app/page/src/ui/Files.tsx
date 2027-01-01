@@ -43,7 +43,7 @@ export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgno
   const it = useStore(at.files);
   const edits = useStore(it.edits);
   const changes = useStore(at.changes);
-  const canReadChanges = isOpen && !at.isNew && at.stage.is === "open";
+  const canReadChanges = isOpen && at.hasFolder && (at.isNew || at.stage.is === "open");
   useEffect(() => (isOpen ? it.watch() : undefined), [it, isOpen, at.cwd]);
   // What changed is marked here too, once the session runs. Looking at files starts none.
   useEffect(() => (canReadChanges ? changes.watch() : undefined), [changes, canReadChanges]);

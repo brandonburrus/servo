@@ -1,5 +1,5 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Conversation } from "../src/model/conversation";
@@ -168,6 +168,7 @@ export class World {
       join(this.home, ".servo/config.json"),
       JSON.stringify({ sandbox: { mode: "none" }, permissions: { mode } }),
     );
+    this.sharesProgram();
     const script = join(this.home, "script.json");
     writeFileSync(script, JSON.stringify(replies));
     const program = new URL("model.py", import.meta.url).pathname;
@@ -180,6 +181,17 @@ export class World {
       SERVO_BASE_URL: `http://127.0.0.1:${port}/v1`, SERVO_API_KEY_ENV: "MOCK_API_KEY",
       MOCK_API_KEY: "scenario-key", SERVO_MODELS_DEV_URL: "",
     };
+  }
+
+  /** Link the copy of `servo` that `program.ts` had made, where Servo looks for the one of this home. */
+  private sharesProgram() {
+    const made = process.env.SERVO_PROGRAMS;
+    if (!made) return;
+    for (const name of readdirSync(made)) {
+      const folder = join(this.home, ".servo/programs", name);
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      for (const file of readdirSync(join(made, name))) linkSync(join(made, name, file), join(folder, file));
+    }
   }
 
   /** What the model was asked for its replies, oldest first. */

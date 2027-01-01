@@ -181,7 +181,7 @@ fn a_failed_check_is_fixed_and_merged_after_a_yes() {
     surface.wait_for("○ Wake it for merge conflicts");
     confirm(&mut surface);
     surface.wait_for("Auto-Merge is on for #312");
-    surface.wait_for("Servo activated from a failed check on #312: tests");
+    surface.wait_for("Servo continued after a failed check on #312: tests");
     surface.wait_for("Merge #312 into main?");
     let [ours, theirs] = desk.heads();
     assert_eq!(ours, theirs, "the fix was pushed");
@@ -229,7 +229,7 @@ fn a_push_waits_for_the_other_checks() {
     surface.type_at("/auto-merge ci\r");
     surface.wait_for("✓ Wake it for failed checks");
     confirm(&mut surface);
-    surface.wait_for("Servo activated from a failed check on #312: tests");
+    surface.wait_for("Servo continued after a failed check on #312: tests");
     surface.wait_for("It waits for the checks.");
     let [ours, theirs] = desk.heads();
     assert_ne!(ours, theirs, "nothing is pushed yet");
@@ -237,7 +237,7 @@ fn a_push_waits_for_the_other_checks() {
     std::fs::write(&lint, "SUCCESS").expect("a check that is done");
     // Servo looks at GitHub after each turn.
     surface.type_at("say hello\r");
-    surface.wait_for("Servo activated from finished checks on #312");
+    surface.wait_for("Servo continued after finished checks on #312");
     surface.wait_for("Pushed ");
     surface.wait_for("It is pushed.");
     let [ours, theirs] = desk.heads();
@@ -267,7 +267,7 @@ fn a_pull_request_is_opened_for_work_without_one() {
     surface.type_at("/auto-merge ci\r");
     surface.wait_for("✓ Wake it for failed checks");
     confirm(&mut surface);
-    surface.wait_for("Servo activated from Auto-Merge, to open a pull request");
+    surface.wait_for("Servo continued because you asked for a pull request");
     surface.wait_for("PRs: #312 ✓");
     let [ours, theirs] = desk.heads();
     assert_eq!(ours, theirs, "the work was pushed");

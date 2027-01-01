@@ -267,6 +267,7 @@ function lookAt(id: string, at: string): Servo.WorkflowStepDetail {
 
 /** Told by the servo part of the app when a run began, ended, or asks. */
 const note = (text: string, workflow: Servo.WorkflowNote) => block("note", { about: "other", workflow }, { text });
+const woken = (by: string, why: string) => block("note", { about: "wake", woken_by: by }, { text: `Servo continued ${why}` });
 const MOVE = [user("The background jobs still use callbacks. Move all of them to async."), command("List the jobs that take a callback", "rg -l 'callback' src/jobs", { took_ms: 300 })];
 const LAST = "I couldn't find the cause of the failed check on #396. The log ends after `cargo test --workspace --locked` and says nothing of the reason, so I ran it again twice and it ended the same way.";
 const START = note("Convert workflow started", { name: "Convert", run: 1, is_start: true });
@@ -304,6 +305,15 @@ Object.assign(SCENES, {
     }, { state: "live" }),
   ]),
   flowworks: scene("hooks", [...MOVE, START, SAYS], { isWorking: true, hasOthers: true, cost: 1.84e12 }),
+  // Each thing that has Servo go on by itself.
+  woken: scene("hooks", [
+    user("Run the tests in the background, and fix what fails."), reply("They run. I'll go on when they are done."),
+    woken("background_jobs", "after 1 background job finished"), reply("All 212 tests pass."),
+    woken("agents", "after 2 agents finished"), woken("workflow", "after news of the workflow convert"), woken("wake_time", "with 2 background jobs still running"),
+    woken("job_output", "after background job 3 printed what it waited for"), woken("timer", "after waiting 10m"), woken("session", "after Rate limiter finished"),
+    woken("goals", "because the goal is still open"), woken("auto-merge", "because you asked for a pull request"), woken("auto-merge", "after a failed check on #312: macOS"),
+    woken("other", "by itself"),
+  ]),
   flowfails: scene("hooks", [
     ...MOVE, START, SAYS, note("Convert workflow: Test failed for export.rs. 1 of 9 tests failed", { name: "Convert", run: 1, is_wrong: true }),
     reply("The code is right. The test still waits for the old callback, so I'm changing the test and running that step again."),

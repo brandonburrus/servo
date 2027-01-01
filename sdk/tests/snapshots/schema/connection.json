@@ -3792,26 +3792,35 @@
         }
       ]
     },
+    "ContextPart": {
+      "description": "One kind of thing that the context holds.",
+      "properties": {
+        "name": {
+          "description": "What a person calls it, such as `System prompt`, `Skills`, or `Messages`.",
+          "type": "string"
+        },
+        "tokens": {
+          "description": "The estimated tokens it takes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "tokens"
+      ],
+      "type": "object"
+    },
     "ContextUse": {
       "description": "How full a session's context is.",
       "properties": {
-        "system_prompt": {
-          "description": "The estimated tokens of the system prompt, which every request has.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "tools": {
-          "description": "The estimated tokens of the tool definitions, which every request has.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+        "parts": {
+          "description": "What the context is made of: what every request begins with, then `Messages` and\n`Command output` when [`used`](Self::used) is known. Empty when the prompt is not.",
+          "items": {
+            "$ref": "#/$defs/ContextPart"
+          },
+          "type": "array"
         },
         "used": {
           "description": "The input tokens of the last request, when they are known and nothing was edited\nsince.",
@@ -11331,6 +11340,13 @@
             }
           ],
           "description": "What became of a plan, when the line says that. What it is called and what there is to\nsay about it stand apart by two spaces."
+        },
+        "woken_by": {
+          "description": "What had the session go on by itself, when the line says that: the `kind` of the\n[`WakeTrigger`](crate::protocol::WakeTrigger), or the id of the plugin that did it.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "workflow": {
           "anyOf": [

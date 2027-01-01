@@ -2481,12 +2481,21 @@ export type ContextOp =
   | "unpin"
   | NewerWord;
 
+/** One kind of thing that the context holds. */
+export interface ContextPart {
+  /** What a person calls it, such as `System prompt`, `Skills`, or `Messages`. */
+  name: string;
+  /** The estimated tokens it takes. */
+  tokens: number;
+}
+
 /** How full a session's context is. */
 export interface ContextUse {
-  /** The estimated tokens of the system prompt, which every request has. */
-  system_prompt?: number | null;
-  /** The estimated tokens of the tool definitions, which every request has. */
-  tools?: number | null;
+  /**
+   * What the context is made of: what every request begins with, then `Messages` and
+   * `Command output` when `used` is known. Empty when the prompt is not.
+   */
+  parts?: ContextPart[];
   /**
    * The input tokens of the last request, when they are known and nothing was edited
    * since.
@@ -6569,6 +6578,11 @@ export interface NoteBlock {
    * say about it stand apart by two spaces.
    */
   plan?: PlanNote | null;
+  /**
+   * What had the session go on by itself, when the line says that: the `kind` of the
+   * `WakeTrigger`, or the id of the plugin that did it.
+   */
+  woken_by?: string | null;
   /** The run of a workflow that the line is about. */
   workflow?: WorkflowNote | null;
 }
@@ -9516,6 +9530,28 @@ export interface ReadSpendingTotals {
 
 /** What the stored sessions take on the disk. */
 export interface ReadStorage {
+}
+
+/**
+ * Read what is not committed in the checkout around `folder`, where no session has to be.
+ *
+ * It is refused with `untrusted` in a project that is not trusted, and with `invalid` outside
+ * of a repository.
+ */
+export interface ReadUncommitted {
+  folder: string;
+}
+
+/** Read how one file differs, as it was when `ReadUncommitted` was answered. */
+export interface ReadUncommittedFile {
+  /**
+   * How many unchanged lines to have before and after each change, 3 when absent. A
+   * number larger than any file gives all of its lines.
+   */
+  around?: number | null;
+  /** One of the files that `ReadUncommitted` answered with. */
+  file: ChangedFile;
+  folder: string;
 }
 
 /**
@@ -13239,7 +13275,9 @@ export interface AppCalls {
   "workflows.list": { params: ListWorkflows; reply: OwnWorkflows };
   "workflows.read": { params: ReadWorkflow; reply: WorkflowDetail };
   "workspaces.branches": { params: ListBranches; reply: Branches };
+  "workspaces.changes": { params: ReadUncommitted; reply: ChangeSet };
   "workspaces.create": { params: CreateWorkspace; reply: FolderRoot };
+  "workspaces.file_changes": { params: ReadUncommittedFile; reply: FileDiff };
   "workspaces.list": { params: ListWorkspaces; reply: Workspaces };
   "workspaces.pulls": { params: ListPulls; reply: BranchPulls };
   "workspaces.references": { params: FindReferences; reply: Completions };

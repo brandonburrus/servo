@@ -1228,7 +1228,9 @@ impl Fold {
                 }
             }
             Some(trigger) => {
-                self.note(NoteAbout::Wake, safe(&wake_caption(trigger)));
+                let note = NoteBlock::new(NoteAbout::Wake);
+                let note = note.with_woken_by(Some(safe(trigger.source())));
+                self.add(BlockKind::Note(note), safe(&wake_caption(trigger)));
                 self.opens(self.here(0));
             }
             None => self.note(NoteAbout::Other, safe(content)),

@@ -77,7 +77,7 @@ it. It runs only in the owner's session.
 | When Servo starts a turn | The goal word for word, so that a [compaction](sessions.md) can't lose it, what was missing when somebody last looked, and the ways out |
 | With each other message of the owner | The goal on one line, and that the message comes first |
 
-The conversation shows a turn that Servo started as `Servo activated from the goal: it is still open`.
+The conversation shows a turn that Servo started as `Servo continued because the goal is still open`.
 
 ## Whether it is met
 

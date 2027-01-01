@@ -2755,6 +2755,45 @@
       ],
       "type": "object"
     },
+    "ChangeSet": {
+      "description": "Every file that differs in one view, as it was when the source looked.",
+      "properties": {
+        "about": {
+          "description": "What is compared, in one sentence for the person.",
+          "type": "string"
+        },
+        "files": {
+          "description": "In the order of their paths.",
+          "items": {
+            "$ref": "#/$defs/ChangedFile"
+          },
+          "type": "array"
+        },
+        "notes": {
+          "description": "What else the person has to know to read them, such as a turn whose end was not\nseen.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "root": {
+          "description": "The folder that the paths of the files start from, where the newer side of each can\nbe opened. Absent when there is none, as for an agent whose worktree is gone.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "view": {
+          "$ref": "#/$defs/ChangeView"
+        }
+      },
+      "required": [
+        "view",
+        "about",
+        "files"
+      ],
+      "type": "object"
+    },
     "ChangeStatus": {
       "description": "How a file differs.",
       "oneOf": [
@@ -2770,6 +2809,98 @@
           "const": "renamed",
           "description": "It has another name, and may have other lines too.",
           "type": "string"
+        }
+      ]
+    },
+    "ChangeView": {
+      "description": "Two states of the files that can be compared.",
+      "oneOf": [
+        {
+          "description": "From when the last turn started until it ended, or until now while it runs.",
+          "properties": {
+            "kind": {
+              "const": "turn",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The same for one turn, whatever started since. A source keeps it for the last few\nturns only, and offers it in no list.",
+          "properties": {
+            "kind": {
+              "const": "one_turn",
+              "type": "string"
+            },
+            "turn_id": {
+              "$ref": "#/$defs/TurnId"
+            }
+          },
+          "required": [
+            "kind",
+            "turn_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "From before the session's first turn until now.",
+          "properties": {
+            "kind": {
+              "const": "session",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "From the last commit until now, new files included.",
+          "properties": {
+            "kind": {
+              "const": "uncommitted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "From where this branch left the default branch until now.",
+          "properties": {
+            "kind": {
+              "const": "branch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What an agent did in the worktree it has of its own.",
+          "properties": {
+            "id": {
+              "description": "As the session names it, which is [`AgentInfo::id`](crate::AgentInfo::id).",
+              "type": "string"
+            },
+            "kind": {
+              "const": "agent",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -12526,6 +12657,13 @@
           ],
           "description": "What became of a plan, when the line says that. What it is called and what there is to\nsay about it stand apart by two spaces."
         },
+        "woken_by": {
+          "description": "What had the session go on by itself, when the line says that: the `kind` of the\n[`WakeTrigger`](crate::protocol::WakeTrigger), or the id of the plugin that did it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "workflow": {
           "anyOf": [
             {
@@ -17725,6 +17863,44 @@
     },
     "ReadStorage": {
       "description": "What the stored sessions take on the disk.",
+      "type": "object"
+    },
+    "ReadUncommitted": {
+      "description": "Read what is not committed in the checkout around `folder`, where no session has to be.\n\nIt is refused with `untrusted` in a project that is not trusted, and with `invalid` outside\nof a repository.",
+      "properties": {
+        "folder": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "folder"
+      ],
+      "type": "object"
+    },
+    "ReadUncommittedFile": {
+      "description": "Read how one file differs, as it was when [`ReadUncommitted`] was answered.",
+      "properties": {
+        "around": {
+          "description": "How many unchanged lines to have before and after each change, 3 when absent. A\nnumber larger than any file gives all of its lines.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "file": {
+          "$ref": "#/$defs/ChangedFile",
+          "description": "One of the files that [`ReadUncommitted`] answered with."
+        },
+        "folder": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "folder",
+        "file"
+      ],
       "type": "object"
     },
     "ReadUsage": {
@@ -23794,6 +23970,15 @@
         "$ref": "#/$defs/WorkspacesChanged"
       }
     },
+    "workspaces.changes": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadUncommitted"
+      },
+      "reply": {
+        "$ref": "#/$defs/ChangeSet"
+      }
+    },
     "workspaces.create": {
       "from": "app",
       "params": {
@@ -23801,6 +23986,15 @@
       },
       "reply": {
         "$ref": "#/$defs/FolderRoot"
+      }
+    },
+    "workspaces.file_changes": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadUncommittedFile"
+      },
+      "reply": {
+        "$ref": "#/$defs/FileDiff"
       }
     },
     "workspaces.list": {

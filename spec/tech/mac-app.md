@@ -106,7 +106,8 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **Each permission mode says what it does** in its menu. `Auto` also has a button that opens [its
   settings](#settings), where the reviewer is chosen.
 - **The context is a ring** that fills. Its color goes from green, up to 30%, over yellow at 50% and orange at 70% to
-  red from 90%. A click shows what takes the space, as the system prompt, the tools, and the conversation, with `Compact` and `Open inspector`. The
+  red from 90%. A click shows what takes the space: the system prompt, the tools, the commands, the skills, the agents, the workflows, the context files, the messages, and the output of commands, with `Compact` and `Open inspector`. What another
+  plugin adds to the prompt has that plugin's name, and what takes nothing is left out. The
   [session's budget](#cost-and-budget) is planned below them.
 - **Windows and tabs** are the system's own. A session can be open in several windows. The app opens
   where it was left. The window is as large as the screen lets it be until the owner gives it another size or place, which is kept.
@@ -461,6 +462,7 @@ How these pages work:
 - **A warning, an error, and a hint begin with that word**, `Warning:`, `Error:`, or `Hint:`, as [in the terminal](../DESIGN.md), and their texts stand in one column.
 - **Each text that stands by itself begins with a capital**, also one that Servo wrote for the middle of a line in the terminal. A name stays as it is, such as `gh`, a path,
   or a branch. A warning or an error has the triangle as its icon.
+- **The line that says why Servo went on by itself has the icon of what it was**: jobs, agents, a workflow, a time, another session, the goal, or a pull request. It reads `Servo continued after 2 agents finished`, or `Servo continued because the goal is still open`.
 - **A finished turn ends with one line**: how long it took, what it cost, and the lines that it added and removed.
 - **A message has buttons under the pointer**, below its text: undo from here, fork from here, and copy.
 - **A message shows its images above its text**, and a click opens one large. Other files are named in the message.
@@ -628,7 +630,7 @@ What waits for the owner and is not in the conversation stands in one small bar 
   [backup model](providers.md) in the place of the main one, failed checks of the session's pull request, the answer of a side question that was closed, what
   [automations](automations.md) did since the last time, [memories](memory.md) to approve, and [suggestions](reflection.md). `3 more` opens a list of the others.
 - **Another session is there only while the sidebar is closed**, since the sidebar has a card for it. A pull request is there only when a check failed.
-- **Nothing moves for it.** It is in the room that is free there anyway. The button that goes to the end of the conversation stands higher meanwhile. In a new session the line is under the message field, in the middle.
+- **Nothing moves for it.** It is in the room that is free there anyway. The button that goes to the end of the conversation stands higher meanwhile. In a new session the line is at the bottom, in the middle, over the [tip](#a-new-session).
 - **It steps back while Servo asks something.** An agent that asks has its card, and is never on the line.
 - **News goes by itself after 8 seconds.** Only the time counts in which the window is in front and the pointer is not on the line. Everything else stays until it is dealt with or put away.
 - **What was put away comes back only when there is more of it**, or when it was over and happens again. For suggestions that holds after a restart too.
@@ -736,6 +738,7 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **`⌘1`, `⌘2`, and `⌘5` open `Changes`, `Files`, and `Pull requests`**, and `⌃` with the backtick key [the terminal](#terminals). All are in the menu `View`, with one that opens and closes the panel.
 - **Its own two buttons are at its top right**: one shows it in the whole window, and one closes it. While it is closed, the one that opens it is at the
   same place in the toolbar.
+- **Its tabs give up their names by the room there is**, however many there are: first those that are off, then the one that is on. Nothing beside them is cut off. Their icons have no color of their own.
 - **Its left edge drags**, until the conversation is 400 points wide. The width stays for the next start, and a double click goes back to the usual one. In a
   smaller window the panel gives way, and gets its width back with the window's.
 - **The whole window** has it in the place of the conversation, for a review. The changes are in two columns when they fit, and comments and attached lines are counted in a button that leads back to the message. `Esc`
@@ -747,6 +750,8 @@ shown, the oldest first, with `1 of 3` when more wait.
   What reviewers of the session's pull request wrote stands under its line too, while its folder is on that branch, with `Ask to fix`. A menu goes back
   to an earlier state with [`Undo`](#undo). An agent that works in its own worktree has its changes in the same menu
   of views.
+- **Before the first message, `Changes` shows what is not committed** in the folder, which is also what keeps its branch from being switched. Once the session begins, it shows the session's own.
+  With `Work in a new worktree`, in a project that is not trusted, and when everything is committed, it says that the session's changes will stand there.
 - **The changes are read again** after each command, when the window gets the focus, and when the owner comes back to `Changes`. Reading them takes about a second in a repository of 60,000 files, so nothing reads them at intervals.
 - **Unchanged lines are folded**, wherever the app draws a change that it has the whole file of, such as in `Changes` and in [`Undo`](#undo). Three stay before and after each change, and
   a row stands for the others with their number and the function that follows. A click shows 20 more beside the change, and a button shows the whole file.
@@ -1296,7 +1301,8 @@ are there at first.
 `task mac:test` checks the types, runs the unit tests of the page and the shell, and builds the page. What the app does with sessions runs against a real `servo rpc` with a scripted
 model, without a window, on Linux (`task mac:sessions`). `task mac:e2e` uses the built page in WebKit on Linux, with real clicks and keys and the same kind of Servo. It
 also measures each screen: icons and words in one line are level, buttons side by side have one shape, and nothing lies over a button; `task mac:screens` does that alone, without a Servo.
-CI runs all of it only when the app or the protocol changes, in jobs side by side that each stay under the 8 minute soft cap: the shell, the sessions, the window, and the screens.
+CI runs all of it only when the app or the protocol changes, in jobs side by side that each stay under the 8 minute soft cap: the shell (`Mac app`), the sessions (`Mac app sessions`), the window (`App E2E Tests`), and the screens (`Mac app screens`).
+Each test has a home of its own, and all of them share one copy of the program that [sessions run from](detached-sessions.md), since a disk that writes 360 MB for each test makes turns end seconds late.
 The browser, the item in the menu bar, the quick window, and what comes from and goes to [other apps](#from-other-apps) are used in the real app on a Mac in CI, when the shell or their own pages change. The rest of macOS (the windows, the menus, a drop, notifications) is tried by hand in the real app, and the rest of how it looks is checked by eye, in the page's own scenes
 (`npm run dev` in `app/page`).
 

@@ -1,4 +1,5 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { type Conversation } from "../src/model/conversation";
 import { Desk } from "../src/model/desk";
@@ -25,6 +26,17 @@ const PNG = Uint8Array.from(
 
 /** The app's state against a real `servo rpc`. */
 describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
+  // A copy for each test keeps a slow disk so busy that turns end many seconds late, and tests fail at random.
+  test("runs from the copy of Servo that all tests share", () =>
+    inWorld([{ text: "Hello." }], async (world) => {
+      const { it } = await begin(world, "Hi");
+      await ends(it);
+      const made = join(world.home, ".servo/programs");
+      const copies = readdirSync(made).flatMap((name) => readdirSync(join(made, name)).map((file) => statSync(join(made, name, file)).ino));
+      const shared = process.env.SERVO_PROGRAMS!;
+      expect(copies).toEqual(readdirSync(shared).flatMap((name) => readdirSync(join(shared, name)).map((file) => statSync(join(shared, name, file)).ino)));
+    }));
+
   test("shows all that a command printed, and finds text in what is not loaded", () =>
     inWorld(
       [
