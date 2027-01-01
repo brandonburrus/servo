@@ -117,7 +117,7 @@ function Menu({ x, y, attach, edit, close }: { x: number; y: number; attach: (()
 export const IN_IT: Mark = { title: "Changes in it", color: "var(--need)" };
 
 /** Files in their folders. The changes, the files of a project, and a pull request show one. */
-export function Tree({ nodes, chosen, isAbove, choose, keep, fold, markOf, isUnsaved, attach, edit, search }: {
+export function Tree({ nodes, chosen, isAbove, choose, keep, fold, markOf, isUnsaved, attach, edit, drag, search }: {
   /** Over the lines, where there is no room beside them. */
   isAbove: boolean;
   nodes: Node[]; chosen: string | null; choose: (path: string) => void; keep?: (path: string) => void; fold: (folder: string) => void;
@@ -128,6 +128,8 @@ export function Tree({ nodes, chosen, isAbove, choose, keep, fold, markOf, isUns
   attach: (path: string) => (() => void) | null;
   /** What opens it in the owner's editor. */
   edit: (path: string) => (() => void) | null;
+  /** What takes it along to another app, where that can be. */
+  drag?: (path: string) => (() => void) | null;
   /** The field that finds a file by its name. */
   search?: SearchOf;
 }) {
@@ -152,8 +154,17 @@ export function Tree({ nodes, chosen, isAbove, choose, keep, fold, markOf, isUns
         const mark = markOf(it);
         const shut = it.kind === "file" ? it.shut : undefined;
         const attaches = isFolder || shut !== undefined ? null : attach(it.path);
+        const drags = isFolder || shut !== undefined ? null : drag?.(it.path);
         return (
-          <div key={`${it.kind} ${it.path}`} className={`ndw ${mark ? "mk" : ""} ${isUnsaved?.(it) ? "uns" : ""}`} onContextMenu={isFolder || shut !== undefined ? undefined : opens(it.path)}>
+          <div
+            key={`${it.kind} ${it.path}`} className={`ndw ${mark ? "mk" : ""} ${isUnsaved?.(it) ? "uns" : ""}`} {...(drags ? { draggable: true } : {})}
+            onDragStart={drags ? (event) => {
+              // macOS draws and drops it from here on, not the page.
+              event.preventDefault();
+              drags();
+            } : undefined}
+            onContextMenu={isFolder || shut !== undefined ? undefined : opens(it.path)}
+          >
           <button
             type="button" className={`row nd ${it.path === chosen && !isFolder ? "on" : ""}`} title={shut === undefined ? it.path : shut || undefined} disabled={shut !== undefined}
             {...(isFolder ? { "aria-expanded": !it.isShut } : { "aria-pressed": it.path === chosen })}

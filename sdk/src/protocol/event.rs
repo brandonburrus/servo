@@ -13,12 +13,12 @@ use crate::attention::AttentionKind;
 use crate::protocol::{
     Allowance, AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
     AssistantBlock, AutomationRun, CacheTtl, ContentPart, Dialect, Escalation, FinishReason,
-    ForkWorkspace, ForkedFrom, GrantDecision, GrantId, GrantRequest, HookPoint, ModelRef,
-    OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId, PermissionItem,
+    ForkWorkspace, ForkedFrom, GrantDecision, GrantId, GrantRequest, HookPoint, LateAnswer,
+    ModelRef, OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId, PermissionItem,
     PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QuestionPage,
-    QueueId, QueuedInput, ReasoningEffort, ReasoningField, ReviewAnswer, ReviewContext,
-    ReviewResult, RunTerms, ServedBy, SessionSource, ToolCall, UnsentInput, Usage, Withdrawal,
-    display_safe, id_type,
+    QuestionStep, QueueId, QueuedInput, ReasoningEffort, ReasoningField, ReviewAnswer,
+    ReviewContext, ReviewResult, RunTerms, ServedBy, SessionSource, ToolCall, UnsentInput, Usage,
+    Withdrawal, display_safe, id_type,
 };
 use crate::protocol::{Excerpt, OutsideText};
 
@@ -1109,7 +1109,7 @@ impl PromptLayout {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 16;
+pub const EVENT_SCHEMA_VERSION: u32 = 17;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -1425,6 +1425,7 @@ macro_rules! event_payload {
                     })
                     .collect(),
                 Self::DeveloperMessage { .. }
+                | Self::QuestionAnswered { .. }
                 | Self::AgentReport { .. }
                 | Self::HookContext { .. }
                 | Self::AgentDirected { .. }
@@ -1480,6 +1481,8 @@ macro_rules! event_payload {
                 | Self::RunEnded { .. }
                 | Self::PluginEvent { .. }
                 | Self::SessionMoved { .. }
+                | Self::SessionAsked { .. }
+                | Self::SessionQuestioned { .. }
                 | Self::Notice { .. }
                 | Self::PermissionReviewed { .. }
                 | Self::Transient(_)
@@ -1750,6 +1753,10 @@ event_payload! {
         /// effort in place.
         @serde(default, skip_serializing_if = "Option::is_none")
         reasoning_effort: Option<ReasoningEffort>,
+        /// The executor commands run under from here on. Absent in a log written before it
+        /// was kept.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        executor: Option<String>,
     },
     /// The model this session asks changed mid-run.
     ///
@@ -1841,6 +1848,24 @@ event_payload! {
         /// The name came from the summarizer model, not from a person.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         generated: bool,
+    },
+    /// The model of another session of the owner's asked something, and a copy of this one
+    /// answered. This session's model reads neither.
+    SessionAsked("session.asked") {
+        from: SessionId,
+        /// What that session was called then.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        title: Option<String>,
+        question: String,
+        duration_ms: u64,
+        /// Why there was no answer, when there was none.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        problem: Option<String>,
+    },
+    /// This session's model asked the session `to`. How often it did without a word from the
+    /// owner is counted by these.
+    SessionQuestioned("session.questioned") {
+        to: SessionId,
     },
     /// The owner gave a stored, closed session another folder. Its folder is the
     /// `to` of the last one, else that of `session.created`, which is never
@@ -2611,15 +2636,34 @@ event_payload! {
         look: crate::protocol::QuestionLook,
         @serde(default, skip_serializing_if = "Option::is_none")
         page: Option<Box<QuestionPage>>,
+        /// The questions that are asked together, when it is several.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        steps: Vec<QuestionStep>,
+        /// Whether the model works on while it waits. It then outlives its call, its turn,
+        /// and the process.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        later: bool,
         /// The agent that asks, when it comes from one below the session that
         /// records it.
         @serde(default, skip_serializing_if = "Option::is_none")
         agent: Option<AskingAgent>,
     },
-    /// The pending question was answered, declined, or cancelled.
+    /// The model is told what the owner said to a question that waited while it worked. It
+    /// is a message for the model, and never one that the owner typed.
+    QuestionAnswered("question.answered") {
+        msg_id: MsgId,
+        question_id: QuestionId,
+        @serde(flatten)
+        said: LateAnswer,
+    },
+    /// The pending question was answered, declined, cancelled, or withdrawn.
     QuestionResolved("question.resolved") {
         question_id: QuestionId,
         outcome: QuestionOutcome,
+        /// For one that waited while the model worked: what the model is told with its next
+        /// request, in a `question.answered`. A log without that still owes it to the model.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        said: Option<Box<LateAnswer>>,
     },
     Warning("session.warning") {
         code: String,

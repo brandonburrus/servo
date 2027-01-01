@@ -198,6 +198,8 @@ pub(crate) enum FormAnswer {
         #[serde(default)]
         content: Option<Map<String, Value>>,
     },
+    /// The owner said no, where any other end may only have closed the form.
+    Decline,
     #[serde(other)]
     Other,
 }

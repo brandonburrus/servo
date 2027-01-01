@@ -275,6 +275,8 @@ export class SceneHost implements Host {
     tell: (said) => {
       const it = said as Said;
       const says = (told: Told) => setTimeout(() => this.toPanel(told), 0);
+      if (it.is === "asks" && this.at.has("quote")) says({ is: "offers", offer: { quote: { text: "Two customers say the CSV export cuts off long names. It started after the March update, and only for names over 40 letters.", from: "Notes" } } });
+      if (it.is === "asks" && this.at.has("folder")) says({ is: "offers", offer: { to: place("/Users/me/Code/reports", "reports", "folder", "gray"), asksFor: "~/Code/reports" } });
       if (it.is === "asks") says({ is: "known", known: this.at.has("calm") ? { ...QUICK, needs: [], works: [] } : QUICK });
       if (it.is !== "send") return;
       if (this.at.has("trust")) says({ is: "refused", n: it.n, why: { text: "Servo doesn’t trust Dotfiles yet. Your text stays here.", act: "Look at it", goes: true } });
@@ -287,6 +289,8 @@ export class SceneHost implements Host {
       if (what) setTimeout(() => heard(what), 0);
       Object.assign(window, { panel: heard });
     },
+    brings: () => {},
+    brought: async () => null,
     ground: () => {},
     open: () => (window as never as { panel: (what: Shows) => void }).panel("quick"),
     hide: () => {},

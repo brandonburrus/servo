@@ -11,6 +11,36 @@ test("the conversation, in every state", async () => {
   }
 });
 
+test("several questions are answered one after another, and one that waits is opened and closed", async () => {
+  await open("scene=questions");
+  await isLevel("the first of several questions");
+  await click(".ask .choice", "SQLite");
+  await until("the second has its preview beside it", () => {
+    const [list, preview] = [".qcols>div:first-child", ".qcols .qpv"].map((css) => document.querySelector(css)?.getBoundingClientRect());
+    return !!list && !!preview && preview.left > list.right && document.querySelector(".qpv")!.textContent!.includes("create table items");
+  });
+  await isLevel("a question with previews");
+  await page.size(700, 860);
+  await isLevel("a question with previews in a narrow window");
+  expect(await page.run(() => document.querySelector(".qcols .qpv")!.getBoundingClientRect().top - document.querySelector(".qcols>div")!.getBoundingClientRect().bottom)).toBeGreaterThan(0);
+  await page.size(1440, 900);
+  await click(".ask .choice", "One row for each order");
+  await until("the preview is that of the choice", () => document.querySelector(".qpv")!.textContent!.includes("items json"));
+  await click(".ask .ch.go", "Choose");
+  await click(".ask .ch", "Leave out");
+  await until("the summary says what is missing", () => document.querySelectorAll(".qsum .no").length === 1 && document.querySelector(".ask .ch.go")?.textContent === "Send 2 of 3");
+  await isLevel("the summary of the answers");
+
+  await open("scene=later");
+  await until("it is closed", () => !!document.querySelector(".qlater"));
+  await isLevel("a question that waits");
+  await click(".qlater .ch", "Answer");
+  await until("it is open", () => !document.querySelector(".qlater") && !!document.querySelector(".ask h2"));
+  await isLevel("a question that waited");
+  await click(".ask .tx", "Later");
+  await until("it is closed again", () => !!document.querySelector(".qlater"));
+});
+
 test("what a command began is a card, also where there is little room", async () => {
   await open("scene=began&widgets=line");
   await until("the widget is in its card", () => !!document.querySelector(".sym .syo.on .syw") && document.querySelectorAll(".sym").length === 8);
@@ -173,7 +203,7 @@ test("the list after an @ has files and agents, one heading for each, and one li
 });
 
 test("the menu of the item in the menu bar, and the quick window", async () => {
-  for (const query of ["quick=menu", "quick=menu&calm", "quick=quick"]) {
+  for (const query of ["quick=menu", "quick=menu&calm", "quick=quick", "quick=quick&quote", "quick=quick&folder"]) {
     await open(query);
     await isLevel(query);
   }

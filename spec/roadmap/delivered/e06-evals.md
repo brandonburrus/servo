@@ -19,6 +19,13 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [x] **F61 — Acceptance and transport coverage** (M13) (P2)
   - [x] **S166** — [Map](../../product/acceptance-tests.md) every non-human acceptance criterion to the offline tests that prove it; `task spec:lint` fails when one has none.
   - [x] **S167** — Add property coverage for tool-call/result pairing at arbitrary log cuts and deterministic encoding, beyond the existing examples.
+- [x] **F62 — Harbor benchmark and baseline** (M13) (P2) ([harness](../../../quality/README.md), after `F18`)
+  - [x] **S169** — Install the musl Servo build in Harbor containers and record usage, completion, and exit status.
+  - [x] **S170** — Commit the fixed list of public tasks in `quality/src/servo_bench/benchmark/tasks.txt` before recording the first baseline: 18 of Terminal-Bench 4.1.
+  - [x] **S171** — Price tokens with fixed rates; report per-task outcomes, tokens, cost, and wall time and their totals.
+  - [x] **S172** — Distinguish infrastructure errors from failures and exclude them from the pass rate with a note.
+  - [x] **S173** — [Record](../../../quality/RESULTS.md) the first run of Servo against OpenCode, three times on each task.
+  - [x] **S267** — Start the benchmark and the evals from a command each, `python -m servo_bench benchmark run` and `evals run`, and from a workflow each that waits for the owner's approval.
 - [x] **F64 — Performance evidence** (M13) (P2) ([targets](../../tech/quality.md#performance-targets))
   - [x] **S175** — Record terminal frame timings when `SERVO_TUI_TRACE` names a file. `python3 scripts/tui-bench.py` measures idle startup, keypress-to-render, and RSS ([script](../../../scripts/tui-bench.py)).
   - [x] **S176** — Hold the base prompt to its budget in core and for the published binary (`testing/e2e/tests/inspect.rs`). The estimate needs no correction per provider ([counts](../../tech/quality.md#performance-targets)).

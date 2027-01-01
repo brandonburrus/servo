@@ -94,7 +94,7 @@ The new session's model reads what the owner sends as a user message, and is tol
 
 - **Servo suggesting or starting a handoff.** The owner acts ([ADR-0146](../adr/0146-the-model-or-the-user-acts.md)).
 - **A `handoff` command for the model.** An agent already does work apart from the conversation.
-- **Reading the earlier session from the new one**, which is out of scope for [every session](session-library.md#out-of-scope). The planned [`session ask`](session-messages.md#asking) asks it a question.
+- **Reading the earlier session from the new one**, which is out of scope for [every session](session-library.md#out-of-scope). [`session ask`](session-messages.md#asking) asks it a question.
 - **A handoff to another harness**, except to [`@claude-code` and `@codex`](program-agents.md) once they are agents. They take no model or effort. For others the owner can copy the text out of the field.
 
 ## Tests

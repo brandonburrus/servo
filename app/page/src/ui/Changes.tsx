@@ -134,6 +134,10 @@ export function Changes({ at, place, host, isWide, isOpen }: { at: Conversation;
               const whole = placeOf(path);
               return whole && !host.isAway ? () => host.edit(whole) : null;
             }}
+            drag={(path) => {
+              const whole = placeOf(path);
+              return whole && host.drag ? () => host.drag!(whole) : null;
+            }}
             choose={(path) => it.choose(path)} fold={(folder) => it.fold(folder)} markOf={markOf}
           />}
           <File at={at} place={place} isWide={isWide} hasTree={hasTree} pull={pull} />

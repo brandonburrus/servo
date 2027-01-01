@@ -239,7 +239,44 @@ Every choice question also offers an optional context field below the choices.
 Press `Tab` or `Shift+Tab` to focus it, type with `Shift+Enter` for newlines,
 and press `Enter` to submit.
 
+One choice can say `recommended`. It is the one the model would take, and the selection
+starts there. It is still your decision, and Servo never takes it for you.
+
+A choice can also have a preview, such as the code or the layout that it leads to. The preview
+changes as you move. Scroll a long one with `Shift+↑` and `Shift+↓`.
+
 `Esc` declines, and `Ctrl+C` interrupts the turn and cancels the question.
+
+### Answer several questions at once
+
+The model can ask up to four questions together. Their titles stand in a row above the box,
+and `✓` marks the ones you have answered.
+
+1. Answer the first one as usual. The next one opens.
+2. Press `←` to go back and change an answer, or `→` to leave a question out. In a text
+   field, the cursor has to be at the start or the end of the text.
+3. Read your answers in the summary after the last question, and press `Enter` to send them.
+
+Nothing is sent before the summary, and it says which questions have no answer. Once you
+have answered one, `Esc` asks you to press it again before it declines them all.
+
+### Answer a question later
+
+Some questions don't stop the work. The model asks, goes on with what doesn't depend on
+your answer, and a line above the prompt says what waits:
+
+```text
+Naming waits for your answer  Ctrl+Y Answer
+```
+
+Press `Ctrl+Y` to open it. What you were typing in the prompt is kept. In the box, `Esc`
+means later: it closes the question, which goes on waiting. Press `Ctrl+X` to decline it.
+
+Your answer reaches the model with its next step. When the session is idle, the answer
+starts a turn. The question still waits after you interrupt a turn, and after you close the
+session and open it again.
+
+### When something more urgent comes
 
 An approval, permission, or startup question takes precedence. It hides the model's question
 while keeping your draft, chosen options, and context.
@@ -259,6 +296,8 @@ while keeping your draft, chosen options, and context.
   wait for your answer.
 - Look away while Servo works: it tells you when it needs you or is done.
 - Use `Tab` to add optional context to a choice question.
+- Press `←` to go back when the model asks several questions, and send your answers from the summary.
+- Press `Ctrl+Y` to answer a question that waits while the model works.
 - Slash commands such as `/model` and `/sandbox` change the session itself.
 
 ## Next

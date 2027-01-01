@@ -52,7 +52,7 @@ Two words are used the same way everywhere below:
 - **Finished**: no turn, no queued message, no live agent, no armed wake, and every agent's result
   has been read. [Workflows](workflows.md#the-graph) (`F58`) add: no run that is at work or waits with an `ask` step. [Agents](subagents.md), `servo run`, and
   [notifications](visibility.md#notifications) use the same rule. A question that waits belongs to a
-  turn or an agent, so a session with one is not finished. [Auto-merge](auto-merge.md#merging) asks outside a turn, and that counts the same.
+  turn or an agent, or was asked with [`--later`](questions.md#asking-and-working-on), so a session with one is not finished. [Auto-merge](auto-merge.md#merging) asks outside a turn, and that counts the same.
 - **Empty**: finished, and also no job, no `!` command, and no slash command at work. A development
   server running as a job keeps a session from being empty, not from being finished. A workflow
   run that waits for a repair, or that a limit or a restart stopped, keeps it from neither.

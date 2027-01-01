@@ -5,6 +5,7 @@
 //! it reads, scrolls, and asks as the session does. What a key does is decided here, because
 //! most of what the keys of a session do needs it to be open.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -311,6 +312,10 @@ impl Preview {
             Some(KeyAction::Cancel | KeyAction::Interrupt) => Did::Back,
             _ if goes_back(keymap, key) => Did::Back,
             Some(KeyAction::AnswerAgent) => {
+                if !self.app.asks() {
+                    // Nothing has to be answered now, so it opens one that waits.
+                    self.app.take_agents();
+                }
                 self.taking = self.app.asks();
                 Did::Stay
             }
@@ -464,17 +469,24 @@ impl Preview {
     }
 
     /// What there is to say of the session while nothing just happened.
-    fn standing(&self) -> Option<(&str, Role)> {
-        match &self.known {
-            _ if self.app.held_back => Some(("It asks something", Role::Warn)),
+    fn standing(&self) -> Option<(Cow<'_, str>, Role)> {
+        if self.app.held_back {
+            return Some(("It asks something".into(), Role::Warn));
+        }
+        let waits = self.app.waiting_line().filter(|_| !self.app.asks());
+        if let Some(waits) = waits.filter(|_| matches!(self.known, Known::Runs | Known::Around)) {
+            return Some((waits.into(), Role::Warn));
+        }
+        let (said, role) = match &self.known {
             Known::Reading => Some(("Reading the session", Role::Dim)),
-            Known::Not(why) => Some((why, Role::Warn)),
+            Known::Not(why) => Some((why.as_str(), Role::Warn)),
             Known::Runs => None,
             Known::Around if self.listed => None,
             Known::Stored | Known::Around => {
                 Some(("Not running. A message starts it again", Role::Dim))
             }
-        }
+        }?;
+        Some((said.into(), role))
     }
 
     pub(super) fn draw(
@@ -485,8 +497,9 @@ impl Preview {
         palette: &Palette,
     ) {
         let width = area.width as usize;
+        let notice = notice.map(|(text, role)| (text.into(), role));
         let said = notice.or_else(|| self.standing()).map(|(text, role)| {
-            let text = list::fit(text, width.saturating_sub(4));
+            let text = list::fit(&text, width.saturating_sub(4));
             Line::from(Span::styled(text, palette.style(role)))
         });
         let top = list::top(width, &self.title, "", palette);

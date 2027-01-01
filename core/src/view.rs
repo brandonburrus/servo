@@ -52,6 +52,8 @@ struct Entry {
 #[derive(Debug, Default)]
 pub(crate) struct Wanted {
     blocks: Vec<One>,
+    /// What waits for the owner before those.
+    waiting: Vec<Block>,
     older: bool,
     newer: bool,
 }
@@ -91,7 +93,7 @@ impl Wanted {
             One::Made(block) => Some(Arc::unwrap_or_clone(block)),
             One::Again(one) => again.take(&one.0, one.1.as_ref()),
         });
-        BlockPage::new(blocks.collect(), self.older, self.newer)
+        BlockPage::new(blocks.collect(), self.older, self.newer).with_waiting(self.waiting)
     }
 }
 
@@ -120,11 +122,25 @@ impl Fold {
             }
             _ => (len.saturating_sub(limit), len),
         };
+        let waiting = match from {
+            BlocksFrom::Newest => self.waiting(start),
+            _ => Vec::new(),
+        };
         Wanted {
             blocks: (start..end).map(|at| self.want(at)).collect(),
+            waiting,
             older: start > 0,
             newer: end < len,
         }
+    }
+
+    /// The questions for the owner that are open among the first `end` blocks.
+    fn waiting(&self, end: usize) -> Vec<Block> {
+        let asked = |entry: &Entry| self.is_asked(entry.order);
+        let entries = self.entries()[..end].iter().filter(|entry| asked(entry));
+        entries
+            .filter_map(|entry| self.in_memory(entry.order))
+            .collect()
     }
 
     /// The block `id`, if there is one.

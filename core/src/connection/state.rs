@@ -347,7 +347,7 @@ pub(super) fn redacted_agent(mut agent: AgentInfo, clean: impl Fn(&str) -> Strin
 ///
 /// Read out of the git directory rather than by running git, since it is read often. A
 /// worktree's `.git` is a file that names the directory its `HEAD` is in.
-fn branch_at(dir: &Path) -> Option<String> {
+pub(crate) fn branch_at(dir: &Path) -> Option<String> {
     // A chat has none, also when the home folder is a repository.
     if dir.parent().is_some_and(|chats| chats.ends_with(CHATS_DIR)) {
         return None;

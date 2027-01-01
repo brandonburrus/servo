@@ -1,7 +1,7 @@
 import { Conversation } from "./conversation";
 import type { Desk } from "./desk";
 import type { Place } from "./place";
-import { spelled } from "./seen";
+import { short, spelled } from "./seen";
 import type { KeyRefusal } from "./shortcut";
 import { Problem } from "./server";
 import { CHATS, type Item } from "./sidebar";
@@ -38,6 +38,20 @@ export interface Known {
   /** A new session in each workspace and in the chats, with the one used last at the front. */
   fresh: Target[];
 }
+/** What the owner brings from another app: a folder, or text that is selected there. */
+export type Brought = { folder: string } | { text: Quote };
+export interface Quote {
+  text: string;
+  /** The app that it is from. */
+  from: string | null;
+}
+/** The same, as the quick window shows it. */
+export interface Offer {
+  quote?: Quote;
+  to?: Target;
+  /** The folder, when it is new here and Servo will ask whether to trust it. */
+  asksFor?: string;
+}
 /** Why a message did not go, and what the button beside that says, which leads to the window. */
 export interface Refusal {
   text: string;
@@ -49,7 +63,7 @@ export interface Refusal {
 /** What the page of the panel says to that of the window. `n` counts the messages. */
 export type Asked =
   | { is: "asks" }
-  | { is: "send"; n: number; text: string; to: Target; opens: boolean }
+  | { is: "send"; n: number; text: string; to: Target; opens: boolean; quote?: Quote }
   /** Show the window: with what is in the way of the message `n`, with a session, or as it is. */
   | { is: "open"; session?: string | null; n?: number }
   /** The owner goes on without what was in the way. */
@@ -57,17 +71,20 @@ export type Asked =
   | { is: "new" }
   /** Quit, which the window asks about while sessions work. */
   | { is: "quits" };
-export type Told = { is: "known"; known: Known } | { is: "sent"; n: number } | { is: "refused"; n: number; why: Refusal };
+export type Told = { is: "known"; known: Known } | { is: "offers"; offer: Offer } | { is: "sent"; n: number } | { is: "refused"; n: number; why: Refusal };
 
 /** What the shell does for the menu bar and the panel. */
 export interface PanelHost {
   /** Say something to the page of the other window. */
-  tell(said: Asked | Told | Forgets | Forgot): void;
+  tell(said: Asked | Told | Forgets | Forgot): void | Promise<void>;
   told(heard: (said: unknown) => void): void;
   /** What the item in the menu bar shows. */
   bar(needs: number, isWorking: boolean): void;
   /** Hear that the panel opened, with what it shows, or that it is to close. It hears that once this has settled. */
   opens(heard: (what: Shows | null) => void): Promise<void>;
+  /** Hear that something was brought from another app, which `brought` then gives once. */
+  brings(heard: () => void): void;
+  brought(): Promise<Brought | null>;
   /** Glass under a part of the page, or none. */
   ground(part: { x: number; y: number; width: number; height: number; corner: number } | null): void;
   /** Open the quick window. */
@@ -90,12 +107,56 @@ export class Quick {
   /** What waits for an answer that only the window can take, and the message that it is. */
   private held: { it: Conversation; n: number } | null = null;
 
+  /** What was brought, for a panel whose page was not there yet. */
+  private offer: Offer | null = null;
+  private hasAsked = false;
+  /** Counts what was brought, since only the last of it counts. */
+  private brought = 0;
+
   constructor(private readonly desk: Desk, private readonly place: Place, private readonly panel: PanelHost) {}
 
   start() {
     this.panel.told((it) => this.hears(it as Asked));
     this.desk.subscribe(() => (this.timer ??= setTimeout(() => this.look(), GATHERS)));
+    this.panel.brings(() => void this.takes());
     this.look();
+    void this.takes();
+  }
+
+  /** Open the quick window with what the owner brought from another app. */
+  private async takes() {
+    const { desk, panel } = this;
+    const it = await panel.brought().catch(() => null);
+    if (!it) return;
+    const n = (this.brought += 1);
+    await desk.loaded();
+    // The first start asks for a folder, and this one is the answer.
+    if (desk.first && "folder" in it) {
+      desk.hands([it.folder]);
+      return desk.host.show();
+    }
+    try {
+      const offer = "text" in it ? { quote: it.text } : await this.offerOf(it.folder);
+      if (n !== this.brought) return;
+      if (!this.hasAsked) this.offer = offer;
+      // It is there before the window opens.
+      await panel.tell({ is: "offers", offer });
+      panel.open();
+    } catch (error) {
+      desk.manage.fails(error);
+      desk.host.show();
+    }
+  }
+
+  /** The folder is only the app's once something is sent to it. */
+  private async offerOf(folder: string): Promise<Offer> {
+    const { desk } = this;
+    const { root } = await desk.server.again("folders.open", { path: folder });
+    const { icon, color, name } = desk.space(root);
+    const to = { session: null, root, name, icon: icon ?? null, color: color ?? null };
+    if (desk.lists.groups.some((it) => it.root === root)) return { to };
+    const { needs } = await desk.server.again("folders.trust", { path: root });
+    return needs ? { to, asksFor: short(root) } : { to };
   }
 
   private look() {
@@ -109,17 +170,24 @@ export class Quick {
     this.known = said;
   }
 
-  private hears(it: Asked) {
+  private hears(it: Asked): void {
     const { desk, place } = this;
     switch (it.is) {
-      case "asks": return this.panel.tell({ is: "known", known: knownOf(desk) });
+      case "asks":
+        void this.panel.tell({ is: "known", known: knownOf(desk) });
+        this.hasAsked = true;
+        if (this.offer) void this.panel.tell({ is: "offers", offer: this.offer });
+        this.offer = null;
+        return;
       case "send": return void this.sends(it);
       case "drops": return this.drops();
       case "open": {
         const held = this.held?.n === it.n ? this.held?.it : null;
         this.held = null;
-        if (held) place.shows(held);
-        else if (it.session && desk.item(it.session)) place.open(it.session);
+        if (held) {
+          void this.joins(held.root);
+          place.shows(held);
+        } else if (it.session && desk.item(it.session)) place.open(it.session);
         return desk.host.show();
       }
       case "quits":
@@ -131,21 +199,27 @@ export class Quick {
     }
   }
 
+  /** A folder that was brought is the app's from now on. */
+  private async joins(root: string) {
+    const { desk } = this;
+    if (root !== CHATS && !desk.lists.groups.some((it) => it.root === root)) await desk.add(root).catch((error: unknown) => desk.manage.fails(error));
+  }
+
   private drops() {
     this.held?.it.forget();
     this.held = null;
   }
 
-  private async sends({ n, text, to, opens }: Extract<Asked, { is: "send" }>) {
+  private async sends({ n, text, to, opens, quote }: Extract<Asked, { is: "send" }>) {
     this.drops();
-    const why = await this.send(n, text, to, opens).catch((error: unknown): Refusal => {
+    const why = await this.send(n, text, to, opens, quote).catch((error: unknown): Refusal => {
       const problem = Problem.of(error);
       return { text: told(problem), act: "Open Servo" };
     });
     this.panel.tell(why ? { is: "refused", n, why } : { is: "sent", n });
   }
 
-  private async send(n: number, text: string, to: Target, opens: boolean): Promise<Refusal | null> {
+  private async send(n: number, text: string, to: Target, opens: boolean, quote?: Quote): Promise<Refusal | null> {
     const { desk, place } = this;
     const { state } = desk.server;
     if (state.is === "failed") return { text: `${state.problem.message}. Your text stays here.`, act: "Open Servo" };
@@ -155,7 +229,7 @@ export class Quick {
     const it = to.session ? desk.conversation(to.session) : Conversation.begun(to.root, to.root === CHATS ? "" : to.root, null, desk);
     if (!it) return { text: "This session is not there any more.", act: "Open Servo" };
     if (it.stage.is === "needs") return WAITS;
-    await it.reply(text);
+    await it.reply(text, quote && [{ from: sourceOf(quote.from), text: quote.text }]);
     // Read anew, since sending changes it.
     const { stage } = it as { stage: Conversation["stage"] };
     if (stage.is === "needs") {
@@ -166,12 +240,19 @@ export class Quick {
         act: kind === "provider" ? "Set it up" : "Look at it", goes: true,
       };
     }
+    if (!to.session) await this.joins(to.root);
     if (opens) {
       place.shows(it);
       desk.host.show();
     }
     return null;
   }
+}
+
+/** The app's name as Servo takes one for where text came from: at most 40 plain letters, digits and a few signs. */
+export function sourceOf(app: string | null): string {
+  const plain = (app ?? "").normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^A-Za-z0-9._/#:-]+/g, "-").slice(0, 40).replace(/^-+|-+$/g, "");
+  return plain || "another-app";
 }
 
 export const WAITS: Refusal = { text: "This session waits for you. Answer that in the window first.", act: "Open" };

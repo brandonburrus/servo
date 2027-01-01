@@ -52,6 +52,7 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 5, outside the window | Approving a command from a notification, and dictation |
 | 6, widgets (`S1063`, built) | [Widgets](widgets.md#in-the-mac-app) in the window, the question before one is on, and their page in the settings |
 | 6, the inspector (`S184`, built) | Each step of a session with its records, what was sent for it, and the exact request |
+| 6, other apps (`S729`, built) | [Folders of the Finder and selected text](#from-other-apps) in the quick window, and files that are dragged out of `Changes` |
 | 6, everything else | Cost and budgets, forks, storage, and what is new |
 
 Until it carries its own, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds.
@@ -687,12 +688,15 @@ shown, the oldest first, with `1 of 3` when more wait.
 ### A question of the model
 
 - **The card has the question as its first line**, the title that the model gave it if there is one, and a button for each choice, one under
-  the other and in the model's order. A click answers. No choice is marked as the right one, since the model marks none. [Several questions, a recommended choice, and previews](questions.md) are planned.
+  the other and in the model's order. A click answers. The one that the model recommends says `Recommended` on its button.
+- **[Several questions](questions.md#several-questions)** are one card with a row of their titles. A click takes the answer and goes to the next, `Back` returns, `Skip` leaves one out, and a summary comes before they are sent.
+- **[Previews](questions.md#previews)** stand beside the choices, and below them in a narrow window. A click then only selects, and `Choose` answers.
+- **[A question that waits](questions.md#asking-and-working-on)** is a closed card above the message field. A click opens it, and `Later` closes it with the question still open.
 - **When several can be chosen**, each has a check mark, and `Answer` sends them. It cannot be pressed without one.
 - **The field answers too.** It says `Or answer in your own words`, or `Answer` when the question has no choices, and what is sent there is
   the answer, [also without a choice](rpc.md#what-the-session-connection-gains). An ordinary message can wait until then: nothing else goes on in the turn.
 - **`Skip`**, at the top right of the card, declines, and the model hears that. `Esc` does so only when the card has the keyboard.
-- **The answer stands in the conversation** as long as the window is open, under the question. The log has only that it was answered.
+- **The answer stands in the conversation** as long as the window is open, under the question. The log has only that it was answered, except for a question that waited, whose answer is a message.
 
 ## The panel
 
@@ -1089,6 +1093,23 @@ switches in the settings hold for the terminal as well. Whether the text is show
 - **The app stays in the menu bar** when its last window closes, so both go on working. A setting
   takes the item out of the menu bar, and another starts the app at login, which is off by itself.
 
+### From other apps
+
+- **`New Servo Session Here` is in the right-click menu of a folder** in the Finder, and `Send to Servo` in that of selected text
+  in any app. macOS puts both under `Services`, where its settings can turn them off or give them a shortcut. Both open the quick
+  window over the app that is in front. macOS brings Servo to the front for them, so Servo gives the other app its place back
+  before the window opens.
+- **A folder is where the new session starts**, in its repository when it is in one. It joins the sidebar only once something is
+  sent there. When it is new and holds something that needs trust, the window says beforehand that Servo will ask. During the
+  first start it is the answer to the question for a folder.
+- **Text stands above the field** with the app it is from, and can be taken away. It goes along as words that are not the
+  owner's, which the model is told, with the app's name in the letters that `servo rpc` takes for a source: `Google-Chrome`. When the message can't go and comes back to the message field, the text stands under it as
+  a quote.
+- **Both go when the window is closed with nothing typed.** With something typed they wait there with it.
+- **When the app does not run**, macOS starts it, and only the quick window shows. The main window comes when it is asked for.
+- **A file in `Changes` can be dragged to any app**, which gets a copy. One that was removed can't, and none can in the web
+  interface.
+
 ## Carrying Servo
 
 - **The app holds a signed `servo` of its own version** and starts `servo rpc` from it, so it needs
@@ -1161,7 +1182,7 @@ reporting. A crash leaves a report on the Mac, and a menu item shows it.
 |---|---|
 | Widgets (`S727`) | The sessions that need the owner, and what is working, in three sizes. A tap opens one. macOS lets a widget refresh every 15 minutes or so, so it says when it was last right |
 | Shortcuts, Spotlight, Siri (`S728`) | Start a session, send a message, ask what is running, and stop one, as actions for Shortcuts. Titles in Spotlight, never what was said. Speaking to Siri is offered where macOS supports it |
-| Finder and other apps (`S729`) | `New Servo session here` on a folder, a share extension for text, links, and pictures, a Service for selected text, and files that can be dragged out of `Changes` |
+| The Share menu (`S1120`) | Text, links, and pictures of other apps in the quick window. It is an extension, so it needs an app that is signed by its team |
 | [Canvases](canvases.md) (`F68`, `F164`, `F165`) | Pages that the model makes, a [browser](browser.md) that it drives, and panels from plugins, as tabs of the panel |
 | Later | The terminal's themes, changing shortcuts, and vim editing. macOS can already reassign any menu command |
 
@@ -1235,6 +1256,7 @@ are there at first.
 | Being asked | Each kind; a question with one choice, with several, without any, and answered in the owner's own words; a rule edited until it no longer covers the command, and one for each of two commands; a command of 10,000 characters; hidden characters; answered elsewhere; typing on when a card appears; a double click on the first of two cards; two cards at once; text that arrives above a card; the whole way by keyboard, and with VoiceOver; an answer typed in the field |
 | Notifications | Each row; a command that just fits and one that just does not, on macOS 26 and 27; previews hidden; locked; too late; a second question for the same session; a session in front; permission denied |
 | Quick window | From a full-screen app; no shortcut chosen; one that macOS uses; a new session and an old one; an untrusted folder; a session that waits for an approval |
+| From other apps | A folder that is new, known, in a repository, and with files that need trust; text that is taken away, sent, and refused; the app not running, and in its first start; closed with and without something typed |
 | First start | No provider, no folder, both; GitHub signed in, left out, cancelled, with a code that ran out, and with a repository that Servo cannot see; a new project; only a chat; a key from the shell, a pasted one, a wrong one; setup closed halfway; from the disk image |
 | Carrying Servo | No other `servo`, an older one, a newer one; the link; a login shell that hangs, prints, or fails |
 | Release | Both processors; a notarized app opened on a Mac that never saw it; an update from the version before; an update with a wrong signature is refused |
@@ -1244,7 +1266,7 @@ are there at first.
 model, without a window, on Linux (`task mac:sessions`). `task mac:e2e` uses the built page in WebKit on Linux, with real clicks and keys and the same kind of Servo. It
 also measures each screen: icons and words in one line are level, buttons side by side have one shape, and nothing lies over a button; `task mac:screens` does that alone, without a Servo.
 CI runs all of it only when the app or the protocol changes, in jobs side by side that each stay under the 8 minute soft cap: the shell, the sessions, the window, and the screens.
-The browser, the item in the menu bar, and the quick window are used in the real app on a Mac in CI, when the shell or their own pages change. The rest of macOS (the windows, the menus, the Finder, a drop, notifications) is tried by hand in the real app, and the rest of how it looks is checked by eye, in the page's own scenes
+The browser, the item in the menu bar, the quick window, and what comes from and goes to [other apps](#from-other-apps) are used in the real app on a Mac in CI, when the shell or their own pages change. The rest of macOS (the windows, the menus, a drop, notifications) is tried by hand in the real app, and the rest of how it looks is checked by eye, in the page's own scenes
 (`npm run dev` in `app/page`).
 
 ## Decisions

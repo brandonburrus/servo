@@ -606,6 +606,7 @@ export class Tab {
     this.title = entries[currentIndex]?.title ?? "";
     this.ways = { back: !!siteOf(entries[currentIndex - 1]?.url ?? ""), forward: currentIndex < entries.length - 1 };
     this.changed();
+    return String(entries[currentIndex]?.url ?? "");
   }
 
   /** Forget the cookies, sign-ins, and all else that sites left in the profile of this tab. */
@@ -834,7 +835,12 @@ export class Tab {
     this.say(said);
     if (this.dialog) return `${said}.\nThe page shows a dialog (${this.dialog.type}): ${JSON.stringify(cut(this.dialog.message, 300))}\nPress Enter to accept it or Escape to dismiss it.`;
     await this.settles(isStopped, own, wasLoading);
-    if (!this.dialog) await this.titled();
+    // A busy page can be quiet for so long before it leaves that its history is ahead of it.
+    if (!this.dialog && (await this.titled()) !== this.address && this.address === before.address) {
+      await this.starts();
+      await this.settles(isStopped, own, wasLoading);
+      if (!this.dialog) await this.titled();
+    }
     const parts = [`${said}.${more ? ` ${more}` : ""}`];
     if (this.refusal) parts.push(`The page wanted to go to another site and stayed: ${this.refusal}`);
     if (this.address !== before.address) parts.push(`Now at ${this.address}`);
@@ -853,7 +859,7 @@ export class Tab {
     this.changed();
   }
 
-  /** The title as it is now. What tells of a change comes late. */
+  /** Read the title as it is now, and give back the address that goes with it. What tells of a change comes late. */
   private titled() {
     return this.looksAround();
   }

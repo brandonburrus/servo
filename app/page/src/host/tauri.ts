@@ -4,7 +4,7 @@ import type { Given } from "../model/attach";
 import type { Chromium, Told } from "../model/browser/views";
 import type { Host, Notice, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
-import type { PanelHost, Shows } from "../model/quick";
+import type { Brought, PanelHost, Shows } from "../model/quick";
 import type { KeyRefusal } from "../model/shortcut";
 import { Problem, within } from "../model/server";
 import type { Heard, Pty, Shells } from "../model/terminals";
@@ -85,6 +85,9 @@ export class TauriHost implements Host {
       }),
     ];
     return () => stops.forEach((stop) => void stop.then((it) => it()));
+  }
+  drag(path: string) {
+    void invoke("drag", { path }).catch(() => {});
   }
   openLink(url: string) {
     void invoke("open_link", { url });
@@ -184,10 +187,12 @@ export class TauriHost implements Host {
     this.driving = this.driving.then(() => invoke(name, given)).catch(() => {});
   }
   readonly panel: PanelHost = {
-    tell: (said) => void invoke("pass_on", { said }),
+    tell: (said) => invoke<void>("pass_on", { said }).catch(() => {}),
     told: (heard) => void getCurrentWebviewWindow().listen("told", (it) => heard(it.payload)),
     bar: (needs, isWorking) => void invoke("menu_bar", { needs, isWorking }),
     opens: async (heard) => void (await getCurrentWebviewWindow().listen<Shows | null>("opens", (it) => heard(it.payload))),
+    brings: (heard) => void getCurrentWebviewWindow().listen("brought", () => heard()),
+    brought: () => invoke<Brought | null>("brought"),
     ground: (part) => void invoke("quick_ground", { part }),
     open: () => void invoke("quick_open"),
     hide: () => void invoke("quick_hide"),

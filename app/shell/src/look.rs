@@ -299,25 +299,41 @@ pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     Ok(window)
 }
 
-/// The `NSWindow` with this title, on the main thread.
-fn native(title: &str) -> Option<Retained<NSWindow>> {
+/// The `NSWindow` of the window called `label`, on the main thread.
+pub fn native(label: &str) -> Option<Retained<NSWindow>> {
+    let title = title(label);
     let windows = NSApplication::sharedApplication(MainThreadMarker::new()?).windows();
     windows.iter().find(|it| it.title().to_string() == title)
+}
+
+fn title(label: &str) -> &'static str {
+    if label == MAIN { TITLE } else { SETTINGS_TITLE }
 }
 
 /// Nobody sees a window that is as faint as this, but macOS counts it as one on the screen, so its page is painted.
 const FAINT: f64 = 0.01;
 
+/// Whether the main window was on the screen since the app started.
+static IS_OPEN: AtomicBool = AtomicBool::new(false);
+static STAYS_SHUT: AtomicBool = AtomicBool::new(false);
+
+/// Leave the main window hidden until somebody asks for it, when it was not on the screen yet.
+pub fn stay_shut() {
+    if !IS_OPEN.load(Ordering::Relaxed) {
+        STAYS_SHUT.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Put the main window on the screen for the first time, once its page has something to show or takes too long
 /// for that. WebKit paints nothing while a window is hidden, so it is faint until [`reveal`].
 pub fn open(window: &WebviewWindow) -> tauri::Result<()> {
-    static IS_OPEN: AtomicBool = AtomicBool::new(false);
-    if IS_OPEN.swap(true, Ordering::Relaxed) {
+    // Another app started this one only for the quick window.
+    if STAYS_SHUT.load(Ordering::Relaxed) || IS_OPEN.swap(true, Ordering::Relaxed) {
         return Ok(());
     }
     let it = window.clone();
     window.run_on_main_thread(move || {
-        if let Some(window) = native(TITLE) {
+        if let Some(window) = native(MAIN) {
             window.setAlphaValue(FAINT);
             // It gets its size while it is hidden, since macOS would show how it grows. Its button brings
             // back the size it was made with.
@@ -333,7 +349,7 @@ pub fn open(window: &WebviewWindow) -> tauri::Result<()> {
 /// Have the main window seen, once its page is painted.
 pub fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
     window.run_on_main_thread(|| {
-        if let Some(window) = native(TITLE) {
+        if let Some(window) = native(MAIN) {
             window.setAlphaValue(1.0);
         }
     })
@@ -356,7 +372,7 @@ pub fn remember(app: &AppHandle) -> tauri::Result<()> {
         let Some(main) = MainThreadMarker::new() else {
             return;
         };
-        let Some(window) = native(TITLE) else {
+        let Some(window) = native(MAIN) else {
             return;
         };
         if !window.isVisible() || window.styleMask().contains(NSWindowStyleMask::FullScreen) {
@@ -374,6 +390,10 @@ pub fn remember(app: &AppHandle) -> tauri::Result<()> {
 /// Bring the main window to the front, also when it was closed.
 pub fn front(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN) {
+        if STAYS_SHUT.swap(false, Ordering::Relaxed) {
+            let _ = open(&window);
+            let _ = reveal(&window);
+        }
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
@@ -438,7 +458,7 @@ fn settings_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     .on_web_resource_request(guard)
     .build()?;
     // macOS would have it grow for a fifth of a second.
-    if let Some(window) = native(SETTINGS_TITLE) {
+    if let Some(window) = native(SETTINGS) {
         window.setAnimationBehavior(NSWindowAnimationBehavior::None);
     }
     corners(app)?;

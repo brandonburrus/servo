@@ -237,7 +237,7 @@ impl Palette {
             Role::Warn => Tone::LightYellow,
             Role::Heading => Tone::LightGreen,
             Role::Key => Tone::LightGreen,
-            Role::Paste => Tone::LightMagenta,
+            Role::Paste | Role::Session => Tone::LightMagenta,
             Role::Agent | Role::ClaudeCode | Role::Codex | Role::Workflow | Role::GithubMerged => {
                 Tone::Magenta
             }

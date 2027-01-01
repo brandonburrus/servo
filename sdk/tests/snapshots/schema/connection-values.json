@@ -1,6 +1,6 @@
 {
-  "protocol": 5,
-  "raised_after": "0.32.0",
+  "protocol": 7,
+  "raised_after": "0.33.2",
   "values": {
     "AgentProgram": [
       "claude-code",
@@ -28,6 +28,13 @@
       "read_only",
       "reviewer",
       "session"
+    ],
+    "AnswerEnd": [
+      "called_command",
+      "complete",
+      "cut_off",
+      "failed",
+      "refused"
     ],
     "ApprovalBy": [
       "hook",
@@ -436,7 +443,8 @@
     "QuestionOutcome": [
       "answered",
       "cancelled",
-      "declined"
+      "declined",
+      "withdrawn"
     ],
     "QuestionReply": [
       "cancelled",
@@ -491,6 +499,7 @@
       "prose",
       "queued",
       "selected",
+      "session",
       "shell",
       "steer",
       "user",

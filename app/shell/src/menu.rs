@@ -180,9 +180,8 @@ fn tell(app: &AppHandle, name: &str) {
     if in_settings && !shows {
         return;
     }
-    if shows && let Some(window) = app.get_webview_window(MAIN) {
-        let _ = window.show();
-        let _ = window.set_focus();
+    if shows {
+        look::front(app);
     }
     let _ = app.emit_to(MAIN, "picked", name);
 }

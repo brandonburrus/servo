@@ -218,6 +218,7 @@ fn said<'a>(mut turn: impl Iterator<Item = &'a Event>) -> Option<String> {
         | EventPayload::DeveloperMessage { .. }
         | EventPayload::AgentReport { .. }
         | EventPayload::HookContext { .. }
+        | EventPayload::QuestionAnswered { .. }
         | EventPayload::AgentDirections { .. } => Some(None),
         _ => None,
     })?

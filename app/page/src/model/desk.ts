@@ -109,6 +109,18 @@ export class Desk extends Store implements Listener {
     return !this.first && this.server.state.is !== "failed" && !(this.isRead && (this.isListed || this.problem));
   }
 
+  /** Wait until there is something to show, or a reason why not. */
+  loaded(): Promise<void> {
+    return new Promise((done) => {
+      if (!this.isLoading) return done();
+      const leave = this.subscribe(() => {
+        if (this.isLoading) return;
+        leave();
+        done();
+      });
+    });
+  }
+
   async start() {
     const read = async <T>(file: StoreFile, or: T): Promise<T> => {
       try {
@@ -147,7 +159,11 @@ export class Desk extends Store implements Listener {
   async readHanded() {
     const more = await this.host.opened?.().catch(() => []);
     if (!more?.length) return;
-    this.handed.push(...more);
+    this.hands(more);
+  }
+  /** Start in `folders`, as soon as the app can. */
+  hands(folders: string[]) {
+    this.handed.push(...folders);
     this.changed();
   }
 

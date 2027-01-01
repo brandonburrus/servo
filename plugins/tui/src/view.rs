@@ -19,6 +19,7 @@ mod fade;
 pub(crate) mod permission;
 pub(crate) mod run;
 mod scroll;
+mod steps;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -175,6 +176,8 @@ pub(crate) struct View<'a> {
     pub(crate) agents_ask_more: bool,
     /// Whether one of them has no box yet.
     pub(crate) agents_held: bool,
+    /// What waits for an answer while the model goes on.
+    pub(crate) waiting: Option<String>,
     /// Where the session runs.
     pub(crate) cwd: &'a str,
     pub(crate) status: &'a Status,
@@ -669,6 +672,7 @@ impl<'a> From<&'a App> for View<'a> {
             agents_asking: app.agents_asking(),
             agents_ask_more: app.agents_ask_more(),
             agents_held: !app.agent_asks.is_empty(),
+            waiting: app.waiting_line().filter(|_| up.is_none()),
             cwd: &app.cwd,
             status: &app.status,
             cut_off: app.cut_off.as_ref().map(|it| it.says(Instant::now())),
@@ -1042,7 +1046,9 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     // The completion list takes its rows before the field asks for any: it stands
     // over the transcript, never over the field the reader is typing into.
     let dock = dock_rows(&view.steering, &view.unsent, &view.queued) as usize;
+    let waiting = view.waiting.as_deref().filter(|_| !modal && !screened);
     let activity = if view.cut_off.is_some() { 2 } else { 1 };
+    let activity = activity + usize::from(waiting.is_some());
     // What the activity takes beside its one row is no room for the rest either.
     let around = dock + activity - 1;
     let menu = view.menu.clone().filter(|_| !modal).map(|menu| {
@@ -1190,6 +1196,18 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         frame.render_widget(Paragraph::new(lines), above);
     }
     draw_dock(frame, hang(dock_area), view);
+    let mut activity_area = activity_area;
+    if let Some(waiting) = waiting
+        && activity_area.height > 0
+    {
+        activity_area.height -= 1;
+        let below = Rect {
+            y: activity_area.bottom(),
+            height: 1,
+            ..activity_area
+        };
+        steps::draw_waiting(frame, hang(below), view, waiting);
+    }
     draw_activity(frame, hang(activity_area), view);
     for x in area.right()..band.right() {
         for y in transcript.y..dock_area.bottom() {
@@ -1595,6 +1613,9 @@ const ACTIVATED: char = '↵';
 /// The mark of the session's goal: `◎` (BULLSEYE, U+25CE), in the color of how the goal
 /// stands.
 const GOAL: char = '◎';
+
+/// The mark of another session of the user's: `&` (AMPERSAND, U+0026), in its own pink.
+const SESSION: char = '&';
 
 /// The mark the surface takes when it is waiting on the person: `?` (QUESTION
 /// MARK, U+003F), ASCII and one cell.
@@ -2121,6 +2142,9 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 .into_iter()
                 .chain(answers.into_iter().flatten())
                 .collect();
+        }
+        if question.several.is_some() || question.later {
+            return steps::hints(view, question);
         }
         let look = &question.look;
         let submit = |usual| own_word(hint(KeyAction::QuestionSubmit, usual), &look.submit);
@@ -3962,6 +3986,8 @@ struct Ink {
     /// Claude Code and Codex.
     programs: [Style; 2],
     workflow: Style,
+    /// Another session.
+    session: Style,
     /// What GitHub draws as open, as merged, and as closed.
     github: [Style; 3],
     alert: Style,
@@ -3993,6 +4019,7 @@ impl Ink {
             agent: palette.style(Role::Agent),
             programs: [Role::ClaudeCode, Role::Codex].map(|role| palette.style(role)),
             workflow: palette.style(Role::Workflow),
+            session: palette.style(Role::Session),
             github: [Role::GithubOpen, Role::GithubMerged, Role::GithubClosed]
                 .map(|role| palette.style(role)),
             alert: palette.style(Role::Alert),
@@ -5401,6 +5428,9 @@ fn question_choice(view: &View<'_>, index: usize, inner: usize) -> Vec<(String, 
     });
     parts.push((&choice, Role::Prose));
     parts.extend(about.as_deref().map(|about| (about, Role::Dim)));
+    if question.look.recommended == Some(index) {
+        parts.push(("   recommended", Role::Dim));
+    }
     let mut room = inner;
     parts
         .into_iter()
@@ -5470,7 +5500,22 @@ fn question_rows(view: &View<'_>, width: usize, most: usize) -> usize {
     let Some(question) = view.question else {
         return 1;
     };
-    let inner = question_inner(width);
+    // Its page covers it.
+    if question.reading.is_some() {
+        return 1;
+    }
+    let wanted = steps::Shares::wanted(question, width, |inner| question_needs(view, inner));
+    wanted.min(most.max(1)).max(1)
+}
+
+/// How many rows the question or its summary takes at a width of `inner`.
+fn question_needs(view: &View<'_>, inner: usize) -> usize {
+    let Some(question) = view.question else {
+        return 1;
+    };
+    if question.in_summary() {
+        return steps::summary(question, inner, view.palette).len();
+    }
     let q_rows = question_lines(view, inner).len();
     let body = if question.is_choice() {
         let context = question_input(&question.context, inner).lines.len().max(1);
@@ -5484,12 +5529,7 @@ fn question_rows(view: &View<'_>, width: usize, most: usize) -> usize {
     } else {
         question_answer(question, inner).lines.len().max(1)
     };
-    // Its page covers it.
-    if question.reading.is_some() {
-        return 1;
-    }
-    let desired = q_rows.max(1) + 1 + body;
-    desired.min(most.max(1)).max(1)
+    q_rows.max(1) + 1 + body
 }
 
 /// A line of the question, marked with an ellipsis when later lines fell outside
@@ -5540,10 +5580,92 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
         return;
     };
     let width = area.width as usize;
-    let inner = question_inner(width);
     let palette = view.palette;
     let border = palette.style(Role::Dim);
-    let label = question_label(question);
+    let shares = steps::Shares::of(question, width, rows.max(1), |inner| {
+        question_needs(view, inner)
+    });
+    let (inner, lead) = (shares.inner, shares.head);
+    let label = match question.in_summary() {
+        true => "Your answers".to_owned(),
+        false => question_label(question),
+    };
+    let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
+    drawn.push(question_edge(
+        width,
+        &label,
+        question.look.workflow.as_deref(),
+        palette,
+    ));
+    let boxed = |line: Piece| {
+        let pad =
+            width.saturating_sub(FIELD_INSET * 2 + line.iter().map(Span::width).sum::<usize>());
+        let mut spans = vec![Span::styled("│", border), Span::raw(" ")];
+        spans.extend(line);
+        spans.push(Span::raw(" ".repeat(pad + 1)));
+        spans.push(Span::styled("│", border));
+        Line::from(spans)
+    };
+    if lead > 0 {
+        let (row, spots) = steps::titles(question, question_inner(width), palette);
+        for (index, (at, wide)) in spots.into_iter().enumerate() {
+            let spot = Rect {
+                x: area.x + (FIELD_INSET + at) as u16,
+                width: wide as u16,
+                ..inside_box(area)
+            };
+            view.press(spot.intersection(area), 0, Press::Step(index));
+        }
+        drawn.push(boxed(row));
+        drawn.extend((1..lead).map(|_| boxed(Piece::new())));
+    }
+    let whole = question_inner(width);
+    let foot = lead + shares.main;
+    let mut under: Vec<Line<'static>> = Vec::new();
+    if shares.below > 0 {
+        let rows = shares.below - 1;
+        let place = Rect {
+            y: area.y + 1 + (foot + 1) as u16,
+            height: rows as u16,
+            ..area
+        };
+        let preview = steps::preview(question, whole, rows, place, palette);
+        under.push(boxed(Piece::new()));
+        under.extend(preview.into_iter().map(boxed));
+    }
+    if let Some(sure) = steps::sure(question, whole, palette).filter(|_| shares.note > 0) {
+        under.extend((1..shares.note).map(|_| boxed(Piece::new())));
+        under.push(boxed(sure));
+    }
+    if question.in_summary() {
+        let mut lines = steps::summary(question, whole, palette);
+        lines.resize(shares.main, Piece::new());
+        drawn.extend(lines.into_iter().map(boxed));
+        drawn.extend(under);
+        drawn.push(field_edge('╰', '╯', width, border));
+        frame.render_widget(Paragraph::new(drawn), area);
+        return;
+    }
+    let beside = shares.beside.map(|wide| {
+        let place = Rect {
+            x: area.x + (FIELD_INSET + inner + GAP) as u16,
+            y: area.y + 1 + lead as u16,
+            width: wide as u16,
+            height: shares.main as u16,
+        };
+        steps::preview(question, wide, shares.main, place, palette)
+    });
+    let rows = shares.main;
+    // What is written and marked in the box ends where a preview begins.
+    let main = Rect {
+        y: area.y + lead as u16,
+        width: match beside.is_some() {
+            true => (inner + FIELD_INSET * 2) as u16,
+            false => area.width,
+        },
+        height: (rows + 2) as u16,
+        ..area
+    };
     let q_lines = question_lines(view, inner);
     let choice = question.is_choice();
     let choice_lines: Vec<Vec<(String, Role)>> = (0..question.choices.len())
@@ -5599,14 +5721,14 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
     let alert_rows = usize::from(choice_alert && body_rows >= 2);
     // What a choice does stays in view before the other choices do, which scroll.
     let detail_rows = detail.len().min(body_rows.saturating_sub(alert_rows + 1));
-    let whole = laid.len() + detail_rows + alert_rows;
-    let detail_gap = usize::from(detail_rows > 0 && body_rows > whole);
-    let whole = whole + detail_gap;
-    let show_context = choice && context_input.is_some() && body_rows > whole + context_gap;
+    let listed = laid.len() + detail_rows + alert_rows;
+    let detail_gap = usize::from(detail_rows > 0 && body_rows > listed);
+    let listed = listed + detail_gap;
+    let show_context = choice && context_input.is_some() && body_rows > listed + context_gap;
     let context_gap_rows = if show_context { context_gap } else { 0 };
     let context_rows = if show_context {
         body_rows
-            .saturating_sub(whole + context_gap_rows)
+            .saturating_sub(listed + context_gap_rows)
             .min(context_total)
     } else {
         0
@@ -5646,13 +5768,6 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
     };
     let body_start = q_rows + gap;
 
-    let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
-    drawn.push(question_edge(
-        width,
-        &label,
-        question.look.workflow.as_deref(),
-        palette,
-    ));
     let mut on = None;
     for y in 0..rows {
         let mut spans = vec![Span::styled("│", border), Span::raw(" ")];
@@ -5664,7 +5779,7 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
         } else if y >= body_start && y < body_start + body_rows {
             let at = y - body_start;
             if choice {
-                let inside = inside_box(area);
+                let inside = inside_box(main);
                 if at < choice_rows {
                     match laid.get(first_choice + at) {
                         Some(&ChoiceRow::Choice(index)) => {
@@ -5748,22 +5863,33 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
                 }
             }
         }
-        let pad = width.saturating_sub(FIELD_INSET + text_width + 1);
+        let pad = match &beside {
+            Some(preview) => {
+                let line = preview.get(y).cloned().unwrap_or_default();
+                let drawn = line.iter().map(Span::width).sum::<usize>();
+                let gap = (inner + GAP).saturating_sub(text_width);
+                spans.push(Span::raw(" ".repeat(gap)));
+                spans.extend(line);
+                whole.saturating_sub(inner + GAP + drawn) + 1
+            }
+            None => width.saturating_sub(FIELD_INSET + text_width + 1),
+        };
         spans.push(Span::raw(" ".repeat(pad)));
         spans.push(Span::styled("│", border));
         drawn.push(Line::from(spans));
     }
+    drawn.extend(under);
     drawn.push(field_edge('╰', '╯', width, border));
     frame.render_widget(Paragraph::new(drawn), area);
     if let Some(row) = on {
-        list::select(frame.buffer_mut(), area, row..row + 1, palette);
+        list::select(frame.buffer_mut(), main, row..row + 1, palette);
     }
 
     if !cursor {
         return;
     }
     if !choice {
-        let y = area.y + 1 + (body_start + answer.cursor_row.saturating_sub(first_answer)) as u16;
+        let y = main.y + 1 + (body_start + answer.cursor_row.saturating_sub(first_answer)) as u16;
         let x = area.x + FIELD_INSET as u16 + cursor_col as u16;
         frame.set_cursor_position((
             x.min(area.right().saturating_sub(2)),
@@ -5775,7 +5901,7 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
     {
         let input_at = context.cursor_row.saturating_sub(first_context);
         let row = body_start + context_start + input_at;
-        let y = area.y + 1 + row as u16;
+        let y = main.y + 1 + row as u16;
         let x = area.x + FIELD_INSET as u16 + context.cursor_col as u16;
         frame.set_cursor_position((
             x.min(area.right().saturating_sub(2)),
@@ -6816,6 +6942,12 @@ fn block_rows(
             };
             return reply_lines(out, reply, look, stream, cache);
         }
+        Block::Answer { name, answer } => {
+            let lead = "Your answer to ";
+            let text = format!("{lead}{name}\n{answer}");
+            let marks = [(0..lead.len(), ink.dim)];
+            user_lines(out, (&text, true, &marks), &[], &[], width, ink);
+        }
         Block::Output(text) => output_lines(out, text, width, ink, cache),
         Block::Turn(ended) => out.push(turn_line(ended, width, ink)),
         Block::Note { kind, text } => note_lines(out, *kind, text, width, ink),
@@ -7272,9 +7404,44 @@ pub(crate) fn plain_feedback(text: &str) -> String {
 
 /// A marked note: the machine's own working, a question, a compaction outcome,
 /// or a harness wake.
+/// What another session asked, with how that went at the right edge, as a command has it.
+fn asked_lines(
+    out: &mut Vec<Line<'static>>,
+    (answered, duration_ms): (bool, u64),
+    text: &str,
+    width: usize,
+    ink: Ink,
+) {
+    let mark = if answered { "✓" } else { "✗" };
+    let went = format!("{mark} {}", elapsed(duration_ms));
+    let edge = Span::raw(went.as_str()).width() + 2;
+    let body = width.saturating_sub(MARK + edge).max(1);
+    for (at, row) in prompt_lines(text, body).into_iter().enumerate() {
+        if at > 0 {
+            let indent = Span::raw(" ".repeat(MARK));
+            out.push(Line::from(vec![indent, Span::styled(row, ink.dim)]));
+            continue;
+        }
+        let gap =
+            (width.saturating_sub(MARK)).saturating_sub(Span::raw(row.as_str()).width() + edge - 2);
+        let mut spans = lead(SESSION, ink.session);
+        spans.push(Span::styled(row, ink.dim));
+        spans.push(Span::raw(" ".repeat(gap)));
+        spans.push(Span::styled(went.clone(), ink.dim));
+        out.push(Line::from(spans));
+    }
+}
+
 fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: usize, ink: Ink) {
     if let NoteKind::Goal(note) = kind {
         return goal_lines(out, note, text, width, ink);
+    }
+    if let NoteKind::Asked {
+        answered,
+        duration_ms,
+    } = kind
+    {
+        return asked_lines(out, (answered, duration_ms), text, width, ink);
     }
     let text = plain_feedback(text);
     let body = width.saturating_sub(MARK).max(1);
@@ -7283,7 +7450,7 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
     let once = match kind {
         NoteKind::Compaction => Some(COMPACTED),
         NoteKind::Feedback => Some(HINT),
-        NoteKind::Question | NoteKind::Wake | NoteKind::Goal(_) => None,
+        NoteKind::Question | NoteKind::Wake | NoteKind::Goal(_) | NoteKind::Asked { .. } => None,
     };
     if let Some(mark) = once {
         let marks = web_marks(&text, ink);
@@ -7309,7 +7476,7 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
             ink.accent,
             ink.dim.add_modifier(Modifier::ITALIC),
         ),
-        NoteKind::Feedback | NoteKind::Compaction | NoteKind::Goal(_) => {
+        NoteKind::Feedback | NoteKind::Compaction | NoteKind::Goal(_) | NoteKind::Asked { .. } => {
             unreachable!("handled above")
         }
     };

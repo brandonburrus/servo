@@ -14,6 +14,8 @@ export class Transcript extends Store {
 
   private blocks: Held[] = [];
   private asking = new Set<number>();
+  /** What waits for the owner before the first loaded block. */
+  private before = new Map<number, Servo.Block>();
   private open = new Set<string>();
   /** The block that stands open while something in it is shown, such as what was found. */
   private peeked: number | null = null;
@@ -54,9 +56,9 @@ export class Transcript extends Store {
   }
   /** The blocks that wait for the owner, the oldest first. */
   get waiting(): Servo.Block[] {
-    return [...this.asking].sort((a, b) => a - b).flatMap((order) => {
+    return [...this.before.keys(), ...this.asking].sort((a, b) => a - b).flatMap((order) => {
       const at = this.placeOf(order);
-      return at === null ? [] : [this.blocks[at]!.block];
+      return at === null ? (this.before.get(order) ?? []) : [this.blocks[at]!.block];
     });
   }
 
@@ -69,8 +71,11 @@ export class Transcript extends Store {
     return undefined;
   }
 
-  /** Show `page` in place of all there is. What was opened stays open, and so do the older pages that it goes on from. */
-  show(page: Servo.Block[], older: boolean) {
+  /**
+   * Show `page` in place of all there is. What was opened stays open, and so do the older pages that it goes on from.
+   * `waiting` is what waits for the owner before it.
+   */
+  show(page: Servo.Block[], older: boolean, waiting: Servo.Block[] = []) {
     this.asking.clear();
     this.commands.end();
     this.thought = null;
@@ -80,6 +85,7 @@ export class Transcript extends Store {
     const goesOn = older && first !== undefined && this.placeOf(first) !== null;
     const before = goesOn ? this.blocks.filter((it) => it.order < first) : [];
     this.blocks = [...before, ...blocks];
+    this.before = new Map(waiting.filter((it) => waits(it) && this.placeOf(it.order) === null).map((it) => [it.order, it]));
     if (!before.length) this.hasOlder = older;
     this.lay();
   }
@@ -103,7 +109,11 @@ export class Transcript extends Store {
     } else {
       // It comes with its page when the owner gets there.
       const first = this.blocks[0];
-      if (this.hasOlder && first && order < first.order) return;
+      if (this.hasOlder && first && order < first.order) {
+        if (waits(block)) this.before.set(order, block);
+        else this.before.delete(order);
+        return;
+      }
       this.blocks.splice(this.firstPlace(order), 0, this.held(block));
     }
     this.lay();
@@ -256,6 +266,7 @@ export class Transcript extends Store {
   }
 
   private held(block: Servo.Block): Held {
+    this.before.delete(block.order);
     if (waits(block)) this.asking.add(block.order);
     else this.asking.delete(block.order);
     const held: Held = { block, order: block.order, revision: (this.revision += 1), behind: 0 };
