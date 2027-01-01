@@ -1,4 +1,5 @@
 import { Bar, Coming } from "./Coming";
+import { McpDock, McpLink, SitesCard } from "./McpView";
 import { isNaming } from "./NameField";
 import type * as Servo from "servo-protocol";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -83,7 +84,9 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
 
   const widgets = useStore(at.widgets);
   const hasWidgets = !at.inside && !at.isBlank;
-  const isQuiet = !!(need || ask);
+  // What a view asks for comes after what the session does.
+  const hasSites = !!useStore(home.mcpViews).asks && !need && !ask;
+  const isQuiet = !!(need || ask || hasSites);
   const line = <AttentionLine at={home} place={place} hasSide={hasSide} offers={offers} isHidden={isQuiet || !!place.inspector} />;
   const over = hasWidgets ? widgets.linesIn("top", "below_title") : NONE;
 
@@ -121,6 +124,7 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
           <Grow show={isQuiet || home.waitsLater.length > 0} className="card">
             {need ? <NeedCard at={home} need={need} />
             : ask ? <AskCard key={ask.order} at={home} ask={ask} count={home.asks.length} focus={place.cardCalls} />
+            : hasSites ? <SitesCard views={home.mcpViews} />
             : home.waitsLater.length > 0 ? <LaterCard at={home} all={home.waitsLater} /> : null}
           </Grow>
           <NoticesOffer at={desk.notices} />
@@ -142,6 +146,7 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
               </h2>
             </div>
           )}
+          {!at.inside && !at.isBlank && <McpDock at={at} isAsking={isQuiet} />}
           <SaidLine at={home} />
           <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || (ask && !ask.isLater))} hasPlan={waitsForPlan && !at.inside} />
           {hasWidgets && <WidgetLines at={at} places={["below_field"]} side="dn1" isQuiet={isQuiet} />}
@@ -153,6 +158,7 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
       {home.fixes && <FixKey at={home} server={desk.server} />}
       <Tip />
       <Sheets at={home} />
+      <McpLink at={home} />
     </>
   );
 }

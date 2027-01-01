@@ -556,6 +556,22 @@
       ],
       "type": "object"
     },
+    "AllowMcpViewSites": {
+      "description": "The owner says whether a view may reach its sites. A yes holds for all views of that server,\nuntil one wants another site. A no holds for the session.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "is_allowed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "is_allowed"
+      ],
+      "type": "object"
+    },
     "Allowance": {
       "description": "Why a line was let run.",
       "properties": {
@@ -1131,6 +1147,22 @@
       "required": [
         "name",
         "dir"
+      ],
+      "type": "object"
+    },
+    "AskingView": {
+      "description": "The view of an MCP server that asks for a line, and not the model. A page can press its own\nbuttons, so nobody has to have pressed one.",
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "server"
       ],
       "type": "object"
     },
@@ -2340,6 +2372,27 @@
       "required": [
         "name",
         "action"
+      ],
+      "type": "object"
+    },
+    "CallFromMcpView": {
+      "description": "A view calls a tool of its server. The owner's rules decide it as if the model had called it.",
+      "properties": {
+        "arguments": {
+          "additionalProperties": true,
+          "default": {},
+          "type": "object"
+        },
+        "id": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "tool"
       ],
       "type": "object"
     },
@@ -7457,6 +7510,17 @@
                 "string",
                 "null"
               ]
+            },
+            "view": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AskingView"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The view of an MCP server that asks, when one does."
             }
           },
           "required": [
@@ -11085,6 +11149,9 @@
     "ListCanvases": {
       "type": "object"
     },
+    "ListMcpViews": {
+      "type": "object"
+    },
     "LocalPortGrants": {
       "description": "Local ports the owner allowed jobs to listen on.",
       "properties": {
@@ -11140,6 +11207,127 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "McpViewAnswered": {
+      "description": "What the server answered a view: a `CallToolResult` or a `ReadResourceResult`.",
+      "properties": {
+        "result": {
+          "default": null
+        }
+      },
+      "type": "object"
+    },
+    "McpViewFacts": {
+      "description": "A view that stands above the message field: the newest page of one tool.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "server": {
+          "description": "What the server is called.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "tool": {
+          "description": "The tool that it came with.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "server",
+        "tool",
+        "title"
+      ],
+      "type": "object"
+    },
+    "McpViewPage": {
+      "description": "The page of a view and what it is given, as the server sent them. It runs only in a frame that\nreaches nothing but the sites that the owner allowed.",
+      "properties": {
+        "arguments": {
+          "additionalProperties": true,
+          "default": {},
+          "description": "What the tool was called with.",
+          "type": "object"
+        },
+        "html": {
+          "type": "string"
+        },
+        "prefers_border": {
+          "description": "Whether the page wants an edge and a ground around it. The app decides when it is absent.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "result": {
+          "default": null,
+          "description": "The `CallToolResult` of it."
+        },
+        "sites": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpViewSites"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it wants to load from elsewhere, when it does."
+        },
+        "tool": {
+          "default": null,
+          "description": "The `Tool` as the server lists it."
+        }
+      },
+      "required": [
+        "html"
+      ],
+      "type": "object"
+    },
+    "McpViewSites": {
+      "description": "The sites that a view needs, each as a source in a content security policy, such as\n`https://*.example.com`.",
+      "properties": {
+        "connect": {
+          "description": "Those that its scripts talk to.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "is_allowed": {
+          "description": "What the owner said, and nothing as long as they have to be asked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "resources": {
+          "description": "Those that it has pictures, scripts, styles, and fonts from.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "McpViews": {
+      "description": "The views that the owner pinned, in that order. It is also sent whenever they are not what\nthey were.",
+      "properties": {
+        "pinned": {
+          "items": {
+            "$ref": "#/$defs/McpViewFacts"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "pinned"
       ],
       "type": "object"
     },
@@ -11799,6 +11987,17 @@
             }
           ],
           "description": "The canvas that was shown, when the line says that."
+        },
+        "mcp_view": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpViewFacts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The view of an MCP server that came with a call, when the line stands for that."
         },
         "models": {
           "description": "The models that the line names, as `provider/model`.",
@@ -13445,6 +13644,17 @@
             "string",
             "null"
           ]
+        },
+        "view": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskingView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The view of an MCP server that asks, when one does."
         }
       },
       "required": [
@@ -14078,6 +14288,22 @@
       "required": [
         "id",
         "data"
+      ],
+      "type": "object"
+    },
+    "PinMcpView": {
+      "description": "The owner pins a view above the message field, or takes it back. It counts for the tool, so\nits next page takes the place of this one. The model is told.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "is_pinned": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "is_pinned"
       ],
       "type": "object"
     },
@@ -16238,6 +16464,22 @@
       ],
       "type": "object"
     },
+    "ReadForMcpView": {
+      "description": "A view reads a resource of its server.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "uri"
+      ],
+      "type": "object"
+    },
     "ReadJobLog": {
       "description": "Read the end of what a background job printed.",
       "properties": {
@@ -16281,6 +16523,18 @@
           "type": "array"
         }
       },
+      "type": "object"
+    },
+    "ReadMcpView": {
+      "description": "Read what a view shows.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
       "type": "object"
     },
     "ReadModels": {
@@ -22516,6 +22770,66 @@
       },
       "reply": {
         "$ref": "#/$defs/Departed"
+      }
+    },
+    "mcp_view.call": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/CallFromMcpView"
+      },
+      "reply": {
+        "$ref": "#/$defs/McpViewAnswered"
+      }
+    },
+    "mcp_view.changed": {
+      "from": "host",
+      "params": {
+        "$ref": "#/$defs/McpViews"
+      }
+    },
+    "mcp_view.get": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadMcpView"
+      },
+      "reply": {
+        "$ref": "#/$defs/McpViewPage"
+      }
+    },
+    "mcp_view.list": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ListMcpViews"
+      },
+      "reply": {
+        "$ref": "#/$defs/McpViews"
+      }
+    },
+    "mcp_view.pin": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/PinMcpView"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "mcp_view.read": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadForMcpView"
+      },
+      "reply": {
+        "$ref": "#/$defs/McpViewAnswered"
+      }
+    },
+    "mcp_view.sites": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/AllowMcpViewSites"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
       }
     },
     "open": {

@@ -8,6 +8,7 @@ import { type Ask, type Choice, type Question, type Rule, type Step, answerWith,
 import { toldIn } from "./told";
 import { type Steps, answered, begun, inWords, wordsIn } from "./steps";
 import { Canvases } from "./canvases";
+import { McpViews } from "./mcp-views";
 import { Changes, withoutSession } from "./changes";
 import type { Desk, Handoff } from "./desk";
 import { CommandEdits, callsIn } from "./command-edits";
@@ -75,6 +76,8 @@ interface Letter {
   attached: Attachments;
   /** What the owner marked on a page for it. The text says what they said about each. */
   marks: Mark[];
+  /** What views of MCP servers want the model to know with it. */
+  views: Servo.OutsideText[];
 }
 
 /** A message that is on its way. `waits` is what it waits for during a turn, and null when it begins one. */
@@ -308,6 +311,13 @@ export class Conversation extends Store {
     goes: (name) => this.showPanel(true, canvasTab(name)),
     fails: (problem) => this.stage.is !== "needs" && this.fail(problem),
     reaches: async (address) => this.desk.host.reaches?.(address),
+  });
+  /** The views of MCP servers. What an agent of it was shown has only a line. */
+  readonly mcpViews: McpViews = new McpViews({
+    ask: this.inSession.ask,
+    host: () => this.desk.host,
+    puts: (words) => this.puts(words),
+    fails: (problem) => this.stage.is !== "needs" && this.fail(problem),
   });
   /** The session that the running command changed to. What it sends goes there. */
   private goesOnIn: Conversation | null = null;
@@ -955,6 +965,7 @@ export class Conversation extends Store {
       this.browser?.offer(handle);
       void this.browser?.recalls();
       this.canvases.begins();
+      if (!this.inside) this.mcpViews.begins();
       return handle;
     } catch (error) {
       if (this.stage.is !== "needs") {
@@ -1123,6 +1134,7 @@ export class Conversation extends Store {
   leftAt = -Infinity;
   private close() {
     this.canvases.ends();
+    this.mcpViews.ends();
     if (this.handle) this.leftAt = Date.now();
     this.handle = null;
     this.hasView = false;
@@ -1245,6 +1257,7 @@ export class Conversation extends Store {
         return this.changed();
       }
       case "canvas.changed": return this.canvases.changes(params as Servo.Canvases);
+      case "mcp_view.changed": return this.mcpViews.changes(params as Servo.McpViews);
       case "canvas.data": return this.canvases.gives(params as Servo.CanvasData);
       case "browser.cancel": return this.browser?.cancel((params as Servo.CancelBrowser).run);
       case "state": return this.standsAs(params as Servo.State);
@@ -2089,7 +2102,8 @@ export class Conversation extends Store {
     // Servo takes a message with an ID it has seen as the same one, so a message that is sent again
     // after a crash is not there twice.
     const attached = line === undefined ? own : own.asArguments(text, line.replace(COMMAND, "").trim());
-    const letter: Letter = { id, text, way, attached, marks, ...(line === undefined ? {} : { line, own }) };
+    const views = this.inside || this.requests.has(id) ? [] : this.mcpViews.taken();
+    const letter: Letter = { id, text, way, attached, marks, views, ...(line === undefined ? {} : { line, own }) };
     this.outbox.push(letter);
     this.desk.sends(this, true);
     const waits = this.isWorking ? (way === "steer" ? "Now" : "Next") : this.sending.length ? "Next" : null;
@@ -2187,7 +2201,7 @@ export class Conversation extends Store {
   readonly pictures = new Pictures((asked) => this.server.ask("sessions.blob", { id: this.session!, ...asked }));
 
   /** Give Servo the files of a message. It takes them once, so each time that it is sent they go again. */
-  private async upload(handle: string, { id, text, attached, marks }: Letter) {
+  private async upload(handle: string, { id, text, attached, marks, views }: Letter) {
     const request = this.requests.get(id);
     if (request) return { beside: [{ from: FROM_GITHUB, text: written(request).beside }] };
     await attached.look(text);
@@ -2204,7 +2218,7 @@ export class Conversation extends Store {
       this.pictures.put(`sha256:${taken.sha256}`, it);
     }
     const { beside: marked, pictures } = loadFor(marks);
-    const beside = [...marked, ...printed];
+    const beside = [...marked, ...printed, ...views];
     for (const { name, data } of pictures) {
       const taken = await this.server.askIn(handle, "attachment", { name, data_b64: data });
       attachments.push(taken.attachment_id);
@@ -2224,10 +2238,11 @@ export class Conversation extends Store {
     this.sending = [];
     for (const it of outbox.reverse()) this.letterBack(it);
   }
-  private letterBack({ id, line, text, own, attached, marks }: Letter) {
+  private letterBack({ id, line, text, own, attached, marks, views }: Letter) {
     // Nobody typed it, so it does not go into the field. Its button is there again.
     if (this.requests.has(id)) return this.forgets(id);
     this.browser?.marks.back(marks);
+    this.mcpViews.back(views);
     this.comesBack(line || (marks.length ? split(text).text : text), own ?? attached);
   }
   private comesBack(text: string, own: Attachments) {

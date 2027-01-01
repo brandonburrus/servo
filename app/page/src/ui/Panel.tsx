@@ -13,7 +13,7 @@ import { Changes } from "./Changes";
 import { Files } from "./Files";
 import { FlowPanel } from "./FlowRun";
 import { DRAGGED, dragEdge } from "./grip";
-import { Icon, Line, Ui } from "./icons";
+import { Icon, Line, Ui, WIDE } from "./icons";
 import { PlanTab } from "./PlanReview";
 import { Pulls } from "./Pulls";
 import { TabIcon } from "./TabIcon";
@@ -30,7 +30,6 @@ const WIDTH = { usual: 620, least: 400, small: 360 };
 const TALK = { least: 400, usual: 508 };
 /** So long a side question slides, with a frame or two to spare. */
 const SLIDES = 320;
-const WIDE = "M10 2h4v4M14 2l-4.67 4.67M2 14l4.67 -4.67M6 14h-4v-4";
 const NARROW = "M9.33 6.67l4.67 -4.67M13.33 6.67h-4v-4M2 14l4.67 -4.67M2.67 9.33h4v4";
 
 /** How wide the row of tabs is with all the names, and with only that of the tab in front. */

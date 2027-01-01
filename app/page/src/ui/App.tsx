@@ -241,7 +241,7 @@ export function App({ desk, place, looks, shellAnswered }: {
         it.stopPropagation();
         return;
       }
-      const next = veil || inPanel();
+      const next = veil || document.querySelector<HTMLElement>("[data-whole]") || inPanel();
       if (!next) return;
       it.preventDefault();
       it.stopPropagation();

@@ -267,6 +267,12 @@ pub async fn reach_canvas(address: String) -> Answer<()> {
     crate::canvases::reach(&address)
 }
 
+/// Let the views of MCP servers go to the sites that the owner allowed.
+#[tauri::command]
+pub async fn reach_sites(sites: Vec<String>) -> Answer<()> {
+    crate::canvases::reach_sites(&sites)
+}
+
 #[tauri::command]
 pub async fn reveal(path: String) -> Answer<()> {
     if !path.starts_with('/') {

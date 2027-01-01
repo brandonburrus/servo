@@ -66,6 +66,7 @@ use crate::{
 mod browser;
 mod canvas;
 mod commands;
+mod mcp_view;
 mod surface_env;
 
 pub use browser::{
@@ -78,6 +79,10 @@ pub use canvas::{
 };
 pub use commands::{
     CancelCommand, CommandDone, HookAnswer, HookAt, OfferCommands, RunCommand, RunHook,
+};
+pub use mcp_view::{
+    AllowMcpViewSites, CallFromMcpView, ListMcpViews, McpViewAnswered, McpViewFacts, McpViewPage,
+    McpViewSites, McpViews, PinMcpView, ReadForMcpView, ReadMcpView,
 };
 pub use surface_env::SurfaceEnv;
 
@@ -294,6 +299,12 @@ methods! {
         CallCanvas => "canvas.call" -> CanvasCalled [changes],
         OpenCanvas => "canvas.open" -> EmptyResult,
         CloseCanvas => "canvas.close" -> EmptyResult,
+        ListMcpViews => "mcp_view.list" -> McpViews,
+        ReadMcpView => "mcp_view.get" -> McpViewPage,
+        AllowMcpViewSites => "mcp_view.sites" -> EmptyResult [changes],
+        CallFromMcpView => "mcp_view.call" -> McpViewAnswered [changes],
+        ReadForMcpView => "mcp_view.read" -> McpViewAnswered,
+        PinMcpView => "mcp_view.pin" -> EmptyResult [changes],
         OfferCommands => "commands.offer" -> EmptyResult,
         CheckPermissions => "permissions.check" -> PermissionCheck,
         CheckGlob => "permission.covers" -> GlobCheck,
@@ -382,6 +393,7 @@ methods! {
         CancelBrowser => "browser.cancel",
         Canvases => "canvas.changed",
         CanvasData => "canvas.data",
+        McpViews => "mcp_view.changed",
         CancelCommand => "command.cancel",
         Piece => "piece",
     }

@@ -21,6 +21,10 @@ export interface Host {
    * another computer than Servo runs on, which has no way to its servers.
    */
   live?(port: number): string;
+  /** The address of `public/view.html`, whose policy lets the view of an MCP server reach these sites alone. */
+  view?(sites: { connect: string[]; resources: string[] }): string;
+  /** Let the views go to these sites, where something outside of the page has to know. */
+  reachesSites?(sites: string[]): Promise<void>;
   /** The browsers that are signed in, where this is one of them. */
   readonly browsers?: BrowsersHost;
   /** Whether `start` itself waits and tries until it gets through, so that no loss is the last one. */

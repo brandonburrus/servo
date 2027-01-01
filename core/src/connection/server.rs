@@ -15,14 +15,15 @@ use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_plugin_sdk::Widgets;
 use servo_agent_plugin_sdk::protocol::connection::{
-    ActOnPage, AgentClosed, AgentViewed, Answer, Apply, AskForBrowser, AskSession, Attach,
-    AttachmentId, Call, CallCanvas, CancelSlash, ChangeViews, CheckGlob, CheckPermissions,
-    ClientKind, CloseAside, CloseCanvas, CommandChanges, Complete, Data, DeliveryKind, Departed,
-    DropQueued, FindInPage, ForAgent, GiveServers, Hello, History, INVALID_PARAMS, INVALID_REQUEST,
-    Interrupt, KeepForCanvas, Leave, ListCanvases, MessageBody, NOT_GREETED, OfferBrowser,
-    OfferCanvases, OfferCommands, Open, OpenCanvas, PARSE_ERROR, PROTOCOL, Phase, Place, Present,
-    PreviewAnswer, ReadBlob, ReadCanvas, ReadChangeViews, ReadChanges, ReadCommandChanges,
-    ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadModels, ReadOutput, ReadSpending,
+    ActOnPage, AgentClosed, AgentViewed, AllowMcpViewSites, Answer, Apply, AskForBrowser,
+    AskSession, Attach, AttachmentId, Call, CallCanvas, CallFromMcpView, CancelSlash, ChangeViews,
+    CheckGlob, CheckPermissions, ClientKind, CloseAside, CloseCanvas, CommandChanges, Complete,
+    Data, DeliveryKind, Departed, DropQueued, FindInPage, ForAgent, GiveServers, Hello, History,
+    INVALID_PARAMS, INVALID_REQUEST, Interrupt, KeepForCanvas, Leave, ListCanvases, ListMcpViews,
+    MessageBody, NOT_GREETED, OfferBrowser, OfferCanvases, OfferCommands, Open, OpenCanvas,
+    PARSE_ERROR, PROTOCOL, Phase, PinMcpView, Place, Present, PreviewAnswer, ReadBlob, ReadCanvas,
+    ReadChangeViews, ReadChanges, ReadCommandChanges, ReadContextUse, ReadData, ReadDetail,
+    ReadFileChanges, ReadForMcpView, ReadMcpView, ReadModels, ReadOutput, ReadSpending,
     ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn, RunShell, RunSlash, Running,
     SendInput, SendUnsent, Sent, Set, SetBudget, ShellStarted, SlashEnded, SlashOutcome, Spent,
     SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StopHandoff, StoredRequest,
@@ -57,6 +58,7 @@ use super::commanding;
 use super::completing::complete;
 use super::giving::Giver;
 use super::link::Link;
+use super::mcp_views::Views;
 use super::permission;
 use super::placing::{self, Placing, Ready, Turn};
 use super::services::Services;
@@ -1329,6 +1331,27 @@ impl Served {
             }),
             CloseCanvas::METHOD => self.run(id, params, |asked: CloseCanvas| async move {
                 Kept::of(&shared.frontend, &session)?.close(&asked)
+            }),
+            ListMcpViews::METHOD => self.run(id, params, |_: ListMcpViews| async move {
+                Views::of(&shared.frontend, &session)?.list()
+            }),
+            ReadMcpView::METHOD => self.run(id, params, |asked: ReadMcpView| async move {
+                Views::of(&shared.frontend, &session)?.read(asked).await
+            }),
+            AllowMcpViewSites::METHOD => {
+                self.run(id, params, |said: AllowMcpViewSites| async move {
+                    Views::of(&shared.frontend, &session)?.allow_sites(&said)
+                })
+            }
+            CallFromMcpView::METHOD => self.run(id, params, |call: CallFromMcpView| async move {
+                let left = shared.ready().await.host;
+                Views::of(&left.frontend, &left.session)?.call(call).await
+            }),
+            ReadForMcpView::METHOD => self.run(id, params, |asked: ReadForMcpView| async move {
+                Views::of(&shared.frontend, &session)?.fetch(asked).await
+            }),
+            PinMcpView::METHOD => self.run(id, params, |asked: PinMcpView| async move {
+                Views::of(&shared.frontend, &session)?.pin(&asked)
             }),
             OfferCommands::METHOD => {
                 let (commands, link) = (Arc::clone(&self.commands), Arc::clone(&self.link));

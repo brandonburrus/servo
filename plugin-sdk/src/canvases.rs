@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 
 use crate::protocol::connection::{
     CallCanvas, CanvasCalled, CanvasData, CanvasDrawn, CanvasPage, CanvasSeen, Canvases,
-    DrawCanvas, KeepForCanvas, LookAtCanvas, ReadCanvas,
+    DrawCanvas, KeepForCanvas, LookAtCanvas, McpViews, ReadCanvas,
 };
 use crate::{Result, SessionCtx};
 
@@ -30,6 +30,9 @@ pub trait CanvasSurface: Send + Sync {
 
     /// The plugin of one has something new for its page.
     fn data(&self, data: &CanvasData);
+
+    /// The owner pinned another view of an MCP server, or one of those shows something new.
+    fn mcp_views(&self, _views: &McpViews) {}
 }
 
 /// The apps that show the canvases of this process's sessions, and the canvases that plugins

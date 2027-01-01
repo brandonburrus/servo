@@ -75,6 +75,7 @@ pub(crate) struct Fake {
     hang: Arc<AtomicBool>,
     tags: server::Tags,
     offers: bool,
+    views: bool,
 }
 
 impl Fake {
@@ -86,6 +87,15 @@ impl Fake {
     /// Every start serves, with prompts and resources too.
     pub(crate) fn offering() -> Self {
         Self {
+            offers: true,
+            ..Self::default()
+        }
+    }
+
+    /// Every start serves, with tools that bring pages.
+    pub(crate) fn viewing() -> Self {
+        Self {
+            views: true,
             offers: true,
             ..Self::default()
         }
@@ -197,7 +207,8 @@ impl Fake {
         )
         .stalling(Arc::clone(&self.stall))
         .tagging(Arc::clone(&self.tags))
-        .offering(self.offers);
+        .offering(self.offers)
+        .viewing(self.views);
         let open = Arc::clone(&self.open);
         open.fetch_add(1, Ordering::SeqCst);
         tokio::spawn(async move {

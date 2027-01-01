@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>View</title>
+<script>
+// The frame of a view that an MCP server sent. It takes one page from the app around it, and becomes that page. Its
+// policy, which comes with it as a header, lets it reach the sites that the owner allowed for it and nothing else, and
+// it stays in force for what is written here. The page then talks to the app as the standard says (MCP Apps), by
+// messages to its parent.
+addEventListener("message", (event) => {
+  if (event.source !== parent || typeof event.data?.html !== "string") return;
+  const { html, theme } = event.data;
+  // It can't be closed by a policy. A frame inside has one of its own, so there is none.
+  const ways = ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCIceTransport", "WebTransport"];
+  for (const name of ways) try { Object.defineProperty(window, name, { value: undefined }); } catch {}
+  const clears = (root) => {
+    const inner = () => { for (const it of root.querySelectorAll("iframe, frame, object, embed, fencedframe")) it.remove(); };
+    new MutationObserver(inner).observe(root, { childList: true, subtree: true });
+  };
+  const { attachShadow } = Element.prototype;
+  Element.prototype.attachShadow = function (how) {
+    const root = attachShadow.call(this, how);
+    clears(root);
+    return root;
+  };
+  const app = parent;
+  document.open();
+  // What listened before is gone with the document. A link of the page leads nowhere by itself.
+  addEventListener("click", (it) => {
+    const link = it.composedPath().find((one) => one.localName === "a" && one.href);
+    if (!link || it.defaultPrevented) return;
+    const address = String(link.href.baseVal ?? link.href);
+    if (address.startsWith(`${document.baseURI.split("#")[0]}#`)) return;
+    it.preventDefault();
+    app.postMessage({ opens: address }, "*");
+  });
+  // So high is what it shows, for a page that doesn't say so itself.
+  addEventListener("load", () => {
+    const tells = () => app.postMessage({ height: Math.ceil(document.documentElement.getBoundingClientRect().height) }, "*");
+    new ResizeObserver(tells).observe(document.documentElement);
+    tells();
+  });
+  clears(document);
+  document.write(html);
+  document.documentElement.style.colorScheme ||= theme;
+  document.close();
+}, { once: true });
+</script>
