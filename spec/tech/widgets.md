@@ -36,7 +36,7 @@ A [hook](plugin-system.md#hooks) stays the way to refuse a command or to tell th
 - **It is a folder**, `~/.servo/widgets/<name>/`, with a `widget.json` that says what it shows, what it wants to know, which sites it reaches, and which program to start. The program can be in any language that is on the machine. `widget guide`
   ([`words.rs`](../../plugins/widgets/src/words.rs)) prints the whole format, and is the reference for it.
 - **It speaks JSON-RPC over its input and output**, with the part of the [external plugin protocol](protocols.md#external-plugin-protocol) that it needs: `initialize`, `slash.run`, and `shutdown`, and in addition an event for what happens in the
-  session and a call to show something. The rest of that protocol (`F53`) stays parked.
+  session and a call to show something. What a [harness plugin](plugin-system.md#plugins-that-are-programs) can do beyond that, a widget cannot.
 - **It describes rows.** A row has pieces of text with a [role for a color](title-and-status-rows.md#templates), bars, marks that turn, and buttons that fill in the message field or call it back. The surface draws them (`ShownWidget` in the
   [session protocol](protocols.md)). Escape codes are dropped.
 - **It runs in the sandbox** with the narrow reads of `ReadScope::Only`: the system and its programs, its own files, and the project when `reads` has `project`. What git ignores and what a `read` rule denies is closed, and is looked at again after each turn

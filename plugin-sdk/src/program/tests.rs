@@ -1,4 +1,5 @@
 use std::convert::Infallible;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use schemars::JsonSchema;
@@ -114,6 +115,15 @@ fn plugin() -> PluginBuilder {
             }),
         )
         .provider(Provider::speaking("plain", "messages"))
+        .sandbox(Sandbox::new("box", "A box", |at| async move {
+            if at.workspace.is_empty() {
+                return Err("where?");
+            }
+            let place = OpenSandbox::new(["docker", "exec", "{env}", "box"]);
+            let stop = |run, signal| async move { Err::<(), _>(format!("{run} {signal}")) };
+            let close = || async { Err::<(), _>("still busy") };
+            Ok(place.on_stop(stop).on_close(close))
+        }))
 }
 
 /// Servo, as a plugin sees it.
@@ -491,4 +501,70 @@ async fn a_provider_answers_lists_and_signs_in() {
     assert_eq!(there.await, json!({}));
     let said = servo.gets("provider.ask", asked("other", "m1", json!({})));
     assert_eq!(said.await, "the plugin has no other");
+}
+
+#[tokio::test]
+async fn a_sandbox_is_opened_stops_commands_and_is_taken_down() {
+    let (mut servo, join, _session) = Servo::joined().await;
+    assert_eq!(
+        join["sandboxes"],
+        json!([{ "mode": "box", "about": "A box" }])
+    );
+    let open = |number: u64, work: &str| json!({ "call": number, "sandbox": number, "mode": "box", "at": { "workspace": work } });
+    let opened = servo.gets("sandbox.open", open(4, "/w")).await;
+    let command = json!(["docker", "exec", "{env}", "box"]);
+    assert_eq!(opened, json!({ "command": command, "stops": true }));
+    let refused = servo.gets("sandbox.open", open(5, "")).await;
+    assert_eq!(refused, "where?");
+
+    // Servo waits for neither of these, so what went wrong is for whoever reads the session.
+    let stop = json!({ "sandbox": 4, "run": "7", "signal": "TERM" });
+    servo
+        .say(json!({ "method": "sandbox.stop", "params": stop }))
+        .await;
+    let log = servo.hear().await;
+    assert_eq!(log["method"], "session.log");
+    assert_eq!(log["params"]["message"], "sandbox.stop: 7 TERM");
+    servo.answer(&log, json!({})).await;
+    for why in ["sandbox.close: still busy", ""] {
+        servo
+            .say(json!({ "method": "sandbox.close", "params": { "sandbox": 4 } }))
+            .await;
+        if !why.is_empty() {
+            let log = servo.hear().await;
+            assert_eq!(log["params"]["message"], why);
+            servo.answer(&log, json!({})).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_end_of_the_session_takes_down_every_sandbox() {
+    let closed = Arc::new(AtomicUsize::new(0));
+    let counts = Arc::clone(&closed);
+    let inside = sandbox::Inside::default();
+    let sandbox = Sandbox::new("box", "A box", move |_| {
+        let counts = Arc::clone(&counts);
+        async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let close = move || {
+                let counts = Arc::clone(&counts);
+                async move {
+                    counts.fetch_add(1, Ordering::SeqCst);
+                    Ok::<_, Infallible>(())
+                }
+            };
+            Ok::<_, Infallible>(OpenSandbox::new(["box"]).on_close(close))
+        }
+    });
+    inside
+        .open(1, sandbox.start(SandboxAt::default()))
+        .await
+        .unwrap();
+    // Nobody waits for the second any more when it is ready.
+    let late = inside.open(2, sandbox.start(SandboxAt::default()));
+    let waited = tokio::time::timeout(Duration::from_millis(5), late).await;
+    assert!(waited.is_err());
+    inside.close_all().await;
+    assert_eq!(closed.load(Ordering::SeqCst), 2);
 }

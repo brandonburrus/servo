@@ -7608,6 +7608,8 @@ export interface PackageHarness {
   prompt?: string | null;
   /** The providers of models, by their `api`. */
   providers?: string[];
+  /** The places for commands to run in, by their `sandbox.mode`. */
+  sandboxes?: string[];
   /** The commands in the model's shell. */
   tools?: string[];
 }

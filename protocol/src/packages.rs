@@ -107,6 +107,9 @@ pub struct PackageHarness {
     /// The providers of models, by their `api`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub providers: Vec<String>,
+    /// The places for commands to run in, by their `sandbox.mode`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sandboxes: Vec<String>,
     /// What the model reads in every session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
@@ -127,6 +130,7 @@ impl PackageHarness {
             commands: adds.commands,
             canvases: adds.canvases,
             providers: adds.providers,
+            sandboxes: adds.sandboxes,
             prompt: adds.prompt,
         }
     }

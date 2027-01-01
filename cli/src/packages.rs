@@ -426,11 +426,12 @@ pub(crate) fn adds(harness: &PackageHarness, rest: Option<&Contents>) -> Vec<Str
     let skills = rest.into_iter().flat_map(|it| &it.skills);
     let agents = rest.into_iter().flat_map(|it| &it.agents);
     let typed = harness.commands.iter().chain(typed);
-    let kinds: [(&str, Vec<String>); 6] = [
+    let kinds: [(&str, Vec<String>); 7] = [
         ("For the model", harness.tools.clone()),
         ("Slash commands", typed.map(|it| format!("/{it}")).collect()),
         ("Canvases", harness.canvases.clone()),
         ("Providers of models", harness.providers.clone()),
+        ("Sandboxes", harness.sandboxes.clone()),
         ("Skills", skills.map(|it| it.name.clone()).collect()),
         ("Agents", agents.map(|it| it.name.clone()).collect()),
     ];

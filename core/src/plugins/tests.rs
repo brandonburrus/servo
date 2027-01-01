@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use serde_json::json;
+use servo_agent_plugin_sdk::protocol::plugins::Adds;
 use servo_agent_plugin_sdk::{
     API_VERSION, Command, CommandActivity, CommandIo, CommandSpec, Error, Frontend, FrontendHost,
     FrontendServices, FrontendStart, Invocation, MIN_API_VERSION, PromptBlock, PromptContribution,
@@ -3602,9 +3603,12 @@ fn a_config_naming_an_api_or_executor_nothing_implements_is_refused_before_a_ses
         error.hint().contains("registered apis: served-api"),
         "{error}"
     );
-    let set = set.with_other_apis(vec!["other".to_owned()]);
-    set.validate_runtime(&runtime("other", "vm"))
-        .expect("a plugin that is not loaded here has it");
+    let mut adds = Adds::default();
+    adds.providers.push("other".to_owned());
+    adds.sandboxes.push("box".to_owned());
+    let set = set.with_outside(vec![adds]);
+    set.validate_runtime(&runtime("other", "box"))
+        .expect("a plugin that is not loaded here has both");
 
     let error = set
         .validate_runtime(&runtime("served-api", "jail"))

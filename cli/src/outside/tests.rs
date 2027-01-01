@@ -96,6 +96,11 @@ impl Setup {
         Ok(registry)
     }
 
+    /// Where the program was started.
+    pub(super) fn work(&self) -> PathBuf {
+        self.temp.path().join("work").canonicalize().unwrap()
+    }
+
     /// What the program wrote into `name` once it has `text`.
     pub(super) fn wait(&self, name: &str, text: &str) -> String {
         let file = self.temp.path().join("work").join(name);
