@@ -10,12 +10,12 @@ use std::sync::Arc;
 
 use futures::StreamExt as _;
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CancellationToken, Error, Media, Message, ModelRef, ModelRequest, Provider, ReasoningEffort,
     Result, ToolDefinition, WireRequest,
 };
 
-use servo_agent_sdk::kept::PROBE_PURPOSE;
+use servo_agent_plugin_sdk::kept::PROBE_PURPOSE;
 
 use super::{ConfiguredProviders, EFFORT_FIELDS, list, rejects_field};
 use crate::config::{

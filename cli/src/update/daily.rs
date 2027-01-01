@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::helpers::files::{self, Replace, Sync};
+use servo_agent_plugin_sdk::helpers::files::{self, Replace, Sync};
 
 use super::admin::{Put, Updates, already};
 use super::installed::By;

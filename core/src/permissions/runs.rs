@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::folded_name;
+use servo_agent_plugin_sdk::folded_name;
 
 use super::find::{FindWord, read_find};
 use super::line::{Text, Word};

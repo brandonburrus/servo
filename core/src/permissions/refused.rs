@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Denial, FileAccess, FileRule, PathMatcher, PathPlaces, PermissionAccess, PermissionCause,
     PermissionItem, PermissionVerdict, Result,
 };

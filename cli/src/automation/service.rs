@@ -11,8 +11,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use servo_agent_core::sha256_hex;
-use servo_agent_sdk::helpers::{files, program};
-use servo_agent_sdk::{LOGS_DIR, SERVO_HOME_DIR};
+use servo_agent_plugin_sdk::helpers::{files, program};
+use servo_agent_plugin_sdk::{LOGS_DIR, SERVO_HOME_DIR};
 
 use super::runner;
 use crate::args::Fail;

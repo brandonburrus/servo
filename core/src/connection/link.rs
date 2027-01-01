@@ -5,10 +5,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde_json::value::RawValue;
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::protocol::connection::{
     ActOnPage, Call, DetailText, FindInPage, FoundRows, PreviewAnswer, ReadDetail, Tell,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BrowserSheets, Error, Page, PageAct, PageContent, PageDetail, PagePreview, Result, RpcError,
     SessionId, Sheet,
 };

@@ -7,7 +7,7 @@ mod meter;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{EditContextPolicy, Manifest, Plugin, PluginConfig, Registry, Result};
+use servo_agent_plugin_sdk::{EditContextPolicy, Manifest, Plugin, PluginConfig, Registry, Result};
 
 use command::ContextCommand;
 use meter::{MeterLine, RefusalNote};

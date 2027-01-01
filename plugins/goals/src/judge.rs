@@ -1,7 +1,7 @@
 //! Whether a goal is met, which the model that works on it does not decide.
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{PlanProgress, ReplyEnd, SessionCtx, SummarizerRequest};
+use servo_agent_plugin_sdk::{PlanProgress, ReplyEnd, SessionCtx, SummarizerRequest};
 
 use crate::goal::Goal;
 use crate::run;

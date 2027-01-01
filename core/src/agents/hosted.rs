@@ -7,7 +7,7 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BackgroundEntry, CommittedPayload, Error, HostedJob, HostedWork, JobNews, JobPost, JobSpent,
     JobStop, ReportedAgent, Result, SessionId, SpendLimits, WorkflowState,
 };

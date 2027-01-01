@@ -1,6 +1,6 @@
 //! Reading the layers, merging them in order, and resolving the result.
 
-use servo_agent_sdk::{AGENT_DEFINITION_PARENTS, SKILL_PARENTS};
+use servo_agent_plugin_sdk::{AGENT_DEFINITION_PARENTS, SKILL_PARENTS};
 
 use super::env::{Pinned as _, Variable};
 use super::*;

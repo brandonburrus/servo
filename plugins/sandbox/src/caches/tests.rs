@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_sdk::NetworkPolicy;
+use servo_agent_plugin_sdk::NetworkPolicy;
 
 fn context(home: &Path, mode: NetworkMode) -> ExecutorContext {
     ExecutorContext::new(

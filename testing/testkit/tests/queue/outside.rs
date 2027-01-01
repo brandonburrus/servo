@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_core::RedactionBoundary;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ConfiguredHook, ContentPart, Delivery, Event, EventPayload, HookOutcome, HookPayload,
     HookPoint, Input, Message, QueueId, Redaction, Redactor, RegisteredHook, Result, SessionCtx,
     UserMessageAnswer, UserMessageHook, UserMessageInput, outside_words,
@@ -319,7 +319,7 @@ impl ConfiguredHook for Configured {
     async fn call(
         &self,
         payload: HookPayload,
-        _: &servo_agent_sdk::HandlerCtx,
+        _: &servo_agent_plugin_sdk::HandlerCtx,
     ) -> Result<HookOutcome> {
         let text = payload.prompt.unwrap_or_default();
         let source = payload.source.unwrap_or_default();

@@ -3,7 +3,7 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use serde_json::{Map, json};
-use servo_agent_sdk::{RunState, RunStatus, SeenSession, SessionId};
+use servo_agent_plugin_sdk::{RunState, RunStatus, SeenSession, SessionId};
 
 use super::{Check, Source};
 use crate::desk::tests::{Office, clock, done};

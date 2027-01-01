@@ -484,7 +484,7 @@ fn text_pasted_while_waiting_for_a_key_is_not_a_filter() {
 /// plain prose ink.
 #[test]
 fn key_caps_are_green_and_separators_stay_plain() {
-    let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    let palette = Palette::new(servo_agent_plugin_sdk::palette::Theme::dark(), true, false);
     let keys = [
         Key::parse("ctrl+enter").unwrap(),
         Key::parse("pageup").unwrap(),
@@ -680,7 +680,7 @@ fn a_click_selects_a_key_then_rebinds_it() {
     let clicks = |editor: &mut Editor, words: &str| {
         let backend = ratatui::backend::TestBackend::new(100, 40);
         let mut terminal = ratatui::Terminal::new(backend).expect("a backend");
-        let palette = servo_agent_sdk::palette::Palette::default();
+        let palette = servo_agent_plugin_sdk::palette::Palette::default();
         terminal
             .draw(|frame| {
                 draw(frame, frame.area(), editor, &palette);

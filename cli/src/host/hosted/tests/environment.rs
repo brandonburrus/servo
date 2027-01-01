@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use servo_agent_core::connection::{Client, RemoteSession};
-use servo_agent_sdk::protocol::connection::{ClientKind, Hello, SurfaceEnv};
+use servo_agent_plugin_sdk::protocol::connection::{ClientKind, Hello, SurfaceEnv};
 
 use super::*;
 use crate::host::SERVO_VERSION;

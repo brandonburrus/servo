@@ -6,7 +6,7 @@
 
 use servo_agent_core::storage::{self, Contents, Deletes, Deleting, Going, Plan, TrimRefusal};
 use servo_agent_core::{LockedDir, SessionStore, StoreError};
-use servo_agent_sdk::{Deletion, Kept, SessionId};
+use servo_agent_plugin_sdk::{Deletion, Kept, SessionId};
 
 use crate::agent::deleting::{self as outside, Hooks};
 use crate::app::{self, Given};

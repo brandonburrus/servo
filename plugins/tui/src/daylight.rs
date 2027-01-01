@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use futures::StreamExt;
-use servo_agent_sdk::palette::Ground;
+use servo_agent_plugin_sdk::palette::Ground;
 use tokio::time::{Instant, Sleep};
 
 use crate::terminal::Events;

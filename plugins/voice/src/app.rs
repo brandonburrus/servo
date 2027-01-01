@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::Client;
-use servo_agent_sdk::protocol::rpc::{VoiceFile, VoiceFiles, VoiceProgress, VoiceState};
-use servo_agent_sdk::{Dictation as _, PluginConfig, Recording, Result, Warning};
+use servo_agent_plugin_sdk::protocol::rpc::{VoiceFile, VoiceFiles, VoiceProgress, VoiceState};
+use servo_agent_plugin_sdk::{Dictation as _, PluginConfig, Recording, Result, Warning};
 
 use crate::command::said;
 use crate::download::Progress;

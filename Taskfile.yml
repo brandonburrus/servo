@@ -174,7 +174,7 @@ tasks:
       # to run the few there are.
       - cmd: |
           packages=$(
-            grep -rlE '^\s*///.*```' --include='*.rs' core sdk cli plugins testing |
+            grep -rlE '^\s*///.*```' --include='*.rs' core sdk protocol plugin-sdk cli plugins testing |
               sed -E 's#^((plugins|testing)/[^/]+|[^/]+)/.*#\1/Cargo.toml#' | sort -u |
               xargs sed -nE 's/^name = "(servo-agent[^"]*)"$/-p \1/p' | sort -u
           )
@@ -375,9 +375,9 @@ tasks:
       - uv run --no-project --with {{.PYYAML}} python scripts/okf/validate.py spec --strict
 
   schema:check:
-    desc: Verify the wire JSON Schema snapshot matches the SDK protocol types
+    desc: Verify the wire JSON Schema snapshot matches the protocol types
     cmds:
-      - cargo test -p servo-agent-sdk --features schema --test schema_snapshot --locked
+      - cargo test -p servo-agent-protocol --features schema --test schema_snapshot --locked
 
   app:types:
     desc: Rewrite the TypeScript types of `servo rpc` from the schema snapshots
@@ -463,7 +463,7 @@ tasks:
       - task: schema:check
       - python3 scripts/app-types.py --check
       - cargo check -p servo-agent --no-default-features --locked
-      - cargo check -p servo-agent-sdk --no-default-features --features protocol --locked
+      - cargo check -p servo-agent-protocol --locked
       - python3 scripts/check-sdk-non-exhaustive.py
       - python3 scripts/check-session-handles.py
       - python3 -m unittest discover -s scripts/tests

@@ -3,7 +3,7 @@
 use std::fs;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::ReviewContext;
+use servo_agent_plugin_sdk::ReviewContext;
 
 use super::*;
 use crate::config::ResolvedModel;

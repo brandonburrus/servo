@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::{WorkflowNews, WorkflowRepair};
-use servo_agent_sdk::{Error, JobNews, Result};
+use servo_agent_plugin_sdk::protocol::{WorkflowNews, WorkflowRepair};
+use servo_agent_plugin_sdk::{Error, JobNews, Result};
 
 use super::{CLOSED, Held, Live, SESSIONS_LIMIT, standing};
 use crate::change::editable;

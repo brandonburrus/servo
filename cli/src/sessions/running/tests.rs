@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use servo_agent_core::host::HostFiles;
-use servo_agent_sdk::SessionStatus;
+use servo_agent_plugin_sdk::SessionStatus;
 
 use super::super::tests::meta;
 use super::super::{rows, table};

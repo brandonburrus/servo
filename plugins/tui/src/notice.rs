@@ -13,8 +13,8 @@ use std::fmt::Display;
 use std::io::IsTerminal;
 use std::sync::OnceLock;
 
-use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{Machine, SessionId};
+use servo_agent_plugin_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::{Machine, SessionId};
 
 use crate::view::plain_feedback;
 

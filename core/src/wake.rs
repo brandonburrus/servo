@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundWake, Command, CommandEffect,
     CommandIo, CommandSpec, Invocation, Result, SessionOps, WakeOnSession, WakeRequest, Warning,
     readable_time, without_escapes,
@@ -165,7 +165,7 @@ impl Command for Wake {
                 Ok(0)
             }
             Err(error) => {
-                if matches!(&error, servo_agent_sdk::Error::Invalid(why) if why == TOO_MANY_TIMERS)
+                if matches!(&error, servo_agent_plugin_sdk::Error::Invalid(why) if why == TOO_MANY_TIMERS)
                 {
                     let warning = Warning::new(
                         "50 timed wakes fired in a row with nothing from you, so Servo stopped \
@@ -485,7 +485,9 @@ fn parse(argv: &[String]) -> std::result::Result<WakeRequest, String> {
 async fn arm(session: &dyn SessionOps, request: WakeRequest) -> Result<String> {
     let selector = &request.on;
     let background = session.background().ok_or_else(|| {
-        servo_agent_sdk::Error::Other("this session has no host that could wake it".to_owned())
+        servo_agent_plugin_sdk::Error::Other(
+            "this session has no host that could wake it".to_owned(),
+        )
     })?;
     let named = match selector {
         BackgroundWake::Jobs(ids) => ids.clone(),
@@ -495,7 +497,7 @@ async fn arm(session: &dyn SessionOps, request: WakeRequest) -> Result<String> {
         .iter()
         .find_map(|id| id.rsplit_once('.').map(|(starter, _)| (id, starter)))
     {
-        return Err(servo_agent_sdk::Error::Invalid(format!(
+        return Err(servo_agent_plugin_sdk::Error::Invalid(format!(
             "agent {id} reports to agent {starter}, which started it; wake on an agent of this \
              session"
         )));
@@ -607,7 +609,9 @@ fn report(entries: &[BackgroundEntry], by_id: bool) -> Result<Vec<String>> {
         }
     }
     if armed.is_empty() && ended.is_empty() && !unverified.is_empty() {
-        return Err(servo_agent_sdk::Error::Process(unverified.join("; ")));
+        return Err(servo_agent_plugin_sdk::Error::Process(
+            unverified.join("; "),
+        ));
     }
     let mut said = Vec::new();
     if !armed.is_empty() {

@@ -9,10 +9,11 @@ generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T15:00:00Z" }
 
 # ADR-0047: Feature-gated SDK crate
 
-**Status**: Accepted
+**Status**: Superseded by [ADR-0179](0179-three-crates-where-the-sdk-was-one.md)
 **Date**: 2026-12-21
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0010](0010-publishable-crates.md)
+**Superseded by**: [ADR-0179](0179-three-crates-where-the-sdk-was-one.md)
 
 ## Context
 

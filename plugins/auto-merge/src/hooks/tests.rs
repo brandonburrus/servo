@@ -1,7 +1,7 @@
 use super::*;
 use crate::settings::Settings;
 use crate::testing::World;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BashOutput, CallId, EndReason, SessionId, SessionInfo, Sha256Hex, TurnId, TurnReason,
 };
 

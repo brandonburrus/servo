@@ -6,9 +6,9 @@
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use servo_agent_sdk::RunCommit;
-use servo_agent_sdk::helpers::git::HostGit;
-use servo_agent_sdk::helpers::program::{Limits, Ran};
+use servo_agent_plugin_sdk::RunCommit;
+use servo_agent_plugin_sdk::helpers::git::HostGit;
+use servo_agent_plugin_sdk::helpers::program::{Limits, Ran};
 
 /// How far back the log is read.
 const MOVES: &str = "--max-count=1000";

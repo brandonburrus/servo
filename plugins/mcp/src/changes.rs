@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ConfigApplied, ConfigScope, Error, FrontendServices, PluginAdmin, Result, SecretsHandle,
     SessionHandle, SettingEdit, SettingEditReport,
 };

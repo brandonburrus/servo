@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
-use servo_agent_sdk::{Pricing, Rates, Tier};
+use servo_agent_plugin_sdk::{Pricing, Rates, Tier};
 
 /// What a value can be read from. A kind of value that is not overridden here says nothing.
 pub(super) trait Shape: Sized {

@@ -22,7 +22,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use servo_agent_sdk::{JOBS_DIR, REAPED_FILE, SESSION_RUN_DIR, SessionId, SessionMeta};
+use servo_agent_plugin_sdk::{JOBS_DIR, REAPED_FILE, SESSION_RUN_DIR, SessionId, SessionMeta};
 
 use crate::clock::{millis_of, rfc3339_millis};
 use crate::config::{OverLimit, StorageConfig};

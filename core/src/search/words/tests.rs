@@ -82,7 +82,7 @@ fn the_bytes_of_a_line_never_rule_out_what_its_text_holds() {
         let words = Words::parse(words).expect("a word");
         let line = serde_json::to_vec(text).expect("a line");
         assert!(words.can_be_in(&line), "{words:?} in {text:?}");
-        let clean = servo_agent_sdk::display_safe(text);
+        let clean = servo_agent_plugin_sdk::display_safe(text);
         let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(words.around(&clean).is_some(), "{words:?} in {clean:?}");
     }

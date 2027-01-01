@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_core::{ProjectConfigPolicy, ProjectWalk, SessionStore, StoreError};
-use servo_agent_sdk::protocol::connection::{DetailText, FoundRows};
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::connection::{DetailText, FoundRows};
+use servo_agent_plugin_sdk::protocol::rpc::{
     CloseRecords, FindRecords, OpenRecords, ReadRecords, RecordsOpened,
 };
-use servo_agent_sdk::{BrowserSheets, EmptyResult, ErrorCode, RpcError};
+use servo_agent_plugin_sdk::{BrowserSheets, EmptyResult, ErrorCode, RpcError};
 
 use super::workspaces::{Result, beside};
 use super::{App, refusal};
@@ -84,7 +84,10 @@ pub(super) async fn open(app: Arc<App>, asked: OpenRecords) -> Result<RecordsOpe
 }
 
 impl App {
-    fn records(&self, asked: &OpenRecords) -> Result<(servo_agent_sdk::Browser, BrowserSheets)> {
+    fn records(
+        &self,
+        asked: &OpenRecords,
+    ) -> Result<(servo_agent_plugin_sdk::Browser, BrowserSheets)> {
         let store = SessionStore::new(&self.home);
         let unread = |error| match error {
             StoreError::NotFound(_) => RpcError::of(

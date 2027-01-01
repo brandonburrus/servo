@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use serde_json::Value;
-use servo_agent_sdk::RunItem;
-use servo_agent_sdk::helpers::git::HostGit;
-use servo_agent_sdk::helpers::program::{End, Limits};
+use servo_agent_plugin_sdk::RunItem;
+use servo_agent_plugin_sdk::helpers::git::HostGit;
+use servo_agent_plugin_sdk::helpers::program::{End, Limits};
 
 use super::{Found, Known, Place, Source, listed, many, only};
 

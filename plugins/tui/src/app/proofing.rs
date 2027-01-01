@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use servo_agent_sdk::palette::Role;
+use servo_agent_plugin_sdk::palette::Role;
 
 use super::App;
 use crate::input::Draft;

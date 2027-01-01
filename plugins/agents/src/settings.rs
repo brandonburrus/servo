@@ -7,8 +7,8 @@ use std::path::{Component, Path, PathBuf};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
 use serde_json::Value;
-use servo_agent_sdk::packages::{Package, Packages};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::packages::{Package, Packages};
+use servo_agent_plugin_sdk::{
     AGENT_DEFINITION_PARENTS, AgentProgram, Error, HostContext, PluginConfig, Result, SpendLimits,
     joined,
 };

@@ -17,10 +17,10 @@ import sys
 from pathlib import Path
 
 TRAITS = {
-    "SessionRef": "sdk/src/session.rs",
-    "SessionOps": "sdk/src/session.rs",
-    "SessionDriver": "sdk/src/session.rs",
-    "FrontendServices": "sdk/src/frontend.rs",
+    "SessionRef": "plugin-sdk/src/session.rs",
+    "SessionOps": "plugin-sdk/src/session.rs",
+    "SessionDriver": "plugin-sdk/src/session.rs",
+    "FrontendServices": "plugin-sdk/src/frontend.rs",
 }
 
 # "<path>::<Type>", and for each trait what the type leaves to the default.

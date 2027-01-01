@@ -4,7 +4,7 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::{Arc, Mutex};
 
-use servo_agent_sdk::protocol::connection::Call;
+use servo_agent_plugin_sdk::protocol::connection::Call;
 
 use super::*;
 

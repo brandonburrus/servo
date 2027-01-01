@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{ConfigScope, PermissionMode};
+use servo_agent_plugin_sdk::{ConfigScope, PermissionMode};
 
 use super::model::ResolvedModel;
 use super::{
@@ -87,7 +87,7 @@ pub struct ConfigDiagnosisSettings {
     /// Whether no config named it.
     pub sandbox_mode_is_default: bool,
     /// Effective network policy, including local listen and connect ports.
-    pub sandbox_network: servo_agent_sdk::NetworkPolicy,
+    pub sandbox_network: servo_agent_plugin_sdk::NetworkPolicy,
     /// The permission mode, entries, and their sources, as a session starts with
     /// them.
     pub permissions: PermissionsConfig,

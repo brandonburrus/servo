@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::Deserialize;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Completion, Completions, Error, GithubState, NameSign, NameSource, Reference, Result,
 };
 use tokio::sync::{OnceCell, Semaphore};

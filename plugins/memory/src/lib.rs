@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     GivenAgent, HelpTopic, Manifest, MemoryStore, NarrowRule, OpeningText, Plugin, PluginConfig,
     Registry, Result, SessionCtx, SessionOps, SlashCommandOptions, ToolAfterAnswer, ToolAfterHook,
     ToolAfterInput, ToolAfterPatch, WorkOrigin,
@@ -116,7 +116,7 @@ impl Plugin for MemoryPlugin {
 
     #[cfg(feature = "schema")]
     fn config_schema(&self) -> Option<serde_json::Value> {
-        Some(servo_agent_sdk::settings_schema::<Raw>())
+        Some(servo_agent_plugin_sdk::settings_schema::<Raw>())
     }
 }
 

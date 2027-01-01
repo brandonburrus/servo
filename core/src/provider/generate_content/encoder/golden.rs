@@ -1,5 +1,5 @@
 use serde_json::Map;
-use servo_agent_sdk::{Media, ModelRequest};
+use servo_agent_plugin_sdk::{Media, ModelRequest};
 
 use super::{EncodeError, SUPPORTED_ENCODER_VERSIONS, encode_body_at};
 use crate::provider::golden::assert_frozen;

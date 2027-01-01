@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use servo_agent_sdk::{SessionHandle, WorkflowState};
+use servo_agent_plugin_sdk::{SessionHandle, WorkflowState};
 
 use super::*;
 use crate::testing::{Reply, Stage};

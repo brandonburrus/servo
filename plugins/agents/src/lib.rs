@@ -31,7 +31,7 @@ mod writing;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentProgram, ChildSpec, GivenAgent, HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig,
     Registry, Result, SlashCommandOptions, StepAgent, grouped, joined,
 };
@@ -181,7 +181,7 @@ impl Plugin for AgentsPlugin {
             return Ok(());
         }
         let agents = Arc::new(Agents::load(config)?);
-        registry.service::<dyn servo_agent_sdk::AgentSources>(Arc::new(sources::Sources(
+        registry.service::<dyn servo_agent_plugin_sdk::AgentSources>(Arc::new(sources::Sources(
             agents.settings.dirs.clone(),
         )));
         // Kept when agents are off, so the ones a stored session has stay readable.
@@ -207,7 +207,7 @@ impl Plugin for AgentsPlugin {
 
     #[cfg(feature = "schema")]
     fn config_schema(&self) -> Option<serde_json::Value> {
-        Some(servo_agent_sdk::settings_schema::<settings::Raw>())
+        Some(servo_agent_plugin_sdk::settings_schema::<settings::Raw>())
     }
 }
 

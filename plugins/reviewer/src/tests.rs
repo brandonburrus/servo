@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use servo_agent_sdk::{Answer, Decision, DecisionRequest, Error, ReqId};
+use servo_agent_plugin_sdk::{Answer, Decision, DecisionRequest, Error, ReqId};
 
 use super::*;
 

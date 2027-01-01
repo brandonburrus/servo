@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use futures::StreamExt as _;
 use serde_json::json;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     FinishReason, Media, Message, ProviderEndpoint, ProviderFactory as _, TextDelta,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -13,7 +13,7 @@ use crate::config::Endpoint;
 use crate::config::KeySource;
 use crate::provider::InteractionsFactory;
 use crate::provider::api::HttpProvider;
-use servo_agent_sdk::{ModelDelta, ModelRequest, Provider as _, Result};
+use servo_agent_plugin_sdk::{ModelDelta, ModelRequest, Provider as _, Result};
 use tokio_util::sync::CancellationToken;
 
 fn endpoint(base_url: &str, extra_body: Value) -> Endpoint {

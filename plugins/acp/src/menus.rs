@@ -1,11 +1,11 @@
 //! The menus beside the editor's prompt field, and the commands it offers after a `/`.
 
 use serde_json::Value;
-use servo_agent_sdk::protocol::connection::{ModelState, Set, SlashState};
-use servo_agent_sdk::{ModelOffers, PermissionMode, RpcError};
+use servo_agent_plugin_sdk::protocol::connection::{ModelState, Set, SlashState};
+use servo_agent_plugin_sdk::{ModelOffers, PermissionMode, RpcError};
 
 use crate::acp::{Choice, ChoiceGroup, Choices, Command, ConfigOption, Hint};
-use servo_agent_sdk::protocol::connection::INVALID_PARAMS;
+use servo_agent_plugin_sdk::protocol::connection::INVALID_PARAMS;
 
 const MODEL: &str = "model";
 const EFFORT: &str = "effort";

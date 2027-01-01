@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_sdk::CallId;
+use servo_agent_plugin_sdk::CallId;
 
 fn output(code: Option<i32>, signal: Option<i32>, timed: bool, stopped: bool) -> BashOutput {
     let id = CallId::from("c1");

@@ -1,6 +1,6 @@
 //! What would happen to a command, in words.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     PagePart, PermissionAccess, PermissionCause, PermissionCheck, PermissionCheckPart,
     PermissionMode, PermissionVerdict, Role,
 };

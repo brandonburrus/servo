@@ -1,7 +1,9 @@
 //! The settings of one Agent Plugin: when it updates, and what its programs may read.
 
-use servo_agent_sdk::packages::{PackageGrant, PackageListing, PackageSetting, PackageVariable};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::packages::{
+    PackageGrant, PackageListing, PackageSetting, PackageVariable,
+};
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
     OpenPage, Page, PageAction, PageAnswer, PageChoice, PageField, PageKey, PagePart, PageQuestion,
     Result, Role, Sheet,

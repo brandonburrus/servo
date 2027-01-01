@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     FaultPolicy, FileAccess, FileRule, PathGlob, PermissionAccess, PermissionVerdict, Result,
     RunLimits, SessionCtx, SpawnSpec, StorageRoom, ToolAfterAnswer, ToolAfterHook, ToolAfterInput,
     ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnEndAnswer, TurnEndHook, TurnEndInput,

@@ -10,13 +10,13 @@ use std::sync::Arc;
 
 use servo_agent_core::host::HostFiles;
 use servo_agent_core::{OpenSession, SessionStore, StoreError, TurnLock};
-use servo_agent_plugin_worktree::git::take::{self, Changes, Since};
-use servo_agent_plugin_worktree::taken::{self, Note};
-use servo_agent_sdk::protocol::EventPayload;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::EventPayload;
+use servo_agent_plugin_sdk::{
     ChangeStatus, ChangedFile, Error, Event, FileDiff, ForkChanges, ForkTake, JOBS_DIR,
     SESSION_RUN_DIR, SessionHandle, SessionId, Taken,
 };
+use servo_agent_plugin_worktree::git::take::{self, Changes, Since};
+use servo_agent_plugin_worktree::taken::{self, Note};
 
 use super::{Own, state};
 use crate::agent::Ground;
@@ -528,7 +528,7 @@ pub(crate) async fn with(
     id: &SessionId,
     here: Option<Arc<dyn SessionHandle>>,
     work: impl FnOnce(&Fork<'_>, Log<'_>) -> Result<Taken, Fail> + Send + 'static,
-) -> servo_agent_sdk::Result<Taken> {
+) -> servo_agent_plugin_sdk::Result<Taken> {
     let (given, id) = (given.clone(), id.clone());
     let mut away = None;
     if here.is_none() {

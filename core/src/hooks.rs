@@ -1,18 +1,18 @@
 //! Running the hooks a plugin registered, at the points the loop offers.
 //!
-//! The chain is the host's side of [`servo_agent_sdk::Hook`]: it decides the run
+//! The chain is the host's side of [`servo_agent_plugin_sdk::Hook`]: it decides the run
 //! order, holds each hook to its timeout, and gives each hook a scratch copy of
 //! the event, committed only when the hook answers. A hook that raises, panics,
 //! runs too long, or gives an answer the point cannot honour follows its
-//! [`FaultPolicy`](servo_agent_sdk::FaultPolicy): a fail-closed hook keeps
+//! [`FaultPolicy`](servo_agent_plugin_sdk::FaultPolicy): a fail-closed hook keeps
 //! enforcement by stopping or denying where the point can, and otherwise stays
 //! active, while a fail-open hook is turned off individually for the session.
 //!
 //! User-configured handlers run after a point's plugin hooks have let it go on,
-//! on a read-only [`HookPayload`](servo_agent_sdk::HookPayload). They fail open:
+//! on a read-only [`HookPayload`](servo_agent_plugin_sdk::HookPayload). They fail open:
 //! see [`HookChain::observe`].
 
-use servo_agent_sdk::host::SessionState;
+use servo_agent_plugin_sdk::host::SessionState;
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::AssertUnwindSafe;
@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommittedPayload, ElicitationOutcome, ElicitationRequest, FaultPolicy, HandlerCtx, HookOutcome,
     HookPayload, HookPoint, HookRunner, ModelRequestAnswer, ModelRequestInput, ModelResponseAnswer,
     ModelResponseInput, NoticeKind, OutputAnnotation, RegisteredHook, SessionCtx, SessionEndAnswer,
@@ -208,7 +208,7 @@ impl HookRunner for ChainRunner {
 /// Which hooks and plugins the session has turned off after a fault.
 ///
 /// Cloned wherever it is read: the chain writes it, and a session's handles read it
-/// to answer [`SessionHandle::hooks_active`](servo_agent_sdk::SessionHandle::hooks_active).
+/// to answer [`SessionHandle::hooks_active`](servo_agent_plugin_sdk::SessionHandle::hooks_active).
 /// Locked only for the lookup and the insert, never across an await.
 #[derive(Clone, Debug, Default)]
 pub struct HookFaults(Arc<Mutex<FaultState>>);
@@ -466,17 +466,17 @@ impl HookChain {
     }
 
     /// Hand every plugin's context the handle a command in this session gets.
-    pub fn set_session_handle(&self, handle: Arc<dyn servo_agent_sdk::SessionOps>) {
+    pub fn set_session_handle(&self, handle: Arc<dyn servo_agent_plugin_sdk::SessionOps>) {
         self.inner.state.set_session_handle(Some(handle));
     }
 
     /// The handle [`set_session_handle`](Self::set_session_handle) was given.
-    pub(crate) fn session_handle(&self) -> Option<Arc<dyn servo_agent_sdk::SessionOps>> {
+    pub(crate) fn session_handle(&self) -> Option<Arc<dyn servo_agent_plugin_sdk::SessionOps>> {
         self.inner.state.session()
     }
 
     /// Hand every plugin's context the account the session shares with its tree.
-    pub(crate) fn set_spending(&self, spending: Arc<dyn servo_agent_sdk::Spending>) {
+    pub(crate) fn set_spending(&self, spending: Arc<dyn servo_agent_plugin_sdk::Spending>) {
         self.inner.state.set_spending(spending);
     }
 
@@ -488,7 +488,7 @@ impl HookChain {
     }
 
     /// Publish the session facts every plugin's context reads.
-    pub fn set_view(&self, view: servo_agent_sdk::SessionView) {
+    pub fn set_view(&self, view: servo_agent_plugin_sdk::SessionView) {
         self.inner.state.set_view(view);
     }
 
@@ -1042,7 +1042,11 @@ impl HookChain {
     where
         I: Clone + Send,
         A: Send,
-        F: Fn(RegisteredHook, I, SessionCtx) -> BoxFuture<'static, servo_agent_sdk::Result<A>>
+        F: Fn(
+                RegisteredHook,
+                I,
+                SessionCtx,
+            ) -> BoxFuture<'static, servo_agent_plugin_sdk::Result<A>>
             + Sync,
         D: Fn(&mut I, A) -> Step,
     {
@@ -1237,7 +1241,7 @@ enum Step {
 
 fn apply_user_patch(
     input: &mut UserMessageInput,
-    patch: Option<servo_agent_sdk::UserMessagePatch>,
+    patch: Option<servo_agent_plugin_sdk::UserMessagePatch>,
 ) {
     if let Some(patch) = patch {
         input.input = patch.input;
@@ -1245,8 +1249,8 @@ fn apply_user_patch(
 }
 
 fn apply_request_patch(
-    input: &mut servo_agent_sdk::ModelRequestInput,
-    patch: Option<servo_agent_sdk::ModelRequestPatch>,
+    input: &mut servo_agent_plugin_sdk::ModelRequestInput,
+    patch: Option<servo_agent_plugin_sdk::ModelRequestPatch>,
 ) {
     if let Some(patch) = patch {
         input.request = patch.request;
@@ -1254,8 +1258,8 @@ fn apply_request_patch(
 }
 
 fn apply_call_patch(
-    call: &mut servo_agent_sdk::BashCall,
-    patch: Option<servo_agent_sdk::ToolBeforePatch>,
+    call: &mut servo_agent_plugin_sdk::BashCall,
+    patch: Option<servo_agent_plugin_sdk::ToolBeforePatch>,
 ) {
     if let Some(patch) = patch {
         call.args = patch.args;

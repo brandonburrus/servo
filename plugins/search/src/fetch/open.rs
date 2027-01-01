@@ -17,7 +17,7 @@ use reqwest::header::{
     LOCATION,
 };
 use reqwest::{Client, Response, Url, redirect};
-use servo_agent_sdk::NetworkPolicy;
+use servo_agent_plugin_sdk::NetworkPolicy;
 
 use super::address::{Address, Refused, bare, inner_v4, is_local};
 

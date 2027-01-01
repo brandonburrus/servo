@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use pulldown_cmark::{Event, Parser, Tag};
-use servo_agent_sdk::ClosedFiles;
+use servo_agent_plugin_sdk::ClosedFiles;
 
 use crate::files::{Limits, Seen, Shown};
 use crate::gate::{Gate, NOT_TEXT, OUTSIDE, Reason, Target};

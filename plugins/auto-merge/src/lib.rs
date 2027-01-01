@@ -30,7 +30,7 @@ mod write;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
 };
 
@@ -83,7 +83,7 @@ impl Plugin for AutoMerge {
             hub: Arc::clone(&self.hub),
             around: around.clone(),
         }));
-        registry.service::<dyn servo_agent_sdk::AutoMerge>(Arc::new(app::App {
+        registry.service::<dyn servo_agent_plugin_sdk::AutoMerge>(Arc::new(app::App {
             hub: Arc::clone(&self.hub),
             around: around.clone(),
         }));
@@ -93,7 +93,7 @@ impl Plugin for AutoMerge {
 
     #[cfg(feature = "schema")]
     fn config_schema(&self) -> Option<serde_json::Value> {
-        Some(servo_agent_sdk::settings_schema::<settings::Raw>())
+        Some(servo_agent_plugin_sdk::settings_schema::<settings::Raw>())
     }
 }
 

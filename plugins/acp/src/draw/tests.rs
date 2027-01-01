@@ -1,4 +1,4 @@
-use servo_agent_sdk::view::BlockPart;
+use servo_agent_plugin_sdk::view::BlockPart;
 
 use super::*;
 

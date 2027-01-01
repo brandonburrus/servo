@@ -1,5 +1,5 @@
 use crossterm::event::KeyCode;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalBy, AskingAgent, CommittedPayload, GrantDecision, GrantId, GrantRequest, StreamItem,
 };
 

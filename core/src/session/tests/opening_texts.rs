@@ -4,7 +4,7 @@ use super::hook_texts::{last_asked, resumed, sent};
 use super::*;
 use crate::child::Hosting;
 use crate::session::Identity;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AutomationRun, ContextEdit, ContextOp, Error, OpeningText, SessionOps, TurnReason, WakeTrigger,
     WorkOrigin,
 };
@@ -73,8 +73,8 @@ async fn a_run_of_an_automation_is_not_the_owners_work() {
 
 struct Here;
 
-impl servo_agent_sdk::SessionRef for Here {
-    fn id(&self) -> servo_agent_sdk::SessionId {
+impl servo_agent_plugin_sdk::SessionRef for Here {
+    fn id(&self) -> servo_agent_plugin_sdk::SessionId {
         "sess_1".into()
     }
 
@@ -87,9 +87,11 @@ impl servo_agent_sdk::SessionRef for Here {
 impl SessionOps for Here {
     async fn spawn(
         &self,
-        _: servo_agent_sdk::ChildSpec,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::Spawned> {
-        Err(servo_agent_sdk::Error::Invalid("it starts none".to_owned()))
+        _: servo_agent_plugin_sdk::ChildSpec,
+    ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::Spawned> {
+        Err(servo_agent_plugin_sdk::Error::Invalid(
+            "it starts none".to_owned(),
+        ))
     }
 
     fn work_origin(&self) -> Option<WorkOrigin> {

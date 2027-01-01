@@ -19,10 +19,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::helpers::program;
-use servo_agent_sdk::protocol::is_plain;
-use servo_agent_sdk::resolve_dir;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::program;
+use servo_agent_plugin_sdk::protocol::is_plain;
+use servo_agent_plugin_sdk::resolve_dir;
+use servo_agent_plugin_sdk::{
     CallId, Capabilities, Denial, Error, Executor, ExitStatus, FileAccess, Grant, Reaped, Signal,
     SpawnSpec,
 };
@@ -441,7 +441,7 @@ impl ShellSettings {
             session_dir: None,
             guard_dir: None,
             strip: bash.env_strip,
-            env_allow: servo_agent_sdk::default_env_allow(),
+            env_allow: servo_agent_plugin_sdk::default_env_allow(),
             extra_env: Vec::new(),
             grace: DEFAULT_GRACE,
         }
@@ -744,7 +744,7 @@ impl Shell {
 
     /// What confines this shell's commands: the executor's live posture.
     #[must_use]
-    pub fn posture(&self) -> servo_agent_sdk::SandboxPosture {
+    pub fn posture(&self) -> servo_agent_plugin_sdk::SandboxPosture {
         self.executor.posture()
     }
 
@@ -809,7 +809,7 @@ impl Shell {
         let env = command_env(base, &settings.env_allow, &settings.strip, &extra);
         let work = settings.workspace_root.clone();
         let lent = Lent::of(|name| {
-            servo_agent_sdk::env_allowed(name, &settings.env_allow)
+            servo_agent_plugin_sdk::env_allowed(name, &settings.env_allow)
                 && !settings.strip.iter().any(|stripped| stripped == name)
                 && !extra.iter().any(|(set, _)| set == name)
         });
@@ -1747,7 +1747,7 @@ pub fn command_env(
 ) -> Vec<(String, String)> {
     let mut env: BTreeMap<String, String> = base
         .into_iter()
-        .filter(|(name, _)| servo_agent_sdk::env_allowed(name, allow))
+        .filter(|(name, _)| servo_agent_plugin_sdk::env_allowed(name, allow))
         .collect();
     for name in strip {
         env.remove(name);
@@ -1935,7 +1935,7 @@ struct Spill {
 
 struct RedactedSpill {
     file: tokio::fs::File,
-    stream: Box<dyn servo_agent_sdk::RedactionStream>,
+    stream: Box<dyn servo_agent_plugin_sdk::RedactionStream>,
     written: u64,
     capped: bool,
     changed: bool,

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use serde_json::json;
-use servo_agent_sdk::{Redaction, Redactor};
+use servo_agent_plugin_sdk::{Redaction, Redactor};
 
 use super::*;
 
@@ -29,12 +29,13 @@ pub(crate) fn configured(scripts: &[&str]) -> BareHooks {
         })
         .collect();
     let settings = json!({ "handlers": handlers });
-    let config = servo_agent_sdk::PluginConfig::new(settings.as_object().expect("a map").clone());
+    let config =
+        servo_agent_plugin_sdk::PluginConfig::new(settings.as_object().expect("a map").clone());
     hooks_of(&config, Box::new(|_| Ok(Bare::unconfined())))
 }
 
-fn hooks_of(config: &servo_agent_sdk::PluginConfig, confines: Confines) -> BareHooks {
-    let mut registry = servo_agent_sdk::Registry::new("hooks");
+fn hooks_of(config: &servo_agent_plugin_sdk::PluginConfig, confines: Confines) -> BareHooks {
+    let mut registry = servo_agent_plugin_sdk::Registry::new("hooks");
     block_on(servo_agent_plugin_hooks::plugin().register(&mut registry, config))
         .expect("registers");
     BareHooks {
@@ -80,7 +81,7 @@ fn a_hook_that_fails_is_named_and_the_others_are_asked() {
 
 #[test]
 fn a_projects_hook_is_asked_only_in_what_confines_it() {
-    use servo_agent_sdk::{ConfigScope, HostContext, PluginConfig, SettingsLayer};
+    use servo_agent_plugin_sdk::{ConfigScope, HostContext, PluginConfig, SettingsLayer};
 
     let dir = tempfile::tempdir().expect("a folder");
     let handler = json!({"handlers": [{

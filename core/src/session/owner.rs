@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, CommittedPayload, Error,
     GrantDecision, GrantId, OnAsk, OwnerNeed, OwnerNews, PermissionAnswer, PermissionId,
     PermissionItem, PermissionPattern, QuestionId, QuestionOutcome, QuestionReply, QuestionRequest,

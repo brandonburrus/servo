@@ -20,7 +20,7 @@ const LONGEST_STRING: usize = 1023;
 const DEEPEST_CHOICE: usize = 600;
 
 /// A filter for every path one of `sources` matches. Each is an anchored
-/// expression of a [`PathMatcher`](servo_agent_sdk::PathMatcher).
+/// expression of a [`PathMatcher`](servo_agent_plugin_sdk::PathMatcher).
 ///
 /// `roots` are expressions for the folders most of them begin with. A glob read
 /// against several folders is then written once, after a choice of folders.

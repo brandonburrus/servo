@@ -16,7 +16,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use rmcp::ServiceExt;
 use rmcp::model::ToolAnnotations;
-use servo_agent_sdk::ConfigScope;
+use servo_agent_plugin_sdk::ConfigScope;
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;

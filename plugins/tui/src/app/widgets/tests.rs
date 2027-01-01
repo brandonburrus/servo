@@ -1,5 +1,7 @@
 use crossterm::event::KeyCode;
-use servo_agent_sdk::protocol::{ShownWidget, WidgetAnswer, WidgetPiece, WidgetPlace, WidgetPress};
+use servo_agent_plugin_sdk::protocol::{
+    ShownWidget, WidgetAnswer, WidgetPiece, WidgetPlace, WidgetPress,
+};
 
 use super::super::permission::tests::{Asking, app, drawn, press, type_in};
 use super::*;

@@ -4,7 +4,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BackgroundEntry, BackgroundKill, BackgroundProcesses as _, BackgroundStart, BackgroundState,
     BackgroundStatus, BackgroundWakeEvent, CallId, ChildSpec, Command, CommandEffect, CommandIo,
     Invocation, Result, SessionId, SessionOps, SessionRef, Spawned,
@@ -48,7 +48,7 @@ impl SessionRef for Session {
         0
     }
 
-    fn background(&self) -> Option<Arc<dyn servo_agent_sdk::BackgroundProcesses>> {
+    fn background(&self) -> Option<Arc<dyn servo_agent_plugin_sdk::BackgroundProcesses>> {
         Some(Arc::clone(&self.0) as _)
     }
 }
@@ -691,7 +691,7 @@ async fn a_wake_on_time_alone_needs_nothing_that_runs() {
     let event = running.events.try_recv().unwrap();
     assert_eq!(
         event.trigger(),
-        servo_agent_sdk::WakeTrigger::Timer { seconds: 600 }
+        servo_agent_plugin_sdk::WakeTrigger::Timer { seconds: 600 }
     );
     assert_eq!(
         crate::wake_prompt(&event),
@@ -771,7 +771,7 @@ async fn no_more_are_armed_after_fifty_until_the_owner_says_something() {
 
 #[test]
 fn a_workflow_that_is_named_needs_no_wake() {
-    let state = servo_agent_sdk::WorkflowState::Running;
+    let state = servo_agent_plugin_sdk::WorkflowState::Running;
     let entry = BackgroundEntry::workflow("3", "sort-issues", state, 0, None);
     let said = super::report(std::slice::from_ref(&entry), true).expect("an answer");
     let why = "workflow 3 tells you by itself when it needs you and when it ends; no wake armed";

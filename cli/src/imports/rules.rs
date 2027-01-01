@@ -4,7 +4,7 @@
 //! that too. What does not is kept in its own words, for a person who writes it anew.
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::CommandGlob;
+use servo_agent_plugin_sdk::CommandGlob;
 
 use super::starlark::PrefixRule;
 

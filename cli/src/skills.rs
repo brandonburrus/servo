@@ -8,8 +8,8 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use servo_agent_core::{ConfigOverride, plugin_config};
+use servo_agent_plugin_sdk::{CommandIo, Invocation};
 use servo_agent_plugin_skills::{Audience, PLUGIN_ID, skill_command};
-use servo_agent_sdk::{CommandIo, Invocation};
 use tokio::io::AsyncWrite;
 
 use crate::app::{host_context, load_from, require_plugin, sources_for};

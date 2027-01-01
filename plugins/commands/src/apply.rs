@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use servo_agent_sdk::{ConfigApplied, ConfigApply, Error, FrontendServices, Result, SessionHandle};
+use servo_agent_plugin_sdk::{
+    ConfigApplied, ConfigApply, Error, FrontendServices, Result, SessionHandle,
+};
 
 use crate::reload::{install_surfaces, say_warnings};
 use crate::text::plain;

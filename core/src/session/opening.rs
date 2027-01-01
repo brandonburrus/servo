@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{HookPoint, Message, OpeningText, TranscriptEntry, hook_words};
+use servo_agent_plugin_sdk::{HookPoint, Message, OpeningText, TranscriptEntry, hook_words};
 use tokio_util::sync::CancellationToken;
 
 use super::Session;

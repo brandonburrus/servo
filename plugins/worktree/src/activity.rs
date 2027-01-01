@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use servo_agent_sdk::StatusContribution;
+use servo_agent_plugin_sdk::StatusContribution;
 
 /// Worktrees being added and removed in this process. Held here rather than by
 /// the plugin, because the host runs both through [`crate::git`] without one.

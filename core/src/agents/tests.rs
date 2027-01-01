@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use futures::stream::BoxStream;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentWorkspace, AgentWorktree, ApprovalPolicy, ApprovalReport, Assigner, BackgroundKind,
     BackgroundProcesses, BackgroundWake, CommandFilter, ContentPart, Contributions, EventPayload,
     FinishReason, HandBackError, Input, Invocation, Message, ModelDelta, ModelRequest,
@@ -309,8 +309,8 @@ pub(crate) struct World {
 }
 
 /// What a session says of a sandbox that lets commands reach the network.
-fn confined() -> servo_agent_sdk::SandboxPosture {
-    servo_agent_sdk::SandboxPosture::new(
+fn confined() -> servo_agent_plugin_sdk::SandboxPosture {
+    servo_agent_plugin_sdk::SandboxPosture::new(
         "sandbox".to_owned(),
         true,
         true,
@@ -318,7 +318,7 @@ fn confined() -> servo_agent_sdk::SandboxPosture {
         None,
         Vec::new(),
         Vec::new(),
-        servo_agent_sdk::NetworkPolicy::default(),
+        servo_agent_plugin_sdk::NetworkPolicy::default(),
         None,
         false,
         0,
@@ -580,7 +580,7 @@ impl ChildHost for Host {
     async fn open_program(
         self: Arc<Self>,
         open: crate::ProgramOpen<'_>,
-    ) -> Result<servo_agent_sdk::ProgramLaunch> {
+    ) -> Result<servo_agent_plugin_sdk::ProgramLaunch> {
         let program = self.0.program.lock().expect("program");
         let (_, script) = program.as_ref().expect("a program");
         Ok(super::program::tests::scripted(
@@ -1099,7 +1099,7 @@ async fn an_agent_past_the_slots_waits_its_turn_and_takes_messages_meanwhile() {
     assert_eq!(two.info().await.state, AgentState::Queued);
     assert_eq!(
         top.model.agent_load(),
-        servo_agent_sdk::AgentLoad::new(1, 1)
+        servo_agent_plugin_sdk::AgentLoad::new(1, 1)
     );
     assert_eq!(top.model.only_command(), None);
     assert_eq!(two.send("and more").await.expect("sent"), AgentSent::Queued);
@@ -1324,7 +1324,7 @@ async fn a_wake_that_fires_while_an_agent_looks_whether_it_is_done_does_not_hang
         background: Some(Arc::clone(&background)),
     };
 
-    let job = servo_agent_sdk::BackgroundWake::Job("1".to_owned());
+    let job = servo_agent_plugin_sdk::BackgroundWake::Job("1".to_owned());
     background.wake(job).await.expect("woken");
     fired.recv_timeout(PATIENCE).expect("it fires");
     // Not joined: threads that wait for each other would keep the test from failing.
@@ -1542,7 +1542,10 @@ async fn the_handle_of_the_surface_passes_the_settings_of_a_plugin_on() {
 #[tokio::test]
 async fn a_brief_goes_to_the_agent_and_not_to_the_session_that_starts_it() {
     let top = Top::new().await;
-    let beside = vec![servo_agent_sdk::OutsideText::new("changes", "+ one line")];
+    let beside = vec![servo_agent_plugin_sdk::OutsideText::new(
+        "changes",
+        "+ one line",
+    )];
     let spec = ChildSpec::new("look at it").with_brief(AgentBrief::new("They asked: b", beside));
     let agent = top.session.start_child(spec).await.expect("started");
     agent.wait().await.expect("ended");
@@ -1558,7 +1561,7 @@ async fn a_brief_goes_to_the_agent_and_not_to_the_session_that_starts_it() {
         .filter_map(|event| match event.payload {
             EventPayload::UserMessage { content, .. } => Some((None, text(&content))),
             EventPayload::OutsideMessage { content, from, .. } => {
-                let words = servo_agent_sdk::protocol::outside_words(&content);
+                let words = servo_agent_plugin_sdk::protocol::outside_words(&content);
                 Some((Some(from), text(words)))
             }
             _ => None,
@@ -1825,7 +1828,7 @@ async fn as_many_agents_work_at_once_after_a_restart_as_before() {
     eventually(|| (top.model.agent_load().running == 1).then_some(())).await;
     assert_eq!(
         top.model.agent_load(),
-        servo_agent_sdk::AgentLoad::new(1, 1)
+        servo_agent_plugin_sdk::AgentLoad::new(1, 1)
     );
 }
 
@@ -2330,7 +2333,7 @@ async fn two_hundred_queued_agents_all_finish() {
     top.told(208).await;
     assert_eq!(
         top.model.agent_load(),
-        servo_agent_sdk::AgentLoad::default()
+        servo_agent_plugin_sdk::AgentLoad::default()
     );
 }
 
@@ -2341,8 +2344,10 @@ async fn eight_agents_that_work_at_once_share_one_limit_exactly() {
     for number in 0..8 {
         top.start(&format!("task {number}")).await;
     }
-    eventually(|| (top.model.agent_load() == servo_agent_sdk::AgentLoad::default()).then_some(()))
-        .await;
+    eventually(|| {
+        (top.model.agent_load() == servo_agent_plugin_sdk::AgentLoad::default()).then_some(())
+    })
+    .await;
 
     let listed = top.model.agents().await.expect("listed");
     let limited: Vec<_> = listed

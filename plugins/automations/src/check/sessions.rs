@@ -3,7 +3,7 @@
 use std::time::SystemTime;
 
 use serde_json::Value;
-use servo_agent_sdk::{RunItem, SessionId};
+use servo_agent_plugin_sdk::{RunItem, SessionId};
 
 use super::{Found, Known, Place, Source, TAKEN, only};
 

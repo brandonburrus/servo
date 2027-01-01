@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use servo_agent_core::host::{HostNews, NewsKind, Teller};
-use servo_agent_sdk::helpers::program;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::program;
+use servo_agent_plugin_sdk::{
     AttentionKind, EventPayload, Notifications, OwnerNotice, OwnerNotices, RunTells, SessionHandle,
     TransientPayload,
 };

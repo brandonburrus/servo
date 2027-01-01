@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use async_trait::async_trait;
 use futures::FutureExt as _;
-use servo_agent_sdk::paths::PLUGIN_STATE_DIR;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::paths::PLUGIN_STATE_DIR;
+use servo_agent_plugin_sdk::{
     AgentInfo, AgentLoad, AgentProgram, Assignment, AutomationRun, BackgroundProcesses,
     ChildHandle, ChildSpec, CommandFilter, EndReason, Error, EventStream, Executor, HoldRequest,
     HostedJob, HostedWork, JobPost, LineOutcome, ModelInfo, OwnChoice, OwnModel, OwnTurn,
@@ -26,7 +26,7 @@ use servo_agent_sdk::{
     SessionRef, SharedWorktree, Spawned, StartRequest, StayOpen, SummarizerReply,
     SummarizerRequest, Told, TurnOutcome, Warning, WorkOrigin, WorktreeLeft,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentWorktree, AskingAgent, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit,
     ContextInfo, Event, ForkTake, Message, MsgId, PromptReport, SessionId, SessionSnapshot,
     TranscriptEntry, TurnId, TurnReason,
@@ -696,7 +696,7 @@ pub struct SharedContext(Arc<Published>);
 
 /// The commands a session hosts. They can hold the session, which would then never end
 /// if what it publishes held them.
-type HostedWeakly = BTreeMap<String, Weak<dyn servo_agent_sdk::Command>>;
+type HostedWeakly = BTreeMap<String, Weak<dyn servo_agent_plugin_sdk::Command>>;
 
 #[derive(Debug, Default)]
 struct Published {
@@ -996,7 +996,7 @@ impl BackgroundSlot {
 
 /// The reentrant hook runner, shared with every handle built over this hosting.
 #[derive(Clone, Default)]
-pub(crate) struct HookService(Arc<Mutex<Option<Arc<dyn servo_agent_sdk::HookRunner>>>>);
+pub(crate) struct HookService(Arc<Mutex<Option<Arc<dyn servo_agent_plugin_sdk::HookRunner>>>>);
 
 impl fmt::Debug for HookService {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -1014,14 +1014,14 @@ impl fmt::Debug for HookService {
 }
 
 impl HookService {
-    fn get(&self) -> Option<Arc<dyn servo_agent_sdk::HookRunner>> {
+    fn get(&self) -> Option<Arc<dyn servo_agent_plugin_sdk::HookRunner>> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
-    fn set(&self, runner: Arc<dyn servo_agent_sdk::HookRunner>) {
+    fn set(&self, runner: Arc<dyn servo_agent_plugin_sdk::HookRunner>) {
         *self
             .0
             .lock()
@@ -1060,7 +1060,7 @@ pub struct Hosting {
     redaction: Arc<Mutex<RedactionBoundary>>,
     /// What confines this session's commands, filled in once the shell exists
     /// and replaced when a reload rebuilds the executor.
-    posture: Option<Arc<Mutex<Option<servo_agent_sdk::SandboxPosture>>>>,
+    posture: Option<Arc<Mutex<Option<servo_agent_plugin_sdk::SandboxPosture>>>>,
     /// What a file a person attaches may not be read from, replaced when a reload changes
     /// the settings it comes from.
     read_denied: Arc<Mutex<Option<Vec<PathBuf>>>>,
@@ -1110,19 +1110,19 @@ impl Lineage {
     /// Refuse `edit` when it takes away a message that a plugin pinned. The pin of one that is
     /// not loaded any more is like any other.
     fn leave_pinned(&self, edit: &ContextEdit) -> Result<()> {
-        if edit.owner.is_some() || edit.op == servo_agent_sdk::ContextOp::Pin {
+        if edit.owner.is_some() || edit.op == servo_agent_plugin_sdk::ContextOp::Pin {
             return Ok(());
         }
         // The log holds the edits; what the session published of its context has none.
         let edits = self.emitter.edits();
-        for (id, plugin, says) in servo_agent_sdk::plugin_pins(&edits) {
+        for (id, plugin, says) in servo_agent_plugin_sdk::plugin_pins(&edits) {
             if !edit.msg_ids.contains(&id) {
                 continue;
             }
             if matches!(self.hosting.hooks.get(), Some(hooks) if hooks.has_hooks_of(&plugin)) {
                 return Err(Error::Invalid(format!("{id} {says}")));
             }
-            if edit.op == servo_agent_sdk::ContextOp::Unpin {
+            if edit.op == servo_agent_plugin_sdk::ContextOp::Unpin {
                 let edit = ContextEdit::unpin(vec![id]).with_owner(Some(plugin));
                 self.emitter.commit(CommittedPayload::ContextEdit { edit });
             }
@@ -1413,13 +1413,13 @@ impl Hosting {
     }
 
     /// Install the reentrant hook runner the session's chain exposes.
-    pub fn set_hook_runner(&self, runner: Arc<dyn servo_agent_sdk::HookRunner>) {
+    pub fn set_hook_runner(&self, runner: Arc<dyn servo_agent_plugin_sdk::HookRunner>) {
         self.hooks.set(runner);
     }
 
     /// The same session, firing reentrant hooks through `runner`.
     #[must_use]
-    pub fn with_hook_runner(self, runner: Arc<dyn servo_agent_sdk::HookRunner>) -> Self {
+    pub fn with_hook_runner(self, runner: Arc<dyn servo_agent_plugin_sdk::HookRunner>) -> Self {
         self.hooks.set(runner);
         self
     }
@@ -1440,14 +1440,14 @@ impl Hosting {
     #[must_use]
     pub fn with_posture(
         mut self,
-        posture: Arc<Mutex<Option<servo_agent_sdk::SandboxPosture>>>,
+        posture: Arc<Mutex<Option<servo_agent_plugin_sdk::SandboxPosture>>>,
     ) -> Self {
         self.posture = Some(posture);
         self
     }
 
     /// Replace the posture this session reports after a reload rebuilt its shell.
-    pub fn set_posture(&self, posture: servo_agent_sdk::SandboxPosture) {
+    pub fn set_posture(&self, posture: servo_agent_plugin_sdk::SandboxPosture) {
         if let Some(slot) = &self.posture {
             *slot
                 .lock()
@@ -1457,7 +1457,7 @@ impl Hosting {
 
     /// The posture installed on this session's slot, when one is known.
     #[must_use]
-    pub fn posture(&self) -> Option<servo_agent_sdk::SandboxPosture> {
+    pub fn posture(&self) -> Option<servo_agent_plugin_sdk::SandboxPosture> {
         self.posture.as_ref().and_then(|slot| {
             slot.lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1635,7 +1635,7 @@ impl SessionRef for Lineage {
         !self.hosting.faults.is_off(plugin)
     }
 
-    fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
+    fn sandbox(&self) -> Option<servo_agent_plugin_sdk::SandboxPosture> {
         self.hosting.posture()
     }
 
@@ -1687,8 +1687,8 @@ impl Drop for Unsaid<'_> {
 impl SessionOps for Lineage {
     async fn fire_hook(
         &self,
-        payload: servo_agent_sdk::HookPayload,
-    ) -> servo_agent_sdk::HookOutcome {
+        payload: servo_agent_plugin_sdk::HookPayload,
+    ) -> servo_agent_plugin_sdk::HookOutcome {
         match self.hosting.hooks.get() {
             Some(runner) => {
                 if runner.runs_at(payload.point) {
@@ -1696,23 +1696,24 @@ impl SessionOps for Lineage {
                 }
                 runner.fire(payload).await
             }
-            None => servo_agent_sdk::HookOutcome::Continue,
+            None => servo_agent_plugin_sdk::HookOutcome::Continue,
         }
     }
 
-    fn plugin_ctx(&self, plugin: &str) -> Option<servo_agent_sdk::SessionCtx> {
+    fn plugin_ctx(&self, plugin: &str) -> Option<servo_agent_plugin_sdk::SessionCtx> {
         self.hosting.hooks.get()?.plugin_ctx(plugin)
     }
 
     async fn elicit(
         &self,
-        request: servo_agent_sdk::ElicitationRequest,
-    ) -> servo_agent_sdk::ElicitationOutcome {
+        request: servo_agent_plugin_sdk::ElicitationRequest,
+    ) -> servo_agent_plugin_sdk::ElicitationOutcome {
         match self.hosting.hooks.get() {
             Some(runner) => runner.elicit(request).await,
-            None => {
-                servo_agent_sdk::ElicitationOutcome::declined("policy", Some("no_owner".to_owned()))
-            }
+            None => servo_agent_plugin_sdk::ElicitationOutcome::declined(
+                "policy",
+                Some("no_owner".to_owned()),
+            ),
         }
     }
 
@@ -1778,7 +1779,7 @@ impl SessionOps for Lineage {
     async fn allow_start(
         &self,
         start: StartRequest,
-        call_id: Option<&servo_agent_sdk::CallId>,
+        call_id: Option<&servo_agent_plugin_sdk::CallId>,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<()> {
         let (lines, around) = self.hosting.context.lines()?;
@@ -1863,7 +1864,7 @@ impl SessionOps for Lineage {
         &self,
         ports: &[u16],
         command: &str,
-        call_id: Option<&servo_agent_sdk::CallId>,
+        call_id: Option<&servo_agent_plugin_sdk::CallId>,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<Vec<u16>> {
         let posture = self.hosting.posture();
@@ -1883,22 +1884,22 @@ impl SessionOps for Lineage {
 
     async fn ask_browser(
         &self,
-        wants: servo_agent_sdk::GrantRequest,
-        call_id: Option<&servo_agent_sdk::CallId>,
+        wants: servo_agent_plugin_sdk::GrantRequest,
+        call_id: Option<&servo_agent_plugin_sdk::CallId>,
         cancel: &tokio_util::sync::CancellationToken,
-    ) -> Result<servo_agent_sdk::BrowserAllowed> {
+    ) -> Result<servo_agent_plugin_sdk::BrowserAllowed> {
         let hosting = &self.hosting;
         let agent = hosting.place().agent.clone();
         let files = match &wants {
-            servo_agent_sdk::GrantRequest::Upload { files, .. } => {
-                let cwd = servo_agent_sdk::SessionRef::cwd(self);
+            servo_agent_plugin_sdk::GrantRequest::Upload { files, .. } => {
+                let cwd = servo_agent_plugin_sdk::SessionRef::cwd(self);
                 files_to_give(files, cwd.as_deref(), hosting.read_denied().as_deref())?
             }
             _ => Vec::new(),
         };
         let wants = match wants {
-            servo_agent_sdk::GrantRequest::Upload { site, .. } => {
-                servo_agent_sdk::GrantRequest::upload(site, files.clone())
+            servo_agent_plugin_sdk::GrantRequest::Upload { site, .. } => {
+                servo_agent_plugin_sdk::GrantRequest::upload(site, files.clone())
             }
             other => other,
         };
@@ -2016,7 +2017,7 @@ impl SessionOps for Lineage {
         own.ask(question, &self.emitter, &redaction).await
     }
 
-    async fn models(&self, refresh: bool) -> Result<servo_agent_sdk::ModelOffers> {
+    async fn models(&self, refresh: bool) -> Result<servo_agent_plugin_sdk::ModelOffers> {
         let providers = self.hosting.own_providers()?.providers;
         // Asked for something else than this conversation, so its size counts for nothing.
         let asked = OffersAsked {
@@ -2044,7 +2045,7 @@ impl SessionOps for Lineage {
         own.save_plugin_settings(plugin, settings).await
     }
 
-    fn tell_owner(&self, news: servo_agent_sdk::OwnerNews) {
+    fn tell_owner(&self, news: servo_agent_plugin_sdk::OwnerNews) {
         self.hosting.place.own.tell_owner(news);
     }
 
@@ -2066,7 +2067,7 @@ impl SessionOps for Lineage {
         }))
     }
 
-    fn other_sessions(&self) -> Result<Arc<dyn servo_agent_sdk::OtherSessions>> {
+    fn other_sessions(&self) -> Result<Arc<dyn servo_agent_plugin_sdk::OtherSessions>> {
         let hosting = &self.hosting;
         if hosting.automation().is_some() {
             return Err(Error::Invalid(
@@ -2196,7 +2197,7 @@ macro_rules! session_of_lineage {
                 self.lineage.log_event(plugin, kind, data)
             }
 
-            async fn models(&self, refresh: bool) -> Result<servo_agent_sdk::ModelOffers> {
+            async fn models(&self, refresh: bool) -> Result<servo_agent_plugin_sdk::ModelOffers> {
                 self.lineage.models(refresh).await
             }
 
@@ -2219,7 +2220,7 @@ macro_rules! session_of_lineage {
                 self.lineage.save_plugin_settings(plugin, settings).await
             }
 
-            fn tell_owner(&self, news: servo_agent_sdk::OwnerNews) {
+            fn tell_owner(&self, news: servo_agent_plugin_sdk::OwnerNews) {
                 self.lineage.tell_owner(news)
             }
 
@@ -2235,7 +2236,7 @@ macro_rules! session_of_lineage {
                 self.lineage.own_model(choice)
             }
 
-            fn other_sessions(&self) -> Result<Arc<dyn servo_agent_sdk::OtherSessions>> {
+            fn other_sessions(&self) -> Result<Arc<dyn servo_agent_plugin_sdk::OtherSessions>> {
                 self.lineage.other_sessions()
             }
 
@@ -2295,7 +2296,7 @@ macro_rules! session_of_lineage {
                 self.lineage.hooks_active(plugin)
             }
 
-            fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
+            fn sandbox(&self) -> Option<servo_agent_plugin_sdk::SandboxPosture> {
                 self.lineage.sandbox()
             }
 
@@ -2325,19 +2326,19 @@ macro_rules! session_of_lineage {
         impl SessionOps for $handle {
             async fn fire_hook(
                 &self,
-                payload: servo_agent_sdk::HookPayload,
-            ) -> servo_agent_sdk::HookOutcome {
+                payload: servo_agent_plugin_sdk::HookPayload,
+            ) -> servo_agent_plugin_sdk::HookOutcome {
                 self.lineage.fire_hook(payload).await
             }
 
-            fn plugin_ctx(&self, plugin: &str) -> Option<servo_agent_sdk::SessionCtx> {
+            fn plugin_ctx(&self, plugin: &str) -> Option<servo_agent_plugin_sdk::SessionCtx> {
                 self.lineage.plugin_ctx(plugin)
             }
 
             async fn elicit(
                 &self,
-                request: servo_agent_sdk::ElicitationRequest,
-            ) -> servo_agent_sdk::ElicitationOutcome {
+                request: servo_agent_plugin_sdk::ElicitationRequest,
+            ) -> servo_agent_plugin_sdk::ElicitationOutcome {
                 self.lineage.elicit(request).await
             }
 
@@ -2384,7 +2385,7 @@ macro_rules! session_of_lineage {
             async fn allow_start(
                 &self,
                 start: StartRequest,
-                call_id: Option<&servo_agent_sdk::CallId>,
+                call_id: Option<&servo_agent_plugin_sdk::CallId>,
                 cancel: &tokio_util::sync::CancellationToken,
             ) -> Result<()> {
                 self.lineage.allow_start(start, call_id, cancel).await
@@ -2434,7 +2435,7 @@ macro_rules! session_of_lineage {
                 &self,
                 ports: &[u16],
                 command: &str,
-                call_id: Option<&servo_agent_sdk::CallId>,
+                call_id: Option<&servo_agent_plugin_sdk::CallId>,
                 cancel: &tokio_util::sync::CancellationToken,
             ) -> Result<Vec<u16>> {
                 self.lineage.grant_listen(ports, command, call_id, cancel).await
@@ -2442,10 +2443,10 @@ macro_rules! session_of_lineage {
 
             async fn ask_browser(
                 &self,
-                wants: servo_agent_sdk::GrantRequest,
-                call_id: Option<&servo_agent_sdk::CallId>,
+                wants: servo_agent_plugin_sdk::GrantRequest,
+                call_id: Option<&servo_agent_plugin_sdk::CallId>,
                 cancel: &tokio_util::sync::CancellationToken,
-            ) -> Result<servo_agent_sdk::BrowserAllowed> {
+            ) -> Result<servo_agent_plugin_sdk::BrowserAllowed> {
                 self.lineage.ask_browser(wants, call_id, cancel).await
             }
             $($more_ops)*
@@ -2520,7 +2521,7 @@ impl SessionDriver for ChildSession {
     // no surface, so there is nothing to stream to, nothing to interrupt from
     // outside its own turn, and no owner watching a model change land. The
     // session a frontend shows is the one the manager opened for it, not this.
-    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
+    async fn send(&self, _input: servo_agent_plugin_sdk::Input) -> Result<TurnId> {
         Err(self.not_a_surface())
     }
 
@@ -2606,7 +2607,7 @@ async fn build_child(
         .build(lineage.request(&lent, spec, depth, place))
         .await?;
     // Here rather than in each host, so no composition root can forget it.
-    if spec.model_role == servo_agent_sdk::ModelRole::Summarizer {
+    if spec.model_role == servo_agent_plugin_sdk::ModelRole::Summarizer {
         session.omit_response_format();
     }
     let hosting = &lineage.hosting;

@@ -190,8 +190,10 @@ pub use provider::{
     create_provider, is_loopback_url, keep_listing, model_list_is_public, resolve_key,
     running_locally,
 };
-pub use servo_agent_sdk::{Attachment, AttachmentError, AttachmentKind, MAX_ATTACHMENT_BYTES};
-pub use servo_agent_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
+pub use servo_agent_plugin_sdk::{
+    Attachment, AttachmentError, AttachmentKind, MAX_ATTACHMENT_BYTES,
+};
+pub use servo_agent_plugin_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{
     AnswerCheck, AnswerForm, BackupSummarizer, BlobStore, HandedBackground, HeldRun, Identity, Ids,
     LastReply, ModelChoice, OffersAsked, Providers, RefreshedPermissions, ResumeFindings,

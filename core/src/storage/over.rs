@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::SessionId;
+use servo_agent_plugin_sdk::SessionId;
 
 use super::deleting::contents_of;
 use super::index::{Index, Pass};

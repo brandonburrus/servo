@@ -9,8 +9,8 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::protocol::ExecOutcome;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::ExecOutcome;
+use servo_agent_plugin_sdk::{
     Activity, AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, ApprovalDecision,
     ApprovalId, BackgroundProcesses, BackgroundStatus, BackgroundUnverified, BackgroundWake,
     BackgroundWakeListener, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec,
@@ -245,9 +245,9 @@ pub(crate) struct FakeTree {
     /// The message that a turn was accepted for and has not read, and its name in the list.
     opening: Mutex<Option<(String, Option<QueueId>)>>,
     /// The models it offers each time it is asked, and it reloads as often as it has some.
-    pub(crate) offers: Mutex<Vec<servo_agent_sdk::ModelOffers>>,
+    pub(crate) offers: Mutex<Vec<servo_agent_plugin_sdk::ModelOffers>>,
     /// The newest run of a workflow in it.
-    pub(crate) run: Mutex<Option<servo_agent_sdk::WorkflowRun>>,
+    pub(crate) run: Mutex<Option<servo_agent_plugin_sdk::WorkflowRun>>,
 }
 
 type Slow = Mutex<Vec<(String, watch::Sender<Option<Result<()>>>)>>;
@@ -384,7 +384,7 @@ impl FakeTree {
     }
 
     /// The message `id` will not be sent.
-    fn withdraws(&self, id: &QueueId, why: Withdrawal) -> Result<servo_agent_sdk::Input> {
+    fn withdraws(&self, id: &QueueId, why: Withdrawal) -> Result<servo_agent_plugin_sdk::Input> {
         let taken = lock(&self.queue).as_mut().and_then(|queue| queue.take(id));
         let taken = taken.ok_or_else(|| Error::Invalid(format!("{id} is no longer waiting")))?;
         self.commit(CommittedPayload::MessageWithdrawn {
@@ -396,7 +396,7 @@ impl FakeTree {
     }
 
     /// Somebody else sends `input`, which waits for the running turn to end.
-    pub(crate) fn hears_from_elsewhere(&self, input: servo_agent_sdk::Input) -> QueueId {
+    pub(crate) fn hears_from_elsewhere(&self, input: servo_agent_plugin_sdk::Input) -> QueueId {
         let turn = self.next_turn();
         self.queues(|queue| queue.waits(input, turn))
     }
@@ -482,7 +482,7 @@ impl FakeTree {
     }
 
     /// Accept a turn for `input`, whoever sent it.
-    pub(crate) fn accepts(&self, input: servo_agent_sdk::Input) {
+    pub(crate) fn accepts(&self, input: servo_agent_plugin_sdk::Input) {
         self.turn.send_replace(true);
         let text = input.text.clone();
         let listed = self.lists_all.load(Ordering::SeqCst);
@@ -574,7 +574,7 @@ impl SessionRef for FakeTree {
 
 #[async_trait]
 impl SessionOps for FakeTree {
-    async fn models(&self, _refresh: bool) -> Result<servo_agent_sdk::ModelOffers> {
+    async fn models(&self, _refresh: bool) -> Result<servo_agent_plugin_sdk::ModelOffers> {
         let mut offers = lock(&self.offers);
         match offers.is_empty() {
             true => Err(Error::Other("this session offers no models".into())),
@@ -613,9 +613,9 @@ impl SessionOps for FakeTree {
 
 #[async_trait]
 impl SessionDriver for FakeTree {
-    async fn workflow(&self) -> Result<Option<servo_agent_sdk::WorkflowLook>> {
+    async fn workflow(&self) -> Result<Option<servo_agent_plugin_sdk::WorkflowLook>> {
         let run = lock(&self.run).clone();
-        Ok(Some(servo_agent_sdk::WorkflowLook::new(run)))
+        Ok(Some(servo_agent_plugin_sdk::WorkflowLook::new(run)))
     }
 
     async fn stop_workflow(&self) -> Result<bool> {
@@ -663,7 +663,7 @@ impl SessionDriver for FakeTree {
         Err(Error::Other("this session takes no tasks".into()))
     }
 
-    async fn send(&self, input: servo_agent_sdk::Input) -> Result<TurnId> {
+    async fn send(&self, input: servo_agent_plugin_sdk::Input) -> Result<TurnId> {
         if let Some(why) = &*lock(&self.refuses) {
             return Err(Error::Invalid(why.clone()));
         }
@@ -693,7 +693,7 @@ impl SessionDriver for FakeTree {
         Ok(TurnId::new("turn"))
     }
 
-    async fn steer(&self, input: servo_agent_sdk::Input) -> Result<Delivery> {
+    async fn steer(&self, input: servo_agent_plugin_sdk::Input) -> Result<Delivery> {
         self.hears(format!("steer {}", input.text)).await?;
         if !*self.turn.borrow() {
             return self.send(input).await.map(Delivery::Queued);
@@ -769,7 +769,7 @@ impl SessionDriver for FakeTree {
         Ok(Box::pin(futures::stream::iter(replayed).chain(live)))
     }
 
-    async fn take_queued(&self, id: &QueueId) -> Result<servo_agent_sdk::Input> {
+    async fn take_queued(&self, id: &QueueId) -> Result<servo_agent_plugin_sdk::Input> {
         self.hears(format!("take {id}")).await?;
         self.withdraws(id, Withdrawal::Taken)
     }
@@ -846,14 +846,14 @@ impl SessionDriver for FakeTree {
         Err(Error::Other("this session stays on its model".into()))
     }
 
-    async fn reload(&self) -> Result<servo_agent_sdk::ReloadReport> {
+    async fn reload(&self) -> Result<servo_agent_plugin_sdk::ReloadReport> {
         if lock(&self.offers).is_empty() {
             return Err(Error::Other("this session cannot be reloaded".into()));
         }
         let hash = "a".repeat(64);
-        Ok(servo_agent_sdk::ReloadReport::new(
-            servo_agent_sdk::Sha256Hex::new(hash.clone()),
-            servo_agent_sdk::BlobRef::new(format!("sha256:{hash}")),
+        Ok(servo_agent_plugin_sdk::ReloadReport::new(
+            servo_agent_plugin_sdk::Sha256Hex::new(hash.clone()),
+            servo_agent_plugin_sdk::BlobRef::new(format!("sha256:{hash}")),
         ))
     }
 }

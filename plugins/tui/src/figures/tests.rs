@@ -1,5 +1,5 @@
-use servo_agent_sdk::protocol::{CommittedPayload, MsgId, TurnId, TurnReason};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{CommittedPayload, MsgId, TurnId, TurnReason};
+use servo_agent_plugin_sdk::{
     ChangeSet, ChangeStatus, ChangedFile, Presentation, Row, RowEntry, RowTemplate, Rows,
     SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind, SpendingReport, SpendingSession,
 };
@@ -164,7 +164,7 @@ async fn another_session_starts_with_no_figures() {
 }
 
 /// The events of the turn `t<at>`, which answers the message `m<at>`.
-fn turn(at: u64) -> [servo_agent_sdk::Event; 3] {
+fn turn(at: u64) -> [servo_agent_plugin_sdk::Event; 3] {
     let id = TurnId::from(format!("t{at}"));
     [
         said(at, "Go on"),

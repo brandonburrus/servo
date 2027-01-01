@@ -13,8 +13,8 @@ use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
-use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::{
     PageAct, PageAction, PageAnswer, PageChoice, PageCode, PagePreview, PageQuestion,
     PromptAdornmentSpan,
 };

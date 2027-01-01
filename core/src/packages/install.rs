@@ -10,7 +10,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use nix::fcntl::{Flock, FlockArg};
 use serde_json::{Map, Value};
-use servo_agent_sdk::Sha256Hex;
+use servo_agent_plugin_sdk::Sha256Hex;
 
 use super::contents::{self, Contents};
 use super::files::{self, Findings, Fingerprint};

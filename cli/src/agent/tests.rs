@@ -1,4 +1,4 @@
-use servo_agent_sdk::AgentWorktree;
+use servo_agent_plugin_sdk::AgentWorktree;
 
 use super::*;
 

@@ -8,7 +8,7 @@
 
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::TranscriptVerbosity;
+use servo_agent_plugin_sdk::TranscriptVerbosity;
 
 use crate::app::{App, Block, BlocksRef, group_start_at, groupable};
 

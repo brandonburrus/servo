@@ -2,7 +2,7 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use servo_agent_core::EventSink;
-use servo_agent_sdk::{CommittedPayload, Event};
+use servo_agent_plugin_sdk::{CommittedPayload, Event};
 
 use super::RelaySink;
 

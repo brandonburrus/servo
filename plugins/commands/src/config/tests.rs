@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
-use servo_agent_sdk::palette::Theme;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Theme;
+use servo_agent_plugin_sdk::{
     ConfigAdmin, ConfigApply, ConfigSetting, ConfigSettingKind, CreateOpts, EndReason, ListFilter,
     PageAnswer, PriceTable, ResumeOpts, SessionSurfaces, Sessions, ThemeAdmin, ThemeList,
 };
@@ -78,22 +78,25 @@ impl ConfigManager {
 
 #[async_trait]
 impl Sessions for ConfigManager {
-    async fn create(&self, _: CreateOpts) -> Result<servo_agent_sdk::Opened> {
+    async fn create(&self, _: CreateOpts) -> Result<servo_agent_plugin_sdk::Opened> {
         Err(Error::Other("this manager opens nothing".into()))
     }
 
-    async fn resume(&self, _: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+    async fn resume(&self, _: ResumeOpts) -> Result<servo_agent_plugin_sdk::Opened> {
         Err(Error::Other("this manager resumes nothing".into()))
     }
 
-    async fn list(&self, _: ListFilter) -> Result<servo_agent_sdk::Listing> {
-        Ok(servo_agent_sdk::Listing::default())
+    async fn list(&self, _: ListFilter) -> Result<servo_agent_plugin_sdk::Listing> {
+        Ok(servo_agent_plugin_sdk::Listing::default())
     }
 
     async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         Ok(())
     }
-    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+    async fn fork(
+        &self,
+        _opts: servo_agent_plugin_sdk::ForkOpts,
+    ) -> Result<servo_agent_plugin_sdk::Forked> {
         Err(Error::Invalid("this manager cannot fork".to_owned()))
     }
 }

@@ -2,7 +2,9 @@
 //! that order.
 
 use proptest::prelude::*;
-use servo_agent_sdk::{ConfiguredHook, HookOutcome, HookPayload, HookPoint, QueueId, WatchFrom};
+use servo_agent_plugin_sdk::{
+    ConfiguredHook, HookOutcome, HookPayload, HookPoint, QueueId, WatchFrom,
+};
 
 use super::*;
 use crate::StoredLog;
@@ -57,7 +59,7 @@ impl Provider for Paced {
         "test"
     }
 
-    fn encode(&self, _: &ModelRequest) -> servo_agent_sdk::Result<WireRequest> {
+    fn encode(&self, _: &ModelRequest) -> servo_agent_plugin_sdk::Result<WireRequest> {
         Ok(WireRequest::new(Vec::new()))
     }
 
@@ -69,7 +71,9 @@ impl Provider for Paced {
         &self,
         _: WireRequest,
         _: CancellationToken,
-    ) -> servo_agent_sdk::Result<BoxStream<'static, servo_agent_sdk::Result<ModelDelta>>> {
+    ) -> servo_agent_plugin_sdk::Result<
+        BoxStream<'static, servo_agent_plugin_sdk::Result<ModelDelta>>,
+    > {
         let reply = Arc::clone(&self.reply);
         let words = async move {
             reply.notified().await;
@@ -102,8 +106,8 @@ impl ConfiguredHook for Paced {
     async fn call(
         &self,
         _: HookPayload,
-        _: &servo_agent_sdk::HandlerCtx,
-    ) -> servo_agent_sdk::Result<HookOutcome> {
+        _: &servo_agent_plugin_sdk::HandlerCtx,
+    ) -> servo_agent_plugin_sdk::Result<HookOutcome> {
         self.done.notified().await;
         Ok(HookOutcome::Continue)
     }
@@ -120,12 +124,14 @@ impl Process {
     fn open(log: Vec<Event>) -> Self {
         let paced = Arc::new(Paced::default());
         let hook = Arc::clone(&paced) as Arc<dyn ConfiguredHook>;
-        let hooks = vec![servo_agent_sdk::RegisteredHook::configured("slow", hook)];
+        let hooks = vec![servo_agent_plugin_sdk::RegisteredHook::configured(
+            "slow", hook,
+        )];
         let cwd = std::env::temp_dir();
         let settings = settings(&cwd, &Arc::default(), Default::default(), hooks);
         let prompt = futures::FutureExt::now_or_never(crate::prompt::render(
             &PromptEnv::new("linux", "x86_64", "."),
-            &servo_agent_sdk::Contributions::default(),
+            &servo_agent_plugin_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
         ))

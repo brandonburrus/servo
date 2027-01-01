@@ -7,8 +7,8 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
-use servo_agent_sdk::changes::AROUND;
-use servo_agent_sdk::{AgentInfo, ChangeSet, ChangeView, Error, Result, SessionHandle};
+use servo_agent_plugin_sdk::changes::AROUND;
+use servo_agent_plugin_sdk::{AgentInfo, ChangeSet, ChangeView, Error, Result, SessionHandle};
 
 use super::comments::{Check, Checked, look_for};
 use crate::app::App;

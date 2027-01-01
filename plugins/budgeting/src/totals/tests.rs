@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 
-use servo_agent_sdk::protocol::{CallId, Message, OutputAnnotation, ToolDefinition, Usage};
-use servo_agent_sdk::{PriceCatalog, PriceTable, Pricing, Rates, Tier};
+use servo_agent_plugin_sdk::protocol::{CallId, Message, OutputAnnotation, ToolDefinition, Usage};
+use servo_agent_plugin_sdk::{PriceCatalog, PriceTable, Pricing, Rates, Tier};
 
 use super::*;
 use crate::ledger::{Ledger, RequestRecord};
-use servo_agent_sdk::protocol::{ReqId, TurnId};
+use servo_agent_plugin_sdk::protocol::{ReqId, TurnId};
 
 fn usage(input_tokens: u64, output_tokens: u64) -> Usage {
     Usage::new(input_tokens, output_tokens, None, None)
@@ -600,7 +600,7 @@ fn the_estimate_is_a_quarter_of_the_prompt_messages_and_tool_bytes() {
         serde_json::Map::new(),
         None,
         false,
-        servo_agent_sdk::Media::default(),
+        servo_agent_plugin_sdk::Media::default(),
     );
     let bytes = 400
         + serde_json::to_string(&request.messages[0]).unwrap().len()
@@ -629,7 +629,7 @@ fn a_results_annotations_are_not_estimated_as_input() {
             serde_json::Map::new(),
             None,
             false,
-            servo_agent_sdk::Media::default(),
+            servo_agent_plugin_sdk::Media::default(),
         )
     };
     let noted = OutputAnnotation::new("attached", serde_json::json!("a".repeat(4_000)));
@@ -649,7 +649,7 @@ fn a_request_with_nothing_in_it_is_a_tiny_estimate_and_more_text_is_a_bigger_one
         serde_json::Map::new(),
         None,
         false,
-        servo_agent_sdk::Media::default(),
+        servo_agent_plugin_sdk::Media::default(),
     );
     let empty = estimate_input_tokens(&request);
     request.messages.push(Message::user("x".repeat(4_000)));

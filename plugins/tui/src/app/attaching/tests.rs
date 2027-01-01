@@ -122,7 +122,7 @@ fn a_place_that_is_deleted_or_cleared_is_not_read_for_any_more() {
 #[test]
 fn an_undo_finds_the_image_where_its_place_was() {
     let mut app = app();
-    app.edit_as(servo_agent_sdk::EditingMode::Vim);
+    app.edit_as(servo_agent_plugin_sdk::EditingMode::Vim);
     types(&mut app, "one ");
     presses(&mut app, KeyCode::Esc, KeyModifiers::NONE);
     types(&mut app, "A");
@@ -186,7 +186,7 @@ fn a_paste_that_was_typed_into_stays_text() {
 #[test]
 fn a_line_that_is_full_refuses_the_next_file() {
     let large = |fill: u8| {
-        let mut bytes = vec![fill; servo_agent_sdk::MAX_ATTACHMENT_BYTES];
+        let mut bytes = vec![fill; servo_agent_plugin_sdk::MAX_ATTACHMENT_BYTES];
         bytes[..PNG.len()].copy_from_slice(PNG);
         Attachment::new(&format!("{fill}.png"), bytes)
     };

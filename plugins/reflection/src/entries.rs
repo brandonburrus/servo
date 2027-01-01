@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use servo_agent_sdk::helpers::front_matter;
+use servo_agent_plugin_sdk::helpers::front_matter;
 
 /// One item, or one paragraph.
 #[derive(Clone, Debug, PartialEq, Eq)]

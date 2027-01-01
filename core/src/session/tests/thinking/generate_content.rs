@@ -13,7 +13,7 @@ fn session(attempts: impl IntoIterator<Item = Attempt>) -> Run {
         .expect("builds");
     let mut run = Run::encoded_by("generate_content", encoder, attempts);
     run.session
-        .set_context_policy(Arc::new(servo_agent_sdk::EditContextPolicy));
+        .set_context_policy(Arc::new(servo_agent_plugin_sdk::EditContextPolicy));
     run
 }
 
@@ -133,7 +133,7 @@ async fn a_context_drop_in_the_middle_of_a_turn_keeps_the_signatures_that_are_le
     };
     run.session.settings.hooks = vec![pointed(
         "drops",
-        servo_agent_sdk::HookPoint::ToolBefore,
+        servo_agent_plugin_sdk::HookPoint::ToolBefore,
         drops,
     )];
     run.session.hooks = crate::session::chain_for(

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use servo_agent_sdk::{Confinement, RunLimits, SpawnSpec};
+use servo_agent_plugin_sdk::{Confinement, RunLimits, SpawnSpec};
 
 use crate::permissions::hardened_git_env;
 

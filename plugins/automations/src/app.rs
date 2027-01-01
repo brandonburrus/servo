@@ -4,13 +4,13 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use jiff::{Timestamp, ZonedDateTime};
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     AutomationDay, AutomationDetail, AutomationFound, AutomationLimits, AutomationOffer,
     AutomationOutcome, AutomationRan, AutomationScript, AutomationStart, AutomationTrial,
     AutomationTrigger, AutomationTurnedOn, AutomationWork, OwnAutomation, OwnAutomationState,
     OwnAutomations,
 };
-use servo_agent_sdk::{QuestionSection, SessionId, shown_path};
+use servo_agent_plugin_sdk::{QuestionSection, SessionId, shown_path};
 use sha2::{Digest as _, Sha256};
 
 use crate::check::script::{self, Script};

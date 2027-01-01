@@ -29,7 +29,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nix::fcntl::{Flock, FlockArg};
-use servo_agent_sdk::RUN_DIR;
+use servo_agent_plugin_sdk::RUN_DIR;
 
 use super::{lock_at, temp_beside, temp_target};
 use crate::durable;

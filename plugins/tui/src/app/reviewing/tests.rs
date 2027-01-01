@@ -1,5 +1,5 @@
-use servo_agent_sdk::protocol::ExecOutcome;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::ExecOutcome;
+use servo_agent_plugin_sdk::{
     ApprovalBy, CommittedPayload, PermissionCause, PermissionDecision, PermissionItem,
     PermissionMode, PermissionVerdict, ReviewContext,
 };

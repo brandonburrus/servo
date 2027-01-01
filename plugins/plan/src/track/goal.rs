@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::PlanState;
-use servo_agent_sdk::{PlanGoal, PlanGoals, PlanProgress, SessionOps};
+use servo_agent_plugin_sdk::protocol::PlanState;
+use servo_agent_plugin_sdk::{PlanGoal, PlanGoals, PlanProgress, SessionOps};
 
 use super::{Said, Track, lock};
 use crate::review::{CHECK, COST, GoalOffer, TURNS};

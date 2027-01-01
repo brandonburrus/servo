@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use servo_agent_sdk::SessionId;
+use servo_agent_plugin_sdk::SessionId;
 use tempfile::TempDir;
 
 use super::*;

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use servo_agent_sdk::{FinishReason, Provider, ReplyEnd};
+use servo_agent_plugin_sdk::{FinishReason, Provider, ReplyEnd};
 
 use super::*;
 use crate::config::ReasoningProfile;
@@ -52,7 +52,7 @@ async fn an_answer_says_what_it_cost_and_is_kept_without_a_session() {
     assert!(!sent.contains("sk-secret"), "{sent}");
     let format = &asked[0].params["response_format"];
     assert_eq!(format["json_schema"]["schema"]["type"], "object");
-    let kept = servo_agent_sdk::kept::read(home.path()).expect("the reports");
+    let kept = servo_agent_plugin_sdk::kept::read(home.path()).expect("the reports");
     let [kept] = &kept.usage[..] else {
         panic!("one record: {kept:?}");
     };

@@ -12,7 +12,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
 **Status**: Draft for review · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) · **Decisions**: [ADR-0005](../adr/0005-process-per-session.md)
 
-All wire types live in `servo-agent-sdk` (MIT), under the `servo_agent_sdk::protocol` module and re-exported at the crate root. JSON field names are `snake_case`. Ids are ULID strings unless noted. Timestamps are RFC 3339 UTC with millisecond precision.
+All wire types live in `servo-agent-protocol` (MIT), which `servo-agent-plugin-sdk` re-exports at its root and as `servo_agent_plugin_sdk::protocol`. JSON field names are `snake_case`. Ids are ULID strings unless noted. Timestamps are RFC 3339 UTC with millisecond precision.
 
 ## Dispatcher protocol
 
@@ -295,7 +295,7 @@ The default view (`identity` policy) builds the request messages in log order:
 | `session.moved` | One developer message saying which folder the session left and which it has, ahead of the next `user.message` or `developer.message`. With `fork`, it goes on with [what a fork is told](fork-worktrees.md#what-the-fork-is-told) |
 
 Text the fold puts in a message, snapshot, warning, or error, and a session's
-title in the index, is passed through `servo_agent_sdk::display_safe`:
+title in the index, is passed through `servo_agent_plugin_sdk::display_safe`:
 terminal escape sequences, control characters other than
 newline and tab, and the bidirectional formatting characters
 U+202A–U+202E and U+2066–U+2069 are left out. The log keeps the recorded values;
@@ -311,7 +311,7 @@ The system message is the session's current system prompt: from the latest of `s
 ## Session connection
 
 A surface in another process drives a session over a Unix socket. `servo_agent_core::connection` holds
-both ends (`Server`, `Client`), and `servo_agent_sdk::protocol::connection` the types, each of which names
+both ends (`Server`, `Client`), and `servo_agent_protocol::connection` the types, each of which names
 its method and its answer. The host of each interactive session opens such a socket.
 Why it works this way is in [detached sessions](detached-sessions.md#the-connection).
 
@@ -562,7 +562,7 @@ stdin/stdout. The plugin's stderr goes to `~/.servo/logs`.
 
 The parameters of `hook.call`, and the parameters and results of the last eight
 methods, exist as data types with their method-name constants in
-`sdk/src/protocol/plugin_host.rs`; each of the eight takes a `session_id` beside
+`protocol/src/plugin_host.rs`; each of the eight takes a `session_id` beside
 what is listed. The session connection carries the four `ui.*` ones, and no transport
 carries the rest.
 

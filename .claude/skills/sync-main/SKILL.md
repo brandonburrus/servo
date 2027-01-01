@@ -45,8 +45,8 @@ Read what each side meant (`git log --oneline HEAD..origin/main -- <file>`) befo
 | `spec/adr/index.md` | Take `main`'s side: `git checkout --theirs spec/adr/index.md`. The rows are gone, and the header of each ADR holds what they said |
 | `spec/ROADMAP.md` | Take `main`'s side of the tables, which are gone. Merge the prose by hand |
 | Config reference tables, `docs/public/config.json` | Take either side, then `task docs:config` |
-| `sdk/` schema snapshots | Take either side, then `UPDATE_SCHEMA_SNAPSHOTS=1 cargo test -p servo-agent-sdk --features schema --test schema_snapshot` |
-| `sdk/src/lib.rs`, `core/src/lib.rs` | A new module is `mod x; pub use x::*;`, and a new type of an existing module needs no line there |
+| `protocol/` schema snapshots | Take either side, then `UPDATE_SCHEMA_SNAPSHOTS=1 cargo test -p servo-agent-protocol --features schema --test schema_snapshot` |
+| `protocol/src/lib.rs`, `plugin-sdk/src/lib.rs`, `core/src/lib.rs` | A new module is `mod x; pub use x::*;`, and a new type of an existing module needs no line there |
 | `Cargo.lock` | `git checkout --theirs Cargo.lock` (`main`'s, in a merge), then `cargo check --workspace` adds the branch's entries |
 | `insta` snapshots | Resolve the code first, rerun the test, and review with `task snap` |
 | A feature moved to `spec/roadmap/delivered/` | Keep the move, and carry over edits the other side made to the block in `open/` |
@@ -57,7 +57,7 @@ Git merges two different files numbered `0081` without a word, so check even aft
 
 - **ADR number:** `ls spec/adr | cut -c1-4 | grep '^[0-9]' | uniq -d` must print nothing. `task spec:check` refuses a duplicate too. To renumber the branch's ADR, change the file name, `title`, heading, the **Amended by** header of each ADR it amends, and every `ADR-00NN` and link the branch added. Search the code comments too.
 - **`F` and `S` IDs:** `task spec:check` names a duplicate. `task spec:roadmap` prints no free ones while a duplicate is left, so use the command under "Take an ID" in the `edit-spec` skill, which also gives ADR numbers. Fix the IDs in commit-bound text as well: specs, the log, code comments, and the pull request.
-- **`EVENT_SCHEMA_VERSION`** (`sdk/src/protocol/event.rs`) **and `API_VERSION`** (`sdk/src/manifest.rs`): if both sides raised one, the branch takes the next value, and its tests, specs, and upgrade path say so.
+- **`EVENT_SCHEMA_VERSION`** (`protocol/src/event.rs`) **and `API_VERSION`** (`plugin-sdk/src/manifest.rs`): if both sides raised one, the branch takes the next value, and its tests, specs, and upgrade path say so.
 - **`/help` height:** a slash command from each side can push rows off the 24-row terminal in `testing/e2e/tests/tui.rs`.
 
 ### 4. Verify and commit

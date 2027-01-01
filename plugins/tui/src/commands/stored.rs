@@ -6,8 +6,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use servo_agent_sdk::resume;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::resume;
+use servo_agent_plugin_sdk::{
     Completion, Deletion, Error, ExportFormat, ExportRequest, FrontendServices, NoticeKind, Result,
     SessionHandle, SessionId, SessionLibrary, SessionMeta,
 };

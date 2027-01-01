@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Command, CommandIo, CommandSpec, Invocation, PermissionVerdict, Result as SdkResult,
 };
 

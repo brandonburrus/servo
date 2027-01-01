@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
-use servo_agent_sdk::palette::{Palette, Theme};
+use servo_agent_plugin_sdk::palette::{Palette, Theme};
 
 use super::*;
 

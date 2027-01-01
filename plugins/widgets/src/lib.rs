@@ -31,7 +31,7 @@ mod words;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SlashCommandOptions, WidgetHost,
     Widgets,
 };

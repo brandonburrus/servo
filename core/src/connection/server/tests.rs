@@ -3,9 +3,9 @@ use std::task::{Context, Poll};
 
 use async_trait::async_trait;
 use futures::stream;
-use servo_agent_sdk::protocol::connection::{AGENT_CALLS, CALLS};
-use servo_agent_sdk::testing::{FakeManager, FakeSession};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::{AGENT_CALLS, CALLS};
+use servo_agent_plugin_sdk::testing::{FakeManager, FakeSession};
+use servo_agent_plugin_sdk::{
     CallId, ChildSpec, ConfigApplied, CreateOpts, Event, ModelInfo, QueueId, ReloadReport,
     SessionDriver, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions, Spawned,
     TransientPayload, TurnId, TurnOutcome,

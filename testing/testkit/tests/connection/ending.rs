@@ -1,7 +1,7 @@
 //! How a session is ended by whoever keeps it: between two messages, or after the turn that
 //! runs.
 
-use servo_agent_sdk::{Input, PermissionAnswer, PermissionDecision, SessionDriver as _};
+use servo_agent_plugin_sdk::{Input, PermissionAnswer, PermissionDecision, SessionDriver as _};
 
 use super::permissions::asking;
 use super::remote::{eventually, joined};

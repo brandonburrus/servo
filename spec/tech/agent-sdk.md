@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Building agents in code
-description: "The part of servo-agent-sdk that lets a developer build their own agents, in Rust today and in TypeScript and Python later: Agent and AgentLoop, what bash can reach in each, opt-in memory, jobs, and subagents, the developer's own tools, and what servo rpc gains for it."
+description: "servo-agent-sdk, with which developers build their own agents, in Rust today and in TypeScript and Python later: Agent and AgentLoop, what bash can reach in each, opt-in memory, jobs, and subagents, the developer's own tools, and what servo rpc gains for it."
 tags: [spec, tech, sdk, protocol, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
@@ -20,14 +20,14 @@ the developer's program  <-- servo rpc on stdin and stdout -->  servo  <-->  a h
    its tools run here                                                         the loop and bash
 ```
 
-- **The SDK starts the `servo` program** and speaks [`servo rpc`](rpc.md) to it. The loop is in `servo-agent-core`, which depends on the SDK, so the
-  SDK cannot contain it.
-- **In Rust it is the feature `agent`** of the crate `servo-agent-sdk`, which is off by default. There is no new crate.
+- **The SDK starts the `servo` program** and speaks [`servo rpc`](rpc.md) to it. The loop is in
+  `servo-agent-core`, which is FSL, so the MIT crate does not contain it.
+- **In Rust it is the crate `servo-agent-sdk`**, which has nothing else in it. What a plugin is written against is `servo-agent-plugin-sdk` ([ADR-0179](../adr/0179-three-crates-where-the-sdk-was-one.md)).
 - **The packages for TypeScript and Python carry the program inside** and are called `servo-agent-sdk` too. The Rust crate looks for an
   installed `servo`, or takes a path.
 - **The order is Rust, TypeScript, Python.**
 
-What is said below of TypeScript and Python is planned. The guide for developers is [Programmatic Agents](https://getservo.dev/reference/programmatic-agents/), and the Rust types are in `sdk/src/agent/`. What Servo does with a
+What is said below of TypeScript and Python is planned. The guide for developers is [Programmatic Agents](https://getservo.dev/reference/programmatic-agents/), and the Rust types are in `sdk/src/`. What Servo does with a
 description is in `cli/src/described.rs`.
 
 ## Two types

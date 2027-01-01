@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AttentionKind, CreateOpts, Deleted, Deletion, EndReason, Ended, Error, Event, ExportFormat,
     ExportRequest, ForkOpts, Forked, FoundKind, FoundLine, FoundSession, HistoryPage, Input,
     ListFilter, Listing, NewSession, Opened, Preview, Result, ResumeOpts, RunningSession,
@@ -31,7 +31,7 @@ pub(crate) struct FakeLibrary {
     pub(crate) goes: Mutex<Option<Deletion>>,
     pub(crate) left: Mutex<Vec<String>>,
     /// The worktrees a hook keeps.
-    pub(crate) hooked: Mutex<Vec<servo_agent_sdk::Kept>>,
+    pub(crate) hooked: Mutex<Vec<servo_agent_plugin_sdk::Kept>>,
     /// The ones that run and can be looked at, and the logs of the ones that do not.
     pub(crate) trees: Mutex<HashMap<SessionId, Arc<FakeTree>>>,
     pub(crate) logs: Mutex<HashMap<SessionId, Vec<Event>>>,

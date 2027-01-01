@@ -4,8 +4,8 @@ use std::pin::Pin;
 use std::sync::Mutex;
 use std::task::{Context, Poll};
 
-use servo_agent_sdk::testing::FakeSession;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::testing::FakeSession;
+use servo_agent_plugin_sdk::{
     Audience, BrowserDone, BrowserSurface, Command, CommandEffect, CommandIo, Error, HostContext,
     Invocation, Picture, PictureHost, RunBrowser, SessionOps, ShownPicture,
 };

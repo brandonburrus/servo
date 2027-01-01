@@ -18,8 +18,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use servo_agent_sdk::helpers::files as private;
-use servo_agent_sdk::{PriceCatalog, Pricing, Rates, ReasoningEcho, ReasoningEffort};
+use servo_agent_plugin_sdk::helpers::files as private;
+use servo_agent_plugin_sdk::{PriceCatalog, Pricing, Rates, ReasoningEcho, ReasoningEffort};
 
 use super::files::replace_cache;
 use super::source::published_level;

@@ -217,7 +217,7 @@ pub(super) fn check_project_env_allow(
                         .is_some_and(|allowed| prefix.starts_with(allowed))
                 })
             } else {
-                servo_agent_sdk::env_allowed(&pattern, effective)
+                servo_agent_plugin_sdk::env_allowed(&pattern, effective)
             };
             if !covered {
                 return Err(ConfigError::file(

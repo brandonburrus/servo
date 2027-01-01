@@ -2,7 +2,7 @@ use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use servo_agent_sdk::{PastPart, PastSession, PastText, SlashCommand as _};
+use servo_agent_plugin_sdk::{PastPart, PastSession, PastText, SlashCommand as _};
 
 use super::*;
 use crate::settings::Change;
@@ -155,13 +155,13 @@ async fn the_second_time_it_becomes_a_skill_that_the_owner_accepts() {
 
     let pages = screen.shown.pages.lock().unwrap();
     assert!(drawn(&pages[0]).contains("- add-field: new skill"));
-    let servo_agent_sdk::PageContent::Browser { browser, sheets } = &pages[0].content else {
+    let servo_agent_plugin_sdk::PageContent::Browser { browser, sheets } = &pages[0].content else {
         panic!("it has rows");
     };
     let actions = browser.rows[1].actions.iter();
     let actions: Vec<&str> = actions.map(|action| &*action.id).collect();
     assert_eq!(actions, ["accept", "review", "decline", "open"]);
-    let page = lines(sheets.read(1, servo_agent_sdk::Sheet::Details)).join("\n");
+    let page = lines(sheets.read(1, servo_agent_plugin_sdk::Sheet::Details)).join("\n");
     for says in [
         "+name: add-field",
         "Add a field to a wire type, on ",

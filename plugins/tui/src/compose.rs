@@ -9,7 +9,7 @@
 //! Nothing here validates the call: the session runs what it ends up with, and
 //! this only draws it.
 
-use servo_agent_sdk::{CallId, Composing, ToolCallDelta};
+use servo_agent_plugin_sdk::{CallId, Composing, ToolCallDelta};
 
 /// One call of the round in flight, and the row it is being drawn on.
 #[derive(Clone, Debug)]

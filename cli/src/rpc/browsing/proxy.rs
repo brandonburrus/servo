@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::sync::Weak;
 use std::time::Duration;
 
-use servo_agent_sdk::HostPort;
+use servo_agent_plugin_sdk::HostPort;
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, copy,
     copy_bidirectional, split,

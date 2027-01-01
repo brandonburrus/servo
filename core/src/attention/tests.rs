@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentSent, AgentState, ApprovalPolicy, ApprovalReport, AttentionKind, BackgroundProcesses,
     BackgroundWake, ChildSpec, Delivery, EndReason, Event, EventPayload, Input, OwnerNeed, QueueId,
     ReportedAgent, SpendLimits, Standing, StatusContribution, StopKind, StoppedBy,
@@ -108,7 +108,7 @@ impl Top {
     }
 
     /// Tell an agent something as a person at the surface does.
-    async fn say(&self, id: &str, message: &str) -> servo_agent_sdk::Result<AgentSent> {
+    async fn say(&self, id: &str, message: &str) -> servo_agent_plugin_sdk::Result<AgentSent> {
         let agent = self.session.agent(id).await.expect("found");
         agent.expect("an agent").send(message).await
     }

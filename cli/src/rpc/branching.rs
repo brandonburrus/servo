@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 use servo_agent_core::host::{HostFiles, HostState};
 use servo_agent_core::{ProjectConfigPolicy, ProjectRoot, SessionStore, TrustStore, is_chat};
-use servo_agent_plugin_worktree::git::{self, Checkout, agent};
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, SwitchBranch, WorktreeRow,
 };
-use servo_agent_sdk::{AgentWorktree, Error, ErrorCode, RpcError, SessionId};
+use servo_agent_plugin_sdk::{AgentWorktree, Error, ErrorCode, RpcError, SessionId};
+use servo_agent_plugin_worktree::git::{self, Checkout, agent};
 
 use super::projecting::{is_at_work, refuse_busy};
 use super::workspaces::{Places, Result, beside, whole};

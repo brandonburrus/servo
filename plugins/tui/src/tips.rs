@@ -13,8 +13,8 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{Logo, NameSign, SubmitWhileRunning};
+use servo_agent_plugin_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::{Logo, NameSign, SubmitWhileRunning};
 
 use crate::app::App;
 use crate::keymap::{Context, KeyAction, Keymap};

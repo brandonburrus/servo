@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CallId, ChildSpec, MemoryNeed, MemoryStore as _, MemoryTouch, OpeningText as _, SessionId,
     SessionMemory, SessionRef, Spawned, memory_touches,
 };

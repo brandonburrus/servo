@@ -1,6 +1,6 @@
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
-use servo_agent_sdk::protocol::{RunOfWorkflow, WorkflowState};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{RunOfWorkflow, WorkflowState};
+use servo_agent_plugin_sdk::{
     AssistantBlock, CommittedPayload, FinishReason, MsgId, ReqId, RunStep, SessionHandle, TurnId,
     TurnReason, Usage, WorkflowEntries, WorkflowLimits, WorkflowStepKind, WorkflowStepState,
 };
@@ -748,7 +748,7 @@ async fn an_open_conversation_scrolls_folds_and_takes_a_paste() {
 async fn a_conversation_has_vim_editing_and_the_prompts_register() {
     let tree = talking();
     let mut app = App::new("test/model".to_owned(), History::at(None));
-    app.edit_as(servo_agent_sdk::EditingMode::Vim);
+    app.edit_as(servo_agent_plugin_sdk::EditingMode::Vim);
     for ch in "from the prompt".chars() {
         app.key(KeyEvent::from(KeyCode::Char(ch)));
     }
@@ -977,7 +977,7 @@ async fn a_question_from_the_session_comes_before_the_screen() {
     let mut surface = Surface::over(&tree()).await;
     surface.press(KeyCode::Down);
     surface.app.question = Some(crate::app::Question::new(
-        servo_agent_sdk::QuestionId::new("q"),
+        servo_agent_plugin_sdk::QuestionId::new("q"),
         "Which branch?".to_owned(),
         None,
         Vec::new(),
@@ -1071,7 +1071,7 @@ async fn a_command_shows_an_agent_over_its_page() {
     surface.app.show_modal(crate::app::modal::Shown::Page {
         id: crate::app::modal::PageId::next(),
         pager: Box::new(Pager::new(
-            servo_agent_sdk::Page::text("Under", "the page"),
+            servo_agent_plugin_sdk::Page::text("Under", "the page"),
             24,
         )),
         heard,

@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use jiff::ZonedDateTime;
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{Role, RunItem};
+use servo_agent_plugin_sdk::{Role, RunItem};
 
 use crate::check::script::Scripts;
 use crate::check::{Around, Check, Source, Tried, try_out};

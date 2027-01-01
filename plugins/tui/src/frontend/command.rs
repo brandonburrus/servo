@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::task::Poll;
 
 use futures::FutureExt;
-use servo_agent_sdk::{FrontendServices, Placed, Result, SessionHandle};
+use servo_agent_plugin_sdk::{FrontendServices, Placed, Result, SessionHandle};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::time::Instant;

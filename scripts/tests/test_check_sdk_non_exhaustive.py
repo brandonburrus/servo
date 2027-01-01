@@ -39,13 +39,13 @@ class NonExhaustiveTest(unittest.TestCase):
         source = "#[derive(Clone)]\npub struct Open {\n    pub id: String,\n}\n"
         self.assertEqual(
             self.run_case(source),
-            ["sdk/src/lib.rs:2: pub struct Open has public fields and no #[non_exhaustive]"],
+            ["protocol/src/lib.rs:2: pub struct Open has public fields and no #[non_exhaustive]"],
         )
 
     def test_unmarked_enum_is_reported(self) -> None:
         self.assertEqual(
             self.run_case("pub enum Kind { A }\n"),
-            ["sdk/src/lib.rs:1: pub enum Kind has no #[non_exhaustive]"],
+            ["protocol/src/lib.rs:1: pub enum Kind has no #[non_exhaustive]"],
         )
 
     def test_unmarked_tuple_and_generic_structs_are_reported(self) -> None:
@@ -102,17 +102,17 @@ class NonExhaustiveTest(unittest.TestCase):
         self.assertIn("pub enum Real ", reported[0])
 
     def test_an_allowed_type_passes(self) -> None:
-        allow = {"sdk/src/lib.rs::Kind": "closed on purpose"}
+        allow = {"protocol/src/lib.rs::Kind": "closed on purpose"}
         self.assertEqual(self.run_case("pub enum Kind { A }\n", allow), [])
 
     def test_an_allow_entry_that_excuses_nothing_is_reported(self) -> None:
-        allow = {"sdk/src/lib.rs::Gone": "removed", "sdk/src/lib.rs::Open": "since marked"}
+        allow = {"protocol/src/lib.rs::Gone": "removed", "protocol/src/lib.rs::Open": "since marked"}
         source = "#[non_exhaustive]\npub struct Open { pub id: String }\n"
         self.assertEqual(
             self.run_case(source, allow),
             [
-                "allow list entry sdk/src/lib.rs::Gone excuses nothing; remove it",
-                "allow list entry sdk/src/lib.rs::Open excuses nothing; remove it",
+                "allow list entry protocol/src/lib.rs::Gone excuses nothing; remove it",
+                "allow list entry protocol/src/lib.rs::Open excuses nothing; remove it",
             ],
         )
 

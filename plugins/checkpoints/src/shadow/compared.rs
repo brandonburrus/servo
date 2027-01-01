@@ -6,8 +6,8 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 
-use servo_agent_sdk::changes::git::{self as compare, Problem};
-use servo_agent_sdk::{ChangeCause, ChangedFile, FileDiff, TurnId};
+use servo_agent_plugin_sdk::changes::git::{self as compare, Problem};
+use servo_agent_plugin_sdk::{ChangeCause, ChangedFile, FileDiff, TurnId};
 
 use super::{Kind, Row, Shadow, Synced, checkout_line, io_refusal, unix_now};
 use crate::git::Refusal;

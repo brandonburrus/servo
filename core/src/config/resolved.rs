@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{ConfigScope, PermissionMode, PermissionVerdict};
+use servo_agent_plugin_sdk::{ConfigScope, PermissionMode, PermissionVerdict};
 
 use super::edit::collect_leaves;
 use super::env::Variable;

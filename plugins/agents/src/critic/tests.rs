@@ -3,8 +3,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::testing::{FakeAgent, FakeSession};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::testing::{FakeAgent, FakeSession};
+use servo_agent_plugin_sdk::{
     BlobRef, ChangeSet, ChangeStatus, ChangeView, ChangedFile, ChildHandle, CommandDoc,
     CommandFilter, DiffLine, Event, EventStream, FileDiff, HistoryPage, HostContext, Hunk, Input,
     LineCounts, LineSide, ModelInfo, ModelOffers, OfferedModel, OfferedPrice, OffersState,
@@ -406,7 +406,9 @@ async fn it_starts_read_only_with_what_was_asked_answered_and_changed() {
     assert_eq!(spec.instructions.as_deref(), Some(INSTRUCTIONS));
     assert_eq!(spec.limits.requests, Some(20));
     assert!(
-        spec.read_only && spec.workspace == servo_agent_sdk::AgentWorkspace::Given && !spec.fork
+        spec.read_only
+            && spec.workspace == servo_agent_plugin_sdk::AgentWorkspace::Given
+            && !spec.fork
     );
     assert_eq!(
         spec.commands,

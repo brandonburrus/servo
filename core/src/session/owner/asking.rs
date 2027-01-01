@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{CallId, QuestionId, QuestionOutcome, QuestionReply, QuestionRequest};
+use servo_agent_plugin_sdk::{CallId, QuestionId, QuestionOutcome, QuestionReply, QuestionRequest};
 
 use super::super::Ids;
 use super::waiting::Waiting;

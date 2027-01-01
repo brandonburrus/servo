@@ -1,6 +1,6 @@
 //! Finding the entries that could be about a command.
 
-use servo_agent_sdk::{CommandGlob, PermissionVerdict, folded_name};
+use servo_agent_plugin_sdk::{CommandGlob, PermissionVerdict, folded_name};
 
 use super::policy::Policy;
 use crate::config::CommandRule;

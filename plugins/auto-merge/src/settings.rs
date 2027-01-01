@@ -3,7 +3,7 @@
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{Error, NarrowRule, PluginConfig, Result, Role};
+use servo_agent_plugin_sdk::{Error, NarrowRule, PluginConfig, Result, Role};
 
 /// The plugin id, which is also the config entry it is switched off under.
 pub const ID: &str = "auto_merge";

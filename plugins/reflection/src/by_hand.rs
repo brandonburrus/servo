@@ -13,8 +13,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
-use servo_agent_sdk::helpers::front_matter;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::front_matter;
+use servo_agent_plugin_sdk::{
     KnownWorkflow, PastTask, PastWhat, SessionId, WorkflowSources, display_safe,
 };
 

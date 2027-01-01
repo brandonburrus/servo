@@ -1,5 +1,5 @@
 use serde_json::{Map, json};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CallId, ContentPart, FinishReason, Media, ProviderOpaque, ToolCall, ToolDefinition, Usage,
 };
 
@@ -291,7 +291,7 @@ fn a_reply_without_any_provider_data_is_not_marked_for_its_producer() {
 /// another API needs one declared.
 #[test]
 fn chat_completions_sent_thinking_follows_its_declared_echo() {
-    use servo_agent_sdk::{Dialect, ReasoningEcho, ReasoningField};
+    use servo_agent_plugin_sdk::{Dialect, ReasoningEcho, ReasoningField};
     let to = Recipient {
         api: "chat_completions",
         ..TO

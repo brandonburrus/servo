@@ -115,7 +115,7 @@ class PlanTest(unittest.TestCase):
         commands = checker.plan(False, crate, crate, invariants=True)
         self.assertIn(["task", "invariants"], commands)
         self.assertNotIn(["task", "deny"], commands)
-        for path in ("sdk/src/protocol/event.rs", "cli/src/lib.rs", "action/lib/run.py"):
+        for path in ("protocol/src/event.rs", "cli/src/lib.rs", "action/lib/run.py"):
             self.assertTrue(path.startswith(checker.INVARIANT_PATHS), path)
 
     def test_gate_input_still_verifies_the_changed_crates(self) -> None:

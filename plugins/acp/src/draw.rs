@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
-use servo_agent_sdk::view::{
+use servo_agent_plugin_sdk::view::{
     Block, BlockId, BlockKind, BlockPart, BlockState, CommandBlock, CommandOutput, CommandState,
     ViewText,
 };

@@ -2,9 +2,9 @@ use super::*;
 use crate::testing::store::MemoryStore;
 use crate::testing::{Fake, Step, capture, eventually};
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::host::SecretsSlot;
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::host::SecretsSlot;
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::{
     API_VERSION, Command, ConfigScope, Contributions, EndReason, Invocation, SecretsHandle,
     SessionEndAnswer, SessionEndHook, SessionEndInput, SessionId, SessionInfo, SessionStartAnswer,
     SessionStartHook, SessionStartInput, SettingsLayer, Sha256Hex,
@@ -26,8 +26,8 @@ fn layer(scope: ConfigScope, file: &str, servers: Value) -> SettingsLayer {
     )
 }
 
-fn test_host() -> servo_agent_sdk::HostContext {
-    servo_agent_sdk::HostContext::new()
+fn test_host() -> servo_agent_plugin_sdk::HostContext {
+    servo_agent_plugin_sdk::HostContext::new()
         .with_cwd("/session")
         .with_project("/project", true)
         .with_home("/home/me")
@@ -41,7 +41,7 @@ fn user_config(servers: Value) -> PluginConfig {
 }
 
 /// A trusted host that approves every project definition in `layers`.
-fn approving_host(layers: &[SettingsLayer]) -> servo_agent_sdk::HostContext {
+fn approving_host(layers: &[SettingsLayer]) -> servo_agent_plugin_sdk::HostContext {
     let probe = PluginConfig::new(Map::new())
         .with_host(test_host())
         .with_extension(layers.to_vec());
@@ -51,7 +51,7 @@ fn approving_host(layers: &[SettingsLayer]) -> servo_agent_sdk::HostContext {
         .values()
         .filter(|entry| entry.scope == ConfigScope::Project)
         .fold(test_host(), |host, entry| {
-            host.with_approval(servo_agent_sdk::ProjectApproval::new(
+            host.with_approval(servo_agent_plugin_sdk::ProjectApproval::new(
                 "mcp",
                 &entry.def.name,
                 entry.def.definition_sha256(),
@@ -110,7 +110,7 @@ fn start_hook(contributions: &Contributions) -> Arc<dyn SessionStartHook> {
     let found: Vec<_> = contributions
         .hooks()
         .iter()
-        .filter_map(servo_agent_sdk::RegisteredHook::session_start_hook)
+        .filter_map(servo_agent_plugin_sdk::RegisteredHook::session_start_hook)
         .collect();
     assert_eq!(found.len(), 1, "exactly one session start hook");
     found[0].clone()
@@ -120,7 +120,7 @@ fn end_hook(contributions: &Contributions) -> Arc<dyn SessionEndHook> {
     let found: Vec<_> = contributions
         .hooks()
         .iter()
-        .filter_map(servo_agent_sdk::RegisteredHook::session_end_hook)
+        .filter_map(servo_agent_plugin_sdk::RegisteredHook::session_end_hook)
         .collect();
     assert_eq!(found.len(), 1, "exactly one session end hook");
     found[0].clone()

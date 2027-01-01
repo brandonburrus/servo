@@ -4,7 +4,7 @@
 //! Unit tests that only need a deterministic provider belong here rather than in
 //! `servo-agent-e2e`, which pays for a real process and a real filesystem.
 
-pub use servo_agent_sdk::testing::{FakeManager, FakeSession, FakeTurn};
+pub use servo_agent_plugin_sdk::testing::{FakeManager, FakeSession, FakeTurn};
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -13,11 +13,11 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use servo_agent_core::{BlobStore, Emitter, EventSink, sha256_hex};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BlobRef, CallId, Event, EventPayload, FinishReason, ModelDelta, ModelRequest, TextDelta, Usage,
     WireRequest,
 };
-use servo_agent_sdk::{Error, Provider, Result};
+use servo_agent_plugin_sdk::{Error, Provider, Result};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 

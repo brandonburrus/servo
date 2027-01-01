@@ -60,8 +60,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::palette::Theme;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Theme;
+use servo_agent_plugin_sdk::{
     CacheRates, CacheTtl, CommandGlob, CommandLevel, Dialect, EndpointSecrets, FileRule, HostPort,
     NetworkMode, NetworkPolicy, PermissionMode, PermissionModeSource, PermissionVerdict,
     Presentation, PriceCatalog, PriceTable, Pricing, ReasoningEcho, ReasoningEffort, ReviewContext,
@@ -74,7 +74,9 @@ use crate::trust::{
 };
 use files::Origins;
 pub use files::{ConfigEdit, parse_jsonc};
-use servo_agent_sdk::{ApprovalPolicy, ConfigScope, SettingChange, SettingEdit, SettingEditReport};
+use servo_agent_plugin_sdk::{
+    ApprovalPolicy, ConfigScope, SettingChange, SettingEdit, SettingEditReport,
+};
 
 pub use apply::applies;
 pub use backup::{BackupSwitch, Backups};

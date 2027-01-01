@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{GitHubProblem, GitHubReader, GitHubRepository, RunCommit};
+use servo_agent_plugin_sdk::{GitHubProblem, GitHubReader, GitHubRepository, RunCommit};
 
 use super::read;
 use crate::check::{Check, Source};
@@ -507,7 +507,7 @@ async fn a_missing_login_waits_an_hour_and_turns_nothing_off() {
 }
 
 /// The status of a run that is done, and made the commit `id` in its checkout.
-fn made(id: &str, at: &str) -> servo_agent_sdk::RunStatus {
+fn made(id: &str, at: &str) -> servo_agent_plugin_sdk::RunStatus {
     let at = clock(at).timestamp().try_into().expect("a time");
     done("Fixed.", 10_000).with_commits(vec![RunCommit::new(id, at)])
 }

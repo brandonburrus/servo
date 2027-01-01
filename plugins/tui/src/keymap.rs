@@ -16,7 +16,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use servo_agent_sdk::{KeyNames, PageKey};
+use servo_agent_plugin_sdk::{KeyNames, PageKey};
 
 /// The cap the surface draws for the Alt key: a Mac keyboard calls it Option, and a
 /// hint that names a key the reader cannot find on theirs teaches nothing.

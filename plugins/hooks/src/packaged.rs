@@ -11,10 +11,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::packages::{
+use servo_agent_plugin_sdk::packages::{
     Package, PackageDialect, PackageEvent, PackageHook, PackagePiece, PackageProgram, Packages,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ConfiguredHook, Error, HandlerCtx, HookOutcome, HookPayload, HookPoint, HostContext, Result,
     SecretsHandle, helpers,
 };

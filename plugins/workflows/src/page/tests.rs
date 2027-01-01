@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use servo_agent_sdk::{PageAct, PageAnswer, PageContent, SessionHandle, WorkflowState};
+use servo_agent_plugin_sdk::{PageAct, PageAnswer, PageContent, SessionHandle, WorkflowState};
 
 use super::*;
 use crate::live;

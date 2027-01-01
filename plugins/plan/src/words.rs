@@ -1,8 +1,8 @@
 //! What the model reads of a plan, and what the owner reads of it in the conversation.
 
-use servo_agent_sdk::ProjectHold;
-pub(crate) use servo_agent_sdk::helpers::words::line;
-use servo_agent_sdk::protocol::TaskState;
+use servo_agent_plugin_sdk::ProjectHold;
+pub(crate) use servo_agent_plugin_sdk::helpers::words::line;
+use servo_agent_plugin_sdk::protocol::TaskState;
 
 use crate::tasks::{Counts, Tasks};
 

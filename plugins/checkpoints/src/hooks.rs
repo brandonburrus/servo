@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BashArgs, FaultPolicy, RegisteredHook, Result, SessionCtx, SessionEndAnswer, SessionEndHook,
     SessionEndInput, StorageRoom, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolBeforeAnswer,
     ToolBeforeHook, ToolBeforeInput, TurnEndAnswer, TurnEndHook, TurnEndInput, TurnStartAnswer,
@@ -541,8 +541,8 @@ struct Prompt;
 
 #[async_trait]
 impl UserMessageHook for Prompt {
-    fn phase(&self) -> servo_agent_sdk::HookPhase {
-        servo_agent_sdk::HookPhase::Last
+    fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
+        servo_agent_plugin_sdk::HookPhase::Last
     }
 
     fn fault_policy(&self) -> FaultPolicy {
@@ -590,8 +590,8 @@ struct Before(Arc<Shared>);
 impl ToolBeforeHook for Before {
     // After every plugin that may rewrite the call, so the label is the command
     // that runs.
-    fn phase(&self) -> servo_agent_sdk::HookPhase {
-        servo_agent_sdk::HookPhase::Last
+    fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
+        servo_agent_plugin_sdk::HookPhase::Last
     }
 
     fn fault_policy(&self) -> FaultPolicy {
@@ -653,8 +653,8 @@ struct After(Arc<Shared>);
 
 #[async_trait]
 impl ToolAfterHook for After {
-    fn phase(&self) -> servo_agent_sdk::HookPhase {
-        servo_agent_sdk::HookPhase::Last
+    fn phase(&self) -> servo_agent_plugin_sdk::HookPhase {
+        servo_agent_plugin_sdk::HookPhase::Last
     }
 
     async fn call(&self, input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {

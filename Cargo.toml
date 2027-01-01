@@ -35,6 +35,8 @@ members = [
   "plugins/widgets",
   "plugins/workflows",
   "plugins/worktree",
+  "plugin-sdk",
+  "protocol",
   "sdk",
   "testing/e2e",
   "testing/fixture-plugin",
@@ -56,6 +58,8 @@ publish = false
 [workspace.dependencies]
 servo-agent = { path = "cli", version = "0.34.0" }
 servo-agent-core = { path = "core", version = "0.34.0", default-features = false }
+servo-agent-plugin-sdk = { path = "plugin-sdk", version = "0.34.0" }
+servo-agent-protocol = { path = "protocol", version = "0.34.0" }
 servo-agent-sdk = { path = "sdk", version = "0.34.0" }
 servo-agent-testkit = { path = "testing/testkit", version = "0.34.0" }
 servo-agent-tui = { path = "plugins/tui", version = "0.34.0" }
@@ -97,7 +101,7 @@ servo-agent-plugin-worktree = { path = "plugins/worktree", version = "0.34.0" }
 # `serde_json` keeps the order of an object's keys (`preserve_order`), because a model
 # writes a tool's arguments in the order they are declared in. So nothing may count on
 # a JSON object being sorted. Bytes that are hashed, compared, or cached go through
-# `servo_agent_sdk::json::sorted`.
+# `servo_agent_plugin_sdk::json::sorted`.
 # The end-to-end suite's mock model server. The spec names it, and only
 # `servo-agent-e2e` dev-depends on it: nothing the binary builds pulls it in.
 # Plugin traits are `async fn`. A hand-rolled `BoxFuture` in every trait forced

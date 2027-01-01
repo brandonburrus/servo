@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use servo_agent_sdk::{self as sdk, ExitStatus, RunLimits, SessionCtx, SpawnSpec};
+use servo_agent_plugin_sdk::{self as sdk, ExitStatus, RunLimits, SessionCtx, SpawnSpec};
 
 /// How long the owner's check may take.
 const CHECK: Duration = Duration::from_secs(20 * 60);

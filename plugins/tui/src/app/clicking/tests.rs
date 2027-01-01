@@ -1,6 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use servo_agent_sdk::protocol::{QuestionLook, QuestionPage};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{QuestionLook, QuestionPage};
+use servo_agent_plugin_sdk::{
     AskingAgent, CommittedPayload, GrantId, GrantRequest, PermissionAnswer, QuestionId, StreamItem,
 };
 
@@ -357,7 +357,7 @@ fn no_cell_of_the_main_view_faults() {
 fn a_click_is_for_what_was_drawn() {
     let mut app = app();
     let output: StreamItem = event(CommittedPayload::Notice {
-        kind: servo_agent_sdk::NoticeKind::Feedback,
+        kind: servo_agent_plugin_sdk::NoticeKind::Feedback,
         message: "said".to_owned(),
         models: Vec::new(),
     });

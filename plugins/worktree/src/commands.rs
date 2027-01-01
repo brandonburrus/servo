@@ -5,8 +5,8 @@
 //! the session manager, which owns the trust decision a worktree carries; reading
 //! a checkout and switching its branch are plain git, done here.
 
-use servo_agent_sdk::shown_path;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::shown_path;
+use servo_agent_plugin_sdk::{
     CommandActivity, EndReason, NewSession, OpenPage, Page, PageAnswer, PageChoice, PageField,
     PagePart, PageQuestion, StoredSession, SwitchTo, TurnReason, Warning, WorktreeAdmin,
     WorktreeSource,
@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandDoc, Completion, Error, FrontendServices, HookPayload, HostContext, ListFilter,
     NoticeKind, PickItem, Result, SessionControl, SessionHandle, SessionId, Sessions, SlashCommand,
     TurnHold, WorktreeRemoved,

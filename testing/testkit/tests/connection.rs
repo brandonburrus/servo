@@ -61,13 +61,13 @@ use servo_agent_core::{
     Permissions, PermissionsConfig, Prompt, ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT,
     Session, SessionSettings, Shell, ShellSettings, StoredLog, Strangers, render,
 };
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::protocol::connection::{
     ActivityState, Answer, Attach, AttachmentId, CancelSlash, ClientKind, CloseAside, Data,
     DeliveryKind, FindInPage, Hello, History, Interrupt, Leave, ModelPicked, Open, Phase,
     ProviderChosen, ReadData, ReadDetail, ReleaseAttachment, Reload, RunShell, RunSlash, SendInput,
     Set, ShownContent, SlashOutcome, State, SteerInput, Stop, TakeQueued, Welcome,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentInfo, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, AskResult, AutoMerge,
     AutoMergeStarted, AutoMergeStatus, BackgroundProcesses, BackgroundStatus, BackgroundUnverified,
     BackgroundWake, BackgroundWakeListener, BoxStream, Browser, BrowserCell, BrowserRow,
@@ -78,8 +78,8 @@ use servo_agent_sdk::{
     OpenOwnPull, Opened, Page, PagePart, PageRow, PickItem, PickResult, Presentation,
     PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, PromptEnv,
     Provider, QuestionId, QuestionReply, QueueId, QueuedInput, ReadJobLog, ReasoningInfo,
-    RegisteredHook, Result, ResumeOpts, Role, SandboxPosture, SessionCtx, SessionEndAnswer,
-    SessionEndHook, SessionEndInput, SessionHandle, SessionId, SessionJobs, SessionOps, SessionRef,
+    RegisteredHook, Result, ResumeOpts, Role, SessionCtx, SessionEndAnswer, SessionEndHook,
+    SessionEndInput, SessionHandle, SessionId, SessionJobs, SessionOps, SessionRef,
     SessionSurfaces, Sessions, SetAutoMerge, Sheet, SlashCommand, SlashCommandEntry, Spawned,
     StartAutoMerge, StatusContribution, StopAutoMerge, StopJob, StreamItem, SwitchTo, Switched,
     TextDelta, TransientPayload, TurnReason, Warning, WatchFrom, WireRequest,
@@ -262,8 +262,11 @@ impl SessionRef for Hosted {
         Some(vec![self.cwd.join("secrets")])
     }
 
-    fn sandbox(&self) -> Option<SandboxPosture> {
-        Some(SandboxPosture::from_executor(&LocalExecutor::new(), true))
+    fn sandbox(&self) -> Option<servo_agent_plugin_sdk::SandboxPosture> {
+        Some(servo_agent_plugin_sdk::posture_of(
+            &LocalExecutor::new(),
+            true,
+        ))
     }
 
     fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
@@ -361,8 +364,8 @@ struct Owner {
     statuses: Vec<Arc<dyn StatusContribution>>,
     auto_merge: Option<Arc<dyn AutoMerge>>,
     known_jobs: Option<Arc<dyn SessionJobs>>,
-    known_workflows: Option<Arc<dyn servo_agent_sdk::SessionWorkflows>>,
-    widgets: Option<Arc<dyn servo_agent_sdk::Widgets>>,
+    known_workflows: Option<Arc<dyn servo_agent_plugin_sdk::SessionWorkflows>>,
+    widgets: Option<Arc<dyn servo_agent_plugin_sdk::Widgets>>,
 }
 
 impl Owner {
@@ -430,11 +433,14 @@ impl SessionSurfaces for Owner {
     fn workflows(
         &self,
         _: &Arc<dyn SessionHandle>,
-    ) -> Option<Arc<dyn servo_agent_sdk::SessionWorkflows>> {
+    ) -> Option<Arc<dyn servo_agent_plugin_sdk::SessionWorkflows>> {
         self.known_workflows.clone()
     }
 
-    fn widgets(&self, _: &Arc<dyn SessionHandle>) -> Option<Arc<dyn servo_agent_sdk::Widgets>> {
+    fn widgets(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+    ) -> Option<Arc<dyn servo_agent_plugin_sdk::Widgets>> {
         self.widgets.clone()
     }
 }
@@ -488,7 +494,7 @@ struct Contributed {
     commands: Vec<Arc<SlashCommandEntry>>,
     adornments: Vec<Arc<dyn PromptAdornment>>,
     statuses: Vec<Arc<dyn StatusContribution>>,
-    name_sources: Vec<Arc<dyn servo_agent_sdk::NameSource>>,
+    name_sources: Vec<Arc<dyn servo_agent_plugin_sdk::NameSource>>,
     /// What decides the commands, for a session whose owner is asked.
     permissions: Option<PermissionsConfig>,
     config: Option<Arc<dyn ConfigAdmin>>,
@@ -496,16 +502,16 @@ struct Contributed {
     changes: servo_agent_core::ChangeSources,
     accounts: servo_agent_core::SpendingSources,
     /// The MCP servers of its clients, for a host that takes any.
-    given: Option<servo_agent_sdk::GivenServers>,
+    given: Option<servo_agent_plugin_sdk::GivenServers>,
     /// The browser that a client can offer, for a host that takes one.
-    browser: Option<servo_agent_sdk::BrowserLink>,
+    browser: Option<servo_agent_plugin_sdk::BrowserLink>,
     /// What looks after its pull requests.
     auto_merge: Option<Arc<dyn AutoMerge>>,
     /// What knows its background jobs.
     known_jobs: Option<Arc<dyn SessionJobs>>,
-    known_workflows: Option<Arc<dyn servo_agent_sdk::SessionWorkflows>>,
+    known_workflows: Option<Arc<dyn servo_agent_plugin_sdk::SessionWorkflows>>,
     /// What runs the owner's widgets.
-    widgets: Option<Arc<dyn servo_agent_sdk::Widgets>>,
+    widgets: Option<Arc<dyn servo_agent_plugin_sdk::Widgets>>,
 }
 
 impl Host {
@@ -633,8 +639,8 @@ impl Host {
     /// Have something here that keeps the session to its limits.
     fn kept_to_limits(&self) {
         let (cap, prices) = (
-            servo_agent_sdk::SpendCap::default(),
-            servo_agent_sdk::PriceTable::new(),
+            servo_agent_plugin_sdk::SpendCap::default(),
+            servo_agent_plugin_sdk::PriceTable::new(),
         );
         self.tree.configure(&self.session.id(), cap, prices);
     }
@@ -846,7 +852,7 @@ fn settings(cwd: &Path) -> SessionSettings {
 fn prompt(cwd: &Path) -> Prompt {
     futures::FutureExt::now_or_never(render(
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string()),
-        &servo_agent_sdk::Contributions::default(),
+        &servo_agent_plugin_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
     ))
@@ -2094,7 +2100,7 @@ async fn a_client_is_told_when_its_host_speaks_another_protocol() {
         let welcome = serde_json::json!({
             "jsonrpc": "2.0", "id": hello["id"],
             "result": {
-                "protocol": servo_agent_sdk::protocol::connection::PROTOCOL + 1, "version": "0.1.0", "session_id": "old",
+                "protocol": servo_agent_plugin_sdk::protocol::connection::PROTOCOL + 1, "version": "0.1.0", "session_id": "old",
                 "running": {"turn": true, "queued": 1, "jobs": 2},
             },
         });
@@ -2472,14 +2478,14 @@ async fn a_page_gives_the_detail_of_a_row_when_it_is_opened() {
     invalid(detail(shown.page_id, 1).await, "row 1 has nothing");
     invalid(detail(shown.page_id, 9).await, "row 9 has nothing");
     let table = shown.page_id;
-    closing.answer(&servo_agent_sdk::EmptyResult::new());
+    closing.answer(&servo_agent_plugin_sdk::EmptyResult::new());
     let Some(HostSaid::Page(text, closing)) = surface.next().await else {
         panic!("it shows text");
     };
     let detail = |page, row| surface.client.call(ReadDetail::new(page, row));
     invalid(detail(table, 0).await, "is not open");
     invalid(detail(text.page_id, 0).await, "has no rows");
-    closing.answer(&servo_agent_sdk::EmptyResult::new());
+    closing.answer(&servo_agent_plugin_sdk::EmptyResult::new());
     assert_eq!(ended.await.unwrap(), Ok(SlashOutcome::Done));
 }
 
@@ -2541,14 +2547,14 @@ async fn a_page_to_look_through_is_read_and_searched_while_it_is_open() {
     let found = surface.client.call(FindInPage::new(look, "x")).await;
     assert_eq!(found.unwrap().rows, [1]);
 
-    closing.answer(&servo_agent_sdk::EmptyResult::new());
+    closing.answer(&servo_agent_plugin_sdk::EmptyResult::new());
     let Some(HostSaid::Page(text, closing)) = surface.next().await else {
         panic!("it shows text");
     };
     let find = |page| surface.client.call(FindInPage::new(page, "x"));
     invalid(find(look).await, "is not open");
     invalid(find(text.page_id).await, "cannot be searched");
-    closing.answer(&servo_agent_sdk::EmptyResult::new());
+    closing.answer(&servo_agent_plugin_sdk::EmptyResult::new());
     assert_eq!(ended.await.unwrap(), Ok(SlashOutcome::Done));
 }
 
@@ -2811,7 +2817,7 @@ async fn what_plugins_draw_is_told_when_it_changes() {
 /// Looks after pull requests that are only a number, which a merge takes away.
 struct Merges(AtomicU32);
 
-type Steered<T> = std::result::Result<T, servo_agent_sdk::RpcError>;
+type Steered<T> = std::result::Result<T, servo_agent_plugin_sdk::RpcError>;
 
 #[async_trait]
 impl AutoMerge for Merges {
@@ -2845,7 +2851,7 @@ impl AutoMerge for Merges {
 
     async fn go_on(&self, _: Arc<dyn SessionHandle>, _: ContinueAutoMerge) -> Steered<()> {
         let error = Error::Invalid("it is not paused".to_owned());
-        Err(servo_agent_sdk::RpcError::failed(&error))
+        Err(servo_agent_plugin_sdk::RpcError::failed(&error))
     }
 
     async fn open(&self, _: Arc<dyn SessionHandle>, asked: OpenOwnPull) -> Steered<()> {

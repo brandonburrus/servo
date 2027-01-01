@@ -9,8 +9,8 @@ use servo_agent_core::{
     AnswerCheck, AnswerForm, HeldRun, LastReply, Permissions, ProjectConfigPolicy, ResolvedModel,
     ResponseFormat, load_permissions_config,
 };
-use servo_agent_sdk::protocol::{AnswerError, AnswerResult, OnAsk};
-use servo_agent_sdk::{ApprovalPolicy, Error, Event, PermissionVerdict, SpendLimits};
+use servo_agent_plugin_sdk::protocol::{AnswerError, AnswerResult, OnAsk};
+use servo_agent_plugin_sdk::{ApprovalPolicy, Error, Event, PermissionVerdict, SpendLimits};
 
 use super::{Installed, SCHEMA_NAME, effective_approval};
 use crate::answer::AnswerSchema;

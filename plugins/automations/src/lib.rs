@@ -26,7 +26,7 @@ mod words;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result, RunHost,
     SlashCommandOptions,
 };
@@ -89,7 +89,7 @@ impl Plugin for AutomationsPlugin {
 
     #[cfg(feature = "schema")]
     fn config_schema(&self) -> Option<serde_json::Value> {
-        Some(servo_agent_sdk::settings_schema::<settings::Raw>())
+        Some(servo_agent_plugin_sdk::settings_schema::<settings::Raw>())
     }
 }
 

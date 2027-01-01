@@ -1,4 +1,4 @@
-use servo_agent_sdk::{KeptMemory, MemoryBy, MemoryChange, MemoryWhat, PastText};
+use servo_agent_plugin_sdk::{KeptMemory, MemoryBy, MemoryChange, MemoryWhat, PastText};
 
 use super::*;
 use crate::testing::{pasted, ran, replied, typed};

@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
 
-use servo_agent_sdk::protocol::{ForkWorkspace, ForkedFiles};
-use servo_agent_sdk::{CallId, ContentPart, MsgId, PLUGIN_STATE_DIR, TransientPayload};
+use servo_agent_plugin_sdk::protocol::{ForkWorkspace, ForkedFiles};
+use servo_agent_plugin_sdk::{CallId, ContentPart, MsgId, PLUGIN_STATE_DIR, TransientPayload};
 
 use super::*;
 use crate::events::DiscardEvents;
@@ -171,7 +171,7 @@ fn spawned(id: &SessionId, cwd: &str, parent: Option<&SessionId>, depth: u8) -> 
             executor: "none".to_owned(),
             servo_version: "0.0.0".to_owned(),
             plugins: Vec::new(),
-            system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
+            system_prompt_sha256: servo_agent_plugin_sdk::Sha256Hex::new("abc"),
             system_prompt_blob: BlobRef::new("sha256:abc"),
             reasoning_effort: None,
             forked_from: None,
@@ -225,14 +225,14 @@ fn jsonl(events: &[Event]) -> Vec<u8> {
     out
 }
 
-fn child_spawned(seq: u64, child: &SessionId, kind: servo_agent_sdk::ChildKind) -> Event {
+fn child_spawned(seq: u64, child: &SessionId, kind: servo_agent_plugin_sdk::ChildKind) -> Event {
     Event::committed(
         seq,
         "2026-12-09T10:00:02.000Z",
         CommittedPayload::ChildSpawned {
             child_id: child.clone(),
             kind,
-            spec: servo_agent_sdk::ChildSpawnSpec::new("look around"),
+            spec: servo_agent_plugin_sdk::ChildSpawnSpec::new("look around"),
             agent_id: None,
         },
     )
@@ -247,7 +247,7 @@ fn named(name: &str) -> SessionId {
 /// in the order the children were started.
 #[test]
 fn a_session_names_the_children_it_started_in_the_order_it_started_them() {
-    use servo_agent_sdk::ChildKind::Child;
+    use servo_agent_plugin_sdk::ChildKind::Child;
     let (_home, store) = store();
     let (id, dir) = leftover(&store);
     append(
@@ -270,7 +270,7 @@ fn a_session_names_the_children_it_started_in_the_order_it_started_them() {
 /// parent is waiting on, so no resume of the parent settles it.
 #[test]
 fn a_fork_is_not_one_of_the_children() {
-    use servo_agent_sdk::ChildKind::{Child, Fork};
+    use servo_agent_plugin_sdk::ChildKind::{Child, Fork};
     let (_home, store) = store();
     let (id, dir) = leftover(&store);
     append(
@@ -295,7 +295,7 @@ fn a_fork_is_not_one_of_the_children() {
 /// never waiting on them.
 #[test]
 fn a_fork_does_not_claim_the_children_its_source_started() {
-    use servo_agent_sdk::ChildKind::Child;
+    use servo_agent_plugin_sdk::ChildKind::Child;
     let (_home, store) = store();
     let (source, dir) = forkable(&store);
     append(&dir, &jsonl(&[child_spawned(11, &named("child_a"), Child)]));
@@ -353,7 +353,7 @@ fn a_fork_is_not_for_what_its_source_was_opened_for() {
 /// ends, not where its children stop counting.
 #[test]
 fn a_fork_names_the_children_it_started_itself() {
-    use servo_agent_sdk::ChildKind::Child;
+    use servo_agent_plugin_sdk::ChildKind::Child;
     let (_home, store) = store();
     let (source, dir) = forkable(&store);
     append(&dir, &jsonl(&[child_spawned(11, &named("child_a"), Child)]));
@@ -372,7 +372,7 @@ fn a_fork_names_the_children_it_started_itself() {
 /// it keeps naming every child it can read.
 #[test]
 fn a_log_whose_first_record_will_not_read_names_every_child() {
-    use servo_agent_sdk::ChildKind::Child;
+    use servo_agent_plugin_sdk::ChildKind::Child;
     let (_home, store) = store();
     let (id, dir) = leftover(&store);
     append(&dir, b"not json at all\n");
@@ -388,7 +388,7 @@ fn a_log_whose_first_record_will_not_read_names_every_child() {
 /// settled twice would be locked twice by the same process.
 #[test]
 fn a_child_named_twice_is_listed_once() {
-    use servo_agent_sdk::ChildKind::Child;
+    use servo_agent_plugin_sdk::ChildKind::Child;
     let (_home, store) = store();
     let (id, dir) = leftover(&store);
     append(
@@ -411,7 +411,7 @@ fn a_child_named_twice_is_listed_once() {
 /// line, and its children are exactly what a resume has to find.
 #[test]
 fn a_torn_last_line_does_not_hide_the_children_before_it() {
-    use servo_agent_sdk::ChildKind::Child;
+    use servo_agent_plugin_sdk::ChildKind::Child;
     let (_home, store) = store();
     let (id, dir) = leftover(&store);
     append(
@@ -436,7 +436,7 @@ fn a_torn_last_line_does_not_hide_the_children_before_it() {
 /// about the children around it, which may be the ones still running.
 #[test]
 fn a_corrupt_line_does_not_hide_the_children_after_it() {
-    use servo_agent_sdk::ChildKind::Child;
+    use servo_agent_plugin_sdk::ChildKind::Child;
     let (_home, store) = store();
     let (id, dir) = leftover(&store);
     append(&dir, &jsonl(&[created(&id, "/work")]));
@@ -796,11 +796,11 @@ fn a_truncated_tail_is_recorded_in_the_session_directory() {
             "2026-12-09T10:00:02.000Z",
             CommittedPayload::SessionResumed {
                 system_prompt_layout: None,
-                schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
+                schema_version: servo_agent_plugin_sdk::EVENT_SCHEMA_VERSION,
                 recovered_events: 1,
                 dropped_bytes: torn.len() as u64,
                 servo_version: "0.0.0".to_owned(),
-                system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
+                system_prompt_sha256: servo_agent_plugin_sdk::Sha256Hex::new("abc"),
                 system_prompt_blob: BlobRef::new("sha256:abc"),
                 model: None,
                 provider: None,
@@ -1426,7 +1426,7 @@ fn a_v1_warning_record_is_upgraded_on_read() {
         .split(|byte| *byte == b'\n')
         .next()
         .expect("a header");
-    let schema = servo_agent_sdk::log_schema(header).expect("it parses");
+    let schema = servo_agent_plugin_sdk::log_schema(header).expect("it parses");
     assert_eq!(
         schema.expect("a header").version,
         EVENT_SCHEMA_VERSION,
@@ -2216,7 +2216,7 @@ fn a_developer_message_updates_time_without_deriving_the_title() {
             prompt_changes: Vec::new(),
             msg_id: MsgId::from("msg_1"),
             content: "a background job settled".to_owned(),
-            trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
+            trigger: Some(servo_agent_plugin_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
             steered: false,
             quiet: false,
         },
@@ -2392,7 +2392,7 @@ fn a_rebuilt_cache_keeps_an_unfinished_turn_active() {
             2,
             "2026-12-09T10:00:01.000Z",
             CommittedPayload::TurnStarted {
-                turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+                turn_id: servo_agent_plugin_sdk::TurnId::from("turn_1"),
             },
         ))
         .expect("write");
@@ -2463,11 +2463,11 @@ fn a_resume_override_reaches_the_index() {
             "2026-12-09T10:00:01.000Z",
             CommittedPayload::SessionResumed {
                 system_prompt_layout: None,
-                schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
+                schema_version: servo_agent_plugin_sdk::EVENT_SCHEMA_VERSION,
                 recovered_events: 1,
                 dropped_bytes: 0,
                 servo_version: "0.1.0".to_owned(),
-                system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
+                system_prompt_sha256: servo_agent_plugin_sdk::Sha256Hex::new("abc"),
                 system_prompt_blob: BlobRef::new("sha256:abc"),
                 model: Some("b/model".to_owned()),
                 provider: Some("b".to_owned()),
@@ -2728,7 +2728,7 @@ fn a_transient_event_stays_out_of_the_log() {
     let events = open.sink(Arc::new(DiscardEvents));
     events
         .write(Event::transient(TransientPayload::ModelDelta {
-            req_id: servo_agent_sdk::ReqId::from("req_1"),
+            req_id: servo_agent_plugin_sdk::ReqId::from("req_1"),
             block: None,
             reasoning: None,
             text: Some("hi".to_owned()),
@@ -2990,7 +2990,7 @@ fn the_index_moves_status_with_the_turn() {
             2,
             "2026-12-09T10:00:01.000Z",
             CommittedPayload::TurnStarted {
-                turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+                turn_id: servo_agent_plugin_sdk::TurnId::from("turn_1"),
             },
         ))
         .expect("write");
@@ -3001,7 +3001,7 @@ fn the_index_moves_status_with_the_turn() {
             3,
             "2026-12-09T10:00:02.000Z",
             CommittedPayload::TurnFinished {
-                turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+                turn_id: servo_agent_plugin_sdk::TurnId::from("turn_1"),
                 reason: TurnReason::Interrupted,
                 stopped_by: None,
             },
@@ -3058,7 +3058,7 @@ fn a_boundary_that_cannot_sync_is_not_broadcast() {
             2,
             "2026-12-09T10:00:01.000Z",
             CommittedPayload::TurnFinished {
-                turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+                turn_id: servo_agent_plugin_sdk::TurnId::from("turn_1"),
                 reason: TurnReason::Completed,
                 stopped_by: None,
             },
@@ -3258,7 +3258,7 @@ fn every_turn_outcome_and_model_switch_reaches_the_index() {
     let (_home, store) = store();
     let open = Arc::new(store.create(new_session("/work")).expect("create"));
     let events = open.sink(Arc::new(DiscardEvents));
-    let turn = || servo_agent_sdk::TurnId::from("turn_1");
+    let turn = || servo_agent_plugin_sdk::TurnId::from("turn_1");
 
     for (seq, reason, expected) in [
         (2, TurnReason::Completed, SessionStatus::Idle),
@@ -3295,7 +3295,7 @@ fn every_turn_outcome_and_model_switch_reaches_the_index() {
                 api: "chat_completions".to_owned(),
                 provider: "other".to_owned(),
                 model: "other/model".to_owned(),
-                reason: servo_agent_sdk::ModelChangeReason::Owner,
+                reason: servo_agent_plugin_sdk::ModelChangeReason::Owner,
                 from: None,
                 error_kind: None,
             },
@@ -3316,9 +3316,12 @@ fn every_turn_outcome_and_model_switch_reaches_the_index() {
                 api: "messages".to_owned(),
                 provider: "backup".to_owned(),
                 model: "backup/model".to_owned(),
-                reason: servo_agent_sdk::ModelChangeReason::Backup,
-                from: Some(servo_agent_sdk::ModelRef::new("other", "other/model")),
-                error_kind: Some(servo_agent_sdk::ErrorKind::new("overloaded")),
+                reason: servo_agent_plugin_sdk::ModelChangeReason::Backup,
+                from: Some(servo_agent_plugin_sdk::ModelRef::new(
+                    "other",
+                    "other/model",
+                )),
+                error_kind: Some(servo_agent_plugin_sdk::ErrorKind::new("overloaded")),
             },
         ))
         .expect("write");
@@ -3343,8 +3346,8 @@ fn a_reload_reaches_the_index_with_the_api_it_moved_to_and_dates_the_session() {
             ts,
             CommittedPayload::SessionReloaded {
                 system_prompt_layout: None,
-                system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
-                system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+                system_prompt_sha256: servo_agent_plugin_sdk::Sha256Hex::new("abc"),
+                system_prompt_blob: servo_agent_plugin_sdk::BlobRef::new("sha256:abc"),
                 plugins: Vec::new(),
                 api: api.map(str::to_owned),
                 executor: None,
@@ -3393,14 +3396,14 @@ fn a_rebuilt_cache_says_how_the_last_turn_ended() {
                     2,
                     "2026-12-09T10:00:01.000Z",
                     CommittedPayload::TurnStarted {
-                        turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+                        turn_id: servo_agent_plugin_sdk::TurnId::from("turn_1"),
                     },
                 ),
                 Event::committed(
                     3,
                     "2026-12-09T10:00:02.000Z",
                     CommittedPayload::TurnFinished {
-                        turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+                        turn_id: servo_agent_plugin_sdk::TurnId::from("turn_1"),
                         reason,
                         stopped_by: None,
                     },
@@ -3804,7 +3807,7 @@ fn a_persons_command_dates_the_session_live_and_after_a_rebuild() {
             shell_id: CallId::from("shell_3"),
             msg_id: MsgId::from("msg_4"),
             command: "make".to_owned(),
-            outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, String::new())
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(1, String::new())
                 .with_exit_code(Some(0))
                 .with_signal(None)
                 .with_timed_out(false)
@@ -3855,12 +3858,12 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
         1,
         CommittedPayload::SessionResumed {
             system_prompt_layout: None,
-            schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
+            schema_version: servo_agent_plugin_sdk::EVENT_SCHEMA_VERSION,
             recovered_events: 1,
             dropped_bytes: 0,
             servo_version: "1.2.3".to_owned(),
-            system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
-            system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+            system_prompt_sha256: servo_agent_plugin_sdk::Sha256Hex::new("abc"),
+            system_prompt_blob: servo_agent_plugin_sdk::BlobRef::new("sha256:abc"),
             model: Some("m2".to_owned()),
             provider: Some("p2".to_owned()),
             reasoning_effort: None,
@@ -3875,7 +3878,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
             api: "api3".to_owned(),
             provider: "p3".to_owned(),
             model: "m3".to_owned(),
-            reason: servo_agent_sdk::ModelChangeReason::Owner,
+            reason: servo_agent_plugin_sdk::ModelChangeReason::Owner,
             from: None,
             error_kind: None,
         },
@@ -3886,8 +3889,8 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
         3,
         CommittedPayload::SessionReloaded {
             system_prompt_layout: None,
-            system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
-            system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+            system_prompt_sha256: servo_agent_plugin_sdk::Sha256Hex::new("abc"),
+            system_prompt_blob: servo_agent_plugin_sdk::BlobRef::new("sha256:abc"),
             plugins: Vec::new(),
             api: Some("api4".to_owned()),
             executor: None,
@@ -3899,7 +3902,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
         5,
         4,
         CommittedPayload::TurnStarted {
-            turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+            turn_id: servo_agent_plugin_sdk::TurnId::from("turn_1"),
         },
     ))
     .expect("write");
@@ -3907,7 +3910,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
         6,
         5,
         CommittedPayload::TurnFinished {
-            turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+            turn_id: servo_agent_plugin_sdk::TurnId::from("turn_1"),
             reason: TurnReason::Error,
             stopped_by: None,
         },
@@ -3938,8 +3941,8 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
         7,
         CommittedPayload::SessionReloaded {
             system_prompt_layout: None,
-            system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
-            system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+            system_prompt_sha256: servo_agent_plugin_sdk::Sha256Hex::new("abc"),
+            system_prompt_blob: servo_agent_plugin_sdk::BlobRef::new("sha256:abc"),
             plugins: Vec::new(),
             api: None,
             executor: None,
@@ -3952,7 +3955,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
         13,
         9,
         CommittedPayload::TurnStarted {
-            turn_id: servo_agent_sdk::TurnId::from("turn_2"),
+            turn_id: servo_agent_plugin_sdk::TurnId::from("turn_2"),
         },
     ))
     .expect("write");
@@ -3960,7 +3963,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
         14,
         10,
         CommittedPayload::TurnFinished {
-            turn_id: servo_agent_sdk::TurnId::from("turn_2"),
+            turn_id: servo_agent_plugin_sdk::TurnId::from("turn_2"),
             reason: TurnReason::Interrupted,
             stopped_by: None,
         },
@@ -4320,7 +4323,7 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
     let (_home, store) = store();
     let (source, dir) = forkable(&store);
     let open = CommittedPayload::QuestionRequested {
-        question_id: servo_agent_sdk::QuestionId::from("q_1"),
+        question_id: servo_agent_plugin_sdk::QuestionId::from("q_1"),
         call_id: CallId::from("call_1"),
         question: "which branch?".to_owned(),
         title: None,
@@ -4328,19 +4331,19 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
         multiple: false,
         allow_blank: false,
         own_words: false,
-        look: servo_agent_sdk::QuestionLook::default(),
+        look: servo_agent_plugin_sdk::QuestionLook::default(),
         page: None,
         agent: None,
         steps: Vec::new(),
         later: false,
     };
     let settled = CommittedPayload::QuestionResolved {
-        question_id: servo_agent_sdk::QuestionId::from("q_2"),
-        outcome: servo_agent_sdk::QuestionOutcome::Declined,
+        question_id: servo_agent_plugin_sdk::QuestionId::from("q_2"),
+        outcome: servo_agent_plugin_sdk::QuestionOutcome::Declined,
         said: None,
     };
     let asked = CommittedPayload::QuestionRequested {
-        question_id: servo_agent_sdk::QuestionId::from("q_2"),
+        question_id: servo_agent_plugin_sdk::QuestionId::from("q_2"),
         call_id: CallId::from("call_1"),
         question: "which port?".to_owned(),
         title: None,
@@ -4348,7 +4351,7 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
         multiple: false,
         allow_blank: false,
         own_words: false,
-        look: servo_agent_sdk::QuestionLook::default(),
+        look: servo_agent_plugin_sdk::QuestionLook::default(),
         page: None,
         agent: None,
         steps: Vec::new(),
@@ -4368,13 +4371,13 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
         &earlier.last().expect("a copied record").payload,
         EventPayload::QuestionResolved {
             question_id,
-            outcome: servo_agent_sdk::QuestionOutcome::Declined,said: None, } if question_id.as_str() == "q_2"
+            outcome: servo_agent_plugin_sdk::QuestionOutcome::Declined,said: None, } if question_id.as_str() == "q_2"
     ));
     assert!(matches!(
         &last.payload,
         EventPayload::QuestionResolved {
             question_id,
-            outcome: servo_agent_sdk::QuestionOutcome::Cancelled,said: None, } if question_id.as_str() == "q_1"
+            outcome: servo_agent_plugin_sdk::QuestionOutcome::Cancelled,said: None, } if question_id.as_str() == "q_1"
     ));
     assert_eq!(last.seq(), Some(14), "the fork numbers its own repair next");
     let source_events = store.committed(&source).expect("the source's log");
@@ -4427,7 +4430,7 @@ fn a_session_that_holds_only_a_waiting_message_is_listed_and_opens_with_it() {
         keyed: Vec::new(),
         reader: None,
         typed: None,
-        queue_id: servo_agent_sdk::QueueId::new("queue_1"),
+        queue_id: servo_agent_plugin_sdk::QueueId::new("queue_1"),
         text: "first".to_owned(),
         attachments: Vec::new(),
         expand: Vec::new(),
@@ -4457,7 +4460,7 @@ fn dropped_by_a_fork(store: &SessionStore, source: &SessionId, turn: Option<u32>
     let dropped = written.map(|event| match &event.payload {
         EventPayload::MessageWithdrawn {
             queue_id,
-            why: servo_agent_sdk::Withdrawal::Dropped,
+            why: servo_agent_plugin_sdk::Withdrawal::Dropped,
         } => queue_id.to_string(),
         other => panic!("only the queue is settled: {other:?}"),
     });
@@ -4488,8 +4491,8 @@ fn a_fork_of_a_session_whose_queue_was_settled_writes_nothing_about_it() {
     let (_home, store) = store();
     let (source, dir) = with_a_queue(&store);
     let taken = CommittedPayload::MessageWithdrawn {
-        queue_id: servo_agent_sdk::QueueId::new("queue_2"),
-        why: servo_agent_sdk::Withdrawal::Taken,
+        queue_id: servo_agent_plugin_sdk::QueueId::new("queue_2"),
+        why: servo_agent_plugin_sdk::Withdrawal::Taken,
     };
     append(
         &dir,
@@ -4614,7 +4617,7 @@ fn a_fork_copies_the_log_up_to_a_turn_and_leaves_the_source_alone() {
             (
                 EventPayload::ToolFinished {
                     outcome:
-                        servo_agent_sdk::protocol::ExecOutcome {
+                        servo_agent_plugin_sdk::protocol::ExecOutcome {
                             output_path: Some(copied),
                             ..
                         },
@@ -4718,7 +4721,7 @@ fn a_fork_copies_the_saved_output_of_a_persons_command() {
         matches!(
                         &events[5].payload,
                         EventPayload::ShellFinished {
-            outcome: servo_agent_sdk::protocol::ExecOutcome {
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome {
             output_path: Some(path),
             ..
         },
@@ -4823,7 +4826,7 @@ fn a_fork_of_a_fork_names_its_own_source() {
     assert!(events.iter().any(|event| matches!(
                 &event.payload,
                 EventPayload::ToolFinished {
-        outcome: servo_agent_sdk::protocol::ExecOutcome {
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome {
         output_path: Some(path),
         ..
     },
@@ -5024,7 +5027,7 @@ fn only_a_path_into_the_sources_own_outputs_is_a_spill() {
 }
 
 use proptest::prelude::*;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BlobRef as TestBlob, CallId as TestCallId, FinishReason, ToolCall, TurnId, TurnReason, Usage,
 };
 
@@ -5058,23 +5061,25 @@ fn property_events(id: &SessionId, masks: &[(u8, u8)]) -> Vec<Event> {
             seq,
             "2026-12-09T10:00:01.000Z",
             CommittedPayload::ModelResponse {
-                req_id: servo_agent_sdk::ReqId::from(format!("req_{batch}")),
+                req_id: servo_agent_plugin_sdk::ReqId::from(format!("req_{batch}")),
                 msg_id: MsgId::from(format!("msg_{batch}")),
                 blocks: {
-                    let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                    let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
                     if let Some(reasoning) = None::<String>
                         && !reasoning.is_empty()
                     {
-                        blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                        blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                            reasoning, None,
+                        ));
                     }
                     let text = String::new();
                     if !text.is_empty() {
-                        blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                        blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
                     }
                     blocks.extend(
                         (calls)
                             .into_iter()
-                            .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                            .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
                     );
                     blocks
                 },
@@ -5101,9 +5106,9 @@ fn property_events(id: &SessionId, masks: &[(u8, u8)]) -> Vec<Event> {
                 CommittedPayload::ToolFinished {
                     call_id: TestCallId::from(name.clone()),
                     shell_reset: false,
-                    shell: servo_agent_sdk::protocol::ShellRecord::default(),
+                    shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
                     cwd: None,
-                    outcome: servo_agent_sdk::protocol::ExecOutcome::new(3, "a".to_owned())
+                    outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(3, "a".to_owned())
                         .with_exit_code(Some(0))
                         .with_signal(None)
                         .with_timed_out(false)
@@ -5129,14 +5134,14 @@ fn assert_fold_pairs(events: Vec<Event>) {
     let mut results = std::collections::BTreeMap::<String, usize>::new();
     for message in snapshot.messages {
         match message {
-            servo_agent_sdk::Message::Assistant { blocks, .. } => {
+            servo_agent_plugin_sdk::Message::Assistant { blocks, .. } => {
                 for block in blocks {
-                    if let servo_agent_sdk::AssistantBlock::ToolCall(call) = block {
+                    if let servo_agent_plugin_sdk::AssistantBlock::ToolCall(call) = block {
                         *calls.entry(call.call_id.as_str().to_owned()).or_default() += 1;
                     }
                 }
             }
-            servo_agent_sdk::Message::Tool { tool_call_id, .. } => {
+            servo_agent_plugin_sdk::Message::Tool { tool_call_id, .. } => {
                 *results.entry(tool_call_id.as_str().to_owned()).or_default() += 1;
             }
             _ => {}
@@ -5355,11 +5360,11 @@ fn a_dropped_count_is_kept_while_the_resume_record_cannot_be_synced() {
             "2026-12-09T10:00:02.000Z",
             CommittedPayload::SessionResumed {
                 system_prompt_layout: None,
-                schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
+                schema_version: servo_agent_plugin_sdk::EVENT_SCHEMA_VERSION,
                 recovered_events: 1,
                 dropped_bytes: open.dropped_bytes(),
                 servo_version: "0.0.0".to_owned(),
-                system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
+                system_prompt_sha256: servo_agent_plugin_sdk::Sha256Hex::new("abc"),
                 system_prompt_blob: BlobRef::new("sha256:abc"),
                 model: None,
                 provider: None,
@@ -5407,13 +5412,13 @@ fn permitted(store: &SessionStore) -> SessionId {
             at(
                 1,
                 CommittedPayload::PermissionModeChanged {
-                    mode: servo_agent_sdk::PermissionMode::Manual,
+                    mode: servo_agent_plugin_sdk::PermissionMode::Manual,
                 },
             ),
             at(
                 2,
                 CommittedPayload::PermissionRemembered {
-                    kind: servo_agent_sdk::PermissionKind::Command,
+                    kind: servo_agent_plugin_sdk::PermissionKind::Command,
                     pattern: "git push".to_owned(),
                     access: None,
                 },
@@ -5438,7 +5443,7 @@ fn a_fork_cut_before_a_stricter_mode_still_starts_in_it() {
             _ => None,
         })
         .collect();
-    assert_eq!(modes, [servo_agent_sdk::PermissionMode::Manual]);
+    assert_eq!(modes, [servo_agent_plugin_sdk::PermissionMode::Manual]);
     assert!(
         !events
             .iter()
@@ -5459,7 +5464,7 @@ fn a_fork_settles_a_question_its_source_is_still_waiting_on() {
     let (source, dir) = forkable(&store);
     let events = store.committed(&source).expect("the log");
     let asked = CommittedPayload::PermissionRequested {
-        permission_id: servo_agent_sdk::PermissionId::from("perm_99"),
+        permission_id: servo_agent_plugin_sdk::PermissionId::from("perm_99"),
         call_id: None,
         line: "git push".to_owned(),
         items: Vec::new(),
@@ -5503,7 +5508,7 @@ fn a_fork_settles_a_question_its_source_is_still_waiting_on() {
         settled,
         [(
             "perm_99".to_owned(),
-            servo_agent_sdk::PermissionDecision::Deny
+            servo_agent_plugin_sdk::PermissionDecision::Deny
         )]
     );
 }
@@ -5688,7 +5693,7 @@ fn a_waiting_message_moves_with_its_session_and_not_with_a_fork() {
         ids.collect::<Vec<_>>()
     };
     let before = waiting(&id);
-    assert_eq!(before, [servo_agent_sdk::QueueId::new("queue_2")]);
+    assert_eq!(before, [servo_agent_plugin_sdk::QueueId::new("queue_2")]);
     let open = store.open(&id).expect("open");
     store.record_move(open, "/elsewhere").expect("moved");
     assert_eq!(waiting(&id), before);
@@ -5733,7 +5738,7 @@ fn a_line_read_directly_is_the_event_read_through_a_value() {
     for log in fs::read_dir(logs).expect("the logs of earlier versions") {
         let text = fs::read_to_string(log.expect("a log").path()).expect("a log");
         for line in text.lines() {
-            let direct = servo_agent_sdk::protocol::Logged::parse_line(line.as_bytes());
+            let direct = servo_agent_plugin_sdk::protocol::Logged::parse_line(line.as_bytes());
             let value: Event = serde_json::from_str(line).expect("an event");
             assert_eq!(direct.expect("an event").into_event(), value);
             lines += 1;

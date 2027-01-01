@@ -2,7 +2,7 @@ use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use servo_agent_sdk::{PastPart, PastSession, PastText, PastWhat, SlashCommand as _};
+use servo_agent_plugin_sdk::{PastPart, PastSession, PastText, PastWhat, SlashCommand as _};
 
 use super::*;
 use crate::by_hand;
@@ -69,7 +69,8 @@ fn only_an_agent_that_the_owner_asked_for_counts() {
     let defined = PastPart::new(
         9,
         PastWhat::Agent(
-            servo_agent_sdk::PastTask::new("Tidy").with_definition(Some("tidier".to_owned())),
+            servo_agent_plugin_sdk::PastTask::new("Tidy")
+                .with_definition(Some("tidier".to_owned())),
         ),
     );
     let mut parts = asked_at(1);
@@ -143,13 +144,13 @@ async fn the_second_time_it_becomes_a_definition_that_the_owner_accepts() {
 
     let pages = screen.shown.pages.lock().unwrap();
     assert!(drawn(&pages[0]).contains("- race-reviewer: new agent"));
-    let servo_agent_sdk::PageContent::Browser { browser, sheets } = &pages[0].content else {
+    let servo_agent_plugin_sdk::PageContent::Browser { browser, sheets } = &pages[0].content else {
         panic!("it has rows");
     };
     let actions = browser.rows[1].actions.iter();
     let actions: Vec<&str> = actions.map(|action| &*action.id).collect();
     assert_eq!(actions, ["accept", "review", "decline", "open"]);
-    let page = lines(sheets.read(1, servo_agent_sdk::Sheet::Details)).join("\n");
+    let page = lines(sheets.read(1, servo_agent_plugin_sdk::Sheet::Details)).join("\n");
     for says in [
         "This agent changes no files.",
         "+name: race-reviewer",

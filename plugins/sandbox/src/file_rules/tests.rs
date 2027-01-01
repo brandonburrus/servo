@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use servo_agent_sdk::Capabilities;
+use servo_agent_plugin_sdk::Capabilities;
 
 use super::*;
 

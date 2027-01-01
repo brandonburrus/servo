@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use servo_agent_sdk::helpers::program;
-use servo_agent_sdk::protocol::connection::PROTOCOL as SESSION_PROTOCOL;
-use servo_agent_sdk::protocol::rpc::{PROTOCOL, Welcome};
+use servo_agent_plugin_sdk::helpers::program;
+use servo_agent_plugin_sdk::protocol::connection::PROTOCOL as SESSION_PROTOCOL;
+use servo_agent_plugin_sdk::protocol::rpc::{PROTOCOL, Welcome};
 use tokio::io::AsyncReadExt as _;
 use tokio::process::{Child, Command};
 
@@ -264,7 +264,7 @@ fn speaks_as_we_do(machine: &str, welcome: &Welcome) -> Result<(), Fail> {
     if welcome.protocol == PROTOCOL && welcome.session_protocol == Some(SESSION_PROTOCOL) {
         return Ok(());
     }
-    let theirs = servo_agent_sdk::display_safe(&welcome.version).into_owned();
+    let theirs = servo_agent_plugin_sdk::display_safe(&welcome.version).into_owned();
     // The number of an older one is lower, or was not said at all.
     let is_newer = welcome.protocol > PROTOCOL
         || (welcome.protocol == PROTOCOL && welcome.session_protocol > Some(SESSION_PROTOCOL));

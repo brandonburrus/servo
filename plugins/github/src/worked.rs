@@ -13,9 +13,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::helpers::git::{Checkout, is_branch};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::helpers::git::{Checkout, is_branch};
+use servo_agent_plugin_sdk::{
     CallId, FaultPolicy, Registry, Result, SessionCtx, ToolAfterAnswer, ToolAfterHook,
     ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnStartAnswer,
     TurnStartHook, TurnStartInput,

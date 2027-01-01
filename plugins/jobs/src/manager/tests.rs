@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentState, BackgroundEntry, BackgroundKill, BackgroundStart, BackgroundWake,
     BackgroundWakeListener, CallId,
 };
@@ -277,7 +277,7 @@ pub(crate) struct FakeBackground {
     log_dir: PathBuf,
     wait_outcome: std::sync::Mutex<Option<BackgroundState>>,
     listener: std::sync::Mutex<Option<BackgroundWakeListener>>,
-    pub(crate) timer: std::sync::Mutex<Option<servo_agent_sdk::WakeTimer>>,
+    pub(crate) timer: std::sync::Mutex<Option<servo_agent_plugin_sdk::WakeTimer>>,
     pub(crate) stopped: std::sync::atomic::AtomicU64,
     pub(crate) stop_all_fails: std::sync::atomic::AtomicBool,
     pub(crate) log_cap: std::sync::atomic::AtomicU64,
@@ -388,10 +388,9 @@ impl BackgroundProcesses for FakeBackground {
             .lock()
             .unwrap()
             .clone()
-            .unwrap_or(BackgroundState::Exited(servo_agent_sdk::ExitStatus::new(
-                Some(0),
-                None,
-            )));
+            .unwrap_or(BackgroundState::Exited(
+                servo_agent_plugin_sdk::ExitStatus::new(Some(0), None),
+            ));
         let mut done = current;
         done.state = state;
         done.ended_at_ms = Some(200);
@@ -437,7 +436,7 @@ impl BackgroundProcesses for FakeBackground {
         Ok(self.give_id(above))
     }
 
-    fn timer(&self) -> Option<servo_agent_sdk::WakeTimer> {
+    fn timer(&self) -> Option<servo_agent_plugin_sdk::WakeTimer> {
         *self.timer.lock().unwrap()
     }
 
@@ -461,7 +460,8 @@ impl BackgroundProcesses for FakeBackground {
             .get(id)
             .cloned()
             .ok_or_else(|| Error::Invalid("unknown job".to_owned()))?;
-        done.state = BackgroundState::Killed(servo_agent_sdk::ExitStatus::new(None, Some(15)));
+        done.state =
+            BackgroundState::Killed(servo_agent_plugin_sdk::ExitStatus::new(None, Some(15)));
         done.ended_at_ms = Some(250);
         done.unverified = None;
         self.jobs
@@ -496,14 +496,14 @@ impl BackgroundProcesses for FakeBackground {
             .collect()
     }
 
-    fn unverified(&self) -> Vec<servo_agent_sdk::BackgroundUnverified> {
+    fn unverified(&self) -> Vec<servo_agent_plugin_sdk::BackgroundUnverified> {
         self.jobs
             .lock()
             .unwrap()
             .iter()
             .filter_map(|(id, status)| {
                 status.unverified.as_ref().map(|reason| {
-                    servo_agent_sdk::BackgroundUnverified::new(id.clone(), reason.clone())
+                    servo_agent_plugin_sdk::BackgroundUnverified::new(id.clone(), reason.clone())
                 })
             })
             .collect()
@@ -520,7 +520,7 @@ impl BackgroundProcesses for FakeBackground {
         }
         for (id, status) in self.jobs.lock().unwrap().iter_mut() {
             status.state =
-                BackgroundState::Killed(servo_agent_sdk::ExitStatus::new(None, Some(15)));
+                BackgroundState::Killed(servo_agent_plugin_sdk::ExitStatus::new(None, Some(15)));
             status.ended_at_ms = Some(300);
             status.unverified = None;
             let _ = fs::remove_file(self.guard_dir.join(format!("{id}.guard")));

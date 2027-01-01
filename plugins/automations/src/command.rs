@@ -7,7 +7,7 @@ use std::path::Path;
 
 use async_trait::async_trait;
 use jiff::ZonedDateTime;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Asked, Command, CommandEffect, CommandIo, CommandSpec, Error, Invocation, QuestionReply,
     QuestionRequest, Result, SessionOps,
 };

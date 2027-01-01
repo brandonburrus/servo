@@ -15,7 +15,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::palette::{Palette, Role};
 
 use crate::keymap::Scroll;
 use crate::palette_style::PaletteStyle;

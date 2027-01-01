@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 use super::*;
 use crate::git::testing::run;
 use crate::testing::{Project, Shape};
-use servo_agent_sdk::{ChangeStatus, ChangedFile, LineSide, StorageRoom};
+use servo_agent_plugin_sdk::{ChangeStatus, ChangedFile, LineSide, StorageRoom};
 
 async fn set(project: &Project, view: ChangeView) -> ChangeSet {
     let set = Turns.files(&*project.handle, &view).await.expect("files");

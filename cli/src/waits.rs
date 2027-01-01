@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
-use servo_agent_sdk::StatusContribution;
+use servo_agent_plugin_sdk::StatusContribution;
 
 use crate::style;
 

@@ -2,8 +2,8 @@
 //! skills, and the order a search puts them in.
 
 use crate::commands::order::IN_TOPICS;
-use servo_agent_sdk::palette::Role;
-use servo_agent_sdk::{CommandDoc, HelpEntry, HelpTopic};
+use servo_agent_plugin_sdk::palette::Role;
+use servo_agent_plugin_sdk::{CommandDoc, HelpEntry, HelpTopic};
 
 /// The topics in the order they are listed, with what each one is about.
 const TOPICS: [(HelpTopic, &str, &str); 8] = [
@@ -332,7 +332,7 @@ fn set_up(entry: &HelpEntry, clean: &dyn Fn(&str) -> String) -> Item {
         group: line(&entry.group, clean),
         // It is typed for the person, so it is never what is hidden from them, and a line
         // break in it would be a line they did not write.
-        insert: servo_agent_sdk::display_safe(&entry.insert).replace(['\n', '\t'], " "),
+        insert: servo_agent_plugin_sdk::display_safe(&entry.insert).replace(['\n', '\t'], " "),
         ..Item::default()
     }
 }

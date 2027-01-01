@@ -15,15 +15,15 @@ use servo_agent_core::{
     AgentWork, LinePlace, Permissions, PluginSet, ProjectConfigPolicy, ProjectRoot, SandboxConfig,
     Shell, ShellCall, ShellSettings, Standing, load_permissions_config, load_sandbox_config,
 };
-use servo_agent_plugin_worktree::git::include::Included;
-use servo_agent_plugin_worktree::git::take::{Changes, Since};
-use servo_agent_plugin_worktree::git::turns::{self, Snapshot};
-use servo_agent_plugin_worktree::git::{Checkout, agent};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentWorktree, AuditSink, Capabilities, ChangedFile, Error, FileAccess, FileRule, Grant,
     NetworkDenial, PathGlob, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict,
     SESSION_TMP_DIR, SessionId, SharedWorktree, resolve_links,
 };
+use servo_agent_plugin_worktree::git::include::Included;
+use servo_agent_plugin_worktree::git::take::{Changes, Since};
+use servo_agent_plugin_worktree::git::turns::{self, Snapshot};
+use servo_agent_plugin_worktree::git::{Checkout, agent};
 use tokio_util::sync::CancellationToken;
 
 use super::blocking;

@@ -55,7 +55,7 @@ fn a_usage_error_is_folded_to_one_line_and_escaped() {
 
 #[test]
 fn converting_to_an_sdk_error_keeps_the_problem() {
-    let error: servo_agent_sdk::Error = McpError::config("bad", "fix it").into();
+    let error: servo_agent_plugin_sdk::Error = McpError::config("bad", "fix it").into();
     assert!(error.to_string().contains("bad"));
 }
 

@@ -1,4 +1,4 @@
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandActivity, PriceTable, PromptAdornment, SlashCommandEntry, StatusContribution,
 };
 
@@ -49,14 +49,14 @@ impl PromptAdornment for Rebuilt {
         "rebuilt-adornment"
     }
 
-    fn slot(&self) -> servo_agent_sdk::PromptAdornmentSlot {
-        servo_agent_sdk::PromptAdornmentSlot::AboveLeft
+    fn slot(&self) -> servo_agent_plugin_sdk::PromptAdornmentSlot {
+        servo_agent_plugin_sdk::PromptAdornmentSlot::AboveLeft
     }
 
     fn render(
         &self,
-        _: &servo_agent_sdk::PromptAdornmentEnv<'_>,
-    ) -> Option<Vec<servo_agent_sdk::PromptAdornmentSpan>> {
+        _: &servo_agent_plugin_sdk::PromptAdornmentEnv<'_>,
+    ) -> Option<Vec<servo_agent_plugin_sdk::PromptAdornmentSpan>> {
         None
     }
 }

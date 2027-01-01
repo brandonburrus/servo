@@ -17,7 +17,7 @@ mod v8;
 mod v9;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{Error, ModelRequest, Result, WireRequest};
+use servo_agent_plugin_sdk::{Error, ModelRequest, Result, WireRequest};
 
 pub(in crate::provider) use strict::make_strict;
 

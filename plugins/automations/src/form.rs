@@ -4,10 +4,10 @@ use std::fs;
 
 use jiff::ZonedDateTime;
 use serde_json::{Value, json};
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     AutomationCreated, CreateAutomation, NewAutomationEvent, NewAutomationStart,
 };
-use servo_agent_sdk::{GitHubRepository, brief, shown_path};
+use servo_agent_plugin_sdk::{GitHubRepository, brief, shown_path};
 
 use crate::limits::Limits;
 use crate::manage::Automations;

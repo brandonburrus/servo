@@ -1,4 +1,4 @@
-use servo_agent_sdk::{Contributions, PriceTable};
+use servo_agent_plugin_sdk::{Contributions, PriceTable};
 
 use super::*;
 

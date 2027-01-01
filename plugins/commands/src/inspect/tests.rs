@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentState, Browser, BrowserRowKind, BrowserSource, Event, EventPayload, InspectedAgent,
     InspectedMessage, InspectedStep, Inspection, Message, MsgId, PageContent, PagePart, Pricing,
     PromptReport, PromptSection, SentRequest, SentRequests, SentReview, SessionId, SessionMeta,
@@ -707,7 +707,9 @@ fn the_request_of_a_step_is_read_with_what_is_new_in_it() {
         sent.body = (seq == 31).then(|| r#"{"model":"large"}"#.to_owned());
         sent.unverified = (seq != 31).then(|| "the hash differs".to_owned());
         match seq {
-            7 => Err(servo_agent_sdk::Error::Other("its prompt is gone".into())),
+            7 => Err(servo_agent_plugin_sdk::Error::Other(
+                "its prompt is gone".into(),
+            )),
             _ => Ok(sent),
         }
     };
@@ -1199,7 +1201,7 @@ fn figures_are_short() {
         [999, 12_345, 1_234_567].map(count),
         ["999", "12.3k", "1.2M"]
     );
-    let cents = servo_agent_sdk::COST_UNITS_PER_USD as u128 / 100;
+    let cents = servo_agent_plugin_sdk::COST_UNITS_PER_USD as u128 / 100;
     assert_eq!([2 * cents, 152 * cents].map(money), ["$0.0200", "$1.52"]);
     assert_eq!(covered(vec![(5, 9), (0, 3), (2, 4), (6, 7)]), 8);
 }
@@ -2023,7 +2025,7 @@ fn a_hooks_text_names_the_hook() {
 
 #[test]
 fn a_change_of_folder_names_the_new_one_and_calls_nothing_removed() {
-    use servo_agent_sdk::protocol::PromptPart;
+    use servo_agent_plugin_sdk::protocol::PromptPart;
     let part = |kind: &str, name: &str, hash: Option<&str>| {
         PromptPart::new("b", Some(kind.to_owned()), name, hash.map(str::to_owned))
     };

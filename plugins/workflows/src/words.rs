@@ -1,6 +1,6 @@
 //! Small readings of text that every part of the format shares.
 
-use servo_agent_sdk::letters_apart;
+use servo_agent_plugin_sdk::letters_apart;
 
 /// The longest heading, and the longest fixed choice is shorter still.
 pub(crate) const HEADING_MAX: usize = 60;

@@ -1,6 +1,6 @@
 use super::*;
 use crossterm::event::Event as TerminalEvent;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BlobRef, Capabilities, CommittedPayload, Denial, ErrorKind, Event, FinishReason, MsgId,
     ReportedAgent, ReqId, SessionId, Sha256Hex, StoppedBy, TurnId, skill_turns,
 };
@@ -517,7 +517,7 @@ fn an_answered_request_closes_its_box_as_a_replay_would() {
     app.apply(event(CommittedPayload::ApprovalResolved {
         approval_id: ApprovalId::from("apr_1"),
         decision: ApprovalDecision::Deny,
-        by: servo_agent_sdk::ApprovalBy::Policy,
+        by: servo_agent_plugin_sdk::ApprovalBy::Policy,
     }));
 
     assert!(app.approval.is_none());
@@ -1036,7 +1036,7 @@ fn started_payload(id: &str) -> CommittedPayload {
 fn session_resumed(model: Option<&str>) -> CommittedPayload {
     CommittedPayload::SessionResumed {
         system_prompt_layout: None,
-        schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
+        schema_version: servo_agent_plugin_sdk::EVENT_SCHEMA_VERSION,
         recovered_events: 3,
         dropped_bytes: 0,
         servo_version: "0.1.0".to_owned(),
@@ -1053,9 +1053,9 @@ fn finished_payload(id: &str, exit_code: Option<i32>, output: &str) -> Committed
     CommittedPayload::ToolFinished {
         call_id: call(id),
         shell_reset: false,
-        shell: servo_agent_sdk::protocol::ShellRecord::default(),
+        shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
         cwd: None,
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, output.to_owned())
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(1, output.to_owned())
             .with_exit_code(exit_code)
             .with_signal(None)
             .with_timed_out(false)
@@ -1293,7 +1293,7 @@ fn a_new_theme_redraws_the_frozen_rows_without_moving_the_reader() {
     let (scroll, unseen) = (app.scroll, app.unseen);
 
     app.set_theme(
-        servo_agent_sdk::palette::Theme::builtin("light-high-contrast").expect("a built-in"),
+        servo_agent_plugin_sdk::palette::Theme::builtin("light-high-contrast").expect("a built-in"),
     );
     assert!(app.frozen.is_none(), "the old styles are not drawn again");
     assert_eq!(app.frozen_high, 0);
@@ -1308,7 +1308,7 @@ fn a_new_theme_redraws_every_block_in_it() {
     assert_eq!(app.palette.theme().name(), "dark");
     app.dirty = app.blocks.len();
     app.set_theme(
-        servo_agent_sdk::palette::Theme::builtin("light-high-contrast").expect("a built-in"),
+        servo_agent_plugin_sdk::palette::Theme::builtin("light-high-contrast").expect("a built-in"),
     );
     assert_eq!(app.palette.theme().name(), "light-high-contrast");
     assert_eq!(app.dirty, 0, "every block is drawn again");
@@ -1407,8 +1407,8 @@ fn the_conversation_folds_events_into_the_canonical_transcript() {
         .messages()
         .into_iter()
         .map(|message| match message {
-            servo_agent_sdk::Message::User { .. } => "user",
-            servo_agent_sdk::Message::Assistant { .. } => "assistant",
+            servo_agent_plugin_sdk::Message::User { .. } => "user",
+            servo_agent_plugin_sdk::Message::Assistant { .. } => "assistant",
             _ => "other",
         })
         .collect();
@@ -1625,7 +1625,7 @@ fn a_group_counts_the_skills_loaded_apart_from_the_commands_run() {
 /// the line did something else.
 #[test]
 fn a_group_counts_the_memories_apart_from_the_commands_run() {
-    use servo_agent_sdk::{MemoryDid, MemoryTouch, memory_annotation};
+    use servo_agent_plugin_sdk::{MemoryDid, MemoryTouch, memory_annotation};
 
     let touched = |id: &str, command: &str, touch: &MemoryTouch| {
         let mut said = memory_annotation(std::slice::from_ref(touch));
@@ -1683,7 +1683,7 @@ fn a_text_that_a_conversation_starts_with_shows_nothing() {
     let mut app = app();
     app.apply(event(CommittedPayload::HookContext {
         msg_id: MsgId::from("msg_1"),
-        event: servo_agent_sdk::HookPoint::SessionStart,
+        event: servo_agent_plugin_sdk::HookPoint::SessionStart,
         handler: "memory".to_owned(),
         name: "memory".to_owned(),
         content: "[k3 hook memory begins]\nnotes\n[k3 hook memory ends]".to_owned(),
@@ -1710,11 +1710,11 @@ fn the_warnings_a_session_opened_with_go_when_the_first_line_is_sent() {
     app.replay(
         [started("c1"), finished("c1", Some(0), "ok")],
         &[
-            servo_agent_sdk::Warning::new(
+            servo_agent_plugin_sdk::Warning::new(
                 "the session was started by a newer build",
                 "restart Servo with the newer build before resuming it",
             ),
-            servo_agent_sdk::Warning::new(
+            servo_agent_plugin_sdk::Warning::new(
                 "a second",
                 "resolve the second reported condition and retry",
             ),
@@ -1750,7 +1750,7 @@ fn only_the_opening_warnings_are_cleared() {
     let mut app = app();
     app.replay(
         [],
-        &[servo_agent_sdk::Warning::new(
+        &[servo_agent_plugin_sdk::Warning::new(
             "opening",
             "resolve the opening condition and retry",
         )],
@@ -1804,7 +1804,7 @@ fn a_plugin_that_faulted_is_a_warning_and_the_turn_still_succeeds() {
     let mut app = app();
     app.apply(event(CommittedPayload::PluginError {
         plugin: "guard".to_owned(),
-        point: servo_agent_sdk::HookPoint::TurnStart,
+        point: servo_agent_plugin_sdk::HookPoint::TurnStart,
         message: "the hook panicked: it was not expecting that".to_owned(),
     }));
     assert!(
@@ -1987,8 +1987,8 @@ fn a_reload_that_cleared_the_override_leaves_no_level_shown() {
     let reloaded = |cleared| {
         event(CommittedPayload::SessionReloaded {
             system_prompt_layout: None,
-            system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
-            system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+            system_prompt_sha256: servo_agent_plugin_sdk::Sha256Hex::new("abc"),
+            system_prompt_blob: servo_agent_plugin_sdk::BlobRef::new("sha256:abc"),
             plugins: Vec::new(),
             api: None,
             executor: None,
@@ -2246,7 +2246,7 @@ fn the_started_call_takes_over_the_row_it_was_written_on() {
 fn the_status_has_a_word_for_each_thing_the_model_does() {
     let mut app = app();
     app.apply(event(CommittedPayload::TurnStarted {
-        turn_id: servo_agent_sdk::TurnId::new("t1"),
+        turn_id: servo_agent_plugin_sdk::TurnId::new("t1"),
     }));
     assert_eq!(app.status.activity().as_deref(), Some("Working"));
     assert!(app.turn_ms.is_some(), "the turn is being clocked");
@@ -2739,9 +2739,9 @@ fn a_session_that_was_waited_for_is_named_and_its_reply_follows() {
         msg_id: MsgId::from("m_wake".to_owned()),
         content: content.to_owned(),
         trigger: Some(WakeTrigger::Session {
-            id: servo_agent_sdk::SessionId::new("01K3TA"),
+            id: servo_agent_plugin_sdk::SessionId::new("01K3TA"),
             title: Some("Rate limiter".to_owned()),
-            how: servo_agent_sdk::SessionEnd::Finished,
+            how: servo_agent_plugin_sdk::SessionEnd::Finished,
         }),
         steered: false,
         quiet: false
@@ -3189,20 +3189,22 @@ fn reply_payload(text: &str) -> CommittedPayload {
         req_id: ReqId::from("r1".to_owned()),
         msg_id: MsgId::from("m1".to_owned()),
         blocks: {
-            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                    reasoning, None,
+                ));
             }
             let text = text.to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
-                (Vec::<servo_agent_sdk::ToolCall>::new())
+                (Vec::<servo_agent_plugin_sdk::ToolCall>::new())
                     .into_iter()
-                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                    .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
             );
             blocks
         },
@@ -3472,9 +3474,9 @@ fn a_block_expanded_mid_command_reads_the_capture_it_started_before() {
     app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
-        shell: servo_agent_sdk::protocol::ShellRecord::default(),
+        shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
         cwd: None,
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, "preview".to_owned())
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(1, "preview".to_owned())
             .with_exit_code(Some(0))
             .with_signal(None)
             .with_timed_out(false)
@@ -3511,9 +3513,9 @@ fn a_capture_is_read_however_short_the_output_it_previews() {
     app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
-        shell: servo_agent_sdk::protocol::ShellRecord::default(),
+        shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
         cwd: None,
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(
             1,
             "[… 0 lines / 0b omitted]".to_owned(),
         )
@@ -3564,9 +3566,9 @@ last line\n",
     app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
-        shell: servo_agent_sdk::protocol::ShellRecord::default(),
+        shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
         cwd: None,
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, note)
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(1, note)
             .with_exit_code(Some(0))
             .with_signal(None)
             .with_timed_out(false)
@@ -3611,17 +3613,20 @@ fn a_note_before_the_preserved_tail_does_not_become_the_output_head() {
     app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
-        shell: servo_agent_sdk::protocol::ShellRecord::default(),
+        shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
         cwd: None,
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, format!("{note}\nlast line\n"))
-            .with_exit_code(Some(0))
-            .with_signal(None)
-            .with_timed_out(false)
-            .with_interrupted(false)
-            .with_output_path(Some(path.to_str().unwrap().to_owned()))
-            .with_output_bytes(body.len() as u64)
-            .with_output_lines(3)
-            .with_binary(false),
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(
+            1,
+            format!("{note}\nlast line\n"),
+        )
+        .with_exit_code(Some(0))
+        .with_signal(None)
+        .with_timed_out(false)
+        .with_interrupted(false)
+        .with_output_path(Some(path.to_str().unwrap().to_owned()))
+        .with_output_bytes(body.len() as u64)
+        .with_output_lines(3)
+        .with_binary(false),
         parts: Vec::new(),
         annotations: Vec::new(),
     }));
@@ -3652,17 +3657,20 @@ fn a_rewritten_or_binary_result_is_not_replaced_by_its_capture() {
     app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
-        shell: servo_agent_sdk::protocol::ShellRecord::default(),
+        shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
         cwd: None,
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, "the hook's rewrite".to_owned())
-            .with_exit_code(Some(0))
-            .with_signal(None)
-            .with_timed_out(false)
-            .with_interrupted(false)
-            .with_output_path(Some(path.to_str().unwrap().to_owned()))
-            .with_output_bytes(16)
-            .with_output_lines(1)
-            .with_binary(true),
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(
+            1,
+            "the hook's rewrite".to_owned(),
+        )
+        .with_exit_code(Some(0))
+        .with_signal(None)
+        .with_timed_out(false)
+        .with_interrupted(false)
+        .with_output_path(Some(path.to_str().unwrap().to_owned()))
+        .with_output_bytes(16)
+        .with_output_lines(1)
+        .with_binary(true),
         parts: Vec::new(),
         annotations: Vec::new(),
     }));
@@ -3681,9 +3689,9 @@ fn a_capture_that_cannot_be_read_leaves_the_note() {
     app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
-        shell: servo_agent_sdk::protocol::ShellRecord::default(),
+        shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
         cwd: None,
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, note.clone())
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(1, note.clone())
             .with_exit_code(Some(0))
             .with_signal(None)
             .with_timed_out(false)
@@ -3718,9 +3726,9 @@ fn a_replayed_capture_is_not_read_until_the_block_is_opened() {
             event(CommittedPayload::ToolFinished {
                 call_id: call("c1"),
                 shell_reset: false,
-                shell: servo_agent_sdk::protocol::ShellRecord::default(),
+                shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
                 cwd: None,
-                outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, note.clone())
+                outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(1, note.clone())
                     .with_exit_code(Some(0))
                     .with_signal(None)
                     .with_timed_out(false)
@@ -4068,7 +4076,7 @@ fn the_files_of_a_line_that_names_a_skill_are_shown_once_they_were_read() {
     app.apply(unread(
         "@missing.txt was sent as typed: there is no such file",
     ));
-    let files = vec![servo_agent_sdk::MentionedFile::new("notes.txt", 2)];
+    let files = vec![servo_agent_plugin_sdk::MentionedFile::new("notes.txt", 2)];
     assert_eq!(shown(&app), (line.to_owned(), files));
     assert!(matches!(&app.blocks[2], Block::Skill { name } if name == "okf"));
     assert!(
@@ -4160,7 +4168,7 @@ fn a_steered_line_whose_skill_cannot_be_loaded_leaves_the_turn_running() {
     let line = "use /okf now";
     app.apply(user_said("fix it"));
     started_turn(&mut app, "t1");
-    app.echoed(&servo_agent_sdk::Input::new(line));
+    app.echoed(&servo_agent_plugin_sdk::Input::new(line));
     steered(&mut app, line, "t1");
     steered(&mut app, "and tabs", "t1");
 
@@ -4539,9 +4547,9 @@ fn a_paste_while_the_approval_box_is_up_is_dropped() {
 fn mentions() -> App {
     let mut app = app();
     let rows = ["README.md", "src/", "src/main.rs", "src/menu.rs"]
-        .map(|path| servo_agent_sdk::Completion::new(path, ""));
+        .map(|path| servo_agent_plugin_sdk::Completion::new(path, ""));
     app.files
-        .offer("", servo_agent_sdk::Completions::new(rows.to_vec()));
+        .offer("", servo_agent_plugin_sdk::Completions::new(rows.to_vec()));
     app
 }
 
@@ -4969,7 +4977,7 @@ fn the_transcript_shows_the_typed_line_with_a_row_for_each_file() {
     assert_eq!(text, "see @notes.txt and @missing.txt");
     assert_eq!(
         files,
-        &[servo_agent_sdk::MentionedFile::new("notes.txt", 2)]
+        &[servo_agent_plugin_sdk::MentionedFile::new("notes.txt", 2)]
     );
     assert!(
         matches!(
@@ -5062,7 +5070,7 @@ fn shell_finished(id: &str, command: &str, exit_code: i32, output: &str) -> Stre
         shell_id: call(id),
         msg_id: MsgId::from("m9".to_owned()),
         command: command.to_owned(),
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(4, output.to_owned())
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(4, output.to_owned())
             .with_exit_code(Some(exit_code))
             .with_signal(None)
             .with_timed_out(false)
@@ -5268,7 +5276,7 @@ fn a_finished_command_of_the_person_does_not_read_its_raw_capture_back() {
         shell_id: call("shell_1"),
         msg_id: MsgId::from("m9".to_owned()),
         command: "env".to_owned(),
-        outcome: servo_agent_sdk::protocol::ExecOutcome::new(
+        outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(
             4,
             "[output omitted: 5600 bytes, kept in the capture]\ntoken=[redacted]\n".to_owned(),
         )
@@ -6155,20 +6163,22 @@ fn reply_event_with_tokens(
         req_id: ReqId::from("r1".to_owned()),
         msg_id: MsgId::from("m1".to_owned()),
         blocks: {
-            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
             if let Some(reasoning) = reasoning.map(ToOwned::to_owned)
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                    reasoning, None,
+                ));
             }
             let text = text.to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
-                (Vec::<servo_agent_sdk::ToolCall>::new())
+                (Vec::<servo_agent_plugin_sdk::ToolCall>::new())
                     .into_iter()
-                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                    .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
             );
             blocks
         },
@@ -6382,7 +6392,7 @@ fn a_settled_tail_thought_folds_into_the_work_summary() {
     assert_eq!(
         group_summary_stats(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         Some(Summary {
-            memories: servo_agent_sdk::MemoryCounts::default(),
+            memories: servo_agent_plugin_sdk::MemoryCounts::default(),
             thought: Some(Duration::from_millis(6_576)),
             commands: 5,
             questions: 0,
@@ -6436,12 +6446,12 @@ fn questions_are_counted_apart_from_the_commands_that_asked_them() {
     app.apply(owner_question("q1", "First?"));
     app.apply(question_resolved(
         "q1",
-        servo_agent_sdk::QuestionOutcome::Answered,
+        servo_agent_plugin_sdk::QuestionOutcome::Answered,
     ));
     app.apply(owner_question("q2", "Second?"));
     app.apply(question_resolved(
         "q2",
-        servo_agent_sdk::QuestionOutcome::Answered,
+        servo_agent_plugin_sdk::QuestionOutcome::Answered,
     ));
     app.apply(finished("call_q", Some(0), "both answers\n"));
     app.apply(turn_finished("t1"));
@@ -6449,7 +6459,7 @@ fn questions_are_counted_apart_from_the_commands_that_asked_them() {
     assert_eq!(
         group_summary_stats(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         Some(Summary {
-            memories: servo_agent_sdk::MemoryCounts::default(),
+            memories: servo_agent_plugin_sdk::MemoryCounts::default(),
             thought: Some(Duration::from_millis(6_600)),
             commands: 6,
             questions: 2,
@@ -6561,7 +6571,7 @@ fn a_question_that_is_a_step_of_a_command_leaves_it_a_command() {
     app.apply(asked);
     app.apply(question_resolved(
         "q1",
-        servo_agent_sdk::QuestionOutcome::Answered,
+        servo_agent_plugin_sdk::QuestionOutcome::Answered,
     ));
     app.apply(finished("call_q", Some(0), "found"));
 
@@ -6578,7 +6588,7 @@ fn a_call_that_starts_a_job_and_asks_a_question_counts_both() {
     app.apply(owner_question("q1", "Run the rest too?"));
     app.apply(question_resolved(
         "q1",
-        servo_agent_sdk::QuestionOutcome::Answered,
+        servo_agent_plugin_sdk::QuestionOutcome::Answered,
     ));
     app.apply(finished("call_q", Some(0), "job-1\n"));
 
@@ -6609,7 +6619,7 @@ fn replay_keeps_the_questions_a_settled_call_asked() {
         [
             started("call_q"),
             owner_question("q1", "Which target?"),
-            question_resolved("q1", servo_agent_sdk::QuestionOutcome::Answered),
+            question_resolved("q1", servo_agent_plugin_sdk::QuestionOutcome::Answered),
             finished("call_q", Some(0), "Staging\n"),
         ],
         &[],
@@ -6618,7 +6628,7 @@ fn replay_keeps_the_questions_a_settled_call_asked() {
     assert_eq!(
         summary_stats(&app.blocks),
         Some(Summary {
-            memories: servo_agent_sdk::MemoryCounts::default(),
+            memories: servo_agent_plugin_sdk::MemoryCounts::default(),
             thought: None,
             commands: 0,
             questions: 1,
@@ -7230,7 +7240,9 @@ fn a_reply_that_lands_is_shown_in_the_box() {
     );
 
     app.float("btw");
-    app.landed(Err(servo_agent_sdk::Error::Other("no route".to_owned())));
+    app.landed(Err(servo_agent_plugin_sdk::Error::Other(
+        "no route".to_owned(),
+    )));
     assert!(matches!(
         app.aside.as_ref().map(|open| &open.state),
         Some(crate::aside::State::Failed { problem, .. }) if problem == "no route"
@@ -7335,7 +7347,9 @@ fn a_side_question_that_was_closed_goes_on_and_opens_again() {
 fn a_side_question_that_failed_is_asked_again_with_the_line_that_asked_it() {
     let mut app = asking();
     key(&mut app, KeyCode::Esc);
-    app.landed(Err(servo_agent_sdk::Error::Other("no route".to_owned())));
+    app.landed(Err(servo_agent_plugin_sdk::Error::Other(
+        "no route".to_owned(),
+    )));
     assert_eq!(aside_says(&app).as_deref(), Some("/btw could not answer"));
 
     app.reopen();
@@ -7781,7 +7795,7 @@ fn owner_question_full(
         multiple,
         allow_blank,
         own_words: false,
-        look: servo_agent_sdk::QuestionLook::default(),
+        look: servo_agent_plugin_sdk::QuestionLook::default(),
         page: None,
         agent: None,
         steps: Vec::new(),
@@ -7837,12 +7851,12 @@ fn a_question_that_no_call_asked_outlives_the_turn() {
     finished_turn(&mut app, "t2", TurnReason::Interrupted);
     app.apply(question_resolved(
         "q1",
-        servo_agent_sdk::QuestionOutcome::Answered,
+        servo_agent_plugin_sdk::QuestionOutcome::Answered,
     ));
     assert_eq!(app.question.as_ref().expect("the next").text, "Which size?");
 }
 
-fn question_resolved(id: &str, outcome: servo_agent_sdk::QuestionOutcome) -> StreamItem {
+fn question_resolved(id: &str, outcome: servo_agent_plugin_sdk::QuestionOutcome) -> StreamItem {
     event(CommittedPayload::QuestionResolved {
         question_id: QuestionId::from(id.to_owned()),
         outcome,
@@ -8156,7 +8170,7 @@ fn a_single_choice_question_submits_the_picked_offered_choice() {
 
 /// A question whose page is one line long.
 fn paged_question(id: &str) -> StreamItem {
-    use servo_agent_sdk::{QuestionLine, QuestionPage, QuestionSection};
+    use servo_agent_plugin_sdk::{QuestionLine, QuestionPage, QuestionSection};
 
     let text = "Look at the issues".to_owned();
     let task = QuestionSection::new("Task", vec![QuestionLine::text(text)]);
@@ -8170,7 +8184,7 @@ fn paged_question(id: &str) -> StreamItem {
         multiple: false,
         allow_blank: false,
         own_words: false,
-        look: servo_agent_sdk::QuestionLook::default(),
+        look: servo_agent_plugin_sdk::QuestionLook::default(),
         page: Some(Box::new(page)),
         agent: None,
         steps: Vec::new(),
@@ -8478,7 +8492,7 @@ fn an_external_question_resolution_advances_the_queue() {
     app.apply(owner_question("q2", "Second?"));
     assert!(!app.apply(question_resolved(
         "other",
-        servo_agent_sdk::QuestionOutcome::Cancelled
+        servo_agent_plugin_sdk::QuestionOutcome::Cancelled
     )));
     assert_eq!(
         app.question.as_ref().expect("open").id,
@@ -8486,7 +8500,7 @@ fn an_external_question_resolution_advances_the_queue() {
     );
     assert!(app.apply(question_resolved(
         "q1",
-        servo_agent_sdk::QuestionOutcome::Cancelled
+        servo_agent_plugin_sdk::QuestionOutcome::Cancelled
     )));
     assert_eq!(
         app.question.as_ref().expect("next").id,
@@ -8546,7 +8560,7 @@ fn replaying_never_opens_a_question_modal() {
     app.replay(
         [
             owner_question("q1", "Old?"),
-            question_resolved("q1", servo_agent_sdk::QuestionOutcome::Cancelled),
+            question_resolved("q1", servo_agent_plugin_sdk::QuestionOutcome::Cancelled),
         ],
         &[],
     );
@@ -8718,7 +8732,7 @@ fn only_a_session_that_is_no_agent_is_said_to_have_started() {
     for agent_id in [Some("1".to_owned()), None] {
         app.apply(event(CommittedPayload::ChildSpawned {
             child_id: SessionId::from("01JQ"),
-            kind: servo_agent_sdk::ChildKind::Child,
+            kind: servo_agent_plugin_sdk::ChildKind::Child,
             spec: serde_json::from_value(serde_json::json!({"task": "review"})).expect("a spec"),
             agent_id,
         }));
@@ -8835,7 +8849,7 @@ fn from_elsewhere(from: &str, words: &str, file: Option<&str>) -> StreamItem {
     let mut content = vec![text("Not the owner's.\n\n[k3 text from it begins]\n")];
     content.extend(file.map(|name| ContentPart::Image {
         media_type: "image/png".to_owned(),
-        blob: servo_agent_sdk::BlobRef::new("sha256:0"),
+        blob: servo_agent_plugin_sdk::BlobRef::new("sha256:0"),
         name: Some(name.to_owned()),
     }));
     content.extend([text(words), text("\n[k3 text from it ends]")]);
@@ -9111,14 +9125,14 @@ fn the_title_rows_branch_cannot_reorder_or_repaint_the_row() {
 
 fn compaction_progress() -> StreamItem {
     transient(TransientPayload::Progress {
-        kind: servo_agent_sdk::NoticeKind::Compaction,
+        kind: servo_agent_plugin_sdk::NoticeKind::Compaction,
         message: "Compaction is running...".to_owned(),
     })
 }
 
 fn compaction_notice(message: &str) -> StreamItem {
     event(CommittedPayload::Notice {
-        kind: servo_agent_sdk::NoticeKind::Compaction,
+        kind: servo_agent_plugin_sdk::NoticeKind::Compaction,
         message: message.to_owned(),
         models: Vec::new(),
     })
@@ -9161,7 +9175,7 @@ fn a_compactions_outcome_takes_the_place_of_its_running_line() {
 fn a_feedback_notice_is_said_and_an_unknown_kind_is_not() {
     let notice = |kind: &str| {
         event(CommittedPayload::Notice {
-            kind: servo_agent_sdk::NoticeKind::new(kind),
+            kind: servo_agent_plugin_sdk::NoticeKind::new(kind),
             message: "Nothing was changed".to_owned(),
             models: Vec::new(),
         })
@@ -9705,13 +9719,13 @@ fn enter_runs_a_picked_command_and_locks_in_a_skill_or_one_that_needs_more() {
 fn a_whole_name_that_starts_a_longer_one_is_locked_in_first() {
     let mut app = app();
     let row = |name: &str| {
-        servo_agent_sdk::Completion::new(name, "")
-            .with_kind(Some(servo_agent_sdk::CompletionKind::Agent))
+        servo_agent_plugin_sdk::Completion::new(name, "")
+            .with_kind(Some(servo_agent_plugin_sdk::CompletionKind::Agent))
     };
     let offer = |app: &mut App, names: &[&str]| {
         let rows: Vec<_> = names.iter().map(|name| row(name)).collect();
         app.files
-            .offer("echo", servo_agent_sdk::Completions::new(rows));
+            .offer("echo", servo_agent_plugin_sdk::Completions::new(rows));
     };
     offer(&mut app, &["echo2", "echo"]);
     chars(&mut app, "@echo");
@@ -10328,8 +10342,8 @@ fn a_refused_steer_comes_back_as_it_was_typed_whatever_was_read_since() {
     );
 }
 
-fn png(name: &str) -> servo_agent_sdk::Attachment {
-    servo_agent_sdk::Attachment::new(name, b"\x89PNG\r\n\x1a\n1".to_vec())
+fn png(name: &str) -> servo_agent_plugin_sdk::Attachment {
+    servo_agent_plugin_sdk::Attachment::new(name, b"\x89PNG\r\n\x1a\n1".to_vec())
 }
 
 #[test]
@@ -10484,8 +10498,8 @@ fn backup_switch(to: (&str, &str), from: (&str, &str), kind: &str) -> CommittedP
         provider: to.0.to_owned(),
         model: to.1.to_owned(),
         api: "messages".to_owned(),
-        reason: servo_agent_sdk::ModelChangeReason::Backup,
-        from: Some(servo_agent_sdk::ModelRef::new(from.0, from.1)),
+        reason: servo_agent_plugin_sdk::ModelChangeReason::Backup,
+        from: Some(servo_agent_plugin_sdk::ModelRef::new(from.0, from.1)),
         error_kind: Some(ErrorKind::new(kind)),
     }
 }
@@ -10496,7 +10510,8 @@ fn backup_switch(to: (&str, &str), from: (&str, &str), kind: &str) -> CommittedP
 fn a_backup_model_is_told_and_marked_until_the_main_one_is_back() {
     let (main, backup) = (("alpha", "main"), ("beta", "first\u{1b}[2J"));
     let mut app = app();
-    app.names = servo_agent_sdk::ModelNames::default().with_model("alpha/main", "Main 1", true);
+    app.names =
+        servo_agent_plugin_sdk::ModelNames::default().with_model("alpha/main", "Main 1", true);
     app.apply(event(session_resumed(Some("alpha/main"))));
     assert_eq!(app.backup_line(), None);
 
@@ -10544,7 +10559,7 @@ fn a_backup_the_owner_chooses_loses_its_mark() {
         provider: "beta".to_owned(),
         model: "first".to_owned(),
         api: "messages".to_owned(),
-        reason: servo_agent_sdk::ModelChangeReason::Owner,
+        reason: servo_agent_plugin_sdk::ModelChangeReason::Owner,
         from: None,
         error_kind: None,
     }));
@@ -10573,7 +10588,7 @@ fn a_backup_ends_the_wait_for_the_retry() {
 /// what it has to be told.
 #[test]
 fn a_page_to_look_through_passes_on_what_it_asks_for() {
-    use servo_agent_sdk::{
+    use servo_agent_plugin_sdk::{
         Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, Page, PagePart, Sheet,
         palette::Role,
     };
@@ -10692,15 +10707,16 @@ fn a_command_that_sends_a_turn_shows_its_line() {
 fn with_agents() -> App {
     let mut app = app();
     let agent = |name: &str, about: &str| {
-        let row = servo_agent_sdk::Completion::new(name, about);
-        row.with_kind(Some(servo_agent_sdk::CompletionKind::Agent))
+        let row = servo_agent_plugin_sdk::Completion::new(name, about);
+        row.with_kind(Some(servo_agent_plugin_sdk::CompletionKind::Agent))
     };
     let rows = vec![
         agent("explorer", "Reads the code"),
         agent("reviewer", "Finds bugs"),
-        servo_agent_sdk::Completion::new("reviews/", ""),
+        servo_agent_plugin_sdk::Completion::new("reviews/", ""),
     ];
-    app.files.offer("", servo_agent_sdk::Completions::new(rows));
+    app.files
+        .offer("", servo_agent_plugin_sdk::Completions::new(rows));
     app
 }
 
@@ -10774,7 +10790,7 @@ fn the_agents_are_asked_for_when_a_line_has_a_name_that_is_not_known() {
     chars(&mut app, "@reviewer look");
     assert_eq!(app.wants_names().as_deref(), Some(""));
     app.files
-        .offer("", servo_agent_sdk::Completions::new(Vec::new()));
+        .offer("", servo_agent_plugin_sdk::Completions::new(Vec::new()));
     assert_eq!(app.wants_names(), None, "once");
 }
 
@@ -10825,8 +10841,8 @@ fn the_sessions_that_a_message_names_are_marked_in_it() {
         queue_id: None,
     }));
     let note = [
-        servo_agent_sdk::session_note_line("&\"The Docs\"", "01CCCC", "is idle"),
-        servo_agent_sdk::session_note_line("&01DDDD", "01DDDD", "is working"),
+        servo_agent_plugin_sdk::session_note_line("&\"The Docs\"", "01CCCC", "is idle"),
+        servo_agent_plugin_sdk::session_note_line("&01DDDD", "01DDDD", "is working"),
     ];
     // Each source of names has a note of its own.
     for content in ["- @reviewer: start it".to_owned(), note.join("\n")] {
@@ -10892,7 +10908,7 @@ fn what_agents_are_told_is_not_drawn_twice() {
 /// One line says which hook had the model read what, and `/inspect` has the rest.
 #[test]
 fn a_hooks_text_is_one_dim_line_that_names_it() {
-    use servo_agent_sdk::HookPoint;
+    use servo_agent_plugin_sdk::HookPoint;
 
     let says = |point: HookPoint, words: &str, quiet: bool| {
         event(CommittedPayload::HookContext {
@@ -10966,7 +10982,7 @@ fn a_call_that_became_a_job_is_folded_as_a_job_that_was_started() {
 /// has read yet, and the next one sends. A number that is not there is sent as it is.
 #[test]
 fn enter_takes_a_number_before_it_sends() {
-    use servo_agent_sdk::{Completion, Completions, GithubState};
+    use servo_agent_plugin_sdk::{Completion, Completions, GithubState};
     let number = |number: &str| {
         let row = Completion::new(number, "PR").with_label(format!("#{number}: Add retry"));
         row.with_state(Some(GithubState::Open))
@@ -10999,7 +11015,7 @@ fn enter_takes_a_number_before_it_sends() {
 /// the title in its quotes, which is sent as a name.
 #[test]
 fn an_and_names_another_session() {
-    use servo_agent_sdk::{Completion, CompletionKind, Completions};
+    use servo_agent_plugin_sdk::{Completion, CompletionKind, Completions};
     let docs = || Completion::new("\"Write the Docs\"", "idle · 01DDDD");
     let mut app = with_agents();
     chars(&mut app, "ask &doc");
@@ -11026,7 +11042,7 @@ fn an_and_names_another_session() {
 /// Two of them are what a shell joins commands with, and a line of a command names none.
 #[test]
 fn an_and_that_is_only_a_character_lists_nothing() {
-    use servo_agent_sdk::{Completion, Completions};
+    use servo_agent_plugin_sdk::{Completion, Completions};
     for line in ["make &&", "R&D", "/goal &d", "!sleep 1 &", "@\"Sales &"] {
         let mut app = with_agents();
         let row = Completion::new("01DDDD", "idle");
@@ -11045,7 +11061,7 @@ fn an_and_that_is_only_a_character_lists_nothing() {
 /// color.
 #[test]
 fn a_number_in_the_line_is_asked_about() {
-    use servo_agent_sdk::Completions;
+    use servo_agent_plugin_sdk::Completions;
     let mut app = with_agents();
     app.numbers.offer("", Completions::default());
     chars(&mut app, "see #9 and");
@@ -11058,7 +11074,7 @@ fn a_number_in_the_line_is_asked_about() {
 /// on its only one, and the wedge after it turns. It stops with the answer.
 #[test]
 fn a_wedge_turns_while_github_is_asked() {
-    use servo_agent_sdk::Completions;
+    use servo_agent_plugin_sdk::Completions;
     for typed in ["", "9"] {
         let mut app = with_agents();
         let reading = Completions::default().with_reading(true);
@@ -11086,7 +11102,7 @@ fn a_wedge_turns_while_github_is_asked() {
 /// hears the keys that answer it.
 #[test]
 fn a_page_that_opens_on_a_question_is_answered() {
-    use servo_agent_sdk::{FormSwitch, Page, PageAnswer, PageForm, PageQuestion};
+    use servo_agent_plugin_sdk::{FormSwitch, Page, PageAnswer, PageForm, PageQuestion};
 
     use crate::app::modal::{PageId, Shown};
     use crate::pager::Pager;
@@ -11123,7 +11139,7 @@ fn the_wedge_of_the_issue_list_can_be_an_arc() {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::style::Color;
-    use servo_agent_sdk::{Completions, Palette, Theme};
+    use servo_agent_plugin_sdk::{Completions, Palette, Theme};
     for typed in ["", "9"] {
         let mut app = with_agents();
         app.palette = Palette::new(Theme::dark(), true, false);
@@ -11148,7 +11164,7 @@ fn the_wedge_of_the_issue_list_can_be_an_arc() {
 /// on where it began, and is over when the model is done with it.
 #[test]
 fn news_of_a_workflow_does_not_cut_a_reply_in_two() {
-    use servo_agent_sdk::protocol::WorkflowNews;
+    use servo_agent_plugin_sdk::protocol::WorkflowNews;
     let mut app = app();
     app.apply(delta("Fixed the "));
     let (kind, data) =
@@ -11180,7 +11196,7 @@ fn news_of_a_workflow_does_not_cut_a_reply_in_two() {
 /// again. A command that has shown its line by then does not show it twice.
 #[test]
 fn the_line_that_asked_for_a_workflow_is_shown_once() {
-    use servo_agent_sdk::protocol::WorkflowNews;
+    use servo_agent_plugin_sdk::protocol::WorkflowNews;
     let line = "/improve file=src/a.rs";
     let asked = || {
         let (kind, data) = WorkflowNews::asked("improve", line).event();
@@ -11233,7 +11249,7 @@ fn the_line_that_asked_for_a_workflow_is_shown_once() {
 /// turn it starts says it again.
 #[test]
 fn news_of_a_workflow_is_said_once() {
-    use servo_agent_sdk::protocol::{WorkflowNews, WorkflowState};
+    use servo_agent_plugin_sdk::protocol::{WorkflowNews, WorkflowState};
     let mut app = app();
     let news = WorkflowNews::ended("convert", 1, WorkflowState::Finished, 120_000);
     let (kind, data) = news.event();
@@ -11272,7 +11288,7 @@ fn news_of_a_workflow_is_said_once() {
 /// A page can come up with a question already on it, and only the question is then seen.
 #[test]
 fn a_question_that_came_with_its_page_takes_the_keys() {
-    use servo_agent_sdk::{Page, PageAnswer, PageChoice, PageQuestion};
+    use servo_agent_plugin_sdk::{Page, PageAnswer, PageChoice, PageQuestion};
 
     use crate::app::modal::{PageId, Shown};
 
@@ -11296,7 +11312,7 @@ fn a_question_that_came_with_its_page_takes_the_keys() {
 /// The status row says what a page's command is at, with a mark that turns until it is over.
 #[test]
 fn a_page_shows_that_its_command_is_at_work() {
-    use servo_agent_sdk::{
+    use servo_agent_plugin_sdk::{
         Browser, BrowserCell, BrowserRow, BrowserView, Page, PageAct, PageAction, PageKey,
         palette::Role,
     };
@@ -11363,8 +11379,12 @@ fn a_page_shows_that_its_command_is_at_work() {
 /// A page of rows that have nothing to read.
 struct Nothing;
 
-impl servo_agent_sdk::BrowserSource for Nothing {
-    fn read(&self, _row: usize, _sheet: servo_agent_sdk::Sheet) -> Vec<servo_agent_sdk::PagePart> {
+impl servo_agent_plugin_sdk::BrowserSource for Nothing {
+    fn read(
+        &self,
+        _row: usize,
+        _sheet: servo_agent_plugin_sdk::Sheet,
+    ) -> Vec<servo_agent_plugin_sdk::PagePart> {
         Vec::new()
     }
 
@@ -11517,7 +11537,7 @@ fn every_text_of_an_event_is_cleaned() {
     }));
     assert_eq!(notes(&app), [clean]);
 
-    let mut look = servo_agent_sdk::QuestionLook::default();
+    let mut look = servo_agent_plugin_sdk::QuestionLook::default();
     look.warning = Some(noisy());
     look.details = vec![noisy()];
     let mut payload: EventPayload = CommittedPayload::QuestionRequested {

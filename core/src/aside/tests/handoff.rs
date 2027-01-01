@@ -1,6 +1,6 @@
 //! Handing a session's work on, whose message a copy of it writes.
 
-use servo_agent_sdk::protocol::connection::HandoffTo;
+use servo_agent_plugin_sdk::protocol::connection::HandoffTo;
 
 use super::*;
 
@@ -106,7 +106,7 @@ async fn a_session_with_a_turn_running_is_not_handed_off() {
     parent.say("first").await;
     parent
         .handle
-        .send(servo_agent_sdk::Input::new("second"))
+        .send(servo_agent_plugin_sdk::Input::new("second"))
         .await
         .expect("it is taken");
     until("the second turn's request", || model.asked().len() == 2).await;

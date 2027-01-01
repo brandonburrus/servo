@@ -1,5 +1,5 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use servo_agent_sdk::{StreamItem, TurnReason};
+use servo_agent_plugin_sdk::{StreamItem, TurnReason};
 
 use super::super::older::log::{Log, frame, opened};
 use super::*;

@@ -1,11 +1,11 @@
 use super::*;
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::{
     AssistantBlock, BashOutput, CallId, ContentPart, Message, ModelRequest, SecretStore, SessionId,
     Sha256Hex, ToolCall,
 };
-use servo_agent_sdk::{ModelRequestHook, SessionStartHook, ToolAfterHook, UserMessageHook};
-use servo_agent_sdk::{Redaction, StreamRedaction};
+use servo_agent_plugin_sdk::{ModelRequestHook, SessionStartHook, ToolAfterHook, UserMessageHook};
+use servo_agent_plugin_sdk::{Redaction, StreamRedaction};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tempfile::tempdir;
@@ -69,7 +69,7 @@ fn indexed_store(
     (dir, store, gets)
 }
 
-fn context() -> (SessionState, servo_agent_sdk::SessionCtx) {
+fn context() -> (SessionState, servo_agent_plugin_sdk::SessionCtx) {
     let state = SessionState::new();
     let ctx = state.ctx(&SessionId::from("sess_redact"), "/work".as_ref(), "secrets");
     (state, ctx)
@@ -260,7 +260,7 @@ async fn tool_after_redacts_stored_values_and_keeps_counts_honest() {
     store
         .set(
             "provider/openai",
-            &servo_agent_sdk::SecretValue::new("stored-secret-value"),
+            &servo_agent_plugin_sdk::SecretValue::new("stored-secret-value"),
         )
         .unwrap();
     let hook = RedactionHook::new(store);
@@ -323,7 +323,7 @@ async fn user_message_and_model_request_are_scrubbed() {
     store
         .set(
             "provider/openai",
-            &servo_agent_sdk::SecretValue::new("stored-secret-value"),
+            &servo_agent_plugin_sdk::SecretValue::new("stored-secret-value"),
         )
         .unwrap();
     let user_hook = RedactionHook::new(Arc::clone(&store));
@@ -346,20 +346,22 @@ async fn user_message_and_model_request_are_scrubbed() {
             },
             Message::Assistant {
                 blocks: {
-                    let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                    let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
                     if let Some(reasoning) = Some("reasoning stored-secret-value".to_owned())
                         && !reasoning.is_empty()
                     {
-                        blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                        blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                            reasoning, None,
+                        ));
                     }
                     let text = "assistant stored-secret-value".to_owned();
                     if !text.is_empty() {
-                        blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                        blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
                     }
                     blocks.extend(
                         (vec![])
                             .into_iter()
-                            .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                            .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
                     );
                     blocks
                 },
@@ -380,7 +382,7 @@ async fn user_message_and_model_request_are_scrubbed() {
         serde_json::Map::new(),
         None,
         false,
-        servo_agent_sdk::Media::default(),
+        servo_agent_plugin_sdk::Media::default(),
     );
     run_model_request(&request_hook, &mut request, &ctx).await;
     assert!(
@@ -420,7 +422,7 @@ async fn the_model_request_hook_redacts_what_the_harness_and_agents_said() {
     store
         .set(
             "provider/openai",
-            &servo_agent_sdk::SecretValue::new("stored-secret-value"),
+            &servo_agent_plugin_sdk::SecretValue::new("stored-secret-value"),
         )
         .unwrap();
     let hook = RedactionHook::new(store);
@@ -441,7 +443,7 @@ async fn the_model_request_hook_redacts_what_the_harness_and_agents_said() {
         serde_json::Map::new(),
         None,
         false,
-        servo_agent_sdk::Media::default(),
+        servo_agent_plugin_sdk::Media::default(),
     );
     run_model_request(&hook, &mut request, &ctx).await;
 
@@ -457,7 +459,7 @@ async fn the_model_request_hook_redacts_the_speaker_names() {
     store
         .set(
             "provider/openai",
-            &servo_agent_sdk::SecretValue::new("stored-secret-value"),
+            &servo_agent_plugin_sdk::SecretValue::new("stored-secret-value"),
         )
         .unwrap();
     let hook = RedactionHook::new(store);
@@ -483,7 +485,7 @@ async fn the_model_request_hook_redacts_the_speaker_names() {
         serde_json::Map::new(),
         None,
         false,
-        servo_agent_sdk::Media::default(),
+        servo_agent_plugin_sdk::Media::default(),
     );
     run_model_request(&hook, &mut request, &ctx).await;
 
@@ -502,7 +504,7 @@ async fn session_start_and_unchanged_events_do_not_read_the_keychain() {
     let hook = RedactionHook::new(Arc::clone(&store));
     let state = SessionState::new();
     let ctx = state.ctx(&SessionId::from("sess_1"), "/work".as_ref(), "secrets");
-    let info = servo_agent_sdk::SessionInfo::new(
+    let info = servo_agent_plugin_sdk::SessionInfo::new(
         SessionId::from("sess_1"),
         "/work".to_owned(),
         "gpt".to_owned(),
@@ -558,7 +560,9 @@ async fn exact_redaction_uses_only_values_resolved_in_this_process() {
 
     assert_eq!(
         store.get("provider/a").unwrap(),
-        Some(servo_agent_sdk::SecretValue::new("alpha-lazy-value-12345"))
+        Some(servo_agent_plugin_sdk::SecretValue::new(
+            "alpha-lazy-value-12345"
+        ))
     );
     assert_eq!(gets.load(Ordering::SeqCst), 1);
 
@@ -604,7 +608,7 @@ async fn denied_keychain_falls_back_to_pattern_redaction() {
 async fn run_tool_after(
     hook: &RedactionHook,
     output: &mut BashOutput,
-    ctx: &servo_agent_sdk::SessionCtx,
+    ctx: &servo_agent_plugin_sdk::SessionCtx,
 ) {
     let answer = ToolAfterHook::call(hook, ToolAfterInput::new(output.clone()), ctx)
         .await
@@ -617,7 +621,7 @@ async fn run_tool_after(
 async fn run_user_message(
     hook: &RedactionHook,
     input: &mut String,
-    ctx: &servo_agent_sdk::SessionCtx,
+    ctx: &servo_agent_plugin_sdk::SessionCtx,
 ) {
     let answer = UserMessageHook::call(hook, UserMessageInput::new(input.clone()), ctx)
         .await
@@ -630,7 +634,7 @@ async fn run_user_message(
 async fn run_model_request(
     hook: &RedactionHook,
     request: &mut ModelRequest,
-    ctx: &servo_agent_sdk::SessionCtx,
+    ctx: &servo_agent_plugin_sdk::SessionCtx,
 ) {
     let answer = ModelRequestHook::call(hook, ModelRequestInput::new(request.clone()), ctx)
         .await
@@ -670,7 +674,7 @@ async fn stored_values_are_redacted_after_storage_changes() {
     store
         .set(
             "provider/rotated",
-            &servo_agent_sdk::SecretValue::new("rotated-secret-value"),
+            &servo_agent_plugin_sdk::SecretValue::new("rotated-secret-value"),
         )
         .unwrap();
 
@@ -690,7 +694,7 @@ async fn model_request_redacts_assistant_tool_call_arguments() {
     store
         .set(
             "provider/openai",
-            &servo_agent_sdk::SecretValue::new("stored-secret-value"),
+            &servo_agent_plugin_sdk::SecretValue::new("stored-secret-value"),
         )
         .unwrap();
     let hook = RedactionHook::new(store);
@@ -701,21 +705,23 @@ async fn model_request_redacts_assistant_tool_call_arguments() {
         "system".to_owned(),
         vec![Message::Assistant {
             blocks: {
-                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
                 if let Some(reasoning) = None::<String>
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                    blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                        reasoning, None,
+                    ));
                 }
                 let text = "running".to_owned();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                    blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend((vec![
                     ToolCall::new(CallId::from("call_secret"), "bash".to_owned(), r#"{"command":"curl -H 'Authorization: Bearer 1234567890abcdef' stored-secret-value","nested":{"token":"password=hunterhunter2","list":["plain","sk-abcdefghijklmnopqrstuvwxyz"]},"count":3,"flag":true}"#.to_owned()),
                     ToolCall::new(CallId::from("call_clean"), "bash".to_owned(), clean_raw.to_owned()),
                     ToolCall::new(CallId::from("call_malformed"), "bash".to_owned(), "not-json sk-abcdefghijklmnopqrstuvwxyz".to_owned()),
-                ]).into_iter().map(servo_agent_sdk::AssistantBlock::ToolCall));
+                ]).into_iter().map(servo_agent_plugin_sdk::AssistantBlock::ToolCall));
                 blocks
             },
             reasoning_details: None,
@@ -726,7 +732,7 @@ async fn model_request_redacts_assistant_tool_call_arguments() {
         serde_json::Map::new(),
         None,
         false,
-        servo_agent_sdk::Media::default(),
+        servo_agent_plugin_sdk::Media::default(),
     );
     run_model_request(&hook, &mut request, &ctx).await;
 
@@ -1258,11 +1264,11 @@ fn every_redaction_point_runs_before_the_other_hooks() {
 async fn a_model_request_is_only_replaced_when_something_in_it_was_hidden() {
     let secret = "stored-secret-value";
     let (_dir, store) = test_store();
-    let value = servo_agent_sdk::SecretValue::new(secret);
+    let value = servo_agent_plugin_sdk::SecretValue::new(secret);
     store.set("provider/openai", &value).unwrap();
     let hook = RedactionHook::new(store);
     let (_state, ctx) = context();
-    let asks = async |blocks: Vec<servo_agent_sdk::AssistantBlock>, details| {
+    let asks = async |blocks: Vec<servo_agent_plugin_sdk::AssistantBlock>, details| {
         let message = Message::Assistant {
             blocks,
             reasoning_details: details,
@@ -1276,13 +1282,13 @@ async fn a_model_request_is_only_replaced_when_something_in_it_was_hidden() {
             serde_json::Map::new(),
             None,
             false,
-            servo_agent_sdk::Media::default(),
+            servo_agent_plugin_sdk::Media::default(),
         );
         ModelRequestHook::call(&hook, ModelRequestInput::new(request), &ctx)
             .await
             .expect("it answers")
     };
-    let text = |text: &str| servo_agent_sdk::AssistantBlock::text(text.to_owned());
+    let text = |text: &str| servo_agent_plugin_sdk::AssistantBlock::text(text.to_owned());
     let clean = asks(vec![text("nothing to hide")], None).await;
     assert_eq!(clean, ModelRequestAnswer::unchanged());
     // One that runs over two blocks, and one in what an endpoint thought.

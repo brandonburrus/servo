@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Capabilities, Confinement, Denial, Error, ExecChild, Executor, ExecutorInfo, FileAccess,
     HoldRequest, Listener, ProjectHold, Reaped, Result, SandboxPosture, SpawnSpec,
 };

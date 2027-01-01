@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{LOCKS_DIR, SecretStore, SecretValue, SecretsHandle};
+use servo_agent_plugin_sdk::{LOCKS_DIR, SecretStore, SecretValue, SecretsHandle};
 use tokio::time::Instant;
 
 use crate::api::{Api, Asked, name_of};
@@ -462,7 +462,7 @@ impl Inner {
     /// Ask the secret store, which can wait for the owner, on a thread of its own.
     async fn with_store<T: Send + 'static>(
         &self,
-        ask: impl FnOnce(&dyn SecretStore) -> servo_agent_sdk::Result<T> + Send + 'static,
+        ask: impl FnOnce(&dyn SecretStore) -> servo_agent_plugin_sdk::Result<T> + Send + 'static,
     ) -> Result<T, SignInProblem> {
         let Some(store) = self.secrets.store() else {
             let why = "the secrets plugin is turned off";

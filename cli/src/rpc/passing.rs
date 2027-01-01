@@ -14,14 +14,14 @@ use servo_agent_core::connection::{
     pass_call, pass_reply, pass_tell,
 };
 use servo_agent_core::host::HostRecord;
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::protocol::connection::{
     Answer, Call, CancelSlash, ClientKind, Hello, INVALID_REQUEST, Interrupt, Leave, OnLost, Phase,
     Piece, Place, Present, RunSlash, Settled, State, Stop, Tell, UNKNOWN_METHOD,
 };
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     Ending, IN_SESSION, InSession, SessionEnded, SessionMoved, Shown,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ErrorCode, Result, RpcError, SessionId, SessionLibrary, StoredSession, SwitchTo, Switched,
     WarnParams, Warning,
 };

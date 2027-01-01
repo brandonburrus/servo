@@ -7,13 +7,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::StreamExt as _;
 use servo_agent_core::host::Teller;
 use servo_agent_core::{SessionStore, storage};
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     ArchiveSession, DeleteSession, ExportSession, ForkAnswer, ForkSession, ForkTaken, FoundRow,
     FoundSessions, KeepSession, NewFork, PinSession, ReadDeletion, ReadEvents, ReadForkChanges,
     ReadForkFile, RenameSession, SearchSessions, SeeSession, SessionExported, SessionMarked,
     SessionRenamed, StartFromPull, TakeFork, TellOwner, UntakeFork,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Deleted, Deletion, EmptyResult, Error, ErrorCode, ExportRequest, FileDiff, ForkChanges,
     ForkOpts, ForkedFiles, FoundSession, HistoryPage, RpcError, SearchItem, SessionId,
     SessionLibrary as _, SessionQuery, Taken,
@@ -74,7 +74,7 @@ pub(super) async fn search(app: Arc<App>, asked: SearchSessions) -> Result<Found
 }
 
 /// `found` as an app has it.
-fn rows(home: &Path, found: Vec<FoundSession>) -> servo_agent_sdk::Result<Vec<FoundRow>> {
+fn rows(home: &Path, found: Vec<FoundSession>) -> servo_agent_plugin_sdk::Result<Vec<FoundRow>> {
     let metas = found.iter().map(|found| found.meta.clone()).collect();
     let rows = listing::rows_of(home, &SessionStore::new(home), metas)?;
     let found = found.into_iter().zip(rows);
@@ -150,11 +150,11 @@ pub(super) async fn archive(app: Arc<App>, asked: ArchiveSession) -> Result<Sess
     marked(archived)
 }
 
-fn marked(changed: servo_agent_sdk::Result<bool>) -> Result<SessionMarked> {
+fn marked(changed: servo_agent_plugin_sdk::Result<bool>) -> Result<SessionMarked> {
     changed.map(SessionMarked::new).map_err(refusal)
 }
 
-fn done(done: servo_agent_sdk::Result<()>) -> Result<EmptyResult> {
+fn done(done: servo_agent_plugin_sdk::Result<()>) -> Result<EmptyResult> {
     done.map(|()| EmptyResult::new()).map_err(refusal)
 }
 

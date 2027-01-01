@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::Deserialize;
-use servo_agent_sdk::{Error, PluginConfig, Result, WORKTREES_DIR};
+use servo_agent_plugin_sdk::{Error, PluginConfig, Result, WORKTREES_DIR};
 
 use crate::git;
 

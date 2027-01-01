@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use servo_agent_sdk::RunningState;
+use servo_agent_plugin_sdk::RunningState;
 
 use super::*;
 use crate::far::opening::tests::far;

@@ -10,9 +10,9 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use servo_agent_sdk::protocol::connection::HandoffTo;
-use servo_agent_sdk::protocol::workflow_title;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::HandoffTo;
+use servo_agent_plugin_sdk::protocol::workflow_title;
+use servo_agent_plugin_sdk::{
     HelpEntry, ModelNames, ModelOffers, OfferedModel, ProviderOffers, TakesHandoff, Unusable,
     display_safe,
 };
@@ -351,7 +351,7 @@ impl Choices {
 
     /// Have the list hold the model that was picked from all of them, and answer with its
     /// place.
-    fn pick(&mut self, pick: &servo_agent_sdk::ModelPick) -> Option<usize> {
+    fn pick(&mut self, pick: &servo_agent_plugin_sdk::ModelPick) -> Option<usize> {
         let at = self.models.iter().position(|model| model.id == pick.model);
         let at = match at {
             Some(at) => at,
@@ -445,7 +445,7 @@ impl Screen {
         from: From,
         choices: Choices,
         to: To,
-        written: &servo_agent_sdk::protocol::connection::HandoffDraft,
+        written: &servo_agent_plugin_sdk::protocol::connection::HandoffDraft,
         height: u16,
     ) -> Self {
         // Nobody typed it, so nothing in it runs or names anything.

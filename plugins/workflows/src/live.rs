@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures::future::join_all;
-use servo_agent_sdk::protocol::{WorkflowAt, time_taken};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{WorkflowAt, time_taken};
+use servo_agent_plugin_sdk::{
     CancellationToken, ChildHandle, HostedWork, JobPost, JobStop, SessionOps, WorkflowState,
     WorkflowSupport,
 };
@@ -645,7 +645,9 @@ impl HostedWork for Hosted {
 pub(crate) struct Hosted(pub(crate) Arc<Live>);
 
 /// The newest run of `session` in this process, whether it goes on or not.
-pub(crate) fn of(session: &(impl servo_agent_sdk::SessionRef + ?Sized)) -> Option<Arc<Live>> {
+pub(crate) fn of(
+    session: &(impl servo_agent_plugin_sdk::SessionRef + ?Sized),
+) -> Option<Arc<Live>> {
     let work: Arc<dyn std::any::Any + Send + Sync> = session.hosted_work(crate::ID)?;
     let hosted = work.downcast::<Hosted>().ok()?;
     Some(Arc::clone(&hosted.0))

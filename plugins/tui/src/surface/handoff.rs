@@ -4,8 +4,8 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use servo_agent_sdk::handoff::{starts_agent, starts_workflow};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::handoff::{starts_agent, starts_workflow};
+use servo_agent_plugin_sdk::{
     Completion, CreateOpts, EndReason, Error, FrontendServices as _, HelpEntry, Input, ModelOffers,
     PermissionMode, PickItem, ReasoningEffort, Result, SessionHandle, Warning, joined,
 };
@@ -264,7 +264,7 @@ fn without_files(draft: &Draft) -> Result<()> {
     let files: Vec<String> = draft
         .attachments()
         .iter()
-        .map(|file| servo_agent_sdk::display_safe(file.name()).into_owned())
+        .map(|file| servo_agent_plugin_sdk::display_safe(file.name()).into_owned())
         .collect();
     match files.is_empty() {
         true => Ok(()),

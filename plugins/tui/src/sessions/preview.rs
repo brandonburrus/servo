@@ -14,8 +14,8 @@ use crossterm::event::{KeyEvent, KeyEventKind, MouseEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
-use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::{
     ApprovalDecision, ApprovalId, CommandLevel, Machine, ModelNames, PermissionAnswer,
     PermissionId, QuestionId, QuestionReply, SessionId, StreamItem, SubmitWhileRunning,
     TranscriptVerbosity,
@@ -94,7 +94,7 @@ pub(crate) struct Sending {
     pub(crate) title: String,
     /// The folder of a session that does not run. Its project may have to be trusted first.
     pub(crate) dir: Option<PathBuf>,
-    pub(crate) input: servo_agent_sdk::Input,
+    pub(crate) input: servo_agent_plugin_sdk::Input,
     /// Whether it goes to the turn that runs rather than after it.
     pub(crate) steer: bool,
     /// What was written, for when it is not taken.
@@ -105,7 +105,10 @@ pub(crate) struct Sending {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Answer {
     Approval(ApprovalId, ApprovalDecision),
-    Grant(servo_agent_sdk::GrantId, servo_agent_sdk::GrantDecision),
+    Grant(
+        servo_agent_plugin_sdk::GrantId,
+        servo_agent_plugin_sdk::GrantDecision,
+    ),
     Permission(PermissionId, PermissionAnswer),
     Question(QuestionId, QuestionReply),
 }
@@ -133,7 +136,7 @@ pub(super) enum Did {
     Open,
     Refuse(&'static str),
     Send {
-        input: Box<servo_agent_sdk::Input>,
+        input: Box<servo_agent_plugin_sdk::Input>,
         steer: bool,
         draft: Draft,
     },

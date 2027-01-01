@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use servo_agent_sdk::{KeptMemory, Memories, MemoryBy, MemoryChange, MemoryWhat};
+use servo_agent_plugin_sdk::{KeptMemory, Memories, MemoryBy, MemoryChange, MemoryWhat};
 
 use crate::kept::{Did, Outcome, Shown};
 use crate::observe::{Evidence, Lesson};

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_sdk::{LineOutcome, LineRan, PluginLine};
+use servo_agent_plugin_sdk::{LineOutcome, LineRan, PluginLine};
 
 use super::{Live, Worker, script_line};
 use crate::python;

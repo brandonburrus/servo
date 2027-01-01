@@ -4,7 +4,7 @@
 //! against. What an agent ran is not in it: the session has to run the proof itself.
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::BashOutput;
+use servo_agent_plugin_sdk::BashOutput;
 
 use crate::words::{line, tail};
 

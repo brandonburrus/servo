@@ -1,6 +1,6 @@
 //! Putting a session aside, and keeping its files.
 
-use servo_agent_sdk::FoundKind;
+use servo_agent_plugin_sdk::FoundKind;
 
 use super::super::fake::found;
 use super::*;

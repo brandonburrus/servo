@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BrowserCell, PermissionAccess, PermissionMode, PermissionPattern, PermissionVerdict, Role,
 };
 
@@ -99,8 +99,8 @@ pub(super) fn ago(at: Option<u64>) -> String {
 
 /// A path on one line.
 pub(super) fn path(path: &Path) -> String {
-    let home = servo_agent_sdk::home_dir();
-    plain(&servo_agent_sdk::shown_path(path, home.as_deref()))
+    let home = servo_agent_plugin_sdk::home_dir();
+    plain(&servo_agent_plugin_sdk::shown_path(path, home.as_deref()))
 }
 
 /// A file that Servo reads or writes, as a person writes its path.

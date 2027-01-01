@@ -10,7 +10,7 @@ use servo_agent_core::{
     Endpoint, KeySource, ModelListing, NewProvider, PluginSet, Preset, ProviderCheck,
     ProviderConfig, RuntimeSelection, SYSTEMONE_API, Sources, user_file_setting,
 };
-use servo_agent_sdk::{Error, ErrorKind, ProviderFactory, SecretStore, SecretValue};
+use servo_agent_plugin_sdk::{Error, ErrorKind, ProviderFactory, SecretStore, SecretValue};
 
 use crate::args::Fail;
 

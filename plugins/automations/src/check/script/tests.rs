@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use servo_agent_sdk::Checked;
+use servo_agent_plugin_sdk::Checked;
 
 use super::{IDS_MAX, Script, Scripts, items};
 use crate::desk::Standing;

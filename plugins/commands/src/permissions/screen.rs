@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ConfigAdmin, ConfigApply, Error, FrontendServices, NoticeKind, OpenPage, PageAct, PageAnswer,
     PageChoice, PageField, PagePart, PagePreview, PageQuestion, PermissionAccess, PermissionMode,
     PermissionPattern, PermissionVerdict, ProviderAdmin, Result, SessionHandle,

@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use servo_agent_sdk::protocol::connection::ReadLimits;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::ReadLimits;
+use servo_agent_plugin_sdk::{
     Error, NamedSession, OtherSession, OtherState, OthersListed, Result, SessionId, SessionMeta,
 };
 

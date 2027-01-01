@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::{WorkflowNews, workflow_title};
-use servo_agent_sdk::{QuestionReply, QuestionRequest};
+use servo_agent_plugin_sdk::protocol::{WorkflowNews, workflow_title};
+use servo_agent_plugin_sdk::{QuestionReply, QuestionRequest};
 
 use super::{Live, Worker};
 use crate::file::Kind;

@@ -16,8 +16,8 @@ use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::Span;
 use ratatui::widgets::{Clear, Paragraph};
-use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{Diagram, DiagramBox, PageAct, PageAction, PageKey};
+use servo_agent_plugin_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::{Diagram, DiagramBox, PageAct, PageAction, PageKey};
 
 use crate::browser::{key_name, spell_action};
 use crate::keymap::{By, Context, Keymap};

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Completions, EventStream, HistoryPage, Machine, Moment, Result, SessionHandle, SessionId,
     SessionLibrary, StreamItem,
 };
@@ -153,7 +153,7 @@ impl Looking {
         tokio::select! {
             Some(read) = self.reading.join_next() => match read {
                 Ok(read) => Look::Read(read),
-                Err(error) => Look::Read(Err(servo_agent_sdk::Error::Other(error.to_string()))),
+                Err(error) => Look::Read(Err(servo_agent_plugin_sdk::Error::Other(error.to_string()))),
             },
             item = item => item.map_or(Look::Gone, |item| Look::Item(Box::new(item))),
             (before, page) = crate::agents::due(&mut self.older) => Look::Older(before, page),
@@ -233,13 +233,15 @@ async fn read(
         return Ok(Seen::Stored(Box::new(stored(of, page, machine))));
     }
     Ok(match library.preview(id).await? {
-        servo_agent_sdk::Preview::Running(session) => {
+        servo_agent_plugin_sdk::Preview::Running(session) => {
             let (app, events) = crate::joining::join(&*session, None, &[], machine).await?;
             Seen::Runs(Box::new(app), session, events)
         }
-        servo_agent_sdk::Preview::Stored(page) => Seen::Stored(Box::new(stored(id, page, machine))),
+        servo_agent_plugin_sdk::Preview::Stored(page) => {
+            Seen::Stored(Box::new(stored(id, page, machine)))
+        }
         _ => {
-            return Err(servo_agent_sdk::Error::Invalid(
+            return Err(servo_agent_plugin_sdk::Error::Invalid(
                 "this surface does not know how to show the session".to_owned(),
             ));
         }

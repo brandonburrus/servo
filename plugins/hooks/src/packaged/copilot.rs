@@ -1,7 +1,7 @@
 //! The rules of GitHub Copilot's hooks: what one is told, and how its answer is read.
 
-use servo_agent_sdk::packages::{PackageDialect, PackageEvent};
-use servo_agent_sdk::{Error, HandlerCtx, HookOutcome, HookPayload, Result};
+use servo_agent_plugin_sdk::packages::{PackageDialect, PackageEvent};
+use servo_agent_plugin_sdk::{Error, HandlerCtx, HookOutcome, HookPayload, Result};
 
 use serde_json::{Map, Value, json};
 

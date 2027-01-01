@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use servo_agent_sdk::{Media, ModelRequest, ToolDefinition};
+use servo_agent_plugin_sdk::{Media, ModelRequest, ToolDefinition};
 
 use super::{follow, order_required};
 use crate::provider::frozen_encoders;

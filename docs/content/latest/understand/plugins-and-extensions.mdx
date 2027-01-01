@@ -85,9 +85,9 @@ block:
 | Keys and redaction | `secrets` | [Secrets](/docs/customize/secrets/) |
 
 Building your own plugin is different from configuring a built-in one. A plugin
-is a code change to the Servo binary, written against the Servo SDK. It can add
+is a code change to the Servo binary, written against the Servo Plugin SDK. It can add
 a command, a frontend, an executor, a provider, or hooks that rewrite a tool
-call or prompt. The [Servo SDK reference](/reference/plugin-sdk/) documents the
+call or prompt. The [Servo Plugin SDK reference](/reference/plugin-sdk/) documents the
 contract, and the
 [Plugin Architecture reference](/reference/architecture/plugin-architecture/)
 covers how plugins are structured and loaded.
@@ -109,11 +109,11 @@ for external tools, and
   or a new session.
 - Built-in plugins cover most customization and have user config blocks; a
   project can adjust some of their settings but cannot disable them.
-- A custom plugin is code written against the Servo SDK.
+- A custom plugin is code written against the Servo Plugin SDK.
 
 ## Next
 
 - [How to Customize](/docs/customize/choose-your-approach/)
 - [Harness Built-ins](/docs/customize/plugins/)
 - [Plugin Architecture reference](/reference/architecture/plugin-architecture/)
-- [Servo SDK reference](/reference/plugin-sdk/)
+- [Servo Plugin SDK reference](/reference/plugin-sdk/)

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use servo_agent_sdk::{KnownSkill, PastWhat, SkillDraft, SkillSources, display_safe};
+use servo_agent_plugin_sdk::{KnownSkill, PastWhat, SkillDraft, SkillSources, display_safe};
 
 use crate::by_hand::{Came, Plan, THERE, Time, taken_once};
 use crate::suggest::Skill;

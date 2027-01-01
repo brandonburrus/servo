@@ -8,12 +8,12 @@
 //! attribute state, advanced one sequence at a time, and the text between them in
 //! the style that is set.
 //!
-//! The model is not shown any of this. It reads the words ([`servo_agent_sdk::
+//! The model is not shown any of this. It reads the words ([`servo_agent_plugin_sdk::
 //! without_escapes`]), and the colour is the reader's, so it is applied here where
 //! the reader is.
 
 use ratatui::style::{Color, Modifier, Style};
-use servo_agent_sdk::palette::Rgb;
+use servo_agent_plugin_sdk::palette::Rgb;
 
 /// A colour closer to a painted page than this is all but invisible on it, such
 /// as black on a dark page. Anything that merely reads poorly is left as the

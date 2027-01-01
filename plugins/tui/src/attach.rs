@@ -11,8 +11,8 @@ use std::io::Read as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::helpers::files::{FileId, open_pinned};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::files::{FileId, open_pinned};
+use servo_agent_plugin_sdk::{
     Attachment, AttachmentError, AttachmentKind, MAX_ATTACHMENT_BYTES, Warning, display_safe,
     resolve_links,
 };

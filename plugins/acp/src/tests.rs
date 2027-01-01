@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{ErrorCode, RpcError};
+use servo_agent_plugin_sdk::{ErrorCode, RpcError};
 use tokio::io::{
     AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,
 };

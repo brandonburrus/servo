@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Enforce the plugin dependency rule.
 
-A plugin may depend on ``servo-agent-sdk`` and third-party crates, but never on
+A plugin may depend on ``servo-agent-plugin-sdk``, the ``servo-agent-protocol`` below it, and third-party crates, but never on
 ``servo-agent-core``, the CLI, another plugin, or any other ``servo-agent-*``
 crate. The test-only fixture plugin is held to the same rule. The check uses the
 resolved dependency graph from ``cargo metadata`` so target-specific tables,
@@ -23,7 +23,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-ALLOWED = {"servo-agent-sdk"}
+ALLOWED = {"servo-agent-plugin-sdk", "servo-agent-protocol"}
 PREFIX = "servo-agent"
 
 

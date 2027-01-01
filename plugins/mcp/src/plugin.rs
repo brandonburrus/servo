@@ -3,8 +3,8 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::NoticeKind;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::NoticeKind;
+use servo_agent_plugin_sdk::{
     HelpTopic, KnownServer, KnownTool, Manifest, McpSources, NarrowRule, Plugin, PluginConfig,
     Registering, Registry, Result, SecretsHandle, SessionCtx, SessionEndAnswer, SessionEndHook,
     SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput, SlashCommandOptions,
@@ -167,7 +167,9 @@ impl Plugin for Mcp {
 
     #[cfg(feature = "schema")]
     fn config_schema(&self) -> Option<serde_json::Value> {
-        Some(servo_agent_sdk::settings_schema::<crate::config::BlockKeys>())
+        Some(servo_agent_plugin_sdk::settings_schema::<
+            crate::config::BlockKeys,
+        >())
     }
 }
 

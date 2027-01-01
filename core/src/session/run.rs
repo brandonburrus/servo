@@ -4,7 +4,9 @@
 //! to it again, and so is its end, so that whoever waits for it needs nothing else.
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{ApprovalPolicy, CommandSpec, Event, ModelRef, OnAsk, RunTerms, SpendCap};
+use servo_agent_plugin_sdk::{
+    ApprovalPolicy, CommandSpec, Event, ModelRef, OnAsk, RunTerms, SpendCap,
+};
 use tokio::time::Instant;
 
 use super::owner::Waited;

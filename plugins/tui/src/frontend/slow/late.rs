@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use servo_agent_sdk::PermissionMode;
+use servo_agent_plugin_sdk::PermissionMode;
 
 use super::command::says;
 use super::desk::Desk;
@@ -548,10 +548,10 @@ async fn the_commands_of_plugins_that_are_loaded_again_are_there_without_being_a
 #[tokio::test(start_paused = true)]
 async fn the_host_is_told_that_the_session_loaded_its_plugins_again() {
     let desk = Desk::open().await;
-    desk.commits(servo_agent_sdk::CommittedPayload::SessionReloaded {
+    desk.commits(servo_agent_plugin_sdk::CommittedPayload::SessionReloaded {
         system_prompt_layout: None,
-        system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
-        system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+        system_prompt_sha256: servo_agent_plugin_sdk::Sha256Hex::new("abc"),
+        system_prompt_blob: servo_agent_plugin_sdk::BlobRef::new("sha256:abc"),
         plugins: Vec::new(),
         api: None,
         executor: None,

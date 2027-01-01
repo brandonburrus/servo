@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use jiff::{Timestamp, ZonedDateTime};
-use servo_agent_sdk::helpers::files::FileLock;
-use servo_agent_sdk::protocol::rpc::AutomationNews;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::files::FileLock;
+use servo_agent_plugin_sdk::protocol::rpc::AutomationNews;
+use servo_agent_plugin_sdk::{
     BrowserCell, QuestionLine, QuestionPage, QuestionSection, Role, RunHost, RunOutlook, Runner,
     SESSION_TMP_DIR, SESSIONS_DIR, SessionId,
 };
@@ -204,7 +204,10 @@ impl Automations {
     /// # Errors
     ///
     /// When Servo's home is not known.
-    pub fn new(host: Arc<dyn RunHost>, day_cost_micros: u64) -> servo_agent_sdk::Result<Self> {
+    pub fn new(
+        host: Arc<dyn RunHost>,
+        day_cost_micros: u64,
+    ) -> servo_agent_plugin_sdk::Result<Self> {
         let store = Store::new(host.servo_home()?);
         Ok(Self {
             desk: Desk {

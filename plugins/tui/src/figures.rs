@@ -9,7 +9,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
-use servo_agent_sdk::{ChangeSet, ChangeView, RowValue, SessionHandle, SessionId, SpendingTotals};
+use servo_agent_plugin_sdk::{
+    ChangeSet, ChangeView, RowValue, SessionHandle, SessionId, SpendingTotals,
+};
 
 use crate::app::App;
 use crate::readout::wants;
@@ -22,7 +24,7 @@ const AGAIN: Duration = Duration::from_secs(2);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Figures {
     /// What the session and everything below it cost, in the units of
-    /// [`COST_UNITS_PER_USD`](servo_agent_sdk::COST_UNITS_PER_USD). Absent before the first
+    /// [`COST_UNITS_PER_USD`](servo_agent_plugin_sdk::COST_UNITS_PER_USD). Absent before the first
     /// reply, and with a model that has no known price.
     pub(crate) cost: Option<u64>,
     /// The cost limit of the session, in the same units.

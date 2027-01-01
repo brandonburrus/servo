@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use std::path::PathBuf;
 
-use servo_agent_sdk::EventPayload;
+use servo_agent_plugin_sdk::EventPayload;
 
 use super::*;
 use crate::checkouts::{Checkouts, has_project_skill};
@@ -24,10 +24,10 @@ fn tempdir() -> PathBuf {
 /// decided on is the allocation, so the rest of the trait is not reached.
 pub(crate) struct Named(pub(crate) SessionId);
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ChildSpec, EventStream, ModelInfo, SessionDriver, SessionOps, SessionRef, Spawned, TurnOutcome,
 };
-use servo_agent_sdk::{SessionSnapshot, TurnId};
+use servo_agent_plugin_sdk::{SessionSnapshot, TurnId};
 
 #[async_trait]
 impl SessionRef for Named {
@@ -55,7 +55,7 @@ impl SessionDriver for Named {
         Err(Error::Invalid("a named session answers nothing".to_owned()))
     }
 
-    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
+    async fn send(&self, _input: servo_agent_plugin_sdk::Input) -> Result<TurnId> {
         Err(Error::Invalid("a named session takes no turns".to_owned()))
     }
 
@@ -148,8 +148,8 @@ fn a_listing_names_the_session_it_could_not_read() {
     assert_eq!(listing.unread[0].id, id);
 }
 
-fn meta(id: &str, updated_at: &str) -> servo_agent_sdk::SessionMeta {
-    servo_agent_sdk::SessionMeta::new(
+fn meta(id: &str, updated_at: &str) -> servo_agent_plugin_sdk::SessionMeta {
+    servo_agent_plugin_sdk::SessionMeta::new(
         SessionId::from(id.to_owned()),
         "/work".to_owned(),
         None,
@@ -161,7 +161,7 @@ fn meta(id: &str, updated_at: &str) -> servo_agent_sdk::SessionMeta {
         None,
         0,
         None,
-        servo_agent_sdk::SessionStatus::Idle,
+        servo_agent_plugin_sdk::SessionStatus::Idle,
         "0.1.0".to_owned(),
     )
 }
@@ -255,7 +255,7 @@ fn a_listing_keeps_unsaved_sessions_apart_and_does_not_limit_them() {
     };
 
     let listing = listing(listed, 1);
-    let ids = |of: &[servo_agent_sdk::SessionMeta]| {
+    let ids = |of: &[servo_agent_plugin_sdk::SessionMeta]| {
         of.iter()
             .map(|meta| meta.id.to_string())
             .collect::<Vec<_>>()
@@ -563,15 +563,15 @@ fn published(
     let events = open.sink(Arc::new(DiscardEvents));
     // The first committed event writes the index a listing reads.
     events
-        .write(servo_agent_sdk::Event::committed(
+        .write(servo_agent_plugin_sdk::Event::committed(
             1,
             "2026-12-18T10:00:00.000Z",
-            servo_agent_sdk::CommittedPayload::UserMessage {
+            servo_agent_plugin_sdk::CommittedPayload::UserMessage {
                 keyed: Vec::new(),
                 typed: None,
                 drafted: false,
-                msg_id: servo_agent_sdk::MsgId::from("msg_1"),
-                content: vec![servo_agent_sdk::ContentPart::Text {
+                msg_id: servo_agent_plugin_sdk::MsgId::from("msg_1"),
+                content: vec![servo_agent_plugin_sdk::ContentPart::Text {
                     text: "hello".to_owned(),
                 }],
                 steered: false,
@@ -903,10 +903,10 @@ fn deferred_as(open: &OpenOptions, unsaved: bool) -> Deferred {
     }
 }
 
-fn kept(placed: Result<servo_agent_sdk::Placed>) -> Option<String> {
+fn kept(placed: Result<servo_agent_plugin_sdk::Placed>) -> Option<String> {
     match placed.expect("placed") {
-        servo_agent_sdk::Placed::Kept { note } => note,
-        servo_agent_sdk::Placed::Moved { note, .. } => panic!("moved: {note}"),
+        servo_agent_plugin_sdk::Placed::Kept { note } => note,
+        servo_agent_plugin_sdk::Placed::Moved { note, .. } => panic!("moved: {note}"),
         _ => panic!("unrecognized placement"),
     }
 }
@@ -1225,7 +1225,7 @@ fn opening_in(
 struct Recorded(Mutex<Vec<EventPayload>>);
 
 impl servo_agent_core::EventSink for Recorded {
-    fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
+    fn write(&self, event: servo_agent_plugin_sdk::Event) -> std::io::Result<()> {
         self.0.lock().expect("the record").push(event.payload);
         Ok(())
     }
@@ -1285,8 +1285,8 @@ fn stored_prompt(session: &Arc<dyn SessionHandle>) -> String {
     std::fs::read_to_string(entry.path()).expect("text")
 }
 
-fn high() -> servo_agent_sdk::ReasoningEffort {
-    servo_agent_sdk::ReasoningEffort::parse("high").expect("a level")
+fn high() -> servo_agent_plugin_sdk::ReasoningEffort {
+    servo_agent_plugin_sdk::ReasoningEffort::parse("high").expect("a level")
 }
 
 /// A caller with nobody to ask opens its session that way, and the turn it
@@ -1305,7 +1305,7 @@ async fn a_new_session_is_opened_as_its_options_say() {
     let forwarded = Arc::new(Recorded::default());
     let params = serde_json::json!({ "servo_probe": 7 });
     let open = OpenOptions::headless()
-        .with_approval(servo_agent_sdk::ApprovalPolicy::Always)
+        .with_approval(servo_agent_plugin_sdk::ApprovalPolicy::Always)
         .with_effort(high())
         .with_params(params.as_object().cloned().expect("an object"))
         .with_forward(forwarded.clone());
@@ -1324,14 +1324,17 @@ async fn a_new_session_is_opened_as_its_options_say() {
 
     let approval = opened.session.approval_report().expect("approvals");
     assert!(!approval.asks, "nobody is asked");
-    assert_eq!(approval.headless, servo_agent_sdk::ApprovalPolicy::Always);
+    assert_eq!(
+        approval.headless,
+        servo_agent_plugin_sdk::ApprovalPolicy::Always
+    );
     assert_eq!(opened.session.reasoning().effort.as_deref(), Some("high"));
     let prompt = stored_prompt(&opened.session);
     assert!(!prompt.contains("ask-user"), "nobody to question: {prompt}");
 
     opened
         .session
-        .send(servo_agent_sdk::Input::new("hello"))
+        .send(servo_agent_plugin_sdk::Input::new("hello"))
         .await
         .expect("sent");
     opened.session.wait_idle().await.expect("the turn ended");
@@ -1578,7 +1581,7 @@ async fn a_resume_with_an_attachment_the_model_does_not_take_writes_nothing() {
 /// What a caller with nobody to ask opens with, every knob set.
 fn every_option(forward: Arc<Recorded>) -> OpenOptions {
     OpenOptions::headless()
-        .with_approval(servo_agent_sdk::ApprovalPolicy::Always)
+        .with_approval(servo_agent_plugin_sdk::ApprovalPolicy::Always)
         .with_effort(high())
         .with_params(
             serde_json::json!({ "servo_probe": 7 })
@@ -1696,11 +1699,11 @@ fn each_manager_reads_config_under_its_own_overrides() {
 
     assert_eq!(
         output.presentation(temp.path()).commands,
-        servo_agent_sdk::CommandLevel::Output
+        servo_agent_plugin_sdk::CommandLevel::Output
     );
     assert_eq!(
         description.presentation(temp.path()).commands,
-        servo_agent_sdk::CommandLevel::Description
+        servo_agent_plugin_sdk::CommandLevel::Description
     );
 }
 

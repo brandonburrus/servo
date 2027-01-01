@@ -13,9 +13,9 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::Arc;
 
-use servo_agent_sdk::Event;
-use servo_agent_sdk::protocol::PlanFacts;
-use servo_agent_sdk::view::{Block, BlockId, BlockPage, BlocksFrom, Seqs};
+use servo_agent_plugin_sdk::Event;
+use servo_agent_plugin_sdk::protocol::PlanFacts;
+use servo_agent_plugin_sdk::view::{Block, BlockId, BlockPage, BlocksFrom, Seqs};
 
 use fold::Fact;
 pub(crate) use fold::{Fold, Said};

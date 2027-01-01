@@ -21,7 +21,7 @@ use futures::future::BoxFuture;
 use futures::{StreamExt, TryStreamExt, stream};
 use jiff::civil::Date;
 use jiff::{Span, Timestamp, tz::Offset};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Error, ModelNames, Result, SessionHandle, SessionLibrary, SpendingReport, UsageNews,
     UsageQuery, UsageReport, UsageStream,
 };

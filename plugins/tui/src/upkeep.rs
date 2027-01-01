@@ -8,8 +8,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
-use servo_agent_sdk::protocol::{ContextUse, TurnId};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{ContextUse, TurnId};
+use servo_agent_plugin_sdk::{
     ChangeView, ModelNames, RowValue, SessionHandle, SessionId, SessionSurfaces,
 };
 

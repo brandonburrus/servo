@@ -22,8 +22,8 @@ use std::thread;
 use std::time::SystemTime;
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::helpers::git::HostGit;
+use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::helpers::git::HostGit;
 
 use self::guard::Guard;
 use crate::activity::ACTIVITY;

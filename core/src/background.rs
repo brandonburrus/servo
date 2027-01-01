@@ -16,8 +16,8 @@ use std::time::{Duration, UNIX_EPOCH};
 use async_trait::async_trait;
 use futures::StreamExt as _;
 use futures::stream::FuturesUnordered;
-use servo_agent_sdk::protocol::connection::ServedPort;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::ServedPort;
+use servo_agent_plugin_sdk::{
     AgentState, BackgroundEntry, BackgroundEntryState, BackgroundKill, BackgroundKind,
     BackgroundProcesses, BackgroundStart, BackgroundState, BackgroundStatus, BackgroundUnverified,
     BackgroundWake, BackgroundWakeEvent, BackgroundWakeListener, CallId, Error, ExecChild,
@@ -518,7 +518,7 @@ pub(crate) trait Passes: Send + Sync {
 
     /// The ports of the web interface, which no job may listen on.
     fn web_ports(&self) -> Vec<u16> {
-        servo_agent_sdk::web_ports(None)
+        servo_agent_plugin_sdk::web_ports(None)
     }
 
     /// Whether `call` is a `bash` call of the model that is running.
@@ -579,7 +579,9 @@ impl Background {
                 grace,
             }),
             redaction: RwLock::default(),
-            log_cap: Arc::new(AtomicU64::new(servo_agent_sdk::DEFAULT_BACKGROUND_LOG_CAP)),
+            log_cap: Arc::new(AtomicU64::new(
+                servo_agent_plugin_sdk::DEFAULT_BACKGROUND_LOG_CAP,
+            )),
             jobs: Mutex::new(BTreeMap::new()),
             inflight: Mutex::new(BTreeSet::new()),
             wake: Arc::new(Mutex::new(WakeState::default())),
@@ -597,7 +599,7 @@ impl Background {
     fn web_ports(&self) -> Vec<u16> {
         let passes = self.passes.read().unwrap_or_else(|e| e.into_inner());
         passes.as_ref().map_or_else(
-            || servo_agent_sdk::web_ports(None),
+            || servo_agent_plugin_sdk::web_ports(None),
             |passes| passes.web_ports(),
         )
     }
@@ -1913,7 +1915,7 @@ impl BackgroundProcesses for Background {
             id, argv, listen, ..
         } = job;
         // The permissions asked first, and this holds for whatever plugin did not.
-        servo_agent_sdk::check_listen(listen, &self.web_ports())?;
+        servo_agent_plugin_sdk::check_listen(listen, &self.web_ports())?;
         if !safe_id(id) {
             return Err(Error::Invalid(format!(
                 "background job id {id} is not a safe single path component"
@@ -2606,7 +2608,7 @@ async fn monitor_listen(job: Arc<Job>, executor: Arc<dyn Executor>, sink: Option
 async fn listening_offloaded(
     executor: Arc<dyn Executor>,
     ports: Vec<u16>,
-) -> Result<Vec<servo_agent_sdk::Listener>> {
+) -> Result<Vec<servo_agent_plugin_sdk::Listener>> {
     tokio::task::spawn_blocking(move || executor.listening(&ports))
         .await
         .map_err(|error| Error::Process(format!("listener check failed: {error}")))?

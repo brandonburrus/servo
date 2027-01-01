@@ -1,6 +1,6 @@
 //! What a session sends when its prompt would be written otherwise.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Contributions, Event, EventPayload, PromptBlock, PromptContribution, PromptEntry,
 };
 
@@ -37,7 +37,7 @@ fn prompt_in(cwd: &str, skills: &[(&str, &str)]) -> Prompt {
         .iter()
         .map(|(name, about)| ((*name).to_owned(), (*about).to_owned()))
         .collect();
-    let mut registry = servo_agent_sdk::Registry::new("test");
+    let mut registry = servo_agent_plugin_sdk::Registry::new("test");
     registry.prompt(Arc::new(Skills(skills)));
     let mut contributions = Contributions::default();
     contributions.add(registry);
@@ -112,17 +112,17 @@ impl Bench {
         let (next, provider) = (Arc::clone(&self.next), Arc::clone(&self.provider));
         let path = self.cwd.path().to_path_buf();
         self.session
-            .set_context_policy(Arc::new(servo_agent_sdk::EditContextPolicy));
+            .set_context_policy(Arc::new(servo_agent_plugin_sdk::EditContextPolicy));
         self.session
             .set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
                 let mut fresh = refresh(&path, next.lock().unwrap().clone());
                 fresh.provider = Arc::clone(&provider) as Arc<dyn Provider>;
-                fresh.context_policy = Arc::new(servo_agent_sdk::EditContextPolicy);
+                fresh.context_policy = Arc::new(servo_agent_plugin_sdk::EditContextPolicy);
                 Ok(fresh)
             })));
     }
 
-    async fn reload(&mut self, prompt: Prompt) -> servo_agent_sdk::ReloadReport {
+    async fn reload(&mut self, prompt: Prompt) -> servo_agent_plugin_sdk::ReloadReport {
         *self.next.lock().unwrap() = prompt;
         self.session.reload().await.expect("the reload succeeds")
     }
@@ -183,7 +183,7 @@ impl Bench {
             .filter_map(|entry| entry.id.clone())
             .collect();
         self.session.emitter.commit(CommittedPayload::ContextEdit {
-            edit: servo_agent_sdk::ContextEdit::summarize(ids, "what was done so far"),
+            edit: servo_agent_plugin_sdk::ContextEdit::summarize(ids, "what was done so far"),
         });
     }
 }
@@ -338,7 +338,7 @@ async fn a_message_that_an_edit_took_out_is_told_again() {
             _ => None,
         });
     bench.session.emitter.commit(CommittedPayload::ContextEdit {
-        edit: servo_agent_sdk::ContextEdit::drop_messages(vec![id.expect("a message")]),
+        edit: servo_agent_plugin_sdk::ContextEdit::drop_messages(vec![id.expect("a message")]),
     });
     let request = bench.send("and on").await;
     assert_eq!(request.system_prompt, prompt_with(ONE).text());
@@ -426,7 +426,7 @@ async fn a_resume_that_cannot_keep_the_prompt_says_why() {
         let mut set = settings(bench.cwd.path());
         set.reasoning.caching = caching;
         let events = bench.events();
-        let recorded = servo_agent_sdk::Transcript::from_events_ref(events.iter());
+        let recorded = servo_agent_plugin_sdk::Transcript::from_events_ref(events.iter());
         crate::session::StandingPrompt::reopen(
             prompt_with(ONE),
             &events,
@@ -509,9 +509,9 @@ async fn turning_cache_markers_on_writes_the_prompt_anew() {
 struct Comes(Arc<std::sync::atomic::AtomicBool>);
 
 #[async_trait]
-impl servo_agent_sdk::Command for Comes {
-    fn spec(&self) -> servo_agent_sdk::CommandSpec {
-        servo_agent_sdk::CommandSpec::new("browser", "Use a web page", "browser")
+impl servo_agent_plugin_sdk::Command for Comes {
+    fn spec(&self) -> servo_agent_plugin_sdk::CommandSpec {
+        servo_agent_plugin_sdk::CommandSpec::new("browser", "Use a web page", "browser")
     }
 
     fn available(&self) -> bool {
@@ -520,9 +520,9 @@ impl servo_agent_sdk::Command for Comes {
 
     async fn invoke(
         &self,
-        _: servo_agent_sdk::Invocation,
-        _: servo_agent_sdk::CommandIo,
-    ) -> servo_agent_sdk::Result<i32> {
+        _: servo_agent_plugin_sdk::Invocation,
+        _: servo_agent_plugin_sdk::CommandIo,
+    ) -> servo_agent_plugin_sdk::Result<i32> {
         Ok(0)
     }
 }
@@ -530,9 +530,9 @@ impl servo_agent_sdk::Command for Comes {
 /// `bench` with a command that is not there yet, and what makes it come and go.
 fn with_one_that_comes(bench: &mut Bench) -> Arc<std::sync::atomic::AtomicBool> {
     let is_there = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let comes: Arc<dyn servo_agent_sdk::Command> = Arc::new(Comes(Arc::clone(&is_there)));
+    let comes: Arc<dyn servo_agent_plugin_sdk::Command> = Arc::new(Comes(Arc::clone(&is_there)));
     let spec = comes.spec();
-    let command = servo_agent_sdk::RegisteredCommand::from_command("test", 0, spec, comes);
+    let command = servo_agent_plugin_sdk::RegisteredCommand::from_command("test", 0, spec, comes);
     let dispatcher = crate::dispatch::Dispatcher::start(
         None,
         Some(bench.cwd.path().join("bin")),

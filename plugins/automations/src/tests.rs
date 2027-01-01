@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use serde_json::json;
-use servo_agent_sdk::PluginConfig;
+use servo_agent_plugin_sdk::PluginConfig;
 
 use super::*;
 use crate::desk::tests::FakeHost;

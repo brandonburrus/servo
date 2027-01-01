@@ -8,7 +8,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream::BoxStream;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalPolicy, ApprovalReport, ContentPart, Contributions, Delivery, EndReason, Event,
     EventPayload, FinishReason, Input, ModelDelta, ModelRequest, OwnerNeed, PromptEnv, Provider,
     ProviderEndpoint, ProviderFactory, QueueId, Redaction, Redactor, RegisteredHook, Result,

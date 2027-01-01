@@ -4,7 +4,7 @@
 //! each turn, because a later "yes, do the second one" points at it. What goes is
 //! the work in between: the commands, their output, and the remarks along the way.
 
-use servo_agent_sdk::{ContextEntry, MsgId, SessionOps};
+use servo_agent_plugin_sdk::{ContextEntry, MsgId, SessionOps};
 
 use crate::compact::Job;
 use crate::fit::{fitted, summarizer_budget};

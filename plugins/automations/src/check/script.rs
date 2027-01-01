@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use servo_agent_sdk::{CheckScript, Checked, HostPort, RunItem, Runner, check_variable};
+use servo_agent_plugin_sdk::{CheckScript, Checked, HostPort, RunItem, Runner, check_variable};
 
 use super::{Found, Known, Missed, Place, Source, TAKEN};
 use crate::file::folder;

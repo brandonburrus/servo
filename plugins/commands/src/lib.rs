@@ -1,7 +1,7 @@
 //! The slash commands that act on a session: the model it asks, what it may do, what
 //! is in it, what stored ones take on disk, and the config and plugins it runs with.
 //!
-//! They are written against [`FrontendServices`](servo_agent_sdk::FrontendServices) and
+//! They are written against [`FrontendServices`](servo_agent_plugin_sdk::FrontendServices) and
 //! the session's handle rather than against a surface, so the same `/model` runs in a
 //! surface that draws its transcript with another toolkit, and in a process that links
 //! none.
@@ -31,7 +31,7 @@ pub use inspect::records;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     HelpTopic, Manifest, Plugin, PluginConfig, PriceTable, Registry, Result, SlashCommand,
     SlashCommandOptions,
 };

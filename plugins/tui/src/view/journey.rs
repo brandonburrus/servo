@@ -13,8 +13,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
-use servo_agent_sdk::palette::{Palette, Theme};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::{Palette, Theme};
+use servo_agent_plugin_sdk::{
     AssistantBlock, BlobRef, CallId, CommandLevel, CommittedPayload, ContentPart, Event,
     FinishReason, HookPoint, MsgId, ReqId, ToolCallDelta, TranscriptVerbosity, TransientPayload,
     TurnId, TurnReason, Usage,
@@ -28,8 +28,8 @@ fn committed(payload: CommittedPayload) -> Event {
     Event::committed(1, "1970-01-01T00:00:00.000Z", payload)
 }
 
-fn item(event: Event) -> servo_agent_sdk::StreamItem {
-    servo_agent_sdk::StreamItem::Event {
+fn item(event: Event) -> servo_agent_plugin_sdk::StreamItem {
+    servo_agent_plugin_sdk::StreamItem::Event {
         event: Box::new(event),
         queued_at_unix_us: None,
     }
@@ -109,9 +109,9 @@ fn ran(app: &mut App, id: &str, command: &str, exit: i32, lines: usize) {
         CommittedPayload::ToolFinished {
             call_id: CallId::new(id),
             shell_reset: false,
-            shell: servo_agent_sdk::protocol::ShellRecord::default(),
+            shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
             cwd: None,
-            outcome: servo_agent_sdk::protocol::ExecOutcome::new(1_500, output.clone())
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(1_500, output.clone())
                 .with_exit_code(Some(exit))
                 .with_output_bytes(output.len() as u64)
                 .with_output_lines(lines as u64),
@@ -157,9 +157,9 @@ fn history() -> Vec<Event> {
             app.push(committed(CommittedPayload::ToolFinished {
                 call_id: id,
                 shell_reset: false,
-                shell: servo_agent_sdk::protocol::ShellRecord::default(),
+                shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
                 cwd: None,
-                outcome: servo_agent_sdk::protocol::ExecOutcome::new(1_500, output.clone())
+                outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(1_500, output.clone())
                     .with_exit_code(Some(i32::from(turn == 3 && call == 3)))
                     .with_output_bytes(output.len() as u64)
                     .with_output_lines(lines),
@@ -243,7 +243,7 @@ impl Surface {
         app.transcript = verbosity;
         app.replay(
             history().into_iter().map(item),
-            &[servo_agent_sdk::Warning::new(
+            &[servo_agent_plugin_sdk::Warning::new(
                 "an opening warning",
                 "resolve the opening condition and retry",
             )],

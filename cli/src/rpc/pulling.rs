@@ -15,12 +15,12 @@ use serde::Deserialize;
 use servo_agent_core::{
     LoadedConfig, PluginSet, PluginSettings, ProjectConfigPolicy, RedactionBoundary,
 };
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     BranchPull, BranchPulls, ChangePull, CheckLog, FindReferences, ListOpenPulls, ListPullChoices,
     ListPulls, NoPulls, OpenPulls, PullAnswer, PullChoices, PullState, ReadCheckLog, ReadPull,
     RerunCheck,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Completions, EmptyResult, ErrorCode, GitHubProblem, GitHubReader, GitHubRepository,
     HostContext, NameSign, NameSource, RpcError, display_safe,
 };

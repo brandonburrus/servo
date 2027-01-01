@@ -46,7 +46,7 @@ fn a_hint_is_a_sentence_of_its_own() {
 #[test]
 fn an_error_keeps_its_hint_and_no_number_of_servo() {
     let error = RpcError::of(
-        servo_agent_sdk::ErrorCode::NotFound,
+        servo_agent_plugin_sdk::ErrorCode::NotFound,
         "no such thing",
         "look",
     );

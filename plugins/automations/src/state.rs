@@ -11,8 +11,8 @@ use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use servo_agent_sdk::helpers::files::{self, FileLock};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::files::{self, FileLock};
+use servo_agent_plugin_sdk::{
     AUTOMATIONS_DIR, LOCK_SUFFIX, LOCKS_DIR, RunCommit, RunItem, SessionId, Sha256Hex, TurnId,
 };
 

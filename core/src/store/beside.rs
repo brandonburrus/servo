@@ -6,7 +6,7 @@ use std::io::{self, BufReader, Write as _};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use servo_agent_sdk::{Event, EventPayload, EventSink};
+use servo_agent_plugin_sdk::{Event, EventPayload, EventSink};
 
 use super::codec::each_event;
 use super::files::create_dir_private;
@@ -79,7 +79,7 @@ impl EventSink for BesideLog {
 
 #[cfg(test)]
 mod tests {
-    use servo_agent_sdk::{CommittedPayload, TurnId};
+    use servo_agent_plugin_sdk::{CommittedPayload, TurnId};
 
     use super::*;
     use crate::events::Emitter;

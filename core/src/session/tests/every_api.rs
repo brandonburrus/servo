@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Attachment, ContextEdit, ContextOp, EventPayload, Plugin as _, PluginConfig, ProviderEndpoint,
     ProviderFactory, ProviderOpaque, ReasoningEffort, Registry,
 };
@@ -161,7 +161,7 @@ impl std::fmt::Debug for EveryApi {
 }
 
 impl crate::session::Providers for EveryApi {
-    fn resolve(&self, spec: &str) -> servo_agent_sdk::Result<ResolvedProvider> {
+    fn resolve(&self, spec: &str) -> servo_agent_plugin_sdk::Result<ResolvedProvider> {
         let (api, model) = spec.split_once('/').expect("an API and a model");
         let factory = built_in()
             .into_iter()
@@ -225,7 +225,7 @@ impl Run {
         );
         let prompt = futures::FutureExt::now_or_never(crate::prompt::render(
             &PromptEnv::new("linux", "x86_64", "."),
-            &servo_agent_sdk::Contributions::default(),
+            &servo_agent_plugin_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
         ))
@@ -256,7 +256,7 @@ impl Run {
             ),
             Emitter::new(open.sink(Arc::new(DiscardEvents))),
         );
-        session.set_context_policy(Arc::new(servo_agent_sdk::EditContextPolicy));
+        session.set_context_policy(Arc::new(servo_agent_plugin_sdk::EditContextPolicy));
         Self {
             dir,
             store,

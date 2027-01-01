@@ -8,8 +8,8 @@ use crossterm::event::{KeyEvent, KeyEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::widgets::{Clear, Paragraph};
-use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{Deletion, PickItem, SessionId, readable_size};
+use servo_agent_plugin_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::{Deletion, PickItem, SessionId, readable_size};
 
 use super::draw::plain_row;
 use crate::app::plain;

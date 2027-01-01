@@ -268,7 +268,10 @@ fn a_session_of_another_version_is_named_with_it_and_can_be_ended() {
     home.stop_all();
     shown.wait_for_exit();
     let id = host.session.to_string();
-    for protocol in [0, servo_agent_sdk::protocol::connection::PROTOCOL + 1] {
+    for protocol in [
+        0,
+        servo_agent_plugin_sdk::protocol::connection::PROTOCOL + 1,
+    ] {
         let other = other_version(&home, host.clone(), protocol);
         let mut refused = Terminal::open(home.path(), &mock, &["-r", &id]);
         assert_eq!(refused.wait_for_exit(), 2);

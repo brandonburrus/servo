@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use servo_agent_sdk::ContextInfo;
+use servo_agent_plugin_sdk::ContextInfo;
 
 use super::*;
 use crate::fake::{Fake, Summarizer, call, conversation, entry, working_conversation};
@@ -146,7 +146,7 @@ async fn a_stale_count_is_replaced_by_an_estimate() {
 
     assert_eq!(
         done.before,
-        (servo_agent_sdk::estimate_tokens(2_010), false)
+        (servo_agent_plugin_sdk::estimate_tokens(2_010), false)
     );
 }
 
@@ -172,8 +172,8 @@ async fn a_summarizer_that_fails_or_says_nothing_commits_nothing() {
 #[tokio::test]
 async fn a_summary_that_did_not_finish_replaces_nothing() {
     for (end, said) in [
-        (servo_agent_sdk::ReplyEnd::Truncated, "cut off"),
-        (servo_agent_sdk::ReplyEnd::Interrupted, "interrupted"),
+        (servo_agent_plugin_sdk::ReplyEnd::Truncated, "cut off"),
+        (servo_agent_plugin_sdk::ReplyEnd::Interrupted, "interrupted"),
     ] {
         let session = Fake::new(
             conversation(),
@@ -194,7 +194,7 @@ async fn a_summarizer_that_refused_or_was_filtered_replaces_nothing() {
     for said in ["I can't help with that", ""] {
         let session = Fake::new(
             conversation(),
-            Summarizer::EndsEarly(said.to_owned(), servo_agent_sdk::ReplyEnd::Refused),
+            Summarizer::EndsEarly(said.to_owned(), servo_agent_plugin_sdk::ReplyEnd::Refused),
         );
 
         let error = full(&*session, Trigger::Manual).await.unwrap_err();

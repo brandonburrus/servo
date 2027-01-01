@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CURSOR_MCP_FILE, Capabilities, Denial, EDITOR_SETTINGS_FILE, HostPort, NetworkGrant,
     NetworkPolicy, PROJECT_FILES,
 };

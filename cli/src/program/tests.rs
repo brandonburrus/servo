@@ -1,6 +1,6 @@
 use std::os::unix::fs::PermissionsExt as _;
 
-use servo_agent_sdk::ChildSpawnSpec;
+use servo_agent_plugin_sdk::ChildSpawnSpec;
 
 use super::*;
 

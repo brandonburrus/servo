@@ -1,8 +1,8 @@
 use super::*;
 use crate::Settings;
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::protocol::{BashArgs, ModelRequest, OutputAnnotation, SessionId};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::host::SessionState;
+use servo_agent_plugin_sdk::protocol::{BashArgs, ModelRequest, OutputAnnotation, SessionId};
+use servo_agent_plugin_sdk::{
     BashCall, BashOutput, ContentPart, ModelRequestAnswer, ModelRequestInput, ToolAfterAnswer,
     ToolAfterHook, ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput,
 };
@@ -109,7 +109,7 @@ impl Fixture {
             serde_json::Map::new(),
             None,
             false,
-            servo_agent_sdk::Media::default(),
+            servo_agent_plugin_sdk::Media::default(),
         );
         let answer =
             ModelRequestHook::call(&Resync, ModelRequestInput::new(request.clone()), &self.ctx)
@@ -254,7 +254,7 @@ async fn a_link_to_a_closed_file_is_not_attached() {
     fs::write(root.join("keys.txt"), "KEY=1").unwrap();
     std::os::unix::fs::symlink("../keys.txt", root.join("src/AGENTS.md")).unwrap();
     let config = Arc::get_mut(&mut fixture.attach.0).unwrap();
-    config.closed = Some(servo_agent_sdk::ClosedFiles::new(|path| {
+    config.closed = Some(servo_agent_plugin_sdk::ClosedFiles::new(|path| {
         path.ends_with("keys.txt")
     }));
     assert_eq!(fixture.run("ls src", "out").await, "out");
@@ -647,7 +647,10 @@ fn a_moved_session_counts_only_what_was_shown_since() {
         annotated("out", vec![record("context_files", "attached", data)])
     };
     let moved = Message::Developer {
-        content: format!("{} from /a to /b.", servo_agent_sdk::FOLDER_MOVED_NOTE),
+        content: format!(
+            "{} from /a to /b.",
+            servo_agent_plugin_sdk::FOLDER_MOVED_NOTE
+        ),
     };
     let other = Message::Developer {
         content: "a job finished".to_owned(),

@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::helpers::files::{Replace, Sync};
+use servo_agent_plugin_sdk::helpers::files::{Replace, Sync};
 
 const MODULE: &str = include_str!("servo_workflow.py");
 

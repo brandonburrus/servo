@@ -12,7 +12,7 @@ hook, and message.
 
 - Plugin id: `budgeting`. It is optional and enabled by default.
 - Crate: `servo-agent-plugin-budgeting`, which depends only on
-  `servo-agent-sdk`.
+  `servo-agent-plugin-sdk`.
 - Contributes no command, prompt block, or slash command to a session. Its
   command line is [`servo usage`](/reference/commands/usage/), which the `servo`
   binary runs over the crate's public `usage` module. [`/usage`](/reference/slash-commands/usage/)
@@ -292,7 +292,7 @@ limit exits `4` too. It prints the reason and the plugin's hint on stderr first.
 The terminal interface shows the stop and exits `0` when you quit. See
 [`servo run`](/reference/commands/run/).
 
-## Servo SDK pieces it uses
+## Servo Plugin SDK pieces it uses
 
 - `TurnStartHook`, `ModelRequestHook`, and `ModelResponseHook`, stopping with
   `TurnStartAnswer::stop_for` and `ModelRequestAnswer::stop_for` under

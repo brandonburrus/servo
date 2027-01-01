@@ -1,13 +1,13 @@
 //! One read of the config layers, and the views taken from it.
 
-use servo_agent_sdk::CHOSEN_BY_PERMISSIONS;
+use servo_agent_plugin_sdk::CHOSEN_BY_PERMISSIONS;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use serde_json::Value;
-use servo_agent_sdk::{ConfigScope, PermissionMode, SiteRule};
+use servo_agent_plugin_sdk::{ConfigScope, PermissionMode, SiteRule};
 
 use crate::packages::PackagesConfig;
 use crate::shell::applied_timeout;
@@ -687,7 +687,7 @@ impl LoadedConfig {
             }
         };
         for provider in settings.providers.values() {
-            for value in servo_agent_sdk::secret_header_values(&provider.headers) {
+            for value in servo_agent_plugin_sdk::secret_header_values(&provider.headers) {
                 push(&mut sensitive_values, value);
             }
             for value in provider.secrets() {

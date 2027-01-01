@@ -11,7 +11,7 @@
 
 use std::path::Component;
 
-use servo_agent_sdk::TRUST_FILES_FILE;
+use servo_agent_plugin_sdk::TRUST_FILES_FILE;
 
 use super::*;
 use crate::durable::{atomic_write, atomic_write_before_log};

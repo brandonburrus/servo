@@ -5,8 +5,8 @@
 //! breaks a rule here is not loaded, and the rule it broke is the reason reported.
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::helpers::front_matter::{self, FrontMatter};
-use servo_agent_sdk::set_yaml_field;
+use servo_agent_plugin_sdk::helpers::front_matter::{self, FrontMatter};
+use servo_agent_plugin_sdk::set_yaml_field;
 
 /// The longest `name` the specification allows.
 const NAME_MAX: usize = 64;

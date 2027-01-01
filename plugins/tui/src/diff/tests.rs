@@ -5,8 +5,8 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
-use servo_agent_sdk::palette::{Palette, Theme};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::{Palette, Theme};
+use servo_agent_plugin_sdk::{
     AgentState, ChangeCause, ChangeStatus, DiffLine, FileDiff, Hunk, LineSide, SessionHandle,
 };
 
@@ -733,7 +733,8 @@ async fn names_and_lines_cannot_act_on_the_terminal() {
     let frame = surface.wide();
     assert!(frame.contains("a\\u{202e}b\\u{1b}[31m.py"), "{frame}");
     assert!(frame.contains("\\u{1b}]0;title\\u{7}\\u{200b}"), "{frame}");
-    let acts = |ch: char| ch != '\n' && (ch.is_control() || servo_agent_sdk::is_invisible(ch));
+    let acts =
+        |ch: char| ch != '\n' && (ch.is_control() || servo_agent_plugin_sdk::is_invisible(ch));
     assert!(!frame.chars().any(acts), "{frame:?}");
 }
 
@@ -825,7 +826,7 @@ async fn the_wheel_moves_what_the_pointer_is_over() {
 async fn a_question_waits_behind_it_and_no_key_answers_it() {
     let mut surface = Surface::over(&shop()).await;
     surface.app.question = Some(crate::app::Question::new(
-        servo_agent_sdk::QuestionId::from("q1".to_owned()),
+        servo_agent_plugin_sdk::QuestionId::from("q1".to_owned()),
         "Round up or down?".to_owned(),
         None,
         vec!["Up".to_owned(), "Down".to_owned()],

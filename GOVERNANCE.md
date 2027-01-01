@@ -30,7 +30,7 @@ CONTRIBUTING.md before any are accepted.
 ## Licensing and project intent
 
 Most of Servo is source-available under [FSL-1.1-MIT](LICENSE.md);
-`servo-agent-sdk` is [MIT](LICENSE-MIT). FSL-1.1-MIT permits use, modification,
+`servo-agent-sdk`, `servo-agent-plugin-sdk`, and `servo-agent-protocol` are [MIT](LICENSE-MIT). FSL-1.1-MIT permits use, modification,
 and redistribution for non-competing purposes, and makes each version available
 under MIT on the second anniversary of its release. It is not an OSI-approved
 open source license.

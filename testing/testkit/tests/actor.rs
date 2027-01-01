@@ -16,13 +16,13 @@ use servo_agent_core::{
     RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, Shell, ShellSettings, fold,
     render,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Attachment, BoxStream, ContentPart, Delivery, EndReason, Error, Input, Message, ModelDelta,
     ModelRequest, Provider, QueueId, RegisteredHook, SessionCtx, SessionHandle, SessionRef,
     StreamItem, TextDelta, UserMessageAnswer, UserMessageHook, UserMessageInput, WatchFrom,
     WireRequest,
 };
-use servo_agent_sdk::{EventPayload, PromptEnv, TransientPayload, TurnReason};
+use servo_agent_plugin_sdk::{EventPayload, PromptEnv, TransientPayload, TurnReason};
 use servo_agent_testkit::{
     FakeSession, MemoryBlobs, RecordingSink, Script, ScriptedProvider, text_reply,
 };
@@ -59,7 +59,7 @@ fn settings(cwd: &Path) -> SessionSettings {
 fn prompt(cwd: &Path) -> Prompt {
     futures::FutureExt::now_or_never(render(
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string()),
-        &servo_agent_sdk::Contributions::default(),
+        &servo_agent_plugin_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
     ))
@@ -80,7 +80,7 @@ struct Driven {
 #[derive(Default)]
 struct Setup {
     blobs: Option<Arc<dyn BlobStore>>,
-    policy: Option<Arc<dyn servo_agent_sdk::ContextPolicy>>,
+    policy: Option<Arc<dyn servo_agent_plugin_sdk::ContextPolicy>>,
     reasoning: servo_agent_core::ReasoningProfile,
     hooks: Vec<RegisteredHook>,
     providers: Option<Arc<dyn servo_agent_core::Providers>>,
@@ -108,7 +108,7 @@ impl Driven {
     async fn stored_with(
         script: Vec<Script>,
         blobs: Option<Arc<dyn BlobStore>>,
-        policy: Option<Arc<dyn servo_agent_sdk::ContextPolicy>>,
+        policy: Option<Arc<dyn servo_agent_plugin_sdk::ContextPolicy>>,
     ) -> Self {
         Self::configured(script, blobs, policy, Default::default()).await
     }
@@ -116,7 +116,7 @@ impl Driven {
     async fn configured(
         script: Vec<Script>,
         blobs: Option<Arc<dyn BlobStore>>,
-        policy: Option<Arc<dyn servo_agent_sdk::ContextPolicy>>,
+        policy: Option<Arc<dyn servo_agent_plugin_sdk::ContextPolicy>>,
         reasoning: servo_agent_core::ReasoningProfile,
     ) -> Self {
         let setup = Setup {
@@ -230,7 +230,7 @@ impl UserMessageHook for Screen {
         &self,
         input: UserMessageInput,
         _: &SessionCtx,
-    ) -> servo_agent_sdk::Result<UserMessageAnswer> {
+    ) -> servo_agent_plugin_sdk::Result<UserMessageAnswer> {
         if input.input == self.holds {
             self.held.notify_one();
             self.go.notified().await;
@@ -450,23 +450,32 @@ async fn wait_for(sink: &RecordingSink, wanted: impl Fn(&EventPayload) -> bool) 
 struct NoRoom;
 
 impl BlobStore for NoRoom {
-    fn write(&self, _bytes: &[u8]) -> servo_agent_sdk::Result<servo_agent_sdk::BlobRef> {
+    fn write(
+        &self,
+        _bytes: &[u8],
+    ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::BlobRef> {
         Err(Error::Other("no room on the disk".to_owned()))
     }
 
-    fn read(&self, _blob: &servo_agent_sdk::BlobRef) -> servo_agent_sdk::Result<Vec<u8>> {
+    fn read(
+        &self,
+        _blob: &servo_agent_plugin_sdk::BlobRef,
+    ) -> servo_agent_plugin_sdk::Result<Vec<u8>> {
         Err(Error::Other("no room on the disk".to_owned()))
     }
 }
 
 struct OpaquePolicy;
 
-impl servo_agent_sdk::ContextPolicy for OpaquePolicy {
+impl servo_agent_plugin_sdk::ContextPolicy for OpaquePolicy {
     fn id(&self) -> &str {
         "opaque"
     }
 
-    fn view(&self, snapshot: &servo_agent_sdk::SessionSnapshot) -> Vec<servo_agent_sdk::Message> {
+    fn view(
+        &self,
+        snapshot: &servo_agent_plugin_sdk::SessionSnapshot,
+    ) -> Vec<servo_agent_plugin_sdk::Message> {
         snapshot.messages.clone()
     }
 }
@@ -570,7 +579,7 @@ async fn closing_reports_the_reason_it_was_given() {
 }
 
 /// A `bash` call for a scripted reply to ask for.
-fn call(command: &str) -> Vec<servo_agent_sdk::ModelDelta> {
+fn call(command: &str) -> Vec<servo_agent_plugin_sdk::ModelDelta> {
     servo_agent_testkit::tool_call_reply(
         "call_1",
         "bash",
@@ -586,7 +595,9 @@ fn said(sink: &RecordingSink) -> Vec<(String, bool)> {
             EventPayload::UserMessage {
                 content, steered, ..
             } => match &content[..] {
-                [servo_agent_sdk::ContentPart::Text { text }] => Some((text.clone(), steered)),
+                [servo_agent_plugin_sdk::ContentPart::Text { text }] => {
+                    Some((text.clone(), steered))
+                }
                 other => panic!("one text part: {other:?}"),
             },
             _ => None,
@@ -666,17 +677,17 @@ async fn input_steered_during_a_tool_round_reaches_the_model_inside_the_same_tur
     let requests = driven.provider.requests();
     assert_eq!(requests.len(), 2);
     let [
-        servo_agent_sdk::Message::User { .. },
-        servo_agent_sdk::Message::Assistant { .. },
-        servo_agent_sdk::Message::Tool { .. },
-        servo_agent_sdk::Message::User { content, .. },
+        servo_agent_plugin_sdk::Message::User { .. },
+        servo_agent_plugin_sdk::Message::Assistant { .. },
+        servo_agent_plugin_sdk::Message::Tool { .. },
+        servo_agent_plugin_sdk::Message::User { content, .. },
     ] = &requests[1].messages[..]
     else {
         panic!("the second request: {:?}", requests[1].messages);
     };
     assert_eq!(
         content,
-        &[servo_agent_sdk::ContentPart::Text {
+        &[servo_agent_plugin_sdk::ContentPart::Text {
             text: "use the v2 api".to_owned()
         }]
     );
@@ -1316,12 +1327,15 @@ async fn a_file_the_model_does_not_take_is_refused_before_it_is_queued() {
 struct Slow(Mutex<std::sync::mpsc::Receiver<()>>);
 
 impl BlobStore for Slow {
-    fn write(&self, bytes: &[u8]) -> servo_agent_sdk::Result<servo_agent_sdk::BlobRef> {
+    fn write(
+        &self,
+        bytes: &[u8],
+    ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::BlobRef> {
         let _ = self.0.lock().unwrap().recv();
         MemoryBlobs::default().write(bytes)
     }
 
-    fn read(&self, _: &servo_agent_sdk::BlobRef) -> servo_agent_sdk::Result<Vec<u8>> {
+    fn read(&self, _: &servo_agent_plugin_sdk::BlobRef) -> servo_agent_plugin_sdk::Result<Vec<u8>> {
         Err(Error::Other("nothing was kept".to_owned()))
     }
 }
@@ -1349,7 +1363,7 @@ impl servo_agent_core::Providers for Blind {
     fn resolve(
         &self,
         model: &str,
-    ) -> servo_agent_sdk::Result<(
+    ) -> servo_agent_plugin_sdk::Result<(
         Arc<dyn Provider>,
         servo_agent_core::ModelChoice,
         servo_agent_core::ReasoningProfile,
@@ -1562,7 +1576,7 @@ async fn joining_in_the_middle_of_a_reply_gives_the_reply_so_far() {
 }
 
 /// Read on until a piece of the reply arrives.
-async fn next_piece(events: &mut servo_agent_sdk::EventStream) {
+async fn next_piece(events: &mut servo_agent_plugin_sdk::EventStream) {
     while let Some(StreamItem::Event { event, .. }) = events.next().await {
         if matches!(
             event.payload,

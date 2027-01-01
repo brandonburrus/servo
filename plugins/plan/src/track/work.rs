@@ -1,8 +1,8 @@
 //! The tasks of a plan that is worked on.
 
-use servo_agent_sdk::ContextEdit;
-use servo_agent_sdk::PlanNote;
-use servo_agent_sdk::protocol::{PlanState, TaskState};
+use servo_agent_plugin_sdk::ContextEdit;
+use servo_agent_plugin_sdk::PlanNote;
+use servo_agent_plugin_sdk::protocol::{PlanState, TaskState};
 
 use super::{Said, State, Track};
 use crate::ID;

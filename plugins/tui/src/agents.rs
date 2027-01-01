@@ -26,9 +26,9 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Clear;
-use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::protocol::workflow_title;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::protocol::workflow_title;
+use servo_agent_plugin_sdk::{
     AgentInfo, AgentSent, AgentState, BrowserSource as _, CommandLevel, Error, Event, EventPayload,
     HelpEntry, Machine, ModelNames, PageAct, PageAnswer, PageChoice, PageField, PagePart,
     PageQuestion, Result, SessionId, StreamItem, TranscriptVerbosity, WorkflowRun, read_only_mark,

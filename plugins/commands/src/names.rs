@@ -1,6 +1,6 @@
 //! What a person calls the models a command speaks of.
 
-use servo_agent_sdk::{FrontendServices, ModelNames, SessionHandle};
+use servo_agent_plugin_sdk::{FrontendServices, ModelNames, SessionHandle};
 
 /// The names that the config of `session`'s folder and the public catalog give.
 ///

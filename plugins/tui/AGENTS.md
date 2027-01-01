@@ -169,7 +169,7 @@ gotcha there unless it spans files.
   traded for another: call `Input::accept_dictation` first, so the words stay as they are shown.
 - **What scrolls answers `Keymap::scroll`**, so the transcript's scroll keys work in it.
   A new list or page does too, naming its own context, whose keys come first.
-- **SDK only.** Depend on `servo-agent-sdk` and no other workspace crate
+- **SDK only.** Depend on `servo-agent-plugin-sdk` and no other workspace crate
   (`task deps:rule`), so code shared with the CLI is copied. Core owns what `!`
   runs ([ADR-0030](../../spec/adr/0030-person-run-shell-commands.md)).
 

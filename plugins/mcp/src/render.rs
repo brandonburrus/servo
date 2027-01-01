@@ -1,7 +1,7 @@
 //! What the command prints: tool listings, tool help, and call results.
 
-use servo_agent_sdk::helpers::flags::{self, Part};
-use servo_agent_sdk::json::sorted;
+use servo_agent_plugin_sdk::helpers::flags::{self, Part};
+use servo_agent_plugin_sdk::json::sorted;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 

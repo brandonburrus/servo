@@ -1,12 +1,12 @@
-use servo_agent_sdk::TextDelta;
-use servo_agent_sdk::json::sorted;
+use servo_agent_plugin_sdk::TextDelta;
+use servo_agent_plugin_sdk::json::sorted;
 use std::collections::BTreeMap;
 use std::error::Error as _;
 use std::fs;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CallId, CommittedPayload, ContentPart, FinishReason, ModelDelta, Provider, ReqId, TurnId,
     Usage, WireRequest,
 };
@@ -42,9 +42,9 @@ struct Recipe {
     tools: Vec<ToolDefinition>,
     cited: Vec<String>,
     params: Map<String, Value>,
-    reasoning_effort: Option<servo_agent_sdk::ReasoningEffort>,
+    reasoning_effort: Option<servo_agent_plugin_sdk::ReasoningEffort>,
     cache_markers: bool,
-    dialect: servo_agent_sdk::Dialect,
+    dialect: servo_agent_plugin_sdk::Dialect,
     sha: Option<Sha256Hex>,
     len: Option<u64>,
     api: String,
@@ -69,7 +69,7 @@ impl Recipe {
             params: Map::new(),
             reasoning_effort: None,
             cache_markers: false,
-            dialect: servo_agent_sdk::Dialect::default(),
+            dialect: servo_agent_plugin_sdk::Dialect::default(),
             sha: None,
             len: None,
             api: crate::DEFAULT_API.to_owned(),
@@ -171,20 +171,22 @@ impl Seeded {
             req_id: ReqId::from("req_1"),
             msg_id: MsgId::from(msg_id),
             blocks: {
-                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
                 if let Some(reasoning) = None::<String>
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                    blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                        reasoning, None,
+                    ));
                 }
                 let text = text.to_owned();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                    blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend(
-                    (Vec::<servo_agent_sdk::ToolCall>::new())
+                    (Vec::<servo_agent_plugin_sdk::ToolCall>::new())
                         .into_iter()
-                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                        .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
                 );
                 blocks
             },
@@ -205,9 +207,9 @@ impl Seeded {
         self.emitter.commit(CommittedPayload::ToolFinished {
             call_id: CallId::from(call_id),
             shell_reset: false,
-            shell: servo_agent_sdk::protocol::ShellRecord::default(),
+            shell: servo_agent_plugin_sdk::protocol::ShellRecord::default(),
             cwd: None,
-            outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, "a.txt".to_owned())
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome::new(1, "a.txt".to_owned())
                 .with_exit_code(Some(0))
                 .with_signal(None)
                 .with_timed_out(false)
@@ -242,7 +244,7 @@ impl Seeded {
     /// bytes, commit the recipe, and return the `seq` it landed at.
     fn record(&self, recipe: Recipe) -> u64 {
         // The bytes a session would have held for the attachments it cites.
-        let mut media = servo_agent_sdk::Media::default();
+        let mut media = servo_agent_plugin_sdk::Media::default();
         for message in &recipe.messages {
             let (Message::User { content, .. } | Message::Outside { content, .. }) = message else {
                 continue;
@@ -409,7 +411,7 @@ fn a_recorded_request_replays_to_the_bytes_that_were_sent() {
             Map::new(),
             None,
             false,
-            servo_agent_sdk::Media::default(),
+            servo_agent_plugin_sdk::Media::default(),
         ))
         .expect("encodes");
     assert_eq!(replayed.body, expected.body);
@@ -426,7 +428,7 @@ fn a_recorded_request_replays_to_the_bytes_that_were_sent() {
 fn a_recorded_reasoning_effort_replays_into_the_reencoded_body() {
     let seeded = Seeded::new();
     seeded.say("msg_1", "list the tree");
-    let effort = servo_agent_sdk::ReasoningEffort::parse("high").unwrap();
+    let effort = servo_agent_plugin_sdk::ReasoningEffort::parse("high").unwrap();
     let seq = seeded.record(Recipe {
         reasoning_effort: Some(effort),
         ..Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"])
@@ -447,8 +449,8 @@ fn a_request_recorded_with_a_dialect_replays_and_verifies() {
     let seeded = Seeded::new();
     seeded.say("msg_1", "list the tree");
     let seq = seeded.record(Recipe {
-        dialect: servo_agent_sdk::Dialect::default()
-            .with_system_role(servo_agent_sdk::SystemRole::Developer),
+        dialect: servo_agent_plugin_sdk::Dialect::default()
+            .with_system_role(servo_agent_plugin_sdk::SystemRole::Developer),
         ..Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"])
     });
 
@@ -460,7 +462,10 @@ fn a_request_recorded_with_a_dialect_replays_and_verifies() {
             _ => None,
         })
         .expect("a request was recorded");
-    assert_eq!(dialect.system_role, servo_agent_sdk::SystemRole::Developer);
+    assert_eq!(
+        dialect.system_role,
+        servo_agent_plugin_sdk::SystemRole::Developer
+    );
     let replayed = seeded.replay(seq).expect("the record replays");
     assert!(replayed.verified());
     let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
@@ -482,7 +487,7 @@ fn both_forms_of_a_structured_answer_replay_from_the_record() {
             api: "generate_content".to_owned(),
             encoder_version: 1,
             params: format.as_object().cloned().expect("an object"),
-            dialect: servo_agent_sdk::Dialect::default().with_google_response_format(newer),
+            dialect: servo_agent_plugin_sdk::Dialect::default().with_google_response_format(newer),
             ..Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"])
         };
         let mut request = ModelRequest::new(
@@ -492,7 +497,7 @@ fn both_forms_of_a_structured_answer_replay_from_the_record() {
             recipe.params.clone(),
             None,
             false,
-            servo_agent_sdk::Media::default(),
+            servo_agent_plugin_sdk::Media::default(),
         );
         request.dialect = recipe.dialect;
         let encoders = crate::provider::frozen_encoders("generate_content").expect("built in");
@@ -523,10 +528,10 @@ fn a_request_recorded_with_a_details_echo_replays_and_verifies() {
     ];
     seeded
         .emitter
-        .commit(servo_agent_sdk::CommittedPayload::ModelResponse {
+        .commit(servo_agent_plugin_sdk::CommittedPayload::ModelResponse {
             blocks: vec![
-                servo_agent_sdk::AssistantBlock::reasoning("counting".to_owned(), None),
-                servo_agent_sdk::AssistantBlock::text("three".to_owned()),
+                servo_agent_plugin_sdk::AssistantBlock::reasoning("counting".to_owned(), None),
+                servo_agent_plugin_sdk::AssistantBlock::text("three".to_owned()),
             ],
             reply_blob: Some(BlobRef::new("sha256:raw")),
             reply_sha256: None,
@@ -546,8 +551,8 @@ fn a_request_recorded_with_a_details_echo_replays_and_verifies() {
         user("list the tree"),
         Message::Assistant {
             blocks: vec![
-                servo_agent_sdk::AssistantBlock::reasoning("counting".to_owned(), None),
-                servo_agent_sdk::AssistantBlock::text("three".to_owned()),
+                servo_agent_plugin_sdk::AssistantBlock::reasoning("counting".to_owned(), None),
+                servo_agent_plugin_sdk::AssistantBlock::text("three".to_owned()),
             ],
             reasoning_details: Some(details.clone()),
             reasoning_field: None,
@@ -556,9 +561,9 @@ fn a_request_recorded_with_a_details_echo_replays_and_verifies() {
         user("and then?"),
     ];
     let second = seeded.record(Recipe {
-        dialect: servo_agent_sdk::Dialect::default()
-            .with_system_role(servo_agent_sdk::SystemRole::Developer)
-            .with_reasoning_echo(servo_agent_sdk::ReasoningEcho::ReasoningDetails)
+        dialect: servo_agent_plugin_sdk::Dialect::default()
+            .with_system_role(servo_agent_plugin_sdk::SystemRole::Developer)
+            .with_reasoning_echo(servo_agent_plugin_sdk::ReasoningEcho::ReasoningDetails)
             .with_strict_tools(true),
         ..Recipe::new(PROMPT, transcript, &["msg_1", "msg_2", "msg_3"])
     });
@@ -587,16 +592,16 @@ fn a_request_that_held_back_a_reasoning_thought_replays_and_verifies() {
     seeded.say("msg_1", "list the tree");
     seeded
         .emitter
-        .commit(servo_agent_sdk::CommittedPayload::ModelResponse {
+        .commit(servo_agent_plugin_sdk::CommittedPayload::ModelResponse {
             blocks: vec![
-                servo_agent_sdk::AssistantBlock::reasoning("counting".to_owned(), None),
-                servo_agent_sdk::AssistantBlock::text("three".to_owned()),
+                servo_agent_plugin_sdk::AssistantBlock::reasoning("counting".to_owned(), None),
+                servo_agent_plugin_sdk::AssistantBlock::text("three".to_owned()),
             ],
             reply_blob: Some(BlobRef::new("sha256:raw")),
             reply_sha256: None,
             req_id: ReqId::from("req_1"),
             msg_id: MsgId::from("msg_2"),
-            reasoning_field: Some(servo_agent_sdk::ReasoningField::Reasoning),
+            reasoning_field: Some(servo_agent_plugin_sdk::ReasoningField::Reasoning),
             reasoning_details: None,
             served: None,
             thought_ms: None,
@@ -610,11 +615,11 @@ fn a_request_that_held_back_a_reasoning_thought_replays_and_verifies() {
         user("list the tree"),
         Message::Assistant {
             blocks: vec![
-                servo_agent_sdk::AssistantBlock::reasoning("counting".to_owned(), None),
-                servo_agent_sdk::AssistantBlock::text("three".to_owned()),
+                servo_agent_plugin_sdk::AssistantBlock::reasoning("counting".to_owned(), None),
+                servo_agent_plugin_sdk::AssistantBlock::text("three".to_owned()),
             ],
             reasoning_details: None,
-            reasoning_field: Some(servo_agent_sdk::ReasoningField::Reasoning),
+            reasoning_field: Some(servo_agent_plugin_sdk::ReasoningField::Reasoning),
             name: None,
         },
         user("and then?"),
@@ -645,9 +650,9 @@ fn a_request_recorded_with_request_knobs_and_a_dialect_replays_and_verifies() {
     let knobs = serde_json::json!({"seed": 7, "tool_choice": "required"});
     let seq = seeded.record(Recipe {
         params: knobs.as_object().cloned().expect("an object"),
-        dialect: servo_agent_sdk::Dialect::default()
-            .with_system_role(servo_agent_sdk::SystemRole::Developer)
-            .with_reasoning_echo(servo_agent_sdk::ReasoningEcho::ReasoningDetails)
+        dialect: servo_agent_plugin_sdk::Dialect::default()
+            .with_system_role(servo_agent_plugin_sdk::SystemRole::Developer)
+            .with_reasoning_echo(servo_agent_plugin_sdk::ReasoningEcho::ReasoningDetails)
             .with_strict_tools(true),
         ..Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"])
     });
@@ -701,7 +706,7 @@ fn a_marked_body_recorded_without_the_flag_does_not_replay() {
             Map::new(),
             None,
             true,
-            servo_agent_sdk::Media::default(),
+            servo_agent_plugin_sdk::Media::default(),
         ))
         .expect("encodes");
     let seq = seeded.record(Recipe {
@@ -749,7 +754,7 @@ fn a_second_round_replays_from_the_transcript_it_cited() {
     let transcript = vec![
         user("list the tree"),
         Message::Assistant {
-            blocks: vec![servo_agent_sdk::AssistantBlock::text("checking")],
+            blocks: vec![servo_agent_plugin_sdk::AssistantBlock::text("checking")],
             reasoning_details: None,
             reasoning_field: None,
             name: None,
@@ -1467,14 +1472,14 @@ fn a_record_of_a_request_this_build_would_refuse_to_send_still_verifies() {
     seeded.say("msg_1", "list the tree");
     let messages = vec![user("list the tree")];
     let without = encoder()
-        .encode(&servo_agent_sdk::ModelRequest::new(
+        .encode(&servo_agent_plugin_sdk::ModelRequest::new(
             PROMPT.to_owned(),
             messages.clone(),
             uncited_tools(),
             Map::new(),
             None,
             false,
-            servo_agent_sdk::Media::default(),
+            servo_agent_plugin_sdk::Media::default(),
         ))
         .expect("encodes");
     let mut sent: Value = serde_json::from_slice(&without.body).expect("json");
@@ -1831,7 +1836,7 @@ impl Provider for Scripted {
         crate::DEFAULT_API
     }
 
-    fn encode(&self, request: &ModelRequest) -> servo_agent_sdk::Result<WireRequest> {
+    fn encode(&self, request: &ModelRequest) -> servo_agent_plugin_sdk::Result<WireRequest> {
         self.encoder.encode(request)
     }
 
@@ -1843,8 +1848,8 @@ impl Provider for Scripted {
         &self,
         _wire: WireRequest,
         _cancel: tokio_util::sync::CancellationToken,
-    ) -> servo_agent_sdk::Result<
-        futures::stream::BoxStream<'static, servo_agent_sdk::Result<ModelDelta>>,
+    ) -> servo_agent_plugin_sdk::Result<
+        futures::stream::BoxStream<'static, servo_agent_plugin_sdk::Result<ModelDelta>>,
     > {
         let deltas = self
             .script
@@ -1864,23 +1869,25 @@ struct SteersOnce {
 }
 
 #[async_trait::async_trait]
-impl servo_agent_sdk::ModelRequestHook for SteersOnce {
+impl servo_agent_plugin_sdk::ModelRequestHook for SteersOnce {
     async fn call(
         &self,
-        _: servo_agent_sdk::ModelRequestInput,
-        _ctx: &servo_agent_sdk::SessionCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::ModelRequestAnswer> {
+        _: servo_agent_plugin_sdk::ModelRequestInput,
+        _ctx: &servo_agent_plugin_sdk::SessionCtx,
+    ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::ModelRequestAnswer> {
         if !self.left.swap(true, std::sync::atomic::Ordering::SeqCst)
             && let Some(steering) = self.inbox.get()
         {
             steering
                 .offer(
-                    crate::steer::Accepted::plain(servo_agent_sdk::Input::new("use the v2 api")),
+                    crate::steer::Accepted::plain(servo_agent_plugin_sdk::Input::new(
+                        "use the v2 api",
+                    )),
                     |_, _| Ok(()),
                 )
                 .expect("the turn is running, so its inbox is open");
         }
-        Ok(servo_agent_sdk::ModelRequestAnswer::unchanged())
+        Ok(servo_agent_plugin_sdk::ModelRequestAnswer::unchanged())
     }
 }
 
@@ -1889,16 +1896,16 @@ impl servo_agent_sdk::ModelRequestHook for SteersOnce {
 struct Rewrites;
 
 #[async_trait::async_trait]
-impl servo_agent_sdk::ModelRequestHook for Rewrites {
+impl servo_agent_plugin_sdk::ModelRequestHook for Rewrites {
     async fn call(
         &self,
-        input: servo_agent_sdk::ModelRequestInput,
-        _ctx: &servo_agent_sdk::SessionCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::ModelRequestAnswer> {
+        input: servo_agent_plugin_sdk::ModelRequestInput,
+        _ctx: &servo_agent_plugin_sdk::SessionCtx,
+    ) -> servo_agent_plugin_sdk::Result<servo_agent_plugin_sdk::ModelRequestAnswer> {
         let mut request = input.request;
         request.messages.push(Message::user("a hook's addition"));
         request.tools.clear();
-        Ok(servo_agent_sdk::ModelRequestAnswer::changed(request))
+        Ok(servo_agent_plugin_sdk::ModelRequestAnswer::changed(request))
     }
 }
 
@@ -1907,7 +1914,7 @@ impl servo_agent_sdk::ModelRequestHook for Rewrites {
 /// process with no fake in between.
 fn driven(
     dir: &std::path::Path,
-    hooks: Vec<servo_agent_sdk::RegisteredHook>,
+    hooks: Vec<servo_agent_plugin_sdk::RegisteredHook>,
     replies: Vec<Vec<ModelDelta>>,
 ) -> (SessionStore, Arc<crate::OpenSession>, Session) {
     let store = SessionStore::at(dir.join("sessions"));
@@ -1950,8 +1957,8 @@ fn driven(
         reasoning_effort: None,
     };
     let prompt = futures::FutureExt::now_or_never(crate::render(
-        &servo_agent_sdk::PromptEnv::new("macos", "aarch64", dir.display().to_string()),
-        &servo_agent_sdk::Contributions::default(),
+        &servo_agent_plugin_sdk::PromptEnv::new("macos", "aarch64", dir.display().to_string()),
+        &servo_agent_plugin_sdk::Contributions::default(),
         &[],
         crate::SYSTEM_PROMPT_WARN_LIMIT,
     ))
@@ -2046,7 +2053,7 @@ async fn a_sessions_request_replays_to_the_bytes_the_encoder_sent() {
 async fn a_request_citing_a_steered_message_replays_to_the_bytes_that_were_sent() {
     let dir = tempfile::tempdir().expect("temp dir");
     let inbox = Arc::new(std::sync::OnceLock::new());
-    let hooks = vec![servo_agent_sdk::RegisteredHook::model_request(
+    let hooks = vec![servo_agent_plugin_sdk::RegisteredHook::model_request(
         "steerer",
         Arc::new(SteersOnce {
             inbox: Arc::clone(&inbox),
@@ -2120,7 +2127,7 @@ async fn a_shell_error_in_a_path_replays_as_the_live_transcript_sent_it() {
         .iter()
         .find_map(|event| match &event.payload {
             EventPayload::ToolFinished {
-                outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
+                outcome: servo_agent_plugin_sdk::protocol::ExecOutcome { output_inline, .. },
                 ..
             } => Some(output_inline.clone()),
             _ => None,
@@ -2164,7 +2171,7 @@ async fn a_shell_error_in_a_path_replays_as_the_live_transcript_sent_it() {
 #[tokio::test]
 async fn a_hook_that_rewrites_messages_and_tools_replays_as_sent() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let hooks = vec![servo_agent_sdk::RegisteredHook::model_request(
+    let hooks = vec![servo_agent_plugin_sdk::RegisteredHook::model_request(
         "guard",
         Arc::new(Rewrites),
     )];

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     FrontendServices, NoticeKind, PastSession, Result, SessionCtx, SessionHandle, SessionId,
     SessionOps,
 };

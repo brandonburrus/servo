@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::helpers::files::{FileId, open_pinned};
+use servo_agent_plugin_sdk::helpers::files::{FileId, open_pinned};
 
 use super::MESSAGE_LIMIT;
 

@@ -9,8 +9,8 @@ use serde_json::json;
 use servo_agent_core::connection::{Client, RemoteSession};
 use servo_agent_core::{ProjectConfigPolicy, ProjectContent, SessionStore};
 use servo_agent_core::{TrustStore, host::HostState};
-use servo_agent_sdk::protocol::connection::{ClientKind, Hello};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::{ClientKind, Hello};
+use servo_agent_plugin_sdk::{
     CommandActivity, FrontendServices, OpenOptions, Placed, PluginAdmin as _, SlashCommand,
     SlashCommandOptions, WorktreeChoice,
 };

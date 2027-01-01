@@ -1,4 +1,4 @@
-use servo_agent_sdk::HostPort;
+use servo_agent_plugin_sdk::HostPort;
 
 use super::*;
 

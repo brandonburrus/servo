@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{PastCommand, PastPart, PastText, PastWhat, PastWords, estimate_tokens};
+use servo_agent_plugin_sdk::{
+    PastCommand, PastPart, PastText, PastWhat, PastWords, estimate_tokens,
+};
 
 /// What stands for text that came from somewhere else than the keyboard.
 pub(crate) const PASTED: &str = "[pasted text left out]";

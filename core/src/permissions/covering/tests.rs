@@ -1,4 +1,4 @@
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     PermissionAccess, PermissionCause, PermissionItem, PermissionMode, PermissionVerdict,
 };
 

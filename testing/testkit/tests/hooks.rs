@@ -11,10 +11,10 @@ use servo_agent_core::{
     BlobStore, LocalExecutor, NewSession, Prompt, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session,
     SessionSettings, SessionStore, Shell, ShellSettings, render, sha256_hex,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BlobRef, ContentPart, EventPayload, HookPoint, Message, PromptEnv, TurnReason,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     EndReason, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, ModelResponseAnswer,
     ModelResponseHook, ModelResponseInput, Provider, RegisteredHook, Result, SessionCtx,
     SessionEndAnswer, SessionEndHook, SessionEndInput, SessionStartAnswer, SessionStartHook,
@@ -280,7 +280,7 @@ fn shell(cwd: &Path) -> Shell {
 fn prompt(cwd: &Path) -> Prompt {
     futures::FutureExt::now_or_never(render(
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string()),
-        &servo_agent_sdk::Contributions::default(),
+        &servo_agent_plugin_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
     ))
@@ -572,7 +572,7 @@ async fn an_interrupt_during_a_tool_before_hook_still_stops_the_call() {
             EventPayload::ToolFinished {
                 call_id,
                 outcome:
-                    servo_agent_sdk::protocol::ExecOutcome {
+                    servo_agent_plugin_sdk::protocol::ExecOutcome {
                         exit_code,
                         interrupted,
                         ..
@@ -814,7 +814,7 @@ async fn a_tool_after_hook_rewrites_the_output_the_model_reads() {
         sink.payloads().iter().any(|payload| matches!(
                     payload,
                     EventPayload::ToolFinished {
-            outcome: servo_agent_sdk::protocol::ExecOutcome {
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome {
             output_inline,
             ..
         },

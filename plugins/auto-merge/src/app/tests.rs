@@ -1,7 +1,7 @@
 use super::*;
 use crate::testing::{Shape, World};
 use crate::track::Opening;
-use servo_agent_sdk::TurnId;
+use servo_agent_plugin_sdk::TurnId;
 
 struct There {
     world: World,

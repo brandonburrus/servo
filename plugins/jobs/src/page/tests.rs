@@ -1,7 +1,7 @@
 use std::fs;
 use std::sync::Mutex;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BackgroundProcesses as _, BackgroundState, BackgroundStatus, ExitStatus, PageContent,
     SessionOps,
 };

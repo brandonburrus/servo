@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{GoalLimits, GoalPlans, PlanGoals, ServiceHandle, TurnReason};
+use servo_agent_plugin_sdk::{GoalLimits, GoalPlans, PlanGoals, ServiceHandle, TurnReason};
 
 use super::*;
 use crate::goal::ForGoals;
@@ -112,7 +112,7 @@ async fn it_is_not_met_until_each_task_is_done_or_dropped() {
         let track = Arc::clone(&track);
         async move { track.mark(&numbers, state, why).await.unwrap() }
     };
-    use servo_agent_sdk::protocol::TaskState::{Done, Dropped, Failed};
+    use servo_agent_plugin_sdk::protocol::TaskState::{Done, Dropped, Failed};
     let now = progress(&world);
     assert_eq!(now.next.as_deref(), Some("Next: 1. Add it"));
     let open = now.open.unwrap();
@@ -143,7 +143,7 @@ async fn a_changed_plan_can_be_proposed_after_the_last_task_failed() {
     let (world, _) = planned().await;
     world.told();
     let numbers = ["1".to_owned(), "2".to_owned()];
-    let failed = servo_agent_sdk::protocol::TaskState::Failed;
+    let failed = servo_agent_plugin_sdk::protocol::TaskState::Failed;
     let track = world.track();
     track.mark(&numbers, failed, Some("no")).await.unwrap();
     assert!(track.facts().is_none());

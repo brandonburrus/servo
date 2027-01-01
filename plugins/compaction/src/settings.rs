@@ -4,7 +4,7 @@
 use schemars::JsonSchema;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
-use servo_agent_sdk::{Error, PluginConfig, Result};
+use servo_agent_plugin_sdk::{Error, PluginConfig, Result};
 
 use crate::strategy::{Choice, Strategy};
 

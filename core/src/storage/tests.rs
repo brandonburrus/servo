@@ -1,7 +1,9 @@
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 
 use serde_json::json;
-use servo_agent_sdk::{EVENTS_FILE, Extra, Manifest, OUTPUTS_DIR, STORAGE_FILE, StorageRoom};
+use servo_agent_plugin_sdk::{
+    EVENTS_FILE, Extra, Manifest, OUTPUTS_DIR, STORAGE_FILE, StorageRoom,
+};
 
 use super::*;
 use crate::store::NewSession;

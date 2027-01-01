@@ -54,11 +54,11 @@ use servo_agent_core::connection::{
 };
 use servo_agent_core::host::Teller;
 use servo_agent_core::{ConfigOverride, ProjectConfigPolicy};
-use servo_agent_sdk::framing::read_params;
-use servo_agent_sdk::protocol::connection::{
+use servo_agent_plugin_sdk::framing::read_params;
+use servo_agent_plugin_sdk::protocol::connection::{
     Call, INVALID_PARAMS, INVALID_REQUEST, NOT_GREETED, PARSE_ERROR, Tell, UNKNOWN_METHOD,
 };
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     AddPrompt, AddProvider, AdmitBrowser, ApprovePackage, ArchiveSession, AttachFile, Bye,
     CancelGitHubSignIn, CancelMcpSignIn, CancelVoice, ChangePackage, ChangePull, CheckMcpServer,
     CheckProvider, ClearBrowser, CloseRecords, CloseSession, CreateAutomation, CreateWorkspace,
@@ -81,7 +81,7 @@ use servo_agent_sdk::protocol::rpc::{
     TurnOffAutomation, TurnOnAutomation, TurnOnWidget, UnsetSetting, UntakeFork, WatchFiles,
     WatchSessions, Welcome, WriteAgent, WriteFile,
 };
-use servo_agent_sdk::{EmptyResult, Error, ErrorCode, RpcError, TrimRequest};
+use servo_agent_plugin_sdk::{EmptyResult, Error, ErrorCode, RpcError, TrimRequest};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_util::sync::CancellationToken;
 

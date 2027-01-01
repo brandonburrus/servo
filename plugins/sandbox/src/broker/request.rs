@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::{Denial, HostPort, NetworkPolicy};
+use servo_agent_plugin_sdk::{Denial, HostPort, NetworkPolicy};
 
 use super::framing::{BodyReader, Framing, FramingError, request_framing, valid_header_line};
 use super::server::{Connections, Tracker};

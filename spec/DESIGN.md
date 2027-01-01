@@ -142,8 +142,8 @@ components:
 > today. It is additive: product truth lives in [`spec/PRD.md`](PRD.md), the
 > surfaces are specified in [`spec/tech/surfaces.md`](tech/surfaces.md), and
 > neither is restated or overruled here. The role table and the five built-in
-> themes are read from [`sdk/src/palette.rs`](../sdk/src/palette.rs) and
-> [`sdk/src/theme/themes.rs`](../sdk/src/theme/themes.rs), and the drawing from
+> themes are read from [`plugin-sdk/src/palette.rs`](../plugin-sdk/src/palette.rs) and
+> [`plugin-sdk/src/theme/themes.rs`](../plugin-sdk/src/theme/themes.rs), and the drawing from
 > [`plugins/tui/src/view.rs`](../plugins/tui/src/view.rs),
 > [`plugins/tui/src/markdown.rs`](../plugins/tui/src/markdown.rs),
 > [`plugins/tui/src/highlight.rs`](../plugins/tui/src/highlight.rs) and
@@ -2207,7 +2207,7 @@ What a [widget](tech/widgets.md) shows is Servo's to draw, and never looks like 
   (constructors after `new`, imported versus type names, decorators, embedded
   expressions and template/regex delimiters). Each of the fourteen resulting
   `Code` groups is painted in the active theme's tone for it
-  (`Palette::code`), from the tables in `sdk/src/theme/themes.rs`. These are
+  (`Palette::code`), from the tables in `plugin-sdk/src/theme/themes.rs`. These are
   the `dark` theme's:
 
 | Group | Colour | | Group | Colour |

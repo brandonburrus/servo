@@ -5,8 +5,8 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-pub(crate) use servo_agent_sdk::helpers::files::private_dir;
-use servo_agent_sdk::helpers::files::{self, FileLock};
+pub(crate) use servo_agent_plugin_sdk::helpers::files::private_dir;
+use servo_agent_plugin_sdk::helpers::files::{self, FileLock};
 
 /// The most bytes read of one file. Nothing written here comes near it.
 const MOST: u64 = 64 * 1024 * 1024;

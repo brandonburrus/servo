@@ -1,5 +1,5 @@
 use serde_json::json;
-use servo_agent_sdk::{EndReason, SessionInfo, Sha256Hex};
+use servo_agent_plugin_sdk::{EndReason, SessionInfo, Sha256Hex};
 
 use super::*;
 use crate::suggest::Does;
@@ -16,7 +16,7 @@ fn read(world: &World) -> Vec<String> {
     std::mem::take(&mut *world.session.past.read.lock().unwrap())
 }
 
-fn work() -> Vec<servo_agent_sdk::PastPart> {
+fn work() -> Vec<servo_agent_plugin_sdk::PastPart> {
     vec![typed(1, "do it")]
 }
 

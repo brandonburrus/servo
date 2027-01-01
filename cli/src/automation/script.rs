@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use servo_agent_core::{LocalExecutor, PluginSet, ProjectConfigPolicy, SandboxConfig};
-use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::{
     AUTOMATIONS_DIR, CheckScript, Checked, Executor, ExecutorFactory, HostPort, NetworkMode,
     NetworkPolicy, ReadScope, Runner, SESSION_TMP_DIR, Signal, SpawnSpec, check_variable,
 };
@@ -117,7 +117,8 @@ pub(super) fn runner(line: &str, cwd: &Path) -> Result<Runner, Fail> {
 /// Run `check` once.
 pub(super) async fn check(check: CheckScript) -> Result<Checked, Fail> {
     let hosts = check.hosts.clone();
-    let failed = |error: servo_agent_sdk::Error| Fail::new(error.to_string(), "try it again");
+    let failed =
+        |error: servo_agent_plugin_sdk::Error| Fail::new(error.to_string(), "try it again");
     let ready = apart(move || Ready::new(&check)).await.map_err(failed)?;
     let ready = match ready {
         Ok(ready) => ready,
@@ -220,7 +221,7 @@ impl Ready {
             // As any program of the owner's, which the page that they approved says.
             None => Ok(Arc::new(LocalExecutor::new()) as Arc<dyn Executor>),
         };
-        let failed = |error: servo_agent_sdk::Error| {
+        let failed = |error: servo_agent_plugin_sdk::Error| {
             Fail::new(error.to_string(), "servo sandbox status says more")
         };
         let executor = executor.map_err(failed)?;
@@ -244,7 +245,7 @@ impl Ready {
         }))
     }
 
-    async fn run(self) -> servo_agent_sdk::Result<Checked> {
+    async fn run(self) -> servo_agent_plugin_sdk::Result<Checked> {
         let mut child = self.executor.spawn(self.spec)?;
         let _ = child.guard(&self.guard);
         let mut output = child.output();
@@ -441,7 +442,7 @@ fn context(
     check: &CheckScript,
     folder: &Folder,
     needs: Needs,
-) -> servo_agent_sdk::ExecutorContext {
+) -> servo_agent_plugin_sdk::ExecutorContext {
     let policy = setup.reaches(&check.hosts);
     let paths = SandboxPaths {
         cwd: folder.notes.clone(),

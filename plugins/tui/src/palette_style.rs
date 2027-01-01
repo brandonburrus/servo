@@ -1,6 +1,6 @@
 //! How a palette role becomes a ratatui style.
 //!
-//! The palette itself is in `servo-agent-sdk` and knows nothing about a drawing
+//! The palette itself is in `servo-agent-plugin-sdk` and knows nothing about a drawing
 //! library: it says what a role is painted with — a tone in the foreground, a
 //! tone in the background, the reverse attribute, or nothing — and this is where
 //! the terminal surface turns that into the `Style` the buffer takes. Every
@@ -8,7 +8,7 @@
 //! colour of its own.
 
 use ratatui::style::{Color, Modifier, Style};
-use servo_agent_sdk::palette::{Code, Paint, Palette, Role, Tone};
+use servo_agent_plugin_sdk::palette::{Code, Paint, Palette, Role, Tone};
 
 /// Drawing a role with a [`Palette`].
 pub(crate) trait PaletteStyle {

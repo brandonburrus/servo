@@ -8,7 +8,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use servo_agent_sdk::{Error, Excerpt, Result, excerpt_block};
+use servo_agent_plugin_sdk::{Error, Excerpt, Result, excerpt_block};
 
 use super::files::{self, FILE_LIMIT, Refused};
 use super::{Folder, MESSAGE_LIMIT};

@@ -3,8 +3,10 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::connection::{CancelCommand, CommandDone, RunCommand};
-use servo_agent_sdk::{CommandProgram, EmptyResult, Error, FrontendHost, ProgramAttached, Result};
+use servo_agent_plugin_sdk::protocol::connection::{CancelCommand, CommandDone, RunCommand};
+use servo_agent_plugin_sdk::{
+    CommandProgram, EmptyResult, Error, FrontendHost, ProgramAttached, Result,
+};
 
 use super::link::{Link, Unanswered};
 

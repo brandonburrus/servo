@@ -1,4 +1,4 @@
-use servo_agent_sdk::{ReasoningDelta, TextDelta};
+use servo_agent_plugin_sdk::{ReasoningDelta, TextDelta};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -19,7 +19,7 @@ use crate::provider::http::{
     retry_after_ms,
 };
 use reqwest::header::HeaderMap;
-use servo_agent_sdk::{BlobRef, ContentPart, Message, ToolCall, ToolDefinition};
+use servo_agent_plugin_sdk::{BlobRef, ContentPart, Message, ToolCall, ToolDefinition};
 
 fn endpoint(extra_body: Map<String, Value>) -> Endpoint {
     Endpoint {
@@ -49,7 +49,7 @@ fn request() -> ModelRequest {
         Map::new(),
         None,
         false,
-        servo_agent_sdk::Media::default(),
+        servo_agent_plugin_sdk::Media::default(),
     )
 }
 
@@ -86,7 +86,7 @@ fn canonical_reasoning_effort_sets_the_field_and_overrides_configured_values() {
     let mut req = request();
     req.params
         .insert("reasoning_effort".to_owned(), json!("medium"));
-    req.reasoning_effort = Some(servo_agent_sdk::ReasoningEffort::parse("high").unwrap());
+    req.reasoning_effort = Some(servo_agent_plugin_sdk::ReasoningEffort::parse("high").unwrap());
     let wire = subject(extra_body).encode(&req).expect("encodes");
     let body: Value = serde_json::from_slice(&wire.body).expect("the body is json");
     assert_eq!(body["reasoning_effort"], "high");
@@ -127,15 +127,17 @@ fn an_assistant_turn_with_tool_calls_encodes_as_the_dialect_expects() {
     let mut request = request();
     request.messages.push(Message::Assistant {
         blocks: {
-            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                    reasoning, None,
+                ));
             }
             let text = String::new();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 (vec![ToolCall::new(
@@ -144,7 +146,7 @@ fn an_assistant_turn_with_tool_calls_encodes_as_the_dialect_expects() {
                     r#"{"command":"touch notes.txt","description":"Create notes"}"#.to_owned(),
                 )])
                 .into_iter()
-                .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
             );
             blocks
         },
@@ -1867,8 +1869,8 @@ async fn a_credentialed_endpoint_does_not_leak_through_stream_errors() {
     server.await.expect("the server finishes");
 }
 
-fn test_secrets() -> servo_agent_sdk::EndpointSecrets {
-    servo_agent_sdk::EndpointSecrets::derive(None, Some("sk-test"), [], &Map::new())
+fn test_secrets() -> servo_agent_plugin_sdk::EndpointSecrets {
+    servo_agent_plugin_sdk::EndpointSecrets::derive(None, Some("sk-test"), [], &Map::new())
 }
 
 fn envelope(body: &str) -> Option<(Option<String>, Option<String>, Option<String>)> {
@@ -2742,7 +2744,7 @@ fn credentials_in_the_url_or_extra_body_stay_out_of_debug_output() {
 fn no_encoder_version_sends_output_annotations() {
     let mut plain = request();
     plain.messages.push(Message::assistant_blocks(vec![
-        servo_agent_sdk::AssistantBlock::tool_call(ToolCall::new(
+        servo_agent_plugin_sdk::AssistantBlock::tool_call(ToolCall::new(
             CallId::new("call_7"),
             "bash".to_owned(),
             r#"{"command":"ls sub","description":"List"}"#.to_owned(),
@@ -2755,7 +2757,7 @@ fn no_encoder_version_sends_output_annotations() {
     let Some(Message::Tool { annotations, .. }) = annotated.messages.last_mut() else {
         panic!("the last message is the result");
     };
-    annotations.push(servo_agent_sdk::protocol::OutputAnnotation::new(
+    annotations.push(servo_agent_plugin_sdk::protocol::OutputAnnotation::new(
         "attached",
         json!({ "paths": ["ANNOTATION-MARKER"] }),
     ));
@@ -2807,20 +2809,22 @@ fn an_assistant_turn_echoes_its_reasoning() {
     let mut request = request();
     request.messages.push(Message::Assistant {
         blocks: {
-            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
             if let Some(reasoning) = Some("counting".to_owned())
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                    reasoning, None,
+                ));
             }
             let text = "three".to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
-                (Vec::<servo_agent_sdk::ToolCall>::new())
+                (Vec::<servo_agent_plugin_sdk::ToolCall>::new())
                     .into_iter()
-                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                    .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
             );
             blocks
         },
@@ -2839,20 +2843,22 @@ fn a_turn_that_did_not_reason_carries_no_reasoning_field() {
     let mut request = request();
     request.messages.push(Message::Assistant {
         blocks: {
-            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                    reasoning, None,
+                ));
             }
             let text = "on it".to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
-                (Vec::<servo_agent_sdk::ToolCall>::new())
+                (Vec::<servo_agent_plugin_sdk::ToolCall>::new())
                     .into_iter()
-                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                    .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
             );
             blocks
         },
@@ -2869,20 +2875,22 @@ fn an_assistant_turn_with_text_encodes_that_text() {
     let mut request = request();
     request.messages.push(Message::Assistant {
         blocks: {
-            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                    reasoning, None,
+                ));
             }
             let text = "on it".to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
-                (Vec::<servo_agent_sdk::ToolCall>::new())
+                (Vec::<servo_agent_plugin_sdk::ToolCall>::new())
                     .into_iter()
-                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                    .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
             );
             blocks
         },
@@ -3009,15 +3017,17 @@ async fn a_key_straddling_the_failure_body_limit_does_not_leak_its_prefix() {
 fn call(id: &str) -> Message {
     Message::Assistant {
         blocks: {
-            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                    reasoning, None,
+                ));
             }
             let text = String::new();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 (vec![ToolCall::new(
@@ -3026,7 +3036,7 @@ fn call(id: &str) -> Message {
                     r#"{"command":"true","description":"Run"}"#.to_owned(),
                 )])
                 .into_iter()
-                .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
             );
             blocks
         },
@@ -3199,8 +3209,8 @@ fn a_tool_round_marks_where_the_last_request_ended_and_where_this_one_does() {
 fn several_results_after_one_call_mark_the_task_and_the_last_result_only() {
     let calls = call("c1").tool_calls();
     let two_calls = Message::assistant_blocks(vec![
-        servo_agent_sdk::AssistantBlock::ToolCall(calls[0].clone()),
-        servo_agent_sdk::AssistantBlock::ToolCall(calls[0].clone()),
+        servo_agent_plugin_sdk::AssistantBlock::ToolCall(calls[0].clone()),
+        servo_agent_plugin_sdk::AssistantBlock::ToolCall(calls[0].clone()),
     ]);
     let body = body(&marked(vec![
         Message::user("task"),
@@ -3444,7 +3454,7 @@ proptest! {
             Map::new(),
             None,
             false,
-            servo_agent_sdk::Media::default(),
+            servo_agent_plugin_sdk::Media::default(),
         );
         let first = encode_body("test-model", &Map::new(), &req).expect("encodes");
         let second = encode_body("test-model", &Map::new(), &req).expect("encodes");
@@ -3461,7 +3471,7 @@ proptest! {
 /// default-off, so a request that sets none of them is the bytes it always was.
 mod dialect {
     use super::*;
-    use servo_agent_sdk::{Dialect, ReasoningEcho, SystemRole};
+    use servo_agent_plugin_sdk::{Dialect, ReasoningEcho, SystemRole};
 
     fn developer() -> Dialect {
         Dialect::default().with_system_role(SystemRole::Developer)
@@ -3474,9 +3484,9 @@ mod dialect {
     fn assistant(reasoning: Option<&str>, reasoning_details: Option<Vec<Value>>) -> Message {
         Message::Assistant {
             blocks: reasoning
-                .map(|thought| servo_agent_sdk::AssistantBlock::reasoning(thought, None))
+                .map(|thought| servo_agent_plugin_sdk::AssistantBlock::reasoning(thought, None))
                 .into_iter()
-                .chain([servo_agent_sdk::AssistantBlock::text("three")])
+                .chain([servo_agent_plugin_sdk::AssistantBlock::text("three")])
                 .collect(),
             name: None,
             reasoning_details,
@@ -3569,7 +3579,9 @@ mod dialect {
         req.messages = vec![
             named_user(Some("ada")),
             Message::Assistant {
-                blocks: vec![servo_agent_sdk::AssistantBlock::text("hi".to_owned())],
+                blocks: vec![servo_agent_plugin_sdk::AssistantBlock::text(
+                    "hi".to_owned(),
+                )],
                 reasoning_details: None,
                 reasoning_field: None,
                 name: Some("servo".to_owned()),
@@ -3982,11 +3994,11 @@ mod dialect {
     /// which must read that as absent.
     #[test]
     fn a_bash_call_with_null_optionals_parses_like_one_without_them() {
-        let nulls: servo_agent_sdk::BashArgs = serde_json::from_str(
+        let nulls: servo_agent_plugin_sdk::BashArgs = serde_json::from_str(
             r#"{"command":"ls","description":"List files","dir":null,"timeout":null}"#,
         )
         .expect("null optionals are accepted");
-        let absent: servo_agent_sdk::BashArgs =
+        let absent: servo_agent_plugin_sdk::BashArgs =
             serde_json::from_str(r#"{"command":"ls","description":"List files"}"#)
                 .expect("absent optionals are accepted");
         assert_eq!(nulls, absent);
@@ -4107,10 +4119,10 @@ mod dialect {
 
     /// A thought the endpoint sent as `reasoning`, as the transcript holds it.
     fn from_reasoning(text: &str) -> Message {
-        arrived(text, servo_agent_sdk::ReasoningField::Reasoning)
+        arrived(text, servo_agent_plugin_sdk::ReasoningField::Reasoning)
     }
 
-    fn arrived(text: &str, field: servo_agent_sdk::ReasoningField) -> Message {
+    fn arrived(text: &str, field: servo_agent_plugin_sdk::ReasoningField) -> Message {
         let mut message = assistant(Some(text), None);
         if let Message::Assistant {
             reasoning_field, ..
@@ -4138,7 +4150,7 @@ mod dialect {
     /// Thinking from another API goes only to an endpoint that names a shape for it.
     #[test]
     fn a_thought_from_another_api_needs_a_declared_echo() {
-        let thought = || arrived("counting", servo_agent_sdk::ReasoningField::Native);
+        let thought = || arrived("counting", servo_agent_plugin_sdk::ReasoningField::Native);
         let echo_of = |echo| {
             let mut dialect = Dialect::default();
             dialect.reasoning_echo = echo;
@@ -4166,7 +4178,7 @@ mod dialect {
             assistant(None, Some(details())),
             assistant(None, None),
             from_reasoning("counting"),
-            arrived("counting", servo_agent_sdk::ReasoningField::Native),
+            arrived("counting", servo_agent_plugin_sdk::ReasoningField::Native),
         ];
         for echo in [
             ReasoningEcho::Undeclared,
@@ -4346,7 +4358,7 @@ mod coverage {
         text: String,
         reasoning: String,
         details: Option<Vec<Value>>,
-        served: Option<servo_agent_sdk::ServedBy>,
+        served: Option<servo_agent_plugin_sdk::ServedBy>,
         calls: usize,
         finish: Option<(String, Usage)>,
     }
@@ -4677,15 +4689,15 @@ mod coverage {
         model: Option<&str>,
         fingerprint: Option<&str>,
         tier: Option<&str>,
-    ) -> servo_agent_sdk::ServedBy {
-        servo_agent_sdk::ServedBy::new(
+    ) -> servo_agent_plugin_sdk::ServedBy {
+        servo_agent_plugin_sdk::ServedBy::new(
             model.map(str::to_owned),
             fingerprint.map(str::to_owned),
             tier.map(str::to_owned),
         )
     }
 
-    fn served_deltas(deltas: &[ModelDelta]) -> Vec<&servo_agent_sdk::ServedBy> {
+    fn served_deltas(deltas: &[ModelDelta]) -> Vec<&servo_agent_plugin_sdk::ServedBy> {
         deltas
             .iter()
             .filter_map(|delta| match delta {
@@ -4832,7 +4844,7 @@ mod coverage {
     }
 
     /// The field each piece of thought says it arrived in.
-    fn fields_of(deltas: &[ModelDelta]) -> Vec<Option<servo_agent_sdk::ReasoningField>> {
+    fn fields_of(deltas: &[ModelDelta]) -> Vec<Option<servo_agent_plugin_sdk::ReasoningField>> {
         deltas
             .iter()
             .filter_map(|delta| match delta {
@@ -4848,7 +4860,7 @@ mod coverage {
     /// travels with the text, streamed or whole.
     #[tokio::test]
     async fn a_thought_says_when_it_arrived_as_reasoning() {
-        use servo_agent_sdk::ReasoningField;
+        use servo_agent_plugin_sdk::ReasoningField;
         for (spelling, field) in [
             ("reasoning", Some(ReasoningField::Reasoning)),
             ("reasoning_content", None),
@@ -5076,7 +5088,7 @@ mod coverage {
 /// so what it says for each content kind must not drift.
 mod replayed_version_four {
     use super::*;
-    use servo_agent_sdk::{Dialect, ReasoningEcho, SystemRole};
+    use servo_agent_plugin_sdk::{Dialect, ReasoningEcho, SystemRole};
 
     fn at_four(req: &ModelRequest) -> std::result::Result<Value, String> {
         match encode_body_at(4, "test-model", &Map::new(), req) {
@@ -5098,8 +5110,8 @@ mod replayed_version_four {
     fn thought() -> Message {
         Message::Assistant {
             blocks: vec![
-                servo_agent_sdk::AssistantBlock::reasoning("hmm", None),
-                servo_agent_sdk::AssistantBlock::text("three"),
+                servo_agent_plugin_sdk::AssistantBlock::reasoning("hmm", None),
+                servo_agent_plugin_sdk::AssistantBlock::text("three"),
             ],
             name: Some("reviewer".to_owned()),
             reasoning_details: Some(vec![json!({"type": "reasoning.text"})]),

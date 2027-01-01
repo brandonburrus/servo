@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, Capabilities,
     CommittedPayload, DEFAULT_WEB_PORT, Denial, ESCALATION_KIND, Escalation, FileAccess, FileRule,
     Grant, HostPort, MIN_UNPRIVILEGED_PORT, NetworkGrant,
@@ -442,9 +442,10 @@ impl Session {
         let mut verdict = crate::hooks::Verdict::Continue;
         if self
             .hooks
-            .has(servo_agent_sdk::HookPoint::PermissionRequest)
+            .has(servo_agent_plugin_sdk::HookPoint::PermissionRequest)
         {
-            let mut payload = self.hook_payload(servo_agent_sdk::HookPoint::PermissionRequest);
+            let mut payload =
+                self.hook_payload(servo_agent_plugin_sdk::HookPoint::PermissionRequest);
             payload.approval_id = Some(approval_id.to_string());
             payload.call_id = Some(call_id.to_owned());
             payload.kind = Some(ESCALATION_KIND.to_owned());

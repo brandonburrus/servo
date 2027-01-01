@@ -23,7 +23,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 use jiff::tz::TimeZone;
-use servo_agent_sdk::{AgentInfo, ChangeSet, ChangeStatus, ChangeView, ChangedFile, Error, Result};
+use servo_agent_plugin_sdk::{
+    AgentInfo, ChangeSet, ChangeStatus, ChangeView, ChangedFile, Error, Result,
+};
 
 use crate::app::{App, notch, plain};
 use crate::changed::{Body, Lines, Row};

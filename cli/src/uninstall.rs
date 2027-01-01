@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_agent_core::storage;
-use servo_agent_sdk::{SecretStore, StatusContribution, WORKTREES_DIR};
+use servo_agent_plugin_sdk::{SecretStore, StatusContribution, WORKTREES_DIR};
 
 use crate::args::{Fail, UninstallArgs};
 use crate::automation::service::Service;
@@ -172,7 +172,10 @@ impl Plan {
     }
 
     fn shown(&self, path: &Path) -> String {
-        printable(&servo_agent_sdk::shown_path(path, self.user.as_deref()))
+        printable(&servo_agent_plugin_sdk::shown_path(
+            path,
+            self.user.as_deref(),
+        ))
     }
 
     /// What goes, a line each. A folder's are one line.

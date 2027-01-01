@@ -1,4 +1,4 @@
-use servo_agent_sdk::Question;
+use servo_agent_plugin_sdk::Question;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 

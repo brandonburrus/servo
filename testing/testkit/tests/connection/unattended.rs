@@ -1,7 +1,7 @@
 //! What a session and its agents ask while nobody is at a terminal of theirs.
 
 use servo_agent_core::{OnAskDetached, PermissionsConfig, RedactionBoundary};
-use servo_agent_sdk::{ApprovalBy, PermissionAnswer, PermissionDecision, PermissionMode};
+use servo_agent_plugin_sdk::{ApprovalBy, PermissionAnswer, PermissionDecision, PermissionMode};
 
 use super::agents::Tree;
 use super::environment::greets;

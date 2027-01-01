@@ -2,7 +2,7 @@
 //! change to one takes and says.
 
 use serde_json::Value;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserRowKind, BrowserSource, BrowserView, ConfigApply,
     ConfigChange, ConfigSetting, ConfigSettingKind, PageAction, PageChoice, PageField, PageKey,
     PagePart, PageQuestion, Role, Sheet, display_safe,
@@ -222,7 +222,7 @@ impl Settings {
     }
 }
 
-/// What [`PageAct::action`](servo_agent_sdk::PageAct::action) calls what can be done.
+/// What [`PageAct::action`](servo_agent_plugin_sdk::PageAct::action) calls what can be done.
 pub(crate) const CHANGE: &str = "change";
 pub(crate) const DEFAULT: &str = "default";
 

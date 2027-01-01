@@ -13,12 +13,12 @@ use servo_agent_core::{
     WorkspaceMark, WorkspaceMarks, WorkspacesError, load_sandbox_config, project_config_files,
     rfc3339_millis,
 };
-use servo_agent_plugin_worktree::git;
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::rpc::{
     CreateWorkspace, EntryKind, FolderList, FolderRoot, ListFolders, ListWorkspaces, ListedFolder,
     OpenFolder, SetWorkspace, Workspace, Workspaces, WorkspacesChanged,
 };
-use servo_agent_sdk::{EmptyResult, Error, ErrorCode, RpcError, SessionMeta, Warning};
+use servo_agent_plugin_sdk::{EmptyResult, Error, ErrorCode, RpcError, SessionMeta, Warning};
+use servo_agent_plugin_worktree::git;
 
 use super::{App, failure, refusal};
 use crate::app;

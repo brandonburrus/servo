@@ -1,6 +1,6 @@
 //! Changed files as the pages of `/fork` show them.
 
-use servo_agent_sdk::{ChangeStatus, ChangedFile, LineCounts, PagePart, Role};
+use servo_agent_plugin_sdk::{ChangeStatus, ChangedFile, LineCounts, PagePart, Role};
 
 pub(crate) fn counted(files: usize) -> String {
     match files {

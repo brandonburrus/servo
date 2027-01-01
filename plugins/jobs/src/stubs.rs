@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::Event;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::Event;
+use servo_agent_plugin_sdk::{
     AgentInfo, AgentOutcome, AgentSent, AgentState, BackgroundProcesses, ChildHandle, ChildSpec,
     Error, EventStream, ModelInfo, Result, SessionDriver, SessionId, SessionOps, SessionRef,
     SessionSnapshot, Spawned, TurnId, TurnOutcome,
@@ -86,7 +86,7 @@ impl SessionDriver for StubSession {
         Err(Error::Invalid("not here".to_owned()))
     }
 
-    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
+    async fn send(&self, _input: servo_agent_plugin_sdk::Input) -> Result<TurnId> {
         Err(Error::Invalid("not here".to_owned()))
     }
 

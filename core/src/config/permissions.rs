@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandGlob, ConfigScope, Error, FileRule, HostPort, PathGlob, PermissionAccess,
     PermissionMode, PermissionModeSource, PermissionVerdict, ReviewContext, SiteRule,
 };

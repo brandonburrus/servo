@@ -1,11 +1,11 @@
 //! What the model is no longer sent: a compaction and the steps a summary took the place
 //! of, messages that were dropped, and thinking that the provider would not take back.
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BrowserCell, BrowserRow, COMPACTION_PURPOSE, ContextOp, EventPayload, InspectedStep, Message,
     ModelNames, MsgId, PagePart, Role, StepKind,
 };
-use servo_agent_sdk::{CHANGED_NOTHING, SUMMARY_PREFIX};
+use servo_agent_plugin_sdk::{CHANGED_NOTHING, SUMMARY_PREFIX};
 
 use super::book::{Book, Log};
 use super::figures::{count, share, time, tokens};

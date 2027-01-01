@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::{GIT_STEERS, resolve_links, steers_git};
+use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::{GIT_STEERS, resolve_links, steers_git};
 
 use super::examine::Surroundings;
 use super::line::{Places, Word};

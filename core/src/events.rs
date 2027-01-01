@@ -1,6 +1,6 @@
 //! Where events go, and how the core numbers and times them.
 //!
-//! `servo-agent-sdk` defines the events but deliberately owns no clock and no
+//! `servo-agent-protocol` defines the events but deliberately owns no clock and no
 //! counter, so the core stamps them here: `seq` starts at 1 and is gap-free over
 //! the committed events only, and a transient delta carries neither.
 
@@ -14,11 +14,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
 use futures::stream;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalId, CommittedPayload, Error, Event, EventPayload, QueuedInput, SessionId,
     SessionSnapshot, TranscriptEntry, TransientPayload, UnsentInput,
 };
-use servo_agent_sdk::{EventStream, HistoryPage, Moment, StreamItem, WatchFrom, Watched};
+use servo_agent_plugin_sdk::{EventStream, HistoryPage, Moment, StreamItem, WatchFrom, Watched};
 use tokio::sync::{broadcast, watch};
 
 mod history;
@@ -36,7 +36,7 @@ use crate::warn_once::WarnOnce;
 use history::{History, Recorded, Span, Starts, fitting};
 
 pub(crate) use history::LogSpan;
-pub use servo_agent_sdk::{DiscardEvents, EventSink};
+pub use servo_agent_plugin_sdk::{DiscardEvents, EventSink};
 
 /// A sink's first failure, kept so every later event reports the same cause.
 ///
@@ -250,7 +250,7 @@ impl Emitter {
     }
 
     /// The context edits committed so far.
-    pub(crate) fn edits(&self) -> Vec<servo_agent_sdk::ContextEdit> {
+    pub(crate) fn edits(&self) -> Vec<servo_agent_plugin_sdk::ContextEdit> {
         self.history_guard().edits.clone()
     }
 
@@ -260,7 +260,7 @@ impl Emitter {
     }
 
     /// How the newest turn ended, if there is one and it has.
-    pub(crate) fn newest_turn(&self) -> Option<servo_agent_sdk::TurnReason> {
+    pub(crate) fn newest_turn(&self) -> Option<servo_agent_plugin_sdk::TurnReason> {
         self.history_guard().turns.last()?.reason
     }
 
@@ -348,7 +348,7 @@ impl Emitter {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let is_history = servo_agent_sdk::is_history(payload.event_type());
+        let is_history = servo_agent_plugin_sdk::is_history(payload.event_type());
         // One conversion serves both the observers and the history, and only
         // events that need either pay for it.
         let observed = (attachment.is_some()
@@ -527,7 +527,7 @@ impl Emitter {
     /// Start a hook span and return a handle that ends it on finish or drop.
     pub(crate) fn start_hook_span(
         &self,
-        point: servo_agent_sdk::HookPoint,
+        point: servo_agent_plugin_sdk::HookPoint,
         plugin: &str,
     ) -> HookSpan {
         let attachment = self.trace_attachment();
@@ -664,8 +664,8 @@ pub(crate) struct HookSpan {
     content: bool,
     logging: Option<(
         LocalLogHandle,
-        servo_agent_sdk::SessionId,
-        servo_agent_sdk::HookPoint,
+        servo_agent_plugin_sdk::SessionId,
+        servo_agent_plugin_sdk::HookPoint,
         String,
     )>,
 }
@@ -785,7 +785,7 @@ struct Record {
     asked_at: HashMap<ApprovalId, Option<u64>>,
     /// The transcript the committed events fold to, kept up to date as they
     /// land so a snapshot does not refold the log on every call.
-    transcript: servo_agent_sdk::Transcript,
+    transcript: servo_agent_plugin_sdk::Transcript,
     /// What is under way and not in `committed` yet, for a watcher that joins late.
     live: live::Live,
     /// The slot the list of waiting messages was last broadcast in.
@@ -967,7 +967,7 @@ impl Fanout {
     ) -> Arc<Self> {
         let (live, _) = broadcast::channel(capacity.max(1));
         let (ended, _) = watch::channel(false);
-        let transcript = servo_agent_sdk::Transcript::from_events_ref(&history);
+        let transcript = servo_agent_plugin_sdk::Transcript::from_events_ref(&history);
         let title = Title::of(&history);
         let used = history.iter().any(|event| by_owner(&event.payload));
         let mut record = Record {
@@ -1031,7 +1031,7 @@ impl Fanout {
         let start = record.page_start(len, JOINED_EVENTS);
         let first = record.committed.forget(start)?;
         let held = record.committed.held();
-        record.transcript = servo_agent_sdk::Transcript::from_events_ref(held);
+        record.transcript = servo_agent_plugin_sdk::Transcript::from_events_ref(held);
         Some(first)
     }
 
@@ -1050,7 +1050,7 @@ impl Fanout {
 
     /// The same for a session that holds `entries`, which are not held a second time.
     pub fn restore_history_of(&self, history: Vec<Event>, entries: &[Arc<TranscriptEntry>]) {
-        let mut transcript = servo_agent_sdk::Transcript::new();
+        let mut transcript = servo_agent_plugin_sdk::Transcript::new();
         // Not only at the end: by then it would have been in memory twice.
         for some in history.chunks(256) {
             for event in some {

@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     FaultPolicy, ModelResponseAnswer, ModelResponseHook, ModelResponseInput, RegisteredHook,
     Registry, Result, SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput,
     ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook,

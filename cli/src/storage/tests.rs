@@ -2,7 +2,7 @@ use std::fs;
 use std::sync::{Arc, Mutex};
 
 use servo_agent_core::DiscardEvents;
-use servo_agent_sdk::{CommittedPayload, Event, MsgId};
+use servo_agent_plugin_sdk::{CommittedPayload, Event, MsgId};
 
 use super::*;
 use crate::assemble::tests::new_session;

@@ -1,8 +1,8 @@
 //! Configured values and credential patterns stripped from free-form content.
 
-use servo_agent_sdk::GivenServers;
-use servo_agent_sdk::protocol::connection::ServerReached;
-use servo_agent_sdk::redaction::{MARKER, MIN_EXACT_LEN, PatternRedactor};
+use servo_agent_plugin_sdk::GivenServers;
+use servo_agent_plugin_sdk::protocol::connection::ServerReached;
+use servo_agent_plugin_sdk::redaction::{MARKER, MIN_EXACT_LEN, PatternRedactor};
 
 use crate::plugins::RedactionBoundary;
 

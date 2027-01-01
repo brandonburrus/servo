@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentSources, Command, CommandEffect, CommandIo, CommandSpec, Error, FaultPolicy, FileDiff,
     Invocation, LineSide, Result, SessionCtx, SessionId, SessionOps, SkillSources,
     UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch, WorkOrigin,

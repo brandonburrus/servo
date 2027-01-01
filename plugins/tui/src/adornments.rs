@@ -2,8 +2,8 @@
 
 use std::sync::{Arc, OnceLock};
 
-use servo_agent_sdk::protocol::{WorkflowAt, workflow_title};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{WorkflowAt, workflow_title};
+use servo_agent_plugin_sdk::{
     PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, Role,
     display_safe,
 };

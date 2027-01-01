@@ -12,7 +12,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nix::unistd::getuid;
-use servo_agent_sdk::helpers::program;
+use servo_agent_plugin_sdk::helpers::program;
 
 use crate::doctor::{ProbeOutcome, run_bounded};
 

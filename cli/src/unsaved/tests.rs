@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use servo_agent_core::{DiscardEvents, OpenSession};
-use servo_agent_sdk::{CommittedPayload, Event, MsgId};
+use servo_agent_plugin_sdk::{CommittedPayload, Event, MsgId};
 
 use super::*;
 use crate::assemble::tests::new_session;

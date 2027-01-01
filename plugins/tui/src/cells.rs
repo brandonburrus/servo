@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use servo_agent_sdk::display_safe;
+use servo_agent_plugin_sdk::display_safe;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// What a tab becomes. A terminal's own tab stop is its business and not the

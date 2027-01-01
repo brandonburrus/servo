@@ -31,8 +31,8 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as
 use nix::fcntl::OFlag;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::{PROJECT_FILE, Sha256Hex, folded_name, lock_beside};
+use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::{PROJECT_FILE, Sha256Hex, folded_name, lock_beside};
 use sha2::{Digest as _, Sha256};
 
 mod lists;
@@ -46,7 +46,7 @@ pub(crate) use lists::{KnownFiles, SLOW_SEARCH};
 pub use walks::project_walks;
 
 /// The trust store filename under Servo's home directory.
-pub use servo_agent_sdk::TRUST_FILE;
+pub use servo_agent_plugin_sdk::TRUST_FILE;
 
 /// The trust store format this build writes.
 pub const TRUST_VERSION: u64 = 2;
@@ -596,7 +596,7 @@ fn knows_linked_skills(root: &Path, files: &[String]) -> bool {
     };
     let listed = names.iter().map(std::ffi::OsString::as_os_str);
     let hidden = listed.filter(|name| name.as_encoded_bytes().starts_with(b"."));
-    let mut folders = hidden.chain(servo_agent_sdk::SKILL_PARENTS.iter().map(OsStr::new));
+    let mut folders = hidden.chain(servo_agent_plugin_sdk::SKILL_PARENTS.iter().map(OsStr::new));
     folders.all(|name| {
         let folder = Path::new(name).join(SKILLS);
         let skills = match fs::read_dir(root.join(&folder)) {
@@ -1375,7 +1375,7 @@ pub(crate) fn is_agent(relative: &Path) -> bool {
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
     let is_in_agents = relative.parent().is_some_and(|folder| {
-        servo_agent_sdk::AGENT_DEFINITION_PARENTS
+        servo_agent_plugin_sdk::AGENT_DEFINITION_PARENTS
             .iter()
             .any(|parent| folder.ends_with(Path::new(parent).join("agents")))
     });
@@ -1387,7 +1387,7 @@ pub(crate) fn is_skill(relative: &Path) -> bool {
     let folder = relative.parent().and_then(Path::parent);
     relative.file_name() == Some(OsStr::new(SKILL_FILE))
         && folder.is_some_and(|folder| {
-            let mut parents = servo_agent_sdk::SKILL_PARENTS.iter();
+            let mut parents = servo_agent_plugin_sdk::SKILL_PARENTS.iter();
             parents.any(|parent| folder == Path::new(parent).join(SKILLS))
         })
 }
@@ -1430,7 +1430,7 @@ fn add_agent_files(
     relative: &Path,
     files: &mut Vec<String>,
 ) -> Result<(), TrustError> {
-    for parent in servo_agent_sdk::AGENT_DEFINITION_PARENTS {
+    for parent in servo_agent_plugin_sdk::AGENT_DEFINITION_PARENTS {
         let folder = relative.join(parent).join("agents");
         let path = root.join(&folder);
         let entries = match fs::read_dir(&path) {

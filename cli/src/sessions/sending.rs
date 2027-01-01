@@ -1,7 +1,7 @@
 //! `servo session send <id> <message|->`: one more message for a session, from a script.
 
 use servo_agent_core::ConfigOverride;
-use servo_agent_sdk::{Error, Input, SessionDriver as _};
+use servo_agent_plugin_sdk::{Error, Input, SessionDriver as _};
 
 use super::{stopping, waiting};
 use crate::args::{Fail, SendArgs};

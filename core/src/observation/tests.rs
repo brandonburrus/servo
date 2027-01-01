@@ -9,7 +9,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use opentelemetry_sdk::error::OTelSdkResult;
 use opentelemetry_sdk::trace::{SpanData, SpanExporter as SdkSpanExporter};
 use serde_json::{Value, json};
-use servo_agent_sdk::{CommittedPayload, Event, HookPoint, SessionId};
+use servo_agent_plugin_sdk::{CommittedPayload, Event, HookPoint, SessionId};
 
 use crate::config::LogLevel;
 use crate::logging::LocalLog;

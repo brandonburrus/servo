@@ -1,4 +1,4 @@
-use servo_agent_sdk::{Invocation, SessionRef as _, WorkflowState};
+use servo_agent_plugin_sdk::{Invocation, SessionRef as _, WorkflowState};
 
 use super::*;
 use crate::live::of;

@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{ExecChild, ExitStatus, Signal, WidgetHost, WidgetRun, without_escapes};
+use servo_agent_plugin_sdk::{
+    ExecChild, ExitStatus, Signal, WidgetHost, WidgetRun, without_escapes,
+};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::Instant;

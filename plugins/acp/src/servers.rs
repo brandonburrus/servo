@@ -1,6 +1,6 @@
 //! The MCP servers that an editor sends, as Servo takes them.
 
-use servo_agent_sdk::protocol::connection::{GivenServer, ServerReached, ServersGiven};
+use servo_agent_plugin_sdk::protocol::connection::{GivenServer, ServerReached, ServersGiven};
 
 use crate::acp::{McpServer, Named, Remote};
 use crate::text;

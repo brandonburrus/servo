@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::{BrowserLink, GivenAgent, GivenServers, SiteRule};
+use servo_agent_plugin_sdk::{BrowserLink, GivenAgent, GivenServers, SiteRule};
 
 use super::*;
 use crate::store::is_in_chats;
@@ -666,7 +666,7 @@ impl ProviderConfig {
         let held = EndpointSecrets::derive(
             None,
             None,
-            servo_agent_sdk::secret_header_values(&self.headers),
+            servo_agent_plugin_sdk::secret_header_values(&self.headers),
             &self.extra_body,
         );
         let in_urls = self.urls().flat_map(|url| {
@@ -881,8 +881,8 @@ impl Default for SandboxConfig {
             mode: default_sandbox_mode().to_owned(),
             mode_is_default: true,
             network: NetworkPolicy::default().with_mode(NetworkMode::Open),
-            read_deny: servo_agent_sdk::default_read_deny(),
-            env_allow: servo_agent_sdk::default_env_allow(),
+            read_deny: servo_agent_plugin_sdk::default_read_deny(),
+            env_allow: servo_agent_plugin_sdk::default_env_allow(),
         }
     }
 }
@@ -1038,7 +1038,7 @@ pub struct ReviewerModel {
 }
 
 /// What chose the reviewer when the config names none.
-pub use servo_agent_sdk::CHOSEN_BY_SERVO;
+pub use servo_agent_plugin_sdk::CHOSEN_BY_SERVO;
 
 /// Which wire protocol carries OTLP trace export.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1707,10 +1707,10 @@ impl Config {
 
     /// The model a role resolved to, as `provider/model`.
     #[must_use]
-    pub fn role_selector(&self, role: servo_agent_sdk::ModelRole) -> String {
+    pub fn role_selector(&self, role: servo_agent_plugin_sdk::ModelRole) -> String {
         let model = match role {
-            servo_agent_sdk::ModelRole::Default => &self.model_roles.default,
-            servo_agent_sdk::ModelRole::Summarizer => &self.model_roles.summarizer,
+            servo_agent_plugin_sdk::ModelRole::Default => &self.model_roles.default,
+            servo_agent_plugin_sdk::ModelRole::Summarizer => &self.model_roles.summarizer,
             _ => &self.model_roles.default,
         };
         format!("{}/{}", model.provider, model.id)
@@ -1754,12 +1754,12 @@ impl Config {
     /// that address with that key would be a leak.
     pub fn resolve_role(
         &self,
-        role: servo_agent_sdk::ModelRole,
+        role: servo_agent_plugin_sdk::ModelRole,
         env: &BTreeMap<String, String>,
     ) -> Result<(ResolvedModel, Endpoint), ConfigError> {
         let model = match role {
-            servo_agent_sdk::ModelRole::Default => &self.model_roles.default,
-            servo_agent_sdk::ModelRole::Summarizer => &self.model_roles.summarizer,
+            servo_agent_plugin_sdk::ModelRole::Default => &self.model_roles.default,
+            servo_agent_plugin_sdk::ModelRole::Summarizer => &self.model_roles.summarizer,
             _ => &self.model_roles.default,
         }
         .clone();
@@ -2081,13 +2081,13 @@ impl Config {
             }
         };
         push(&mut values, &self.endpoint.base_url);
-        for value in servo_agent_sdk::secret_header_values(&self.endpoint.headers) {
+        for value in servo_agent_plugin_sdk::secret_header_values(&self.endpoint.headers) {
             push(&mut values, value);
         }
         let endpoint_secrets = EndpointSecrets::derive(
             Some(&self.endpoint.base_url),
             None,
-            servo_agent_sdk::secret_header_values(&self.endpoint.headers),
+            servo_agent_plugin_sdk::secret_header_values(&self.endpoint.headers),
             &self.endpoint.extra_body,
         );
         for value in endpoint_secrets.values() {
@@ -2097,7 +2097,7 @@ impl Config {
             for url in provider.urls() {
                 push(&mut values, url);
             }
-            for value in servo_agent_sdk::secret_header_values(&provider.headers) {
+            for value in servo_agent_plugin_sdk::secret_header_values(&provider.headers) {
                 push(&mut values, value);
             }
             for value in provider.secrets() {
@@ -2152,20 +2152,20 @@ impl Config {
                 values.push(value.to_owned());
             }
         };
-        for value in servo_agent_sdk::secret_header_values(&self.endpoint.headers) {
+        for value in servo_agent_plugin_sdk::secret_header_values(&self.endpoint.headers) {
             push(&mut values, value);
         }
         let endpoint_secrets = EndpointSecrets::derive(
             Some(&self.endpoint.base_url),
             None,
-            servo_agent_sdk::secret_header_values(&self.endpoint.headers),
+            servo_agent_plugin_sdk::secret_header_values(&self.endpoint.headers),
             &self.endpoint.extra_body,
         );
         for value in endpoint_secrets.values() {
             push(&mut values, value);
         }
         for provider in self.providers.values() {
-            for value in servo_agent_sdk::secret_header_values(&provider.headers) {
+            for value in servo_agent_plugin_sdk::secret_header_values(&provider.headers) {
                 push(&mut values, value);
             }
             for value in provider.secrets() {

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
-use servo_agent_sdk::RUN_DIR;
+use servo_agent_plugin_sdk::RUN_DIR;
 
 use super::lock_at;
 use crate::durable;

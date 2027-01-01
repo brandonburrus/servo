@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use globset::GlobBuilder;
-use servo_agent_sdk::resolve_dir;
+use servo_agent_plugin_sdk::resolve_dir;
 
 /// More paths than this in one command is a generated list, not something a
 /// person pointed at.

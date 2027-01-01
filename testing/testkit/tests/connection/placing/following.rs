@@ -1,8 +1,8 @@
 //! What a surface that holds a session makes of it when another one takes its place.
 
 use servo_agent_core::connection::Waited;
-use servo_agent_sdk::protocol::connection::Moved;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::connection::Moved;
+use servo_agent_plugin_sdk::{
     Completions, EventStream, Input, SessionDriver as _, SessionOps as _, SessionRef as _,
 };
 

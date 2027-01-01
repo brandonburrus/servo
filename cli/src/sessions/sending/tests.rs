@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use servo_agent_sdk::{SessionId, SessionRef as _};
+use servo_agent_plugin_sdk::{SessionId, SessionRef as _};
 use tokio::task::spawn_blocking;
 
 use super::*;

@@ -4,7 +4,7 @@ use serde_json::json;
 use servo_agent_core::{PluginSet, PluginSettings};
 use std::collections::BTreeMap;
 
-use servo_agent_sdk::{PriceCatalog, Pricing, Rates};
+use servo_agent_plugin_sdk::{PriceCatalog, Pricing, Rates};
 
 use super::*;
 use crate::plugins;
@@ -175,7 +175,10 @@ fn an_id_nothing_has_is_refused_pointing_at_the_listing() {
 
 /// Mark a stored session as one of the run that started with `top`.
 fn mark_unsaved(store: &SessionStore, id: &str, top: &str) {
-    let marker = store.root().join(id).join(servo_agent_sdk::UNSAVED_FILE);
+    let marker = store
+        .root()
+        .join(id)
+        .join(servo_agent_plugin_sdk::UNSAVED_FILE);
     std::fs::write(marker, top).unwrap();
 }
 

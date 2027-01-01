@@ -81,7 +81,7 @@ fn a_visible_session_claim_consumes_the_failed_log_warning() {
     use std::sync::Mutex;
 
     use servo_agent_core::{Emitter, EventSink};
-    use servo_agent_sdk::{CommittedPayload, Event, EventPayload, SessionId};
+    use servo_agent_plugin_sdk::{CommittedPayload, Event, EventPayload, SessionId};
 
     #[derive(Default)]
     struct Recorder(Mutex<Vec<Event>>);

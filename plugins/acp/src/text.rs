@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use servo_agent_sdk::{RpcError, is_hidden};
+use servo_agent_plugin_sdk::{RpcError, is_hidden};
 
 use crate::acp::INTERNAL;
 

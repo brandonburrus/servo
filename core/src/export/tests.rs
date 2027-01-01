@@ -209,7 +209,7 @@ fn what_did_not_go_to_its_end_says_so() {
 fn what_came_with_a_message_is_named_and_not_written_out() {
     let mentioned = format!(
         "Look at @a.rs\n\n{}",
-        servo_agent_sdk::mention_block("a.rs", "fn secret_sauce() {}")
+        servo_agent_plugin_sdk::mention_block("a.rs", "fn secret_sauce() {}")
     );
     let page = Stored::new(&[
         json!({"type": "user.message", "msg_id": "msg_1", "content": [

@@ -5,8 +5,8 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::{MsgId, SessionCtx};
+use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::{MsgId, SessionCtx};
 use tokio::sync::watch;
 
 use super::hand::{self, Handing};

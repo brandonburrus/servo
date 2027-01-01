@@ -8,7 +8,7 @@
 use std::ops::Range;
 
 use crate::input::Draft;
-use servo_agent_sdk::NameSign;
+use servo_agent_plugin_sdk::NameSign;
 
 use crate::menu::{Candidate, inline_skills};
 

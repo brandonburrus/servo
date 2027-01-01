@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use servo_agent_sdk::{GitHubReader, GitHubRepository, end_of};
+use servo_agent_plugin_sdk::{GitHubReader, GitHubRepository, end_of};
 
 use crate::pull::{Check, Note, Pull, Stands, Talk, line};
 use crate::settings::Settings;

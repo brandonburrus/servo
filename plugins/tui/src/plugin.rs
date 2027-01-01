@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result};
+use servo_agent_plugin_sdk::{Manifest, Plugin, PluginConfig, Registry, Result};
 
 use crate::commands;
 use crate::frontend::Interactive;

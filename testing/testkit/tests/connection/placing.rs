@@ -5,8 +5,8 @@ use std::sync::atomic::AtomicUsize;
 
 use servo_agent_core::connection::{Asker, Goes, Placing};
 use servo_agent_core::{BlobStore as _, FirstNames};
-use servo_agent_sdk::protocol::connection::{Place, SendUnsent, Settled};
-use servo_agent_sdk::{EmptyResult, StoredSession, mention_block};
+use servo_agent_plugin_sdk::protocol::connection::{Place, SendUnsent, Settled};
+use servo_agent_plugin_sdk::{EmptyResult, StoredSession, mention_block};
 use tokio::sync::{Notify, Semaphore};
 
 #[path = "placing/following.rs"]
@@ -111,7 +111,7 @@ impl Two {
 }
 
 /// Call the host from a task of its own, and let the call arrive.
-fn calling<C: servo_agent_sdk::protocol::connection::Call>(
+fn calling<C: servo_agent_plugin_sdk::protocol::connection::Call>(
     surface: &Surface,
     call: C,
 ) -> JoinHandle<Result<C::Reply>> {
@@ -129,7 +129,7 @@ async fn answered<T>(call: JoinHandle<Result<T>>) -> Result<T> {
 }
 
 fn moved() -> Settled {
-    use servo_agent_sdk::protocol::connection::Moved;
+    use servo_agent_plugin_sdk::protocol::connection::Moved;
     let moved =
         Moved::new(NEW.into()).with_warnings(vec![Warning::new("it is not trusted", "trust it")]);
     Settled::default()
@@ -593,7 +593,7 @@ async fn a_file_that_was_uploaded_goes_along_with_its_message() {
             return None;
         };
         content.iter().find_map(|part| match part {
-            servo_agent_sdk::ContentPart::Image { blob, .. } => Some(blob.clone()),
+            servo_agent_plugin_sdk::ContentPart::Image { blob, .. } => Some(blob.clone()),
             _ => None,
         })
     });

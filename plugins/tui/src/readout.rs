@@ -7,9 +7,9 @@
 
 pub(crate) mod script;
 
-use servo_agent_sdk::palette::Role;
-use servo_agent_sdk::protocol::ContextUse;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Role;
+use servo_agent_plugin_sdk::protocol::ContextUse;
+use servo_agent_plugin_sdk::{
     COST_UNITS_PER_USD, PermissionMode, Row, RowEntry, RowPart, RowTemplate, RowValue, Rows, Usage,
     display_safe, format_usd,
 };

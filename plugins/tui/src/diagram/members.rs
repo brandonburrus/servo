@@ -1,7 +1,7 @@
 //! The members of a class and the attributes of an entity, in the tones that code has:
 //! a type is told from the name beside it as it is in a snippet.
 
-use servo_agent_sdk::palette::Code;
+use servo_agent_plugin_sdk::palette::Code;
 
 use super::Part;
 

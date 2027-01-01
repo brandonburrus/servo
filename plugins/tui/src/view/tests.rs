@@ -2,17 +2,17 @@ use std::sync::LazyLock;
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::CallId;
+use servo_agent_plugin_sdk::CallId;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Color;
-use servo_agent_sdk::PromptAdornmentSpan;
-use servo_agent_sdk::protocol::TransientPayload;
-use servo_agent_sdk::{Event, Page, PageRow, PickItem, ReqId, StreamItem};
+use servo_agent_plugin_sdk::PromptAdornmentSpan;
+use servo_agent_plugin_sdk::protocol::TransientPayload;
+use servo_agent_plugin_sdk::{Event, Page, PageRow, PickItem, ReqId, StreamItem};
 
 use super::*;
 
-static NO_WAITS: LazyLock<servo_agent_sdk::SessionWaits> = LazyLock::new(Default::default);
+static NO_WAITS: LazyLock<servo_agent_plugin_sdk::SessionWaits> = LazyLock::new(Default::default);
 use crate::keymap::{ALT, Key};
 use crate::menu::Kind;
 
@@ -45,7 +45,7 @@ fn hue(role: Role) -> Color {
 
 fn palette() -> &'static Palette {
     static ONCE: std::sync::OnceLock<Palette> = std::sync::OnceLock::new();
-    ONCE.get_or_init(|| Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false))
+    ONCE.get_or_init(|| Palette::new(servo_agent_plugin_sdk::palette::Theme::dark(), true, false))
 }
 
 /// What the surface draws, as lines, without a terminal.
@@ -188,7 +188,10 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         flash: None,
         hover: None,
         since: None,
-        lights: (Default::default(), servo_agent_sdk::PromptLights::None),
+        lights: (
+            Default::default(),
+            servo_agent_plugin_sdk::PromptLights::None,
+        ),
         holds: false,
         written: crate::written::Looks::default(),
         blocks: blocks.into(),
@@ -1567,9 +1570,9 @@ fn the_steering_dock_is_blue_and_the_queue_is_orange() {
 #[test]
 fn a_mention_lists_the_files_under_its_own_name() {
     let rows = ["README.md", "src/", "src/main.rs", "src/menu.rs"]
-        .map(|path| servo_agent_sdk::Completion::new(path, ""));
+        .map(|path| servo_agent_plugin_sdk::Completion::new(path, ""));
     let mut files = crate::files::Files::default();
-    files.offer("", servo_agent_sdk::Completions::new(rows.to_vec()));
+    files.offer("", servo_agent_plugin_sdk::Completions::new(rows.to_vec()));
     let mut open = view(&[], &Status::Idle);
     open.prompt = "look at @src/m";
     open.cursor = open.prompt.len();
@@ -1598,10 +1601,10 @@ fn a_number_lists_the_issues_under_their_own_name() {
     ];
     let rows = rows.map(|(number, title, kind)| {
         let label = format!("#{number}: {title}");
-        servo_agent_sdk::Completion::new(number, kind).with_label(label)
+        servo_agent_plugin_sdk::Completion::new(number, kind).with_label(label)
     });
     let mut numbers = crate::numbers::Numbers::default();
-    numbers.offer("", servo_agent_sdk::Completions::new(rows.to_vec()));
+    numbers.offer("", servo_agent_plugin_sdk::Completions::new(rows.to_vec()));
     let mut open = view(&[], &Status::Idle);
     open.prompt = "fix #";
     open.cursor = open.prompt.len();
@@ -1617,7 +1620,7 @@ fn a_number_lists_the_issues_under_their_own_name() {
 /// row says that there are more.
 #[test]
 fn an_and_lists_the_other_sessions() {
-    use servo_agent_sdk::{Completion, CompletionKind};
+    use servo_agent_plugin_sdk::{Completion, CompletionKind};
     let titled = |title: &str, detail| {
         let quoted = format!("\"{title}\"");
         Completion::new(quoted.as_str(), detail).with_label(quoted.as_str())
@@ -1630,7 +1633,7 @@ fn an_and_lists_the_other_sessions() {
         Completion::new("", "2 more").with_kind(Some(CompletionKind::Elsewhere)),
     ];
     let mut others = crate::naming::OtherSessions::default();
-    others.offer("", servo_agent_sdk::Completions::new(rows));
+    others.offer("", servo_agent_plugin_sdk::Completions::new(rows));
     let mut open = view(&[], &Status::Idle);
     open.prompt = "ask &";
     open.cursor = open.prompt.len();
@@ -2713,7 +2716,7 @@ fn a_theme_that_paints_a_page_fills_every_cell_with_it() {
         ("light-high-contrast", Color::Rgb(0xff, 0xff, 0xff)),
     ] {
         let palette = Palette::new(
-            servo_agent_sdk::palette::Theme::builtin(name).expect("a built-in"),
+            servo_agent_plugin_sdk::palette::Theme::builtin(name).expect("a built-in"),
             true,
             false,
         );
@@ -2748,7 +2751,7 @@ fn unstyled_text_takes_the_themes_ink_where_the_page_is_painted() {
     ];
     let status = Status::Idle;
     let theme =
-        servo_agent_sdk::palette::Theme::builtin("light-high-contrast").expect("a built-in");
+        servo_agent_plugin_sdk::palette::Theme::builtin("light-high-contrast").expect("a built-in");
     let painted = Palette::new(theme.clone(), true, false);
     let view = themed(&blocks, &status, &painted);
     let probe = probe_at(&view, 60, 16);
@@ -2776,7 +2779,8 @@ fn unstyled_text_takes_the_themes_ink_where_the_page_is_painted() {
 fn no_page_is_painted_where_there_is_none_to_paint() {
     let blocks = vec![turn("hello")];
     let status = Status::Idle;
-    let theme = |name: &str| servo_agent_sdk::palette::Theme::builtin(name).expect("a built-in");
+    let theme =
+        |name: &str| servo_agent_plugin_sdk::palette::Theme::builtin(name).expect("a built-in");
     for (what, palette) in [
         ("the ansi theme", Palette::new(theme("ansi"), true, false)),
         ("sixteen colours", Palette::new(theme("dark"), false, false)),
@@ -3037,7 +3041,7 @@ fn a_failed_aside_says_what_failed_in_the_failure_vocabulary() {
     let blocks = conversation();
     let status = Status::Idle;
     let mut open = asked("why is the sky blue?");
-    open.answer(Err(servo_agent_sdk::Error::Secret {
+    open.answer(Err(servo_agent_plugin_sdk::Error::Secret {
         problem: "the keychain is locked".to_owned(),
         hint: "unlock it, then ask again".to_owned(),
     }));
@@ -3295,7 +3299,9 @@ fn the_status_row_teaches_the_keys_of_each_state() {
         "{long}"
     );
     let mut failed = asked("why");
-    failed.answer(Err(servo_agent_sdk::Error::Other("no route".to_owned())));
+    failed.answer(Err(servo_agent_plugin_sdk::Error::Other(
+        "no route".to_owned(),
+    )));
     let failed = row(&failed);
     assert!(failed.ends_with("r Ask again  Esc Close"), "{failed}");
 }
@@ -5208,7 +5214,7 @@ fn a_long_line_of_the_goal_wraps_at_every_width() {
 
 #[test]
 fn what_becomes_of_a_plan_is_a_line_each() {
-    use servo_agent_sdk::protocol::PlanNote;
+    use servo_agent_plugin_sdk::protocol::PlanNote;
     let said = [
         (
             PlanNote::Mode,
@@ -5278,9 +5284,11 @@ impl PromptAdornment for Waits {
         None
     }
 
-    fn waits(&self) -> Option<servo_agent_sdk::Waiting> {
+    fn waits(&self) -> Option<servo_agent_plugin_sdk::Waiting> {
         let says = "A plan waits for your answer";
-        Some(servo_agent_sdk::Waiting::new(says, "Review", "/plan"))
+        Some(servo_agent_plugin_sdk::Waiting::new(
+            says, "Review", "/plan",
+        ))
     }
 }
 
@@ -5426,7 +5434,7 @@ fn a_force_stop_question_that_does_not_fit_is_not_shown() {
 /// keys that it takes.
 #[test]
 fn a_question_with_a_page_has_the_screen_until_it_is_answered() {
-    use servo_agent_sdk::{QuestionLine, QuestionPage, QuestionSection};
+    use servo_agent_plugin_sdk::{QuestionLine, QuestionPage, QuestionSection};
 
     let field = |name: &str, value: &str, warns| QuestionLine::Field {
         name: name.to_owned(),
@@ -5457,7 +5465,7 @@ fn a_question_with_a_page_has_the_screen_until_it_is_answered() {
     );
     let choices = ["Save and turn on", "Save", "No"].map(str::to_owned);
     let mut question = crate::app::Question::new(
-        servo_agent_sdk::QuestionId::from("q1".to_owned()),
+        servo_agent_plugin_sdk::QuestionId::from("q1".to_owned()),
         "Save this automation?".to_owned(),
         None,
         choices.to_vec(),
@@ -5867,7 +5875,7 @@ fn a_short_terminal_keeps_how_to_answer_the_startup_question() {
 #[test]
 fn the_startup_choices_are_dim_until_they_can_be_marked() {
     let mut app = trusting(None);
-    app.palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    app.palette = Palette::new(servo_agent_plugin_sdk::palette::Theme::dark(), true, false);
     let tones = |app: &App| {
         let frame = probe_at(&View::from(app), 80, 24);
         ["│ Trust ", "│ Decline and quit"].map(|choice| {
@@ -5887,7 +5895,7 @@ fn a_line_typed_under_the_startup_question_is_said_to_be_kept() {
     const KEPT: &str = "Your message is kept";
     for (width, height) in [(80, 24), (60, 20), (40, 16)] {
         let mut app = trusting(None);
-        app.palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+        app.palette = Palette::new(servo_agent_plugin_sdk::palette::Theme::dark(), true, false);
         let empty = drawn_at(&View::from(&app), width, height);
         assert!(!empty.contains(KEPT), "{empty}");
 
@@ -6093,17 +6101,17 @@ fn the_files_a_line_named_are_a_row_each_under_it() {
         text: "explain the entrypoint".to_owned(),
         ran: true,
         files: vec![
-            servo_agent_sdk::MentionedFile::new("src/main.rs", 120),
-            servo_agent_sdk::MentionedFile::new("notes.txt", 1),
-            servo_agent_sdk::MentionedFile::new("src/limit.rs", 5)
-                .with_range(Some(servo_agent_sdk::LineRange::new(22, 26))),
-            servo_agent_sdk::MentionedFile::new("#123", 4)
+            servo_agent_plugin_sdk::MentionedFile::new("src/main.rs", 120),
+            servo_agent_plugin_sdk::MentionedFile::new("notes.txt", 1),
+            servo_agent_plugin_sdk::MentionedFile::new("src/limit.rs", 5)
+                .with_range(Some(servo_agent_plugin_sdk::LineRange::new(22, 26))),
+            servo_agent_plugin_sdk::MentionedFile::new("#123", 4)
                 .with_kind(MentionKind::Issue)
                 .with_title(Some("Crash on \u{202e}startup".to_owned())),
-            servo_agent_sdk::MentionedFile::new("#45", 0)
+            servo_agent_plugin_sdk::MentionedFile::new("#45", 0)
                 .with_kind(MentionKind::PullRequest)
                 .with_title(Some("Add a retry to every request that fails".to_owned())),
-            servo_agent_sdk::MentionedFile::new(
+            servo_agent_plugin_sdk::MentionedFile::new(
                 "a/very/deep/directory/tree/that/goes/on/and/on/file.rs",
                 7,
             ),
@@ -6146,9 +6154,9 @@ fn an_issue_is_marked_where_there_are_issues() {
     };
     let mut numbers = crate::numbers::Numbers::default();
     assert_eq!(marks(&numbers), std::slice::from_ref(&file));
-    let row = servo_agent_sdk::Completion::new("123", "merged PR");
+    let row = servo_agent_plugin_sdk::Completion::new("123", "merged PR");
     let row = row.with_state(Some(GithubState::Merged));
-    numbers.offer("", servo_agent_sdk::Completions::new(vec![row]));
+    numbers.offer("", servo_agent_plugin_sdk::Completions::new(vec![row]));
     assert_eq!(
         marks(&numbers),
         [
@@ -6164,7 +6172,7 @@ fn an_issue_is_marked_where_there_are_issues() {
 #[test]
 fn a_sent_number_has_the_color_of_its_state() {
     let file = |path: &str, state| {
-        servo_agent_sdk::MentionedFile::new(path, 1)
+        servo_agent_plugin_sdk::MentionedFile::new(path, 1)
             .with_kind(MentionKind::PullRequest)
             .with_title(Some("Add retry".to_owned()))
             .with_state(state)
@@ -6175,7 +6183,7 @@ fn a_sent_number_has_the_color_of_its_state() {
         files.push(file("#7", Some(GithubState::Closed)));
         files.push(file("#8", None));
     }
-    let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    let palette = Palette::new(servo_agent_plugin_sdk::palette::Theme::dark(), true, false);
     let ink = Ink::new(&palette);
     let mut drawn = Vec::new();
     block_lines(
@@ -7234,7 +7242,7 @@ fn a_summary_names_only_the_halves_it_has() {
     let said = |thought: Option<u64>, commands, questions, skills| {
         summary_text(
             Summary {
-                memories: servo_agent_sdk::MemoryCounts::default(),
+                memories: servo_agent_plugin_sdk::MemoryCounts::default(),
                 thought: thought.map(Duration::from_millis),
                 commands,
                 questions,
@@ -7278,7 +7286,7 @@ fn a_summary_names_only_the_halves_it_has() {
     let said_jobs = |thought: Option<u64>, commands, background_jobs, questions, skills| {
         summary_text(
             Summary {
-                memories: servo_agent_sdk::MemoryCounts::default(),
+                memories: servo_agent_plugin_sdk::MemoryCounts::default(),
                 thought: thought.map(Duration::from_millis),
                 commands,
                 questions,
@@ -7557,7 +7565,7 @@ fn a_condensed_group_says_how_many_skills_were_loaded() {
 /// more counts them after the commands.
 #[test]
 fn a_condensed_group_says_what_was_loaded_and_saved() {
-    use servo_agent_sdk::{MemoryDid, MemoryTouch};
+    use servo_agent_plugin_sdk::{MemoryDid, MemoryTouch};
 
     let did = |did, everywhere| {
         let mut tool = finished("ok\n");
@@ -8253,7 +8261,7 @@ fn a_filter_wider_than_the_box_keeps_the_row_and_its_count() {
 }
 fn owner_question(text: &str, title: Option<&str>, choices: &[&str], multiple: bool) -> Question {
     Question::new(
-        servo_agent_sdk::QuestionId::from("q1".to_owned()),
+        servo_agent_plugin_sdk::QuestionId::from("q1".to_owned()),
         text.to_owned(),
         title.map(str::to_owned),
         choices.iter().map(|choice| (*choice).to_owned()).collect(),
@@ -9682,7 +9690,7 @@ fn a_message_of_another_session_follows_its_title_and_folds() {
         message("RetryPolicy::new now takes a Duration, not seconds.", false),
         Block::Note {
             kind: NoteKind::Feedback,
-            text: servo_agent_sdk::held_line(
+            text: servo_agent_plugin_sdk::held_line(
                 Some("Billing export"),
                 PermissionMode::All,
                 PermissionMode::Auto,
@@ -10008,11 +10016,17 @@ fn a_started_workflow_is_joined_to_what_is_said_of_it() {
     assert_eq!(rows.len(), 3);
     assert_eq!(
         rows[1],
-        format!(" │  {}", servo_agent_sdk::protocol::WORKFLOW_STARTED[0])
+        format!(
+            " │  {}",
+            servo_agent_plugin_sdk::protocol::WORKFLOW_STARTED[0]
+        )
     );
     assert_eq!(
         rows[2],
-        format!(" └→ {}", servo_agent_sdk::protocol::WORKFLOW_STARTED[1])
+        format!(
+            " └→ {}",
+            servo_agent_plugin_sdk::protocol::WORKFLOW_STARTED[1]
+        )
     );
     let palette = Palette::default();
     let style = |row: usize, text: &str| {
@@ -10138,7 +10152,7 @@ fn the_inputs_of_a_typed_workflow_are_marked_up_to_its_text() {
 #[test]
 fn a_note_links_addresses_accounts_and_numbers() {
     let text = "Signed in to GitHub as @octo-cat for #312, not a#1 or #2x: https://a.dev/b.";
-    let palette = Palette::new(servo_agent_sdk::Theme::dark(), true, false);
+    let palette = Palette::new(servo_agent_plugin_sdk::Theme::dark(), true, false);
     let ink = Ink::new(&palette);
     let marks = web_marks(text, ink);
     let said: Vec<&str> = marks.iter().map(|(at, _)| &text[at.clone()]).collect();

@@ -11,7 +11,9 @@ use std::time::Duration;
 use futures::stream;
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
-use servo_agent_sdk::{Dictation, DictationEvent, Error, RecordMode, Recording, Result, Warning};
+use servo_agent_plugin_sdk::{
+    Dictation, DictationEvent, Error, RecordMode, Recording, Result, Warning,
+};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};

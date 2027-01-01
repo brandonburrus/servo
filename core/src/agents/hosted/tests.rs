@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentOutcome, AgentSent, AgentState, Assigner, Assignment, ChildSpec, EventPayload,
     HandBackError, HostedWork, Invocation, WakeTrigger,
 };
@@ -148,7 +148,7 @@ async fn whoever_stops_jobs_stops_it_and_the_end_of_the_session_lets_go_of_it() 
     assert_eq!(work.stops(), [JobStop::Asked]);
     let table = top.agents();
     top.closer
-        .close(servo_agent_sdk::EndReason::Completed)
+        .close(servo_agent_plugin_sdk::EndReason::Completed)
         .await
         .expect("closed");
     assert_eq!(work.stops().last(), Some(&JobStop::Exiting));
@@ -236,7 +236,7 @@ async fn a_message_of_the_owner_brings_how_the_work_stands_until_it_is_over() {
         .ask("said how is it going")
         .await
         .expect("a turn");
-    let stated = |events: &[servo_agent_sdk::Event]| {
+    let stated = |events: &[servo_agent_plugin_sdk::Event]| {
         let events = events.iter();
         events
             .filter(|event| serde_json::to_string(event).unwrap().contains(STANDS))
@@ -316,11 +316,11 @@ async fn neither_side_runs_or_starts_work_before_the_session_is_set_up() {
     let top = Top::new().await;
     let line = || {
         let limit = std::time::Duration::from_secs(5);
-        servo_agent_sdk::PluginLine::new("workflows", "true", "Test", "/nowhere", limit)
+        servo_agent_plugin_sdk::PluginLine::new("workflows", "true", "Test", "/nowhere", limit)
     };
     let start = || {
         let argv = ["workflow", "start", "sort-issues"].map(str::to_owned);
-        servo_agent_sdk::StartRequest::new(argv.to_vec(), "Start it?")
+        servo_agent_plugin_sdk::StartRequest::new(argv.to_vec(), "Start it?")
     };
     let cancel = tokio_util::sync::CancellationToken::new();
     let refused = [
@@ -347,12 +347,13 @@ async fn a_host_without_worktrees_says_so() {
         let error = refused.expect_err("there are none").to_string();
         assert!(error.contains("makes no worktrees"), "{error}");
     }
-    let gone = servo_agent_sdk::AgentWorktree::new("/nowhere", "agents/convert", "abc", None);
+    let gone =
+        servo_agent_plugin_sdk::AgentWorktree::new("/nowhere", "agents/convert", "abc", None);
     for left in [
         top.session.end_worktree(&gone).await,
         top.model.end_worktree(&gone).await,
     ] {
-        assert_eq!(left, servo_agent_sdk::WorktreeLeft::default());
+        assert_eq!(left, servo_agent_plugin_sdk::WorktreeLeft::default());
     }
 }
 
@@ -360,7 +361,7 @@ async fn a_host_without_worktrees_says_so() {
 /// ends at that moment.
 #[derive(Default)]
 struct Looks {
-    session: Mutex<Option<Arc<dyn servo_agent_sdk::SessionHandle>>>,
+    session: Mutex<Option<Arc<dyn servo_agent_plugin_sdk::SessionHandle>>>,
     answered: Mutex<Vec<bool>>,
 }
 
@@ -368,7 +369,7 @@ struct Looks {
 impl HostedWork for Looks {
     async fn stop(&self, _: JobStop) {}
 
-    fn at(&self) -> Option<servo_agent_sdk::WorkflowAt> {
+    fn at(&self) -> Option<servo_agent_plugin_sdk::WorkflowAt> {
         let session = self.session.lock().unwrap().clone()?;
         let (tell, told) = std::sync::mpsc::channel();
         std::thread::spawn(move || {

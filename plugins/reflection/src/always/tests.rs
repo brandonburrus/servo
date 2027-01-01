@@ -1,4 +1,4 @@
-use servo_agent_sdk::PastText;
+use servo_agent_plugin_sdk::PastText;
 
 use super::*;
 use crate::testing::{ran, typed};

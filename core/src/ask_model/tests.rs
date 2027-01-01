@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CancellationToken, FinishReason, ModelDelta, ModelRequest, Provider, ProviderEndpoint,
     ProviderFactory, Question, TextDelta, Usage, WireRequest,
 };

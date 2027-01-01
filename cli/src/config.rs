@@ -6,7 +6,7 @@
 //! file a `set` changes. `--resolved` alone reads more: every layer, `-c` and the
 //! environment among them, to say what is in force here and what set it.
 
-use servo_agent_sdk::json::sorted;
+use servo_agent_plugin_sdk::json::sorted;
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ use servo_agent_core::{
     ConfigKeyOwner, ConfigLayerRule, ConfigOverride, LoadedConfig, ProjectTrustGate,
     ResolvedSetting, Sources,
 };
-use servo_agent_sdk::{ConfigApply, ConfigChange, ConfigEntry, ConfigSetting, PluginToggle};
+use servo_agent_plugin_sdk::{ConfigApply, ConfigChange, ConfigEntry, ConfigSetting, PluginToggle};
 
 use crate::app;
 use crate::args::{ConfigArgs, Fail};
@@ -417,10 +417,10 @@ pub(crate) fn editor(env: &BTreeMap<String, String>) -> Option<String> {
 pub(crate) fn open_editor(editor: &str, file: &Path) -> std::io::Result<ExitStatus> {
     // The editor is the owner's, and runs where they are.
     let here = std::env::current_dir()?;
-    std::process::Command::new(servo_agent_sdk::helpers::program::find("sh", &here)?)
+    std::process::Command::new(servo_agent_plugin_sdk::helpers::program::find("sh", &here)?)
         .env(
             "PATH",
-            servo_agent_sdk::helpers::program::search_path(&here),
+            servo_agent_plugin_sdk::helpers::program::search_path(&here),
         )
         .arg("-c")
         .arg(format!("{editor} \"$1\""))

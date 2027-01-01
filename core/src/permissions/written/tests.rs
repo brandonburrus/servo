@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use serde_json::json;
-use servo_agent_sdk::{HostPort, PermissionPattern};
+use servo_agent_plugin_sdk::{HostPort, PermissionPattern};
 
 use super::super::state::Remembered;
 use super::*;

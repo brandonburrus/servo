@@ -21,8 +21,8 @@ use copilot_sdk::{CreateSessionOptions, EventSubscription};
 use futures::StreamExt as _;
 use futures::stream::BoxStream;
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::protocol::ModelDelta;
-use servo_agent_sdk::{CancellationToken, Error, Result};
+use servo_agent_plugin_sdk::protocol::ModelDelta;
+use servo_agent_plugin_sdk::{CancellationToken, Error, Result};
 
 use crate::body::{Body, File, Mark, TIERS, Turn};
 use crate::decode::{End, Reply, Step};

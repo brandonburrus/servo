@@ -21,7 +21,9 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use servo_agent_sdk::{ContentPart, Error, Input, QueueId, Result, SessionId, TurnId, Withdrawal};
+use servo_agent_plugin_sdk::{
+    ContentPart, Error, Input, QueueId, Result, SessionId, TurnId, Withdrawal,
+};
 
 use crate::attention::Moment;
 use crate::names::{Elsewhere, Names};

@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use servo_agent_sdk::{Memories, PastWhat, SessionMemory};
+use servo_agent_plugin_sdk::{Memories, PastWhat, SessionMemory};
 
 use crate::kept::Shown;
 use crate::observe;

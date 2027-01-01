@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use servo_agent_sdk::WorkflowState;
+use servo_agent_plugin_sdk::WorkflowState;
 
 use super::*;
 use crate::live::of;

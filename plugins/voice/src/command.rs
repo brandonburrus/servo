@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandActivity, Error, FrontendServices, NoticeKind, PickItem, Result, SessionHandle,
     SlashCommand, Warning,
 };

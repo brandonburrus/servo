@@ -4,8 +4,8 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::{PickItem, SessionId};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{PickItem, SessionId};
+use servo_agent_plugin_sdk::{
     CommandDoc, Error, FilledInputs, FrontendServices, InputForm, OpenPage, Page, PageAct,
     PageAnswer, PageQuestion, Result, Sessions, SwitchTo, Switched,
 };

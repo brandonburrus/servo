@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandActivity, CommandDoc, Error, FrontendServices, NoticeKind, PermissionMode,
     PermissionReport, Result, SessionHandle, SlashCommand, Warning,
 };

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use serde::Deserialize;
-use servo_agent_sdk::{Error, PluginConfig, Result};
+use servo_agent_plugin_sdk::{Error, PluginConfig, Result};
 
 use crate::suggest::Suggestion;
 

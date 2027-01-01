@@ -5,7 +5,7 @@
 //! together, and what a hint offers is what the tree lists.
 
 use serde_json::Value;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AttentionKind, CommandLevel, EditingMode, KeyNames, Logo, NotifyMethod, Presentation,
     PromptLights, SubmitWhileRunning, ThinkingVerbosity, TranscriptVerbosity,
 };

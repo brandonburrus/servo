@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use servo_agent_sdk::{PastPart, PastSession, Sheet, SlashCommand as _};
+use servo_agent_plugin_sdk::{PastPart, PastSession, Sheet, SlashCommand as _};
 
 use super::*;
 use crate::kept::now;
@@ -71,7 +71,11 @@ fn an_item_counts_when_it_was_read_and_then_corrected() {
     ])];
     let try_it = |parts: Vec<PastPart>, answer: Value| {
         let until = parts.last().map_or(0, |part| part.seq);
-        let text = Text::new(servo_agent_sdk::PastText::new(parts, until), u64::MAX, 0);
+        let text = Text::new(
+            servo_agent_plugin_sdk::PastText::new(parts, until),
+            u64::MAX,
+            0,
+        );
         let (found, dropped) = check(&answer.to_string(), &text, &servers);
         match found.into_iter().next() {
             Some(wrong) => Ok(wrong),
@@ -138,7 +142,11 @@ fn an_item_counts_when_it_was_read_and_then_corrected() {
     }
     let mut none = good.clone();
     none["outside"][0]["quotes"] = json!([]);
-    let text = Text::new(servo_agent_sdk::PastText::new(corrected(), 5), u64::MAX, 0);
+    let text = Text::new(
+        servo_agent_plugin_sdk::PastText::new(corrected(), 5),
+        u64::MAX,
+        0,
+    );
     assert_eq!(check(&none.to_string(), &text, &servers), (vec![], vec![]));
 
     let first = |part: PastPart| {
@@ -191,7 +199,7 @@ async fn a_corrected_ticket_is_suggested_and_a_session_of_its_own_changes_it() {
     slash.run("", &screen, world.handle()).await.unwrap();
     let pages = std::mem::take(&mut *screen.shown.pages.lock().unwrap());
     assert!(drawn(&pages[0]).contains("- Update API-42?: ticket"));
-    let servo_agent_sdk::PageContent::Browser { sheets, .. } = &pages[0].content else {
+    let servo_agent_plugin_sdk::PageContent::Browser { sheets, .. } = &pages[0].content else {
         panic!("it has rows");
     };
     let page = lines(sheets.read(1, Sheet::Details)).join("\n");
@@ -249,7 +257,7 @@ async fn what_the_server_cannot_change_becomes_a_memory() {
     assert_eq!(next("ses_a", corrected(), &good, &right()).await, "");
     let edits = world.edits();
     assert!(world.reflection.suggestions().is_empty());
-    let servo_agent_sdk::MemoryWhat::Save { about, .. } = &edits[0].change.what else {
+    let servo_agent_plugin_sdk::MemoryWhat::Save { about, .. } = &edits[0].change.what else {
         panic!("it is saved");
     };
     assert_eq!(
@@ -291,7 +299,7 @@ async fn what_the_server_cannot_change_becomes_a_memory() {
     let slash = ReflectSlash::On(Arc::clone(&world.reflection));
     slash.run("", &screen, world.handle()).await.unwrap();
     let pages = screen.shown.pages.lock().unwrap();
-    let servo_agent_sdk::PageContent::Browser { sheets, .. } = &pages[0].content else {
+    let servo_agent_plugin_sdk::PageContent::Browser { sheets, .. } = &pages[0].content else {
         panic!("it has rows");
     };
     let page = lines(sheets.read(1, Sheet::Details)).join("\n");

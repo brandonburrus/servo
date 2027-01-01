@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::helpers::files;
-use servo_agent_sdk::{RunItem, SessionId};
+use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::{RunItem, SessionId};
 
 use crate::state::{StateError, Store};
 

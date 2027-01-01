@@ -10,8 +10,8 @@
 //! for the request, and the input is split into the part the provider read from its
 //! cache, the part it wrote into it, and the rest, each at its own rate.
 
-use servo_agent_sdk::protocol::{CacheTtl, Usage};
-use servo_agent_sdk::{COST_UNITS_PER_USD, Pricing, cost_of_reply};
+use servo_agent_plugin_sdk::protocol::{CacheTtl, Usage};
+use servo_agent_plugin_sdk::{COST_UNITS_PER_USD, Pricing, cost_of_reply};
 
 /// What a reply with `usage` cost, in units: what its provider says it charged, else
 /// what it comes to at `price`, with cache writes that were to last for `ttl`. The host

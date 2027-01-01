@@ -5,7 +5,7 @@
 //! thinking a reply came with is encrypted and has to go back as it came.
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{Error, Result};
+use servo_agent_plugin_sdk::{Error, Result};
 
 use crate::config::{CacheMode, RESPONSES_API};
 use crate::provider::api::{Api, any_forced_call, list_as, send_as, under};

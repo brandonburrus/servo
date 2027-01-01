@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use futures::FutureExt as _;
-use servo_agent_sdk::{HostContext, PromptEnv};
+use servo_agent_plugin_sdk::{HostContext, PromptEnv};
 
 use super::*;
 use crate::testing::write;
@@ -13,7 +13,7 @@ fn workflow(shelf: &Path, name: &str) {
     write(&shelf.join(name).join("WORKFLOW.md"), &text);
 }
 
-fn registered(at: &Path, trusted: bool) -> servo_agent_sdk::Contributions {
+fn registered(at: &Path, trusted: bool) -> servo_agent_plugin_sdk::Contributions {
     let host = HostContext::new()
         .with_project(at.join("project"), trusted)
         .with_servo_home(at.join("home"));
@@ -36,7 +36,7 @@ fn each_workflow_is_a_command_and_a_line_of_the_prompt() {
     write(&home.join("odd/WORKFLOW.md"), "nothing");
 
     let there = registered(dir.path(), true);
-    let names = |of: &servo_agent_sdk::Contributions| {
+    let names = |of: &servo_agent_plugin_sdk::Contributions| {
         let commands = of.slash_commands().iter();
         let names = commands.map(|command| command.item().name().to_owned());
         names.collect::<Vec<_>>()

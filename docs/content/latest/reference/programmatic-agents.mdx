@@ -17,7 +17,7 @@ instead, use [scripted runs](/docs/use/scripting/).
 1. Add the crate and what the examples need:
 
    ```sh
-   cargo add servo-agent-sdk --features agent
+   cargo add servo-agent-sdk
    cargo add tokio --features full
    cargo add serde --features derive
    cargo add schemars
@@ -37,7 +37,7 @@ instead, use [scripted runs](/docs/use/scripting/).
 ## Ask a question
 
 ```rust
-use servo_agent_sdk::agent::Agent;
+use servo_agent_sdk::Agent;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -70,7 +70,7 @@ arguments are a struct, and their doc comments become the help that the model re
 ```rust
 use schemars::JsonSchema;
 use serde::Deserialize;
-use servo_agent_sdk::agent::Tool;
+use servo_agent_sdk::Tool;
 
 #[derive(Deserialize, JsonSchema)]
 struct OpeningHours {
@@ -116,7 +116,7 @@ So give the session the user you signed in, and have the tool read it from there
 model does not see it and cannot change it:
 
 ```rust
-use servo_agent_sdk::agent::{Agent, Call, Tool};
+use servo_agent_sdk::{Agent, Call, Tool};
 
 /// Who is signed in.
 struct Customer {
@@ -159,7 +159,7 @@ Add `.ask()` to a tool that does something you want confirmed, and decide in
 `on_permission`. Without that handler, every such call is refused.
 
 ```rust
-use servo_agent_sdk::agent::{Decision, Tool};
+use servo_agent_sdk::{Decision, Tool};
 
 let agent = agent
     .tool(Tool::new("cancel-order", "Cancel an order.", cancel).ask())
@@ -206,7 +206,7 @@ Most containers do not let Servo's sandbox run. If your program has a container 
 the container can hold the shell instead:
 
 ```rust
-use servo_agent_sdk::agent::Shell;
+use servo_agent_sdk::Shell;
 
 let agent = agent.shell(Shell::scratch().unsandboxed());
 ```
@@ -229,7 +229,7 @@ Each of these is off until you add it with `.with(...)`:
 | `ContextFiles::new()` | The `AGENTS.md` of the workspace |
 
 ```rust
-use servo_agent_sdk::agent::{Memory, Subagent, Subagents, Web};
+use servo_agent_sdk::{Memory, Subagent, Subagents, Web};
 
 let agent = agent
     .home("./agent-data")
@@ -278,7 +278,7 @@ told to the model but not checked, because some providers refuse them.
 To show progress, use `start`, and read what happens until the answer is there:
 
 ```rust
-use servo_agent_sdk::agent::Event;
+use servo_agent_sdk::Event;
 
 let mut run = session.start("Where is order A-1001?").await?;
 while let Some(event) = run.next().await {
@@ -304,7 +304,7 @@ the model, counting those of its subagents. Set your own limits:
 ```rust
 use std::time::Duration;
 
-use servo_agent_sdk::agent::Limits;
+use servo_agent_sdk::Limits;
 
 let agent = agent.limits(
     Limits::new()
@@ -356,6 +356,6 @@ The `servo` program is under the
 
 ## Next
 
-- [Servo SDK reference](/reference/plugin-sdk/)
+- [Servo Plugin SDK reference](/reference/plugin-sdk/)
 - [Sandbox](/docs/use/sandbox/)
 - [Permissions](/docs/use/permissions/)

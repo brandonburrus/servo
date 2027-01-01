@@ -2,7 +2,7 @@ use super::*;
 use crate::slash::tests::{Idle, Said};
 use crate::testing::{Fake, resolved};
 use rmcp::model::{PromptMessage, Resource, ResourceContents};
-use servo_agent_sdk::SecretsHandle;
+use servo_agent_plugin_sdk::SecretsHandle;
 
 fn argument(name: &str, required: bool) -> ArgumentInfo {
     ArgumentInfo {

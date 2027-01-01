@@ -5,8 +5,8 @@ use servo_agent_core::host::{HostFile, HostState};
 use servo_agent_core::{
     PendingSearch, ProjectContent, ProjectWalk, TRUST_FILE, TrustStore, project_walks,
 };
-use servo_agent_sdk::SessionId;
-use servo_agent_sdk::protocol::rpc::TrustAnswer;
+use servo_agent_plugin_sdk::SessionId;
+use servo_agent_plugin_sdk::protocol::rpc::TrustAnswer;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream, ReadHalf};
 use tokio::io::{WriteHalf, split};
 
@@ -358,7 +358,7 @@ async fn an_app_says_hello_first_and_once() {
 async fn every_call_of_the_protocol_is_answered() {
     let root = tempfile::tempdir().expect("a folder");
     let mut other = Other::greeting(&app(root.path())).await;
-    let schemas = servo_agent_sdk::protocol::rpc::schemas();
+    let schemas = servo_agent_plugin_sdk::protocol::rpc::schemas();
     let methods = schemas["methods"].as_object().expect("methods");
     let calls = methods.iter().filter(|(_, it)| it.get("reply").is_some());
     let mut count = 0;

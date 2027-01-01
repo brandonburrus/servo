@@ -8,7 +8,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use futures::FutureExt as _;
-use servo_agent_sdk::{Error, Result, SessionOps, SpendingReport, SpendingSource};
+use servo_agent_plugin_sdk::{Error, Result, SessionOps, SpendingReport, SpendingSource};
 
 /// The source of the enabled plugins, which a reload replaces. The first one is asked.
 #[derive(Clone, Default)]

@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, MutexGuard, PoisonError};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommittedPayload, Error, Event, EventPayload, LateAnswer, QuestionId, QuestionOutcome,
     QuestionReply, QuestionRequest, Result,
 };

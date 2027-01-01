@@ -1,7 +1,7 @@
 use super::*;
 use crate::testing::{World, until, widget};
-use servo_agent_sdk::protocol::{FinishReason, ModelReply};
-use servo_agent_sdk::{BashArgs, BashCall, BashOutput, CallId, TurnId, Widgets as _};
+use servo_agent_plugin_sdk::protocol::{FinishReason, ModelReply};
+use servo_agent_plugin_sdk::{BashArgs, BashCall, BashOutput, CallId, TurnId, Widgets as _};
 
 async fn hears(world: &World, message: UserMessageInput) -> Option<String> {
     let own = Own(Arc::clone(&world.hub));

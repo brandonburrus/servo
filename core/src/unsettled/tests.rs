@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use servo_agent_sdk::Event;
+use servo_agent_plugin_sdk::Event;
 
 use super::*;
 

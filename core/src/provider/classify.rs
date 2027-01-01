@@ -7,7 +7,7 @@
 //!   again: a guess could repeat a request that was refused for good.
 //! - A 402 means there is no credit, on every API.
 
-use servo_agent_sdk::{Error, ProviderError};
+use servo_agent_plugin_sdk::{Error, ProviderError};
 
 /// An error an endpoint reported inside a reply, as its API's table read it.
 pub(super) struct InReply {

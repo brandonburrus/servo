@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use async_trait::async_trait;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Command, CommandEffect, CommandIo, CommandSpec, Error, FaultPolicy, Invocation, NetworkPolicy,
     NoticeKind, Result, SessionCtx, SessionOps, UserMessageAnswer, UserMessageHook,
     UserMessageInput, WorkOrigin,

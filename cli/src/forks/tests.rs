@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use servo_agent_core::{ProjectContent, TrustStore};
-use servo_agent_sdk::{ForkOpts, Sessions as _};
+use servo_agent_plugin_sdk::{ForkOpts, Sessions as _};
 
 use super::*;
 use crate::manager::Manager;
@@ -31,7 +31,7 @@ impl World {
         Self { home, project }
     }
 
-    fn fork(&self, here: bool) -> servo_agent_sdk::Result<Forked> {
+    fn fork(&self, here: bool) -> servo_agent_plugin_sdk::Result<Forked> {
         let sessions = Manager::with_policy(servo_agent_core::ProjectConfigPolicy::RequireTrust);
         let asked = sessions.fork(ForkOpts::new(SOURCE).with_here(here));
         crate::driving_runtime().expect("a runtime").block_on(asked)

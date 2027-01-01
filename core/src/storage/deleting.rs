@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{AgentWorktree, ContentPart, EventPayload, SessionId};
+use servo_agent_plugin_sdk::{AgentWorktree, ContentPart, EventPayload, SessionId};
 
 use super::record::Record;
 use super::{TrimRefusal, space, whole};

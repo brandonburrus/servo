@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use super::*;
 use servo_agent_core::{PluginDiagnosisEntry, ProjectContent, ProjectRoot};
-use servo_agent_sdk::ConfigScope;
+use servo_agent_plugin_sdk::ConfigScope;
 
 fn passing_diagnosis() -> ConfigDiagnosis {
     ConfigDiagnosis {
@@ -24,7 +24,7 @@ fn passing_diagnosis() -> ConfigDiagnosis {
             }],
             sandbox_mode: "macos".to_owned(),
             sandbox_mode_is_default: false,
-            sandbox_network: servo_agent_sdk::NetworkPolicy::default(),
+            sandbox_network: servo_agent_plugin_sdk::NetworkPolicy::default(),
             reviewer: None,
             permissions: servo_agent_core::PermissionsConfig::default(),
         }),
@@ -157,7 +157,7 @@ fn plugins_check_fails_on_issues_and_warns_on_warnings() {
     };
     assert_eq!(plugins_check(Some(&pass)).status, Status::Pass);
     let warn = PluginDiagnosis {
-        warnings: vec![servo_agent_sdk::Warning::new(
+        warnings: vec![servo_agent_plugin_sdk::Warning::new(
             "something to review",
             "review it",
         )],
@@ -521,8 +521,8 @@ fn several_plugin_warnings_are_counted_and_disabled_plugins_reported() {
     );
 
     diagnosis.warnings = vec![
-        servo_agent_sdk::Warning::new("first", "review it"),
-        servo_agent_sdk::Warning::new("second", "review it"),
+        servo_agent_plugin_sdk::Warning::new("first", "review it"),
+        servo_agent_plugin_sdk::Warning::new("second", "review it"),
     ];
     let warned = plugins_check(Some(&diagnosis));
 
@@ -963,15 +963,15 @@ fn guarding(sandbox: &str) -> ConfigDiagnosis {
     let mut diagnosis = passing_diagnosis();
     let settings = diagnosis.settings.as_mut().expect("settings");
     settings.sandbox_mode = sandbox.to_owned();
-    settings.permissions.mode = servo_agent_sdk::PermissionMode::Manual;
+    settings.permissions.mode = servo_agent_plugin_sdk::PermissionMode::Manual;
     settings
         .permissions
         .files
         .push(servo_agent_core::GuardedFile {
-            rule: servo_agent_sdk::FileRule::new(
-                servo_agent_sdk::PathGlob::parse("migrations/**").expect("a glob"),
-                servo_agent_sdk::PermissionAccess::Write,
-                servo_agent_sdk::PermissionVerdict::Ask,
+            rule: servo_agent_plugin_sdk::FileRule::new(
+                servo_agent_plugin_sdk::PathGlob::parse("migrations/**").expect("a glob"),
+                servo_agent_plugin_sdk::PermissionAccess::Write,
+                servo_agent_plugin_sdk::PermissionVerdict::Ask,
             ),
             source: None,
         });
@@ -1007,7 +1007,7 @@ fn permissions_say_what_holds_and_warn_when_only_a_commands_words_are_checked() 
     let unused = permissions_check(&reviewed);
     assert_eq!(unused.summary, "mode all, no entries");
     let settings = reviewed.settings.as_mut().expect("settings");
-    settings.permissions.mode = servo_agent_sdk::PermissionMode::Auto;
+    settings.permissions.mode = servo_agent_plugin_sdk::PermissionMode::Auto;
     let auto = permissions_check(&reviewed);
     assert_eq!(
         auto.summary,

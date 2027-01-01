@@ -4,8 +4,8 @@ use crossterm::event::{KeyCode, KeyModifiers, MouseEventKind};
 use jiff::civil::date;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::palette::{Palette, Theme};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::{Palette, Theme};
+use servo_agent_plugin_sdk::{
     Estimated, MsgId, REVIEW_PURPOSE, SessionId, Skipped, SpendingCost, SpendingEntry,
     SpendingMessage, SpendingSession, Usage, UsageRow,
 };

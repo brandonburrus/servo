@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::{WorkflowGiven, WorkflowRepair, WorkflowState};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::{WorkflowGiven, WorkflowRepair, WorkflowState};
+use servo_agent_plugin_sdk::{
     Error, PlannedStep, ReadWorkflowStep, RepairWorkflowStep, RpcError, RunStep, SaveWorkflow,
     SavedWorkflow, SessionHandle, SessionWorkflows, WorkflowEntries, WorkflowLimits, WorkflowLook,
     WorkflowRun, WorkflowStepDetail, WorkflowStepKind, WorkflowStepState,

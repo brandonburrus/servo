@@ -22,12 +22,12 @@ use servo_agent_core::{
     ProjectConfigPolicy, ResumeFindings, SandboxConfig, SessionStore, StoreError, StoredLog,
     TELEMETRY_WARNING_CODE,
 };
-use servo_agent_plugin_skills::{PLUGIN_ID as SKILLS, preload};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentWorkspace, AgentWorktree, ChildSpawnSpec, ChildSpec, Command, CommandEffect,
     CommandFilter, CommandIo, CommandSpec, Error, Event, EventPayload, Invocation, PromptLayout,
     RegisteredCommand, Result as PluginResult, SessionId, Warning,
 };
+use servo_agent_plugin_skills::{PLUGIN_ID as SKILLS, preload};
 use tokio::io::AsyncWriteExt as _;
 
 use crate::app;

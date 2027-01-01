@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserSource, BrowserView, ChangedFile,
     Error, ForkChanges, Page, PageAction, PageKey, PagePart, Result, Role, SessionId, SessionMeta,
     Sessions, Sheet,

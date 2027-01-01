@@ -7,7 +7,7 @@
 //! path; a listing prints the quoted form, and only where a segment needs it.
 
 use serde_json::Value;
-use servo_agent_sdk::json::sorted;
+use servo_agent_plugin_sdk::json::sorted;
 
 /// Parse a key such as `providers.openai.models."gpt-4.1".context_window`.
 ///

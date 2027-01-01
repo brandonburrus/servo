@@ -6,12 +6,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserRowKind, BrowserSource, BrowserView, Page, PageAction,
     PageKey, PagePart, Role, Sheet,
 };
 
-use servo_agent_sdk::shown_path;
+use servo_agent_plugin_sdk::shown_path;
 
 use super::{Holder, LISTED, ignored_note};
 use crate::git::{self, Refusal};

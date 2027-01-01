@@ -1,11 +1,11 @@
 use async_trait::async_trait;
-use servo_agent_sdk::EventPayload;
+use servo_agent_plugin_sdk::EventPayload;
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::atomic::AtomicUsize;
 
-use servo_agent_sdk::{ApprovalPolicy, ApprovalReport};
-use servo_agent_sdk::{CommittedPayload, Event, SessionId, SessionOps, SessionRef};
-use servo_agent_sdk::{Invocation, Registry, Result, Spawned};
+use servo_agent_plugin_sdk::{ApprovalPolicy, ApprovalReport};
+use servo_agent_plugin_sdk::{CommittedPayload, Event, SessionId, SessionOps, SessionRef};
+use servo_agent_plugin_sdk::{Invocation, Registry, Result, Spawned};
 use tokio::io::AsyncReadExt as _;
 use tokio::sync::Notify;
 
@@ -47,7 +47,7 @@ impl Command for Boom {
     }
 
     async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> Result<i32> {
-        Err(servo_agent_sdk::Error::Other("it broke".to_owned()))
+        Err(servo_agent_plugin_sdk::Error::Other("it broke".to_owned()))
     }
 }
 
@@ -167,7 +167,7 @@ impl Command for Probe {
 
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         if invocation.session.is_none() {
-            return Err(servo_agent_sdk::Error::Other(
+            return Err(servo_agent_plugin_sdk::Error::Other(
                 "no session hosted".to_owned(),
             ));
         }
@@ -195,8 +195,8 @@ impl SessionRef for Scoped {
 
 #[async_trait]
 impl SessionOps for Scoped {
-    async fn spawn(&self, _spec: servo_agent_sdk::ChildSpec) -> Result<Spawned> {
-        Err(servo_agent_sdk::Error::Other(
+    async fn spawn(&self, _spec: servo_agent_plugin_sdk::ChildSpec) -> Result<Spawned> {
+        Err(servo_agent_plugin_sdk::Error::Other(
             "this test drives nothing".to_owned(),
         ))
     }
@@ -418,13 +418,13 @@ async fn a_command_runs_with_its_own_session_in_scope() {
 
 struct PatternRedactor;
 
-impl servo_agent_sdk::Redactor for PatternRedactor {
+impl servo_agent_plugin_sdk::Redactor for PatternRedactor {
     fn id(&self) -> &'static str {
         "test-redactor"
     }
 
-    fn redact(&self, text: &str, _known: &[String]) -> servo_agent_sdk::Redaction {
-        servo_agent_sdk::Redaction::new(
+    fn redact(&self, text: &str, _known: &[String]) -> servo_agent_plugin_sdk::Redaction {
+        servo_agent_plugin_sdk::Redaction::new(
             text.replace("pattern-secret", "[redacted]"),
             usize::from(text.contains("pattern-secret")),
         )
@@ -1820,7 +1820,7 @@ impl Command for Live {
                     .unwrap();
                 Ok(Some(code))
             }
-            Helps::Fails => Err(servo_agent_sdk::Error::Other(
+            Helps::Fails => Err(servo_agent_plugin_sdk::Error::Other(
                 "the server could not be reached".to_owned(),
             )),
             Helps::Panics => panic!("a help that crashes is the plugin's bug"),
@@ -2776,30 +2776,30 @@ impl EventSink for QuestionLog {
 
 struct MaskSecrets;
 
-impl servo_agent_sdk::Redactor for MaskSecrets {
+impl servo_agent_plugin_sdk::Redactor for MaskSecrets {
     fn id(&self) -> &'static str {
         "mask-secrets"
     }
 
-    fn redact(&self, text: &str, _known: &[String]) -> servo_agent_sdk::Redaction {
+    fn redact(&self, text: &str, _known: &[String]) -> servo_agent_plugin_sdk::Redaction {
         let count = text.matches("hunter2").count();
-        servo_agent_sdk::Redaction::new(text.replace("hunter2", "[redacted]"), count)
+        servo_agent_plugin_sdk::Redaction::new(text.replace("hunter2", "[redacted]"), count)
     }
 }
 
 /// Hides what it has been told is a secret, and nothing else.
 struct MaskSeeds;
 
-impl servo_agent_sdk::Redactor for MaskSeeds {
+impl servo_agent_plugin_sdk::Redactor for MaskSeeds {
     fn id(&self) -> &'static str {
         "mask-seeds"
     }
 
-    fn redact(&self, text: &str, known: &[String]) -> servo_agent_sdk::Redaction {
+    fn redact(&self, text: &str, known: &[String]) -> servo_agent_plugin_sdk::Redaction {
         let hidden = known.iter().fold(text.to_owned(), |text, secret| {
             text.replace(secret, "[redacted]")
         });
-        servo_agent_sdk::Redaction::new(hidden, 1)
+        servo_agent_plugin_sdk::Redaction::new(hidden, 1)
     }
 }
 
@@ -3139,9 +3139,9 @@ async fn the_page_of_a_question_is_redacted_before_it_reaches_the_log() {
     let boundary = crate::plugins::RedactionBoundary::new(Some(Arc::new(MaskSecrets)), None);
     let host = Arc::new(model_host(&log, &requests, &call, &clocks, Some(boundary)));
     let page = |secret: &str| {
-        let task = servo_agent_sdk::QuestionLine::text(format!("use {secret}"));
-        let section = servo_agent_sdk::QuestionSection::new("Task", vec![task]);
-        servo_agent_sdk::QuestionPage::new(vec![secret.to_owned()], "about", vec![section])
+        let task = servo_agent_plugin_sdk::QuestionLine::text(format!("use {secret}"));
+        let section = servo_agent_plugin_sdk::QuestionSection::new("Task", vec![task]);
+        servo_agent_plugin_sdk::QuestionPage::new(vec![secret.to_owned()], "about", vec![section])
     };
     let asked = QuestionRequest::new("Save it?")
         .with_choices(vec!["Save".to_owned(), "No".to_owned()], false)
@@ -3200,7 +3200,7 @@ async fn a_pasted_key_reaches_the_command_and_the_redactor_and_no_record() {
             .is_err(),
         "a key that is not marked as one would be recorded as an answer"
     );
-    let secret = servo_agent_sdk::SecretAnswer::new(KEY);
+    let secret = servo_agent_plugin_sdk::SecretAnswer::new(KEY);
     requests
         .resolve_question(&question_id, QuestionReply::Secret(secret))
         .expect("it is taken");
@@ -3232,7 +3232,7 @@ async fn an_ordinary_question_takes_no_secret_answer() {
     else {
         panic!("it was asked");
     };
-    let secret = QuestionReply::Secret(servo_agent_sdk::SecretAnswer::new("x"));
+    let secret = QuestionReply::Secret(servo_agent_plugin_sdk::SecretAnswer::new("x"));
     assert!(requests.resolve_question(&question_id, secret).is_err());
     requests
         .resolve_question(&question_id, QuestionReply::Declined)
@@ -3643,13 +3643,15 @@ impl SessionRef for Nameable {
 
 #[async_trait]
 impl SessionOps for Nameable {
-    async fn spawn(&self, _spec: servo_agent_sdk::ChildSpec) -> Result<Spawned> {
-        Err(servo_agent_sdk::Error::Other("not driven".to_owned()))
+    async fn spawn(&self, _spec: servo_agent_plugin_sdk::ChildSpec) -> Result<Spawned> {
+        Err(servo_agent_plugin_sdk::Error::Other(
+            "not driven".to_owned(),
+        ))
     }
 
     async fn rename(&self, title: &str) -> Result<()> {
         if title.trim().is_empty() {
-            return Err(servo_agent_sdk::Error::Invalid("no name".to_owned()));
+            return Err(servo_agent_plugin_sdk::Error::Invalid("no name".to_owned()));
         }
         self.0.lock().expect("names").push(title.to_owned());
         Ok(())
@@ -3660,25 +3662,27 @@ impl SessionOps for Nameable {
 #[derive(Default)]
 struct OneSecret(std::sync::Mutex<bool>);
 
-impl servo_agent_sdk::SecretStore for OneSecret {
+impl servo_agent_plugin_sdk::SecretStore for OneSecret {
     fn id(&self) -> &'static str {
         "one-secret"
     }
 
-    fn get(&self, name: &str) -> Result<Option<servo_agent_sdk::SecretValue>> {
+    fn get(&self, name: &str) -> Result<Option<servo_agent_plugin_sdk::SecretValue>> {
         match name {
             "kept" => {
                 *self.0.lock().expect("read") = true;
-                Ok(Some(servo_agent_sdk::SecretValue::new("plum orchard")))
+                Ok(Some(servo_agent_plugin_sdk::SecretValue::new(
+                    "plum orchard",
+                )))
             }
-            "locked" => Err(servo_agent_sdk::Error::Other(
+            "locked" => Err(servo_agent_plugin_sdk::Error::Other(
                 "the keychain is locked".to_owned(),
             )),
             _ => Ok(None),
         }
     }
 
-    fn set(&self, _: &str, _: &servo_agent_sdk::SecretValue) -> Result<()> {
+    fn set(&self, _: &str, _: &servo_agent_plugin_sdk::SecretValue) -> Result<()> {
         Ok(())
     }
 
@@ -3686,7 +3690,7 @@ impl servo_agent_sdk::SecretStore for OneSecret {
         Ok(false)
     }
 
-    fn list(&self) -> Result<Vec<servo_agent_sdk::SecretEntry>> {
+    fn list(&self) -> Result<Vec<servo_agent_plugin_sdk::SecretEntry>> {
         Ok(Vec::new())
     }
 
@@ -3713,7 +3717,9 @@ fn hosting(
     )
     .expect("a dispatcher starts with no commands");
     let boundary = crate::RedactionBoundary::new(
-        Some(Arc::new(servo_agent_sdk::redaction::PatternRedactor::new())),
+        Some(Arc::new(
+            servo_agent_plugin_sdk::redaction::PatternRedactor::new(),
+        )),
         Some(Arc::new(OneSecret::default())),
     );
     dispatcher.set_redaction(boundary.clone());
@@ -4148,7 +4154,7 @@ async fn an_agents_question_is_asked_above_by_its_name() {
 
     let asking = ask(QuestionRequest::new("Key?").with_secret());
     wait().await;
-    let secret = servo_agent_sdk::SecretAnswer::new("pasted-key-0123456789");
+    let secret = servo_agent_plugin_sdk::SecretAnswer::new("pasted-key-0123456789");
     requests
         .resolve_question(&last().0, QuestionReply::Secret(secret))
         .expect("it waits");

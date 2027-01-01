@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ChildSpec, ContextEdit, ContextEntry, ContextInfo, Error, EventStream, ModelInfo,
     SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, TurnId,
     TurnOutcome,
@@ -109,7 +109,7 @@ impl SessionDriver for Holds {
         Err(Error::Other("no asking".to_owned()))
     }
 
-    async fn send(&self, _: servo_agent_sdk::Input) -> Result<TurnId> {
+    async fn send(&self, _: servo_agent_plugin_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("no sending".to_owned()))
     }
 

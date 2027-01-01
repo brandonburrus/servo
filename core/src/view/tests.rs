@@ -2,14 +2,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::protocol::{
+use servo_agent_plugin_sdk::protocol::{
     CommandFacts, CommandNews, CriticFacts, GoalFacts, NoticeKind, PlanFacts, PlanNote, PlanState,
     WorkflowFacts, WorkflowGiven, WorkflowNews,
 };
-use servo_agent_sdk::view::{
+use servo_agent_plugin_sdk::view::{
     BlockKind, BlockPart, BlockState, CommandBlock, CommandState, NoteAbout, ReplyBlock,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ErrorKind, EventPayload, GrantRequest, MemoryDid, MemoryTouch, TurnReason, WorkflowState,
     memory_annotation,
 };
@@ -1451,7 +1451,7 @@ fn a_turn_that_a_plugin_ended_says_which_and_why() {
 #[test]
 fn a_stored_session_reads_as_it_was_shown() {
     let folder = tempfile::tempdir().expect("a folder");
-    let id = servo_agent_sdk::SessionId::new("one");
+    let id = servo_agent_plugin_sdk::SessionId::new("one");
     let session = folder.path().join("one");
     std::fs::create_dir(&session).expect("created");
     let script = a_session();
@@ -1640,7 +1640,7 @@ fn a_port_a_job_wants_is_asked_about_and_answered() {
     assert!(matches!(
         &block.kind,
         BlockKind::Grant(it) if it.request == GrantRequest::listen(vec![5173], "npm run dev")
-            && it.answer == Some(servo_agent_sdk::GrantDecision::Session)
+            && it.answer == Some(servo_agent_plugin_sdk::GrantDecision::Session)
             && it.by.is_some()
     ));
 
@@ -1656,10 +1656,10 @@ fn a_port_a_job_wants_is_asked_about_and_answered() {
 /// holds the TypeScript types to. Run with `UPDATE_RECORDED=1` to write it again.
 #[test]
 fn what_an_app_is_sent_is_as_recorded() {
-    use servo_agent_sdk::StreamItem;
-    use servo_agent_sdk::protocol::connection::Tell;
-    use servo_agent_sdk::protocol::rpc::IN_SESSION;
-    use servo_agent_sdk::view::{ViewRemoved, ViewText};
+    use servo_agent_plugin_sdk::StreamItem;
+    use servo_agent_plugin_sdk::protocol::connection::Tell;
+    use servo_agent_plugin_sdk::protocol::rpc::IN_SESSION;
+    use servo_agent_plugin_sdk::view::{ViewRemoved, ViewText};
 
     fn told<T: Tell>(lines: &mut Vec<Value>, told: &T) {
         lines.push(json!({

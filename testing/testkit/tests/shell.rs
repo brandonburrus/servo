@@ -17,7 +17,7 @@ use servo_agent_core::{
     Fanout, Hosting, LocalExecutor, Prompt, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session,
     SessionSettings, SharedContext, Shell, ShellSettings, StoredLog, render,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ContextEdit, EditContextPolicy, EndReason, Error, Event, EventPayload, Message, PromptEnv,
     Result, SessionHandle, StreamItem, TransientPayload, TurnReason,
 };
@@ -76,7 +76,7 @@ fn settings(cwd: &Path) -> SessionSettings {
 fn prompt(cwd: &Path) -> Prompt {
     futures::FutureExt::now_or_never(render(
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string()),
-        &servo_agent_sdk::Contributions::default(),
+        &servo_agent_plugin_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
     ))
@@ -256,7 +256,7 @@ async fn a_persons_command_runs_through_the_handle_and_the_model_reads_it_next()
 
     let turn = rig
         .session
-        .send(servo_agent_sdk::Input::new("what did that print?"))
+        .send(servo_agent_plugin_sdk::Input::new("what did that print?"))
         .await
         .expect("a turn");
     let outcome = rig.session.wait_idle().await.expect("the turn ends");
@@ -300,7 +300,10 @@ async fn a_persons_command_runs_through_the_handle_and_the_model_reads_it_next()
         .expect("a request was made");
     let ids: Vec<_> = snapshot.ids.iter().flatten().cloned().collect();
     assert_eq!(count, 2);
-    assert_eq!(hash, servo_agent_sdk::message_ids_hash(ids[..2].iter()));
+    assert_eq!(
+        hash,
+        servo_agent_plugin_sdk::message_ids_hash(ids[..2].iter())
+    );
     rig.close().await;
 }
 
@@ -314,7 +317,7 @@ async fn a_turn_sent_while_a_command_runs_waits_for_it() {
 
     let turn = tokio::time::timeout(
         Duration::from_secs(5),
-        rig.session.send(servo_agent_sdk::Input::new("go")),
+        rig.session.send(servo_agent_plugin_sdk::Input::new("go")),
     )
     .await
     .expect("a send is queued, not held for the command")
@@ -349,7 +352,7 @@ async fn a_command_is_refused_while_a_turn_runs() {
     )
     .await;
     rig.session
-        .send(servo_agent_sdk::Input::new("one"))
+        .send(servo_agent_plugin_sdk::Input::new("one"))
         .await
         .expect("a turn");
 
@@ -412,7 +415,7 @@ async fn an_interrupt_stops_the_command_and_the_session_is_idle_again() {
     let [
         EventPayload::ShellFinished {
             outcome:
-                servo_agent_sdk::protocol::ExecOutcome {
+                servo_agent_plugin_sdk::protocol::ExecOutcome {
                     interrupted,
                     timed_out,
                     duration_ms,
@@ -489,7 +492,7 @@ async fn closing_the_session_stops_a_running_command() {
     assert!(matches!(
         rig.results().as_slice(),
         [EventPayload::ShellFinished {
-            outcome: servo_agent_sdk::protocol::ExecOutcome {
+            outcome: servo_agent_plugin_sdk::protocol::ExecOutcome {
                 interrupted: true,
                 ..
             },
@@ -538,7 +541,7 @@ async fn an_edit_can_drop_a_commands_message_and_a_resume_agrees() {
     );
 
     rig.session
-        .send(servo_agent_sdk::Input::new("first"))
+        .send(servo_agent_plugin_sdk::Input::new("first"))
         .await
         .expect("a turn");
     rig.session.wait_idle().await.expect("done");
@@ -554,14 +557,14 @@ async fn an_edit_can_drop_a_commands_message_and_a_resume_agrees() {
         .await
         .expect("the edit is accepted");
     rig.session
-        .send(servo_agent_sdk::Input::new("second"))
+        .send(servo_agent_plugin_sdk::Input::new("second"))
         .await
         .expect("a turn");
     rig.session.wait_idle().await.expect("done");
     // What a new process would find on disk before the third question is asked.
     let log = rig.sink.committed();
     rig.session
-        .send(servo_agent_sdk::Input::new("third"))
+        .send(servo_agent_plugin_sdk::Input::new("third"))
         .await
         .expect("a turn");
     rig.session.wait_idle().await.expect("done");
@@ -648,7 +651,7 @@ async fn a_command_the_process_died_in_is_closed_at_the_resume_and_numbering_goe
         shell_id,
         msg_id,
         outcome:
-            servo_agent_sdk::protocol::ExecOutcome {
+            servo_agent_plugin_sdk::protocol::ExecOutcome {
                 interrupted,
                 output_inline,
                 ..
@@ -666,7 +669,7 @@ async fn a_command_the_process_died_in_is_closed_at_the_resume_and_numbering_goe
     );
 
     rig.session
-        .send(servo_agent_sdk::Input::new("carry on"))
+        .send(servo_agent_plugin_sdk::Input::new("carry on"))
         .await
         .expect("a turn");
     rig.session.wait_idle().await.expect("done");

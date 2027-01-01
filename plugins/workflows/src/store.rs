@@ -16,9 +16,9 @@ use crate::flows::read_copy;
 use crate::live::Moment;
 use crate::run::{Record, Run, State};
 use crate::value::Value;
-use servo_agent_sdk::SharedWorktree;
-use servo_agent_sdk::helpers::files::{Replace, Sync};
-use servo_agent_sdk::protocol::AgentWorktree;
+use servo_agent_plugin_sdk::SharedWorktree;
+use servo_agent_plugin_sdk::helpers::files::{Replace, Sync};
+use servo_agent_plugin_sdk::protocol::AgentWorktree;
 
 /// Why a run ended that was cut off.
 pub(crate) const EXITED: &str = "Servo exited";

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 use servo_agent_core::parse_jsonc;
 use servo_agent_plugin_context_files::unlimited_rule;
-use servo_agent_sdk::{AGENT_DEFINITION_PARENTS, SKILL_PARENTS, shown_path};
+use servo_agent_plugin_sdk::{AGENT_DEFINITION_PARENTS, SKILL_PARENTS, shown_path};
 
 use super::Tool;
 use super::rules::{OTHER_TOOLS, OVERRULED, Rules, UNREADABLE};

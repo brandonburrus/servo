@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use servo_agent_sdk::{ConfigScope, PluginConfig, SettingsLayer};
+use servo_agent_plugin_sdk::{ConfigScope, PluginConfig, SettingsLayer};
 
 /// What one config file says `compaction.auto` is.
 #[derive(Clone, Debug)]

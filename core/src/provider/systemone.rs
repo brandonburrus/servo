@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use reqwest::header::HeaderMap;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::json::sorted;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::json::sorted;
+use servo_agent_plugin_sdk::{
     DecisionFactory, DecisionModel, DecisionRequest, EndpointSecrets, Error, ListedModel,
     ModelListFormat, Probabilities, Provider, ProviderEndpoint, ProviderFactory, Result, Usage,
 };
@@ -105,7 +105,7 @@ struct SystemOne {
 impl fmt::Debug for SystemOne {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SystemOne")
-            .field("base_url", &servo_agent_sdk::redacted_url(&self.base_url))
+            .field("base_url", &servo_agent_plugin_sdk::redacted_url(&self.base_url))
             .field("model", &self.model)
             // Values can be credentials, so only the names are printed.
             .field("extra_body", &self.extra_body.keys().collect::<Vec<_>>())

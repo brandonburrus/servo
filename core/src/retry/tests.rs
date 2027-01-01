@@ -290,7 +290,7 @@ async fn a_quota_status_is_permanent_and_not_retried() {
         message: "quota spent".into(),
         retry_after_ms: Some(0),
         api_error: Some(Box::new({
-            let mut api_error = servo_agent_sdk::ApiError::default();
+            let mut api_error = servo_agent_plugin_sdk::ApiError::default();
             api_error.kind = Some("insufficient_quota".into());
             api_error.code = Some("insufficient_quota".into());
             api_error.param = None;
@@ -345,7 +345,7 @@ async fn permanent_quota_and_context_length_have_distinct_log_kinds() {
         message: "quota".into(),
         retry_after_ms: None,
         api_error: Some(Box::new({
-            let mut api_error = servo_agent_sdk::ApiError::default();
+            let mut api_error = servo_agent_plugin_sdk::ApiError::default();
             api_error.kind = Some("insufficient_quota".into());
             api_error.code = None;
             api_error.param = None;
@@ -359,7 +359,7 @@ async fn permanent_quota_and_context_length_have_distinct_log_kinds() {
         message: "too long".into(),
         retry_after_ms: None,
         api_error: Some(Box::new({
-            let mut api_error = servo_agent_sdk::ApiError::default();
+            let mut api_error = servo_agent_plugin_sdk::ApiError::default();
             api_error.kind = Some("invalid_request_error".into());
             api_error.code = Some("context_length_exceeded".into());
             api_error.param = Some("messages".into());
@@ -452,7 +452,7 @@ fn status_with(status: u16, code: Option<&str>) -> Error {
         message: String::new(),
         retry_after_ms: None,
         api_error: code.map(|code| {
-            let mut api_error = servo_agent_sdk::ApiError::default();
+            let mut api_error = servo_agent_plugin_sdk::ApiError::default();
             api_error.code = Some(code.to_owned());
             Box::new(api_error)
         }),

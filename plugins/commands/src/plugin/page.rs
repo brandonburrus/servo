@@ -1,8 +1,8 @@
 //! The page of the plugins this build has: what the rows are, what is behind each, and what
 //! turning one on or off asks and says.
 
-use servo_agent_sdk::packages::PackageListing;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::packages::PackageListing;
+use servo_agent_plugin_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
     PageAction, PageKey, PagePart, PluginContributionsListing, PluginListing, Role, Sheet,
 };
@@ -10,7 +10,7 @@ use servo_agent_sdk::{
 use super::packages;
 use crate::text::{listed, padded, plain};
 
-/// What [`PageAct::action`](servo_agent_sdk::PageAct::action) calls what can be done.
+/// What [`PageAct::action`](servo_agent_plugin_sdk::PageAct::action) calls what can be done.
 pub(crate) const TURN: &str = "turn";
 pub(crate) const SETTINGS: &str = "settings";
 

@@ -1,8 +1,8 @@
 //! What a block has of the output of a command: all of it, or how it began and ended.
 
-use servo_agent_sdk::ExecOutcome;
-use servo_agent_sdk::display_safe;
-use servo_agent_sdk::view::CommandOutput;
+use servo_agent_plugin_sdk::ExecOutcome;
+use servo_agent_plugin_sdk::display_safe;
+use servo_agent_plugin_sdk::view::CommandOutput;
 
 /// How much of the end of an output a block has, in bytes.
 const END_MOST: usize = 16 * 1024;

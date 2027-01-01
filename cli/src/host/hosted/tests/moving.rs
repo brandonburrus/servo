@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use servo_agent_core::connection::{Client, Connected};
-use servo_agent_sdk::protocol::connection::{ClientKind, Hello, Place};
-use servo_agent_sdk::{Input, PermissionMode};
+use servo_agent_plugin_sdk::protocol::connection::{ClientKind, Hello, Place};
+use servo_agent_plugin_sdk::{Input, PermissionMode};
 
 use super::*;
 use crate::manager::tests::moving::{Moving, SOON};

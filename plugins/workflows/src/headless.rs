@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::Sha256Hex;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::Sha256Hex;
+use servo_agent_plugin_sdk::{
     CancellationToken, Error, HostContext, Result, RunInput, RunWorkflow, SessionOps, SessionRef,
     WorkflowOutlook, WorkflowState, WorkflowSupport,
 };

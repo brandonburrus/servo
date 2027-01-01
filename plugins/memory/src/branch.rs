@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use servo_agent_sdk::{is_hidden, resume};
+use servo_agent_plugin_sdk::{is_hidden, resume};
 
 /// The longest name that is kept.
 const MAX_BYTES: usize = 200;

@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use servo_agent_sdk::folded_name;
+use servo_agent_plugin_sdk::folded_name;
 
 use super::line::{LineCommand, Redirect, Text, Word};
 use super::links::plain;

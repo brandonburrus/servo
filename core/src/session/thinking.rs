@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AssistantBlock, Event, EventPayload, Message, ModelRequest, MsgId, ReqId, Sha256Hex,
 };
 use sha2::{Digest, Sha256};
@@ -318,8 +318,8 @@ fn chat_completions_thinking(request: &ModelRequest) -> BTreeSet<usize> {
 }
 
 /// The encoder's own rule for what Chat Completions echoes back.
-fn sends_chat_reasoning(message: &Message, echo: servo_agent_sdk::ReasoningEcho) -> bool {
-    use servo_agent_sdk::ReasoningEcho;
+fn sends_chat_reasoning(message: &Message, echo: servo_agent_plugin_sdk::ReasoningEcho) -> bool {
+    use servo_agent_plugin_sdk::ReasoningEcho;
     let Message::Assistant {
         blocks,
         reasoning_details,
@@ -336,7 +336,10 @@ fn sends_chat_reasoning(message: &Message, echo: servo_agent_sdk::ReasoningEcho)
             .any(|block| {
                 matches!(
                     block,
-                    AssistantBlock::Reasoning(servo_agent_sdk::ReasoningBlock { opaque: None, .. })
+                    AssistantBlock::Reasoning(servo_agent_plugin_sdk::ReasoningBlock {
+                        opaque: None,
+                        ..
+                    })
                 )
             })
             .then(String::new)

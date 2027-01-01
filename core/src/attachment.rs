@@ -1,6 +1,6 @@
 //! Files a person attaches to a message, and what a config declares it takes.
 
-use servo_agent_sdk::AttachmentKind;
+use servo_agent_plugin_sdk::AttachmentKind;
 
 use crate::config::Part;
 

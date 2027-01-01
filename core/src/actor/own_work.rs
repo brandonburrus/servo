@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CallId, ContentPart, Error, OwnTurn, OwnerNews, QuestionReply, QuestionRequest, Result,
     SessionId, SessionWait, StayOpen, TurnId, WakeTrigger,
 };
@@ -172,7 +172,7 @@ impl OwnWork {
         self.asking.load(Ordering::Acquire) > 0
     }
 
-    /// See [`SessionOps::goes_on`](servo_agent_sdk::SessionOps::goes_on).
+    /// See [`SessionOps::goes_on`](servo_agent_plugin_sdk::SessionOps::goes_on).
     pub(crate) fn goes_on(&self) -> bool {
         let more = |wired: &Wired| {
             let background = wired.background.upgrade();
@@ -290,7 +290,7 @@ impl OwnWork {
         }
     }
 
-    /// See [`SessionOps::plugin_settings`](servo_agent_sdk::SessionOps::plugin_settings).
+    /// See [`SessionOps::plugin_settings`](servo_agent_plugin_sdk::SessionOps::plugin_settings).
     pub(crate) async fn plugin_settings(&self, plugin: &str) -> Result<Map<String, Value>> {
         let (refresher, plugin) = (self.refresher()?, plugin.to_owned());
         off_the_runtime(move || refresher.plugin_settings(&plugin)).await

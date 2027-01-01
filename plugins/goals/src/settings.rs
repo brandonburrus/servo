@@ -3,7 +3,7 @@
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::Deserialize;
-use servo_agent_sdk::{Error, NarrowRule, PluginConfig, Result};
+use servo_agent_plugin_sdk::{Error, NarrowRule, PluginConfig, Result};
 
 /// The plugin id, which is also the config entry it is switched off under.
 pub const ID: &str = "goals";

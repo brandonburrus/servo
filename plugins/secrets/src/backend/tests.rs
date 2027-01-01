@@ -226,7 +226,7 @@ fn opening_secret_service_inside_a_tokio_runtime_does_not_panic() {
     let outcome = runtime.block_on(async { OsBackend::open().map(drop) });
     match outcome {
         Ok(()) => {}
-        Err(servo_agent_sdk::Error::Secret { problem, hint }) => {
+        Err(servo_agent_plugin_sdk::Error::Secret { problem, hint }) => {
             assert!(!problem.is_empty(), "a failure names what happened");
             assert!(!hint.is_empty(), "a failure says how to fix it");
         }

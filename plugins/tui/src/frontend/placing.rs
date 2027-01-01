@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     EndReason, Error, EventStream, Input, Machine, Opened, Placed, Result, SessionControl,
     SessionHandle, SessionSurfaces,
 };

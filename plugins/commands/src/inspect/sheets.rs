@@ -1,7 +1,7 @@
 //! What is behind a row: its details, its records, and what the model was sent.
 
 use serde_json::Value;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ApprovalDecision, AssistantBlock, COMPACTION_PURPOSE, ContentPart, EventPayload, InspectedStep,
     Message, PERMISSIONS_ID, PagePart, PromptSection, QuestionOutcome, REVIEW_PURPOSE,
     ReviewResult, Role, SentRequest, Sheet, StepKind, ToolDefinition, hook_words, is_late_answer,

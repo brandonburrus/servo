@@ -4,7 +4,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::FutureExt;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     ConfigAdmin, Error, EventPayload, FrontendServices, PermissionAnswer, PermissionId,
     PermissionMode, PermissionPattern, PermissionReport, Result, RowValue, SessionHandle,
     StreamItem, Warning,

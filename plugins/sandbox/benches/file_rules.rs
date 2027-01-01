@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use servo_agent_plugin_sandbox::{PLUGIN_ID, sandbox_plugin};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Executor, ExecutorContext, FileRule, PathGlob, PermissionAccess, PermissionVerdict,
     PluginConfig, Registry, SpawnSpec,
 };

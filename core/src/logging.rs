@@ -20,7 +20,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use servo_agent_sdk::{EventPayload, HookPoint, SessionId};
+use servo_agent_plugin_sdk::{EventPayload, HookPoint, SessionId};
 
 use crate::clock::{local_date, next_local_midnight, rfc3339_millis};
 use crate::config::LogLevel;

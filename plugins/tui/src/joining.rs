@@ -8,7 +8,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_sdk::{EventStream, Machine, Result, SessionHandle, Warning, WatchFrom, Watched};
+use servo_agent_plugin_sdk::{
+    EventStream, Machine, Result, SessionHandle, Warning, WatchFrom, Watched,
+};
 
 use crate::agents::now_ms;
 use crate::app::{App, PAGE};

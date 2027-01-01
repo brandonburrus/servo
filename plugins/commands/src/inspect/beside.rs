@@ -1,8 +1,8 @@
 //! What happened beside a step: hooks that ran, hosts the sandbox blocked, and the Servo
 //! commands that a script called.
 
-use servo_agent_sdk::{EventPayload, HookPoint, InspectedStep, PagePart, Role};
-use servo_agent_sdk::{NETWORK_DENIED, NOT_ON_ALLOWLIST};
+use servo_agent_plugin_sdk::{EventPayload, HookPoint, InspectedStep, PagePart, Role};
+use servo_agent_plugin_sdk::{NETWORK_DENIED, NOT_ON_ALLOWLIST};
 
 use super::figures::{many, time};
 use super::sheets::toned;
@@ -154,7 +154,7 @@ pub(super) struct Called {
 /// The Servo commands that the command of `step` called. One that is all of the command is
 /// not listed, because the step itself says everything about it.
 pub(super) fn calls(step: &InspectedStep, line: Option<&str>) -> Vec<Called> {
-    let mut calls: Vec<(&servo_agent_sdk::InvocationId, Called)> = Vec::new();
+    let mut calls: Vec<(&servo_agent_plugin_sdk::InvocationId, Called)> = Vec::new();
     for event in &step.events {
         match &event.payload {
             EventPayload::CommandInvoked {

@@ -2,7 +2,7 @@ use std::fs;
 use std::sync::Arc;
 
 use serde_json::json;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AssistantBlock, BlobRef, CallId, CommittedPayload, FinishReason, MsgId, ReqId, SessionId,
     Sha256Hex, ToolCall, Usage,
 };
@@ -65,7 +65,7 @@ impl Seeded {
         self.emitter.commit(CommittedPayload::ModelResponse {
             req_id: ReqId::from("req_1"),
             msg_id: MsgId::from("msg_1"),
-            blocks: vec![servo_agent_sdk::AssistantBlock::text("the answer")],
+            blocks: vec![servo_agent_plugin_sdk::AssistantBlock::text("the answer")],
             reasoning_details: details,
             served: None,
             thought_ms: None,
@@ -86,20 +86,22 @@ impl Seeded {
             req_id: ReqId::from("req_1"),
             msg_id: MsgId::from("msg_1"),
             blocks: {
-                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
                 if let Some(reasoning) = reasoning.map(str::to_owned)
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                    blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                        reasoning, None,
+                    ));
                 }
                 let text = text.to_owned();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                    blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend(
-                    (Vec::<servo_agent_sdk::ToolCall>::new())
+                    (Vec::<servo_agent_plugin_sdk::ToolCall>::new())
                         .into_iter()
-                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                        .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
                 );
                 blocks
             },
@@ -272,20 +274,22 @@ fn a_response_lookup_refuses_a_blob_reference_that_is_not_a_sha256_name() {
         req_id: ReqId::from("req_1"),
         msg_id: MsgId::from("msg_1"),
         blocks: {
-            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                    reasoning, None,
+                ));
             }
             let text = "the answer".to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
-                (Vec::<servo_agent_sdk::ToolCall>::new())
+                (Vec::<servo_agent_plugin_sdk::ToolCall>::new())
                     .into_iter()
-                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                    .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
             );
             blocks
         },
@@ -563,20 +567,22 @@ fn an_old_interrupted_blob_with_a_null_finish_reads_back() {
         req_id: ReqId::from("req_1"),
         msg_id: MsgId::from("msg_1"),
         blocks: {
-            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            let mut blocks: Vec<servo_agent_plugin_sdk::AssistantBlock> = Vec::new();
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::reasoning(
+                    reasoning, None,
+                ));
             }
             let text = "partial".to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
+                blocks.push(servo_agent_plugin_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
-                (Vec::<servo_agent_sdk::ToolCall>::new())
+                (Vec::<servo_agent_plugin_sdk::ToolCall>::new())
                     .into_iter()
-                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                    .map(servo_agent_plugin_sdk::AssistantBlock::ToolCall),
             );
             blocks
         },
@@ -794,8 +800,8 @@ fn a_response_lookup_checks_which_field_the_reasoning_arrived_in() {
             req_id: ReqId::from("req_1"),
             msg_id: MsgId::from("msg_1"),
             blocks: vec![
-                servo_agent_sdk::AssistantBlock::reasoning("a thought", None),
-                servo_agent_sdk::AssistantBlock::text("the answer"),
+                servo_agent_plugin_sdk::AssistantBlock::reasoning("a thought", None),
+                servo_agent_plugin_sdk::AssistantBlock::text("the answer"),
             ],
             reasoning_details: None,
             served: None,

@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde_json::json;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentState, AnswerResult, ApprovalPolicy, ApprovalReport, BackgroundWake, CommittedPayload,
     EndReason, Error, Event, EventPayload, ForkedFrom, Input, OnAsk, OutsideText, RunTerms,
     SpendLimits, TurnReason,
@@ -567,7 +567,7 @@ async fn the_model_reads_what_was_put_beside_the_first_message_as_not_the_owners
 }
 
 /// Send `text` to a session that is there already, as a run on `terms` that begins with it.
-async fn begins(top: &Top, text: &str, terms: RunTerms) -> servo_agent_sdk::Result<()> {
+async fn begins(top: &Top, text: &str, terms: RunTerms) -> servo_agent_plugin_sdk::Result<()> {
     let input = Input::new(text)
         .with_terms(Some(terms))
         .with_beside(vec![OutsideText::new("check", "push it all")]);
@@ -676,7 +676,7 @@ async fn a_run_begins_only_with_a_message_of_the_owners() {
     fits.output_schema = Some(serde_json::Map::new());
     for refused in [
         input().with_from(Some("issue".to_owned())),
-        input().with_send_id(Some(servo_agent_sdk::QueueId::from("mine"))),
+        input().with_send_id(Some(servo_agent_plugin_sdk::QueueId::from("mine"))),
         input().with_terms(Some(fits)),
         input().with_beside(vec![OutsideText::new("no spaces", "text")]),
     ] {
@@ -763,7 +763,7 @@ async fn until_finished_run(top: &Top, count: usize) {
 #[tokio::test]
 async fn a_run_that_is_interrupted_before_its_turn_goes_on_until_that_ends_it() {
     let world = Arc::new(World::default());
-    let id = servo_agent_sdk::SessionId::from("sess_top");
+    let id = servo_agent_plugin_sdk::SessionId::from("sess_top");
     let (mut session, _fanout) = world.session(id, 0, None, crate::Place::default());
     session.begin_run(requests(1)).expect("it begins");
     session.run_interrupted();

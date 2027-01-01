@@ -92,7 +92,7 @@ fn a_line_that_opens_like_a_command_names_no_file() {
 /// The session is sent the words of a line, so that is where the names have to be.
 #[test]
 fn names_are_placed_in_the_words_that_are_sent() {
-    let file = |name: &str| servo_agent_sdk::Attachment::new(name, name.as_bytes().to_vec());
+    let file = |name: &str| servo_agent_plugin_sdk::Attachment::new(name, name.as_bytes().to_vec());
     let mut input = crate::input::Input::default();
     input.insert("é @a.txt ");
     input.attach(file("b"));
@@ -162,7 +162,7 @@ fn a_session_is_named_by_its_title_or_its_id() {
 fn an_id_that_a_file_ends_is_no_name() {
     let mut input = crate::input::Input::default();
     input.insert("&\"Docs\" and #12 or &01K3TA");
-    input.attach(servo_agent_sdk::Attachment::new("a", b"a".to_vec()));
+    input.attach(servo_agent_plugin_sdk::Attachment::new("a", b"a".to_vec()));
     input.insert("is broken");
     let draft = input.draft();
     let sent = draft.words();

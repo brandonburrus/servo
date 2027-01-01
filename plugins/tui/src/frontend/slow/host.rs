@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::future::BoxFuture;
-use servo_agent_sdk::palette::Theme;
-use servo_agent_sdk::protocol::connection::{HandoffDraft, HandoffTo};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Theme;
+use servo_agent_plugin_sdk::protocol::connection::{HandoffDraft, HandoffTo};
+use servo_agent_plugin_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, BackgroundProcesses,
     BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId,
     ChildHandle, ChildSpec, CommittedPayload, Completion, Completions, ConfigAdmin, ConfigApply,
@@ -386,7 +386,7 @@ impl SessionLibrary for SlowHost {
         Err(Error::Invalid("nothing is sent here".to_owned()))
     }
 
-    async fn start(&self, _: servo_agent_sdk::NewSession, _: &str) -> Result<SessionId> {
+    async fn start(&self, _: servo_agent_plugin_sdk::NewSession, _: &str) -> Result<SessionId> {
         Err(Error::Invalid("nothing is started here".to_owned()))
     }
 }

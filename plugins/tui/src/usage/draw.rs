@@ -5,8 +5,8 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{Estimated, format_count};
+use servo_agent_plugin_sdk::palette::{Palette, Role};
+use servo_agent_plugin_sdk::{Estimated, format_count};
 
 use super::sum::{Fact, Sum};
 use super::{Load, Place, SCOPES, Scope, Screen};

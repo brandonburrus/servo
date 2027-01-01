@@ -8,7 +8,7 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::{Completion, Completions};
+use servo_agent_plugin_sdk::{Completion, Completions};
 
 use super::Folder;
 

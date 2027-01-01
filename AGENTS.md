@@ -35,7 +35,7 @@ Breaking one of these is a design change, not a refactor, and needs an ADR in
   (`cargo check -p servo-agent --no-default-features`).
 - **Sandboxing is the executor's job**, not the tool's. A different sandbox is a
   different `Executor`.
-- **Plugins depend only on the SDK** (`task deps:rule`), which is MIT. Everything
+- **Plugins depend only on the plugin SDK** (`task deps:rule`), which is MIT. Everything
   else is FSL-1.1-MIT, except the vendored `scripts/okf/` (Apache-2.0) and the
   dictionary in `plugins/tui/src/proof/` (`en_US.LICENSE`), which stay unmodified.
 - **Names are prefixed `servo-agent`**, because `servo` is Mozilla's on crates.io.
@@ -124,7 +124,7 @@ Load the skill before the work, not after it goes wrong.
 
 ## Layout
 
-`core/`, `sdk/`, `cli/`, and `plugins/<name>/` are the shipped crates;
+`protocol/`, `plugin-sdk/`, `sdk/`, `core/`, `cli/`, and `plugins/<name>/` are the shipped crates;
 [Architecture](spec/ARCHITECTURE.md) says what each does. The rest:
 
 - `app/`: the Mac app, a Tauri shell around a page. `task mac:test` checks it, and `task mac:build` builds it.

@@ -1,6 +1,6 @@
 use super::*;
 use crate::testing::{Owner, World, wish};
-use servo_agent_sdk::protocol::GoalState;
+use servo_agent_plugin_sdk::protocol::GoalState;
 use std::sync::atomic::Ordering;
 
 const MET: &str = "{\"met\": true, \"reason\": \"cargo test passed\"}";
@@ -125,7 +125,7 @@ async fn it_is_paused_when_nobody_can_look() {
     let world = World::new();
     let track = world.set(wish("x")).await;
     world.said();
-    let failed = Err(servo_agent_sdk::Error::Other("no key".to_owned()));
+    let failed = Err(servo_agent_plugin_sdk::Error::Other("no key".to_owned()));
     world.session.verdicts.lock().unwrap().push_back(failed);
     track.done("done").await.expect_err("nobody looked");
     let said = world.said();

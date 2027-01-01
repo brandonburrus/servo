@@ -1,7 +1,7 @@
 use std::fs;
 use std::sync::atomic::Ordering;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     BrowserSheets, HookOutcome, PageAnswer, PageContent, SessionId, SlashCommand as _,
     WorktreeChoice,
 };
@@ -441,7 +441,7 @@ async fn a_worktree_that_somebody_went_into_or_removed_since_is_not_asked_about(
     );
     let said = Said::new(shop.manager());
     let page = worktree(&shop.root);
-    let services: &dyn servo_agent_sdk::FrontendServices = &said;
+    let services: &dyn servo_agent_plugin_sdk::FrontendServices = &said;
     let up = services
         .open_page(Page::parts("", vec![]))
         .await

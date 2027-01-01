@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommittedPayload, ContextEdit, Event, EventPayload, Message, MsgId, PromptLayout, PromptPart,
     SessionInfo, Sha256Hex, removed_ids,
 };

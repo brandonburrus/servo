@@ -5,8 +5,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 use servo_agent_core::parse_config_value;
-use servo_agent_sdk::protocol::rpc::{ListSettings, SetSetting, UnsetSetting};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::protocol::rpc::{ListSettings, SetSetting, UnsetSetting};
+use servo_agent_plugin_sdk::{
     ConfigAdmin, ConfigChange, ConfigEntry, ConfigSetting, Result, SessionHandle, Theme,
     ThemeAdmin, ThemeList,
 };

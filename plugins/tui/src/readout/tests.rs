@@ -1,4 +1,4 @@
-use servo_agent_sdk::{Row, RowScript};
+use servo_agent_plugin_sdk::{Row, RowScript};
 
 use super::*;
 use crate::figures::Lines;

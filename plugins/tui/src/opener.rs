@@ -3,7 +3,7 @@
 use std::process::Stdio;
 use std::time::Duration;
 
-use servo_agent_sdk::helpers::program::Missing;
+use servo_agent_plugin_sdk::helpers::program::Missing;
 use tokio::process::Command;
 
 use crate::clipboard::{Surroundings, command, on_path};

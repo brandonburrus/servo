@@ -10,12 +10,12 @@
 use std::sync::Arc;
 
 use serde_json::{Map, Number, Value};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CallId, CommittedPayload, ElicitationOutcome, ElicitationRequest, HookPayload, HookPoint,
     QuestionReply, QuestionRequest,
 };
 
-use servo_agent_sdk::host::SessionState;
+use servo_agent_plugin_sdk::host::SessionState;
 
 use super::owner::asking::{Asked, ask};
 use super::{Approvals, Ids};

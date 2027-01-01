@@ -3,15 +3,15 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
 use servo_agent_core::{BLOBS_DIR, LastReply, NewSession, SessionStore, SinkError, TuiConfig};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AgentWorkspace, CommandLevel, Error, Presentation, Reaped, StopKind, StoppedBy,
 };
 
 use crate::args::{Access, Fail, Task};
 use crate::assemble::store_prompt;
 
-use servo_agent_sdk::palette::Theme;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::palette::Theme;
+use servo_agent_plugin_sdk::{
     BackgroundWakeEvent, ChildSpec, EndReason, Input, OpenOptions, SessionHandle, WorktreeChoice,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -31,7 +31,7 @@ use super::{
     same_pid, split_pending, stop_lines, torn_log_warning, unless_cancelled, with_piped,
     worktree_choice, write_answer,
 };
-use servo_agent_sdk::{PermissionMode, TurnReason};
+use servo_agent_plugin_sdk::{PermissionMode, TurnReason};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 const PDF: &[u8] = b"%PDF-1.7\n%%EOF\n";
@@ -345,21 +345,23 @@ fn new_session(cwd: &str) -> NewSession {
 
 /// A created session that has logged one event, which is also what writes the
 /// index a resume reads before its log.
-fn indexed_session(store: &SessionStore) -> (servo_agent_sdk::SessionId, std::path::PathBuf) {
+fn indexed_session(
+    store: &SessionStore,
+) -> (servo_agent_plugin_sdk::SessionId, std::path::PathBuf) {
     let open = std::sync::Arc::new(store.create(new_session("/work")).expect("a session"));
     let id = open.meta().id.clone();
     let session_dir = open.dir().to_path_buf();
     let events = open.sink(std::sync::Arc::new(servo_agent_core::DiscardEvents));
     events
-        .write(servo_agent_sdk::Event::committed(
+        .write(servo_agent_plugin_sdk::Event::committed(
             1,
             "2026-12-09T10:00:00.000Z",
-            servo_agent_sdk::CommittedPayload::UserMessage {
+            servo_agent_plugin_sdk::CommittedPayload::UserMessage {
                 keyed: Vec::new(),
                 typed: None,
                 drafted: false,
-                msg_id: servo_agent_sdk::MsgId::from("msg_1"),
-                content: vec![servo_agent_sdk::ContentPart::Text {
+                msg_id: servo_agent_plugin_sdk::MsgId::from("msg_1"),
+                content: vec![servo_agent_plugin_sdk::ContentPart::Text {
                     text: "hello".to_owned(),
                 }],
                 steered: false,
@@ -993,19 +995,19 @@ fn a_verdict_that_cannot_be_stored_stops_the_pass_and_says_so() {
 fn a_stopped_or_failed_turn_does_not_keep_waiting_for_wakes() {
     assert_eq!(
         end_reason(TurnReason::Completed),
-        servo_agent_sdk::EndReason::Completed
+        servo_agent_plugin_sdk::EndReason::Completed
     );
     assert_eq!(
         end_reason(TurnReason::Stopped),
-        servo_agent_sdk::EndReason::Completed
+        servo_agent_plugin_sdk::EndReason::Completed
     );
     assert_eq!(
         end_reason(TurnReason::Interrupted),
-        servo_agent_sdk::EndReason::Interrupted
+        servo_agent_plugin_sdk::EndReason::Interrupted
     );
     assert_eq!(
         end_reason(TurnReason::Error),
-        servo_agent_sdk::EndReason::Error
+        servo_agent_plugin_sdk::EndReason::Error
     );
 }
 
@@ -1769,13 +1771,15 @@ async fn a_reply_that_was_cut_off_is_no_answer_even_when_it_fits() {
     let held = Held::on(&url).await;
     assert!(checked(&schema, &reply("12"), held.sink.cut_short()).valid);
 
-    let truncated = servo_agent_sdk::CommittedPayload::Warning {
+    let truncated = servo_agent_plugin_sdk::CommittedPayload::Warning {
         code: "truncated".to_owned(),
         message: "the reply was cut off".to_owned(),
         hint: None,
     };
     held.sink
-        .write(servo_agent_sdk::Event::committed(1, "now", truncated))
+        .write(servo_agent_plugin_sdk::Event::committed(
+            1, "now", truncated,
+        ))
         .expect("written");
     let result = checked(&schema, &reply("12"), held.sink.cut_short());
     assert!(!result.valid);

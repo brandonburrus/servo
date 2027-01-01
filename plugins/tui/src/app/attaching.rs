@@ -6,7 +6,7 @@
 //! came to ([`App::read_came`]). One whose place is gone, because the line was cleared or the
 //! place was deleted, is not read any further.
 
-use servo_agent_sdk::{Attachment, Warning};
+use servo_agent_plugin_sdk::{Attachment, Warning};
 
 use super::modal::Aside;
 use super::{Action, App, Front};

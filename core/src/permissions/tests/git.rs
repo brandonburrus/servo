@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use servo_agent_sdk::{PermissionMode, PermissionVerdict};
+use servo_agent_plugin_sdk::{PermissionMode, PermissionVerdict};
 
 use super::guarding;
 use crate::permissions::{Examined, Policy, Surroundings, examine, hardened_git_env};

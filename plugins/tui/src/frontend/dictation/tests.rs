@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use futures::StreamExt;
 use futures::channel::mpsc;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CommandActivity, Dictation, FrontendServices, Result, SessionHandle, SlashCommand,
 };
 
@@ -263,9 +263,9 @@ async fn a_source_that_cannot_start_says_why() {
 /// What the host of a session answers for its sources: `None` when it cannot say.
 struct Sources(Option<Vec<Arc<dyn Dictation>>>);
 
-impl servo_agent_sdk::SessionSurfaces for Sources {
-    fn presentation(&self, _: &std::path::Path) -> servo_agent_sdk::Presentation {
-        servo_agent_sdk::Presentation::default()
+impl servo_agent_plugin_sdk::SessionSurfaces for Sources {
+    fn presentation(&self, _: &std::path::Path) -> servo_agent_plugin_sdk::Presentation {
+        servo_agent_plugin_sdk::Presentation::default()
     }
 
     fn dictations(&self, _: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<dyn Dictation>>> {

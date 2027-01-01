@@ -6,7 +6,7 @@ mod v1;
 mod v2;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{Error, ModelRequest, Result, WireRequest};
+use servo_agent_plugin_sdk::{Error, ModelRequest, Result, WireRequest};
 
 use crate::provider::EncodeError;
 

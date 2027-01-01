@@ -9,7 +9,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use futures::FutureExt as _;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     Attachment, Input, Machine, SessionHandle, Warning, display_safe, grouped, joined,
 };
 use tokio::sync::oneshot;

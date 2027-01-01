@@ -1,6 +1,6 @@
 //! What is different in two texts.
 
-use servo_agent_sdk::protocol::QuestionLine;
+use servo_agent_plugin_sdk::protocol::QuestionLine;
 
 /// How many lines that are the same are said beside a change.
 const AROUND: usize = 1;

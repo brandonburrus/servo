@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     CallId, MemoryDid, MemoryTouch, OutputAnnotation, SessionId, SessionOps, memory_annotation,
 };
 

@@ -7,14 +7,14 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use futures::stream;
 use servo_agent_core::connection::{Client, RemoteSession};
-use servo_agent_sdk::protocol::connection::{ClientKind, Hello, OnLost};
-use servo_agent_sdk::protocol::rpc::{
+use servo_agent_plugin_sdk::protocol::connection::{ClientKind, Hello, OnLost};
+use servo_agent_plugin_sdk::protocol::rpc::{
     ArchiveSession, DeleteSession, ExportSession, KeepSession, LastEvent, LastEventKind,
     ListSessions, OpenSession, ReadDeletion, ReadEvents, ReadStorage, ReadUsage, RenameSession,
     RunState, RunningRow, SearchSessions, SeeSession, SessionRow, Shown, StartSession, StopSession,
     WatchSessions, Which,
 };
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::{
     AttentionKind, Deleted, Deletion, Ended, Error, ExportRequest, FoundSession, HistoryPage,
     Input, Listing, NewSession, Preview, Result, RunningSession, RunningState, SearchItem,
     SearchStream, SessionControl as _, SessionDriver as _, SessionId, SessionLibrary, SessionQuery,

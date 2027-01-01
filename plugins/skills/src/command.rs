@@ -1,11 +1,13 @@
 //! The `skill` command: what the model runs, and what `servo skill` runs.
 
-use servo_agent_sdk::json::sorted;
+use servo_agent_plugin_sdk::json::sorted;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use servo_agent_sdk::{Command, CommandEffect, CommandIo, CommandSpec, Error, Invocation, Result};
+use servo_agent_plugin_sdk::{
+    Command, CommandEffect, CommandIo, CommandSpec, Error, Invocation, Result,
+};
 use tokio::io::AsyncWriteExt;
 
 use crate::catalog::{Catalog, Shadowed, Skill, Skipped};
@@ -132,7 +134,7 @@ impl SkillCommand {
             text.push('\n');
             text
         } else if self.audience == Audience::Person {
-            servo_agent_sdk::tilde_said(&self.table()).into_owned()
+            servo_agent_plugin_sdk::tilde_said(&self.table()).into_owned()
         } else {
             self.table()
         }

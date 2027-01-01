@@ -8,8 +8,8 @@
 use std::borrow::Cow;
 use std::cell::LazyCell;
 
-use servo_agent_sdk::json::sorted;
-use servo_agent_sdk::{
+use servo_agent_plugin_sdk::json::sorted;
+use servo_agent_plugin_sdk::{
     AssistantBlock, CallId, ChildKind, ContentPart, ContextEdit, EventPayload, HookPoint, Message,
     PermissionAccess, PermissionKind, ReapOutcome, SessionId, ToolCall, TurnId, TurnReason,
 };
@@ -851,7 +851,7 @@ impl<'a> Observation<'a> {
             } => new("approval.requested", LogLevel::Info)
                 .log("approval_id", approval_id.as_str())
                 .log("call_id", call_id.as_str())
-                .log("kind", servo_agent_sdk::ESCALATION_KIND)
+                .log("kind", servo_agent_plugin_sdk::ESCALATION_KIND)
                 .content(Some("detail"), None, || serde_json::to_string(detail).ok()),
             EventPayload::ApprovalResolved {
                 approval_id,

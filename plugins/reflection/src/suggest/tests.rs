@@ -152,7 +152,7 @@ fn the_same_one_is_made_once_and_never_after_a_no() {
 
 #[test]
 fn the_strategies_are_said_in_one_line() {
-    use servo_agent_sdk::ContextStrategy;
+    use servo_agent_plugin_sdk::ContextStrategy;
     let of =
         |name: &str, lines, main| ContextStrategy::new(name, lines, Vec::new()).with_is_main(main);
     let context = ProjectContext::new(vec![of("AGENTS.md", 150, true), of("Cursor", 12, false)])

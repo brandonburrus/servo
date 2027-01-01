@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use servo_agent_sdk::{AgentDraft, AgentSources, KnownAgent, display_safe};
+use servo_agent_plugin_sdk::{AgentDraft, AgentSources, KnownAgent, display_safe};
 
 use crate::by_hand::{Came, Plan, THERE, Time, times_in};
 use crate::suggest::Helper;
@@ -133,7 +133,7 @@ pub(crate) fn check(answer: &str, text: &Text) -> Vec<Plan> {
 }
 
 /// The agents of `time` that no definition described.
-fn own(time: &Time) -> impl Iterator<Item = &servo_agent_sdk::PastTask> {
+fn own(time: &Time) -> impl Iterator<Item = &servo_agent_plugin_sdk::PastTask> {
     time.agents.iter().filter(|task| task.definition.is_none())
 }
 
