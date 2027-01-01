@@ -28,6 +28,12 @@ test("several questions are answered one after another, and one that waits is op
   await click(".ask .ch", "Leave out");
   await until("the summary says what is missing", () => document.querySelectorAll(".qsum .no").length === 1 && document.querySelector(".ask .ch.go")?.textContent === "Send 2 of 3");
   await isLevel("the summary of the answers");
+  expect(await page.run(() => document.querySelector(".qrow.looks pre")?.textContent ?? "")).toContain("items json");
+  await click(".qrow .tx", "Change");
+  await until("its question is there again", () => document.querySelector(".ask h2")?.textContent === "Which database should the orders go to?");
+  await click(".qts button", "Naming");
+  await click(".ask .ch", "Leave out");
+  await until("the answers are there again", () => document.querySelectorAll(".qrow").length === 3);
 
   await open("scene=later");
   await until("it is closed", () => !!document.querySelector(".qlater"));
@@ -37,6 +43,12 @@ test("several questions are answered one after another, and one that waits is op
   await isLevel("a question that waited");
   await click(".ask .tx", "Later");
   await until("it is closed again", () => !!document.querySelector(".qlater"));
+});
+
+test("each kind of diagram is drawn and fits beside the text", async () => {
+  await open("scene=diagrams");
+  await until("all but the broken one are drawn", () => document.querySelectorAll("[data-dia=drawn] svg[role=img]").length === document.querySelectorAll("[data-dia]").length - 1);
+  expect(await page.run(() => [...document.querySelectorAll(".diap")].filter((it) => it.scrollWidth > it.clientWidth + 1).map((it) => it.textContent!.slice(0, 7)))).toEqual(["Request"]);
 });
 
 test("a question in Markdown has its diagram and what it asks in view, also where there is little room", async () => {
@@ -56,6 +68,19 @@ test("a question in Markdown has its diagram and what it asks in view, also wher
   await open("scene=drawn");
   await until("the preview is a diagram", () => !!document.querySelector(".qpm [data-dia=drawn]"));
   await isLevel("a choice that is drawn");
+  expect(await page.run(() => {
+    const [name, mark] = [".choice .chn>span", ".choice .chn>em"].map((it) => document.querySelector(it)!.getBoundingClientRect());
+    return Math.abs(name!.top + name!.height / 2 - mark!.top - mark!.height / 2);
+  }), "Recommended is on the line of the choice's name").toBeLessThan(2);
+  await page.size(1440, 900);
+  const drawn = await page.run(() => document.querySelector(".qpm svg[role=img]")!.getBoundingClientRect().width);
+  await click('button[aria-label="Show the whole diagram"]');
+  await until("the whole diagram is as large as the window lets it be", () => document.querySelector("dialog .diaw")!.getBoundingClientRect().height > innerHeight * 0.7);
+  expect(await page.run(() => getComputedStyle(document.querySelector("dialog")!).backgroundColor), "it has a ground").not.toBe("rgba(0, 0, 0, 0)");
+  expect(await page.run(() => document.querySelector("dialog svg[role=img]")!.getBoundingClientRect().width)).toBeGreaterThan(drawn);
+  await isLevel("the whole diagram", true);
+  await click('dialog button[aria-label="Close"]');
+  await until("it is closed", () => !document.querySelector("dialog .diaw"));
   await click(".ask .choice", "Begin again");
   await until("the preview is a table", () => !!document.querySelector(".qpm table"));
   await isLevel("a choice with a table");
