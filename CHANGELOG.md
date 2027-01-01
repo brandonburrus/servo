@@ -7,6 +7,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.0] - 2027-01-02
+
+### Added
+
+- **Plugins that change Servo itself.** Write one in TypeScript, Python, or Rust, without compiling
+  Servo. It can give the model a command, stop a command before it runs, add a slash command, ask
+  you something, or show a status. Start one with `servo --plugin <folder>`.
+- **Install and share these plugins.** `servo plugin add` takes a folder or a repository. It shows
+  what the plugin can do before any of it runs, and asks again when an update can do more. A plugin
+  runs as you, outside the sandbox.
+- **Make a plugin with one command.** `servo plugin new <name>` makes the folder, with `--python` or
+  `--rust` for those languages. `servo plugin check <folder>` starts a plugin and says what it adds.
+- **Your own models through a plugin.** Reach a gateway with a sign-in of its own, or a service
+  whose format Servo doesn't know.
+- **Commands in a container.** A plugin can give the model's commands another place to run, such as
+  Docker. Servo can't check what such a place keeps from a command, so it asks you as it does
+  without a sandbox.
+- **Extensions for Copilot run in Servo.** Start one with `servo --plugin` and its folder. Its tools
+  and slash commands work, and its hooks are not called.
+- **Diagrams and lists in questions.** When Servo asks you something, the question and its previews
+  can hold Markdown and Mermaid diagrams. A long question scrolls with `PageUp` and `PageDown`
+  instead of being cut off.
+
+### Changed
+
+- **Breaking: rebuild plugins compiled into Servo.** Some interfaces of `servo-agent-plugin-sdk`
+  have changed, so a plugin written for 0.35 may need changes too. A provider entry that such a
+  plugin serves now has to name its key with `api_key_env` or `api_key_secret`.
+- **Breaking: let old sessions finish first.** This version can't connect to a session that is still
+  at work in an older one. Wait until it is done, or stop it with `servo session stop`. For sessions
+  over SSH, update Servo on both machines.
+- **Sessions move to a new version by themselves.** From this version on, an update takes each
+  session along the next time it has nothing to do. An open terminal shows the same conversation
+  again in the new version, and waits while you type.
+- **Idle sessions end after 15 minutes.** It was 10 minutes. Work, jobs, agents, and questions that
+  wait for you still keep a session running.
+- **Files stand out in the tasks of a plan.** Their names have the color of code, and a line about a
+  task begins with `Task:`. The row over the prompt says `Planning` while Servo writes the plan.
+
+### Fixed
+
+- **Pull requests opened in other ways are seen.** Servo now knows a pull request that the model
+  opened through an MCP server, and offers `/auto-merge` for it.
+- **The reviewer knows what you asked for.** In the permission mode `auto`, `/auto-merge` without a
+  pull request could have its own commands flagged, because the reviewer didn't know that you had
+  started it.
+- **Resumed sessions keep your answers.** After a resume, the reviewer of the mode `auto` no longer
+  misses your notes on a plan and your answers to questions that waited.
+
 ## [0.35.0] - 2027-01-01
 
 ### Added
@@ -3019,7 +3068,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.36.0...HEAD
+[0.36.0]: https://github.com/brandonburrus/servo/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/brandonburrus/servo/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/brandonburrus/servo/compare/v0.33.2...v0.34.0
 [0.33.2]: https://github.com/brandonburrus/servo/compare/v0.33.1...v0.33.2
