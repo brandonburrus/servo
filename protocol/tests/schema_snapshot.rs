@@ -115,8 +115,11 @@ fn values(schema: &serde_json::Value) -> std::collections::BTreeMap<String, Vec<
         .filter_map(|(name, schema)| {
             let mut found = std::collections::BTreeSet::new();
             collect(schema, &mut found);
-            // An event of a type that is not known is read as one.
-            let grows = name == "Event" || found.contains("unknown") || found.is_empty();
+            // An event of a type that is not known is read as one, and what a note is about as
+            // `other`.
+            let grows = ["Event", "NoteAbout"].contains(&name.as_str())
+                || found.contains("unknown")
+                || found.is_empty();
             (!grows).then(|| (name.clone(), found.into_iter().collect()))
         })
         .collect()

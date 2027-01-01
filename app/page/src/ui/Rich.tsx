@@ -86,7 +86,7 @@ function selectedIn(root: HTMLElement): { range: Range; span: LineSpan } | null 
   let first: [Text, number] | null = null;
   let last: [Text, number] | null = null;
   for (let node = texts.nextNode() as Text | null; node; node = texts.nextNode() as Text | null) {
-    if (!range.intersectsNode(node) || node.parentElement!.closest("button,.mk,.cbh,.beside-pick")) continue;
+    if (!range.intersectsNode(node) || node.parentElement!.closest("button,.mk,.cbh,legend,.beside-pick")) continue;
     const from = node === range.startContainer ? range.startOffset : 0;
     const to = node === range.endContainer ? range.endOffset : node.length;
     if (!node.data.slice(from, to).trim()) continue;
@@ -351,15 +351,11 @@ export function Code({ code, name, first }: { code: string; name: string | null 
   ));
   if (name?.toLowerCase() === "mermaid") return <Diagram code={code} isOpen={isOpen}>{written}</Diagram>;
   return (
-    <div className="cb">
-      <div className="cbh">
-        <span style={{ flex: 1 }}>{name ? language(name) : "Text"}</span>
-        <button type="button" className="ib sm" aria-label="Copy the code" onClick={copy}>
-          <Icon of={isDone ? "CHECK" : "COPY"} />
-        </button>
-      </div>
+    <fieldset className="cb">
+      {name && <legend>{language(name)}</legend>}
+      <button type="button" className={`ib sm cbc ${isDone ? "on" : ""}`} aria-label="Copy the code" title="Copy the code" onClick={copy}><Icon of={isDone ? "CHECK" : "COPY"} /></button>
       <pre>{written}</pre>
-    </div>
+    </fieldset>
   );
 }
 
