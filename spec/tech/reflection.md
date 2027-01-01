@@ -537,7 +537,7 @@ through](../DESIGN.md#a-page-to-look-through):
 │ Memory it changed                  │  what changed"                       │
 │   staging-port                     │                                      │
 ╰───────────────────────────────────────────────────────────────────────────╯
- Enter Accept in a new branch  b Put it elsewhere  r Review together with Servo  d Decline  Esc Close
+ Enter Accept in a new branch  b Put it elsewhere  r Review  d Decline  Esc Close
 ```
 
 - **`Enter` makes the change** [where the page says](#where-an-accepted-change-goes). It is the exact text shown, or nothing: when the file or the
@@ -548,7 +548,7 @@ through](../DESIGN.md#a-page-to-look-through):
 - **The first `ask` or `deny`** in a project that has none makes Servo read every command, and ask about lines it cannot read. The suggestion says that.
 - **Code picks the file** from the ones that Servo listed. It has to be inside the checkout, and no link is followed.
 - **A suggested hook says** which command it runs, that it runs at the end of each turn, and that a later change to the project changes what that does.
-- **`r`, `Review together with Servo`,** starts a [review](#reviewing-with-a-model) with this suggestion.
+- **`r`, `Review`,** starts a [review](#reviewing-with-a-model) with this suggestion.
 - **`e`** opens the text first. **`o`** opens the session at the owner's words.
 - **`d` is for good.** [The same suggestion](#what-the-owner-declined) is not made again.
 - **The strategies that were found** stand in the details of a suggestion for them, with their weight.

@@ -505,7 +505,7 @@ impl Look {
                                 actions.push(letter(PLACE, 'b', "Put it elsewhere"));
                             }
                         }
-                        actions.push(letter(REVIEW, 'r', "Review together with Servo"));
+                        actions.push(letter(REVIEW, 'r', "Review"));
                         let kind = offer.suggestion.kind();
                         if !matches!(kind, Change::Workflows | Change::Agents | Change::Skills) {
                             actions.push(letter(EDIT, 'e', "Edit"));
