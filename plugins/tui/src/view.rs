@@ -7871,17 +7871,39 @@ enum PlanTone {
     Good,
 }
 
+/// How a line about a task of the plan begins.
+const TASK_HEAD: &str = "Task:";
+
+/// `text` without the backticks of its inline code, and where that code is in it.
+fn without_ticks(text: &str) -> (String, Vec<Range<usize>>) {
+    let mut out = String::with_capacity(text.len());
+    let mut codes = Vec::new();
+    let mut parts = text.split('`');
+    out.push_str(parts.next().unwrap_or_default());
+    while let (Some(code), after) = (parts.next(), parts.next()) {
+        let start = out.len();
+        out.push_str(code);
+        // A single backtick opens nothing.
+        if let Some(after) = after {
+            codes.push(start..out.len());
+            out.push_str(after);
+        }
+    }
+    (out, codes)
+}
+
 /// What became of a plan: how it stands in the color of that, what it is about, and after two
 /// spaces what there is to say about it. The person's own notes are under it.
 fn plan_lines(out: &mut Vec<Line<'static>>, note: PlanNote, text: &str, width: usize, ink: Ink) {
-    let safe = servo_agent_plugin_sdk::display_safe(text)
-        .replace("**", "")
-        .replace('`', "");
+    let safe = servo_agent_plugin_sdk::display_safe(text).replace("**", "");
     let body = width.saturating_sub(MARK).max(1);
     let (first, below) = safe.split_once('\n').unwrap_or((&safe, ""));
-    let (about, after) = match first.find("  ") {
-        Some(at) => first.split_at(at),
-        None => (first, ""),
+    let (first, codes) = without_ticks(first);
+    let first = first.as_str();
+    let about = first.find("  ").map_or(first, |at| &first[..at]);
+    let task = match first.starts_with(TASK_HEAD) {
+        true => TASK_HEAD.len(),
+        false => 0,
     };
     let headed = PLAN_HEADS.iter().find(|(head, _)| first.starts_with(head));
     let headed = headed.filter(|_| {
@@ -7902,36 +7924,32 @@ fn plan_lines(out: &mut Vec<Line<'static>>, note: PlanNote, text: &str, width: u
             };
             (tone, head.trim_end().len(), rest)
         }
-        (None, PlanNote::TaskDone) => (ink.accent, 0, ink.prose),
-        (None, PlanNote::TaskFailed) => (ink.alert, 0, ink.prose),
-        (None, PlanNote::TaskWaits) => (ink.warn, 0, ink.prose),
+        (None, PlanNote::TaskDone) => (ink.accent, task, ink.prose),
+        (None, PlanNote::TaskFailed) => (ink.alert, task, ink.prose),
+        (None, PlanNote::TaskWaits) => (ink.warn, task, ink.prose),
         (None, PlanNote::TaskDropped | PlanNote::TaskAdded | PlanNote::TaskOpen) => {
-            (ink.dim, 0, ink.prose)
+            (ink.dim, task, ink.prose)
         }
         (None, PlanNote::NotEnforced) => (ink.warn, 0, ink.warn),
         _ => (ink.dim, 0, ink.dim),
     };
-    let line = format!("{about}{after}");
-    let rows = prompt_lines(&line, body);
-    let starts = prompt_offsets(&line, body);
-    for (at, (row, start)) in rows.into_iter().zip(starts).enumerate() {
+    let mut marks = vec![(0..head, mark)];
+    let mut done = head;
+    // One that the head covers is drawn with it.
+    for code in codes.into_iter().filter(|code| code.start >= head) {
+        let code = code.start.min(about.len())..code.end.min(about.len());
+        marks.push((done..code.start, about_tone));
+        done = code.end;
+        marks.push((code, ink.accent));
+    }
+    marks.push((done..about.len(), about_tone));
+    let starts = prompt_offsets(first, body);
+    for (at, (row, start)) in prompt_lines(first, body).iter().zip(starts).enumerate() {
         let mut spans = match at {
             0 => lead(note.mark(), mark),
             _ => vec![Span::raw(" ".repeat(MARK))],
         };
-        let mut from = 0;
-        for (end, style) in [
-            (head, mark),
-            (about.len(), about_tone),
-            (line.len(), ink.dim),
-        ] {
-            let end = end.saturating_sub(start).min(row.len());
-            let end = row.floor_char_boundary(end);
-            if end > from {
-                spans.push(Span::styled(row[from..end].to_owned(), style));
-                from = end;
-            }
-        }
+        spans.extend(leading(row, start, &marks, ink.dim));
         out.push(Line::from(spans));
     }
     let under = match note {

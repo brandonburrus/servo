@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use servo_agent_plugin_sdk::protocol::{PlanItem, PlanTask, TaskChange, TaskState};
 
+use crate::files::with_files;
 use crate::parse::{self, LEVELS, Listed, MOST};
 use crate::words::tasks as counted;
 
@@ -174,7 +175,7 @@ impl Task {
     }
 
     fn shown(&self) -> PlanTask {
-        PlanTask::new(self.number.clone(), self.words.clone(), self.state())
+        PlanTask::new(self.number.clone(), with_files(&self.words), self.state())
             .with_why(self.why.clone().filter(|_| self.below.items.is_empty()))
             .with_change(self.change)
             .with_below(self.below.shown())

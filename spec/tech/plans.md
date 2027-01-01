@@ -388,10 +388,11 @@ The owner asked for this too, as a short way to [`/goal`](goals.md).
 
 The screens are in the [mock](https://claude.ai/artifact/AEDkFeDqysBqGCtUqwBDot), which the owner approved. In the terminal:
 
-- **Over the prompt field**, before the goal: `Plan: Planning`, `Plan: Needs you`, then `Plan: 2 of 7`, and `Plan: 4 of 7, 1 failed`.
+- **Over the prompt field**, before the goal: `Planning`, `Plan: Needs you`, then `Plan: 2 of 7`, and `Plan: 4 of 7, 1 failed`.
 - **When plan mode starts**, `Plan mode: Creating a plan with tasks for you to review before making any changes`. The owner chose these words, and they are the same whoever started it. Without a sandbox, a second line says that nothing enforces it.
 - **When a plan is proposed**, the [review](#the-review) opens, and one line in the conversation has the title and the number of tasks and files.
-- **For each task that ends**, one line. Reminders are not shown.
+- **For each task that ends**, one line that begins with `Task: `. Reminders are not shown.
+- **Names of files in a task have the color of inline code**, in the review and the conversation, also where the model wrote no backticks. Servo tells them by their ending. What the model reads stays as it was written.
 - **`/plan`** opens the review screen again, on the tab of the tasks, with the state of each and the reasons of those that failed, wait, or were dropped. The notes box is there too, and `Enter` sends the notes while the model works.
 - **When a plan changes**, a line for each task that is added or dropped, and for a changed plan the review again, with its title `Changed plan`.
 - **A message while a plan waits** goes to the model as always. It approves nothing. The model is told that the plan still waits, to propose it again when the message changes it, and where the owner can approve it.
