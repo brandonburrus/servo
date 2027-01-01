@@ -270,6 +270,9 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
       name: "Messages", rows: [{
         ...kept("tui.submit_while_running", "Return while a turn runs", "⌘Return does the other one"),
         control: pick("segments", "tui.submit_while_running", choices({ queue: "Queues", steer: "Steers" }), "steer"),
+      }, {
+        id: "tips", label: "Show a tip in a new session",
+        control: { is: "switch", on: look.tips !== false, set: (on) => prefer({ tips: on ? null : false }) },
       }],
     },
     {

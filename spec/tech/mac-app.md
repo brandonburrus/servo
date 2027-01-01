@@ -469,6 +469,7 @@ How these pages work:
 - **A warning, an error, and a hint begin with that word**, `Warning:`, `Error:`, or `Hint:`, as [in the terminal](../DESIGN.md), and their texts stand in one column.
 - **Each text that stands by itself begins with a capital**, also one that Servo wrote for the middle of a line in the terminal. A name stays as it is, such as `gh`, a path,
   or a branch. A warning or an error has the triangle as its icon.
+- **The line that says why Servo went on by itself has the icon of what it was**: jobs, agents, a workflow, a time, another session, the goal, or a pull request. It reads `Servo continued after 2 agents finished`, or `Servo continued because the goal is still open`.
 - **A finished turn ends with one line**: how long it took, what it cost, and the lines that it added and removed.
 - **A message has buttons under the pointer**, below its text: undo from here, fork from here, and copy.
 - **A message shows its images above its text**, and a click opens one large. Other files are named in the message.
@@ -636,7 +637,7 @@ What waits for the owner and is not in the conversation stands in one small bar 
   [backup model](providers.md) in the place of the main one, failed checks of the session's pull request, the answer of a side question that was closed, what
   [automations](automations.md) did since the last time, [memories](memory.md) to approve, and [suggestions](reflection.md). `3 more` opens a list of the others.
 - **Another session is there only while the sidebar is closed**, since the sidebar has a card for it. A pull request is there only when a check failed.
-- **Nothing moves for it.** It is in the room that is free there anyway. The button that goes to the end of the conversation stands higher meanwhile. In a new session the line is under the message field, in the middle.
+- **Nothing moves for it.** It is in the room that is free there anyway. The button that goes to the end of the conversation stands higher meanwhile. In a new session the line is at the bottom, in the middle, over the [tip](#a-new-session).
 - **It steps back while Servo asks something.** An agent that asks has its card, and is never on the line.
 - **News goes by itself after 8 seconds.** Only the time counts in which the window is in front and the pointer is not on the line. Everything else stays until it is dealt with or put away.
 - **What was put away comes back only when there is more of it**, or when it was over and happens again. For suggestions that holds after a restart too.
@@ -744,6 +745,7 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **`⌘1`, `⌘2`, and `⌘5` open `Changes`, `Files`, and `Pull requests`**, and `⌃` with the backtick key [the terminal](#terminals). All are in the menu `View`, with one that opens and closes the panel.
 - **Its own two buttons are at its top right**: one shows it in the whole window, and one closes it. While it is closed, the one that opens it is at the
   same place in the toolbar.
+- **Its tabs give up their names by the room there is**, however many there are: first those that are off, then the one that is on. Nothing beside them is cut off. Their icons have no color of their own.
 - **Its left edge drags**, until the conversation is 400 points wide. The width stays for the next start, and a double click goes back to the usual one. In a
   smaller window the panel gives way, and gets its width back with the window's.
 - **The whole window** has it in the place of the conversation, for a review. The changes are in two columns when they fit, and comments and attached lines are counted in a button that leads back to the message. `Esc`

@@ -3685,7 +3685,7 @@ fn a_note_says_its_kind_by_its_mark_and_its_tone() {
         },
         Block::Note {
             kind: NoteKind::Wake,
-            text: "Servo activated from 1 background job completing".to_owned(),
+            text: "Servo continued after 1 background job finished".to_owned(),
         },
     ];
     let frame = probe_at(&view(&blocks, &Status::Idle), 80, 20);
@@ -3730,7 +3730,7 @@ fn a_note_says_its_kind_by_its_mark_and_its_tone() {
     );
     assert_eq!(frame.hue(body, y), hue(Role::Warn));
 
-    let (mark, y, body) = at("Servo activated");
+    let (mark, y, body) = at("Servo continued");
     assert_eq!(mark, ACTIVATED, "a wake's mark");
     assert_eq!(
         frame.hue(MARK - 2, y),
@@ -9644,7 +9644,7 @@ fn an_agents_answer_is_drawn_as_a_commands_output_is() {
         turn("review the parser"),
         Block::Note {
             kind: NoteKind::Wake,
-            text: "Servo activated from 1 agent ending".to_owned(),
+            text: "Servo continued after 1 agent finished".to_owned(),
         },
         report(false),
         report(true),

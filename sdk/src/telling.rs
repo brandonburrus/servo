@@ -463,40 +463,49 @@ pub fn is_skill_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
-/// The words of a conversation for what activated the harness.
+/// The words of a conversation for why the harness went on by itself.
 #[must_use]
 pub fn wake_caption(trigger: &WakeTrigger) -> String {
     match trigger {
         WakeTrigger::BackgroundJobs { count } => {
-            format!("Servo activated from {} completing", jobs(*count))
+            format!("Servo continued after {} finished", jobs(*count))
         }
         WakeTrigger::Agents { count } => {
-            format!("Servo activated from {} ending", agents(*count))
+            format!("Servo continued after {} finished", agents(*count))
         }
-        WakeTrigger::Workflow { name } => format!("Servo activated from the workflow {name}"),
+        WakeTrigger::Workflow { name } => {
+            format!("Servo continued after news of the workflow {name}")
+        }
         WakeTrigger::WakeTime { count } => {
-            format!("Servo activated with {} still running", jobs(*count))
+            format!("Servo continued with {} still running", jobs(*count))
         }
         WakeTrigger::JobOutput { job } => {
-            format!("Servo activated from the output of background job {job}")
+            format!("Servo continued after background job {job} printed what it waited for")
         }
         WakeTrigger::Timer { seconds } => {
-            format!(
-                "Servo activated from a wake: {} is up",
-                readable_time(*seconds)
-            )
+            format!("Servo continued after waiting {}", readable_time(*seconds))
         }
-        WakeTrigger::Plugin { cause, .. } => format!("Servo activated from {cause}"),
+        WakeTrigger::Plugin { cause, .. } => match cause.as_str() {
+            // What builds before 0.35.0 recorded.
+            "the goal: it is still open" => {
+                "Servo continued because the goal is still open".to_owned()
+            }
+            "To open a pull request" | "Auto-Merge, to open a pull request" => {
+                "Servo continued because you asked for a pull request".to_owned()
+            }
+            cause if cause.starts_with("because ") => format!("Servo continued {cause}"),
+            cause => format!("Servo continued after {cause}"),
+        },
         WakeTrigger::Session { title, how, .. } => {
             let title = title.as_deref().unwrap_or("another session");
             match how {
-                SessionEnd::Finished => format!("Servo activated from {title} finishing"),
-                SessionEnd::Stopped => format!("Servo activated from {title} being stopped"),
-                SessionEnd::Failed => format!("Servo activated from {title} failing"),
-                SessionEnd::Working => format!("Servo activated with {title} still at work"),
+                SessionEnd::Finished => format!("Servo continued after {title} finished"),
+                SessionEnd::Stopped => format!("Servo continued after {title} was stopped"),
+                SessionEnd::Failed => format!("Servo continued after {title} failed"),
+                SessionEnd::Working => format!("Servo continued with {title} still at work"),
             }
         }
-        _ => "Servo activated".to_owned(),
+        _ => "Servo continued by itself".to_owned(),
     }
 }
 

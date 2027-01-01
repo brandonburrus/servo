@@ -273,7 +273,7 @@ export function App({ desk, place, looks, shellAnswered }: {
                 }} />
               </div>
               <Main
-                desk={desk} place={place} hasSide={hasSide} isGone={isOver} show={() => showSide(true)}
+                desk={desk} place={place} hasSide={hasSide} hasTips={look.tips !== false} isGone={isOver} show={() => showSide(true)}
                 {...(canHavePanel && !hasPanel && !inspects ? { showPanel: () => panelIs(true) } : {})}
               />
               {at && (
@@ -390,8 +390,8 @@ function inPanel(): HTMLElement | null {
   return panel.querySelector<HTMLElement>("[data-clear]") ?? (isWide ? panel.querySelector<HTMLElement>("[data-wide]") : null);
 }
 
-function Main({ desk, place, hasSide, isGone, show, showPanel }: {
-  desk: Desk; place: Place; hasSide: boolean; isGone: boolean; show: () => void; showPanel?: () => void;
+function Main({ desk, place, hasSide, hasTips, isGone, show, showPanel }: {
+  desk: Desk; place: Place; hasSide: boolean; hasTips: boolean; isGone: boolean; show: () => void; showPanel?: () => void;
 }) {
   useStore(place);
   const at = place.conversation;
@@ -410,7 +410,7 @@ function Main({ desk, place, hasSide, isGone, show, showPanel }: {
         <>
           {/* It stays as it is behind the inspector, so that it is where it was after it. */}
           <div style={inspector ? { display: "contents", visibility: "hidden" } : { display: "contents" }} inert={!!inspector}>
-            <Session key={keyOf(view)} at={view} desk={desk} place={place} hasSide={hasSide} />
+            <Session key={keyOf(view)} at={view} desk={desk} place={place} hasSide={hasSide} hasTips={hasTips} />
           </div>
           {inspector && <Inspector key={`steps ${keyOf(inspector)}`} it={inspector} place={place} />}
         </>

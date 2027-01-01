@@ -253,10 +253,10 @@ Each is additive. The existing `wake` methods stay.
 
 | Kind | When | Terminal note |
 |---|---|---|
-| `{kind:"wake_time", count}` | `--within` was up with `count` jobs still running | `Servo activated with N background job(s) still running` |
-| `{kind:"job_output", job}` | `--on-output` matched | `Servo activated from the output of background job N` |
-| `{kind:"session", id, title?, how}` | A [session that was waited for](session-messages.md#waiting-for-a-session) is done, or the time of `--within` was up | `Servo activated from Rate limiter finishing`, `being stopped`, or `failing`, or `Servo activated with Rate limiter still at work` |
-| `{kind:"timer", seconds}` | The time of `--in` was up | `Servo activated from a wake: 10m is up` |
+| `{kind:"wake_time", count}` | `--within` was up with `count` jobs still running | `Servo continued with N background job(s) still running` |
+| `{kind:"job_output", job}` | `--on-output` matched | `Servo continued after background job N printed what it waited for` |
+| `{kind:"session", id, title?, how}` | A [session that was waited for](session-messages.md#waiting-for-a-session) is done, or the time of `--within` was up | `Servo continued after Rate limiter finished`, `was stopped`, or `failed`, or `Servo continued with Rate limiter still at work` |
+| `{kind:"timer", seconds}` | The time of `--in` was up | `Servo continued after waiting 10m` |
 
 ## Testing
 

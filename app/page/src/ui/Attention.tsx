@@ -12,12 +12,10 @@ const STANDS = 8_000;
 const FADES = 600;
 
 /** What waits for the owner and is not in this conversation: one thing at a time, and the others behind a button. */
-export function AttentionLine({ at, place, hasSide, offers, isHidden, isUnder }: {
+export function AttentionLine({ at, place, hasSide, offers, isHidden }: {
   at: Conversation; place: Place; hasSide: boolean; offers: Servo.ModelOffers | null;
   /** Servo asks something, or the conversation is not in view. */
   isHidden: boolean;
-  /** It stands under the field of a new session. */
-  isUnder: boolean;
 }) {
   const { desk } = place;
   const attention = useStore(desk.attention);
@@ -53,7 +51,7 @@ export function AttentionLine({ at, place, hasSide, offers, isHidden, isUnder }:
     setOpen(false);
     it.does();
   };
-  const line = (
+  return (
     <>
       {/* Beside the line, since WebKit tells nobody that the pointer left something that is gone. */}
       {shows && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setOpen(false)} />}
@@ -81,7 +79,6 @@ export function AttentionLine({ at, place, hasSide, offers, isHidden, isUnder }:
       </div>
     </>
   );
-  return isUnder ? <div className="atl-f">{line}</div> : line;
 }
 
 const Mark = ({ of }: { of: Waiting }) => <Ui of={of.icon} size={15} color={of.isUrgent ? "var(--need)" : "var(--dim)"} />;
