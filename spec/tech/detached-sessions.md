@@ -618,7 +618,7 @@ running, so any client can at least say what a host is and end it.
 #### Moving to a new version
 
 A session goes on in a newer Servo as soon as nothing is lost by it
-([ADR-0185](../adr/0185-idle-sessions-move-to-a-new-version.md)).
+([ADR-0186](../adr/0186-idle-sessions-move-to-a-new-version.md)).
 
 - **`~/.servo/run/servo-version`** names the newest Servo here. `servo update`, `/update`, and the automatic
   update write it, and every Servo that reaches sessions raises it to its own version as it starts. So an

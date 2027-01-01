@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0185: Idle sessions move to a new version"
+title: "ADR-0186: Idle sessions move to a new version"
 description: After an update a session goes on in the new Servo as soon as it has nothing to do. Its process ends, and a terminal becomes the installed program.
 tags: [spec, adr, sessions, updates]
 status: stable
 generated: { by: "claude-code/1.0", at: "2027-01-01T00:00:00Z" }
 ---
 
-# ADR-0185: Idle sessions move to a new version
+# ADR-0186: Idle sessions move to a new version
 
 **Status**: Accepted
 **Date**: 2027-01-01
