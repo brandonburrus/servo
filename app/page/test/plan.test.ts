@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
+import type * as Servo from "servo-protocol";
 import type { Conversation } from "../src/model/conversation";
-import { isWhole, planLine, tasksIn, wordsOf } from "../src/model/review";
+import { firstTasks, isWhole, planLine, tasksIn, wordsOf } from "../src/model/review";
+import { opens } from "../src/model/rows";
 import { type Reply, SERVO, World, linesOf, until } from "./world";
 
 test("an answer says what was written for its fields", () => {
@@ -19,6 +21,20 @@ test("a line about a plan is told apart from what it is about", () => {
   expect(planLine("Plan mode: Creating a plan")).toMatchObject({ head: "Plan mode:", about: "Creating a plan" });
   expect(planLine("Task: Write `a.sql`  1 of 7")).toMatchObject({ head: "Task:", about: "Write `a.sql`", rest: "1 of 7" });
   expect(planLine("Planted trees")).toMatchObject({ head: "", about: "Planted trees" });
+});
+
+test("the first tasks keep what they are below, and the rest is counted", () => {
+  const one = (number: string, below?: Servo.PlanItem[]) => ({ type: "task" as const, number, words: number, ...(below ? { below } : {}) });
+  const all: Servo.PlanItem[] = [one("1", [{ type: "any_order", tasks: [one("1.1"), one("1.2")] }, one("1.3")]), one("2", [one("2.1")]), one("3")];
+  const { items, left } = firstTasks(all, 2);
+  expect(items).toEqual([one("1", [{ type: "any_order", tasks: [one("1.1"), one("1.2")] }])]);
+  expect(left.map((it) => it.number)).toEqual(["1.3", "2.1", "3"]);
+  expect(firstTasks(all, 5)).toEqual({ items: all, left: [] });
+});
+
+test("only the notes of a line about a plan are behind a click", () => {
+  const can = (plan: Servo.PlanNote, text: string) => opens({ kind: "note", id: "b_1", order: 1, state: "done", about: "plan", plan, text } as unknown as Servo.Block);
+  expect([can("approved", "Plan approved with notes\nNow"), can("approved", "Plan approved"), can("mode", "Plan mode: On\nA warning"), can("not_enforced", "It is not held\nA warning")]).toEqual([true, false, false, false]);
 });
 
 test("a plan that this version can't show whole approves nothing", () => {
@@ -132,5 +148,19 @@ describe.skipIf(!SERVO)("a plan", { timeout: 40_000 }, () => {
       it.run("plan", "Something else");
       await until("the next one begins", () => it.plan?.state === "planning");
       expect([it.planRead, it.isPanelOpen]).toEqual([null, false]);
+    }));
+
+  test("can still be read while Servo changes it", () =>
+    World.with([...PLANS, { run: [`sleep 2; ${WRITE.replace("two languages", "three languages")}`] }, { text: "Read the new one." }], "all", async (world) => {
+      const { it } = await begun(world);
+      await until("the model has asked to read it", () => !it.isWorking);
+      const { review } = it;
+      review!.turns(2);
+      review!.write("In three");
+      it.settlesPlan(review!.answers.find((one) => one.id === "send_back")!);
+      await until("Servo changes it", () => !it.review && it.plan?.state === "planning");
+      expect([it.planSent!.tabs.map((tab) => tab.name), it.planSent!.tab, it.planSent!.question, it.planSent!.answers, it.panelTab, it.draft]).toEqual([["Plan", "Tasks", "notes.md"], 2, null, [], "Plan", ""]);
+      await until("the next one is there", () => it.isReviewing && it.review !== review);
+      expect([it.review!.title, it.planSent]).toEqual([expect.stringContaining("three languages"), null]);
     }));
 });

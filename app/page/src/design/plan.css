@@ -1,6 +1,7 @@
 /* A plan: its tab in the side panel, its tasks, the button above the message field, and the lines in the conversation. */
 .plan-page{flex:1;min-height:0;display:flex;flex-direction:column;container-type:inline-size}.plan-over{position:absolute;inset:60px 8px 8px;display:flex;flex-direction:column}.sv .plan-page:focus-visible{outline:none}.behind *{visibility:hidden!important}
-.plan-top{display:flex;align-items:center;gap:14px;padding:4px 14px 10px}.plan-over .plan-top{padding:0 8px 10px}.plan-top .segs{min-width:0;overflow-x:auto;scrollbar-width:none}.plan-top .vn b{margin-left:4px;font-weight:600;color:var(--bad)}
+.plan-top{display:flex;align-items:center;gap:14px;padding:4px 14px 10px}.plan-over .plan-top{padding:0 8px 10px}.plan-top .tabrow{flex:1}
+.tmt.stays .tbn{padding-right:10px!important}.tnote{flex:none;color:var(--dim);font-variant-numeric:tabular-nums}.tnote b{margin-left:4px;font-weight:600;color:var(--bad)}
 .plan-body{flex:1;min-height:0;overflow:auto;border-bottom:1px solid var(--hair)}
 .plan-text{box-sizing:border-box;max-width:808px;margin:0 auto;padding:26px 24px 40px;display:flex;flex-direction:column;gap:14px}.plan-text>.md+.md{margin-top:2px}
 .plan-text hr{width:100%;margin:10px 0 6px;border:0;border-top:1px solid color-mix(in srgb,var(--ink) 16%,transparent)}.plan-text del,.tk del{color:var(--dim)}.tk del .c{color:inherit}
@@ -13,7 +14,8 @@
 .sv .plan-foot textarea{flex:none;width:100%;min-height:40px;max-height:190px;padding:9px 15px;border-radius:20px;border:0;background:var(--well);box-shadow:inset 0 0 0 .75px var(--rim);color:var(--ink);font-family:var(--ui)}
 .plan-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.plan-acts>span{flex:1}.sv .plan-acts .ch{height:32px;font-size:13px!important}.sv .plan-acts .ch.go{padding:0 18px!important}.plan-acts>.tx{margin-left:-8px}
 .plan-old{margin:0;display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px}.plan-foot .serr{margin:0}
-.plan-more{position:relative;display:flex}.sv .plan-arrow{width:36px;padding:0!important;display:flex;align-items:center;justify-content:center}
+.plan-more{position:relative;display:flex}.plan-more .pbn{height:32px;border-radius:16px}.sv .plan-more .pbn>button{font-size:13px}.sv .plan-more .pbn.go>button:first-child{padding:0 13px 0 18px!important}.sv .plan-more .pbn>.plan-arrow{padding:0 12px 0 10px!important}
+.sv .plan-rest{align-self:flex-start;margin-left:28px}
 .plan-ways{position:absolute;right:0;bottom:calc(100% + 8px);width:380px;max-width:calc(100cqw - 48px);box-sizing:border-box;padding:4px 16px;border-radius:18px;transform-origin:100% 100%}
 .plan-way{display:flex;flex-direction:column;gap:8px;padding:13px 0 15px;font-size:14px;line-height:20px}.plan-way+.plan-way{border-top:1px solid var(--hair)}.plan-way b{font-weight:600}.plan-way p{margin:-5px 0 2px;font-size:13px;line-height:19px;color:var(--dim);text-wrap:pretty}
 .plan-way label{display:grid;grid-template-columns:76px minmax(0,1fr);align-items:center;gap:8px;font-size:13px}.plan-way label span{color:var(--dim)}.sv .plan-way :is(input,select){box-sizing:border-box;width:100%;height:30px;border-radius:10px;padding:0 10px;font-size:13px;color:var(--ink)}.sv .plan-way select{border:0;box-shadow:inset 0 0 0 .75px var(--rim)}.plan-way .ch{align-self:flex-end;margin-top:4px}
@@ -29,6 +31,6 @@
 
 .plan-chip .tink{color:var(--accent)}.plan-chip .bad{color:var(--bad)}
 div.cvl{display:flex;align-items:center;gap:10px;height:44px;max-width:100%;align-self:flex-start;min-width:260px;box-sizing:border-box;padding:0 16px 0 6px;border-radius:14px;background:var(--msg);font-size:14px}
-.plq{display:flex;gap:9px;font-size:13px;line-height:20px;color:var(--dim)}.plq b{font-weight:600;color:var(--ink)}.plq .sm2{white-space:pre-wrap;margin-left:6px}.plm{display:flex;height:19px;align-items:center}.plb,.plw{display:block;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}.plw{color:var(--need)}
+.plq{display:flex;gap:9px;font-size:13px;line-height:20px;color:var(--dim)}.plq b{font-weight:600;color:var(--ink)}.plq .sm2{white-space:pre-wrap;margin-left:6px}.plm{display:flex;height:19px;align-items:center}.plb,.plw{display:block;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}.plw{color:var(--need)}.sv button.plq{font-size:13px;line-height:20px;color:var(--dim)}button.plq .chev{display:inline-flex;height:19px;align-items:center;margin-left:6px;vertical-align:top}div.plb{padding:3px 0 0 24px;font-size:13px;line-height:20px}
 .tk .c,.plq .c{color:var(--accent);font-family:var(--code);font-size:.84em;padding:.14em .32em;border-radius:5px;background:color-mix(in srgb,var(--ink) 9%,transparent);-webkit-box-decoration-break:clone;box-decoration-break:clone}
 .plq .tkm{width:15px;height:19px}.plq .tkm i{width:13px;height:13px}

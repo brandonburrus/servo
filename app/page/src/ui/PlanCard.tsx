@@ -5,6 +5,7 @@ import { planLine } from "../model/review";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { Icon, Ui } from "./icons";
+import { Grow } from "./Parts";
 import { Line } from "./Rich";
 import { Mark } from "./Tasks";
 
@@ -36,7 +37,11 @@ const COLORS: Record<string, string> = { approved: "var(--ok)", completed: "var(
 const STANDS: Record<string, string> = { task_done: "done", task_failed: "failed", task_waits: "waiting", task_dropped: "dropped", task_added: "open", task_open: "open" };
 
 /** What became of a plan. One that is proposed is a row that leads to it, as long as it can be read. */
-export function PlanNote({ at, block }: { at: Conversation; block: Servo.BlockCommon & Servo.NoteBlock }) {
+export function PlanNote({ at, block, isOpen, press }: {
+  at: Conversation; block: Servo.BlockCommon & Servo.NoteBlock;
+  /** Whether its notes are shown, or null when it has none to open. */
+  isOpen: boolean | null; press: () => void;
+}) {
   useStore(at);
   const kind = block.plan!;
   const { head, about, rest, below } = planLine(block.text);
@@ -52,13 +57,16 @@ export function PlanNote({ at, block }: { at: Conversation; block: Servo.BlockCo
     return canOpen ? <button type="button" className="cvl" data-b={block.order} onClick={() => at.opensPlan()}>{inside}</button>
       : <div className="cvl" data-b={block.order}>{inside}</div>;
   }
-  return (
+  const icon = STANDS[kind] ? <Mark state={STANDS[kind]} size={15} /> : <span className="plm"><Ui of={DRAWN[kind] ?? "list-todo"} size={15} color={COLORS[kind] ?? "var(--dim)"} /></span>;
+  const line = <>{head && <b>{spelled(head)} </b>}<Line text={about} />{rest && <span className="sm2">  {spelled(rest)}</span>}</>;
+  return isOpen === null ? (
     <div className="plq" data-b={block.order}>
-      {STANDS[kind] ? <Mark state={STANDS[kind]} size={15} /> : <span className="plm"><Ui of={DRAWN[kind] ?? "list-todo"} size={15} color={COLORS[kind] ?? "var(--dim)"} /></span>}
-      <span>
-        {head && <b>{spelled(head)} </b>}<Line text={about} />{rest && <span className="sm2">  {spelled(rest)}</span>}
-        {below && <span className={kind === "mode" ? "plw" : "plb"}>{spelled(below)}</span>}
-      </span>
+      {icon}<span>{line}{below && <span className={kind === "mode" ? "plw" : "plb"}>{spelled(below)}</span>}</span>
+    </div>
+  ) : (
+    <div data-b={block.order}>
+      <button type="button" className="plq" aria-expanded={isOpen} onClick={press}>{icon}<span>{line}<span className={`chev ${isOpen ? "on" : ""}`}><Icon of="CHEV" /></span></span></button>
+      <Grow show={isOpen}><div className="plb">{spelled(below)}</div></Grow>
     </div>
   );
 }

@@ -136,6 +136,7 @@ export class SceneHost implements Host {
       case "browser.take": return { path: "/Users/sam/.servo/downloads/invoices-2026.zip" } satisfies Servo.TakenDownload;
       case "session.answer":
         if (scene.plan) this.tell("view.removed", { id: this.blocks.at(-1)!.id });
+        if (scene.plan && JSON.stringify(params).includes('"send_back"')) this.tell("view.plan", { ...scene.plan, state: "planning", tasks: [] } satisfies Servo.PlanFacts);
         return {};
       case "session.browser.ask": return { decision: "once" } satisfies Servo.BrowserAllowed;
       case "browser.keep": case "session.browser.offer": return {};

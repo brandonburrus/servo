@@ -137,6 +137,8 @@ export class Conversation extends Store {
   planOver: Servo.PlanFacts | null = null;
   /** The plan that waits for the owner's answer. */
   review: Review | null = null;
+  /** The plan as it was before the owner sent it back, to read while the next one is written. */
+  planSent: Review | null = null;
   /** The plan that is worked on, to read. How its tasks stand is in `plan`. */
   planRead: Review | null = null;
   /** The plan that `planRead` is the text of, or was asked for. It is asked for once, also when that fails. */
@@ -609,8 +611,9 @@ export class Conversation extends Store {
       if (this.wantsReview || !this.draft.trim()) this.toPlan();
       this.wantsReview = false;
     }
-    // Somebody else answered it, or it is not asked any more.
-    if (was && !was.isOver && was.unsaved) this.write([this.draft, was.unsaved].filter(Boolean).join("\n\n"), "undone");
+    this.planSent = was && !block ? was.toRead() : null;
+    // Somebody else answered it, or it is not asked any more. What the owner answers now has its notes with it.
+    if (was && !was.isOver && !was.isBusy) this.savesNotes(was);
     if (!this.hasTab("Plan")) this.leavesPlanTab();
   }
   /** Take how the plan stands by now. */
@@ -620,7 +623,10 @@ export class Conversation extends Store {
     const last = this.lastPlan;
     if (plan) {
       this.lastPlan = { id: plan.id, title: plan.title };
-      if (last && last.id !== plan.id) this.chosenTabs.delete("Plan");
+      if (last && last.id !== plan.id) {
+        this.chosenTabs.delete("Plan");
+        this.planSent = null;
+      }
       if (last && (last.id !== plan.id || last.title !== plan.title)) this.forgetsPlan();
     }
     this.plan = ["planning", "waiting", "working"].includes(state) ? plan : null;
@@ -707,7 +713,12 @@ export class Conversation extends Store {
     this.server.callIn(this.handle, "answer", { question_id: review.question!, reply: { reviewed: review.reply(answer?.id ?? null) } }, (it) => {
       if (it instanceof Problem) {
         // Somebody else was first, and the plan says so by going.
-        if (it.code === "invalid") return;
+        if (it.code === "invalid" || this.review !== review) {
+          this.savesNotes(review);
+          this.leavesPlan(review);
+          if (it.code !== "invalid") this.fail(it);
+          return;
+        }
         review.isOver = false;
         review.fails(it.message);
         if (!answer) this.fail(it);
@@ -717,6 +728,10 @@ export class Conversation extends Store {
       const then = /^\/(\S+)\s*(.*)$/su.exec(answer?.then ?? "");
       if (then) this.run(then[1]!, then[2]!);
     });
+  }
+  /** Notes that nobody got go on in the message field. */
+  private savesNotes({ unsaved }: Review) {
+    if (unsaved) this.write([this.draft, unsaved].filter(Boolean).join("\n\n"), "undone");
   }
   private leavesPlan(review: Review) {
     review.isOver = true;
