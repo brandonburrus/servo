@@ -109,7 +109,7 @@ const TOLD: Record<string, (limit: unknown) => string> = {
 };
 
 const ONE: ReadonlySet<string> = new Set(["items", "additionalProperties"]);
-const LISTS: ReadonlySet<string> = new Set(["anyOf", "allOf", "prefixItems"]);
+const LISTS: ReadonlySet<string> = new Set(["anyOf", "oneOf", "allOf", "prefixItems"]);
 const NAMED: ReadonlySet<string> = new Set(["properties", "$defs"]);
 
 /**
@@ -134,16 +134,7 @@ export function strict(schema: JsonSchema, root = schema): JsonSchema {
     const about = node["description"] ? `${node["description"]} ` : "";
     node["description"] = `${about}(${told.join(", ")})`;
   }
-  const made: Node = {};
-  for (const [key, value] of Object.entries(node)) {
-    if (ONE.has(key) && isNode(value)) made[key] = strict(value, root);
-    else if (LISTS.has(key) && Array.isArray(value)) {
-      made[key] = value.map((one) => (isNode(one) ? strict(one, root) : one));
-    } else if (NAMED.has(key) && isNode(value)) {
-      const all = Object.entries(value).map(([name, one]) => [name, isNode(one) ? strict(one, root) : one]);
-      made[key] = Object.fromEntries(all);
-    } else made[key] = value;
-  }
+  const made = within(node, (one) => strict(one, root));
   if (isNode(made["properties"])) {
     const properties = made["properties"];
     const required = new Set(Array.isArray(node["required"]) ? node["required"] : []);
@@ -180,37 +171,130 @@ function takesNull(node: unknown, root: JsonSchema): boolean {
 
 /** `value` without each null that only `strict` allowed, where `schema` is as it was before. */
 export function withoutNulls(value: unknown, schema: unknown, root = schema as JsonSchema): unknown {
-  const node = resolved(schema, root);
+  const all = alternatives(schema, root);
+  const node = all.length > 1 ? all.find((one) => fits(value, one, root)) : all[0];
   if (!node) return value;
   if (Array.isArray(value)) {
-    return value.map((one) => withoutNulls(one, node["items"], root));
+    return value.map((one, at) => withoutNulls(one, itemOf(node, at), root));
   }
   if (!isNode(value)) return value;
-  const any = node["anyOf"] ?? node["oneOf"];
-  if (Array.isArray(any)) {
-    const fits = any.find((one) => isFor(value, resolved(one, root), root));
-    if (fits) return withoutNulls(value, fits, root);
-  }
   const properties = isNode(node["properties"]) ? node["properties"] : {};
-  const required = Array.isArray(node["required"]) ? node["required"] : [];
-  const kept = Object.entries(value).filter(([name, one]) => {
-    const isAdded = one === null && name in properties && !required.includes(name);
-    return !isAdded || takesNull(properties[name], root);
-  });
+  const kept = Object.entries(value).filter(
+    ([name, one]) => one !== null || !canBeLeftOut(node, name) || takesNull(properties[name], root),
+  );
   return Object.fromEntries(
-    kept.map(([name, one]) => [name, withoutNulls(one, properties[name] ?? node["additionalProperties"], root)]),
+    kept.map(([name, one]) => [
+      name,
+      withoutNulls(one, properties[name] ?? node["additionalProperties"], root),
+    ]),
   );
 }
 
-/** Whether `schema` is the one of several that the object `value` was written for. */
-function isFor(value: Node, schema: Node | undefined, root: JsonSchema): boolean {
-  if (!schema || !isNode(schema["properties"])) return false;
-  const properties = Object.entries(schema["properties"]);
-  return (
-    Object.keys(value).every((name) => properties.some(([other]) => other === name)) &&
-    properties.every(([name, one]) => {
-      const inner = resolved(one, root);
-      return name in value && (inner?.["const"] === undefined || inner["const"] === value[name]);
-    })
-  );
+/** What `schema` can be, with each choice in a choice on its own. */
+function alternatives(schema: unknown, root: JsonSchema, depth = 0): Node[] {
+  const node = resolved(schema, root);
+  if (!node) return [];
+  const any = node["anyOf"] ?? node["oneOf"];
+  if (!Array.isArray(any) || depth > DEEPEST) return [node];
+  return any.flatMap((one) => alternatives(one, root, depth + 1));
+}
+
+function itemOf(node: Node, at: number): unknown {
+  const first = node["prefixItems"];
+  return Array.isArray(first) && at < first.length ? first[at] : node["items"];
+}
+
+function canBeLeftOut(node: Node, name: string): boolean {
+  const { properties, required } = node;
+  return isNode(properties) && name in properties && !(Array.isArray(required) && required.includes(name));
+}
+
+/** Whether `value`, which fits one of several schemas once they are strict, was written for `schema`. */
+function fits(value: unknown, schema: unknown, root: JsonSchema): boolean {
+  if (schema === undefined || typeof schema === "boolean") return schema !== false;
+  return alternatives(schema, root).some((node) => {
+    const { type, enum: values } = node;
+    if (node["const"] !== undefined && node["const"] !== value) return false;
+    if (Array.isArray(values) && !values.includes(value)) return false;
+    if (type !== undefined && ![type].flat().some((one) => isOf(value, one))) return false;
+    if (Array.isArray(value)) return value.every((one, at) => fits(one, itemOf(node, at), root));
+    if (!isNode(value) || !isNode(node["properties"])) return true;
+    const { properties } = node;
+    const isOpen = isNode(node["additionalProperties"]);
+    return (
+      Object.keys(properties).every((name) => name in value) &&
+      Object.entries(value).every(([name, one]) => {
+        if (!(name in properties)) return isOpen;
+        return (one === null && canBeLeftOut(node, name)) || fits(one, properties[name], root);
+      })
+    );
+  });
+}
+
+function isOf(value: unknown, type: unknown): boolean {
+  if (type === "null") return value === null;
+  if (type === "array") return Array.isArray(value);
+  if (type === "object") return isNode(value);
+  if (type === "integer") return Number.isInteger(value);
+  return typeof value === type;
+}
+
+/** How deep one schema is written into another. More than any that is not made to be so. */
+const DEEPEST = 16;
+/** What an object says of its own. */
+const OF_OBJECTS = ["properties", "required", "type", "additionalProperties", "unevaluatedProperties"];
+
+/**
+ * `schema` with every object written out in one place. Where the fields of one object are in two
+ * schemas, as with `allOf` or with fields beside an `anyOf`, each would forbid those of the other
+ * once it is `strict`.
+ */
+export function plain(schema: JsonSchema, root = schema, depth = 0): JsonSchema {
+  if (depth > DEEPEST) return schema;
+  let node: Node = { ...schema };
+  const { allOf } = node;
+  if (Array.isArray(allOf)) {
+    const parts = allOf.map((one) => resolved(one, root));
+    if (parts.every((one) => one !== undefined && isNode(plain(one, root, depth + 1)["properties"]))) {
+      delete node["allOf"];
+      node = parts.reduce<Node>((all, one) => both(all, plain(one!, root, depth + 1)), node);
+    }
+  }
+  if (node["$ref"] !== undefined && isNode(node["properties"])) {
+    const there = resolved({ $ref: node["$ref"] }, root);
+    delete node["$ref"];
+    if (there) return plain(both(there, node), root, depth + 1);
+  }
+  const key = ["oneOf", "anyOf"].find((one) => Array.isArray(node[one]));
+  if (key && isNode(node["properties"])) {
+    const own: Node = {};
+    for (const name of OF_OBJECTS) {
+      if (name in node) own[name] = node[name];
+      delete node[name];
+    }
+    node[key] = (node[key] as unknown[]).map((one) => both(own, resolved(one, root) ?? {}));
+  }
+  return within(node, (one) => plain(one, root, depth + 1));
+}
+
+/** The object that is `one` and `other` at once. */
+function both(one: Node, other: Node): Node {
+  const required = [one["required"], other["required"]].flatMap((it) => (Array.isArray(it) ? it : []));
+  const properties = { ...(one["properties"] as Node), ...(other["properties"] as Node) };
+  const { additionalProperties, unevaluatedProperties, ...rest } = { ...one, ...other };
+  return { ...rest, type: "object", properties, required: [...new Set(required)] };
+}
+
+/** `node` with `change` made to each schema in it. */
+function within(node: Node, change: (one: Node) => Node): Node {
+  const changed = (one: unknown) => (isNode(one) ? change(one) : one);
+  const made: Node = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (ONE.has(key)) made[key] = changed(value);
+    else if (LISTS.has(key) && Array.isArray(value)) made[key] = value.map(changed);
+    else if (NAMED.has(key) && isNode(value)) {
+      made[key] = Object.fromEntries(Object.entries(value).map(([name, one]) => [name, changed(one)]));
+    } else made[key] = value;
+  }
+  return made;
 }

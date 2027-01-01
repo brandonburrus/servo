@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 
-import { Agent, NoServoError, SessionGoneError, WrongServoError } from "../src/index.ts";
+import {
+  Agent,
+  type AgentOptions,
+  InterruptedError,
+  NoServoError,
+  SessionGoneError,
+  WrongServoError,
+} from "../src/index.ts";
 import { Program } from "../src/program.ts";
 import { makeHome } from "../src/servo.ts";
 import { VERSION } from "../src/version.ts";
@@ -105,4 +113,76 @@ test("an agent that nobody has any more ends its servo", async () => {
     await wait(50);
   }
   assert.equal(isRunning(), false);
+});
+
+/** A `servo` with a session that answers each message with what it says, once it is told to. */
+const SESSION = `${HELLO}
+  const { method, id, params } = said;
+  const event = (event) =>
+    say({ method: "session.event", params: { handle: "h", params: { type: "event", event } } });
+  const ended = (reason) => event({ type: "run.ended", reason });
+  if (method === "sessions.open") say({ id, result: { opened: { handle: "h", id: "s" } } });
+  else if (method === "session.interrupt") { say({ id, result: {} }); ended("interrupted"); }
+  else if (method === "session.send") {
+    const { text } = params.params;
+    say({ id, result: {} });
+    if (text === "ask") event({ type: "question.requested", question_id: "q", question: "?", choices: ["a"] });
+    else if (text !== "wait") {
+      event({ type: "model.response", blocks: [{ type: "text", text }] });
+      ended("completed");
+    }
+  } else if (method === "session.answer") {
+    if (params.params.reply !== "unavailable") say({ id, error: { code: 1, message: "not one of them" } });
+    else { say({ id, result: {} }); ended("completed"); }
+  } else if (method === "session.spending") process.exit(0);
+  else if (method !== "hello") say({ id, result: {} });`;
+
+function talking(name: string, more: Partial<AgentOptions> = {}): Agent {
+  const body = SESSION.replace('process.exit(0)', "say({ id, result: {} })");
+  return new Agent({ name: "x", model: "a/b", apiKey: "k", servo: played(name, body), ...more });
+}
+
+test("an interrupt reaches a run that is not sent yet, and an abort one that waits", async () => {
+  const session = await talking("interrupted").session();
+  const first = session.run("wait");
+  await session.interrupt();
+  await assert.rejects(first, InterruptedError);
+
+  const running = session.stream("wait");
+  const waits = session.run("never", { signal: AbortSignal.timeout(50) });
+  const after = session.run("after");
+  await assert.rejects(waits, InterruptedError);
+  running.interrupt();
+  await assert.rejects(running.result(), InterruptedError);
+  assert.equal((await after).output, "after");
+});
+
+test("an abort does not wait for a servo that starts", async () => {
+  const agent = new Agent({ name: "x", model: "a/b", apiKey: "k", servo: played("slow", `setTimeout(() => { ${HELLO} }, 1_000);`) });
+  await assert.rejects(agent.run("hi", { signal: AbortSignal.timeout(200) }), InterruptedError);
+  await agent.close();
+});
+
+test("an answer that the question does not take is taken back, so that nothing waits", async () => {
+  const agent = talking("asking", { onQuestion: () => "something else" });
+  await agent.run("ask", { signal: AbortSignal.timeout(5_000) });
+});
+
+test("an answer that is there is given, also when servo ends before it is counted", async () => {
+  const servo = played("leaving", SESSION);
+  const agent = new Agent({ name: "x", model: "a/b", apiKey: "k", servo });
+  assert.equal((await agent.run("the answer")).output, "the answer");
+});
+
+test("a program that cannot be started is an error and no crash", () => {
+  const code = `
+    import { Agent, NoServoError } from ${JSON.stringify(new URL("../src/index.ts", import.meta.url).href)};
+    import { openSync } from "node:fs";
+    const agent = new Agent({ name: "x", model: "a/b", apiKey: "k", servo: ${JSON.stringify(place)} + "/echo" });
+    try { while (true) openSync("/dev/null"); } catch {}
+    const error = await agent.run("hi").catch((error) => error);
+    if (!(error instanceof NoServoError)) throw error;`;
+  const limited = `ulimit -n 64; exec "$0" --input-type=module -e "$1"`;
+  const ran = spawnSync("/bin/sh", ["-c", limited, process.execPath, code], { encoding: "utf8" });
+  assert.equal(ran.status, 0, ran.stderr);
 });

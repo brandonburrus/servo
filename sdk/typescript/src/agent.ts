@@ -1,10 +1,10 @@
 import { resolve } from "node:path";
 
 import { describeBelow } from "./below.ts";
-import { type BuiltIn, ContextFiles, JOB, Jobs, Mcp, Memory, Web } from "./built-in.ts";
-import { InvalidAgentError, RefusedError, SessionGoneError } from "./errors.ts";
+import { type BuiltIn, ContextFiles, hide, JOB, Jobs, Mcp, Memory, Web } from "./built-in.ts";
+import { InterruptedError, InvalidAgentError, RefusedError } from "./errors.ts";
 import { describeHooks, type Hooks } from "./hooks.ts";
-import type { Decision, Limits, Permission, Question, Reply } from "./options.ts";
+import { checkLimits, type Decision, type Limits, type Permission, type Question, type Reply } from "./options.ts";
 import { Program } from "./program.ts";
 import type { RunResult } from "./result.ts";
 import type { AnySchema, JsonSchema, OutputOf, StandardSchema } from "./schema.ts";
@@ -159,13 +159,13 @@ const unused = new FinalizationRegistry<Promise<Program>>((starting) => {
 
 abstract class Described<Options extends LoopOptions> {
   /** @internal */
-  readonly options: Options & AgentOptions;
+  declare readonly options: Options & AgentOptions;
   /** @internal */
   readonly running: Running;
 
   /** @internal */
   constructor(options: Options, running: Running = {}) {
-    this.options = { ...options };
+    hide(this, "options", { ...options });
     this.running = running;
   }
 
@@ -194,7 +194,7 @@ abstract class Described<Options extends LoopOptions> {
     text: string,
     options: SessionOptions & RunOptions & { output?: AnySchema } = {},
   ): Promise<RunResult<any>> {
-    const session = await this.session(options);
+    const session = await this.#sessionUntil(options.signal, options);
     try {
       return await session.run(text, options as OutputOptions<JsonSchema>);
     } finally {
@@ -206,7 +206,7 @@ abstract class Described<Options extends LoopOptions> {
   stream(text: string, options: SessionOptions & RunOptions = {}): RunStream {
     const stop = new AbortController();
     const signal = AbortSignal.any([stop.signal, ...(options.signal ? [options.signal] : [])]);
-    const opening = this.session(options).then((session) => {
+    const opening = this.#sessionUntil(signal, options).then((session) => {
       const run = session.stream(text, { signal });
       const close = () => session.close().catch(() => {});
       run.result().then(close, close);
@@ -249,7 +249,10 @@ abstract class Described<Options extends LoopOptions> {
 
   /** @internal What {@link Agent.with} makes the other one of. */
   protected changed(more: Partial<Options>): [Options, Running] {
-    const old = this.options;
+    const old = { ...this.options };
+    // One key takes the place of the other.
+    if (more.apiKeyEnv !== undefined) old.apiKey = undefined;
+    if (more.apiKey !== undefined) old.apiKeyEnv = undefined;
     const options = {
       ...old,
       ...more,
@@ -260,6 +263,23 @@ abstract class Described<Options extends LoopOptions> {
     // These are of the program.
     const isOther = "home" in more || "servo" in more || "shell" in more;
     return [options, isOther ? {} : this.running];
+  }
+
+  /** A session, unless `signal` is aborted first. */
+  async #sessionUntil(signal: AbortSignal | undefined, options: SessionOptions): Promise<Session> {
+    if (signal?.aborted) throw new InterruptedError();
+    const opening = this.session(options);
+    if (!signal) return opening;
+    let stop = () => {};
+    const aborted = new Promise<undefined>((resolve) => {
+      stop = () => resolve(undefined);
+      signal.addEventListener("abort", stop, { once: true });
+    });
+    const session = await Promise.race([opening, aborted]);
+    signal.removeEventListener("abort", stop);
+    if (session) return session;
+    opening.then((late) => late.close()).catch(() => {});
+    throw new InterruptedError();
   }
 
   async #open(id: string | undefined, { context }: SessionOptions): Promise<Session> {
@@ -306,6 +326,7 @@ abstract class Described<Options extends LoopOptions> {
   #describe(): DescribedAgent {
     const { name, model, instructions = "", skills, onQuestion, permissions } = this.options;
     if (!model) throw new InvalidAgentError(`the agent ${name} has no model`);
+    checkLimits(name, this.options.limits);
     const told: DescribedAgent = {
       model,
       instructions,
@@ -389,7 +410,10 @@ export class AgentLoop extends Described<LoopOptions> {
 }
 
 /** The key of the provider. Servo says so when it needs one and has none. */
-function keyOf({ apiKey, apiKeyEnv, model = "" }: LoopOptions): string | undefined {
+function keyOf({ name, apiKey, apiKeyEnv, model = "" }: LoopOptions): string | undefined {
+  if (apiKey !== undefined && apiKeyEnv !== undefined) {
+    throw new InvalidAgentError(`the agent ${name} has both apiKey and apiKeyEnv`);
+  }
   if (apiKey !== undefined) return apiKey;
   if (apiKeyEnv !== undefined) {
     const key = process.env[apiKeyEnv];

@@ -27,6 +27,7 @@ import {
   type JsonSchema,
   jsonSchemaOf,
   type OutputOf,
+  plain,
   type StandardSchema,
   strict,
   withoutNulls,
@@ -231,13 +232,19 @@ class Run {
   /** Somebody wants it to stop. */
   isStopped = false;
   isSent = false;
+  /** The model is done with it, and only what it used is still to be known. */
+  isSettling = false;
   isOver = false;
+  /** Settles once somebody wants it to stop. */
+  readonly stopped: Promise<void>;
+  #stop!: () => void;
   /** Settles once there is news, and is then another one. */
   news!: Promise<void>;
   #tell!: () => void;
   #settle!: { resolve(finished: Finished): void; reject(error: Error): void };
 
   constructor() {
+    this.stopped = new Promise((resolve) => (this.#stop = resolve));
     this.over = new Promise((resolve, reject) => (this.#settle = { resolve, reject }));
     // Whoever asks for the result hears of it.
     this.over.catch(() => {});
@@ -260,6 +267,12 @@ class Run {
     this.stops();
   }
 
+  /** Have it stop, before it is sent or after. */
+  isToStop(): void {
+    this.isStopped = true;
+    this.#stop();
+  }
+
   /** Nothing more happens. */
   stops(): void {
     this.isOver = true;
@@ -275,7 +288,9 @@ export class Live {
   #with: With;
   /** What the run that goes on is, and the one who has the session meanwhile. */
   #current: { run: Run; holder: unknown } | undefined;
-  /** The end of the last run that was asked for. */
+  /** The runs that are not over, in their order. */
+  #runs = new Set<Run>();
+  /** The end of every run that was asked for. */
   #last: Promise<unknown> = Promise.resolve();
   /** An interrupt says not which run it is for, so the next one waits for it. */
   #interrupts = new Set<Promise<unknown>>();
@@ -326,11 +341,14 @@ export class Live {
     // What is being waited for keeps this program from ending.
     const release = this.#program.hold();
     const before = this.#last;
+    this.#runs.add(run);
     const performed = this.#perform(run, text, output, before, holder).finally(() => {
+      this.#runs.delete(run);
       signal?.removeEventListener("abort", interrupt);
       release();
     });
-    this.#last = performed.catch(() => {});
+    // One that is stopped while it waits is over before those ahead of it.
+    this.#last = Promise.allSettled([before, performed]);
     return new RunStream({
       events: run.events,
       result: performed,
@@ -348,10 +366,11 @@ export class Live {
     holder: unknown,
   ): Promise<RunResult<unknown>> {
     try {
-      await before;
+      await Promise.race([before, run.stopped]);
+      if (run.isStopped) throw new InterruptedError();
       await Promise.all(this.#interrupts);
       this.#current = { run, holder };
-      const schema = output && jsonSchemaOf(output, "the answer");
+      const schema = output && plain(jsonSchemaOf(output, "the answer"));
       await this.#send(run, text, schema && strict(schema));
       const { usage, ...finished } = await run.over;
       const answer = schema ? await typed(finished, output, schema) : finished.text;
@@ -388,17 +407,23 @@ export class Live {
       }
     }
     run.isSent = true;
-    if (run.isStopped) this.interrupt().catch(() => {});
+    if (run.isStopped) this.#interrupt().catch(() => {});
   }
 
   #stops(run: Run): void {
     if (run.isOver || run.isStopped) return;
-    run.isStopped = true;
+    run.isToStop();
     // One that is not sent yet is not, or is stopped right after.
-    if (run.isSent) this.interrupt().catch(() => {});
+    if (run.isSent) this.#interrupt().catch(() => {});
   }
 
   async interrupt(): Promise<void> {
+    const [first] = this.#runs;
+    if (first && !first.isSent) this.#stops(first);
+    else await this.#interrupt();
+  }
+
+  async #interrupt(): Promise<void> {
     const stopping = this.#program.callIn(this.#handle, "interrupt", { run: true });
     const settled = stopping.catch(() => {});
     this.#interrupts.add(settled);
@@ -434,7 +459,7 @@ export class Live {
     if (this.#gone !== undefined) return;
     const run = this.#current?.run;
     this.#gone = why ?? run?.problem ?? "it has ended";
-    run?.ends(new SessionGoneError(this.#gone));
+    if (!run?.isSettling) run?.ends(new SessionGoneError(this.#gone));
     this.#asksNothing();
     for (const stop of this.#running.values()) stop.abort();
   }
@@ -476,6 +501,7 @@ export class Live {
 
   /** The run is over. Say so once the program knows what it used, and its hook is done. */
   async #isOver(run: Run, how: AgentError | AnswerResult | null | undefined): Promise<void> {
+    run.isSettling = true;
     this.#asksNothing();
     const text = run.answer;
     const now = (await this.#spending()) ?? this.#spent;
@@ -592,7 +618,11 @@ export class Live {
         for (const step of steps) replies.push(signal.aborted ? "unavailable" : await ask(step));
         reply = together(replies);
       }
-      if (!signal.aborted) this.#replies({ question_id, reply });
+      if (signal.aborted) return;
+      // One that was answered or taken back meanwhile is refused, and so is this then. Any other must
+      // not be waited for.
+      const refused = () => this.#replies({ question_id, reply: "unavailable" });
+      this.#program.callIn(this.#handle, "answer", { question_id, reply }).catch(refused);
     })();
   }
 

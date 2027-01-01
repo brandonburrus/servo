@@ -1,11 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { inspect } from "node:util";
 
 import { z } from "zod";
 
-import { Agent, InvalidAgentError, Memory, type RunResult, subtool, tool } from "../src/index.ts";
+import {
+  Agent,
+  InvalidAgentError,
+  Mcp,
+  Memory,
+  type RunResult,
+  SearchService,
+  subtool,
+  tool,
+  Web,
+} from "../src/index.ts";
 import { together, wireReply } from "../src/options.ts";
-import { check, type JsonSchema, jsonSchemaOf, strict, withoutNulls } from "../src/schema.ts";
+import { check, type JsonSchema, jsonSchemaOf, plain, strict, withoutNulls } from "../src/schema.ts";
 import { runTool } from "../src/tool.ts";
 
 const Triage = z.object({
@@ -36,6 +47,72 @@ test("a null that the schema has stays, also behind a reference", () => {
   };
   assert.deepEqual(withoutNulls({ next: null, left: null }, schema), { next: null });
   assert.deepEqual(withoutNulls({ next: { left: null } }, schema), { next: {} });
+});
+
+test("an answer is read back whatever its shape is made of", async () => {
+  const One = z.object({ kind: z.literal("one"), note: z.string().optional() });
+  const Two = z.object({ kind: z.literal("two"), note: z.string().optional(), more: z.null() });
+  const one = { kind: "one", note: null };
+  const two = { kind: "two", note: null, more: null };
+  const [oneRead, twoRead] = [{ kind: "one" }, { kind: "two", more: null }];
+  const cases: [z.ZodType, unknown, unknown][] = [
+    [z.object({ all: z.array(One).nullable() }), { all: [one] }, { all: [oneRead] }],
+    [z.object({ all: z.union([z.string(), z.array(One)]) }), { all: [one] }, { all: [oneRead] }],
+    [
+      z.object({ it: z.discriminatedUnion("kind", [One, Two]).nullable() }),
+      { it: two },
+      { it: twoRead },
+    ],
+    [z.object({ all: z.union([z.array(One), z.array(Two)]) }), { all: [two] }, { all: [twoRead] }],
+    [z.object({ it: z.tuple([One, Two]) }), { it: [one, two] }, { it: [oneRead, twoRead] }],
+    [z.object({ by: z.record(z.string(), One) }), { by: { a: one } }, { by: { a: oneRead } }],
+  ];
+  for (const [schema, answer, read] of cases) {
+    const json = plain(jsonSchemaOf(schema as never, "the answer"));
+    assert.deepEqual(withoutNulls(answer, json), read);
+    assert.deepEqual(await check(schema as never, withoutNulls(answer, json)), { value: read });
+  }
+});
+
+test("the fields of one object are brought to one place, so that none forbids the others", () => {
+  const text = { type: "string" };
+  const field = (name: string) => ({ properties: { [name]: text }, required: [name] });
+  const names = (schema: any) => Object.keys(schema.properties).sort();
+  const choice = strict(plain({ type: "object", ...field("id"), anyOf: [field("a"), field("b")] })) as any;
+  assert.deepEqual(choice.anyOf.map(names), [["a", "id"], ["b", "id"]]);
+  assert.equal(choice.properties, undefined);
+  const $defs = { a: { type: "object", ...field("a") } };
+  const all = strict(plain({ allOf: [{ $ref: "#/$defs/a" }, field("b")], $defs })) as any;
+  assert.deepEqual([names(all), all.allOf], [["a", "b"], undefined]);
+  // One that has itself in it comes to an end.
+  plain({ $ref: "#/$defs/a", ...field("x"), $defs: { a: { $ref: "#/$defs/a", ...field("a") } } });
+});
+
+test("a limit that is none is refused, and two keys are", async () => {
+  const agent = new Agent({ name: "x", model: "a/b", apiKey: "SECRET", servo: "/no/servo" });
+  for (const limits of [{ requests: Number.NaN }, { timeMs: -1 }, { tokens: Infinity }]) {
+    await assert.rejects(agent.with({ limits }).run("hi"), /no whole number/);
+    const below = new Agent({ name: "y", about: "Y.", instructions: "Y.", limits });
+    await assert.rejects(agent.with({ agents: [below] }).run("hi"), /no whole number/);
+  }
+  await assert.rejects(agent.with({ apiKeyEnv: "NO_SUCH_KEY" }).run("hi"), /NO_SUCH_KEY/);
+  const two = new Agent({ name: "x", model: "a/b", apiKey: "k", apiKeyEnv: "K" });
+  await assert.rejects(two.run("hi"), /both/);
+  class Seen {
+    toolBefore() {}
+  }
+  const below = new Agent({ name: "y", about: "Y.", instructions: "Y.", hooks: new Seen() });
+  await assert.rejects(agent.with({ agents: [below] }).run("hi"), /hooks of its own/);
+});
+
+test("no key is shown where one of these is written to a log", () => {
+  const search = SearchService.exa("SECRET");
+  const server = Mcp.http("shop", "https://shop.example", { headers: { Authorization: "SECRET" } });
+  const tools = [new Web({ search }), server];
+  const agent = new Agent({ name: "x", model: "a/b", apiKey: "SECRET", tools });
+  for (const one of [agent, search, ...tools]) {
+    assert.doesNotMatch(inspect(one, { depth: 9 }) + JSON.stringify(one), /SECRET/);
+  }
 });
 
 test("a library checks what the schema cannot say", async () => {

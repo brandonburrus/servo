@@ -144,6 +144,11 @@ export class Program {
       if (!isProgram(servo)) throw new NoServoError(`${servo} is no program`);
       // What a terminal tells a whole group, such as with Ctrl-C, is for this program to act on.
       const child = spawn(command as string, args as string[], { env, detached: true, stdio: "pipe" });
+      if (child.pid === undefined) {
+        // Too many files or processes, for one. It has no pipes then.
+        const [error] = await once(child, "error");
+        throw new NoServoError(messageOf(error));
+      }
       program = new Program(child, home);
       await program.#greet();
       return program;

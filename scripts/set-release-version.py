@@ -6,9 +6,9 @@ Usage: set-release-version.py <tag> [prerelease]
 The release tag is the source of truth: `v1.2.3` sets every workspace crate to
 `1.2.3`, and `v1.2.3-rc.1` sets them to `1.2.3-rc.1` when `prerelease` is
 `true`. `prerelease` defaults to `false`. The workspace dependency constraints,
-the Python package, the TypeScript SDK, and the lockfile are rewritten in the same pass so `cargo publish --locked`
-sees a consistent tree. It fails when `CHANGELOG.md`, which the CLI embeds, has
-no `## [<version>]` section or an empty one. scripts/prepare-release.py runs this for
+the Python package, the TypeScript SDK, and the lockfile are rewritten in the same pass so
+`cargo publish --locked` sees a consistent tree. It fails when `CHANGELOG.md`, which the CLI
+embeds, has no `## [<version>]` section or an empty one. scripts/prepare-release.py runs this for
 the release pull request; crates.io publishing happens after it merges.
 """
 

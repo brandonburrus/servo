@@ -60,7 +60,9 @@ class PublishTests(unittest.TestCase):
             for name in ("", "-darwin-arm64", "-darwin-x64", "-linux-arm64", "-linux-x64"):
                 (Path(temporary) / f"servo-agent-sdk-1.2.3{name}.tgz").touch()
             with (
-                mock.patch.object(packages, "view", lambda what: "1.2.3" if what in there else None),
+                mock.patch.object(
+                    packages, "view", lambda what: "1.2.3" if what in there else None
+                ),
                 mock.patch.object(packages, "npm", lambda *args: sent.append(" ".join(args[3:]))),
             ):
                 packages.publish("1.2.3", Path(temporary))

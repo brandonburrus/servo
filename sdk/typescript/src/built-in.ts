@@ -5,6 +5,14 @@ import { InvalidAgentError } from "./errors.ts";
 /** The command that keeps programs running. */
 export const JOB = "job";
 
+/**
+ * Give `one` a field that is not shown where somebody writes `one` to a log, because there can be a
+ * key in it.
+ */
+export function hide<T, K extends keyof T>(one: T, field: K, value: T[K]): void {
+  Object.defineProperty(one, field, { value });
+}
+
 /** A key, or something else that Servo is told of a tool of its own. */
 export type Told = Record<string, unknown>;
 
@@ -78,10 +86,10 @@ export interface WebOptions {
 export class Web {
   #nominal = true;
   /** @internal */
-  readonly told: { allow_hosts?: readonly string[] | undefined; search?: Told | undefined };
+  declare readonly told: { allow_hosts?: readonly string[] | undefined; search?: Told | undefined };
 
   constructor({ allowHosts, search }: WebOptions = {}) {
-    this.told = { allow_hosts: allowHosts, search: search?.told };
+    hide(this, "told", { allow_hosts: allowHosts, search: search?.told });
   }
 }
 
@@ -89,10 +97,10 @@ export class Web {
 export class SearchService {
   #nominal = true;
   /** @internal */
-  readonly told: Told;
+  declare readonly told: Told;
 
   private constructor(told: Told) {
-    this.told = told;
+    hide(this, "told", told);
   }
 
   /** [Exa](https://exa.ai), with your key. */
@@ -124,10 +132,10 @@ export class SearchService {
 export class Mcp {
   #nominal = true;
   /** @internal */
-  readonly told: Told & { name: string };
+  declare readonly told: Told & { name: string };
 
   private constructor(told: Told & { name: string }) {
-    this.told = told;
+    hide(this, "told", told);
   }
 
   /**

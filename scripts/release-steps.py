@@ -196,7 +196,10 @@ def publish(version: str, commit: str) -> str:
 
 
 def outcome(version: str, run_url: str, needs: dict[str, dict[str, Any]]) -> str:
-    packages = {"pypi": "The Python package `servo-workflow`", "npm": "The npm package `servo-agent-sdk`"}
+    packages = {
+        "pypi": "The Python package `servo-workflow`",
+        "npm": "The npm package `servo-agent-sdk`",
+    }
     there = [name for job, name in packages.items() if needs[job]["result"] == "success"]
     missing = [name for name in packages.values() if name not in there]
     if needs["publish"]["result"] == "success":

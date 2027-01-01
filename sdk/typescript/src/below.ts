@@ -8,7 +8,8 @@ import { isDeepStrictEqual } from "node:util";
 import { type AgentOptions, type DescribedAgent, listOf, SKILL } from "./agent.ts";
 import { JOB, Jobs, Mcp, Memory, Web } from "./built-in.ts";
 import { InvalidAgentError } from "./errors.ts";
-import { spendOf } from "./options.ts";
+import { describeHooks } from "./hooks.ts";
+import { checkLimits, spendOf } from "./options.ts";
 import { Shell } from "./shell.ts";
 import { Tool } from "./tool.ts";
 
@@ -18,6 +19,7 @@ export function describeBelow(below: AgentOptions, above: AgentOptions, told: De
     new InvalidAgentError(
       `the agent ${below.name} has ${what} of its own, which only the agent above it can have`,
     );
+  checkLimits(below.name, below.limits);
   const own = ownThing(below, above);
   if (own) throw onlyAbove(own);
 
@@ -96,7 +98,7 @@ function ownThing(below: AgentOptions, above: AgentOptions): string | undefined 
   const hasSettings = settings.every(([key, value]) => isDeepStrictEqual(above.settings?.[key], value));
   const rules: [boolean, string][] = [
     [listOf(below.agents).length === 0, "agents"],
-    [!Object.values(below.hooks ?? {}).some(Boolean), "hooks"],
+    [describeHooks(below.hooks ?? {}).length === 0 && !below.hooks?.runEnd, "hooks"],
     [!below.onPermission, "onPermission"],
     [!below.onQuestion, "onQuestion"],
     [below.limits?.timeMs === undefined, "a limit of time"],

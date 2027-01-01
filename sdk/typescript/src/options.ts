@@ -1,5 +1,7 @@
 // What an agent is held to, and what it asks the program.
 
+import { InvalidAgentError } from "./errors.ts";
+
 /** The model requests of one run where nothing else is said. */
 const REQUESTS = 50;
 
@@ -17,6 +19,15 @@ export interface Limits {
   costMicros?: number;
   /** In milliseconds. */
   timeMs?: number;
+}
+
+/** Refuse what would be no limit at all, such as the number of a variable that is not set. */
+export function checkLimits(agent: string, limits: Limits = {}): void {
+  for (const [name, limit] of Object.entries(limits)) {
+    if (limit !== undefined && !(Number.isSafeInteger(limit) && limit >= 0)) {
+      throw new InvalidAgentError(`the limit ${name} of the agent ${agent} is no whole number: ${limit}`);
+    }
+  }
 }
 
 export function spendOf({ requests = REQUESTS, tokens, costMicros }: Limits) {
