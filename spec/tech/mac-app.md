@@ -611,6 +611,21 @@ When the window is too narrow for all columns, this gives way, in this order:
 
 A page of the browser is drawn over the app, so it never lies where the question is, also while that slides in or out.
 
+### The attention line
+
+What waits for the owner and is not in the conversation stands in one small bar over the left end of the message field, as on
+[the line of the terminal](../DESIGN.md#the-attention-line): an icon, a few words, a button that leads to it, and `×` to put it away.
+
+- **One thing at a time, what needs the owner first**: another session that needs them, a permission reviewer that failed three times in a row, a
+  [backup model](providers.md) in the place of the main one, failed checks of the session's pull request, the answer of a side question that was closed, what
+  [automations](automations.md) did since the last time, [memories](memory.md) to approve, and [suggestions](reflection.md). `3 more` opens a list of the others.
+- **Another session is there only while the sidebar is closed**, since the sidebar has a card for it. A pull request is there only when a check failed.
+- **Nothing moves for it.** It is in the room that is free there anyway. The button that goes to the end of the conversation stands higher meanwhile. In a new session the line is under the message field, in the middle.
+- **It steps back while Servo asks something.** An agent that asks has its card, and is never on the line.
+- **News goes by itself after 8 seconds.** Only the time counts in which the window is in front and the pointer is not on the line. Everything else stays until it is dealt with or put away.
+- **What was put away comes back only when there is more of it**, or when it was over and happens again. For suggestions that holds after a restart too.
+- **What waits is read again** when a conversation is shown, after a turn or a command, and when the window comes to the front, with [`attention.read`](rpc.md#about-the-setup).
+
 ### Markdown
 
 Replies and Markdown files are drawn the same way: GitHub's Markdown, with tables, task lists, alerts, footnotes,

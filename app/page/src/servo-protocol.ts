@@ -714,6 +714,14 @@ export interface AttachedFile {
 /** Names a file a client uploaded and has not sent yet. */
 export type AttachmentId = string;
 
+/** How much waits. What is turned off has nothing that does. */
+export interface Attention {
+  /** Changes to memories that the owner has to approve. */
+  memories: number;
+  /** What reflection suggests for the project and the owner has not decided. */
+  suggestions: number;
+}
+
 /** What auto-merge was turned on with. */
 export interface AutoMergeFacts {
   /** What the model is woken for. */
@@ -864,6 +872,13 @@ export interface AutomationLimits {
   /** How long one run may take, in milliseconds. */
   time_ms: number;
   tokens?: number | null;
+}
+
+/** The runs that ended meanwhile. Those that the owner started are not among them. */
+export interface AutomationNews {
+  ran: number;
+  /** How many of them did not finish. */
+  unfinished: number;
 }
 
 /** The run of an automation that a session is. */
@@ -6226,6 +6241,11 @@ export type ModelRole =
 
 /** What the next turn asks. */
 export interface ModelState {
+  /**
+   * The model the owner chose, as `provider/model`, while it does not answer and `name` is a
+   * backup of it.
+   */
+  main?: string | null;
   /** The model, as `provider/model`. */
   name: string;
   reasoning: ReasoningInfo;
@@ -9187,6 +9207,15 @@ export interface ReadAppSettings {
   cwd?: string | null;
 }
 
+/** Ask what waits for the owner that no session has to be open for. */
+export interface ReadAttention {
+  /**
+   * A folder in the project that they work in. Without one it is only what is for every
+   * project. Nothing waits in one that is not trusted.
+   */
+  cwd?: string | null;
+}
+
 /**
  * Read how the session's pull requests stand. `AutoMergeStatus` is told from then on,
  * whenever it is another.
@@ -9202,6 +9231,13 @@ export interface ReadAutoMerge {
 /** Read one automation whole. */
 export interface ReadAutomation {
   name: string;
+}
+
+/**
+ * Ask what ran since this was last asked, by an app or by a terminal that started. Whoever
+ * asks is told once.
+ */
+export interface ReadAutomationNews {
 }
 
 /** Asks which automation started a session. */
@@ -13066,9 +13102,11 @@ export interface AppCalls {
   "agents.list": { params: ListAgents; reply: DefinedAgents };
   "agents.read": { params: ReadAgent; reply: AgentText };
   "agents.write": { params: WriteAgent; reply: AgentWritten };
+  "attention.read": { params: ReadAttention; reply: Attention };
   "automations.create": { params: CreateAutomation; reply: AutomationCreated };
   "automations.list": { params: ListAutomations; reply: OwnAutomations };
   "automations.look": { params: LookAtAutomation; reply: AutomationOffer };
+  "automations.news": { params: ReadAutomationNews; reply: AutomationNews };
   "automations.of": { params: ReadAutomationOf; reply: AutomationOf };
   "automations.read": { params: ReadAutomation; reply: AutomationDetail };
   "automations.remove": { params: RemoveAutomation; reply: EmptyResult };

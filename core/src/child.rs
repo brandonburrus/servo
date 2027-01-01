@@ -612,30 +612,45 @@ impl Drop for Building {
 /// started afterwards has to inherit the model the session asks now rather than
 /// the one it was opened with. Both sides hold this instead of a copy.
 #[derive(Clone, Debug)]
-pub struct ModelSelector(Arc<std::sync::Mutex<String>>);
+pub struct ModelSelector(Arc<std::sync::Mutex<Asked>>);
+
+#[derive(Debug)]
+struct Asked {
+    model: String,
+    /// The model the owner chose, while `model` is a backup of it.
+    main: Option<String>,
+}
 
 impl ModelSelector {
     /// `model` is the selector a session asks, e.g. `local/qwen3`.
     #[must_use]
     pub fn new(model: impl Into<String>) -> Self {
-        Self(Arc::new(std::sync::Mutex::new(model.into())))
+        let model = model.into();
+        Self(Arc::new(std::sync::Mutex::new(Asked { model, main: None })))
     }
 
     /// The model a child started now inherits.
     #[must_use]
     pub fn get(&self) -> String {
+        self.asked().model.clone()
+    }
+
+    /// The model the owner chose, while a backup of it answers.
+    #[must_use]
+    pub fn main(&self) -> Option<String> {
+        self.asked().main.clone()
+    }
+
+    /// Record the model a switch landed on, and the one it stands in for.
+    pub fn set(&self, model: impl Into<String>, main: Option<String>) {
+        let model = model.into();
+        *self.asked() = Asked { model, main };
+    }
+
+    fn asked(&self) -> std::sync::MutexGuard<'_, Asked> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
-    /// Record the model a switch landed on.
-    pub fn set(&self, model: impl Into<String>) {
-        *self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = model.into();
     }
 }
 
@@ -1596,6 +1611,10 @@ impl SessionRef for Lineage {
         self.hosting.model().get()
     }
 
+    fn main_model(&self) -> Option<String> {
+        self.hosting.model().main()
+    }
+
     fn cwd(&self) -> Option<PathBuf> {
         Some(self.hosting.cwd.clone())
     }
@@ -2250,6 +2269,10 @@ macro_rules! session_of_lineage {
 
             fn model(&self) -> String {
                 self.lineage.model()
+            }
+
+            fn main_model(&self) -> Option<String> {
+                self.lineage.main_model()
             }
 
             fn cwd(&self) -> Option<PathBuf> {

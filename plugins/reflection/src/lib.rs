@@ -27,8 +27,9 @@ use crate::kept::Kept;
 use crate::pass::{Hub, Reflection};
 use crate::review::{ReflectCommand, Tells};
 use crate::rounds::Rounds;
-use crate::settings::Settings;
+use crate::settings::{Has, Settings};
 use crate::slash::ReflectSlash;
+use crate::suggest::State;
 
 mod again;
 mod always;
@@ -74,6 +75,33 @@ const DECLINED: usize = 50;
 #[must_use]
 pub fn plugin() -> Arc<dyn Plugin> {
     Arc::new(ReflectionPlugin::default())
+}
+
+/// How many suggestions for the project in `config` wait for its owner, where `is_on` says
+/// which plugins are. None while reflection does not look by itself, as when a session starts.
+///
+/// # Errors
+///
+/// When the settings are wrong.
+pub fn waiting(config: &PluginConfig, is_on: impl Fn(&str) -> bool) -> Result<usize> {
+    let settings = Settings::read(config)?;
+    let host = config.host();
+    let project = host.project_identity().filter(|_| !host.project_refused());
+    let (Some(home), Some(project), true) = (host.servo_home(), project, settings.auto) else {
+        return Ok(0);
+    };
+    let there = Kept::new(home).suggestions(&project.to_string_lossy());
+    let has = Has {
+        workflows: is_on("workflows"),
+        agents: is_on("agents"),
+        skills: is_on("skills"),
+        hooks: is_on("hooks"),
+        servers: is_on("mcp"),
+    };
+    // While they cannot be read, there are none to show.
+    let there = there.unwrap_or_default().into_iter();
+    let waits = there.filter(|one| one.state == State::Waits && settings.shows(one, &has));
+    Ok(waits.count())
 }
 
 #[derive(Default)]

@@ -2,6 +2,7 @@ import type * as Servo from "servo-protocol";
 import { Browser } from "./browser/browser";
 import { FROM, type Mark, Marks, joined, loadFor, readBeside, split } from "./browser/marks";
 import { type Attached, Attachments, FROM_GITHUB, type Given, type Remark } from "./attach";
+import { isSilent } from "./attention";
 import { Branches } from "./branches";
 import { type Ask, type Choice, type Question, type Rule, type Step, answerWith, askOf, widgetIn } from "./ask";
 import { type Steps, answered, begun, inWords, wordsIn } from "./steps";
@@ -136,6 +137,8 @@ export class Conversation extends Store {
   activity: Servo.ActivityState | null = null;
   model: Servo.ModelState | null = null;
   mode: Servo.PermissionMode | null = null;
+  /** The model that reviews commands does not answer, so each one is refused. */
+  hasSilentReviewer = false;
   /** The mode that it starts in when the owner chooses none. */
   usualMode: Servo.PermissionMode | null = null;
   context: Servo.ContextUse | null = null;
@@ -1106,7 +1109,10 @@ export class Conversation extends Store {
       this.desk.learns(this.root, state.commands);
     }
     if (state.model) this.model = state.model;
-    if (state.permissions) this.mode = state.permissions.mode;
+    if (state.permissions) {
+      this.mode = state.permissions.mode;
+      this.hasSilentReviewer = isSilent(state.permissions.reviewer);
+    }
     if (state.display)
       this.usualWay = state.display.submit_while_running === "queue" ? "queue" : "steer";
     if (state.activity) {

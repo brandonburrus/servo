@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use jiff::{Timestamp, ZonedDateTime};
 use servo_agent_sdk::helpers::files::FileLock;
+use servo_agent_sdk::protocol::rpc::AutomationNews;
 use servo_agent_sdk::{
     BrowserCell, QuestionLine, QuestionPage, QuestionSection, Role, RunHost, RunOutlook, Runner,
     SESSION_TMP_DIR, SESSIONS_DIR, SessionId,
@@ -614,33 +615,44 @@ impl Automations {
         Ok(scripts)
     }
 
-    /// How many runs ended since this was last asked, for the owner who starts Servo now, as
-    /// the pieces of one line. There is nothing to say when none did.
+    /// The runs that ended since this was last asked, for the owner who starts Servo now.
     ///
     /// # Errors
     ///
     /// When what is kept of the automations cannot be read or written.
-    pub fn news(&self, now: Timestamp) -> Result<Vec<BrowserCell>, String> {
+    pub fn ran_since(&self, now: Timestamp) -> Result<AutomationNews, String> {
         let store = &self.desk.store;
         // Whoever has none gets no file, and no wait for one.
         if store.read().map_err(said)?.automations.is_empty() {
-            return Ok(Vec::new());
+            return Ok(AutomationNews::default());
         }
         let greeted = |state: &mut State| {
             let names: Vec<_> = state.automations.keys().cloned().collect();
             (state.greeted.replace(now), names)
         };
         let (before, names) = store.change_now(greeted).map_err(said)?;
-        let (mut ran, mut unfinished) = (0_usize, 0_usize);
+        let (mut ran, mut unfinished) = (0, 0);
         for name in names {
             for line in store.read_log(&name).map_err(said)? {
                 let is_new = line.ended.is_some_and(|ended| before < Some(ended));
                 if is_new && line.by != By::Owner && line.outcome != Outcome::Skipped {
                     ran += 1;
-                    unfinished += usize::from(line.outcome != Outcome::Completed);
+                    unfinished += u64::from(line.outcome != Outcome::Completed);
                 }
             }
         }
+        Ok(AutomationNews::new(ran, unfinished))
+    }
+
+    /// The same as the pieces of one line. There is nothing to say when none ran.
+    ///
+    /// # Errors
+    ///
+    /// As for [`ran_since`](Self::ran_since).
+    pub fn news(&self, now: Timestamp) -> Result<Vec<BrowserCell>, String> {
+        let AutomationNews {
+            ran, unfinished, ..
+        } = self.ran_since(now)?;
         let dim = |text: String| BrowserCell::new(text, Role::Dim);
         let mut news = match ran {
             0 => return Ok(Vec::new()),

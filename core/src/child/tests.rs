@@ -2110,7 +2110,8 @@ fn a_hosting_record_is_what_a_child_inherits_from_its_parent() {
 
     // The selector is shared, so a switch that lands after the child was
     // started is what a later grandchild inherits.
-    model.set("after");
+    model.set("after", Some("before".to_owned()));
+    assert_eq!(hosting.model().main().as_deref(), Some("before"));
     assert_eq!(hosting.model().get(), "after");
     assert_eq!(
         Hosting::new("sess_plain".into(), 0, "/work").model().get(),

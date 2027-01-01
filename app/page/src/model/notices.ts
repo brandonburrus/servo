@@ -111,7 +111,8 @@ export class Notices extends Store {
   standing: Standing | null = null;
   /** Whether to offer it to the owner now. */
   isOffered = false;
-  private isFront = true;
+  /** Whether the window is the one that the owner works in. */
+  isFront = true;
   private given = new Map<string, Given>();
   /** The last event of each session that was told, or that needed no telling. */
   private told: Map<string, string> | null = null;
@@ -130,6 +131,7 @@ export class Notices extends Store {
     this.host.acted((name, act, text) => void this.acts(name, act, text));
     this.host.fronts((is) => {
       this.isFront = is;
+      this.changed();
       // They may have changed it in the system's settings.
       if (is) void this.read();
       this.desk.tellsWhoIsSeen();

@@ -3,14 +3,15 @@
 
 use std::sync::Arc;
 
-use jiff::ZonedDateTime;
+use jiff::{Timestamp, ZonedDateTime};
 use servo_agent_core::{ProjectConfigPolicy, RedactionBoundary, SessionStore, plugin_config};
 use servo_agent_plugin_automations::{self as automations, Automations};
 use servo_agent_sdk::protocol::rpc::{
-    AutomationCreated, AutomationDetail, AutomationOf, AutomationOffer, AutomationStart,
-    AutomationTrial, AutomationTurnedOn, CreateAutomation, ListAutomations, LookAtAutomation,
-    NewAutomationStart, OwnAutomations, ReadAutomation, ReadAutomationOf, RemoveAutomation,
-    RunAutomation, TestAutomation, TurnOffAutomation, TurnOnAutomation,
+    AutomationCreated, AutomationDetail, AutomationNews, AutomationOf, AutomationOffer,
+    AutomationStart, AutomationTrial, AutomationTurnedOn, CreateAutomation, ListAutomations,
+    LookAtAutomation, NewAutomationStart, OwnAutomations, ReadAutomation, ReadAutomationNews,
+    ReadAutomationOf, RemoveAutomation, RunAutomation, TestAutomation, TurnOffAutomation,
+    TurnOnAutomation,
 };
 use servo_agent_sdk::{EmptyResult, Error, ErrorCode, RpcError};
 
@@ -73,6 +74,11 @@ pub(super) async fn list(app: Arc<App>, _: ListAutomations) -> Result<OwnAutomat
     let mut listed = all.own(&ZonedDateTime::now()).await.map_err(refused)?;
     hide(&redact, listed.texts_mut());
     Ok(listed)
+}
+
+pub(super) async fn news(app: Arc<App>, _: ReadAutomationNews) -> Result<AutomationNews> {
+    let (all, _) = app.automations_to_change().await?;
+    beside(move || all.ran_since(Timestamp::now()).map_err(refused)).await
 }
 
 pub(super) async fn read(app: Arc<App>, asked: ReadAutomation) -> Result<AutomationDetail> {

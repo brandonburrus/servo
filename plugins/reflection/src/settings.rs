@@ -5,6 +5,8 @@ use std::time::Duration;
 use serde::Deserialize;
 use servo_agent_sdk::{Error, PluginConfig, Result};
 
+use crate::suggest::Suggestion;
+
 /// The most minutes between two looks, which is a day.
 const MOST_MINUTES: u64 = 24 * 60;
 /// The most hours that a session rests. One older than twice that is not read at all.
@@ -106,7 +108,30 @@ pub(crate) fn micros(dollars: f64) -> Option<u64> {
     is_one.then(|| (dollars * 1e6).round() as u64)
 }
 
+/// Which plugins there are whose files a suggestion can change.
+pub(crate) struct Has {
+    pub(crate) workflows: bool,
+    pub(crate) agents: bool,
+    pub(crate) skills: bool,
+    pub(crate) hooks: bool,
+    pub(crate) servers: bool,
+}
+
 impl Settings {
+    /// Whether the owner is shown `one`.
+    pub(crate) fn shows(&self, one: &Suggestion, has: &Has) -> bool {
+        let kind = one.kind();
+        let can = match kind {
+            Change::Workflows => has.workflows,
+            Change::Agents => has.agents,
+            Change::Skills => has.skills,
+            Change::Hooks => has.hooks,
+            Change::Outside => has.servers,
+            _ => true,
+        };
+        can && self.changes.contains(&kind) && !one.is_old()
+    }
+
     pub(crate) fn read(config: &PluginConfig) -> Result<Self> {
         let raw: Raw = config.parse()?;
         let within = |key: &str, value: u64, most: u64| match (1..=most).contains(&value) {
