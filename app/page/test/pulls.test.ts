@@ -136,7 +136,7 @@ describe("the pull requests of a project", () => {
     // The answer from before the change comes too late.
     before.answer({ pull: pull() });
     expect(all.page(7).pull?.labels).toEqual([{ name: "bug" }]);
-    const refused = all.change(7, { ready: true });
+    const refused = all.change(7, { state: "open" });
     calls.pop()!.answer(new Problem("GitHub refused it"));
     await expect(refused).rejects.toThrow("GitHub refused it");
     const choices = all.choices();

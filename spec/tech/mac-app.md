@@ -316,6 +316,8 @@ The branch's button in the group at the right says in its tip which branch the s
 - **`New branch`** asks for a name in its row, makes the branch, and keeps what is not committed.
 - **`Work in a new worktree`**, in a session that has not begun, gives it one with its first message. Choosing a branch then says where the worktree starts, and switches nothing.
 - **`Move to a new worktree`**, in one that has begun, [moves it](rpc.md#about-sessions) with the changes that are not committed. The folder it leaves stays as it is.
+- **The session's pull request is there too.** While it has an open one, a row opens its page and a switch turns Auto-Merge on or off, with what the owner has to agree to first under it. Otherwise
+  the menu has `Create PR` and `Create PR with Auto-Merge`, when [there is something to create one for](#the-pull-requests-view).
 - **While Servo does one of these**, the button says so and can't be pressed.
 
 ### A new session
@@ -694,6 +696,12 @@ strikethrough, and `#123` as a link in a project on GitHub.
 - **A file shows the pictures of its own project**, found from where the file is or, after a `/`, from the top of the project. `<picture>` has the one for the light or the dark look, as on GitHub. A picture
   from anywhere else stays a link here too, and nothing outside the project is read.
 
+- **A link to a pull request is the icon of its state and its number** in a conversation, in replies and in the owner's messages. One of another repository has its name in front, such as `web#81`. The number that stands right before its own link is not said twice, so
+  `#12: https://github.com/acme/api/pull/12` is `#12`. A link with words of its own keeps them, and one to a part of a pull request stays an address.
+- **On a line or in an item of its own it is a row** in a reply, 36 high: the icon, the title, the number, how it stands (`1 failed`, `3 of 5 checks`, `Passed`, `Merged`, or `Closed`), and its lines. Rows after each other share a box. What is not read yet is a
+  skeleton in a row that has its size already. Where Servo can't see the repository, or without a sign-in, the icon is grey and the link stays small.
+- **A card opens under it** after 250 ms of hover, with its state and age, its checks, what its reviewers said, its branch, and its address. A click shows it in `Pull requests`, or at GitHub when it is of another repository.
+- **Servo reads one when it is in view**, and a row that can still change again each minute. While a reply is written, an address at GitHub shows once it is whole.
 - **Bold, italic, and inline code have the color of the text around them**, unlike in the terminal. Inline code has a fixed-width font on a quiet ground.
   Links and code blocks have colors.
 - **Replies are 16 points on lines of 26**, in the text's color, as bright as the user's messages. An opened thought is quieter. The user's messages are 16
@@ -910,6 +918,7 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
 - **One of them has GitHub's layout**, without copying its look: the title, the state, and `sam wants to merge 2 commits into main from webhook-retry`, then the
   tabs `Overview`, `Files changed`, `Artifacts`, `Comments`, `Checks`, and `Commits`, each but the first with its count. The title has one size on all of them. The tabs stay where they are when another
   one is chosen, and a row that is too narrow for all moves only to show the next one. People have [their picture](github.md#pictures-of-people), its round shape while it is read, and their first letter when there is none.
+- **The state is a button until it is merged**: its menu makes the pull request a draft, open, or closed ([ADR-0188](../adr/0188-the-app-closes-and-reopens-pull-requests.md)). Until GitHub has done it the button says `Closing`, and why it refused stands beside it.
 - **`Overview` has the text and then what stands in the way of merging**, both always at the top: reviews, checks, a draft or a conflict, and Auto-Merge.
 - **`Activity` follows, the newest first**, with a button that turns the order around: the commits, reviews, comments, and changes of state. What one person did several times in
   a row is one line, such as `You pushed 3 commits`, and opens on a click.
