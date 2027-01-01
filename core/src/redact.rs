@@ -215,7 +215,9 @@ pub fn given_server_secrets(given: &GivenServers) -> Vec<String> {
     secrets
 }
 
-fn is_secret_env_name(name: &str) -> bool {
+/// Whether a variable called `name` is one that holds a secret, as far as a name can say.
+#[must_use]
+pub fn is_secret_env_name(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
     [
         "TOKEN",

@@ -289,6 +289,10 @@ pub struct DescribedTool {
     /// Whether the user is asked before each call.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asks: bool,
+    /// Whether it changes nothing, so that nobody has to be asked about it and a read-only
+    /// session has it too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reads: bool,
     /// Its subcommands. With any, it takes nothing itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subtools: Vec<DescribedTool>,
@@ -302,6 +306,7 @@ impl DescribedTool {
             about: about.into(),
             input: Map::new(),
             asks: false,
+            reads: false,
             subtools: Vec::new(),
         }
     }
@@ -309,6 +314,7 @@ impl DescribedTool {
     with_fields!(
         with_input => input: Map<String, Value>,
         with_asks => asks: bool,
+        with_reads => reads: bool,
         with_subtools => subtools: Vec<DescribedTool>,
     );
 }

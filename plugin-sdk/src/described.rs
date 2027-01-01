@@ -83,8 +83,18 @@ pub trait CommandProgram: Send + Sync {
 }
 
 /// The programs that offered to run the commands of the sessions of this process.
-#[derive(Clone, Default)]
-pub struct ProgramLink(Arc<Mutex<Linked>>);
+#[derive(Clone)]
+pub struct ProgramLink {
+    linked: Arc<Mutex<Linked>>,
+    /// What an error calls the program.
+    whose: Arc<str>,
+}
+
+impl Default for ProgramLink {
+    fn default() -> Self {
+        Self::named("the program of this agent")
+    }
+}
 
 #[derive(Default)]
 struct Linked {
@@ -116,6 +126,15 @@ struct Run {
 }
 
 impl ProgramLink {
+    /// The way to a program that an error calls `whose`, as in `the plugin deploys`.
+    #[must_use]
+    pub fn named(whose: impl Into<Arc<str>>) -> Self {
+        Self {
+            linked: Arc::default(),
+            whose: whose.into(),
+        }
+    }
+
     /// Have commands run in `program`.
     pub fn attach(&self, program: Arc<dyn CommandProgram>) -> ProgramAttached {
         let mut linked = self.lock();
@@ -167,9 +186,7 @@ impl ProgramLink {
     fn begin(&self) -> Result<Run> {
         let mut linked = self.lock();
         let Some((_, program)) = linked.programs.last().cloned() else {
-            return Err(Error::Other(
-                "the program of this agent is not there".to_owned(),
-            ));
+            return Err(Error::Other(format!("{} is not there", self.whose)));
         };
         Ok(Run {
             program,
@@ -179,7 +196,7 @@ impl ProgramLink {
     }
 
     fn lock(&self) -> MutexGuard<'_, Linked> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.linked.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

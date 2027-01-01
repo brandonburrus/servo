@@ -1608,11 +1608,35 @@ Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-p
   - Invocation is `--json '<object>'`, `--json -` (stdin), or `--<prop> value` flags for top-level scalar properties.
   - Text content prints as-is and other content as compact JSON with binary payloads elided. An error result or a failed connection exits 1; a usage error exits 2.
   - Transports are stdio, Streamable HTTP, and legacy SSE, with OAuth for remote servers. Servers run on the host, outside the executor and its sandbox; configuration scope and project trust are the boundary ([ADR-0025](../adr/0025-mcp-client.md)).
-- **External (subprocess) plugins (deferred, `F53`):**
-  - Declared in config as a top-level entry keyed by plugin id with host-reserved `command` and `args` fields (rejected until the subprocess host exists), matching the JSONC config shape rather than a TOML `[[external]]` table.
-  - Each will be spawned once per Servo process. After `initialize`, the plugin's manifest is mapped onto the same registry calls, so external plugins will contribute commands, hooks, prompt contributions, and slash commands. Providers, executors, and frontends stay in-process only.
-  - Protocol: [protocols.md](protocols.md#external-plugin-protocol).
+- **Programs:** a plugin in TypeScript or another language, in [a section of its own](#plugins-that-are-programs).
 - **`@tool` functions (deferred, `F82`):** the Python SDK's decorator will turn a typed function into a `CommandSpec`. The docstring's first line becomes the summary and the full docstring plus the signature become the help. Arguments are parsed from flags. Served through the external protocol. The `@tool` of an [agent built in code](agent-sdk.md) (`F228`) looks the same and is not this: it adds a command to that agent and not to the owner's Servo.
+
+## Plugins that are programs
+
+`servo --plugin <folder>` adds the plugin in a folder to one session ([ADR-0181](../adr/0181-a-plugin-from-outside-is-a-program-beside-its-session.md)). `servo run` and a
+resume take it too. The code is in `cli/src/outside/`, and the messages are in [protocols](protocols.md#external-plugin-protocol).
+
+- **The folder.** `package.json` can name the plugin, its version, and its file (`main`). Without it, the plugin is called as its folder and its
+  file is the first of `plugin.ts`, `plugin.mts`, `plugin.js`, `plugin.mjs`, `index.ts`, and `index.js`. `servo.command` names a program in another
+  language. A name that another plugin has is an error.
+- **The SDK.** Servo writes its `servo-agent-plugin-sdk` into the folder's `node_modules`, so an editor finds its types too. One that somebody
+  installed there stays.
+- **The program.** Node runs the file, or else Bun, both found outside the project. It starts in the session's folder, in a process group of its own,
+  outside the sandbox. It gets the environment without what starts with `SERVO_` and without names that look like a secret, except for those in
+  `servo.env`. It has 20 seconds to call `joinSession`.
+- **Who can start one.** Only the owner, by the flag. A project's config cannot name one, and a command of the model is refused the flag.
+- **What it adds** becomes the registrations of a built-in plugin: commands, hooks, slash commands, one prompt block after the index, and one status.
+  A tool's command and the hooks share their code with [agents in code](agent-sdk.md#hooks).
+- **Agents** of the session have its tools and hooks, and go to the same program.
+- **`joinSession` resolves** when a surface shows the session, or else at the first turn.
+- **A reload** starts the program anew and ends the old one once the reload has succeeded. A config that changed leaves it running.
+- **A program that ends** fails its tools, and refuses each line while it has a hook before them. Servo starts it again twice at most, and only when every
+  file of the folder is as it was at the start, because a command of the model could have written to it. Otherwise it says so, and `/reload` starts it.
+- **Its calls** go through the same `SessionOps` that a built-in plugin has, so a line runs in the sandbox under the owner's permissions, and a turn or
+  a text is the plugin's and never the owner's. What it keeps for a project or for the owner is in `~/.servo/plugin-data/<plugin>/`, at most 16 MiB in
+  one file, and for a session in the session's own folder.
+
+Not there yet: canvases, installing, Rust and Python, and providers, context policies, and sandboxes from outside (`F53`, `F85`).
 
 ## Crate features
 

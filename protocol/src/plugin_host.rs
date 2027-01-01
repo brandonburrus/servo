@@ -1,22 +1,9 @@
-//! What a plugin asks of its host, and what the host asks of a plugin's hook,
-//! as data.
-//!
-//! These are the parameters and results only. No transport carries them yet, so
-//! a plugin linked into the build keeps calling the traits they mirror:
-//! [`METHOD_SESSION_CONTEXT`] and the other `session.*` methods are the session
-//! handle's, and the `ui.*` methods are the frontend's.
+//! What a slash command that runs in the session asks of the surface it was typed in, as data.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-use crate::{ContextEdit, ContextInfo, HookPoint, MsgId, PickItem, SessionId, SessionView};
+use crate::{PickItem, SessionId};
 
-/// Ask for what the session's context holds.
-pub const METHOD_SESSION_CONTEXT: &str = "session.context";
-/// Ask for the text of named context messages.
-pub const METHOD_SESSION_CONTEXT_TEXT: &str = "session.context_text";
-/// Record an edit of the session's context.
-pub const METHOD_SESSION_EDIT_CONTEXT: &str = "session.edit_context";
 /// Record a warning in the session.
 pub const METHOD_SESSION_WARN: &str = "session.warn";
 /// Show the person a warning.
@@ -27,89 +14,6 @@ pub const METHOD_UI_SUBMIT: &str = "ui.submit";
 pub const METHOD_UI_ASK: &str = "ui.ask";
 /// Offer the person a list to choose from.
 pub const METHOD_UI_PICK: &str = "ui.pick";
-/// Run a plugin's hook at one point.
-pub const METHOD_HOOK_CALL: &str = "hook.call";
-
-/// The parameters of [`METHOD_SESSION_CONTEXT`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[non_exhaustive]
-pub struct SessionContextParams {
-    pub session_id: SessionId,
-}
-
-impl SessionContextParams {
-    #[must_use]
-    pub fn new(session_id: SessionId) -> Self {
-        Self { session_id }
-    }
-}
-
-/// The result of [`METHOD_SESSION_CONTEXT`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[non_exhaustive]
-pub struct ContextResult {
-    pub context: ContextInfo,
-}
-
-impl ContextResult {
-    #[must_use]
-    pub fn new(context: ContextInfo) -> Self {
-        Self { context }
-    }
-}
-
-/// The parameters of [`METHOD_SESSION_CONTEXT_TEXT`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[non_exhaustive]
-pub struct ContextTextParams {
-    pub session_id: SessionId,
-    /// The messages to read, by the ids a context report names.
-    pub msg_ids: Vec<MsgId>,
-}
-
-impl ContextTextParams {
-    #[must_use]
-    pub fn new(session_id: SessionId, msg_ids: Vec<MsgId>) -> Self {
-        Self {
-            session_id,
-            msg_ids,
-        }
-    }
-}
-
-/// The result of [`METHOD_SESSION_CONTEXT_TEXT`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[non_exhaustive]
-pub struct ContextTextResult {
-    pub text: String,
-}
-
-impl ContextTextResult {
-    #[must_use]
-    pub fn new(text: impl Into<String>) -> Self {
-        Self { text: text.into() }
-    }
-}
-
-/// The parameters of [`METHOD_SESSION_EDIT_CONTEXT`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[non_exhaustive]
-pub struct EditContextParams {
-    pub session_id: SessionId,
-    pub edit: ContextEdit,
-}
-
-impl EditContextParams {
-    #[must_use]
-    pub fn new(session_id: SessionId, edit: ContextEdit) -> Self {
-        Self { session_id, edit }
-    }
-}
 
 /// The parameters of [`METHOD_SESSION_WARN`] and [`METHOD_UI_WARN`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -242,31 +146,6 @@ impl EmptyResult {
     #[must_use]
     pub fn new() -> Self {
         Self {}
-    }
-}
-
-/// The parameters of [`METHOD_HOOK_CALL`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[non_exhaustive]
-pub struct HookCallParams {
-    pub session_id: SessionId,
-    pub point: HookPoint,
-    /// What happened, in the shape the point gives it.
-    pub event: Value,
-    /// What the hook can read about the session.
-    pub view: SessionView,
-}
-
-impl HookCallParams {
-    #[must_use]
-    pub fn new(session_id: SessionId, point: HookPoint, event: Value, view: SessionView) -> Self {
-        Self {
-            session_id,
-            point,
-            event,
-            view,
-        }
     }
 }
 

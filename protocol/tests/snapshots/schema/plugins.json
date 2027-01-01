@@ -1,0 +1,1236 @@
+{
+  "$defs": {
+    "AgentEnded": {
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "AgentStarted": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "AskModel": {
+      "additionalProperties": false,
+      "description": "Ask a model beside the conversation.",
+      "properties": {
+        "input": {
+          "default": "",
+          "type": "string"
+        },
+        "instructions": {
+          "default": "",
+          "type": "string"
+        },
+        "max_output_tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "model": {
+          "description": "As `provider/model`. Without it, it is the small model that Servo uses for its own work.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schema": {
+          "description": "The JSON Schema of the answer."
+        }
+      },
+      "type": "object"
+    },
+    "AskOwner": {
+      "additionalProperties": false,
+      "description": "Ask the owner, and wait for as long as they take.",
+      "properties": {
+        "choices": {
+          "default": [],
+          "description": "What there is to choose from. Without any, the owner writes the answer.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "multiple": {
+          "default": false,
+          "description": "Whether several can be chosen.",
+          "type": "boolean"
+        },
+        "question": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "CommandDone": {
+      "description": "What a command of a program came to.",
+      "properties": {
+        "is_error": {
+          "description": "Whether it failed, so that the command exits with `1`.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "What the model reads.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ContextMessage": {
+      "additionalProperties": false,
+      "description": "One message of the conversation.",
+      "properties": {
+        "id": {
+          "default": "",
+          "type": "string"
+        },
+        "role": {
+          "default": "",
+          "description": "`user`, `assistant`, or `outside` for text that came from somewhere else.",
+          "type": "string"
+        },
+        "text": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ContextRead": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "description": "The most that the model takes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "messages": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ContextMessage"
+          },
+          "type": "array"
+        },
+        "tokens": {
+          "description": "The tokens of the last request.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "DescribedHook": {
+      "description": "A place where the program of an agent is asked.",
+      "enum": [
+        "tool_before",
+        "tool_after",
+        "model_before"
+      ],
+      "type": "string"
+    },
+    "DescribedTool": {
+      "description": "A command that runs in the program that described the agent.",
+      "properties": {
+        "about": {
+          "description": "What it is for, in one line for the list and the rest for its help.",
+          "type": "string"
+        },
+        "asks": {
+          "description": "Whether the user is asked before each call.",
+          "type": "boolean"
+        },
+        "input": {
+          "additionalProperties": true,
+          "default": {},
+          "description": "The JSON Schema of what it takes, which is an object.",
+          "type": "object"
+        },
+        "name": {
+          "description": "Its name in `bash`: `^[a-z][a-z0-9-]{1,31}$`.",
+          "type": "string"
+        },
+        "reads": {
+          "description": "Whether it changes nothing, so that nobody has to be asked about it and a read-only\nsession has it too.",
+          "type": "boolean"
+        },
+        "subtools": {
+          "description": "Its subcommands. With any, it takes nothing itself.",
+          "items": {
+            "$ref": "#/$defs/DescribedTool"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "about"
+      ],
+      "type": "object"
+    },
+    "Done": {
+      "additionalProperties": false,
+      "description": "It was done.",
+      "type": "object"
+    },
+    "FillPrompt": {
+      "additionalProperties": false,
+      "description": "Put text into the message field, for the owner to send.",
+      "properties": {
+        "call": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Happened": {
+      "description": "Something that happened in the session.",
+      "oneOf": [
+        {
+          "properties": {
+            "event": {
+              "const": "turn.started",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "turn.ended",
+              "type": "string"
+            },
+            "reason": {
+              "description": "`completed`, or why it did not get to its end.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The owner or somebody else sent a message.",
+          "properties": {
+            "event": {
+              "const": "message",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "session.ended",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "HookAnswer": {
+      "description": "What a hook of a program says.",
+      "oneOf": [
+        {
+          "description": "Go on as it is.",
+          "properties": {
+            "answer": {
+              "const": "continue",
+              "type": "string"
+            }
+          },
+          "required": [
+            "answer"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Go on with this line, or have the model read this text.",
+          "properties": {
+            "answer": {
+              "const": "change",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "answer",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Do not run the line, or end the run before the request.",
+          "properties": {
+            "answer": {
+              "const": "refuse",
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "answer",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "HookAt": {
+      "description": "Where a hook of a program is asked, and about what.",
+      "oneOf": [
+        {
+          "description": "Before a line of `bash` runs, and before anybody is asked about it.",
+          "properties": {
+            "about": {
+              "description": "What it does, in the model's words.",
+              "type": "string"
+            },
+            "line": {
+              "type": "string"
+            },
+            "point": {
+              "const": "tool_before",
+              "type": "string"
+            }
+          },
+          "required": [
+            "point",
+            "line",
+            "about"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "After it ran, and before the model reads what it printed.",
+          "properties": {
+            "exit_code": {
+              "description": "Absent for one that was stopped.",
+              "format": "int32",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "line": {
+              "description": "Empty when it is not known.",
+              "type": "string"
+            },
+            "point": {
+              "const": "tool_after",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "point",
+            "line",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Before a request goes to the model.",
+          "properties": {
+            "messages": {
+              "description": "How many messages the request has.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "description": "As `provider/model`.",
+              "type": "string"
+            },
+            "point": {
+              "const": "model_before",
+              "type": "string"
+            }
+          },
+          "required": [
+            "point",
+            "model",
+            "messages"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "JoinSession": {
+      "additionalProperties": false,
+      "description": "What a plugin adds. It is the first message of its program.",
+      "properties": {
+        "about": {
+          "default": "",
+          "description": "One line on what the plugin is for.",
+          "type": "string"
+        },
+        "commands": {
+          "default": [],
+          "description": "Slash commands of the owner.",
+          "items": {
+            "$ref": "#/$defs/OfferedCommand"
+          },
+          "type": "array"
+        },
+        "hooks": {
+          "default": [],
+          "description": "Where it wants to be asked.",
+          "items": {
+            "$ref": "#/$defs/DescribedHook"
+          },
+          "type": "array"
+        },
+        "prompt": {
+          "description": "What the model reads about it at the start of each session.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "protocol": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tools": {
+          "default": [],
+          "description": "Commands in the model's shell.",
+          "items": {
+            "$ref": "#/$defs/DescribedTool"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Joined": {
+      "additionalProperties": false,
+      "description": "The session is open.",
+      "properties": {
+        "servo": {
+          "default": "",
+          "description": "The version of Servo.",
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/JoinedSession",
+          "default": {
+            "cwd": "",
+            "id": ""
+          }
+        }
+      },
+      "type": "object"
+    },
+    "JoinedSession": {
+      "additionalProperties": false,
+      "description": "The session that a plugin is in.",
+      "properties": {
+        "cwd": {
+          "default": "",
+          "description": "The folder it works in.",
+          "type": "string"
+        },
+        "id": {
+          "default": "",
+          "type": "string"
+        },
+        "model": {
+          "description": "Its model at the start, as `provider/model`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "LineRan": {
+      "additionalProperties": false,
+      "properties": {
+        "cut": {
+          "default": false,
+          "description": "Whether it printed more than what is here.",
+          "type": "boolean"
+        },
+        "exit_code": {
+          "description": "Absent for one that was stopped.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "problem": {
+          "description": "Why it was stopped, or why it did not run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stderr": {
+          "default": "",
+          "type": "string"
+        },
+        "stdout": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Log": {
+      "additionalProperties": false,
+      "description": "Keep a line in the session that the owner reads.",
+      "properties": {
+        "hint": {
+          "description": "How to go on, for something that went wrong. It is a warning then.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ModelSaid": {
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "default": false,
+          "description": "Whether `text` is the whole answer.",
+          "type": "boolean"
+        },
+        "cost_micros": {
+          "description": "In millionths of a US dollar, when that is known.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "model": {
+          "default": "",
+          "type": "string"
+        },
+        "text": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OfferedCommand": {
+      "additionalProperties": false,
+      "description": "A slash command of the owner.",
+      "properties": {
+        "about": {
+          "default": "",
+          "description": "One line on what it does.",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "usage": {
+          "description": "The arguments that it takes, as `[branch]`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "OwnerSaid": {
+      "additionalProperties": false,
+      "properties": {
+        "answered": {
+          "default": false,
+          "description": "Whether there is an answer. The owner can decline, and nobody may be there.",
+          "type": "boolean"
+        },
+        "choices": {
+          "default": [],
+          "description": "What was chosen.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Pick": {
+      "additionalProperties": false,
+      "description": "Have the owner choose one of a list.",
+      "properties": {
+        "call": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PickRow"
+          },
+          "type": "array"
+        },
+        "title": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "PickRow": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Picked": {
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "description": "Which one, counted from 0. Absent when the owner went back.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ReadContext": {
+      "additionalProperties": false,
+      "description": "Read the conversation.",
+      "type": "object"
+    },
+    "ReadStore": {
+      "additionalProperties": false,
+      "description": "Read what the plugin kept under `key`.",
+      "properties": {
+        "key": {
+          "default": "",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/StoreScope",
+          "default": "session"
+        }
+      },
+      "type": "object"
+    },
+    "Rename": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "RunCommand": {
+      "description": "Run one command in the program of this client. Its arguments fit the schema.",
+      "properties": {
+        "arguments": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "call": {
+          "description": "What a [`CancelCommand`] names it by.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "command": {
+          "type": "string"
+        },
+        "subcommand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "call",
+        "command",
+        "arguments"
+      ],
+      "type": "object"
+    },
+    "RunHook": {
+      "description": "Ask the program of this client, where its agent has a hook.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/HookAt"
+        },
+        "call": {
+          "description": "What a [`CancelCommand`] names it by. Commands and hooks are counted together.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "subagent": {
+          "description": "Whether it is about an agent that the session started, and not about the session.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "call",
+        "at"
+      ],
+      "type": "object"
+    },
+    "RunLine": {
+      "additionalProperties": false,
+      "description": "Run a line for `bash` in the sandbox of the session, under the rules of the owner.",
+      "properties": {
+        "about": {
+          "default": "",
+          "description": "What it is for, which the owner reads when they are asked about it.",
+          "type": "string"
+        },
+        "input": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "default": "",
+          "type": "string"
+        },
+        "timeout_s": {
+          "description": "How long it may take. Without it, two minutes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "RunSlashCommand": {
+      "additionalProperties": false,
+      "description": "The owner ran a slash command.",
+      "properties": {
+        "args": {
+          "default": "",
+          "description": "What was typed after the name.",
+          "type": "string"
+        },
+        "call": {
+          "default": 0,
+          "description": "What the requests of `ui` that answer it name it by.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "SetStatus": {
+      "additionalProperties": false,
+      "description": "Show this while the session has nothing else to say, or nothing.",
+      "properties": {
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ShowPage": {
+      "additionalProperties": false,
+      "description": "Show a page of text until the owner closes it.",
+      "properties": {
+        "call": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "default": "",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ShowText": {
+      "additionalProperties": false,
+      "description": "Say something in answer to the slash command that runs, in Markdown.",
+      "properties": {
+        "call": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "StartAgent": {
+      "additionalProperties": false,
+      "description": "Start an agent, and go on while it works.",
+      "properties": {
+        "instructions": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "description": "What lists call it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "read_only": {
+          "default": false,
+          "type": "boolean"
+        },
+        "task": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "StartTurn": {
+      "additionalProperties": false,
+      "description": "Have the session take a turn, once what it does now is done. The model reads the text as\nthe plugin's, never as the owner's.",
+      "properties": {
+        "cause": {
+          "default": "",
+          "description": "What it is about, for the owner, as `a failed check`.",
+          "type": "string"
+        },
+        "text": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "StopAgent": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "StoreScope": {
+      "description": "Who shares what a plugin keeps.",
+      "oneOf": [
+        {
+          "enum": [
+            "session"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "project",
+          "description": "The sessions in the same project.",
+          "type": "string"
+        },
+        {
+          "const": "user",
+          "description": "All sessions of the owner.",
+          "type": "string"
+        }
+      ]
+    },
+    "Stored": {
+      "additionalProperties": false,
+      "properties": {
+        "value": true
+      },
+      "type": "object"
+    },
+    "TellAgent": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "default": "",
+          "type": "string"
+        },
+        "text": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "TellModel": {
+      "additionalProperties": false,
+      "description": "Have the model read this with the next turn, or before the next request of one that runs.",
+      "properties": {
+        "text": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "WaitForAgent": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "WriteStore": {
+      "additionalProperties": false,
+      "description": "Keep `value` under `key`, or drop what is there.",
+      "properties": {
+        "key": {
+          "default": "",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/StoreScope",
+          "default": "session"
+        },
+        "value": true
+      },
+      "type": "object"
+    }
+  },
+  "methods": {
+    "agents.send": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/TellAgent"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
+      }
+    },
+    "agents.start": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/StartAgent"
+      },
+      "reply": {
+        "$ref": "#/$defs/AgentStarted"
+      }
+    },
+    "agents.stop": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/StopAgent"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
+      }
+    },
+    "agents.wait": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/WaitForAgent"
+      },
+      "reply": {
+        "$ref": "#/$defs/AgentEnded"
+      }
+    },
+    "command.run": {
+      "from": "servo",
+      "params": {
+        "$ref": "#/$defs/RunSlashCommand"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
+      }
+    },
+    "event": {
+      "from": "servo",
+      "params": {
+        "$ref": "#/$defs/Happened"
+      }
+    },
+    "hook.run": {
+      "from": "servo",
+      "params": {
+        "$ref": "#/$defs/RunHook"
+      },
+      "reply": {
+        "$ref": "#/$defs/HookAnswer"
+      }
+    },
+    "join": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/JoinSession"
+      },
+      "reply": {
+        "$ref": "#/$defs/Joined"
+      }
+    },
+    "models.ask": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/AskModel"
+      },
+      "reply": {
+        "$ref": "#/$defs/ModelSaid"
+      }
+    },
+    "session.context": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/ReadContext"
+      },
+      "reply": {
+        "$ref": "#/$defs/ContextRead"
+      }
+    },
+    "session.log": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/Log"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
+      }
+    },
+    "session.rename": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/Rename"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
+      }
+    },
+    "session.send": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/StartTurn"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
+      }
+    },
+    "session.tell": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/TellModel"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
+      }
+    },
+    "shell.run": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/RunLine"
+      },
+      "reply": {
+        "$ref": "#/$defs/LineRan"
+      }
+    },
+    "status.set": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/SetStatus"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
+      }
+    },
+    "store.get": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/ReadStore"
+      },
+      "reply": {
+        "$ref": "#/$defs/Stored"
+      }
+    },
+    "store.set": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/WriteStore"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
+      }
+    },
+    "tool.run": {
+      "from": "servo",
+      "params": {
+        "$ref": "#/$defs/RunCommand"
+      },
+      "reply": {
+        "$ref": "#/$defs/CommandDone"
+      }
+    },
+    "ui.ask": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/AskOwner"
+      },
+      "reply": {
+        "$ref": "#/$defs/OwnerSaid"
+      }
+    },
+    "ui.fill": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/FillPrompt"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
+      }
+    },
+    "ui.page": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/ShowPage"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
+      }
+    },
+    "ui.pick": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/Pick"
+      },
+      "reply": {
+        "$ref": "#/$defs/Picked"
+      }
+    },
+    "ui.print": {
+      "from": "plugin",
+      "params": {
+        "$ref": "#/$defs/ShowText"
+      },
+      "reply": {
+        "$ref": "#/$defs/Done"
+      }
+    }
+  },
+  "protocol": 1
+}

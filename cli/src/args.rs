@@ -61,7 +61,7 @@ impl Line<'_> {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     /// Bare `servo`: the terminal frontend.
-    Tui(TerminalArgs),
+    Tui(Box<TerminalArgs>),
     Run(Box<RunArgs>),
     Session(SessionArgs),
     Secret(SecretArgs),
@@ -146,7 +146,7 @@ impl Invocation {
             return;
         }
         if browse {
-            self.command = Command::Tui(TerminalArgs::at_the_sessions());
+            self.command = Command::Tui(Box::new(TerminalArgs::at_the_sessions()));
             self.verb = &verbs::BARE;
         } else {
             self.command = Command::Session(SessionArgs::Ls {
@@ -208,9 +208,12 @@ fn paths_from_here(command: &mut Command) -> Result<(), Fail> {
             for path in args.files() {
                 absolute(path)?;
             }
+            for path in &mut args.plugins {
+                absolute(path)?;
+            }
         }
         Command::Tui(args) => {
-            for path in &mut args.attach {
+            for path in args.attach.iter_mut().chain(&mut args.plugins) {
                 absolute(path)?;
             }
         }
@@ -431,6 +434,11 @@ fn widening_flag(args: &RunArgs) -> Option<Fail> {
             "--simple is not available from a bash tool call",
             "drop the flag; a run keeps the plugins the user set",
         )),
+        // Its program runs outside the sandbox.
+        RunArgs { plugins, .. } if !plugins.is_empty() => Some(Fail::new(
+            "--plugin is not available from a bash tool call",
+            "drop the flag; only the user can add a plugin to a session",
+        )),
         RunArgs { trust: true, .. } => Some(Fail::new(
             "--trust is not available from a bash tool call",
             "only the user can trust a project, with servo trust grant",
@@ -519,7 +527,7 @@ pub(crate) enum SessionArgs {
     /// Find sessions by what was said in them.
     Search(SearchArgs),
     /// Bring a stored session back in the terminal, as `servo --resume` does.
-    Resume(TerminalArgs),
+    Resume(Box<TerminalArgs>),
     /// End the running sessions that `ids` name, or with `all` every one.
     Stop {
         ids: Vec<String>,
@@ -616,6 +624,8 @@ pub(crate) struct TerminalArgs {
     pub read_only: bool,
     /// `--simple`: start without what was added to servo.
     pub simple: bool,
+    /// `--plugin`, repeatable: the folders of plugins that are programs of their own.
+    pub plugins: Vec<PathBuf>,
     /// `-s`: open the list of sessions, and none of them yet.
     pub sessions: bool,
     /// Set up a provider, and open no session.
@@ -700,6 +710,7 @@ impl TerminalArgs {
             ("--agent", self.agent.is_some()),
             ("--read-only", self.read_only),
             ("--simple", self.simple),
+            ("--plugin", !self.plugins.is_empty()),
         ];
         if let Some((option, _)) = refused.iter().find(|(_, given)| *given) {
             return Err(Fail::new(
@@ -1291,6 +1302,8 @@ pub(crate) struct RunArgs {
     pub read_only: bool,
     /// `--simple`: start without what was added to servo.
     pub simple: bool,
+    /// `--plugin`, repeatable: the folders of plugins that are programs of their own.
+    pub plugins: Vec<PathBuf>,
     /// `--trust`: trust the project as it is, for this run alone.
     pub trust: bool,
     /// `--allow`, repeatable: commands that run without permission in this run.
@@ -1331,6 +1344,7 @@ impl RunArgs {
             fork: false,
             read_only: false,
             simple: false,
+            plugins: Vec::new(),
             trust: false,
             allow: Vec::new(),
             deny: Vec::new(),
@@ -1569,7 +1583,7 @@ pub(crate) fn parse_invocation(
                 }
             }
             terminal.check()?;
-            break (Command::Tui(terminal), &verbs::BARE);
+            break (Command::Tui(Box::new(terminal)), &verbs::BARE);
         };
         if let Some(option) = StartOption::of(&arg) {
             if let Some(named) = option.read(&mut parser, &mut terminal)? {
@@ -2661,6 +2675,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     args.agent = start.agent;
     args.read_only = start.read_only;
     args.simple = start.simple;
+    args.plugins = start.plugins;
     args.fork = start.fork;
     args.base = start.base;
     args.worktree = start.worktree;
@@ -2968,6 +2983,16 @@ fn agent_name(agent: &mut Option<String>, parser: &mut lexopt::Parser) -> Result
     Ok(())
 }
 
+/// Read the folder after `--plugin`.
+fn plugin_folder(parser: &mut lexopt::Parser) -> Result<PathBuf, Fail> {
+    parser.value().map(PathBuf::from).map_err(|_| {
+        Fail::new(
+            "--plugin takes a folder",
+            "pass the folder of a plugin, such as --plugin ./my-plugin",
+        )
+    })
+}
+
 /// Read the file after `--attach`.
 fn attached_file(parser: &mut lexopt::Parser) -> Result<PathBuf, Fail> {
     parser.value().map(PathBuf::from).map_err(|_| {
@@ -3200,7 +3225,7 @@ pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
     }
     terminal.resume = Some(resume.unwrap_or(Reopen::Latest));
     terminal.check()?;
-    Ok(Command::Session(SessionArgs::Resume(terminal)))
+    Ok(Command::Session(SessionArgs::Resume(Box::new(terminal))))
 }
 
 /// An option that starts a session. Bare `servo` and `servo session resume` take each of
@@ -3220,6 +3245,7 @@ enum StartOption {
     Attach,
     ReadOnly,
     Simple,
+    Plugin,
     Name,
     On,
 }
@@ -3240,6 +3266,7 @@ impl StartOption {
             Short('R') | Long("read-only") => Self::ReadOnly,
             Short('S') | Long("simple") => Self::Simple,
             Short('n') | Long("name") => Self::Name,
+            Long("plugin") => Self::Plugin,
             Long("on") => Self::On,
             _ => return None,
         })
@@ -3312,6 +3339,10 @@ impl StartOption {
             Self::Simple => {
                 terminal.simple = true;
                 ("--simple", "--simple")
+            }
+            Self::Plugin => {
+                terminal.plugins.push(plugin_folder(parser)?);
+                ("--plugin", "--plugin <folder>")
             }
         };
         Ok(Some(named))
@@ -4856,7 +4887,7 @@ fn hide_denied_commands(text: &str, topic: HelpTopic) -> String {
 }
 
 /// The options of bare `servo` that only a person can use.
-const ROOT_FOR_A_PERSON: [&str; 18] = [
+const ROOT_FOR_A_PERSON: [&str; 19] = [
     "-p",
     "-s",
     "-c",
@@ -4875,10 +4906,11 @@ const ROOT_FOR_A_PERSON: [&str; 18] = [
     "--name",
     "--read-only",
     "--simple",
+    "--plugin",
 ];
 
 /// The options of `servo run` that only a person can use.
-const RUN_FOR_A_PERSON: [&str; 11] = [
+const RUN_FOR_A_PERSON: [&str; 12] = [
     "--cwd",
     "--workflow",
     "--input",
@@ -4887,6 +4919,7 @@ const RUN_FOR_A_PERSON: [&str; 11] = [
     "--base",
     "--fork",
     "--simple",
+    "--plugin",
     "--trust",
     "--allow",
     "--detach",
@@ -5012,6 +5045,9 @@ Options:
   -S, --simple           With no command: start without skills, hooks, MCP servers,
                          instruction files, and agents, to see whether one of them
                          is the cause of a problem
+      --plugin <folder>  With no command: add the plugin in this folder to the
+                         session. Its program runs outside the sandbox;
+                         repeatable
   -h, --help             Show this text, or the one for a command
   -V, --version          Print the version and the build target
 
@@ -5393,6 +5429,9 @@ Options:
   -S, --simple          Run without skills, hooks, MCP servers, instruction files,
                         and agents, to see whether one of them is the cause of a
                         problem
+      --plugin <folder>
+                        Add the plugin in this folder to the run. Its program
+                        runs outside the sandbox. Repeatable
 
 The answer goes on stdout and progress on stderr. Commands refused for want of
 permission are listed on stderr at the end. Exits 0 when the turn completed, 1
@@ -5504,6 +5543,7 @@ Options:
   -R, --read-only         Let no command write to the project from now on
   -S, --simple            Continue without skills, hooks, MCP servers, instruction
                           files, and agents
+      --plugin <folder>   Add the plugin in this folder to the session; repeatable
   -b, --base <ref>        With --fork and --worktree: start the branch at this
                           branch, tag, or commit
       --on <machine>      Resume on another machine, reached over ssh

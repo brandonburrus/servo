@@ -4,7 +4,6 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::{ContextOp, ModelRef};
 
 /// Asserts that `value` is written as `wire` and read back unchanged.
 fn shaped<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T, wire: Value) {
@@ -20,47 +19,18 @@ fn session() -> SessionId {
 fn the_method_names_are_pinned() {
     assert_eq!(
         [
-            METHOD_SESSION_CONTEXT,
-            METHOD_SESSION_CONTEXT_TEXT,
-            METHOD_SESSION_EDIT_CONTEXT,
             METHOD_SESSION_WARN,
             METHOD_UI_WARN,
             METHOD_UI_SUBMIT,
             METHOD_UI_ASK,
             METHOD_UI_PICK,
-            METHOD_HOOK_CALL,
         ],
-        [
-            "session.context",
-            "session.context_text",
-            "session.edit_context",
-            "session.warn",
-            "ui.warn",
-            "ui.submit",
-            "ui.ask",
-            "ui.pick",
-            "hook.call",
-        ]
+        ["session.warn", "ui.warn", "ui.submit", "ui.ask", "ui.pick",]
     );
 }
 
 #[test]
-fn session_operations_name_their_session_and_arguments() {
-    shaped(
-        &SessionContextParams::new(session()),
-        json!({"session_id": "sess_1"}),
-    );
-    shaped(
-        &ContextTextParams::new(session(), vec![MsgId::new("m1")]),
-        json!({"session_id": "sess_1", "msg_ids": ["m1"]}),
-    );
-    shaped(
-        &EditContextParams::new(
-            session(),
-            ContextEdit::new(ContextOp::Drop, vec![MsgId::new("m1")], None),
-        ),
-        json!({"session_id": "sess_1", "edit": {"op": "drop", "msg_ids": ["m1"]}}),
-    );
+fn a_warning_names_its_session() {
     shaped(
         &WarnParams::new(session(), "careful", "check the config"),
         json!({"session_id": "sess_1", "message": "careful", "hint": "check the config"}),
@@ -88,48 +58,7 @@ fn surface_operations_name_their_session_and_arguments() {
 }
 
 #[test]
-fn a_hook_call_carries_the_point_the_event_and_the_session_view() {
-    let view = SessionView {
-        model: Some(ModelRef {
-            provider: "anthropic".to_owned(),
-            model: "claude".to_owned(),
-        }),
-        ..SessionView::default()
-    };
-
-    shaped(
-        &HookCallParams::new(
-            session(),
-            HookPoint::ToolBefore,
-            json!({"command": "ls"}),
-            view,
-        ),
-        json!({
-            "session_id": "sess_1",
-            "point": "tool_before",
-            "event": {"command": "ls"},
-            "view": {
-                "model": {"provider": "anthropic", "model": "claude"},
-                "api": null,
-                "context_window": null,
-                "last_usage": null,
-                "depth": 0,
-            },
-        }),
-    );
-}
-
-#[test]
 fn each_result_has_its_wire_shape() {
-    let context = serde_json::to_value(ContextInfo::default()).unwrap();
-    shaped(
-        &ContextResult::new(ContextInfo::default()),
-        json!({ "context": context }),
-    );
-    shaped(
-        &ContextTextResult::new("what was said"),
-        json!({"text": "what was said"}),
-    );
     shaped(&AskResult::new("yes"), json!({"answer": "yes"}));
     shaped(&PickResult::new(Some(2)), json!({"index": 2}));
     shaped(&EmptyResult::new(), json!({}));
@@ -142,16 +71,6 @@ fn params_without_a_session_are_refused() {
     let error = serde_json::from_value::<WarnParams>(wire).unwrap_err();
 
     assert!(error.to_string().contains("session_id"), "{error}");
-}
-
-#[test]
-fn a_hook_point_this_host_does_not_know_is_refused() {
-    let wire =
-        json!({"session_id": "sess_1", "point": "tool_during", "event": {}, "view": {"depth": 0}});
-
-    let error = serde_json::from_value::<HookCallParams>(wire).unwrap_err();
-
-    assert!(error.to_string().contains("tool_during"), "{error}");
 }
 
 #[test]

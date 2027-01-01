@@ -2872,6 +2872,11 @@ export interface DescribedTool {
   input?: { [key: string]: JsonValue };
   /** Its name in `bash`: `^[a-z][a-z0-9-]{1,31}$`. */
   name: string;
+  /**
+   * Whether it changes nothing, so that nobody has to be asked about it and a read-only
+   * session has it too.
+   */
+  reads?: boolean;
   /** Its subcommands. With any, it takes nothing itself. */
   subtools?: DescribedTool[];
 }

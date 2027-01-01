@@ -121,6 +121,7 @@ pub(crate) const NAME: Flag = always(&["--name", "-n"], Value::Text);
 pub(crate) const FROM: Flag = always(&["--from", "-F"], Value::Text);
 pub(crate) const READ_ONLY: Flag = switch(&["--read-only", "-R"]);
 pub(crate) const SIMPLE: Flag = switch(&["--simple", "-S"]);
+pub(crate) const PLUGIN: Flag = always(&["--plugin"], Value::File);
 pub(crate) const PERMISSIONS: Flag = always(&["--permissions", "-P"], PERMISSION_MODE);
 pub(crate) const PROMPT: Flag = always(&["--prompt", "-p"], Value::Text);
 pub(crate) const SCOPE: Flag = always(&["--scope", "-s"], Value::OneOf(&["user", "project"]));
