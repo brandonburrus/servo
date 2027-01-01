@@ -4,6 +4,7 @@
 //! is on a list of its description, so that a plugin or a command that a later version brings is
 //! not in it by itself.
 
+mod hooks;
 pub(crate) mod shell;
 mod tools;
 
@@ -254,6 +255,14 @@ pub(crate) fn check(agent: &DescribedAgent) -> Result<(), Fail> {
         );
         return Err(refused(problem));
     }
+    let has = |name: &String| {
+        agent.tools.iter().any(|tool| tool.name == *name)
+            || commands.iter().any(|(command, _)| command == name)
+            || name.starts_with(SERVER) && !agent.mcp_servers.is_empty()
+    };
+    if let Some(name) = agent.only_below.iter().find(|name| !has(name)) {
+        return Err(refused(format!("there is no command {name} to give away")));
+    }
     settings(agent).map(drop)
 }
 
@@ -393,7 +402,7 @@ pub(crate) fn secrets(agent: &GivenAgent) -> Option<String> {
     }
 }
 
-/// The plugin with the commands that only such a session has.
+/// The plugin with the commands and the hooks that only such a session has.
 pub(crate) fn plugin(agent: &GivenAgent) -> Arc<dyn Plugin> {
     Arc::new(tools::Tools(agent.clone()))
 }
@@ -403,6 +412,7 @@ pub(crate) fn plugin(agent: &GivenAgent) -> Arc<dyn Plugin> {
 pub(crate) struct Offered {
     pub(crate) instructions: String,
     names: BTreeSet<String>,
+    only_below: BTreeSet<String>,
     has_servers: bool,
     unsandboxed: bool,
     read_only: bool,
@@ -417,6 +427,7 @@ impl Offered {
         Self {
             instructions: agent.instructions.clone(),
             names: names.chain(tools).collect(),
+            only_below: agent.only_below.iter().cloned().collect(),
             has_servers: !agent.mcp_servers.is_empty(),
             unsandboxed: agent.shell.unsandboxed,
             read_only: agent.shell.read_only,
@@ -425,6 +436,15 @@ impl Offered {
 
     /// Whether the command `name` is on its list.
     pub(crate) fn has(&self, name: &str) -> bool {
+        self.is_described(name) && !self.only_below.contains(name)
+    }
+
+    /// Whether only the agents below it have the command `name`.
+    pub(crate) fn has_below(&self, name: &str) -> bool {
+        self.is_described(name) && self.only_below.contains(name)
+    }
+
+    fn is_described(&self, name: &str) -> bool {
         self.names.contains(name) || self.has_servers && name.starts_with(SERVER)
     }
 

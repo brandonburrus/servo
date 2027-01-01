@@ -14,11 +14,11 @@ use servo_agent_protocol::rpc::DescribedShell;
 /// program that does more than read: give the agent an
 /// [`on_permission`](super::Agent::on_permission) handler, or let everything run with
 /// [`permissions`](super::Agent::permissions).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shell {
     /// The folder as it was named, which has to be there once a session is opened.
     workspace: Option<PathBuf>,
-    read_only: bool,
+    pub(super) read_only: bool,
     allow_hosts: Vec<String>,
     pub(super) unsandboxed: bool,
 }
@@ -73,6 +73,15 @@ impl Shell {
     pub fn unsandboxed(mut self) -> Self {
         self.unsandboxed = true;
         self
+    }
+
+    /// Whether it is `above`, or that one without writing.
+    pub(super) fn is_within(&self, above: &Self) -> bool {
+        let same = Self {
+            read_only: self.read_only,
+            ..above.clone()
+        };
+        *self == same && (self.read_only || !above.read_only)
     }
 
     /// What Servo is told of it.

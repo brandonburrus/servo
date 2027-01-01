@@ -3,20 +3,30 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use servo_agent_plugin_sdk::protocol::connection::{CancelCommand, CommandDone, RunCommand};
+use servo_agent_plugin_sdk::protocol::connection::{
+    CancelCommand, CommandDone, HookAnswer, RunCommand, RunHook,
+};
 use servo_agent_plugin_sdk::{
     CommandProgram, EmptyResult, Error, FrontendHost, ProgramAttached, Result,
 };
 
 use super::link::{Link, Unanswered};
 
+fn why(unanswered: Unanswered) -> Error {
+    match unanswered {
+        Unanswered::Left => Error::Other("the program of this agent ended".to_owned()),
+        Unanswered::Refused(error) => error,
+    }
+}
+
 #[async_trait]
 impl CommandProgram for Link {
     async fn run(&self, run: RunCommand) -> Result<CommandDone> {
-        self.ask(&run).await.map_err(|unanswered| match unanswered {
-            Unanswered::Left => Error::Other("the program with this command ended".to_owned()),
-            Unanswered::Refused(error) => error,
-        })
+        self.ask(&run).await.map_err(why)
+    }
+
+    async fn hook(&self, run: RunHook) -> Result<HookAnswer> {
+        self.ask(&run).await.map_err(why)
     }
 
     fn cancel(&self, call: u64) {

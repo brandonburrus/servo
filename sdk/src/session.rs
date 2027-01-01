@@ -1,8 +1,6 @@
 //! One conversation with an agent.
 
 use std::collections::BTreeMap;
-use std::fmt;
-use std::marker::PhantomData;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
@@ -20,12 +18,14 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::error::{Error, Result};
+use super::hooks::{Hooks, RunEnd};
 use super::options::{Decision, Handlers, Limits, OnQuestion, Permission, Question};
 use super::program::Program;
+use super::result::{RunResult, Spent, Usage};
 use super::tool::{self, Context, Tool};
 use servo_agent_protocol::connection::{
     Answer as Answered, Call as Calls, CancelCommand, Interrupt, MessageBody, OfferCommands, Open,
-    RunCommand, SendInput, Tell as _,
+    ReadSpending, RunCommand, RunHook, SendInput, Tell as _,
 };
 use servo_agent_protocol::rpc::{CloseSession, IN_SESSION};
 use servo_agent_protocol::{
@@ -46,6 +46,8 @@ pub(super) enum Heard {
     Event(Box<EventPayload>),
     /// Run a tool, and answer the call with this number.
     Run(Value, RunCommand),
+    /// Ask a hook, and answer the call with this number.
+    Hook(Value, RunHook),
     Cancel(u64),
     /// It is over.
     Ended(Option<Warning>),
@@ -63,6 +65,9 @@ impl Heard {
         }
         if method == RunCommand::METHOD {
             return Some(Self::Run(id?.clone(), serde_json::from_str(params).ok()?));
+        }
+        if method == RunHook::METHOD {
+            return Some(Self::Hook(id?.clone(), serde_json::from_str(params).ok()?));
         }
         if method == CancelCommand::METHOD {
             let cancel: CancelCommand = serde_json::from_str(params).ok()?;
@@ -119,23 +124,22 @@ struct Turns {
 #[derive(Debug)]
 enum Said {
     Event(Event),
-    /// The text of a whole reply. The last one is the answer.
-    Reply(String),
-    /// Why a request failed.
-    Problem(String),
-    Over(std::result::Result<Option<AnswerResult>, Stopped>),
+    Over(Result<Finished>),
     /// The message was refused, so no run began.
     Unsent,
 }
 
-/// How a run ended that did not get to its end.
+/// A run that got to its end.
 #[derive(Debug)]
-struct Stopped {
-    reason: TurnReason,
-    by: Option<StoppedBy>,
+struct Finished {
+    /// The text of the last reply.
+    text: String,
+    /// What came of the shape that was asked for.
+    result: Option<AnswerResult>,
+    usage: Usage,
 }
 
-/// Something that happens during a [`Run`].
+/// Something that happens during a run, from [`RunStream::next`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Event {
@@ -163,25 +167,14 @@ pub enum Event {
     Again,
 }
 
-/// What the model answered at the end of a run.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Answer {
-    /// Its text.
-    pub text: String,
-}
-
-impl fmt::Display for Answer {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.text)
-    }
-}
-
 /// What a session is opened with, beside its description.
 pub(super) struct With {
     pub(super) limits: Limits,
     pub(super) tools: Arc<[Tool]>,
     pub(super) handlers: Handlers,
+    pub(super) hooks: Hooks,
+    /// Whether it went on before.
+    pub(super) is_resumed: bool,
     pub(super) context: Option<Context>,
 }
 
@@ -213,20 +206,27 @@ impl Session {
             at: Arc::clone(&at),
             tell: tell.downgrade(),
         };
-        let serving = Serving {
+        let is_resumed = with.is_resumed;
+        let mut serving = Serving {
             program: Arc::downgrade(&at.program),
             handle: at.handle.clone(),
             with,
             running: Arc::default(),
             asking: Mutex::default(),
             tell,
+            answer: String::new(),
+            problem: None,
+            spent: Spent::default(),
         };
-        tokio::spawn(serving.serve(heard));
         at.program
             .call_in(&at.handle, &OfferCommands::default())
             .await?;
         // From here on its events are heard.
         at.program.call_in(&at.handle, &Open::default()).await?;
+        if is_resumed {
+            serving.spent = serving.spending().await.unwrap_or_default();
+        }
+        tokio::spawn(serving.serve(heard));
         Ok(session)
     }
 
@@ -236,16 +236,16 @@ impl Session {
         &self.id
     }
 
-    /// Say `text`, and wait for the answer. Only one message is answered at a time, so this
-    /// waits for one that is being answered.
+    /// Say `text`, and wait for the result. Only one message is answered at a time, so this waits
+    /// for one that is being answered.
     ///
     /// Dropping this before it is done interrupts it.
     ///
     /// # Errors
     ///
     /// When there is no answer, with why.
-    pub async fn ask(&self, text: impl Into<String>) -> Result<Answer> {
-        self.start(text).await?.answer().await
+    pub async fn run(&self, text: impl Into<String>) -> Result<RunResult> {
+        self.stream(text).await?.result().await
     }
 
     /// Say `text`, and wait for an answer that has the shape of `T`.
@@ -256,28 +256,34 @@ impl Session {
     /// # Errors
     ///
     /// When there is no answer, or it does not fit.
-    pub async fn ask_for<T>(&self, text: impl Into<String>) -> Result<T>
+    pub async fn run_as<T>(&self, text: impl Into<String>) -> Result<RunResult<T>>
     where
         T: DeserializeOwned + JsonSchema,
     {
         let schema = strict(plain(tool::schema_of::<T>()));
-        let typed = Typed::<T>(
-            self.begin_run(text.into(), Some(schema)).await?,
-            PhantomData,
-        );
-        typed.answer().await
+        let mut run = self.begin_run(text.into(), Some(schema)).await?;
+        let finished = run.finish().await?;
+        Ok(RunResult {
+            output: typed(finished.text, finished.result)?,
+            usage: finished.usage,
+            session: self.id.clone(),
+        })
     }
 
-    /// Say `text`, and hear what happens until the answer is there.
+    /// Say `text`, and hear what happens until the result is there.
     ///
     /// # Errors
     ///
     /// When it cannot be said.
-    pub async fn start(&self, text: impl Into<String>) -> Result<Run> {
+    pub async fn stream(&self, text: impl Into<String>) -> Result<RunStream> {
         self.begin_run(text.into(), None).await
     }
 
-    async fn begin_run(&self, text: String, schema: Option<Map<String, Value>>) -> Result<Run> {
+    async fn begin_run(
+        &self,
+        text: String,
+        schema: Option<Map<String, Value>>,
+    ) -> Result<RunStream> {
         let mut turns = Arc::clone(&self.turns).lock_owned().await;
         // One that was dropped was interrupted, and is over in a moment.
         while turns.at_work {
@@ -308,11 +314,10 @@ impl Session {
         };
         // In a task, because whoever comes next has to know whether a run began.
         turns.sending = Some(tokio::spawn(sending.send(answer)));
-        let mut run = Run {
+        let mut run = RunStream {
             at: Arc::clone(&self.at),
+            id: self.id.clone(),
             turns: Some(turns),
-            answer: String::new(),
-            problem: None,
             ended: None,
         };
         if let Err(error) = answered.await.unwrap_or_else(|_| Err(self.at.gone())) {
@@ -430,34 +435,29 @@ impl Sending {
 
 /// A message that is being answered. Dropping it before its end interrupts it.
 #[derive(Debug)]
-pub struct Run {
+pub struct RunStream {
     at: Arc<At>,
+    id: SessionId,
     /// What the session says, until this is over. Then the next one can have it.
     turns: Option<OwnedMutexGuard<Turns>>,
-    /// The text of the last whole reply.
-    answer: String,
-    problem: Option<String>,
-    ended: Option<Result<Option<AnswerResult>>>,
+    ended: Option<Result<Finished>>,
 }
 
-impl Run {
-    /// What happens next, or nothing once the answer is there.
+impl RunStream {
+    /// What happens next, or nothing once the result is there.
     ///
     /// Dropping this before it is done loses nothing, so it can be one branch of a `select!`.
     pub async fn next(&mut self) -> Option<Event> {
         while let Some(turns) = &mut self.turns {
             match turns.said.recv().await {
                 Some(Said::Event(event)) => return Some(event),
-                Some(Said::Reply(text)) => self.answer = text,
-                Some(Said::Problem(why)) => self.problem = Some(why),
                 Some(Said::Over(how)) => {
                     self.is_over();
-                    self.ended = Some(how.map_err(|how| self.why(how)));
+                    self.ended = Some(how);
                 }
                 None | Some(Said::Unsent) => {
                     self.is_over();
-                    let why = self.problem.take().map(Error::Gone);
-                    self.ended = Some(Err(why.unwrap_or_else(|| self.at.gone())));
+                    self.ended = Some(Err(self.at.gone()));
                 }
             }
         }
@@ -470,15 +470,17 @@ impl Run {
         }
     }
 
-    /// Wait for the answer.
+    /// Wait for the result.
     ///
     /// # Errors
     ///
-    /// When there is none, with why.
-    pub async fn answer(mut self) -> Result<Answer> {
-        self.finish().await?;
-        Ok(Answer {
-            text: std::mem::take(&mut self.answer),
+    /// When there is no answer, with why.
+    pub async fn result(mut self) -> Result<RunResult> {
+        let finished = self.finish().await?;
+        Ok(RunResult {
+            output: finished.text,
+            usage: finished.usage,
+            session: self.id.clone(),
         })
     }
 
@@ -490,28 +492,13 @@ impl Run {
         }
     }
 
-    async fn finish(&mut self) -> Result<Option<AnswerResult>> {
+    async fn finish(&mut self) -> Result<Finished> {
         while self.next().await.is_some() {}
         self.ended.take().unwrap_or_else(|| Err(self.at.gone()))
     }
-
-    fn why(&mut self, stopped: Stopped) -> Error {
-        let limit = StopKind::LIMIT;
-        match (stopped.reason, stopped.by) {
-            (TurnReason::Interrupted, _) => Error::Interrupted,
-            (_, Some(by)) if by.kind.as_ref().is_some_and(|kind| kind.as_str() == limit) => {
-                Error::Limit(by.reason)
-            }
-            (_, Some(by)) => Error::Failed(by.reason),
-            (_, None) => {
-                let why = self.problem.take();
-                Error::Failed(why.unwrap_or_else(|| "the model gave no answer".to_owned()))
-            }
-        }
-    }
 }
 
-impl Drop for Run {
+impl Drop for RunStream {
     fn drop(&mut self) {
         if self.turns.is_some() {
             self.at.interrupt();
@@ -519,29 +506,39 @@ impl Drop for Run {
     }
 }
 
-/// A run whose answer is a `T`.
-struct Typed<T>(Run, PhantomData<T>);
+/// The `T` that an answer is, whose whole text is `text`.
+fn typed<T: DeserializeOwned>(text: String, result: Option<AnswerResult>) -> Result<T> {
+    let Some(result) = result else {
+        return Err(Error::Failed("the answer was not checked".to_owned()));
+    };
+    let Some(value) = result.value.filter(|_| result.valid) else {
+        return Err(Error::Misfit {
+            answer: result.answer.unwrap_or(text),
+            errors: result.errors,
+        });
+    };
+    serde_json::from_value(value).map_err(|error| Error::Misfit {
+        answer: text,
+        errors: vec![servo_agent_protocol::AnswerError::new(
+            "",
+            error.to_string(),
+        )],
+    })
+}
 
-impl<T: DeserializeOwned> Typed<T> {
-    async fn answer(mut self) -> Result<T> {
-        let result = self.0.finish().await?;
-        let answer = std::mem::take(&mut self.0.answer);
-        let Some(result) = result else {
-            return Err(Error::Failed("the answer was not checked".to_owned()));
-        };
-        let Some(value) = result.value.filter(|_| result.valid) else {
-            return Err(Error::Misfit {
-                answer: result.answer.unwrap_or(answer),
-                errors: result.errors,
-            });
-        };
-        serde_json::from_value(value).map_err(|error| Error::Misfit {
-            answer,
-            errors: vec![servo_agent_protocol::AnswerError::new(
-                "",
-                error.to_string(),
-            )],
-        })
+/// Why a run has no answer that ended for `reason`, where `problem` is the last that was heard to
+/// go wrong.
+fn why(reason: TurnReason, by: Option<StoppedBy>, problem: Option<String>) -> Error {
+    let limit = StopKind::LIMIT;
+    match (reason, by) {
+        (TurnReason::Interrupted, _) => Error::Interrupted,
+        (_, Some(by)) if by.kind.as_ref().is_some_and(|kind| kind.as_str() == limit) => {
+            Error::Limit(by.reason)
+        }
+        (_, Some(by)) => Error::Failed(by.reason),
+        (_, None) => {
+            Error::Failed(problem.unwrap_or_else(|| "the model gave no answer".to_owned()))
+        }
     }
 }
 
@@ -738,22 +735,30 @@ struct Serving {
     /// What ends the handler of each question that is up, by the ID of the question.
     asking: Mutex<BTreeMap<String, AbortHandle>>,
     tell: mpsc::UnboundedSender<Said>,
+    /// The text of the last whole reply of this run.
+    answer: String,
+    /// The last thing that went wrong in this run.
+    problem: Option<String>,
+    /// What the session had used when the last run ended.
+    spent: Spent,
 }
 
 impl Serving {
-    async fn serve(self, mut heard: mpsc::UnboundedReceiver<Heard>) {
+    async fn serve(mut self, mut heard: mpsc::UnboundedReceiver<Heard>) {
         while let Some(heard) = heard.recv().await {
             match heard {
-                Heard::Event(event) => self.event(*event),
+                Heard::Event(event) => self.event(*event).await,
                 Heard::Run(id, asked) => self.run(id, asked),
+                Heard::Hook(id, asked) => self.hook(id, asked),
                 Heard::Cancel(call) => {
                     if let Some(cancel) = self.running().get(&call) {
                         cancel.cancel();
                     }
                 }
                 Heard::Ended(problem) => {
+                    let problem = problem.map(|it| it.message).or(self.problem.take());
                     if let Some(problem) = problem {
-                        let _ = self.tell.send(Said::Problem(problem.message));
+                        let _ = self.tell.send(Said::Over(Err(Error::Gone(problem))));
                     }
                     break;
                 }
@@ -789,6 +794,58 @@ impl Serving {
         });
     }
 
+    /// Ask a hook, until it is cancelled.
+    fn hook(&self, id: Value, asked: RunHook) {
+        let (number, cancel) = (asked.call, CancellationToken::new());
+        self.running().insert(number, cancel.clone());
+        let (hooks, context) = (self.with.hooks.clone(), self.with.context.clone());
+        let (program, running) = (self.program.clone(), Arc::clone(&self.running));
+        tokio::spawn(async move {
+            let answer = outcome(async move { hooks.answer(asked, context).await });
+            let answer = tokio::select! {
+                answer = answer => answer.flatten(),
+                () = cancel.cancelled() => None,
+            };
+            let mut running = running.lock().unwrap_or_else(PoisonError::into_inner);
+            running.remove(&number);
+            match (program.upgrade(), answer) {
+                (Some(program), Some(answer)) => program.answer(&id, json!(answer)),
+                (Some(program), None) => program.refuse(&id, "the hook failed"),
+                (None, _) => {}
+            }
+        });
+    }
+
+    /// What the session and all below it used so far, when that is known.
+    async fn spending(&self) -> Option<Spent> {
+        let program = self.program.upgrade()?;
+        let all = ReadSpending::default();
+        let spent = program.call_in(&self.handle, &all).await.ok()?;
+        Some(Spent::of(&spent.report?))
+    }
+
+    /// The run is over. Say so once the program knows what it used, and its hook is done.
+    async fn ends(&mut self, how: Result<Option<AnswerResult>>) {
+        self.asks_nothing();
+        let text = std::mem::take(&mut self.answer);
+        self.problem = None;
+        let now = self.spending().await.unwrap_or(self.spent);
+        let usage = now.since(std::mem::replace(&mut self.spent, now));
+        let output = match &how {
+            Ok(_) => Ok(text.clone()),
+            Err(error) => Err(error.clone()),
+        };
+        let (hooks, context) = (self.with.hooks.clone(), self.with.context.clone());
+        let at = RunEnd::new(output, usage, context);
+        // One that panics is over too.
+        let _ = outcome(async move { hooks.ended(at).await }).await;
+        let _ = self.tell.send(Said::Over(how.map(|result| Finished {
+            text,
+            result,
+            usage,
+        })));
+    }
+
     /// Nothing that was asked is waited for any more.
     fn asks_nothing(&self) {
         let asking = std::mem::take(&mut *self.asking());
@@ -806,7 +863,7 @@ impl Serving {
         }
     }
 
-    fn event(&self, event: EventPayload) {
+    async fn event(&mut self, event: EventPayload) {
         match event {
             EventPayload::PermissionResolved { permission_id, .. } => {
                 self.is_settled(permission_id.as_str());
@@ -822,14 +879,14 @@ impl Serving {
             }
             EventPayload::ModelRetry { .. } => self.tells(Some(Event::Again)),
             EventPayload::ModelError { message, .. } => {
-                let _ = self.tell.send(Said::Problem(message));
+                self.problem = Some(message);
             }
             EventPayload::ModelResponse { blocks, .. } => {
                 let texts = blocks.into_iter().filter_map(|block| match block {
                     AssistantBlock::Text(block) => Some(block.text),
                     _ => None,
                 });
-                let _ = self.tell.send(Said::Reply(texts.collect()));
+                self.answer = texts.collect();
             }
             EventPayload::ToolStarted {
                 command,
@@ -849,15 +906,12 @@ impl Serving {
                 result,
                 ..
             } => {
-                self.asks_nothing();
+                let problem = self.problem.take();
                 let how = match reason {
                     TurnReason::Completed => Ok(result),
-                    reason => Err(Stopped {
-                        reason,
-                        by: stopped_by,
-                    }),
+                    reason => Err(why(reason, stopped_by, problem)),
                 };
-                let _ = self.tell.send(Said::Over(how));
+                self.ends(how).await;
             }
             asks => self.asks(asks),
         }

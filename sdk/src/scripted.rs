@@ -7,10 +7,11 @@ use std::time::Duration;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use servo_agent_protocol::connection::Sent;
+use servo_agent_protocol::connection::{Sent, Spent};
 use servo_agent_protocol::rpc::{Need, OpenedSession, Opening, Welcome};
 use servo_agent_protocol::{
-    AnswerResult, AssistantBlock, FinishReason, Moment, PermissionCause, StopKind, StoppedBy,
+    AnswerResult, AssistantBlock, FinishReason, Moment, PermissionCause, SpendingEntry,
+    SpendingReport, StopKind, StoppedBy,
 };
 use tokio::io::AsyncWriteExt as _;
 use tokio::sync::{Notify, mpsc};
@@ -78,6 +79,13 @@ fn result_of(method: &str) -> Value {
         }
         "session.open" => json!(Moment::default()),
         "session.send" => json!(Sent::new("t1".into())),
+        "session.spending" => {
+            let mut entry = SpendingEntry::new(SessionId::new("s1"), "mock/one").with_requests(3);
+            entry.usage.output_tokens = 5;
+            let mut report = SpendingReport::default();
+            report.entries = vec![entry];
+            json!(Spent::new(Some(report)))
+        }
         _ => json!({}),
     }
 }
@@ -136,12 +144,13 @@ fn done() -> Step {
 }
 
 fn shop() -> Agent {
-    Agent::new("mock/one")
+    Agent::new("shop")
+        .model("mock/one")
         .instructions("You help.")
         .api_key("secret")
 }
 
-async fn soon<T>(work: impl Future<Output = T>) -> T {
+async fn soon<T>(work: impl IntoFuture<Output = T>) -> T {
     let done = tokio::time::timeout(Duration::from_secs(20), work).await;
     done.expect("it takes too long")
 }
@@ -193,7 +202,7 @@ async fn a_run_says_what_happens_and_then_its_answer() {
         done(),
     ];
     let (agent, told) = played(shop(), vec![script]);
-    let mut run = soon(agent.start("hi")).await.expect("it starts");
+    let mut run = soon(agent.stream("hi")).await.expect("it starts");
     let mut events = Vec::new();
     while let Some(event) = soon(run.next()).await {
         events.push(event);
@@ -214,7 +223,7 @@ async fn a_run_says_what_happens_and_then_its_answer() {
             },
         ]
     );
-    let answer = soon(run.answer()).await.expect("an answer");
+    let answer = soon(run.result()).await.expect("an answer");
     assert_eq!(answer.to_string(), "Hello.");
     let opened = told.lock().expect("unlocked")[0].clone();
     assert_eq!(opened["params"]["agent"]["model"], "mock/one");
@@ -248,7 +257,7 @@ async fn why_there_is_no_answer_is_an_error_of_its_kind() {
         Error::Failed("no such key".to_owned()),
         Error::Failed("the model gave no answer".to_owned()),
     ] {
-        let ended = soon(session.ask("go")).await;
+        let ended = soon(session.run("go")).await;
         assert_eq!(ended.expect_err("no answer"), wanted);
     }
     soon(session.interrupt()).await.expect("it is there");
@@ -265,17 +274,17 @@ async fn an_answer_in_a_shape_is_read_or_refused_with_why() {
         .map(|result| vec![replies("a mood"), ends("completed", None, result)]);
     let (agent, told) = played(shop(), scripts.collect());
     let session = soon(agent.session()).await.expect("it opens");
-    let mood = soon(session.ask_for::<Mood>("how?")).await;
-    assert_eq!(mood, Ok(Mood { happy: true }));
+    let mood = soon(session.run_as::<Mood>("how?")).await;
+    assert_eq!(mood.expect("a mood").output, Mood { happy: true });
     for wanted in ["a mood", "so so"] {
-        let error = soon(session.ask_for::<Mood>("how?")).await;
+        let error = soon(session.run_as::<Mood>("how?")).await;
         let error = error.expect_err("it does not fit");
         assert!(
             matches!(&error, Error::Misfit { answer, errors } if answer == wanted && errors.len() == 1),
             "{error:?}"
         );
     }
-    let unchecked = soon(session.ask_for::<Mood>("how?")).await;
+    let unchecked = soon(session.run_as::<Mood>("how?")).await;
     assert!(matches!(unchecked, Err(Error::Failed(_))));
     let told = told.lock().expect("unlocked");
     let sent = told.iter().find(|said| said["method"] == "session.send");
@@ -311,8 +320,10 @@ async fn tools_run_here_with_the_context_and_stop_when_they_are_cancelled() {
         done(),
     ];
     let (agent, told) = played(agent, vec![script]);
-    let session = soon(agent.session_with(7_u32)).await.expect("it opens");
-    soon(session.ask("go")).await.expect("an answer");
+    let session = soon(agent.session().context(7_u32))
+        .await
+        .expect("it opens");
+    soon(session.run("go")).await.expect("an answer");
     soon(waits.notified()).await;
     let answers = answers(&told);
     assert_eq!(answers[0]["result"]["text"], "7");
@@ -386,9 +397,11 @@ async fn whoever_has_a_handler_is_asked_and_everything_else_is_refused() {
         (shop(), ["deny", "unavailable", "unavailable", "deny"]),
     ] {
         let (agent, told) = played(agent, all());
-        let session = soon(agent.session_with(7_u32)).await.expect("it opens");
+        let session = soon(agent.session().context(7_u32))
+            .await
+            .expect("it opens");
         for wanted in wanted {
-            soon(session.ask("go")).await.expect("an answer");
+            soon(session.run("go")).await.expect("an answer");
             let answer = answer_to_a_question(&told).to_string();
             assert!(answer.contains(wanted), "{wanted}: {answer}");
         }
@@ -437,13 +450,13 @@ async fn a_handler_is_dropped_with_its_question_and_one_that_panics_says_no() {
     ];
     let (agent, told) = played(agent, scripts);
     let session = soon(agent.session()).await.expect("it opens");
-    let run = soon(session.start("go")).await.expect("it starts");
+    let run = soon(session.stream("go")).await.expect("it starts");
     soon(began.notified()).await;
     // Here it only tells the script to go on.
     run.interrupt();
-    soon(run.answer()).await.expect("an answer");
+    soon(run.result()).await.expect("an answer");
     soon(gone.notified()).await;
-    soon(session.ask("go")).await.expect("an answer");
+    soon(session.run("go")).await.expect("an answer");
     assert!(answer_to_a_question(&told).to_string().contains("deny"));
 }
 
@@ -458,9 +471,9 @@ async fn a_run_that_is_dropped_is_interrupted_and_the_next_waits_for_its_end() {
     ];
     let (agent, told) = played(shop(), scripts);
     let session = soon(agent.session()).await.expect("it opens");
-    drop(soon(session.start("one")).await.expect("it starts"));
-    let answer = soon(session.ask("two")).await.expect("an answer");
-    assert_eq!(answer.text, "second");
+    drop(soon(session.stream("one")).await.expect("it starts"));
+    let answer = soon(session.run("two")).await.expect("an answer");
+    assert_eq!(answer.output, "second");
     let told = told.lock().expect("unlocked");
     let count = |method: &str| told.iter().filter(|it| it["method"] == method).count();
     assert_eq!((count("session.send"), count("session.interrupt")), (2, 1));
@@ -479,12 +492,121 @@ async fn a_session_that_ends_by_itself_says_why() {
     });
     let (agent, _) = played(shop(), vec![vec![Step::Says(ended)]]);
     let session = soon(agent.session()).await.expect("it opens");
-    let error = soon(session.ask("go")).await.expect_err("it is gone");
+    let error = soon(session.run("go")).await.expect_err("it is gone");
     assert!(
         matches!(&error, Error::Gone(why) if why.contains("the host is gone")),
         "{error:?}"
     );
-    assert!(matches!(soon(session.ask("go")).await, Err(Error::Gone(_))));
+    assert!(matches!(soon(session.run("go")).await, Err(Error::Gone(_))));
+}
+
+#[tokio::test]
+async fn hooks_answer_what_servo_asks_and_know_how_a_run_ended() {
+    let ended = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let notes = Arc::clone(&ended);
+    let hooks = Hooks::new()
+        .tool_before(|at| async move {
+            assert!(at.subagent && at.context::<u32>().is_some(), "{at:?}");
+            match at.line.as_str() {
+                "ls" => Before::Continue,
+                "cat" => Before::change("cat -n"),
+                _ => Before::deny("not that"),
+            }
+        })
+        .tool_after(|at| async move {
+            assert_eq!((at.line.as_str(), at.exit_code), ("ls", Some(0)));
+            (at.text != "fine").then(|| "gone".to_owned())
+        })
+        .model_before(|at| async move {
+            match at.messages {
+                1 => Ok(()),
+                2 => Err("enough".to_owned()),
+                _ => panic!("as it may"),
+            }
+        })
+        .run_end(move |at| {
+            notes.lock().expect("unlocked").push((at.output, at.usage));
+            async {}
+        });
+    assert!(format!("{hooks:?}").contains("run_end: true"));
+    let asks = |call: u64, at: Value| {
+        let asked = json!({"call": call, "subagent": true, "at": at});
+        let asks = within("session.hook.run", Some(call), &asked);
+        [asks, Step::Hears("")]
+    };
+    let before = |line: &str| json!({"point": "tool_before", "line": line, "about": ""});
+    let after =
+        |text: &str| json!({"point": "tool_after", "line": "ls", "text": text, "exit_code": 0});
+    let model =
+        |messages: u64| json!({"point": "model_before", "model": "a/b", "messages": messages});
+    let all = [
+        before("ls"),
+        before("cat"),
+        before("rm"),
+        after("fine"),
+        after("secret"),
+        model(1),
+        model(2),
+        model(3),
+    ];
+    let mut script: Vec<Step> = (1..)
+        .zip(all)
+        .flat_map(|(call, at)| asks(call, at))
+        .collect();
+    script.extend([replies("ok"), done()]);
+    let scripts = vec![script, vec![ends("interrupted", None, None)]];
+    let (agent, told) = played(shop().hooks(hooks), scripts);
+    let session = soon(agent.session().context(7_u32))
+        .await
+        .expect("it opens");
+    let result = soon(session.run("go")).await.expect("an answer");
+    assert_eq!((result.usage.requests, result.usage.output_tokens), (3, 5));
+    assert_eq!(result.session.as_str(), "s1");
+    soon(session.run("go"))
+        .await
+        .expect_err("it is interrupted");
+
+    let answers = answers(&told);
+    let said: Vec<String> = answers.iter().map(|it| it["result"].to_string()).collect();
+    let wanted = [
+        "continue", "cat -n", "not that", "continue", "gone", "continue", "enough", "null",
+    ];
+    for (said, wanted) in said.iter().zip(wanted) {
+        assert!(said.contains(wanted), "{wanted}: {said}");
+    }
+    assert!(answers[7]["error"].is_object());
+    let ended = ended.lock().expect("unlocked");
+    assert_eq!(ended[0], (Ok("ok".to_owned()), result.usage));
+    assert_eq!(
+        ended[1],
+        (
+            Err(Error::Interrupted),
+            Usage {
+                cost_micros: Some(0),
+                ..Usage::default()
+            }
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_hook_that_is_cancelled_stops_and_a_resumed_session_counts_from_where_it_was() {
+    let hooks = Hooks::new().tool_before(|_| std::future::pending());
+    let asked = json!({"call": 1, "at": {"point": "tool_before", "line": "ls", "about": ""}});
+    let script = vec![
+        within("session.hook.run", Some(1), &asked),
+        within("session.command.cancel", None, &json!({"call": 1})),
+        Step::Hears(""),
+        replies("ok"),
+        done(),
+    ];
+    let (agent, told) = played(shop().hooks(hooks), vec![script]);
+    let session = soon(agent.resume(&SessionId::new("s1")))
+        .await
+        .expect("it opens");
+    let result = soon(session.run("go")).await.expect("an answer");
+    assert_eq!(result.usage.requests, 0);
+    assert!(answers(&told)[0]["error"].is_object());
 }
 
 /// A program that greets as `servo rpc` does, and then only listens.

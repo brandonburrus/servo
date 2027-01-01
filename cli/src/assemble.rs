@@ -1650,7 +1650,7 @@ impl SessionRefresher for CliRefresher {
         let refresh_redaction = wired.redaction.clone();
         let refreshed_posture = wired.shell.posture();
         let read_denied = prepared.attachment_read_denied();
-        let hosted_names = wired.hosted.clone();
+        let lent_names = wired.lent.clone();
         let shared_approval = wired.approval.clone();
         let spend_cap = prepared.plugins.spend_cap();
         let prices = prepared.config.price_table();
@@ -1686,7 +1686,7 @@ impl SessionRefresher for CliRefresher {
             *installed
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner()) = refreshed;
-            hosting.set_commands(hosted_names);
+            hosting.set_commands(lent_names);
             hosting.set_redaction(refresh_redaction);
             hosting.set_posture(refreshed_posture);
             hosting.set_read_denied(read_denied);

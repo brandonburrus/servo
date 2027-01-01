@@ -70,7 +70,9 @@ mod surface_env;
 pub use browser::{
     AskForBrowser, BrowserAllowed, BrowserDone, CancelBrowser, OfferBrowser, RunBrowser,
 };
-pub use commands::{CancelCommand, CommandDone, OfferCommands, RunCommand};
+pub use commands::{
+    CancelCommand, CommandDone, HookAnswer, HookAt, OfferCommands, RunCommand, RunHook,
+};
 pub use surface_env::SurfaceEnv;
 
 /// The version of this protocol. It moves only when two sides that disagree could
@@ -340,6 +342,7 @@ methods! {
         SwitchTo => "ui.switch" -> Switched,
         RunBrowser => "browser.run" -> BrowserDone,
         RunCommand => "command.run" -> CommandDone,
+        RunHook => "hook.run" -> HookAnswer,
     }
     tells {
         StreamItem => "event",

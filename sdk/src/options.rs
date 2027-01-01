@@ -19,7 +19,7 @@ const REQUESTS: u64 = 50;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     pub(super) spend: SpendLimits,
-    time: Option<Duration>,
+    pub(super) time: Option<Duration>,
 }
 
 impl Default for Limits {
@@ -95,7 +95,7 @@ pub struct Question {
 }
 
 impl Question {
-    /// What [`session_with`](super::Agent::session_with) was given, when that is a `C`.
+    /// What the session was given as its [context](super::Start::context), when that is a `C`.
     #[must_use]
     pub fn context<C: Any + Send + Sync>(&self) -> Option<Arc<C>> {
         self.context.clone()?.downcast().ok()
@@ -192,7 +192,7 @@ pub struct Permission {
 }
 
 impl Permission {
-    /// What [`session_with`](super::Agent::session_with) was given, when that is a `C`.
+    /// What the session was given as its [context](super::Start::context), when that is a `C`.
     #[must_use]
     pub fn context<C: Any + Send + Sync>(&self) -> Option<Arc<C>> {
         self.context.clone()?.downcast().ok()

@@ -32,13 +32,13 @@ mod as_the_guide_has_them {
     mod c { use servo_agent_sdk::{Agent, Call, Tool}; }
     mod d { use servo_agent_sdk::{Decision, Tool}; }
     mod e { use servo_agent_sdk::Shell; }
-    mod f { use servo_agent_sdk::{Memory, Subagent, Subagents, Web}; }
+    mod f { use servo_agent_sdk::{Memory, Web}; }
+    mod i { use servo_agent_sdk::{Before, Hooks}; }
     mod g { use servo_agent_sdk::Event; }
     mod h { use servo_agent_sdk::Limits; }
 }
 use sdk::{
-    Call, Decision, Event, Limits, Mcp, Memory, PermissionMode, Shell, Subagent, Subagents, Tool,
-    Web,
+    Before, Call, Decision, Event, Hooks, Limits, Mcp, Memory, PermissionMode, Shell, Tool, Web,
 };
 
 type Done = Result<(), Box<dyn std::error::Error>>;
@@ -50,17 +50,27 @@ thread_local! {
 
 /// Stands in for the type of this name, so that an example with a real model reaches the
 /// scripted one. The shell is not sandboxed, so the test runs on any system.
-struct Agent;
+struct Agent(sdk::Agent);
 
 impl Agent {
-    #[expect(clippy::new_ret_no_self, reason = "it is written as the real one is")]
-    fn new(model: &str) -> sdk::Agent {
+    fn new(name: &str) -> Self {
+        Self(
+            sdk::Agent::new(name)
+                .servo(harness::binary("servo"))
+                .api_key("key-of-the-shop")
+                .setting("providers.mock.base_url", MODEL.with_borrow(Clone::clone))
+                .shell(Shell::scratch().unsandboxed()),
+        )
+    }
+
+    fn model(self, model: &str) -> sdk::Agent {
         assert_eq!(model, "openai/gpt-6.2-sol");
-        sdk::Agent::new("mock/scenario")
-            .servo(harness::binary("servo"))
-            .api_key("key-of-the-shop")
-            .setting("providers.mock.base_url", MODEL.with_borrow(Clone::clone))
-            .shell(Shell::scratch().unsandboxed())
+        self.0.model("mock/scenario")
+    }
+
+    /// One below another has no model of its own in the guide, and nothing else of this stand-in.
+    fn about(self, text: &str) -> sdk::Agent {
+        self.0.about(text)
     }
 }
 
@@ -79,7 +89,7 @@ fn model(replies: Vec<Reply>) -> Mock {
 }
 
 fn shop() -> sdk::Agent {
-    Agent::new("openai/gpt-6.2-sol")
+    Agent::new("support").model("openai/gpt-6.2-sol")
 }
 
 /// What the model read last, at request `at`.
@@ -93,10 +103,11 @@ fn read_at(mock: &Mock, at: usize) -> String {
 fn ask_a_question() {
     #[tokio::main]
     async fn main() -> Result<(), Box<dyn std::error::Error>> {
-        let agent = Agent::new("openai/gpt-6.2-sol")
+        let agent = Agent::new("support")
+            .model("openai/gpt-6.2-sol")
             .instructions("You help the customers of a bike shop. Be brief.");
-        let answer = agent.ask("How often should I oil my chain?").await?;
-        println!("{answer}");
+        let result = agent.run("How often should I oil my chain?").await?;
+        println!("{}", result.output);
         Ok(())
     }
     let mock = model(vec![says("Every 200 km.")]);
@@ -110,10 +121,10 @@ async fn a_conversation_that_goes_on() -> Done {
     let agent = shop();
 
     let session = agent.session().await?;
-    session.ask("Which tires fit a 28 inch wheel?").await?;
-    let answer = session.ask("And for winter?").await?;
+    session.run("Which tires fit a 28 inch wheel?").await?;
+    let result = session.run("And for winter?").await?;
 
-    assert_eq!(answer.text, "Studded ones.");
+    assert_eq!(result.output, "Studded ones.");
     assert!(mock.requests()[1].to_string().contains("28 inch"));
     Ok(())
 }
@@ -146,7 +157,7 @@ async fn give_it_something_to_do() -> Done {
     );
     let agent = agent.tool(hours);
 
-    agent.ask("When are you open?").await?;
+    agent.run("When are you open?").await?;
     assert!(read_at(&mock, 1).contains("9 am to 6 pm"));
     let filtered = read_at(&mock, 2);
     assert_eq!(filtered.matches("9 am to 6 pm").count(), 1, "{filtered}");
@@ -185,7 +196,8 @@ async fn take_the_user_from_the_session() -> Done {
             id: String,
         }
 
-        let agent = Agent::new("openai/gpt-6.2-sol")
+        let agent = Agent::new("support")
+            .model("openai/gpt-6.2-sol")
             .instructions("You help the customers of a bike shop with their orders.")
             .tool(Tool::new(
                 "find-order",
@@ -198,10 +210,13 @@ async fn take_the_user_from_the_session() -> Done {
                 },
             ));
 
-        let session = agent.session_with(Customer { id: signed_in.id }).await?;
-        let answer = session.ask("Where is order A-1001?").await?;
+        let session = agent
+            .session()
+            .context(Customer { id: signed_in.id })
+            .await?;
+        let result = session.run("Where is order A-1001?").await?;
 
-        assert!(!answer.text.is_empty());
+        assert!(!result.output.is_empty());
         let read = read_at(&mock, mock.requests().len() - 1);
         assert!(read.contains(reads), "{read}");
     }
@@ -237,7 +252,7 @@ async fn ask_before_a_call() -> Done {
             }
         });
 
-    agent.ask("Cancel both.").await?;
+    agent.run("Cancel both.").await?;
     assert!(read_at(&mock, 1).contains("A-1001 is canceled"));
     let denied = read_at(&mock, 2);
     assert!(denied.contains("the customer said no"), "{denied}");
@@ -251,16 +266,16 @@ async fn run_it_in_a_container() -> Done {
 
     let agent = agent.shell(Shell::scratch().unsandboxed());
 
-    agent.ask("Say something.").await?;
+    agent.run("Say something.").await?;
     assert!(read_at(&mock, 1).contains("from the shell"));
     Ok(())
 }
 
 #[tokio::test]
-async fn add_parts_of_servo() -> Done {
+async fn add_tools_of_servo() -> Done {
     let customer_id = "7";
     let mock = model(vec![
-        runs("agent start --help; memory --help; fetch --help; fetch https://example.org"),
+        runs("memory --help; fetch --help; fetch https://example.org"),
         says("Done."),
         says("Again."),
     ]);
@@ -268,25 +283,15 @@ async fn add_parts_of_servo() -> Done {
 
     let agent = agent
         .home("./agent-data")
-        .with(Web::new().allow_hosts(["docs.example.com"]))
-        .with(Subagents::new().define(Subagent::new(
-            "researcher",
-            "Finds facts in the documentation.",
-            "Answer from the documentation only, and name the page.",
-        )));
+        .tool(Web::new().allow_hosts(["docs.example.com"]));
 
     // For each customer who writes:
-    let for_customer = agent.clone().with(Memory::for_user(customer_id));
+    let for_customer = agent.clone().tool(Memory::for_user(customer_id));
 
     let session = for_customer.session().await?;
-    session.ask("What can you do?").await?;
-    let first = mock.requests()[0].to_string();
-    assert!(
-        first.contains("Finds facts in the documentation."),
-        "{first}"
-    );
+    session.run("What can you do?").await?;
     let read = read_at(&mock, 1);
-    for part in ["agent start", "memory save", "Markdown", "example.org"] {
+    for part in ["memory save", "Markdown", "example.org"] {
         assert!(read.contains(part), "{part}: {read}");
     }
     assert!(Path::new("agent-data/sessions").is_dir());
@@ -295,8 +300,57 @@ async fn add_parts_of_servo() -> Done {
     let id = session.id().clone();
     session.close().await?;
     let session = for_customer.resume(&id).await?;
-    assert_eq!(session.ask("And now?").await?.text, "Again.");
+    assert_eq!(session.run("And now?").await?.output, "Again.");
     assert!(read_at(&mock, 2).contains("And now?"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn hand_tasks_to_another_agent() -> Done {
+    let mock = model(vec![runs("agent start --help"), says("Done.")]);
+    let agent = shop();
+
+    let researcher = Agent::new("researcher")
+        .about("Finds facts in the documentation.")
+        .instructions("Answer from the documentation only, and name the page.")
+        .tool(Web::new().allow_hosts(["docs.example.com"]));
+    let agent = agent.agent(researcher);
+
+    agent.run("What can you do?").await?;
+    let first = mock.requests()[0].to_string();
+    assert!(
+        first.contains("Finds facts in the documentation."),
+        "{first}"
+    );
+    assert!(!first.contains("- fetch"), "{first}");
+    let read = read_at(&mock, 1);
+    assert!(read.contains("agent start"), "{read}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn see_and_change_what_it_does() -> Done {
+    let mock = model(vec![runs("echo card-number 4000"), says("Done.")]);
+    let agent = shop();
+
+    let agent = agent.hooks(
+        Hooks::new()
+            .tool_before(|at| async move {
+                println!("{}: {}", at.about, at.line);
+                Before::Continue
+            })
+            .tool_after(|at| async move {
+                let has_card = at.text.contains("card-number");
+                has_card.then(|| "This text had a card number in it.".to_owned())
+            })
+            .run_end(|at| async move {
+                println!("{} requests", at.usage.requests);
+            }),
+    );
+
+    agent.run("Show the card.").await?;
+    let read = read_at(&mock, 1);
+    assert!(read.contains("had a card number in it"), "{read}");
     Ok(())
 }
 
@@ -316,10 +370,13 @@ async fn get_an_answer_your_code_can_use() -> Done {
         summary: String,
     }
 
-    let triage: Triage = session.ask_for("Triage this message: ...").await?;
+    let result = session.run_as::<Triage>("Triage this message: ...").await?;
+    if result.output.urgent {
+        println!("Call them: {}", result.output.summary);
+    }
 
-    assert!(triage.urgent);
-    assert_eq!(triage.summary, "The brakes fail.");
+    assert_eq!(result.output.summary, "The brakes fail.");
+    assert_eq!(result.usage.requests, 1);
     Ok(())
 }
 
@@ -328,7 +385,7 @@ async fn show_progress() -> Done {
     let _mock = model(vec![says("It is on its way.")]);
     let session = shop().session().await?;
 
-    let mut run = session.start("Where is order A-1001?").await?;
+    let mut run = session.stream("Where is order A-1001?").await?;
     while let Some(event) = run.next().await {
         match event {
             Event::Text(more) => print!("{more}"),
@@ -336,9 +393,9 @@ async fn show_progress() -> Done {
             _ => {}
         }
     }
-    let answer = run.answer().await?;
+    let result = run.result().await?;
 
-    assert_eq!(answer.text, "It is on its way.");
+    assert_eq!(result.output, "It is on its way.");
     Ok(())
 }
 
@@ -354,7 +411,7 @@ async fn limit_what_it_spends() -> Done {
             .time(Duration::from_secs(120)),
     );
 
-    let error = agent.ask("Go on forever.").await.expect_err("a limit");
+    let error = agent.run("Go on forever.").await.expect_err("a limit");
     let said = error.to_string();
     assert!(said.starts_with("the run was stopped: "), "{said}");
     Ok(())
@@ -379,12 +436,12 @@ async fn what_the_text_names_is_there() -> Done {
         .tool(orders)
         .shell(Shell::workspace("./data").unsandboxed())
         .permissions(PermissionMode::All)
-        .with(Memory::shared())
-        .with(sdk::Jobs::new())
-        .with(sdk::ContextFiles::new())
+        .tool(Memory::shared())
+        .tool(sdk::Jobs::new())
+        .tool(sdk::ContextFiles::new())
         .skills("./skills")
         .on_question(|_| async { sdk::Reply::declined() });
-    agent.ask("Cancel it.").await?;
+    agent.run("Cancel it.").await?;
     let read = read_at(&mock, 1);
     assert!(read.contains("A-1001 is canceled"), "{read}");
 
@@ -392,7 +449,7 @@ async fn what_the_text_names_is_there() -> Done {
     let _ = Shell::scratch().allow_hosts(["example.com"]);
     let _ = Mcp::http("shop", "https://example.com/mcp");
     let _ = Mcp::program("shop", "node", ["server.js"]);
-    let _ = sdk::AgentLoop::new("openai/gpt-6.2-sol").api_key_env("NAME");
+    let _ = sdk::AgentLoop::new("support").api_key_env("NAME");
     Ok(())
 }
 
@@ -424,5 +481,5 @@ fn every_example_of_the_guide_is_one_of_these() {
         );
         blocks += 1;
     }
-    assert_eq!(blocks, 10, "the guide has its examples");
+    assert_eq!(blocks, 12, "the guide has its examples");
 }

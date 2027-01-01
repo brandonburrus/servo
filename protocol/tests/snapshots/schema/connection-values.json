@@ -258,6 +258,16 @@
       "sessions",
       "setup"
     ],
+    "HookAnswer": [
+      "change",
+      "continue",
+      "refuse"
+    ],
+    "HookAt": [
+      "model_before",
+      "tool_after",
+      "tool_before"
+    ],
     "HookPoint": [
       "headless",
       "instructions_loaded",

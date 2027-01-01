@@ -4715,6 +4715,13 @@
           "description": "Whether it reads the `AGENTS.md` of its workspace first.",
           "type": "boolean"
         },
+        "hooks": {
+          "description": "Where the program wants to be asked, with\n[`RunHook`](super::super::connection::RunHook). It holds for the `subagents` too.",
+          "items": {
+            "$ref": "#/$defs/DescribedHook"
+          },
+          "type": "array"
+        },
         "instructions": {
           "default": "",
           "description": "What the model reads first, in place of Servo's own introduction.",
@@ -4752,6 +4759,13 @@
         "model": {
           "description": "The model it runs on, as `provider/model`.",
           "type": "string"
+        },
+        "only_below": {
+          "description": "The commands, its tools among them, that only its `subagents` have. It is not offered them\nitself.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "settings": {
           "additionalProperties": true,
@@ -4800,6 +4814,15 @@
         "model"
       ],
       "type": "object"
+    },
+    "DescribedHook": {
+      "description": "A place where the program of an agent is asked.",
+      "enum": [
+        "tool_before",
+        "tool_after",
+        "model_before"
+      ],
+      "type": "string"
     },
     "DescribedMemory": {
       "description": "Which notes the `memory` command of an agent has: those of one user, or those that all its\nsessions share. No session sees any other.",
