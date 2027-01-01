@@ -24,6 +24,8 @@ const PROJECT_FILE: &str = "project.json";
 const USED_FILE: &str = "used.json";
 const CHANGES_FILE: &str = "changes.jsonl";
 const WAITING_DIR: &str = "waiting";
+/// What the owner decided last, as it waited, so that it can wait again.
+const SETTLED_FILE: &str = "settled.json";
 const DECLINED_FILE: &str = "declined.jsonl";
 
 /// The most notes of one project, and of all of them.
@@ -101,6 +103,14 @@ struct WaitingFile {
     at: i64,
 }
 
+/// The last change that the owner approved or declined.
+#[derive(Serialize, Deserialize)]
+struct Settled {
+    name: String,
+    approved: bool,
+    waited: WaitingFile,
+}
+
 /// A change that waits for the owner, as it is read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Waiting {
@@ -109,6 +119,8 @@ pub(crate) struct Waiting {
     pub(crate) by: By,
     pub(crate) session: Option<String>,
     pub(crate) why: Option<String>,
+    /// When it was asked, in seconds since the epoch.
+    pub(crate) at: i64,
 }
 
 /// Something that the owner undid, declined, or removed. Reflection does not say it again.
@@ -508,6 +520,7 @@ impl Store {
         if waiting_at(&folder, key)?.as_ref() != Some(shown) {
             return Err(Problem::Changed(None));
         }
+        let waited = files::read(&waiting_file(&folder, &key.name))?;
         if approve {
             let there = note_at(&folder, key)?;
             room(&folder, key, there.is_some(), &shown.change)?;
@@ -534,6 +547,54 @@ impl Store {
             }
         }
         files::remove(&waiting_file(&folder, &key.name))?;
+        if let Some(waited) = waited.and_then(|text| serde_json::from_str(&text).ok()) {
+            let settled = Settled {
+                name: key.name.clone(),
+                approved: approve,
+                waited,
+            };
+            let text = serde_json::to_string(&settled).map_err(io::Error::other)?;
+            files::write(&folder.join(SETTLED_FILE), &format!("{text}\n"))?;
+        }
+        Ok(())
+    }
+
+    /// Have the change to `key` wait again that the owner settled last, and take back what came
+    /// of that.
+    pub(crate) fn unsettle(&self, key: &Key) -> Result<(), Problem> {
+        let (folder, _lock) = self.locked(key.scope)?;
+        let file = folder.join(SETTLED_FILE);
+        let settled = files::read(&file)?.and_then(|text| serde_json::from_str(&text).ok());
+        let settled: Settled = settled.ok_or(Problem::NothingBefore)?;
+        if settled.name != key.name || waiting_at(&folder, key)?.is_some() {
+            return Err(Problem::Changed(None));
+        }
+        let there = note_at(&folder, key)?;
+        let wanted = settled.waited.file.as_deref().map(Note::read);
+        if settled.approved {
+            let is_as_made = match (&wanted, &there) {
+                (Some(wanted), Some(there)) => wanted.says_same(&there.note),
+                (None, None) => true,
+                _ => false,
+            };
+            let changes = changes_in(&folder)?;
+            let last = changes.iter().rev().find(|change| change.name == key.name);
+            let last = last.filter(|_| is_as_made).ok_or(Problem::Changed(None))?;
+            let change = match &last.was {
+                Some(was) => Change::Save(Note::read(was)),
+                None => Change::Remove,
+            };
+            apply(&folder, key, &change, there.as_ref(), false)?;
+        } else if let Some(says) = wanted.as_ref().or(there.as_ref().map(|it| &it.note)) {
+            let mut declined = declined_in(&folder)?;
+            let removal = wanted.is_none();
+            declined.retain(|no| no.removal != removal || !same_words(&no.about, &says.about));
+            put_declined(&folder, &declined)?;
+        }
+        files::private_dir(&folder.join(WAITING_DIR))?;
+        let text = serde_json::to_string(&settled.waited).map_err(io::Error::other)?;
+        files::write(&waiting_file(&folder, &key.name), &format!("{text}\n"))?;
+        files::remove(&file)?;
         Ok(())
     }
 
@@ -979,6 +1040,7 @@ fn waiting_at(folder: &Path, key: &Key) -> Result<Option<Waiting>, Problem> {
         },
         session: waiting.session,
         why: waiting.why,
+        at: waiting.at,
     }))
 }
 

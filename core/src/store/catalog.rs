@@ -667,7 +667,7 @@ impl SessionStore {
     }
 
     /// Those of `entries` that [`list_repository`](Self::list_repository) finds.
-    pub(crate) fn of_repository<'a>(
+    pub fn of_repository<'a>(
         cwd: &str,
         entries: &'a [SessionMeta],
     ) -> impl Iterator<Item = &'a SessionMeta> {

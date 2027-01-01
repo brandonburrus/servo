@@ -23,10 +23,12 @@ mod describing;
 mod inspecting;
 mod keeping;
 mod mcp;
+mod memories;
 mod packing;
 mod passing;
 mod projecting;
 mod providing;
+mod reflection;
 mod settings;
 mod signing;
 #[cfg(feature = "voice")]

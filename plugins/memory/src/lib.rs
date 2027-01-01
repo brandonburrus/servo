@@ -24,6 +24,7 @@ use crate::slash::MemorySlash;
 use crate::state::Sessions;
 use crate::store::Store;
 
+mod app;
 mod arguments;
 mod branch;
 mod choose;

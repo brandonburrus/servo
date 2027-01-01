@@ -327,6 +327,12 @@ pub(crate) fn checked(
     })
 }
 
+/// The file of a new skill `name`, where `was` is that of the same one with another name.
+pub(crate) fn file_for(was: &Path, name: &str) -> PathBuf {
+    let folder = was.parent().and_then(Path::parent);
+    folder.unwrap_or(Path::new("")).join(name).join(FILE)
+}
+
 /// `text` in place of what the suggestion `was` says.
 pub(crate) fn rewritten(
     sources: &dyn SkillSources,
@@ -344,10 +350,7 @@ pub(crate) fn rewritten(
             return Err(format!("the name has to stay {}", was.name));
         }
         Some(_) => was.file.clone(),
-        None => {
-            let folder = was.file.parent().and_then(Path::parent);
-            folder.unwrap_or(Path::new("")).join(&has.name).join(FILE)
-        }
+        None => file_for(&was.file, &has.name),
     };
     // Written anew, so that nothing else in `text` counts.
     let text = sources.write(was.old.as_deref(), &has)?;

@@ -54,6 +54,13 @@ fn types(open: &mut Terminal, text: &str) {
     open.press("\r");
 }
 
+/// Accept the suggestion that is shown into the files of the open checkout, not into a branch.
+fn accept_in_open_files(open: &mut Terminal) {
+    open.press("b");
+    open.wait_for("Accept in your open files");
+    open.press("\r");
+}
+
 /// Hours ago, as `date` of macOS or of Linux says it.
 fn hours_ago(hours: u8) -> String {
     let said = |args: &[&str]| {
@@ -277,7 +284,7 @@ fn what_is_accepted_is_written_and_works_in_the_next_session() {
     open.wait_for("To decide");
     open.wait_for("+ - Use pnpm in this project");
     open.wait_for("The session that it came from was deleted");
-    open.press("\r");
+    accept_in_open_files(&mut open);
     open.wait_for("Done, and not committed");
     open.wait_for("Accepted");
     let agents = std::fs::read_to_string(work.project.join("AGENTS.md")).expect("the file");
@@ -327,8 +334,8 @@ fn an_accepted_agent_definition_is_known_in_the_next_session() {
     open.enter("/reflect");
     open.wait_for("new agent");
     open.wait_for("This agent changes no files.");
-    open.wait_for("It works from the next session on");
-    open.press("\r");
+    open.wait_for("It works once the branch is merged");
+    accept_in_open_files(&mut open);
     open.wait_for("Done, and not committed");
     open.press("\x1b");
     open.wait_until_gone("Done, and not committed");
@@ -364,8 +371,8 @@ fn an_accepted_skill_can_be_loaded_in_the_next_session() {
     open.wait_for("reader");
     open.enter("/reflect");
     open.wait_for("new skill");
-    open.wait_for("It works from the next session on");
-    open.press("\r");
+    open.wait_for("It works once the branch is merged");
+    accept_in_open_files(&mut open);
     open.wait_for("Done, and not committed");
     open.press("\x1b");
     open.wait_until_gone("Done, and not committed");
@@ -398,8 +405,8 @@ fn an_accepted_hook_runs_at_the_end_of_a_turn() {
     open.wait_for("reader");
     open.enter("/reflect");
     open.wait_for("Run touch formatted at the end of each turn");
-    open.wait_for("It works from the next session on");
-    open.press("\r");
+    open.wait_for("It works once the branch is merged");
+    accept_in_open_files(&mut open);
     open.wait_for("Done, and not committed");
     open.press("\x1b");
     open.wait_until_gone("Done, and not committed");
@@ -464,7 +471,7 @@ fn a_suggestion_is_talked_over_and_reworded_in_a_review() {
     open.enter("/reflect");
     open.wait_for("Written by the model in a review");
     open.wait_for(&format!("+ - {REWORDED}"));
-    open.press("\r");
+    accept_in_open_files(&mut open);
     open.wait_for("Done, and not committed");
     let agents = std::fs::read_to_string(work.project.join("AGENTS.md")).expect("the file");
     assert!(
@@ -495,6 +502,9 @@ fn a_line_that_names_a_deleted_script_is_found_and_taken_out() {
     work.git(&["commit", "--quiet", "-m", "rules"]);
     work.git(&["rm", "--quiet", "scripts/lint.sh"]);
     work.git(&["commit", "--quiet", "-m", "no script"]);
+    // Servo commits what is accepted in the owner's name.
+    work.git(&["config", "user.name", "Owner"]);
+    work.git(&["config", "user.email", "owner@example.invalid"]);
     let found = json!({"remove": [{"id": 1, "why": "gone", "other": null}]});
     let mock = Mock::start(vec![says("hello there"), says(&found.to_string())]);
     configure(&work, &mock, &json!({"auto": true}));
@@ -516,9 +526,12 @@ fn a_line_that_names_a_deleted_script_is_found_and_taken_out() {
     open.wait_for("To decide");
     open.wait_for("scripts/lint.sh does not exist any more");
     open.press("\r");
-    open.wait_for("Done, and not committed");
+    open.wait_for("Your open files are as they were");
     let agents = std::fs::read_to_string(work.project.join("AGENTS.md")).expect("the file");
-    assert_eq!(agents, "# Rules\n\n- Be kind\n");
+    assert!(agents.contains("scripts/lint.sh"), "{agents}");
+    let branches = work.git(&["branch", "--format=%(refname:short)", "--list", "reflect/*"]);
+    let on_branch = work.git(&["show", &format!("{}:AGENTS.md", branches.trim())]);
+    assert_eq!(on_branch, "# Rules\n\n- Be kind\n");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 
@@ -579,8 +592,8 @@ fn rounds_by_hand_become_a_workflow() {
     // The whole file has to be on screen before it can be accepted.
     open.press("\r");
     open.wait_for("Read it to the end first");
-    open.wait_for("You start it in /workflows");
-    open.press("\r");
+    open.wait_for("It works once the branch is merged");
+    accept_in_open_files(&mut open);
     open.wait_for("Done, and not committed");
     open.press("\x1b");
     open.wait_until_gone("Done, and not committed");
@@ -756,7 +769,7 @@ fn a_line_that_did_not_help_leads_to_a_question_before_the_command() {
     open.wait_for("Ask before npm");
     open.wait_for("AGENTS.md has said this since");
     open.wait_for("Did not help");
-    open.press("\r");
+    accept_in_open_files(&mut open);
     open.wait_for("Done, and not committed");
     let config = std::fs::read_to_string(work.project.join(".servo.json")).expect("the file");
     let config: Value = serde_json::from_str(&config).expect("JSON");

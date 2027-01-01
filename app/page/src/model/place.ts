@@ -7,11 +7,14 @@ import { NewProject } from "./project";
 import type * as Servo from "servo-protocol";
 import { Problem } from "./server";
 import { CHATS, itemsOf } from "./sidebar";
+import { type SuggestionId, suggestionTitle } from "./reflection";
 import { type From, fromPull } from "./starts";
 import { Store } from "./store";
 
-/** A page of the owner's automations or workflows, or of one of them. `cwd` is the project that has the workflow. */
-export type Page = { is: "automations"; name?: string } | { is: "workflows"; name?: string; cwd?: string };
+/** A page of its own, or of one thing on it. `cwd` is the project that has the workflow or the suggestion. */
+export type Page =
+  | { is: "automations"; name?: string } | { is: "workflows"; name?: string; cwd?: string }
+  | { is: "reflection"; one?: SuggestionId } | { is: "memory" } | { is: "usage" };
 
 /**
  * `agent` is the one of the session that was entered, and `inspect` the one whose steps the inspector shows, or nothing
@@ -155,7 +158,22 @@ export class Place extends Store {
     this.halls.push(new Hall(this.desk, root));
     this.go({ hall: this.halls.length - 1 });
   }
-  /** Show the automations or the workflows, or one of them. */
+  /** Go through a suggestion with Servo, in a session that can only read and change that one. */
+  async reviews(it: Servo.Suggested) {
+    const { desk } = this;
+    try {
+      const at = desk.beginsFor(it.cwd, { purpose: "reflection-review", read_only: true });
+      await at.open();
+      await desk.server.ask("reflection.review", { cwd: it.cwd, id: it.id, session: at.session! });
+      desk.takes(at.session!);
+      this.shows(at);
+      at.write(`Let’s go through your suggestion “${suggestionTitle(it)}” before I accept it. `);
+      this.toField();
+    } catch (error) {
+      desk.manage.fails(error);
+    }
+  }
+  /** Show one of the pages of the sidebar, or one thing on it. */
   toPage(page: Page) {
     this.go({ page });
   }

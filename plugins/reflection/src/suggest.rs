@@ -13,13 +13,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use servo_agent_plugin_sdk::helpers::files::Replace;
 use servo_agent_plugin_sdk::{
-    ConfigAdmin, ConfigDraft, ContextDraft, ContextSources, DiffLine, FileDiff, Hunk, LineSide,
-    McpSources, Memories, MemoryChange, MemoryWhat, NoDraft, ProjectContext, SessionHandle,
-    StricterRule,
+    ConfigDraft, ContextDraft, ContextSources, DiffLine, FileDiff, Hunk, LineSide, McpSources,
+    Memories, MemoryChange, MemoryWhat, NoDraft, ProjectContext, StricterRule,
 };
 
 use crate::always;
+use crate::branch::Made;
 use crate::by_hand;
+use crate::config::ProjectConfig;
 use crate::entries;
 use crate::files::{self, ByProject};
 use crate::kept::{Did, Kept, Outcome, Shown, now};
@@ -66,6 +67,47 @@ pub(crate) enum Does {
     Skill(Skill),
     /// Correct something outside the project.
     Correct(Fix),
+}
+
+impl Does {
+    /// What the owner can change of it.
+    pub(crate) fn words(&self) -> &str {
+        match self {
+            Self::Line { line, .. } => line,
+            Self::Remove { from, .. } => &from.line,
+            Self::Rule { pattern, .. } => pattern,
+            Self::Hook { command } => command,
+            Self::Correct(fix) => &fix.right,
+            Self::Workflow(flow) => &flow.text,
+            Self::Agent(helper) => &helper.text,
+            Self::Skill(skill) => &skill.text,
+        }
+    }
+
+    /// The same with the one line that the owner `typed` for it. `None` when that changes
+    /// nothing, and for a whole file.
+    pub(crate) fn reworded(&self, typed: &str) -> Option<Self> {
+        let typed = crate::line(typed, LINE);
+        if typed.is_empty() || typed == self.words() {
+            return None;
+        }
+        let mut does = self.clone();
+        match &mut does {
+            Self::Line { line: text, .. }
+            | Self::Rule { pattern: text, .. }
+            | Self::Hook { command: text }
+            | Self::Correct(Fix { right: text, .. }) => *text = typed,
+            Self::Remove { from, .. } => {
+                return Some(Self::Line {
+                    line: typed,
+                    folder: None,
+                    instead_of: Some(from.clone()),
+                });
+            }
+            Self::Workflow(_) | Self::Agent(_) | Self::Skill(_) => return None,
+        }
+        Some(does)
+    }
 }
 
 /// A correction of something that an MCP server gave.
@@ -215,6 +257,9 @@ pub(crate) struct Suggestion {
     /// Why the owner does not want it, as a model noted it in a review.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) note: Option<String>,
+    /// Where it went when it was accepted. Before Servo noted that, it was the open files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) made: Option<Made>,
 }
 
 /// A time that an accepted change did not help.
@@ -603,7 +648,7 @@ fn in_place(text: &str, wrong: &str, line: &str) -> Option<String> {
 }
 
 /// One file as it is, and as it would be.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Edit {
     /// Its whole path.
     pub(crate) file: PathBuf,
@@ -717,9 +762,8 @@ pub(crate) struct Maker {
     /// The top of the checkout.
     pub(crate) root: Option<PathBuf>,
     pub(crate) project: Option<Project>,
-    pub(crate) config: Option<Arc<dyn ConfigAdmin>>,
+    pub(crate) config: Option<Arc<dyn ProjectConfig>>,
     pub(crate) servers: Option<Arc<dyn McpSources>>,
-    pub(crate) session: Arc<dyn SessionHandle>,
 }
 
 impl Maker {
@@ -767,7 +811,7 @@ impl Maker {
                 let Some(config) = &self.config else {
                     return Draft::Not("The project's config cannot be written here.".to_owned());
                 };
-                match config.draft_project_rule(&self.session, &rule).await {
+                match config.draft_rule(&rule).await {
                     Ok(Some(draft)) => Draft::Config(draft),
                     Ok(None) => Draft::There,
                     Err(error) => Draft::Not(error.to_string()),
@@ -781,7 +825,7 @@ impl Maker {
                 let Some(config) = &self.config else {
                     return Draft::Not("The project's config cannot be written here.".to_owned());
                 };
-                match config.draft_project_hook(&self.session, &hook).await {
+                match config.draft_hook(&hook).await {
                     Ok(Some(draft)) => Draft::Config(draft),
                     Ok(None) => Draft::There,
                     Err(error) => Draft::Not(error.to_string()),
@@ -799,13 +843,13 @@ impl Maker {
             (Does::Rule { pattern, denies }, Draft::Config(rule)) => {
                 let config = self.config.as_ref().ok_or("there is no config to write")?;
                 let wants = StricterRule::new(pattern, *denies);
-                let done = config.add_project_rule(&self.session, &wants, rule).await;
+                let done = config.add_rule(&wants, rule).await;
                 done.map_err(|error| error.to_string())
             }
             (Does::Hook { command }, Draft::Config(draft)) => {
                 let config = self.config.as_ref().ok_or("there is no config to write")?;
                 let hook = always::hook_of(command)?;
-                let done = config.add_project_hook(&self.session, &hook, draft).await;
+                let done = config.add_hook(&hook, draft).await;
                 done.map_err(|error| error.to_string())
             }
             // The project stays trusted with it, which only the host can do.
@@ -815,7 +859,7 @@ impl Maker {
                     return Ok(false);
                 };
                 let old = edit.old.as_deref();
-                let done = config.write_project_part(&self.session, &edit.file, old, &edit.new);
+                let done = config.write_part(&edit.file, old, &edit.new);
                 done.await.map_err(|error| error.to_string())
             }
             (_, Draft::Files(edits)) => {
@@ -830,6 +874,40 @@ impl Maker {
             _ => Ok(false),
         }
     }
+
+    /// Put the files of `edits` back, which `does` led to, when nobody changed them since.
+    pub(crate) async fn restore(&self, does: &Does, edits: &[Edit]) -> Result<bool, String> {
+        let changes_trust = matches!(
+            does,
+            Does::Rule { .. } | Does::Hook { .. } | Does::Agent(_) | Does::Skill(_)
+        );
+        if changes_trust {
+            let config = self.config.as_ref().ok_or("there is no config to write")?;
+            for edit in edits {
+                let back = config.restore(&edit.file, &edit.new, edit.old.as_deref());
+                if !back.await.map_err(|error| error.to_string())? {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        let root = self.root.clone().ok_or("there is no project here")?;
+        let edits = edits.to_vec();
+        let done = tokio::task::spawn_blocking(move || put_back(&root, &edits));
+        let done = done.await.map_err(|error| error.to_string())?;
+        done.map_err(|error| error.to_string())
+    }
+}
+
+/// Undo all of `edits`, when each file still says what its edit made of it.
+fn put_back(root: &Path, edits: &[Edit]) -> io::Result<bool> {
+    for edit in edits {
+        if !is_inside(root, &edit.file) || now_at(&edit.file)?.as_ref() != Some(&edit.new) {
+            return Ok(false);
+        }
+    }
+    edits.iter().for_each(take_back);
+    Ok(true)
 }
 
 /// What the file at `path` says, where a link is not followed. `None` when there is none.
@@ -992,6 +1070,7 @@ pub(crate) fn new(session: &str, at: usize, does: Does, from: &Shown) -> Suggest
         told: false,
         before: None,
         note: None,
+        made: None,
     }
 }
 
@@ -1010,6 +1089,7 @@ pub(crate) fn of_files(at: usize, does: Does) -> Suggestion {
         told: false,
         before: None,
         note: None,
+        made: None,
     }
 }
 

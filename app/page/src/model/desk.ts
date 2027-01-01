@@ -7,6 +7,8 @@ import { Conversation } from "./conversation";
 import { Edits } from "./edits";
 import type { KeptTabs } from "./files";
 import { Flows } from "./flows";
+import { Memories } from "./memories";
+import { Reflection } from "./reflection";
 import type { Host, StoreFile } from "./host";
 import { Notices } from "./notices";
 import { Prompts } from "./prompts";
@@ -50,6 +52,8 @@ export class Desk extends Store implements Listener {
   readonly automations: Automations;
   readonly attention: Attention;
   readonly flows: Flows;
+  readonly reflection: Reflection;
+  readonly memories: Memories;
   /** The browser of the app, where it has one. */
   readonly views: Views | null;
   lists: Lists = { waiting: [], pinned: [], chats: NO_CHATS, groups: [], sections: [] };
@@ -107,6 +111,8 @@ export class Desk extends Store implements Listener {
       this.manage.tell(text, session ? { name: "Open", does: () => { this.manage.hush(); this.manage.opens(session); } } : undefined));
     this.attention = new Attention(() => this.server);
     this.flows = new Flows(this.server, () => this.own.roots);
+    this.reflection = new Reflection(this.server, () => this.own.roots, () => this.manage, () => this.takeSettings());
+    this.memories = new Memories(this.server, () => this.own.roots, () => this.manage);
     this.views = host.chromium ? new Views(host.chromium, () => this.server) : null;
   }
 
@@ -802,6 +808,13 @@ export class Desk extends Store implements Listener {
     this.shown(next, at);
     void this.list();
     return next;
+  }
+
+  /** A new session in the project at `root`, for what `what` says. */
+  beginsFor(root: string, what: Servo.NewSession): Conversation {
+    const at = Conversation.begun(root, root, null, this);
+    at.isFor(what);
+    return at;
   }
 
   /** The session that is being written for the project at `root`. */

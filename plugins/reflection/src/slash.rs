@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use servo_agent_plugin_sdk::protocol::rpc::SuggestionPlace;
 use servo_agent_plugin_sdk::{
     AsideSession, CommandActivity, ConfigAdmin, Error, FrontendServices, Memories, MemoryProblem,
     NewSession, NoticeKind, OpenPage, PageAnswer, PageField, PageQuestion, PastSession, Result,
@@ -11,15 +12,17 @@ use servo_agent_plugin_sdk::{
 };
 use tokio::time::MissedTickBehavior;
 
+use crate::accept;
+use crate::branch::Made;
+use crate::config::{OfSession, ProjectConfig};
 use crate::here;
-use crate::kept::now;
 use crate::outside;
 use crate::page::{self, Drafts, Look, Offer, Offers, Redact};
 use crate::pass::Reflection;
 use crate::review::{About, PURPOSE};
 use crate::settings::Change;
 use crate::setup;
-use crate::suggest::{Does, Fix, Maker, State, Suggestion};
+use crate::suggest::{Does, Draft, Fix, Maker, State, Suggestion};
 
 const SUMMARY: &str = "Look through what Servo learned from finished sessions.";
 const DETAILS: &str = "When nothing has happened in a session for a few hours, Servo reads it again \
@@ -29,9 +32,10 @@ const DETAILS: &str = "When nothing has happened in a session for a few hours, S
      its instructions or for a command to deny or to ask about. A ticket that you corrected \
      becomes one too, when an MCP server can change it.\n\n\
      - `/reflect here` reads the session that you are in at once, also while reflection is off\n\
-     - `Enter` accepts a suggestion and makes the change, `e` edits it, and `d` declines it for \
-     good\n\
-     - `u` undoes a change to a memory, for good, or takes a declined suggestion back\n\
+     - `Enter` accepts a suggestion in a new branch, `e` edits it, and `d` declines it for good\n\
+     - `b` has it go to your last branch or into your open files instead\n\
+     - `p` creates a pull request for the branch of an accepted suggestion\n\
+     - `u` undoes a change to a memory, for good, or takes a decision about a suggestion back\n\
      - `o` opens the session that it came from\n\
      - `r`, or `/reflect review`, talks a suggestion over in a session of its own, where Servo \
      can reword it for you to decide on\n\
@@ -115,6 +119,7 @@ impl SlashCommand for ReflectSlash {
             sessions: Vec::new(),
             config: services.config(),
             drafts: Drafts::default(),
+            to: SuggestionPlace::default(),
         };
         if let Err(why) = up.list().await {
             tell(&(up.redact)(&format!(
@@ -164,6 +169,8 @@ struct Up {
     sessions: Vec<PastSession>,
     config: Option<Arc<dyn ConfigAdmin>>,
     drafts: Drafts,
+    /// Where an accepted suggestion goes.
+    to: SuggestionPlace,
 }
 
 impl Up {
@@ -171,9 +178,11 @@ impl Up {
         Maker {
             root: self.reflection.root.clone(),
             project: self.reflection.project(),
-            config: self.config.clone(),
+            config: self.config.clone().map(|config| {
+                let session = Arc::clone(&self.session);
+                Arc::new(OfSession { config, session }) as Arc<dyn ProjectConfig>
+            }),
             servers: self.reflection.servers.get(),
-            session: Arc::clone(&self.session),
         }
     }
 
@@ -188,7 +197,7 @@ impl Up {
             None => Memories::default(),
         };
         let maker = self.maker();
-        let offers = Offers::read(&self.reflection, &maker, &mut self.drafts).await;
+        let offers = Offers::read(&self.reflection, &maker, &mut self.drafts, self.to).await;
         let redact = Arc::clone(&self.redact);
         Ok(Look::new(
             &self.reflection,
@@ -243,6 +252,10 @@ impl Up {
                             Some(name) => self.undo(name).await,
                             None => None,
                         },
+                        page::PLACE => {
+                            self.to = look.goes().next();
+                            None
+                        }
                         what => match look.offer(row) {
                             Some(offer) => self.decide(page, services, what, offer).await,
                             None => None,
@@ -250,6 +263,8 @@ impl Up {
                     }
                 }
             };
+            // Another place for a change is no news about the change.
+            let is_new = is_new && act.is_none_or(|act| act.action != page::PLACE);
             match is_new {
                 true => self.drafts = Drafts::default(),
                 false => self.drafts.age(),
@@ -327,56 +342,90 @@ impl Up {
         if !there.iter().any(is_as_shown) {
             return Some("It changed meanwhile. Read it once more".to_owned());
         }
-        let (state, does, said) = match what {
+        match what {
             page::ACCEPT => {
                 let draft = offer.draft.as_ref()?;
-                let done = match &suggestion.does {
-                    Does::Correct(fix) => self.correct(services, fix).await,
-                    does => self.maker().make(does, draft).await,
-                };
-                match done {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        return Some("It changed meanwhile. Read it once more".to_owned());
-                    }
-                    Err(why) => return Some(format!("Nothing was accepted: {why}")),
-                }
-                let said = match suggestion.kind() {
-                    Change::Outside => {
-                        "A session in the background makes the change. It asks you before it \
-                         sends anything"
-                    }
-                    Change::Workflows => "Done, and not committed. /workflows has it now",
-                    _ => "Done, and not committed. It works from the next session on",
-                };
-                (State::Accepted, None, said)
+                return Some(match self.accept(services, offer, draft).await {
+                    Ok(said) => said,
+                    Err(why) if why == accept::CHANGED => why,
+                    Err(why) => format!("Nothing was accepted: {why}"),
+                });
             }
-            page::DECLINE => (State::Declined, None, "Declined. It is not suggested again"),
-            page::TAKE_BACK => (State::Waits, None, "It is there to decide on again"),
-            page::EDIT => {
-                let does = edited(page, &suggestion.does).await?;
-                (
-                    State::Waits,
-                    Some(does),
-                    "Changed. Nothing is written before you accept it",
-                )
+            page::DECLINE => {
+                let noted = self
+                    .reflection
+                    .note(suggestion, State::Declined, None)
+                    .await;
+                let said = noted.map(|()| "Declined. It is not suggested again".to_owned());
+                return Some(said.unwrap_or_else(|why| why));
             }
+            page::TAKE_BACK => {
+                let back = self.reflection.take_back(&self.maker(), suggestion).await;
+                let said = back.map(|()| "It is there to decide on again".to_owned());
+                return Some(said.unwrap_or_else(|why| why));
+            }
+            page::PULL => {
+                let (branch, _) = suggestion.branch()?;
+                page.say("Creating the pull request");
+                let pull = self.reflection.pull(branch, &*self.redact).await;
+                return Some(match pull {
+                    Ok(pull) => format!("Created {}", pull.url),
+                    Err(why) => why,
+                });
+            }
+            page::EDIT => {}
             _ => return None,
-        };
+        }
+        let does = edited(page, &suggestion.does).await?;
         let project = &self.reflection.project;
         let kept = self.reflection.kept.change_suggestions(project, |there| {
             if let Some(one) = there.iter_mut().find(|one| one.id == suggestion.id) {
-                one.state = state;
-                one.decided = (state == State::Accepted).then(now);
-                if let Some(does) = does {
-                    // The words are the owner's now.
-                    (one.does, one.before) = (does, None);
-                }
+                // The words are the owner's now.
+                (one.does, one.before) = (does, None);
             }
         });
         Some(match kept.await {
-            Ok(()) => said.to_owned(),
+            Ok(()) => "Changed. Nothing is written before you accept it".to_owned(),
             Err(error) => format!("What you decided could not be written down: {error}"),
+        })
+    }
+
+    /// Accept `offer` where the page says. Gives what there is to say.
+    async fn accept(
+        &self,
+        services: &dyn FrontendServices,
+        offer: &Offer,
+        draft: &Draft,
+    ) -> std::result::Result<String, String> {
+        let suggestion = &offer.suggestion;
+        if let Does::Correct(fix) = &suggestion.does {
+            self.correct(services, fix).await?;
+            self.reflection
+                .note(suggestion, State::Accepted, None)
+                .await?;
+            return Ok(
+                "A session in the background makes the change. It asks you before it sends \
+                 anything"
+                    .to_owned(),
+            );
+        }
+        // One that cannot be read is not the same as none.
+        self.reflection.look_for_repository()?;
+        let to = match offer.branch {
+            Some(_) => self.to,
+            None => SuggestionPlace::OpenFiles,
+        };
+        let maker = self.maker();
+        let made = self
+            .reflection
+            .accept(&maker, suggestion, draft, to)
+            .await?;
+        Ok(match (made, suggestion.kind()) {
+            (Made::Branch { name, .. }, _) => {
+                format!("It is on {name} now. Your open files are as they were")
+            }
+            (_, Change::Workflows) => "Done, and not committed. /workflows has it now".to_owned(),
+            _ => "Done, and not committed. It works from the next session on".to_owned(),
         })
     }
 
@@ -385,7 +434,7 @@ impl Up {
         &self,
         services: &dyn FrontendServices,
         fix: &Fix,
-    ) -> std::result::Result<bool, String> {
+    ) -> std::result::Result<(), String> {
         let mut new = NewSession::default()
             .without_worktree()
             .with_purpose(outside::PURPOSE)
@@ -393,7 +442,7 @@ impl Up {
         new.cwd = self.session.cwd();
         let aside = AsideSession::new(new, outside::task(fix));
         let started = services.switch_to(SwitchTo::Aside(aside)).await;
-        started.map(|_| true).map_err(|error| error.to_string())
+        started.map(drop).map_err(|error| error.to_string())
     }
 
     async fn undo(&self, name: &str) -> Option<String> {
@@ -407,40 +456,20 @@ impl Up {
 
 /// `does` with the text that the owner types for it. `None` when they leave it.
 async fn edited(page: &dyn OpenPage, does: &Does) -> Option<Does> {
-    let (title, now) = match does {
-        Does::Remove { from, .. } => ("Write what stands there instead", &from.line),
-        Does::Line { line, .. } => ("Edit the line", line),
-        Does::Rule { pattern, .. } => ("Edit the command", pattern),
-        Does::Hook { command } => ("Edit the command", command),
-        Does::Correct(fix) => ("Edit what is right", &fix.right),
+    let title = match does {
+        Does::Remove { .. } => "Write what stands there instead",
+        Does::Line { .. } => "Edit the line",
+        Does::Rule { .. } | Does::Hook { .. } => "Edit the command",
+        Does::Correct(_) => "Edit what is right",
         // It is a whole file, which one field does not hold.
         Does::Workflow(_) | Does::Agent(_) | Does::Skill(_) => return None,
     };
-    let field = PageField::new(now.clone());
-    let question = PageQuestion::new(title).with_field(Some(field));
+    let now = does.words().to_owned();
+    let question = PageQuestion::new(title).with_field(Some(PageField::new(now)));
     let Some(PageAnswer::Typed(typed)) = page.ask(question).await else {
         return None;
     };
-    let typed = crate::line(&typed, 600);
-    if typed.is_empty() || typed == *now {
-        return None;
-    }
-    let mut does = does.clone();
-    match &mut does {
-        Does::Line { line: text, .. }
-        | Does::Rule { pattern: text, .. }
-        | Does::Hook { command: text }
-        | Does::Correct(Fix { right: text, .. }) => *text = typed,
-        Does::Remove { from, .. } => {
-            does = Does::Line {
-                line: typed,
-                folder: None,
-                instead_of: Some(from.clone()),
-            };
-        }
-        Does::Workflow(_) | Does::Agent(_) | Does::Skill(_) => return None,
-    }
-    Some(does)
+    does.reworded(&typed)
 }
 
 #[cfg(test)]

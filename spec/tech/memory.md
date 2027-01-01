@@ -273,6 +273,8 @@ What a call did to memories is a component of the Transcript Rollup, after `load
 
 ### `/memory`
 
+The [Mac app](mac-app.md#memory-reflection-and-usage) has a page of its own for it, for all its projects.
+
 A [page to look through](../DESIGN.md#a-page-to-look-through):
 
 ```text

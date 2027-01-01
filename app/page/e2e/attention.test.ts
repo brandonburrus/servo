@@ -27,7 +27,7 @@ test("memories that wait stand over the field after a turn, until they are put a
     await app.says("Third.");
     await app.box(".atl-l", "2 memories to approve");
     await app.click(".atl-a", "Review");
-    await app.box("dialog[open]", "");
+    await app.box('[aria-label="Memory"] .ph', "To approve");
   }));
 
 test("the answer of a side question that was closed is told over the field", () =>

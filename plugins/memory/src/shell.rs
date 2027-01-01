@@ -54,7 +54,7 @@ impl From<Entry> for Listed {
 ///
 /// Each call says in words what went wrong.
 #[derive(Clone, Debug)]
-pub struct Memories(Store);
+pub struct Memories(pub(crate) Store);
 
 impl Memories {
     /// Those of the project in `host`. `None` when the owner did not trust it, or without a

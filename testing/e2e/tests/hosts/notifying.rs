@@ -55,7 +55,9 @@ fn a_question_that_no_terminal_shows_reaches_the_owner() {
     // The question still waits, and is not told again.
     assert_eq!(notified(home.path()), ["tidy up: Needs you: permission"]);
 
+    // The empty session ends by itself, which must not come while all are asked to end.
     drop(other);
+    eventually("the empty session ended", || home.hosts().len() == 1);
     home.stop_all();
 }
 

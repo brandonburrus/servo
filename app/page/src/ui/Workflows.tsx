@@ -173,7 +173,7 @@ function One({ desk, place, of }: { desk: Desk; place: Place; of: FlowId }) {
 /** A text of a step, with the names that a run fills in. */
 const Filled = ({ text }: { text: string }): ReactNode => text.split(/(\{\{[^}]*\}\})/u).map((it, n) => (it.startsWith("{{") ? <span key={n} className="fl-v">{spelled(it)}</span> : spelled(it)));
 
-const Step = ({ it }: { it: Servo.PlannedStep }) => (
+export const Step = ({ it }: { it: Servo.PlannedStep }) => (
   <article style={{ marginLeft: it.depth * 26 }}>
     <h4>
       <span className="fl-k"><KindIcon of={it.kind} size={15} /></span>{spelled(it.name)}

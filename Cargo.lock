@@ -4396,6 +4396,7 @@ dependencies = [
  "serde",
  "serde_json",
  "servo-agent-plugin-sdk",
+ "sha2 0.11.3",
  "tempfile",
  "tokio",
 ]

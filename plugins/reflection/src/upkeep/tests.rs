@@ -266,6 +266,7 @@ async fn the_owner_takes_one_out_or_writes_another() {
         .collect();
     let row = |at: usize| -> &'static str { format!("suggestion:{}", ids[at]).leak() };
     let screen = Screen::doing([
+        Do::Act("place", row(0)),
         Do::Act("accept", row(0)),
         Do::Act("edit", row(1)),
         Do::Types("Use pnpm everywhere"),

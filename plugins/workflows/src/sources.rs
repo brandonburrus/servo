@@ -47,10 +47,11 @@ impl WorkflowSources for Sources {
                 commands.push(line.clone());
             }
         });
-        Ok(WorkflowDraft::new(workflow.name, workflow.description)
+        Ok(WorkflowDraft::new(&workflow.name, &workflow.description)
             .with_outline(lines)
             .with_limits(limits(&workflow.limits))
-            .with_commands(commands))
+            .with_commands(commands)
+            .with_plan(crate::app::planned(&workflow)))
     }
 }
 

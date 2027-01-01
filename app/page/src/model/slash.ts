@@ -17,7 +17,6 @@ export type Sheet = { key: number } & (
   | { is: "ask"; question: string }
   | { is: "agent"; agent: string }
   | { is: "text"; title: string; text: string }
-  | { is: "usage" }
 );
 export type SheetOf<K extends Sheet["is"]> = Extract<Sheet, { is: K }>;
 type New<T> = T extends unknown ? Omit<T, "key"> : never;
@@ -247,7 +246,7 @@ export class Slash extends Store {
     this.answers.clear();
     this.submitted = [];
     this.running = null;
-    this.sheets = this.sheets.filter((it) => it.is === "text" || it.is === "usage");
+    this.sheets = this.sheets.filter((it) => it.is === "text");
     if (this.side && waits(this.side)) this.side = { ...this.side, problem: new Problem("The session ended before the answer came", "Ask again.") };
     this.stopSaying();
     this.changed();
