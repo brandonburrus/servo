@@ -1,11 +1,12 @@
 {
   "fill" : {
-    "automatic-gradient" : "display-p3:0.31372,0.50195,0.47461,1.00000"
+    "automatic-gradient" : "display-p3:0.00000,0.81582,0.82347,1.00000"
   },
   "groups" : [
     {
       "layers" : [
         {
+          "blend-mode" : "normal",
           "image-name" : "servo-icon-filled-1000 3.png",
           "name" : "Servo",
           "position" : {
