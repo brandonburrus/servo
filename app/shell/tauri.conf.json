@@ -26,6 +26,7 @@
     "active": true,
     "targets": ["app"],
     "icon": ["icons/icon.icns"],
+    "resources": { "notices/": "notices/" },
     "macOS": {
       "minimumSystemVersion": "26.0",
       "signingIdentity": "-",

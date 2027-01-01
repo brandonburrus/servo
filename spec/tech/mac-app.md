@@ -159,6 +159,9 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   | Error: a turn failed | Red sign, ground, and outline | What went wrong | `Try again`, where that can help |
 
   Only the last two are trouble, so only they have a color beyond their sign. They have an `×` too, and go by themselves once their session was opened.
+- **The sign of each kind is the same wherever a session is named**: in [the search](#search-everything), on the page of [all sessions](#all-sessions), on the card beside a
+  row, in [the attention line](#the-attention-line), in [the menu bar and the quick window](#the-menu-bar-and-the-quick-window), and on [notifications](#notifications).
+  The words beside it have the color of text, so amber is left for warnings.
 - **An automation that failed has no card.** Its page says so, and the mark in its line.
 - **A short question is answered on that card**, without opening the session: one of up to 160 characters on one line, with two or three short choices.
   Anything else opens the session. The card doesn't show a command, so a command is approved only in the session, where all of it is in view.
@@ -373,8 +376,8 @@ A button across from `Settings` opens a menu with three pages that are needed le
 ### Search everything
 
 `⌘K`, or the field at the top of the sidebar, opens a field over the window that finds sessions, files of
-the workspace in view, commands, and settings. With nothing typed it lists the sessions that need the
-owner and those used last. From three letters on it also finds what was said in a session, and a match shows its line and
+the workspace in view, commands, and settings. With nothing typed it lists the sessions that call the
+owner, in the order of their cards and with what each is about, its project, and [its sign](#the-sidebar), and those used last. From three letters on it also finds what was said in a session, and a match shows its line and
 opens the session there, with the field of `⌘F` open on the longest word that was typed. `Return` never takes a result of what stood in the field before. The arrows and
 `Return` choose, and `Esc` closes it.
 
@@ -390,7 +393,7 @@ opens the session there, with the field of `⌘F` open on the longest word that 
 - **Code has the terminal's own colors**, the same values in dark and in light, unlike the rest of the app, whose colors are softened. The same part of it has the same color in both, and words of the language lean. That
   holds in messages, files, the editor, and changes. Words in Markdown and HTML have the color of text. The terminal writes `app/page/test/code-colors/`, samples in 21 languages with the color of each character, and a test holds each of the two to them.
 - **Each line that Servo says of the session has an icon** for its subject, such as the model, the name, or what was allowed, and it is the one that the subject has elsewhere in the app.
-- **Text has two tones**, and only headings, titles, and buttons are heavier. Icons have lines of 1.5 points at any size, and those of the projects in the sidebar 1.25, by owner decision.
+- **Text has two tones**, and only headings, titles, and buttons are heavier. Icons have lines of 1.5 points at any size, and those of the projects in the sidebar and of the work in the conversation 1.25, by owner decision.
 - **Finished work is one sentence with one icon**, such as `Thought for 4.2s, ran 3 commands`, with its arrow after the words.
 - **The icons of workspaces have strong colors of their own.** Those that tell states and code apart are softer in dark.
 - **Color says something.** It is on a workspace's icon, a state, code, and the button to press next.
@@ -674,7 +677,7 @@ What waits for the owner and is not in the conversation stands in one small bar 
 - **One thing at a time, what needs the owner first**: another session that needs them, failed, or paused, a permission reviewer that failed three times in a row, a
   [backup model](providers.md) in the place of the main one, failed checks of the session's pull request, the answer of a side question that was closed, what
   [automations](automations.md) did since the last time, [memories](memory.md) to approve, and [suggestions](reflection.md). `3 more` opens a list of the others.
-- **Another session is there only while the sidebar is closed**, since the sidebar has a card for it. A pull request is there only when a check failed.
+- **Another session has [the sign of what it calls for](#the-sidebar).** It is there only while the sidebar is closed, since the sidebar has a card for it. A pull request is there only when a check failed.
 - **Nothing moves for it.** It is in the room that is free there anyway. The button that goes to the end of the conversation stands higher meanwhile. In a new session the line is at the bottom, in the middle, over the [tip](#a-new-session).
 - **It steps back while Servo asks something.** An agent that asks has its card, and is never on the line.
 - **News goes by itself after 8 seconds.** Only the time counts in which the window is in front and the pointer is not on the line. Everything else stays until it is dealt with or put away.
@@ -1160,6 +1163,8 @@ switches in the settings hold for the terminal as well. Whether the text is show
   terminal would show, and `Yes, once` is not offered. With previews on, the command is in the
   notification, which the terminal's never are. That is a change to
   [visibility](visibility.md#notifications) for this app only.
+- **A small picture at the right has [the sign of the kind](#the-sidebar)**: a question, a plan, a permission, or an error. macOS always shows the app's own icon at
+  the left. What is finished has no picture. The pictures are in `app/shell/notices/`.
 - **The answers are in the notification's `Options` menu**, where macOS puts more than one. A question shows its
   choices there with `Something else…`, which opens a field in the notification, as `Reply…` does.
 - **When macOS hides previews**, it shows a text of its own in place of the app's, because the package that the app sends
@@ -1175,10 +1180,10 @@ switches in the settings hold for the terminal as well. Whether the text is show
 
 ### The menu bar and the quick window
 
-- **The menu bar item** shows how many sessions need the owner, and a mark while any works. Its menu
+- **The menu bar item** shows how many sessions call the owner, those that failed or paused included, and a mark while any works. Its menu
   lists those sessions, and opens one with a click. It can be turned off.
 - **It is the cog of Servo's logo**: plain when nothing works, with a dot while a session does, and with
-  a number when sessions need the owner. The menu has `Needs you`, with what each session asks, then `Working`, then
+  a number when sessions need the owner. The menu has `Needs you`, with the sessions that [call the owner](#the-sidebar), what each is about, and its sign, then `Working`, then
   `New session`, `Quick window`, `Open Servo`, `Settings…`, and `Quit Servo`.
 - **One panel shows both**, the menu and the quick window. It comes over an app that fills the screen, has the
   keyboard without bringing Servo to the front, and gives the keyboard back when it closes. `Escape`, a click
@@ -1192,7 +1197,7 @@ switches in the settings hold for the terminal as well. Whether the text is show
   also opens the session. When something is in the way, such as a folder that is not trusted or no
   model, it stays open with the text and says what to do. A session that waits for an approval
   offers `Open` there, and cannot be approved from it. Slash commands and `!` need the window of a session, and say so.
-- **The list has the sessions that need the owner or work**, then a new session in each workspace or in
+- **The list has the sessions that call the owner, with their signs, and those that work**, then a new session in each workspace or in
   `Chats`. The shortcut is recorded in the quick window itself, which the menu opens before there is one. A shortcut that
   macOS uses is refused with the reason, as is one without `⌃`, `⌥`, or `⌘`, or one that most apps use themselves, such as `⌘S`. The settings can change it later.
 - **The app stays in the menu bar** when its last window closes, so both go on working. A setting

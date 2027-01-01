@@ -5,8 +5,8 @@ use mac_usernotifications::{
     get_delivered_notification_ids, get_notification_settings, request_auth,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use tauri::{AppHandle, Emitter, async_runtime::spawn};
+use std::{collections::HashMap, path::PathBuf};
+use tauri::{AppHandle, Emitter, Manager, async_runtime::spawn};
 
 use crate::look::MAIN;
 
@@ -16,8 +16,33 @@ pub struct Notice {
     id: String,
     title: String,
     body: String,
+    kind: Option<Kind>,
     is_loud: bool,
     acts: Vec<Act>,
+}
+
+/// What the session calls the owner for. macOS shows the app's own icon on each notification, so a picture says it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Kind {
+    Question,
+    Plan,
+    Permission,
+    Error,
+}
+
+impl Kind {
+    /// It is inside the app, from where macOS copies it. It would move any other file away.
+    fn picture(&self, app: &AppHandle) -> Option<PathBuf> {
+        let name = match self {
+            Self::Question => "question",
+            Self::Plan => "plan",
+            Self::Permission => "permission",
+            Self::Error => "error",
+        };
+        let path = app.path().resource_dir().ok()?;
+        Some(path.join("notices").join(name).with_extension("png"))
+    }
 }
 
 #[derive(Deserialize)]
@@ -60,6 +85,9 @@ pub async fn notify(app: AppHandle, notice: Notice) -> Result<(), String> {
         .id(&notice.id)
         .title(&notice.title)
         .message(&notice.body);
+    if let Some(picture) = notice.kind.and_then(|kind| kind.picture(&app)) {
+        it = it.image_path(picture.display());
+    }
     if notice.is_loud {
         it = it.default_sound();
     }
