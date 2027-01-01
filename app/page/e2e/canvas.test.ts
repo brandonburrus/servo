@@ -46,7 +46,7 @@ test("the model shows a page, hears how it went, replaces it, and reads what it 
     await app.box(".cv.on iframe");
   }));
 
-test("a chat whose last canvas was closed has no strip of tabs", () =>
+test("a chat whose last canvas was closed keeps the panel, and has it there to open again", () =>
   inApp({ replies: [{ run: ["echo '<title>Costs</title><h1>Costs</h1>' > costs.html && canvas show costs.html"] }, { text: "Here it is." }] }, async (app) => {
     await app.hover(".wsh.chh");
     await app.click('button[aria-label="New chat"]');
@@ -57,6 +57,11 @@ test("a chat whose last canvas was closed has no strip of tabs", () =>
     await app.click('aside button[aria-label="Close Costs"]');
     await app.gone("aside .cv.on iframe");
     await expect.poll(() => app.page.run(() => document.querySelectorAll("aside .ptop .tabs").length)).toBe(0);
+    // Nobody can reach into its page there.
+    await expect.poll(() => app.page.run(() => document.querySelector<HTMLElement>(".emc iframe[inert]")?.style.opacity)).toBe("1");
+    await app.box(".emc .ago", "Just now");
+    await app.click('.emc button[aria-label="Costs"]');
+    await app.box(".cv.on iframe");
   }));
 
 test("a page reaches nothing, whatever it tries", { timeout: 60_000 }, async () => {

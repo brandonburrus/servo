@@ -155,7 +155,7 @@ test("the chats have a section of their own, and one can become a project", asyn
     return Math.round(range.getBoundingClientRect().left);
   }));
   expect(new Set(lefts).size).toBe(1);
-  expect(await page.run(() => !!document.querySelector('[aria-label="Show the side panel"], header [aria-label^="Branch"]'))).toBe(false);
+  expect(await page.run(() => !!document.querySelector('header [aria-label^="Branch"]'))).toBe(false);
   const button = 'header button[aria-haspopup="dialog"]';
   await isUnder(button, "left");
   await click(button);

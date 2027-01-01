@@ -126,6 +126,22 @@ test("what a page keeps, asks, and opens", async () => {
   expect(canvases.link).toBeNull();
 });
 
+test("the small page of a closed one keeps, opens, and does nothing", async () => {
+  const to = around();
+  const canvases = canvasesIn(to);
+  canvases.changes({ canvases: [facts("a", 1, { is_open: false, kind: "plugin" })] });
+  const leaf = (await canvases.previews("a"))!;
+  const { says } = plays(leaf);
+  says({ saves: 1 });
+  says({ opens: "https://example.com" });
+  says({ calls: { id: 1, action: "go", input: {} } });
+  says({ drawn: [] });
+  await leaf.drawn;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect([to.ask.mock.calls.filter(([it]) => it !== "canvas.get"), canvases.link, canvases.leavesOf("a")]).toEqual([[], null, []]);
+  leaf.ends();
+});
+
 test("one that the owner opens or closes is so at once, also when Servo says something older", async () => {
   const to = around();
   const canvases = canvasesIn(to);

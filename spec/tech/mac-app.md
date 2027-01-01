@@ -265,8 +265,8 @@ the toolbar, and never on the name. A setting turns icons and colors off.
 ### Chats
 
 A chat is a session without a workspace, to ask or try something. It has the same field, model, and
-inspector, and no branch, files, terminal, browser, or pull requests. It has a panel only while there is something to show in it:
-agents, a workflow, the page of a widget, or a [canvas](canvases.md). A file that it names opens in the owner's editor. It works in an
+inspector, and no branch, files, changes, or pull requests. Its panel has the browser, agents, a workflow, the pages of widgets, [canvases](canvases.md), and, once it has
+a folder, the terminal. A file that it names opens in the owner's editor. It works in an
 empty folder of its own under `~/.servo/app/chats/`, without Git, which Servo makes and deletes with it
 ([ADR-0108](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md)).
 
@@ -785,9 +785,12 @@ shown, the oldest first, with `1 of 3` when more wait.
 
 - **It is closed until there is something to see.** It opens at the session's first changed file. `Files` comes first, until the owner or a click about something else chooses another part, such as `/diff` with `Changes`. When the owner closes
   it, it stays closed for that session, and when they open it, it stays open. A new session starts without it, and it can be opened there.
-- **`Files` always has a tab, and the other parts come and go.** One comes by itself once there is something in it: a file that the session changed, a terminal, a page in the browser, an agent, a workflow, or the session's pull
+- **The parts come and go as tabs.** `Files` has one from the start, and can be closed like the others. Another comes by itself once there is something in it: a file that the session changed, a terminal, a page in the browser, an agent, a workflow, or the session's pull
   request. It does not come to the front. The `+` beside the tabs lists the parts that have none, and [canvases](canvases.md#where-canvases-are). `×` on the tab in front, or a middle click on any, takes the tab away and nothing that is in it,
-  and that part comes back only when it is asked for, or when Servo begins to use the browser. In a chat the tabs have no `×`.
+  and that part comes back only when it is asked for, or when Servo begins to use the browser.
+- **With no tab open, it stays open and shows what there is**, in a chat too. Its top has only its two buttons then. Above are the [canvases](canvases.md#where-canvases-are) of the session, each with its page half as large, and three ideas for one: a
+  chart, a diagram, and options side by side. An idea writes the start of a message into the field and sends nothing. An icon beside the heading says what a canvas is. At the bottom are the other parts, with a word or two about each: the lines that changed,
+  failed checks, agents that work, and terminals in which something runs.
 - **What the panel can show is read ahead**, once the pointer is on the button that opens it, or when it opens: the top of the file tree, the open pull requests, and the session's own. GitHub is asked at most once a minute for each of these, and no
   session is started. The pull request that the pointer rests on in the list is read too, and the list for the menu of a workspace's `+` once that is open for 0.3 s.
 - **`⌘1`, `⌘2`, and `⌘5` open `Changes`, `Files`, and `Pull requests`**, and `⌃` with the backtick key [the terminal](#terminals). All are in the menu `View`, with one that opens and closes the panel.

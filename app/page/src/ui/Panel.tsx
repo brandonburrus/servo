@@ -1,6 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { type Conversation, LASTING, type Part, type Tab, canvasOf, canvasTab, tabOf, widgetOf } from "../model/conversation";
+import { type Conversation, type Part, type Tab, canvasOf, canvasTab, tabOf, widgetOf } from "../model/conversation";
 import type { Host } from "../model/host";
 import type { Place } from "../model/place";
 import { hasRoomForPanel, QUESTION, type Room, panelBeside, panelMost } from "../model/room";
@@ -10,6 +10,7 @@ import { sentence } from "../model/words";
 import { Agents, liveCount } from "./Agents";
 import { CanvasPages, iconOf } from "./Canvas";
 import { Changes } from "./Changes";
+import { EmptyPanel } from "./EmptyPanel";
 import { Files } from "./Files";
 import { FlowPanel } from "./FlowRun";
 import { DRAGGED, dragEdge } from "./grip";
@@ -192,7 +193,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
                 {/* Without a tab, its ground would stay as a dark spot. */}
                 {tabs.length > 0 && <Segments label="Show" className="segs tabs">
                   {tabs.map(({ id: it, name, icon, canvas: page }) => {
-                    const close = page ? () => canvases.closes(page.name) : icon && icon !== LASTING && (icon === "Plan" || !at.isChat) ? () => at.closeTab(icon) : null;
+                    const close = page ? () => canvases.closes(page.name) : icon ? () => at.closeTab(icon) : null;
                     const isNew = (it === "Browser" && at.hasNewBrowser) || (page && canvases.hasNews(page.name));
                     return (
                       <Fragment key={it}>
@@ -213,7 +214,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
                     );
                   })}
                 </Segments>}
-                <TabMenu at={at} parts={at.closedTabs} />
+                {tabs.length > 0 && <TabMenu at={at} parts={at.closedTabs} />}
                 <span data-free style={{ flex: 1 }} data-tauri-drag-region />
                 {isWide && <Attached at={at} press={flipWide} />}
                 <button type="button" className={`ib ${isWide ? "on" : ""}`} aria-label={wideName} title={wideName} aria-pressed={isWide} data-wide onClick={flipWide} style={{ margin: "0 -6px 0 -4px" }}>
@@ -222,7 +223,8 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
                 <button type="button" className="ib" aria-label="Hide the side panel" title="Hide the side panel  ⌥⌘B" aria-pressed onClick={hide}><Icon of="PANEL" /></button>
               </div>
             </div>
-            {canvas !== null ? null
+            {tab === null ? <EmptyPanel at={at} host={host} isOpen={isOpen} leavesWide={() => isWide && flipWide()} />
+            : canvas !== null ? null
             : widget !== null ? <WidgetPage key={widget} at={at} name={widget} />
             : tab === "Files" ? <Files at={at} host={host} isOpen={isOpen} {...{ opensFormatted, showsIgnored, showIgnored }} />
             : tab === "Agents" ? <Agents at={at} place={place} isOpen={isOpen} leaveWide={() => isWide && flipWide()} />

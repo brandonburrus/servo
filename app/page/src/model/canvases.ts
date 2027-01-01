@@ -34,6 +34,9 @@ const SAVED = 1024 * 1024;
 
 const texts = (all: unknown, most: number) => (Array.isArray(all) ? all.slice(-most).map((it) => String(it).slice(0, 4000)) : []);
 
+/** Who hears what a page says. */
+type Hears = Pick<Canvases, "isDrawn" | "failed" | "saves" | "calls" | "links" | "isPlugin">;
+
 /** One page in its frame. */
 export class Leaf {
   /** What the page said of itself so far. */
@@ -46,7 +49,7 @@ export class Leaf {
   private looks: ((it: NonNullable<Says["seen"]> | null) => void)[] = [];
   private saves: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(readonly id: number, readonly canvas: string, readonly page: Servo.CanvasPage, private readonly of: Canvases) {
+  constructor(readonly id: number, readonly canvas: string, readonly page: Servo.CanvasPage, private readonly of: Hears) {
     this.drawn = new Promise((done) => (this.isDone = done));
     setTimeout(() => {
       if (!this.isDrawn && page.address) this.errors.push("The page of this canvas did not load. The server of its plugin may not answer.");
@@ -293,6 +296,20 @@ export class Canvases extends Store {
   }
   failed(leaf: Leaf) {
     if (this.leavesOf(leaf.canvas).includes(leaf)) this.changed();
+  }
+
+  /** The page of one that is closed, to show it small. It keeps nothing, opens nothing, and has nothing done. Null when there is none. */
+  async previews(name: string): Promise<Leaf | null> {
+    try {
+      const page = await this.around.ask("canvas.get", { name });
+      const isPlugin = this.all.find((it) => it.name === name)?.kind === "plugin";
+      const nothing = () => {};
+      return new Leaf((this.last += 1), name, page, {
+        isDrawn: nothing, failed: nothing, saves: nothing, links: nothing, isPlugin: () => isPlugin, calls: () => new Promise(nothing),
+      });
+    } catch {
+      return null;
+    }
   }
 
   // What Servo asks
