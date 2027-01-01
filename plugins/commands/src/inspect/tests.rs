@@ -698,7 +698,11 @@ fn the_records_of_a_message_lead_to_their_steps() {
 fn the_request_of_a_step_is_read_with_what_is_new_in_it() {
     let sent = |seq| {
         let mut sent = SentRequest::new(seq, "acme", "large");
-        sent.system_prompt = "Be brief.".to_owned();
+        sent.system_prompt = "Be brief.\n\nSkills: a, b, c, d".to_owned();
+        sent.sections = vec![
+            PromptSection::new("core.base", 0, 9),
+            PromptSection::new("skills.index", 11, 29),
+        ];
         sent.tools = ToolDefinition::bash();
         sent.settings = vec![("reasoning_effort".to_owned(), json!("high"))];
         let text = |text: &str| Message::user(text);
@@ -727,6 +731,8 @@ fn the_request_of_a_step_is_read_with_what_is_new_in_it() {
             "Request = 5 of 5, to acme/large",
             "Settings = reasoning_effort high",
             "Checked = matches",
+            "System prompt = ~2",
+            "Skills = ~4",
             "> System prompt",
             "> Tool definition: bash",
             "> 1 earlier message",

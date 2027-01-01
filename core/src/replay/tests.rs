@@ -796,6 +796,14 @@ fn a_request_to_read_says_what_is_new_in_it_and_has_the_body_it_was_sent_with() 
     let seeded = Seeded::new();
     seeded.say("msg_1", "list the tree");
     let first = seeded.record(Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"]));
+    let prompt = sha256_hex(PROMPT.as_bytes());
+    let base = servo_agent_plugin_sdk::PromptSection::new("core.base", 0, PROMPT.len());
+    let layout = servo_agent_plugin_sdk::PromptLayout::new("/work", vec![base.clone()], Vec::new());
+    seeded.emitter.commit(CommittedPayload::PromptRenewed {
+        system_prompt_blob: BlobRef::new(format!("sha256:{prompt}")),
+        system_prompt_sha256: prompt,
+        system_prompt_layout: layout,
+    });
     seeded.say("msg_2", "and this");
     let messages = vec![user("list the tree"), user("and this")];
     let second = seeded.record(Recipe::new(PROMPT, messages, &["msg_1", "msg_2"]));
@@ -810,6 +818,8 @@ fn a_request_to_read_says_what_is_new_in_it_and_has_the_body_it_was_sent_with() 
     assert_eq!((one.earlier, one.messages.len()), (0, 1));
     assert_eq!((two.earlier, two.messages.len()), (1, 2));
     assert_eq!(two.system_prompt, PROMPT);
+    assert!(one.sections.is_empty(), "the log did not say then");
+    assert_eq!(two.sections, [base]);
     assert_eq!(two.tools, uncited_tools());
     assert_eq!((two.attempt, two.rewritten), (1, false));
     assert_eq!(two.unverified, None);

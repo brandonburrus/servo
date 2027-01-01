@@ -8,6 +8,7 @@ fn a_full_context_report_round_trips() {
             id: MsgId::new("m1"),
             role: String::from("assistant").into(),
             bytes: 12,
+            output_bytes: 5,
             steered: false,
             tool_calls: true,
         }],
@@ -29,7 +30,7 @@ fn a_full_context_report_round_trips() {
 
     assert_eq!(
         wire["entries"][0],
-        serde_json::json!({"id": "m1", "role": "assistant", "bytes": 12, "steered": false, "tool_calls": true})
+        serde_json::json!({"id": "m1", "role": "assistant", "bytes": 12, "output_bytes": 5, "steered": false, "tool_calls": true})
     );
     assert_eq!(serde_json::from_value::<ContextInfo>(wire).unwrap(), info);
 }
@@ -51,6 +52,39 @@ fn an_empty_context_report_round_trips() {
         serde_json::from_str::<ContextInfo>(&text).unwrap(),
         ContextInfo::default()
     );
+}
+
+#[test]
+fn a_prompt_is_split_by_who_wrote_each_part() {
+    let shares = prompt_shares([
+        ("core.base", 400),
+        ("core.index", 90),
+        ("skills.index", 80),
+        ("agents.definitions", 70),
+        ("workflows.workflows", 60),
+        ("context_files.files", 50),
+        ("context_files.rules", 5),
+        ("agent.skills", 8),
+        ("agent.about", 20),
+        ("my-notes.recent", 3),
+        ("empty.block", 0),
+        ("core.environment", 30),
+        ("", 1),
+    ]);
+    let shares: Vec<_> = shares.iter().map(|(name, n)| (name.as_str(), *n)).collect();
+    assert_eq!(
+        shares,
+        [
+            ("System prompt", 451),
+            ("Commands", 90),
+            ("Skills", 88),
+            ("Agents", 70),
+            ("Workflows", 60),
+            ("Context files", 55),
+            ("My notes", 3),
+        ]
+    );
+    assert!(prompt_shares([]).is_empty());
 }
 
 /// The count is of the last request, so an edit after it makes it one of something else.

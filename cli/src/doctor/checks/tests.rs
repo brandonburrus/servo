@@ -1094,22 +1094,31 @@ fn the_service_of_the_automations_is_looked_at_when_there_should_be_one() {
         }))
     };
     assert_eq!(automations_check(None), None);
-    assert_eq!(said(Ok(false), None, None), None);
-    let fine = said(Ok(true), Some(true), Some(true)).expect("it is said");
+    assert_eq!(said(Ok(Some(false)), None, None), None);
+    let fine = said(Ok(Some(true)), Some(true), Some(true)).expect("it is said");
     assert_eq!(fine.status, Status::Pass);
     assert_eq!(fine.data["running"], true);
+    for program in [None, Some(true)] {
+        let closed = said(Ok(None), program, None).expect("it is said");
+        assert_eq!(closed.status, Status::Skip);
+        assert!(closed.data["any_on"].is_null());
+    }
     for (check, expected) in [
-        (said(Ok(true), None, None), "is not installed"),
+        (said(Ok(None), Some(false), None), "which is gone"),
+        (said(Ok(Some(true)), None, None), "is not installed"),
         (
-            said(Ok(true), Some(false), Some(true)),
+            said(Ok(Some(true)), Some(false), Some(true)),
             "/opt/servo, which is gone",
         ),
         (
-            said(Ok(false), Some(false), None),
+            said(Ok(Some(false)), Some(false), None),
             "/opt/servo, which is gone",
         ),
-        (said(Ok(true), Some(true), Some(false)), "does not run"),
-        (said(Ok(true), Some(true), None), "it is not known"),
+        (
+            said(Ok(Some(true)), Some(true), Some(false)),
+            "does not run",
+        ),
+        (said(Ok(Some(true)), Some(true), None), "it is not known"),
         (said(Err("no home".to_owned()), None, None), "no home"),
     ] {
         let check = check.expect("it is said");

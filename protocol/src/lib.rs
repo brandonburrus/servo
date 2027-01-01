@@ -155,7 +155,7 @@ pub use command::{
     AutoMergeFacts, CommandFacts, CommandNews, CriticFacts, GoalFacts, GoalState, WhoMerges,
     WorkflowFacts,
 };
-pub use context::{ContextEntry, ContextInfo, ContextUse};
+pub use context::{ContextEntry, ContextInfo, ContextPart, ContextUse, prompt_shares};
 pub use dispatch::{
     InvokeParams, InvokeResult, METHOD_INVOKE, METHOD_OUTPUT, METHOD_SECRET_RESOLVED,
     METHOD_SESSION_RENAME, Notification, OUTPUT_CHUNK, OutputParams, REQUEST_LIMIT, Refusal,

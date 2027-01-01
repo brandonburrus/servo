@@ -1,15 +1,22 @@
 //! The branches of a project, and moving a session to a worktree of its own.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use servo_agent_core::host::{HostFiles, HostState};
 use servo_agent_core::{ProjectConfigPolicy, ProjectRoot, SessionStore, TrustStore, is_chat};
+use servo_agent_plugin_sdk::changes::AROUND;
 use servo_agent_plugin_sdk::protocol::rpc::{
-    BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, SwitchBranch, WorktreeRow,
+    BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, ReadUncommitted,
+    ReadUncommittedFile, SwitchBranch, WorktreeRow,
 };
-use servo_agent_plugin_sdk::{AgentWorktree, Error, ErrorCode, RpcError, SessionId};
+use servo_agent_plugin_sdk::{
+    AgentWorktree, ChangeSet, Error, ErrorCode, FileDiff, RpcError, SessionId,
+};
+use servo_agent_plugin_worktree::changes::{uncommitted, uncommitted_file};
 use servo_agent_plugin_worktree::git::{self, Checkout, agent};
+use tempfile::TempDir;
 
 use super::projecting::{is_at_work, refuse_busy};
 use super::workspaces::{Places, Result, beside, whole};
@@ -28,6 +35,14 @@ fn invalid(problem: impl Into<String>) -> RpcError {
 fn from_git(refusal: git::Refusal) -> RpcError {
     let hint = refusal.hint.unwrap_or_default();
     RpcError::of(ErrorCode::Other, refusal.problem, hint)
+}
+
+fn untrusted(root: &Path) -> RpcError {
+    RpcError::of(
+        ErrorCode::Untrusted,
+        format!("the project in {} is not trusted", root.display()),
+        "open a session there and trust it first",
+    )
 }
 
 /// A folder that the app may read, and the checkout around it.
@@ -117,11 +132,7 @@ pub(super) async fn switch(app: Arc<App>, asked: SwitchBranch) -> Result<Branche
         };
         // The hooks and filters of the project run.
         if !places.is_trusted(&checkout.root) {
-            return Err(RpcError::of(
-                ErrorCode::Untrusted,
-                format!("the project in {} is not trusted", checkout.root.display()),
-                "open a session there and trust it first",
-            ));
+            return Err(untrusted(&checkout.root));
         }
         Ok(checkout.root)
     })
@@ -145,6 +156,67 @@ pub(super) async fn switch(app: Arc<App>, asked: SwitchBranch) -> Result<Branche
             git::switch(&top, &asked.branch).map_err(from_git)?;
         }
         Place::of(&places, &asked.folder)?.read(&places, true)
+    })
+    .await
+}
+
+/// Where the comparisons of each checkout keep what they need, until the app is gone.
+#[derive(Default)]
+pub(super) struct Comparing(Mutex<HashMap<PathBuf, TempDir>>);
+
+impl Comparing {
+    /// The folder for the checkout at `top`.
+    fn dir(&self, top: &Path) -> Result<PathBuf> {
+        let mut dirs = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(dir) = dirs.get(top) {
+            return Ok(dir.path().to_owned());
+        }
+        let dir = tempfile::Builder::new().prefix("servo-changes-").tempdir();
+        let dir = dir.map_err(|error| {
+            let problem = format!("no folder could be made to compare the files in: {error}");
+            RpcError::of(ErrorCode::Other, problem, "")
+        })?;
+        let path = dir.path().to_owned();
+        dirs.insert(top.to_owned(), dir);
+        Ok(path)
+    }
+}
+
+/// The top of the checkout around `folder`, whose files the app may compare, and the folder
+/// that this needs.
+fn comparable(app: &App, folder: &Path) -> Result<(PathBuf, PathBuf)> {
+    let Place { root, checkout } = Place::of(&app.places, folder)?;
+    let Some(checkout) = checkout else {
+        let folder = root.display();
+        return Err(invalid(format!("{folder} is not in a git repository")));
+    };
+    if checkout.root != root {
+        return Err(RpcError::of(
+            ErrorCode::Denied,
+            format!("{} is not open to the app", checkout.root.display()),
+            "open the whole project",
+        ));
+    }
+    if !app.places.is_trusted(&root) {
+        return Err(untrusted(&root));
+    }
+    let dir = app.comparing.dir(&root)?;
+    Ok((root, dir))
+}
+
+pub(super) async fn changes(app: Arc<App>, asked: ReadUncommitted) -> Result<ChangeSet> {
+    beside(move || {
+        let (top, dir) = comparable(&app, &asked.folder)?;
+        uncommitted(&top, &dir).map_err(from_git)
+    })
+    .await
+}
+
+pub(super) async fn file_changes(app: Arc<App>, asked: ReadUncommittedFile) -> Result<FileDiff> {
+    beside(move || {
+        let (top, dir) = comparable(&app, &asked.folder)?;
+        let around = asked.around.unwrap_or(AROUND);
+        uncommitted_file(&top, &dir, &asked.file, around).map_err(from_git)
     })
     .await
 }

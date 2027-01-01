@@ -34,6 +34,10 @@ Alias: `list`. Lists each automation with its [state](/reference/built-in-plugin
 its next time, how its last run ended, and what it cost today. `--json` prints one object with
 `automations` and `today`.
 
+The model's sandbox keeps the state and the runs of your automations from its commands. In its shell,
+`ls` and `show` say so and name the
+[`automation` command](/reference/built-in-plugins/automations/#the-automation-command), which has the same.
+
 ## `servo automation show <name> [--json]`
 
 Prints one automation: its state, its last check, its next three times, its task, its script, what a run

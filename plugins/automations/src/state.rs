@@ -755,6 +755,13 @@ pub(crate) enum StateError {
     Later(PathBuf),
 }
 
+impl StateError {
+    /// Whether this process may not open it, as in the sandbox, which keeps it closed.
+    pub(crate) fn is_closed(&self) -> bool {
+        matches!(self, Self::Io(_, error) if error.kind() == io::ErrorKind::PermissionDenied)
+    }
+}
+
 impl std::fmt::Display for StateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

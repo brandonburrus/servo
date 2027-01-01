@@ -134,7 +134,7 @@ impl Facts {
                 PermissionMode::Auto => "Auto",
                 _ => "All",
             },
-            context: app.context,
+            context: app.context.clone(),
             figures: app.figures,
             usage: app.usage,
             jobs: app.background_jobs,
@@ -145,7 +145,7 @@ impl Facts {
 
     /// The share of the context that is full, in percent.
     fn percent(&self) -> Option<u64> {
-        let context = self.context?;
+        let context = self.context.as_ref()?;
         let window = context.window.filter(|window| *window > 0)?;
         Some(context.used?.saturating_mul(100) / window)
     }
@@ -206,8 +206,10 @@ impl Facts {
                 let role = near(full.is_some_and(|full| full >= NEAR));
                 plain(full.map(|full| format!("{full}%")), role)
             }
-            RowValue::ContextUsed => dim(self.context.and_then(|it| it.used).map(count)),
-            RowValue::ContextWindow => dim(self.context.and_then(|it| it.window).map(count)),
+            RowValue::ContextUsed => dim(self.context.as_ref().and_then(|it| it.used).map(count)),
+            RowValue::ContextWindow => {
+                dim(self.context.as_ref().and_then(|it| it.window).map(count))
+            }
             RowValue::Cost => {
                 let Figures {
                     cost, cost_limit, ..
@@ -263,8 +265,8 @@ impl Facts {
             RowValue::Effort => text(&self.effort),
             RowValue::PermissionMode => self.permission_mode.to_owned(),
             RowValue::ContextPercent => number(self.percent()),
-            RowValue::ContextUsed => number(self.context.and_then(|it| it.used)),
-            RowValue::ContextWindow => number(self.context.and_then(|it| it.window)),
+            RowValue::ContextUsed => number(self.context.as_ref().and_then(|it| it.used)),
+            RowValue::ContextWindow => number(self.context.as_ref().and_then(|it| it.window)),
             RowValue::Cost => self
                 .figures
                 .cost

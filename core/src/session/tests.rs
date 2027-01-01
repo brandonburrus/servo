@@ -13539,6 +13539,9 @@ async fn a_message_that_made_a_call_is_sized_with_its_result_and_the_result_has_
         "the call and its result"
     );
     assert_eq!(entries[2].bytes, "done".len());
+    let output: Vec<usize> = entries.iter().map(|it| it.output_bytes).collect();
+    assert!(output[1] > 0 && output[1] < entries[1].bytes, "{output:?}");
+    assert_eq!((output[0], output[2]), (0, 0));
 }
 
 /// What the model thought goes back with its message where the endpoint takes it, so

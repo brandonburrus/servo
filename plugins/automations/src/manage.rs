@@ -750,6 +750,14 @@ impl Automations {
         self.desk.wants(now).map_err(said)
     }
 
+    /// The file with what is kept of them, when this process may not open it. The sandbox keeps
+    /// it from commands, because it has what runs answered and what strangers wrote.
+    #[must_use]
+    pub fn closed(&self) -> Option<PathBuf> {
+        let error = self.store().read().err()?;
+        error.is_closed().then(|| self.store().state_file())
+    }
+
     /// Whether any is on, so that there has to be a service.
     ///
     /// # Errors

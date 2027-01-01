@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::protocol::{
-    AssistantBlock, CallId, ContextEdit, ContextOp, Message, MsgId, SessionSnapshot,
+    AssistantBlock, CallId, ContextEdit, ContextInfo, ContextOp, Message, MsgId, SessionSnapshot,
 };
 
 /// What the model reads before a summary.
@@ -246,6 +246,13 @@ pub fn summaries(edits: &[ContextEdit]) -> Vec<Summary> {
 #[must_use]
 pub fn removed_ids(edits: &[ContextEdit]) -> BTreeSet<MsgId> {
     fates(edits).into_keys().cloned().collect()
+}
+
+/// The estimated tokens of what commands printed, without what the edits took out.
+pub(crate) fn output_tokens(info: &ContextInfo) -> u64 {
+    let removed = removed_ids(&info.edits);
+    let held = info.entries.iter().filter(|it| !removed.contains(&it.id));
+    crate::estimate_tokens(held.map(|it| it.output_bytes).sum())
 }
 
 /// The messages the edits leave pinned.

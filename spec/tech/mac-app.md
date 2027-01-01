@@ -106,7 +106,8 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **Each permission mode says what it does** in its menu. `Auto` also has a button that opens [its
   settings](#settings), where the reviewer is chosen.
 - **The context is a ring** that fills. Its color goes from green, up to 30%, over yellow at 50% and orange at 70% to
-  red from 90%. A click shows what takes the space, as the system prompt, the tools, and the conversation, with `Compact` and `Open inspector`. The
+  red from 90%. A click shows what takes the space: the system prompt, the tools, the commands, the skills, the agents, the workflows, the context files, the messages, and the output of commands, with `Compact` and `Open inspector`. What another
+  plugin adds to the prompt has that plugin's name, and what takes nothing is left out. The
   [session's budget](#cost-and-budget) is planned below them.
 - **Windows and tabs** are the system's own. A session can be open in several windows. The app opens
   where it was left. The window is as large as the screen lets it be until the owner gives it another size or place, which is kept.
@@ -741,6 +742,8 @@ shown, the oldest first, with `1 of 3` when more wait.
   What reviewers of the session's pull request wrote stands under its line too, while its folder is on that branch, with `Ask to fix`. A menu goes back
   to an earlier state with [`Undo`](#undo). An agent that works in its own worktree has its changes in the same menu
   of views.
+- **Before the first message, `Changes` shows what is not committed** in the folder, which is also what keeps its branch from being switched. Once the session begins, it shows the session's own.
+  With `Work in a new worktree`, in a project that is not trusted, and when everything is committed, it says that the session's changes will stand there.
 - **The changes are read again** after each command, when the window gets the focus, and when the owner comes back to `Changes`. Reading them takes about a second in a repository of 60,000 files, so nothing reads them at intervals.
 - **Unchanged lines are folded**, wherever the app draws a change that it has the whole file of, such as in `Changes` and in [`Undo`](#undo). Three stay before and after each change, and
   a row stands for the others with their number and the function that follows. A click shows 20 more beside the change, and a button shows the whole file.

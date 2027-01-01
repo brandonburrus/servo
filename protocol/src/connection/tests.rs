@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use super::*;
 use crate::{
     AgentInfo, AgentLoad, AgentSent, AgentState, BrowserCell, BrowserColumn, BrowserRow,
-    BrowserRowKind, BrowserSource, BrowserView, ChangeStatus, Completion, LineCounts, PagePart,
-    PageRow, PermissionCause, PermissionCheckPart, PermissionEntry, PermissionModeSource,
+    BrowserRowKind, BrowserSource, BrowserView, ChangeStatus, Completion, ContextPart, LineCounts,
+    PagePart, PageRow, PermissionCause, PermissionCheckPart, PermissionEntry, PermissionModeSource,
     ProjectMode, Role, StoredSession,
 };
 use crate::{
@@ -806,6 +806,10 @@ fn how_full_the_context_is_leaves_out_what_is_not_known() {
         .with_used(Some(5))
         .with_window(Some(9));
     shaped(&full, json!({"used": 5, "window": 9}));
+    shaped(
+        &full.with_parts(vec![ContextPart::new("Skills", 3)]),
+        json!({"used": 5, "window": 9, "parts": [{"name": "Skills", "tokens": 3}]}),
+    );
 }
 
 #[test]

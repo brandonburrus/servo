@@ -32,6 +32,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S1083** — Sessions end with the program, also when it is killed, within 5 seconds.
   - [x] **S1084** — A guide with an example that takes the user from the session, and the license sentence in the words that the owner approved.
 - [x] **F235 — One crate for agents, one for plugins** (M19) (after `F226`). [ADR-0179](../../adr/0179-three-crates-where-the-sdk-was-one.md), [crate features](../../tech/plugin-system.md#crate-features).
-  - [x] **S1125** — `servo-agent-protocol` holds the wire types and the data that processes exchange. Its schema snapshots are those of the former crate, apart from names of crates in descriptions.
-  - [x] **S1126** — `servo-agent-plugin-sdk` holds what a plugin is written against, and every built-in plugin depends on it. `task deps:rule` holds them to it.
-  - [x] **S1127** — `servo-agent-sdk` holds the types for agents in code and nothing else. Tests: `testing/e2e/tests/built_agents.rs` and `testing/e2e/tests/agents_guide.rs`.
+  - [x] **S1132** — `servo-agent-protocol` holds the wire types and the data that processes exchange. Its schema snapshots are those of the former crate, apart from names of crates in descriptions.
+  - [x] **S1133** — `servo-agent-plugin-sdk` holds what a plugin is written against, and every built-in plugin depends on it. `task deps:rule` holds them to it.
+  - [x] **S1134** — `servo-agent-sdk` holds the types for agents in code and nothing else. Tests: `testing/e2e/tests/built_agents.rs` and `testing/e2e/tests/agents_guide.rs`.

@@ -26,7 +26,8 @@ use std::path::PathBuf;
 use serde_json::{Map, Value};
 use servo_agent_plugin_sdk::{
     BlobRef, CacheTtl, ContentPart, Dialect, Event, EventPayload, Message, ModelRequest, MsgId,
-    ReasoningEffort, ReqId, SentRequest, SessionId, Sha256Hex, ToolDefinition, TurnId,
+    PromptSection, ReasoningEffort, ReqId, SentRequest, SessionId, Sha256Hex, ToolDefinition,
+    TurnId,
 };
 
 use crate::changed_messages;
@@ -375,6 +376,7 @@ pub(crate) fn sent(
     sent.settings = recipe.settings();
     sent.rewritten = recipe.messages_blob.is_some();
     sent.system_prompt.clone_from(&request.system_prompt);
+    sent.sections = sections(&events[..position], recipe.system_prompt_sha256);
     sent.tools.clone_from(&request.tools);
     sent.messages.clone_from(&request.messages);
     (sent.earlier, sent.again) = shared(dir, events, position, &recipe, &sent.messages);
@@ -383,6 +385,34 @@ pub(crate) fn sent(
         Err(error) => sent.unverified = Some(error.to_string()),
     }
     Ok(sent)
+}
+
+/// Where each contribution stands in the prompt `sha256`, as `events` last said.
+fn sections(events: &[Event], sha256: &Sha256Hex) -> Vec<PromptSection> {
+    let layout = events.iter().rev().find_map(|event| match &event.payload {
+        EventPayload::SessionCreated {
+            system_prompt_sha256: of,
+            system_prompt_layout: Some(layout),
+            ..
+        }
+        | EventPayload::SessionResumed {
+            system_prompt_sha256: of,
+            system_prompt_layout: Some(layout),
+            ..
+        }
+        | EventPayload::SessionReloaded {
+            system_prompt_sha256: of,
+            system_prompt_layout: Some(layout),
+            ..
+        }
+        | EventPayload::PromptRenewed {
+            system_prompt_sha256: of,
+            system_prompt_layout: layout,
+            ..
+        } if of == sha256 => Some(layout),
+        _ => None,
+    });
+    layout.map_or_else(Vec::new, |layout| layout.sections.clone())
 }
 
 /// How many of `messages`, from the first, the request before the one at `position` had

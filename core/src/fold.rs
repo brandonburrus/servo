@@ -27,6 +27,8 @@ pub(crate) struct Sized {
     /// The text the message adds, in bytes, with the reasoning sent back with it and
     /// the results of its tool calls.
     pub(crate) bytes: usize,
+    /// How many of them are results of its tool calls.
+    pub(crate) output_bytes: usize,
     /// Whether it is an assistant message that called tools.
     pub(crate) tool_calls: bool,
 }
@@ -129,7 +131,9 @@ pub(crate) fn sized<'a>(
     for (id, message) in messages {
         if let Message::Tool { tool_call_id, .. } = message {
             if let Some(owner) = owners.get(tool_call_id) {
-                sizes[*owner].bytes += text_len(message);
+                let bytes = text_len(message);
+                sizes[*owner].bytes += bytes;
+                sizes[*owner].output_bytes += bytes;
             }
             continue;
         }
@@ -163,6 +167,7 @@ pub(crate) fn sized<'a>(
             id: id.clone(),
             role,
             bytes,
+            output_bytes: 0,
             tool_calls,
         });
     }

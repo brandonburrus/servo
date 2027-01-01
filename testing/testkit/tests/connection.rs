@@ -282,7 +282,9 @@ impl SessionOps for Hosted {
 
     async fn context(&self) -> Result<ContextInfo> {
         Ok(ContextInfo::default()
-            .with_entries(vec![ContextEntry::new("msg_1", "user", 5)])
+            .with_entries(vec![
+                ContextEntry::new("msg_1", "assistant", 45).with_output_bytes(40),
+            ])
             .with_last_input_tokens(Some(1234))
             .with_limit(Some(200_000)))
     }

@@ -111,7 +111,7 @@ export class SceneHost implements Host {
       case "session.view.open":
         return { blocks: this.blocks, position: 0, queue: scene.queue ?? [], ...(scene.plan ? { plan: scene.plan } : {}) } satisfies Servo.ViewMoment;
       case "session.spending.totals": return { totals: { cost: scene.cost ?? 0, messages: {} } };
-      case "session.context.use": return { used: (scene.full ?? 0) * 1e4, window: 1e6, system_prompt: 3900, tools: 1200 } satisfies Servo.ContextUse;
+      case "session.context.use": return { used: (scene.full ?? 0) * 1e4, window: 1e6, parts: [["System prompt", 340], ["Tools", 374], ["Commands", 620], ["Skills", 1100], ["Agents", 260], ["Workflows", 180], ["Context files", 1400], ["Messages", 31_000], ["Command output", Math.max(0, (scene.full ?? 0) * 1e4 - 35_274)]].map(([name, tokens]) => ({ name, tokens }) as Servo.ContextPart) } satisfies Servo.ContextUse;
       case "models.list": if (scene.hasNoModel) return { conversation_tokens: 0, current: "", providers: [] } satisfies Servo.ModelOffers;
       // falls through
       case "session.session.models": return MODELS;
@@ -144,7 +144,7 @@ export class SceneHost implements Host {
         if (waits) return waits;
         if (name === "slash.run" && given.name === "plan" && scene.plan?.state === "working") return void this.ask("ui.page", planPage);
         if (name === "slash.run") this.isUndoing = given.name === "undo";
-        return this.tree(method, given) ?? files(method, given) ?? (this.isUndoing || name.startsWith("changes") ? this.changes : this.commands)(name, given);
+        return this.tree(method, given) ?? files(method, given) ?? (this.isUndoing || /^(changes|workspaces\.(file_)?changes$)/.test(name) ? this.changes : this.commands)(name, given);
       }
     }
   }

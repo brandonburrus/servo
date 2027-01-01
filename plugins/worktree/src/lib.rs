@@ -9,7 +9,7 @@
 //! [ADR-0028]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0028-worktree-plugin.md
 
 mod activity;
-mod changes;
+pub mod changes;
 mod commands;
 pub mod git;
 pub mod settings;
