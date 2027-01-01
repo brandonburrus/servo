@@ -1965,6 +1965,12 @@ pub trait SessionDriver: SessionOps {
         ))
     }
 
+    /// What the commands of `calls` changed: a set for each one that changed a file, as far as
+    /// it is still kept. Empty when no plugin records it.
+    async fn command_changes(&self, _calls: &[String]) -> Result<Vec<ChangeSet>> {
+        Ok(Vec::new())
+    }
+
     /// How the file at index `file` of `set` differs, as it was when the set was made, with
     /// up to `around` unchanged lines before and after each change.
     async fn file_changes(&self, _set: &ChangeSet, _file: usize, _around: u32) -> Result<FileDiff> {

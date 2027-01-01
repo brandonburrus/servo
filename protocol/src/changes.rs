@@ -16,6 +16,9 @@ pub enum ChangeView {
     /// The same for one turn, whatever started since. A source keeps it for the last few
     /// turns only, and offers it in no list.
     OneTurn { turn_id: TurnId },
+    /// What one command changed, by the id of its call. A source keeps it for as long as the
+    /// command can be undone, and offers it in no list.
+    Command { call: String },
     /// From before the session's first turn until now.
     Session,
     /// From the last commit until now, new files included.
@@ -34,6 +37,12 @@ impl ChangeView {
     #[must_use]
     pub fn agent(id: impl Into<String>) -> Self {
         Self::Agent { id: id.into() }
+    }
+
+    /// The view of what the command of `call` changed.
+    #[must_use]
+    pub fn command(call: impl Into<String>) -> Self {
+        Self::Command { call: call.into() }
     }
 }
 

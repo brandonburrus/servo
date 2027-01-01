@@ -20,6 +20,24 @@ const NESTED: &str = "160000";
 /// A file above this is not read for its lines, only for its size.
 const COUNTED: &str = "core.bigFileThreshold=64m";
 
+/// What has git list how the files of two trees differ.
+const LISTING: [&str; 11] = [
+    "-c",
+    COUNTED,
+    "diff-tree",
+    "-r",
+    "-z",
+    "--raw",
+    "--numstat",
+    "--no-abbrev",
+    "--find-renames",
+    "--no-ext-diff",
+    "--no-textconv",
+];
+
+/// Why what git printed cannot be read when it ends too soon.
+const CUT: &str = "git ended in the middle of a file";
+
 /// Why a comparison failed: what `run` said, or output of git that cannot be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -49,27 +67,74 @@ pub fn files<E>(
     from: &str,
     to: &str,
 ) -> Result<Vec<ChangedFile>, Problem<E>> {
-    let printed = run(
-        &[
-            "-c",
-            COUNTED,
-            "diff-tree",
-            "-r",
-            "-z",
-            "--raw",
-            "--numstat",
-            "--no-abbrev",
-            "--find-renames",
-            "--no-ext-diff",
-            "--no-textconv",
-            from,
-            to,
-        ],
-        b"",
-    )?;
-    let mut files = listed(&printed).map_err(Problem::Unreadable)?;
-    let asked: String = files
+    let printed = run(&[&LISTING[..], &[from, to]].concat(), b"")?;
+    let mut files = [listed(&printed).map_err(Problem::Unreadable)?];
+    sized(run, &mut files)?;
+    let [files] = files;
+    Ok(files)
+}
+
+/// The same for each of `pairs`, which are commits to compare from and to, with two runs of
+/// git for all of them.
+///
+/// # Errors
+///
+/// Git failed, or printed something unexpected.
+pub fn files_of_each<E>(
+    mut run: impl FnMut(&[&str], &[u8]) -> Result<Vec<u8>, E>,
+    pairs: &[(&str, &str)],
+) -> Result<Vec<Vec<ChangedFile>>, Problem<E>> {
+    if pairs.is_empty() {
+        return Ok(Vec::new());
+    }
+    // A line has a commit, and then what to compare it with.
+    let asked: String = pairs
         .iter()
+        .map(|(from, to)| format!("{to} {from}\n"))
+        .collect();
+    let printed = run(
+        &[&LISTING[..], &["--stdin", "--always"]].concat(),
+        asked.as_bytes(),
+    )?;
+    // Each commit stands before its files, in a field of its own.
+    let mut parts = Vec::new();
+    let mut rest = &printed[..];
+    for (_, to) in pairs {
+        let (before, after) = headed(rest, to).ok_or(Problem::Unreadable(CUT))?;
+        parts.push(before);
+        rest = after;
+    }
+    parts.push(rest);
+    let mut all = parts[1..]
+        .iter()
+        .map(|part| listed(part))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Problem::Unreadable)?;
+    sized(run, &mut all)?;
+    Ok(all)
+}
+
+/// What stands in `printed` before and after the field that has only `commit`.
+fn headed<'a>(printed: &'a [u8], commit: &str) -> Option<(&'a [u8], &'a [u8])> {
+    let mut at = 0;
+    for field in printed.split_inclusive(|byte| *byte == 0) {
+        let end = at + field.len();
+        if field.strip_suffix(&[0]).unwrap_or(field) == commit.as_bytes() {
+            return Some((&printed[..at], &printed[end..]));
+        }
+        at = end;
+    }
+    None
+}
+
+/// Give the files of each list their sizes, and put them in the order of their paths.
+fn sized<E>(
+    mut run: impl FnMut(&[&str], &[u8]) -> Result<Vec<u8>, E>,
+    lists: &mut [Vec<ChangedFile>],
+) -> Result<(), Problem<E>> {
+    let asked: String = lists
+        .iter()
+        .flatten()
         .flat_map(|file| [&file.content.0, &file.content.1])
         .flatten()
         .filter(|id| !id.starts_with(COMMIT))
@@ -87,13 +152,15 @@ pub fn files<E>(
             .filter_map(|line| line.split_once(' '))
             .filter_map(|(id, size)| Some((id, size.parse().ok()?)))
             .collect();
-        for file in &mut files {
+        for file in lists.iter_mut().flatten() {
             let size = |id: &Option<String>| sizes.get(id.as_deref()?).copied();
             file.sizes = (size(&file.content.0), size(&file.content.1));
         }
     }
-    files.sort_by(|one, other| one.path.cmp(&other.path));
-    Ok(files)
+    for files in lists {
+        files.sort_by(|one, other| one.path.cmp(&other.path));
+    }
+    Ok(())
 }
 
 /// How `file`, one that [`files`] listed, differs, with up to `around` unchanged lines
@@ -179,7 +246,6 @@ fn is_id(id: &str) -> bool {
 /// What `git diff-tree -z --raw --numstat` printed: every file, and then the counts of
 /// every file.
 fn listed(printed: &[u8]) -> Result<Vec<ChangedFile>, &'static str> {
-    const CUT: &str = "git ended in the middle of a file";
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     let mut fields = printed.split(|byte| *byte == 0).peekable();
     let mut files: Vec<ChangedFile> = Vec::new();

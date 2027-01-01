@@ -505,6 +505,54 @@ fn an_app_reads_all_that_a_command_printed() {
     app.bye();
 }
 
+/// The app shows it beside the command, in a session that runs and in one it only looks at.
+#[test]
+fn an_app_reads_what_a_command_changed_with_and_without_the_session() {
+    let home = Home::new();
+    let repo = home.path().join("repo");
+    std::fs::create_dir(&repo).expect("a folder");
+    servo_agent_e2e::common::agents::git(&repo, &["init", "--quiet"]);
+    let mock = Mock::start(vec![
+        calls("printf 'one\\ntwo\\n' > new.txt"),
+        says("Done."),
+    ]);
+    let mut app = App::start(&home, &mock);
+    let new = json!({"cwd": repo});
+    let asked = app.call("sessions.open", json!({"new": new}));
+    let trust = json!({"accept": true, "digest": asked["needs"]["digest"]});
+    let (handle, id) = app.open(json!({"new": new, "answers": {"trust": trust}}));
+    app.ask(&handle, "view.open", json!({}));
+    app.ask(&handle, "send", json!({"text": "write it"}));
+    let call = app.next("the end of the command", |said| {
+        let block = &said["params"]["params"];
+        let is_over = block["kind"] == "command" && block["state"] == "done";
+        is_over.then(|| block["call_id"].clone())
+    });
+    // At once, when the files are still being kept.
+    let found = app.ask(
+        &handle,
+        "changes.commands",
+        json!({"calls": [&call, "gone"]}),
+    );
+    let set = &found["sets"][0];
+    assert_eq!(found["sets"].as_array().map(Vec::len), Some(1), "{found}");
+    assert_eq!(set["view"], json!({"kind": "command", "call": &call}));
+    assert_eq!(set["files"][0]["path"], "new.txt", "{found}");
+    assert_eq!(set["files"][0]["counts"]["added"], 2, "{found}");
+    let lines = app.ask(&handle, "changes.file", json!({"set": set}));
+    app.next("the end of the turn", |said| {
+        (said["params"]["params"]["kind"] == "turn_end").then_some(())
+    });
+    app.call("sessions.stop", json!({"id": id}));
+
+    let stored = app.call("sessions.changes", json!({"id": id, "calls": [&call]}));
+    assert_eq!(stored, found);
+    let file = json!({"id": id, "file": &set["files"][0]});
+    assert_eq!(app.call("sessions.file_changes", file), lines);
+    assert_eq!(lines["hunks"][0]["lines"][1]["text"], "two", "{lines}");
+    app.bye();
+}
+
 /// The log of an agent is not the session's, so the same number is another event there.
 #[test]
 fn an_app_reads_all_that_a_command_of_an_agent_printed() {

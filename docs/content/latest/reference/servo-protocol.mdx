@@ -227,7 +227,7 @@ the sandbox is off.
 A session that opens in a terminal starts like this:
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":8,"version":"0.12.0","client":"surface"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":9,"version":"0.12.0","client":"surface"}}
 {"jsonrpc":"2.0","id":2,"method":"open","params":{"limit":400}}
 ```
 
@@ -269,6 +269,7 @@ A session that opens in a terminal starts like this:
 | `changes.views` | None | `views`, the comparisons that can be shown now, in order: `{"kind":"turn"}`, `uncommitted`, `session`, `branch`. An agent that was not listed yet is in a `state` before the answer. |
 | `changes` | `view`, one of those, or `{"kind":"agent","id":"3"}` for an agent's own worktree | `view`, `about`, `files`, `notes?`. Answered while a turn runs. |
 | `changes.file` | `set`, what `changes` answered with only one of its `files` | `kind` (`hunks`, `binary`, `filtered`, or `too_large`), and `hunks` for the first |
+| `changes.commands` | `calls`, the ids of calls | `sets`, one like the answer of `changes` for each command that changed a file and can still be undone. Its `view` is `{"kind":"command","call":"…"}`. |
 | `spending` | None | `report?`, what the session and those below it [spent](/reference/plugin-sdk/spending/), or nothing when no plugin keeps count. Answered while a turn runs. |
 | `spending.totals` | None | `totals?`, the sums of that report: `cost?`, `cost_limit?`, and `messages`, the cost of each message by its ID |
 | `session.ask` | `from`, the session that asks, `title?`, `question`, `closed` `{paths?, rules?}`, what that one may not read, and `again?` for a second try | `end` (`complete`, `cut_off`, `refused`, `called_command`, or `failed`), `text`, and `used?`, what each request used. A copy of the session answers in one request. |

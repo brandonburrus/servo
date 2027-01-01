@@ -28,6 +28,7 @@ use servo_agent_plugin_sdk::{
     SlashCommandOptions,
 };
 
+pub use changes::{commands_of, file_of};
 use hooks::Shared;
 pub use settings::ID;
 

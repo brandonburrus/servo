@@ -273,3 +273,49 @@ fn as_many_unchanged_lines_come_as_are_asked_for() {
         assert!(git.asked[0].0.contains(&option.to_owned()));
     }
 }
+
+#[test]
+fn many_comparisons_take_two_runs_and_keep_their_files_apart() {
+    let other = "3333333333333333333333333333333333333333";
+    let (one, two, three) = ("a".repeat(40), "b".repeat(40), "c".repeat(40));
+    // The second changed nothing.
+    let listed = format!(
+        "{one}\0:100644 100644 {OLD} {NEW} M\0z\0:100644 100644 {OLD} {NEW} M\0a\0\
+         1\t2\tz\x003\t4\ta\0{two}\0{three}\0:100644 100644 {NEW} {other} M\0z\0-\t-\tz\0"
+    );
+    let sizes = format!("{OLD} 1\n{NEW} 2\n{other} 3\n");
+    let mut git = Scripted::new(&[&listed, &sizes]);
+    let pairs = [
+        ("x", one.as_str()),
+        ("y", two.as_str()),
+        ("z", three.as_str()),
+    ];
+    let all = files_of_each(|args, stdin| git.run(args, stdin), &pairs).expect("the files");
+    let seen: Vec<Vec<_>> = all
+        .iter()
+        .map(|files| {
+            let seen = |file: &ChangedFile| (file.path.clone(), file.counts, file.sizes.1);
+            files.iter().map(seen).collect()
+        })
+        .collect();
+    let counts = |added, removed| Some(LineCounts::new(added, removed));
+    assert_eq!(
+        seen,
+        [
+            vec![
+                ("a".to_owned(), counts(3, 4), Some(2)),
+                ("z".to_owned(), counts(1, 2), Some(2)),
+            ],
+            vec![],
+            vec![("z".to_owned(), None, Some(3))],
+        ]
+    );
+    assert_eq!(git.asked.len(), 2);
+    assert_eq!(git.asked[0].1, format!("{one} x\n{two} y\n{three} z\n"));
+
+    let mut cut = Scripted::new(&[&format!("{one}\0")]);
+    let why = unreadable(files_of_each(|args, stdin| cut.run(args, stdin), &pairs));
+    assert_eq!(why, CUT);
+    let none = files_of_each(|_, _| Err("git ran"), &[]);
+    assert!(none.expect("nothing to compare").is_empty());
+}

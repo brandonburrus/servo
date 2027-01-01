@@ -1812,6 +1812,15 @@ export interface ChangeViewOneTurn {
   turn_id: TurnId;
 }
 
+/**
+ * What one command changed, by the id of its call. A source keeps it for as long as the
+ * command can be undone, and offers it in no list.
+ */
+export interface ChangeViewCommand {
+  kind: "command";
+  call: string;
+}
+
 /** From before the session's first turn until now. */
 export interface ChangeViewSession {
   kind: "session";
@@ -1838,6 +1847,7 @@ export interface ChangeViewAgent {
 export type ChangeView =
   | ChangeViewTurn
   | ChangeViewOneTurn
+  | ChangeViewCommand
   | ChangeViewSession
   | ChangeViewUncommitted
   | ChangeViewBranch
@@ -2122,6 +2132,15 @@ export interface CommandBlock {
   signal?: number | null;
   timed_out?: boolean;
   took_ms?: number | null;
+}
+
+/** What commands changed. */
+export interface CommandChanges {
+  /**
+   * One with the view `ChangeView::Command` for each command that changed a file, as far
+   * as it is still kept. `ReadFileChanges` takes them.
+   */
+  sets: ChangeSet[];
 }
 
 /**
@@ -9810,6 +9829,12 @@ export interface ReadCheckLog {
   root: string;
 }
 
+/** Read what each of some commands changed, for a surface that shows it beside them. */
+export interface ReadCommandChanges {
+  /** The ids of their calls. */
+  calls: string[];
+}
+
 /** Read how full the session's context is. */
 export interface ReadContextUse {
 }
@@ -10003,6 +10028,28 @@ export interface ReadSessionBlob {
   id: SessionId;
   /** Where to start, in bytes. */
   offset?: number;
+}
+
+/**
+ * Read what commands of a session changed, without opening it, as
+ * `ReadCommandChanges` does in one that is open.
+ */
+export interface ReadSessionChanges {
+  /** The ids of their calls. */
+  calls: string[];
+  id: SessionId;
+}
+
+/** Read how one file differs, as it was when `ReadSessionChanges` was answered. */
+export interface ReadSessionFile {
+  /**
+   * How many unchanged lines to have before and after each change, 3 when absent. A
+   * number larger than any file gives all of its lines.
+   */
+  around?: number | null;
+  /** One of the files of the command. */
+  file: ChangedFile;
+  id: SessionId;
 }
 
 /** Read what the session and everything below it spent. */
@@ -13982,11 +14029,13 @@ export interface AppCalls {
   "sessions.archive": { params: ArchiveSession; reply: SessionMarked };
   "sessions.blob": { params: ReadSessionBlob; reply: BlobPart };
   "sessions.card": { params: ReadCard; reply: SessionCard };
+  "sessions.changes": { params: ReadSessionChanges; reply: CommandChanges };
   "sessions.close": { params: CloseSession; reply: EmptyResult };
   "sessions.delete": { params: DeleteSession; reply: Deleted };
   "sessions.deletion": { params: ReadDeletion; reply: Deletion };
   "sessions.events": { params: ReadEvents; reply: HistoryPage };
   "sessions.export": { params: ExportSession; reply: SessionExported };
+  "sessions.file_changes": { params: ReadSessionFile; reply: FileDiff };
   "sessions.fork": { params: ForkSession; reply: ForkAnswer };
   "sessions.fork_changes": { params: ReadForkChanges; reply: ForkChanges };
   "sessions.fork_file": { params: ReadForkFile; reply: FileDiff };
@@ -14084,6 +14133,7 @@ export interface SessionCalls {
   "canvas.offer": { params: OfferCanvases; reply: EmptyResult };
   "canvas.open": { params: OpenCanvas; reply: EmptyResult };
   "changes": { params: ReadChanges; reply: ChangeSet };
+  "changes.commands": { params: ReadCommandChanges; reply: CommandChanges };
   "changes.file": { params: ReadFileChanges; reply: FileDiff };
   "changes.views": { params: ReadChangeViews; reply: ChangeViews };
   "commands.offer": { params: OfferCommands; reply: EmptyResult };

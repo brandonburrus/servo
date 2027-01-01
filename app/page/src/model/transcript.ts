@@ -1,7 +1,8 @@
 import type * as Servo from "servo-protocol";
+import type { Edited } from "./command-edits";
 import * as Pace from "./pace";
 import {
-  type Detail, type Held, type Row, idOf, isShown, opens, orderOf, rowsOf, waits,
+  type Detail, type Held, type Row, idOf, opens, orderOf, rowsOf, stepOf, waits,
 } from "./rows";
 import { Store } from "./store";
 
@@ -20,7 +21,13 @@ export class Transcript extends Store {
   /** The block that stands open while something in it is shown, such as what was found. */
   private peeked: number | null = null;
   private revision = 0;
-  private commands = new Pace.Commands();
+  /** What commands changed in files, by their calls. */
+  private edits = new Map<string, Edited>();
+  /** Which block each call belongs to. A provider may use an id again, and then nobody can tell whose files they are. */
+  private callers = new Map<string, number>();
+  private shared = new Set<string>();
+  private hasNewShared = false;
+  private steps = new Pace.Steps();
   private thought: Pace.Thought | null = null;
   private text: Pace.Text | null = null;
   private waiter: { due: number; timer: ReturnType<typeof setTimeout> } | null = null;
@@ -77,7 +84,7 @@ export class Transcript extends Store {
    */
   show(page: Servo.Block[], older: boolean, waiting: Servo.Block[] = []) {
     this.asking.clear();
-    this.commands.end();
+    this.steps = new Pace.Steps();
     this.thought = null;
     this.text = null;
     const blocks = page.map((it) => this.held(it)).sort((a, b) => a.order - b.order);
@@ -103,9 +110,10 @@ export class Transcript extends Store {
     const order = block.order;
     const at = this.placeOf(order);
     if (this.text?.order === order) this.text = null;
-    this.pace(block, at === null);
     if (at !== null) {
-      this.blocks[at] = this.held(block);
+      const { line, isFresh } = this.blocks[at]!;
+      // The line of a thought stays as long as its row does.
+      this.blocks[at] = { line, ...this.held(block), isFresh: isFresh ?? false };
     } else {
       // It comes with its page when the owner gets there.
       const first = this.blocks[0];
@@ -114,11 +122,27 @@ export class Transcript extends Store {
         else this.before.delete(order);
         return;
       }
-      this.blocks.splice(this.firstPlace(order), 0, this.held(block));
+      this.blocks.splice(this.firstPlace(order), 0, { ...this.held(block), isFresh: order > (this.newest ?? 0) });
     }
     this.lay();
     this.wait();
   }
+
+  /** What commands changed in files, which is told after them. */
+  learns(sets: Edited[]) {
+    for (const it of sets) if (it.view.kind === "command") this.edits.set(it.view.call, it);
+    this.tellsEdits();
+    this.lay();
+  }
+  private tellsEdits() {
+    for (const held of this.blocks) {
+      const edited = this.editedBy(held.block);
+      if (edited === held.edited) continue;
+      held.edited = edited;
+      held.revision = this.revision += 1;
+    }
+  }
+  private editedBy = (it: Servo.Block) => (it.kind === "command" && it.call_id && !this.shared.has(it.call_id) ? this.edits.get(it.call_id) : undefined);
 
   grow(text: Servo.ViewText) {
     const order = orderOf(text.id);
@@ -141,7 +165,6 @@ export class Transcript extends Store {
       if (!isMore) return this.wait();
     }
     held.revision = this.revision += 1;
-    this.pace(block, false);
     this.lay();
     this.wait();
   }
@@ -203,10 +226,19 @@ export class Transcript extends Store {
     this.lay();
   }
 
+  /** Nothing goes on any longer, so what is over goes to the other work. */
+  rests() {
+    if (this.steps.shown === null) return;
+    for (const held of this.blocks) held.isFresh = false;
+    this.steps = new Pace.Steps();
+    this.lay();
+    this.wait();
+  }
+
   /** Go on with what was held long enough. */
   pass() {
     const now = this.now();
-    let changed = this.commands.pass(now);
+    let changed = this.steps.due !== null && now >= this.steps.due;
     if (this.thought?.pass(now)) {
       const at = this.placeOf(this.thought.order);
       if (at !== null) {
@@ -229,7 +261,7 @@ export class Transcript extends Store {
 
   /** When something is held no longer. */
   get due(): number | null {
-    const all = [this.commands.due, this.thought?.due, this.text?.due].filter((it) => it != null);
+    const all = [this.steps.due, this.thought?.due, this.text?.due].filter((it) => it != null);
     return all.length ? Math.min(...all) : null;
   }
 
@@ -246,17 +278,6 @@ export class Transcript extends Store {
     this.waiter = { due, timer };
   }
 
-  private pace(block: Servo.Block, isNew: boolean) {
-    if (!this.isPaced || block.kind === "thought") return;
-    if (block.kind === "command" || block.kind === "shell") {
-      if (isNew && block.folds && block.order > (this.newest ?? 0))
-        this.commands.come(block.order, this.now());
-    } else if (!block.folds && (isShown(block) || waits(block))) {
-      // It is read now, or it is something to answer.
-      this.commands.end();
-    }
-  }
-
   private think(held: Held, markdown: string): boolean {
     if (this.thought?.order !== held.order) this.thought = new Pace.Thought(held.order);
     const line = Pace.Thought.newest(markdown);
@@ -269,10 +290,18 @@ export class Transcript extends Store {
     this.before.delete(block.order);
     if (waits(block)) this.asking.add(block.order);
     else this.asking.delete(block.order);
-    const held: Held = { block, order: block.order, revision: (this.revision += 1), behind: 0 };
+    if (block.kind === "command" && block.call_id) {
+      const caller = this.callers.get(block.call_id);
+      if (caller === undefined) this.callers.set(block.call_id, block.order);
+      else if (caller !== block.order && !this.shared.has(block.call_id)) {
+        this.shared.add(block.call_id);
+        this.hasNewShared = true;
+      }
+    }
+    const held: Held = { block, order: block.order, revision: (this.revision += 1), behind: 0, edited: this.editedBy(block) };
     if (block.state === "live" && block.kind === "thought") {
       this.think(held, block.markdown);
-      held.line = this.thought?.line?.text;
+      if (this.thought?.line) held.line = this.thought.line.text;
     } else if (this.thought?.order === block.order) {
       this.thought = null;
     }
@@ -280,11 +309,18 @@ export class Transcript extends Store {
   }
 
   private lay() {
+    if (this.hasNewShared) {
+      this.hasNewShared = false;
+      this.tellsEdits();
+    }
+    // Where nothing folds, each step has a line of its own.
+    const steps = this.isPaced && this._detail.folds ? this.steps : null;
+    steps?.see(stepOf(this.blocks, steps), this.now());
     const before = new Map(this.rows.map((it) => [it.id, it]));
     // A row that says the same stays the same object, so that it is not drawn again.
-    this.rows = rowsOf(this.blocks, this.opened, this.commands, this._detail).map((row) => {
+    this.rows = rowsOf(this.blocks, this.opened, steps, this._detail).map((row) => {
       const old = before.get(row.id);
-      return old?.revision === row.revision && old.kind === row.kind ? old : row;
+      return old?.revision === row.revision && old.kind === row.kind && old.isNow === row.isNow ? old : row;
     });
     this.changed();
   }

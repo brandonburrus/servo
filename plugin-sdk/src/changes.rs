@@ -78,4 +78,15 @@ pub trait ChangeSource: Send + Sync {
         let _ = (session, paths);
         None
     }
+
+    /// What the commands of `calls` changed, for a source that records it: a set with the view
+    /// [`ChangeView::Command`] for each one that changed a file and is still kept.
+    ///
+    /// # Errors
+    ///
+    /// The files cannot be compared.
+    async fn commands(&self, session: &dyn SessionOps, calls: &[String]) -> Result<Vec<ChangeSet>> {
+        let _ = (session, calls);
+        Ok(Vec::new())
+    }
 }

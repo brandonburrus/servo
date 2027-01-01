@@ -3,43 +3,48 @@
  * seconds, on a clock that the caller has.
  */
 
-/** Quick commands take turns, so each that shows can be read before it goes into its fold. */
-export class Commands {
-  static readonly time = 0.9;
+/** A step of the work that goes on, such as a thought or a command, and how long it has to last before it shows. */
+export interface Step {
+  order: number;
+  lasts: number;
+}
+
+/**
+ * The one step that shows while Servo works. It stays until another takes its place, also when it is over, so that the line is
+ * never away and never shows anything for less than `time`.
+ */
+export class Steps {
+  static readonly time = 1.2;
+  /** A thought between two commands is often over at once, and then it would only take turns with them. */
+  static readonly thought = 0.8;
+  /** What a command is for comes at the end of it, and most are written in less. */
+  static readonly writing = 1.2;
   shown: number | null = null;
-  until = 0;
-  waiting = new Set<number>();
+  /** The newest that showed. */
+  last = -1;
+  /** When another can take its place, while one waits to. */
+  due: number | null = null;
+  private until = 0;
+  private next: { order: number; from: number } | null = null;
 
-  get due() {
-    return this.shown === null ? null : this.until;
-  }
-
-  come(order: number, now: number) {
-    if (this.shown === null || now >= this.until) {
-      this.shown = order;
-      this.until = now + Commands.time;
-      this.waiting.clear();
-    } else {
-      this.waiting.add(order);
+  /** `step` is the newest there is, or null when there is something to read instead. `stays` is whether the one that shows still can. */
+  see({ step, stays }: { step: Step | null; stays: boolean }, now: number) {
+    this.due = null;
+    if (!step || !stays) this.shown = null;
+    if (!step || step.order === this.shown) {
+      this.next = null;
+      return;
     }
-  }
-
-  /** Go on to the newest. Returns whether anything changed. */
-  pass(now: number): boolean {
-    if (this.shown === null || now < this.until) return false;
-    this.shown = this.waiting.size ? Math.max(...this.waiting) : null;
-    this.waiting.clear();
-    this.until = now + Commands.time;
-    return true;
-  }
-
-  /** Something came that is read instead. */
-  end(): boolean {
-    const had = this.shown !== null;
-    this.shown = null;
-    this.until = 0;
-    this.waiting.clear();
-    return had;
+    if (this.next?.order !== step.order) this.next = { order: step.order, from: now };
+    const at = this.shown === null ? now : Math.max(this.until, this.next.from + step.lasts);
+    if (now < at) {
+      this.due = at;
+      return;
+    }
+    this.shown = step.order;
+    this.last = Math.max(this.last, step.order);
+    this.until = now + Steps.time;
+    this.next = null;
   }
 }
 
@@ -49,9 +54,11 @@ export interface Line {
   text: string;
 }
 
-/** The line of the thought that goes on now, which is its newest. */
+/** The line of the thought that goes on now: its newest that is whole, so that it does not grow while it is read. */
 export class Thought {
-  static readonly time = 1.0;
+  static readonly time = 2.4;
+  /** As much of a line as a row holds. */
+  static readonly most = 160;
   line: Line | null = null;
   private until = 0;
   private next: Line | null = null;
@@ -80,15 +87,17 @@ export class Thought {
     return this.next !== null && now >= this.until && this.come(this.next, now);
   }
 
-  /** The newest line with words, and only so much of it as a row holds. */
+  /** The newest line with words that is whole, or fills the row already. */
   static newest(thought: string): Line | null {
     let end = thought.length;
+    let isWhole = false;
     for (;;) {
       const start = end === 0 ? 0 : thought.lastIndexOf("\n", end - 1) + 1;
-      const words = thought.slice(start, end).slice(0, 300).replaceAll("**", "").trimStart();
-      if (words) return { start, text: words };
+      const words = thought.slice(start, end).slice(0, 2 * Thought.most).replaceAll("**", "").trimStart();
+      if (words.trim() && (isWhole || words.length >= Thought.most)) return { start, text: words.slice(0, Thought.most).trimEnd() };
       if (start === 0) return null;
       end = start - 1;
+      isWhole = true;
     }
   }
 }

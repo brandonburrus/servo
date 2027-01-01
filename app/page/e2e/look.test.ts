@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { click, open, page, tab } from "./screens";
+import { click, isLevel, open, page, tab, until } from "./screens";
 
 /** What lets something through: a ground that is not whole on a window, a menu, or a dialog, and any blur. It runs in the page. */
 const seeThrough = (grounds: string) => {
@@ -24,13 +24,17 @@ test("nothing is see-through, in dark and in light", async () => {
   }
 });
 
-test("finished work is one sentence with one icon, and its arrow stands after the words", async () => {
+test("each kind of finished work has its own icon, and the arrow stands after the last of them", async () => {
   await open("scene=thought");
-  const work = await page.run(() => [...document.querySelectorAll<HTMLElement>(".fold")].map((it) => ({
-    text: it.innerText.trim(), icons: it.querySelectorAll("svg:not(.chev svg,.chev)").length,
-  })));
-  expect(work.length).toBeGreaterThan(0);
-  for (const it of work) expect(it).toMatchObject({ icons: 1 });
+  const work = await page.run(() => [...document.querySelectorAll<HTMLElement>(".fold:not(.in1)")].map((it) => {
+    const parts = [...it.querySelectorAll(".wp")];
+    return {
+      icons: parts.map((one) => one.querySelectorAll(".sig>svg").length), capitals: parts.every((one) => /^[A-Z]/.test(one.textContent!)),
+      arrows: it.querySelectorAll(".chev").length, isLast: !!parts.at(-1)?.querySelector(".chev") || !!it.querySelector(".cmd + .chev"),
+    };
+  }));
+  expect(work.some((it) => it.icons.length > 1)).toBe(true);
+  for (const it of work) expect(it).toEqual({ icons: it.icons.map(() => 1), capitals: true, arrows: 1, isLast: true });
 });
 
 test("every name in the sidebar starts at one line", async () => {
@@ -42,6 +46,97 @@ test("every name in the sidebar starts at one line", async () => {
   }));
   expect(starts.length).toBeGreaterThan(5);
   expect(new Set(starts).size, String(starts)).toBe(1);
+});
+
+/** Say what goes on in the scene `live`, as `servo rpc` would. It runs in the page. */
+const tells = (blocks: [order: number, kind: string, state: string, more: object][]) => {
+  const { tell } = window as never as { tell: (method: string, params: unknown) => void };
+  for (const [order, kind, state, more] of blocks)
+    tell("view.block", { id: `${order}.0`, order: order * 4096, at: new Date().toISOString(), kind, state, text: "", folds: kind !== "reply", ...more });
+};
+/** Half a second after the first command the panel opens by itself, and a click that it meets on its way ends on another place than it began. */
+const panelOpens = async () => {
+  await until("the panel opens", () => !!document.querySelector(".slot.panel:not(.shut)"));
+  await until("nothing slides", () => !document.getAnimations().some((it) => it.playState === "running" && it.effect?.getTiming().iterations !== Infinity));
+};
+const LINE = { command: "cargo bench --bench import", counts: { commands: 1 } };
+const MEASURE = { ...LINE, description: "Measure the import", took_ms: 2000, output: { end: "1840 rows/s", bytes: 11, lines: 1 } };
+const WHY = { markdown: "Each row is a transaction of its own.\n", took_ms: 900, counts: { thought_ms: 900 } };
+
+test("the line for what goes on stays one line from step to step, and nothing stutters in it", async () => {
+  await open("scene=live");
+  await page.run(tells, [[900, "thought", "live", { markdown: "" }]] as never);
+  await until("it thinks", () => document.querySelector(".now")?.textContent?.includes("Thinking") ?? false);
+  await page.run(() => void Object.assign(window, { first: document.querySelector(".now") }));
+  const line = () => page.run(() => {
+    const it = document.querySelector<HTMLElement>(".now");
+    const { first } = window as never as { first: Element };
+    return { isSame: it === first, high: it?.offsetHeight, text: [...(it?.querySelectorAll(".came") ?? [])][0]?.textContent };
+  });
+  await page.run(tells, [[900, "thought", "live", { markdown: WHY.markdown }]] as never);
+  await until("its line shows", () => document.querySelector(".now")!.textContent!.includes("transaction"));
+  expect(await line()).toMatchObject({ isSame: true, high: 20 });
+  // The letters of what it is for come one after the other, and are no news before all are there.
+  await page.run(tells, [[900, "thought", "done", WHY], [901, "command", "live", { ...LINE, ran: "writing", description: "Mea" }]] as never);
+  expect((await line()).text).not.toContain("Mea");
+  await page.run(tells, [[901, "command", "live", { ...MEASURE, ran: "running" }]] as never);
+  await until("the command shows", () => document.querySelector(".now .came")!.textContent!.startsWith("Measure the import"));
+  expect(await line()).toMatchObject({ isSame: true, high: 20, text: "Measure the importcargo bench --bench import" });
+  // It is over, and nothing else goes on yet.
+  await page.run(tells, [[901, "command", "done", { ...MEASURE, ran: "ok" }]] as never);
+  expect(await line()).toMatchObject({ isSame: true, high: 20 });
+  await isLevel("what goes on");
+  expect(await page.run(() => document.querySelectorAll(".went").length)).toBe(0);
+  await page.run(tells, [[902, "reply", "live", { markdown: "It is slow." }]] as never);
+  await until("the answer takes its place", () => !document.querySelector(".now"));
+});
+
+test("each step of finished work has a row, whose icon turns into its arrow while it is open", async () => {
+  await open("scene=live");
+  await page.run(tells, [[900, "thought", "done", WHY], [901, "command", "done", { ...MEASURE, ran: "ok" }], [902, "reply", "done", { markdown: "It is slow." }]] as never);
+  await until("it folds", () => !!document.querySelector("button.fold") && !document.querySelector(".now"));
+  await panelOpens();
+  await click("button.fold");
+  await until("its steps show", () => document.querySelectorAll(".grow.on .in1").length === 2);
+  const rows = () => page.run(() => [...document.querySelectorAll<HTMLElement>(".in1")].map((it) => ({
+    text: it.querySelector(".wk")!.textContent, command: it.querySelector("code")?.textContent ?? null, high: it.offsetHeight,
+    icon: getComputedStyle(it.querySelector(".sig>svg")!).opacity, arrow: getComputedStyle(it.querySelector(".sig>.chev")!).opacity,
+  })));
+  expect(await rows()).toEqual([
+    { text: "Thought for 900ms", command: null, high: 30, icon: "1", arrow: "0" },
+    { text: "Measure the import", command: LINE.command, high: 30, icon: "1", arrow: "0" },
+  ]);
+  await isLevel("finished work, open");
+  await click("button.in1", "Measure the import");
+  await until("its output shows, and its arrow", () => !!document.querySelector(".in1 + .grow.on .out") && getComputedStyle(document.querySelector(".in1[aria-expanded=true] .sig>.chev")!).opacity === "1");
+  expect((await rows())[1]).toMatchObject({ command: null, icon: "0", arrow: "1" });
+});
+
+test("a command that changed files says by how many lines, and opens to the diff", async () => {
+  await open("scene=live");
+  const edit = (call_id: string, description: string) => ({ ...MEASURE, description, call_id, ran: "ok" });
+  await page.run(tells, [[900, "command", "done", edit("9", "Look around")], [901, "command", "done", edit("2", "Edit the router")], [902, "command", "done", edit("many", "Rename it")], [903, "reply", "done", { markdown: "Done." }]] as never);
+  await until("the line says what changed", () => !!document.querySelector(".fold:not(.in1) .lnc"));
+  await panelOpens();
+  const line = () => page.run(() => [...document.querySelectorAll(".fold .wp")].map((it) => it.textContent));
+  expect(await line()).toEqual(["Ran 3 commands", "Changed 3 files+50−4"]);
+  await click("button.fold");
+  await until("its steps show", () => document.querySelectorAll(".grow.on .in1").length === 3);
+  const rows = () => page.run(() => [...document.querySelectorAll(".in1")].map((it) => [it.querySelector(".wk")!, it.querySelector(".cmd"), it.querySelector(".lnc")].map((one) => one?.textContent ?? "").join("|")));
+  expect(await rows()).toEqual(["Look around|cargo bench --bench import|", "Edit the router|router.rs|+5−2", "Rename it|3 files|+45−2"]);
+  await isLevel("files that changed");
+  await click("button.in1", "Edit the router");
+  await until("its diff shows, and the command under it", () => !!document.querySelector(".grow.on .dfb .ln.a") && [...document.querySelectorAll(".eds .in1")].length === 1);
+  const box = await page.run(() => document.querySelector<HTMLElement>(".dfb")!.offsetHeight);
+  expect(box).toBeGreaterThan(100);
+  expect(box).toBeLessThanOrEqual(420);
+  await click("button.in1", "Edit the router");
+  await click("button.in1", "Rename it");
+  await until("each file has a row", () => document.querySelectorAll(".eds .fr").length === 3);
+  await click(".eds button.in1", "tests/limits.rs");
+  await until("it opens to its own", () => !!document.querySelector(".eds .step .grow.on .dfb .ln.a"));
+  await click(".eds .fr:has([aria-expanded=true]) .tch");
+  await until("the panel shows it", () => !!document.querySelector('[aria-label="The lines of tests/limits.rs"]'));
 });
 
 test("what Servo says of the session has an icon for each subject", async () => {

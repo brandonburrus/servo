@@ -21,9 +21,10 @@ use servo_agent_plugin_sdk::protocol::connection::{
     Answer, Apply, Attach, AttachmentId, Call, CheckGlob, CheckPermissions, ClientKind, Complete,
     Data, DeliveryKind, DropQueued, HandoffDraft, HandoffTo, History, Interrupt, Leave,
     MessageBody, Moved, Open, OutputPart, Phase, Place, Present, ReadBlob, ReadChangeViews,
-    ReadChanges, ReadContextUse, ReadData, ReadFileChanges, ReadModels, ReadOutput, ReadSpending,
-    ReadSpendingTotals, Reload, RetryTurn, RunShell, SendInput, SendUnsent, Set, SetBudget,
-    Settled, State, SteerInput, Stop, StopHandoff, TakeQueued, WriteHandoff,
+    ReadChanges, ReadCommandChanges, ReadContextUse, ReadData, ReadFileChanges, ReadModels,
+    ReadOutput, ReadSpending, ReadSpendingTotals, Reload, RetryTurn, RunShell, SendInput,
+    SendUnsent, Set, SetBudget, Settled, State, SteerInput, Stop, StopHandoff, TakeQueued,
+    WriteHandoff,
 };
 use servo_agent_plugin_sdk::protocol::{AssistantBlock, ShownWidget, WidgetAnswer};
 use servo_agent_plugin_sdk::{
@@ -1274,6 +1275,11 @@ impl SessionDriver for RemoteSession {
                 }
             }
         }
+    }
+
+    async fn command_changes(&self, calls: &[String]) -> Result<Vec<ChangeSet>> {
+        let asked = ReadCommandChanges::new(calls.to_vec());
+        Ok(self.call(asked).await?.sets)
     }
 
     async fn file_changes(&self, set: &ChangeSet, file: usize, around: u32) -> Result<FileDiff> {

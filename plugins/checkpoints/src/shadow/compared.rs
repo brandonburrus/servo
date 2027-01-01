@@ -5,12 +5,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::path::Path;
 
 use servo_agent_plugin_sdk::changes::git::{self as compare, Problem};
 use servo_agent_plugin_sdk::{ChangeCause, ChangedFile, FileDiff, TurnId};
 
-use super::{Kind, Row, Shadow, Synced, checkout_line, io_refusal, unix_now};
-use crate::git::Refusal;
+use super::{Kind, Row, Shadow, Synced, checkout_line, io_refusal, rows_of, unix_now};
+use crate::git::{Refusal, Repo};
 
 /// The files before the session's first turn.
 const SESSION_REF: &str = "refs/servo/session";
@@ -60,6 +61,67 @@ fn refused(problem: Problem<Refusal>) -> Refusal {
         Problem::Unreadable(what) => Refusal::new(what),
         _ => Refusal::new("git could not compare the files"),
     }
+}
+
+/// The id of a call, and the files that its command changed.
+pub(crate) type ByCommand = (String, Vec<ChangedFile>);
+
+/// What those of the commands of `calls` changed that still have a row in `repo`. Only what
+/// is kept there is read, and not the files as they are now.
+pub(crate) fn commands(repo: &Repo, calls: &[String]) -> Result<Vec<ByCommand>, Refusal> {
+    let calls: HashSet<&str> = calls.iter().map(String::as_str).collect();
+    let mut rows = rows_of(repo)?;
+    rows.retain(|row| {
+        let call = row.call.as_deref();
+        row.kind == Kind::Call && call.is_some_and(|call| calls.contains(call))
+    });
+    // A provider may use an id again, and then nobody can tell which of them is meant.
+    let mut times: HashMap<String, usize> = HashMap::new();
+    for call in rows.iter().filter_map(|row| row.call.clone()) {
+        *times.entry(call).or_default() += 1;
+    }
+    rows.retain(|row| row.call.as_ref().is_some_and(|call| times[call] == 1));
+    let pairs: Vec<_> = rows
+        .iter()
+        .map(|row| (row.before.as_str(), row.after.as_str()))
+        .collect();
+    let run = |args: &[&str], stdin: &[u8]| repo.output(args, stdin)?.bytes();
+    let whole = compare::files_of_each(run, &pairs).map_err(refused);
+    let files: Vec<_> = match whole {
+        Ok(files) => files.into_iter().map(Some).collect(),
+        Err(refusal) => {
+            // Git may have pruned what one of them needs, which the others don't.
+            let each = pairs.chunks(1).map(|pair| {
+                let files = compare::files_of_each(run, pair).ok()?;
+                files.into_iter().next()
+            });
+            let each: Vec<_> = each.collect();
+            if each.iter().all(Option::is_none) {
+                return Err(refusal);
+            }
+            each
+        }
+    };
+    let calls = rows.iter().filter_map(|row| row.call.clone());
+    let found = calls.zip(files);
+    Ok(found
+        .filter_map(|(call, files)| Some((call, files?)))
+        .collect())
+}
+
+/// How a file that was compared in `repo` differs.
+pub(crate) fn hunks(repo: &Repo, file: &ChangedFile, around: u32) -> Result<FileDiff, Refusal> {
+    let run = |args: &[&str], stdin: &[u8]| repo.output(args, stdin)?.bytes();
+    compare::hunks(run, file, around).map_err(refused)
+}
+
+/// What is kept in `plugin_dir` of the checkout at `root`, for who only reads what was
+/// compared before. `None` when nothing is.
+pub(crate) fn kept(plugin_dir: &Path, root: &Path) -> Option<Repo> {
+    let git_dir = plugin_dir.join("repo");
+    let index = plugin_dir.join("index");
+    (git_dir.join("HEAD").is_file() && root.is_dir())
+        .then(|| Repo::new(git_dir, root.to_owned(), index, None))
 }
 
 impl Shadow {
@@ -218,15 +280,16 @@ impl Shadow {
         Ok(Some(Compared { files, ended }))
     }
 
+    /// What those of the commands of `calls` changed that still have a row.
+    pub(crate) fn commands(&self, calls: &[String]) -> Result<Vec<ByCommand>, Refusal> {
+        let _guard = self.guard();
+        commands(&self.repo, calls)
+    }
+
     /// How one of the files that [`compare`](Self::compare) found differs.
     pub(crate) fn hunks(&self, file: &ChangedFile, around: u32) -> Result<FileDiff, Refusal> {
         let _guard = self.guard();
-        compare::hunks(
-            |args, stdin| self.repo.output(args, stdin)?.bytes(),
-            file,
-            around,
-        )
-        .map_err(refused)
+        hunks(&self.repo, file, around)
     }
 
     /// The files as they are now, for [`restore`](Self::restore) to compare with.

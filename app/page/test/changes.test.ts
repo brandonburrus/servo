@@ -207,6 +207,24 @@ describe("what was changed", () => {
     await new Promise((done) => setTimeout(done, 500));
     expect(reads).toBe(2);
   });
+  test("shows a file that is asked for, or says that it is not different any more", async () => {
+    const { at, it } = world([file("a", "1"), file("b", "1")]);
+    it.seek("b");
+    it.watch();
+    await until("it is read", () => it.isRead);
+    expect([it.path, it.missing]).toEqual(["b", null]);
+    it.seek("gone");
+    await until("it says so", () => it.missing === "gone");
+    expect(it.file).toBeNull();
+    at.files = [file("a", "1"), file("gone", "1")];
+    it.touch();
+    await until("it is back", () => it.path === "gone");
+    expect(it.missing).toBeNull();
+    it.seek("lost");
+    await until("it says so", () => it.missing === "lost");
+    it.choose("a");
+    expect([it.path, it.missing]).toEqual(["a", null]);
+  });
   test("goes on without checkpoints, and without git", async () => {
     const { it } = world([], [{ kind: "uncommitted" }]);
     it.watch();
