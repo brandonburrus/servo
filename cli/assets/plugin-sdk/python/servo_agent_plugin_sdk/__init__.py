@@ -672,6 +672,8 @@ class _Shell(_Part):
     ) -> Ran:
         """Run a line of `bash` in the sandbox of the session, under its permissions.
 
+        Servo's own commands, such as `memory` and `agent`, are there too.
+
         The person reads `about` when they are asked. `timeout` is in seconds.
         """
         said = await self._ask(
@@ -816,6 +818,23 @@ class Session(_Part):
         made = _made(Context, said)
         made.messages = [_made(Message, one) for one in said.get("messages", ())]
         return made
+
+    async def drop_messages(self, ids: Sequence[str]) -> None:
+        """Leave the messages with these ids out of what the model reads from now on."""
+        await self._ask("session.context.edit", op="drop", messages=list(ids))
+
+    async def summarize_messages(self, ids: Sequence[str], text: str) -> None:
+        """Have the model read `text` in place of the messages with these ids."""
+        await self._ask(
+            "session.context.edit", op="summarize", messages=list(ids), text=text
+        )
+
+    async def pin_messages(self, ids: Sequence[str]) -> None:
+        """Keep the messages with these ids from being dropped or summarized."""
+        await self._ask("session.context.edit", op="pin", messages=list(ids))
+
+    async def unpin_messages(self, ids: Sequence[str]) -> None:
+        await self._ask("session.context.edit", op="unpin", messages=list(ids))
 
     async def rename(self, title: str) -> None:
         await self._ask("session.rename", title=title)

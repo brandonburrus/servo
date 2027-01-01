@@ -54,8 +54,8 @@ pub use session::{Agent, Events, Session, Store};
 
 /// What a session is asked for, and what it answers.
 pub use crate::protocol::plugins::{
-    AgentEnded, AskModel, ContextMessage, ContextRead, Happened, LineRan, ModelSaid, PickRow,
-    RunLine, StartAgent, StoreScope,
+    AgentEnded, AskModel, ContextMessage, ContextRead, EditContext, Happened, LineRan, ModelSaid,
+    PickRow, RunLine, StartAgent, StoreScope,
 };
 
 use connection::Connection;

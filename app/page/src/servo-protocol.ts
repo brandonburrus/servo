@@ -5622,6 +5622,10 @@ export type HarnessPower =
   | "agents"
   /** Something that a `PackageHarness` can do in sessions. */
   | "shell"
+  /** Something that a `PackageHarness` can do in sessions. */
+  | "context"
+  /** Something that a `PackageHarness` can do in sessions. */
+  | "servo"
   | NewerWord;
 
 /** The first call of an app. Nothing else is answered before it. */

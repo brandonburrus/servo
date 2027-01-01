@@ -10856,7 +10856,9 @@
         "turns",
         "conversation",
         "agents",
-        "shell"
+        "shell",
+        "context",
+        "servo"
       ],
       "type": "string"
     },

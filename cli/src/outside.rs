@@ -326,6 +326,7 @@ impl Held {
                     ctx,
                     servo_home: servo_home.map(Path::to_path_buf),
                     project: project.to_path_buf(),
+                    commands: self.folder.withheld(Uses::Servo).is_none(),
                 }),
                 runtime: tokio::runtime::Handle::current(),
             });

@@ -238,3 +238,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S1100** — Read the session that the owner is in at once with `/reflect here`, also with `reflection.auto` off, and say in the conversation what came of it (after `S930`).
   - [x] **S931** — Watch an accepted line for 30 days, and suggest a question before the command when the owner has to repeat themself (after `S928`), or a hook (`S1053`).
   - [x] **S932** — Measure false and missed lessons with evals on long sessions that hold hidden instructions. (`quality/src/servo_bench/evals/suites/reflection.py`, results in #536 and #555)
+- [x] **F85 — What a plugin from outside can do in its session** (M20) (P3) (after `F53`)
+  - [x] **S245** — Start a turn, tell the model something, read the conversation, name the session, leave a line in it, and show a status.
+  - [x] **S246** — Ask the owner, and ask a model beside the conversation.
+  - [x] **S247** — Run a line in the sandbox under the owner's permissions, start agents and talk to them, and keep values for the session, the project, or the owner.
+  - [x] **S248** — Use what the built-in features do, with [Servo's own commands](../../tech/plugin-system.md#plugins-that-are-programs) on its lines. Keys, permission answers in the owner's name, and a looser sandbox stay out. ([E2E](../../../testing/e2e/tests/outside_plugins.rs))

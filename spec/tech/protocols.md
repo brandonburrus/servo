@@ -552,12 +552,13 @@ has their JSON Schemas.
 | `join` | Says what the plugin adds: `protocol`, `about`, `tools`, `hooks`, `commands`, `canvases`, `prompt?`. It is the first message, and is answered with the `session` once that is open |
 | `session.send`, `session.tell` | Starts a turn with a text, or has the model read it with its next request. The model reads both as the plugin's |
 | `session.context`, `session.rename`, `session.log` | Reads the conversation, names the session, and leaves a line or a warning in it |
+| `session.context.edit` | Drops, summarizes, pins, or unpins (`op`) the `messages` with these ids in what the model reads from its next request on, as `SessionOps::edit_context` does |
 | `status.set` | The plugin's status, which Servo keeps, so that drawing waits for no plugin |
 | `ui.ask` | Asks the owner. `answered` is `false` when they declined or nobody is there |
 | `ui.print`, `ui.fill`, `ui.pick`, `ui.page` | Only while the slash command with the same `call` runs, on the surface where it was typed |
 | `canvas.open`, `canvas.update`, `canvas.close` | Opens one of its [canvases](canvases.md#the-canvas-of-a-plugin), gives its page other data, and closes it |
 | `models.ask` | Asks a model beside the conversation, a small one without `model`. The cost counts for the session |
-| `shell.run` | Runs a line in the session's sandbox under the owner's permissions. `problem` says why it did not run to its end |
+| `shell.run` | Runs a line in the session's sandbox under the owner's permissions, with [the session's commands](plugin-system.md#plugins-that-are-programs). `problem` says why it did not run to its end |
 | `agents.start`, `agents.wait`, `agents.send`, `agents.stop` | Agents of the session |
 | `store.get`, `store.set` | A JSON value under a key, for the `session`, the `project`, or the `user` |
 

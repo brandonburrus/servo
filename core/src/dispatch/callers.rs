@@ -28,6 +28,8 @@ pub(crate) enum Origin {
     Owner,
     /// A background job.
     Job,
+    /// A line of a plugin, which was read and settled as one of the model's is.
+    Plugin,
 }
 
 /// What interrupts a call, until the call goes on as a background job: no turn's end
@@ -177,7 +179,12 @@ impl Caller {
                 "`{name}` can't run in a job, so run it again on a line of its own"
             ));
         }
-        if self.origin != Origin::Model || self.call_id.is_none() || !self.is_live() {
+        let has_line = match self.origin {
+            Origin::Model => self.call_id.is_some(),
+            Origin::Plugin => true,
+            Origin::Owner | Origin::Job => false,
+        };
+        if !has_line || !self.is_live() {
             return Err(format!(
                 "`{name}` can only run from the model's own command line"
             ));
@@ -366,6 +373,35 @@ mod tests {
 
     fn argv(line: &str) -> Vec<String> {
         line.split(' ').map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_command_for_a_written_line_runs_once_on_one_of_the_model_or_a_plugin() {
+        for (origin, call, runs) in [
+            (Origin::Model, Some(CallId::new("call_1")), true),
+            (Origin::Model, None, false),
+            (Origin::Plugin, None, true),
+            (Origin::Job, None, false),
+        ] {
+            let mut caller = Caller::new(origin, call, CancellationToken::new());
+            caller.model_only = Arc::new(Mutex::new(vec![ModelOnlyPlace {
+                name: "memory".to_owned(),
+                argv: words("show port"),
+                all_known: true,
+                input: crate::permissions::LineInput::Unwritten,
+                used: false,
+            }]));
+            let args = argv("show port");
+            let ran = caller.take_model_only("memory", &args, b"");
+            assert_eq!(ran.is_ok(), runs, "{origin:?}: {ran:?}");
+            assert!(caller.take_model_only("memory", &args, b"").is_err());
+            assert!(
+                caller
+                    .ended()
+                    .take_model_only("memory", &args, b"")
+                    .is_err()
+            );
+        }
     }
 
     #[test]

@@ -8,8 +8,8 @@ use std::fs::File;
 use std::io::{ErrorKind, Write as _};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use servo_agent_plugin_sdk::paths::{CACHE_DIR, PLUGIN_STATE_DIR};
@@ -27,6 +27,7 @@ use super::permission::{
     Asked, Gate, Permitted, Settled, Subject, checkout_of, command_env, file_access, shown,
 };
 use crate::child::LinePlace;
+use crate::dispatch::{Caller, Dispatcher, Origin, Pass};
 use crate::exec::Offline;
 use crate::permissions::{Examined, Surroundings, hardened_git_env};
 use crate::plugins::RedactionBoundary;
@@ -71,6 +72,8 @@ pub(crate) struct LineHost {
     pub(crate) guard_dir: Option<PathBuf>,
     /// Whether the run at work gets no network, which the executor knows for itself.
     pub(crate) offline: Arc<AtomicBool>,
+    /// What answers the session's own commands.
+    pub(crate) dispatcher: Weak<Dispatcher>,
 }
 
 impl std::fmt::Debug for LineHost {
@@ -273,18 +276,36 @@ impl LineHost {
         None
     }
 
+    /// What lets `line` call the commands of the session, when it may.
+    ///
+    /// It belongs to no call of the model, so it may ask the owner nothing but for permission.
+    fn pass_for(&self, line: &PluginLine, permitted: &Permitted) -> Option<Pass> {
+        let dispatcher = self.dispatcher.upgrade().filter(|_| line.commands)?;
+        let mut caller = Caller::new(Origin::Plugin, None, CancellationToken::new());
+        caller.settled = Arc::new(permitted.commands.clone());
+        caller.approved = Arc::new(permitted.approved.clone());
+        caller.model_only = Arc::new(Mutex::new(permitted.model_only.clone()));
+        Some(dispatcher.issue(caller))
+    }
+
     /// The variables of a line: those of the session's commands, without what lets one
-    /// reach the session.
-    fn env_for(&self, line: &PluginLine, permitted: &Permitted) -> Vec<(String, String)> {
+    /// reach the session unless it has a `pass`.
+    fn env_for(
+        &self,
+        line: &PluginLine,
+        permitted: &Permitted,
+        pass: Option<&Pass>,
+    ) -> Vec<(String, String)> {
         let gate = &self.gate;
-        let mut own = command_env(&gate.permissions, gate.read_only.is_on(), &[]);
+        let pass_env = pass.map_or(&[][..], |pass| &pass.env);
+        let mut own = command_env(&gate.permissions, gate.read_only.is_on(), pass_env);
         own.push(("TMPDIR".to_owned(), line.own.display().to_string()));
         if permitted.hardened_git {
             own.extend(hardened_git_env());
         }
         own.extend(line.env.iter().cloned());
         let kept = self.env.iter().filter(|(name, _)| {
-            (!name.starts_with("SERVO_") || name == BASH_ENV)
+            (pass.is_some() || !name.starts_with("SERVO_") || name == BASH_ENV)
                 && name != SESSION_ENV
                 && !own.iter().any(|(replaced, _)| replaced == name)
         });
@@ -323,13 +344,21 @@ impl LineHost {
         ];
         args.extend(input);
         let policy = self.gate.permissions.policy();
+        // It is worth nothing once the line has ended.
+        let pass = self.pass_for(line, permitted);
         let spec = SpawnSpec::new(&self.program, dir)
             .with_args(args)
-            .with_env(self.env_for(line, permitted))
+            .with_env(self.env_for(line, permitted, pass.as_ref()))
             .with_files(file_access(&policy, &permitted.approved))
             .with_own_state(Some(line.own.clone()));
         self.executor.prepare().await;
+        if let Some(pass) = &pass {
+            pass.root.starting();
+        }
         let child = self.executor.spawn(spec)?;
+        if let Some(pass) = &pass {
+            pass.root.started(child.process_id());
+        }
         let mut child = Supervisor::start(child, self.guard_dir.as_deref())
             .await
             .map_err(|failure| {

@@ -224,6 +224,13 @@ export interface Session {
   tell(text: string): Promise<void>;
   /** Read the conversation. */
   context(): Promise<Context>;
+  /** Leave the messages with these ids out of what the model reads from now on. */
+  dropMessages(ids: string[]): Promise<void>;
+  /** Have the model read `text` in place of the messages with these ids. */
+  summarizeMessages(ids: string[], text: string): Promise<void>;
+  /** Keep the messages with these ids from being dropped or summarized. */
+  pinMessages(ids: string[]): Promise<void>;
+  unpinMessages(ids: string[]): Promise<void>;
   rename(title: string): Promise<void>;
   /** Keep a line in the session for the person. With `hint`, it is a warning. */
   log(message: string, options?: { hint?: string }): Promise<void>;
@@ -250,7 +257,10 @@ export interface Session {
     }): Promise<{ text: string; complete: boolean; model: string; costMicros?: number }>;
   };
   shell: {
-    /** Run a line of `bash` in the sandbox of the session, under its permissions. */
+    /**
+     * Run a line of `bash` in the sandbox of the session, under its permissions. Servo's own
+     * commands, such as `memory` and `agent`, are there too.
+     */
     run(
       line: string,
       options?: {

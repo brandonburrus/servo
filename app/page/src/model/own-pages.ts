@@ -211,6 +211,8 @@ const POWERS: Record<Servo.HarnessPower, [icon: IconName, label: string]> = {
   conversation: ["message-circle", "Read the conversation, and each message as you send it"],
   agents: ["bot", "Start agents at your cost"],
   shell: ["square-terminal", "Run commands in the sandbox, under your permissions"],
+  context: ["scroll-text", "Choose what the model still reads of the conversation"],
+  servo: ["command", "Use Servo’s own commands, such as memory and agent, at your cost"],
 };
 /** What a plugin for Servo itself can do in sessions. With `before`, what that could not says so. */
 export const powersOf = (about: Servo.PackageAbout, before?: Servo.PackageAbout): Row[] =>

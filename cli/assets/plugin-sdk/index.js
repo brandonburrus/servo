@@ -78,6 +78,18 @@ export async function joinSession(plugin = {}) {
       await ask("session.tell", { text });
     },
     context: () => ask("session.context"),
+    async dropMessages(messages) {
+      await ask("session.context.edit", { op: "drop", messages });
+    },
+    async summarizeMessages(messages, text) {
+      await ask("session.context.edit", { op: "summarize", messages, text });
+    },
+    async pinMessages(messages) {
+      await ask("session.context.edit", { op: "pin", messages });
+    },
+    async unpinMessages(messages) {
+      await ask("session.context.edit", { op: "unpin", messages });
+    },
     async rename(title) {
       await ask("session.rename", { title });
     },

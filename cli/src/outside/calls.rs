@@ -9,14 +9,15 @@ use serde_json::{Map, Value, json};
 use servo_agent_core::sha256_hex;
 use servo_agent_plugin_sdk::helpers::files;
 use servo_agent_plugin_sdk::protocol::plugins::{
-    AgentEnded, AgentStarted, Ask, AskModel, AskOwner, ContextMessage, ContextRead, Done, LineRan,
-    Log, ModelSaid, OwnerSaid, ReadContext, ReadStore, Rename, RunLine, SetStatus, StartAgent,
-    StartTurn, StopAgent, StoreScope, Stored, TellAgent, TellModel, WaitForAgent, WriteStore,
+    AgentEnded, AgentStarted, Ask, AskModel, AskOwner, ContextMessage, ContextRead, Done,
+    EditContext, LineRan, Log, ModelSaid, OwnerSaid, ReadContext, ReadStore, Rename, RunLine,
+    SetStatus, StartAgent, StartTurn, StopAgent, StoreScope, Stored, TellAgent, TellModel,
+    WaitForAgent, WriteStore,
 };
 use servo_agent_plugin_sdk::{
-    ChildHandle, ChildSpec, Error, LineOutcome, NoticeKind, OwnChoice, OwnRequest, OwnTurn,
-    PluginLine, QuestionReply, QuestionRequest, ReplyEnd, Result, SessionCtx, SessionOps, Told,
-    Warning,
+    ChildHandle, ChildSpec, ContextEdit, ContextOp, Error, LineOutcome, MsgId, NoticeKind,
+    OwnChoice, OwnRequest, OwnTurn, PluginLine, QuestionReply, QuestionRequest, ReplyEnd, Result,
+    SessionCtx, SessionOps, Told, Warning,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -35,6 +36,8 @@ pub(super) struct Calls {
     pub(super) ctx: SessionCtx,
     pub(super) servo_home: Option<PathBuf>,
     pub(super) project: PathBuf,
+    /// Whether its lines have the commands of the session.
+    pub(super) commands: bool,
 }
 
 /// Read `params` as what `A` carries.
@@ -68,6 +71,7 @@ impl Calls {
             StartTurn => start_turn,
             TellModel => tell_model,
             ReadContext => context,
+            EditContext => edit_context,
             Rename => rename,
             Log => log,
             AskOwner => ask_owner,
@@ -119,6 +123,17 @@ impl Calls {
         read.tokens = info.last_input_tokens;
         read.limit = info.limit;
         Ok(read)
+    }
+
+    async fn edit_context(&self, asked: EditContext) -> Result<Done> {
+        let ids = asked.messages.into_iter().map(MsgId::new).collect();
+        let no_op = || Error::Invalid("op is drop, summarize, pin, or unpin".to_owned());
+        let op = asked.op.ok_or_else(no_op)?;
+        // A pin with a text is one that a built-in plugin keeps.
+        let text = asked.text.filter(|_| op == ContextOp::Summarize);
+        let edit = ContextEdit::new(op, ids, text);
+        self.session()?.edit_context(edit).await?;
+        Ok(Done::default())
     }
 
     async fn rename(&self, asked: Rename) -> Result<Done> {
@@ -198,7 +213,8 @@ impl Calls {
             &own,
             limit.min(LINE_TIME_MOST),
         )
-        .with_input(asked.input);
+        .with_input(asked.input)
+        .with_commands(self.commands);
         let cancel = CancellationToken::new();
         let _stops = cancel.clone().drop_guard();
         let outcome = self.session()?.run_line(line, &cancel).await;
