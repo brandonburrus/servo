@@ -17,6 +17,7 @@ use servo_agent_plugin_sdk::protocol::rpc::{
 };
 use servo_agent_plugin_sdk::{GitHubProblem, GitHubReader, GitHubRepository, display_safe};
 
+use super::faces::Faces;
 use super::{Pulling, lasts, title, why};
 
 /// How long an answer is taken for what GitHub has.
@@ -35,7 +36,7 @@ const CODE_LINES: usize = 3;
 macro_rules! summary {
     () => {
         "fragment summary on PullRequest { number title state isDraft isCrossRepository \
-         headRefName headRepositoryOwner { login } baseRefName author { login } updatedAt \
+         headRefName headRepositoryOwner { login } baseRefName author { login avatarUrl } updatedAt \
          totalCommentsCount \
          reviewRequests(first: 50) { nodes { requestedReviewer { ... on User { login } } } } \
          checked: commits(last: 1) { nodes { commit { statusCheckRollup { \
@@ -56,20 +57,20 @@ pub(super) const LIST: &str = concat!(
 pub(super) const ONE: &str = concat!(
     "query($owner: String!, $name: String!, $number: Int!) { viewer { login } \
      repository(owner: $owner, name: $name) { pullRequest(number: $number) { ...summary \
-     headRefOid body createdAt closedAt mergedBy { login } mergeable reviewDecision \
+     headRefOid body createdAt closedAt mergedBy { login avatarUrl } mergeable reviewDecision \
      additions deletions changedFiles \
      labels(first: 100) { nodes { name color } } \
      closingIssuesReferences(first: 50) { nodes { number title \
      repository { name owner { login } } } } \
      latestReviews(first: 50) { totalCount nodes { ...review } } \
      latestOpinionatedReviews(first: 50) { nodes { ...review } } \
-     comments(last: 100) { totalCount nodes { author { login } body createdAt } } \
+     comments(last: 100) { totalCount nodes { author { login avatarUrl } body createdAt } } \
      reviewThreads(last: 100) { totalCount nodes { id isResolved isOutdated path \
      line startLine originalLine originalStartLine comments(last: 50) { totalCount nodes { \
-     author { login } body createdAt diffHunk pullRequestReview { id } } } } } \
+     author { login avatarUrl } body createdAt diffHunk pullRequestReview { id } } } } } \
      commits(last: 100) { totalCount nodes { commit { oid message committedDate \
-     author { name user { login } } statusCheckRollup { state } } } } } } } \
-     fragment review on PullRequestReview { id state body submittedAt author { login } } ",
+     author { name user { login avatarUrl } } statusCheckRollup { state } } } } } } } \
+     fragment review on PullRequestReview { id state body submittedAt author { login avatarUrl } } ",
     summary!()
 );
 
@@ -696,14 +697,11 @@ pub(super) fn read<T: DeserializeOwned>(
     serde_json::from_value(said).map_err(|_| GitHubProblem::Unreadable)
 }
 
-/// The answer to a query, and the login that asked.
-async fn query<T: DeserializeOwned>(
-    reader: &dyn GitHubReader,
+/// What the answer to a query holds, and the login that asked.
+fn answer<T: DeserializeOwned>(
     hide: &RedactionBoundary,
-    query: &str,
-    number: Option<u64>,
+    mut said: Value,
 ) -> Result<(Option<String>, T), GitHubProblem> {
-    let mut said = reader.query(query, number).await?;
     let data: Data<T> = read(said["data"].take(), hide)?;
     let me = data.viewer.and_then(|viewer| viewer.login);
     Ok((me, data.repository.ok_or(GitHubProblem::NoSuch)?))
@@ -714,7 +712,7 @@ async fn list(
     hide: &RedactionBoundary,
     of: &GitHubRepository,
 ) -> Result<OpenPulls, GitHubProblem> {
-    let (me, list): (_, List) = query(reader, hide, LIST, None).await?;
+    let (me, list): (_, List) = answer(hide, reader.query(LIST, None).await?)?;
     let (found, left) = Part::split(Some(list.pull_requests));
     let mut open = OpenPulls::default();
     let pulls = found
@@ -739,26 +737,33 @@ async fn files(
 async fn artifacts(
     reader: &dyn GitHubReader,
     hide: &RedactionBoundary,
+    of: &GitHubRepository,
+    faces: &Faces,
     number: u64,
 ) -> Vec<Artifact> {
     // The newest of each, whichever commit it is about.
     let path = format!("pulls/{number}/artifacts?commit_oid=all&per_page=100");
     let said = reader.get(&path).await;
-    said.and_then(|said| read(said, hide)).unwrap_or_default()
+    said.and_then(|said| read(faces.learned(of, said), hide))
+        .unwrap_or_default()
 }
 
 async fn whole(
     reader: &dyn GitHubReader,
     hide: &RedactionBoundary,
     of: &GitHubRepository,
+    faces: &Faces,
     number: u64,
 ) -> Result<Pull, GitHubProblem> {
     let reviewers = format!("pulls/{number}/requested_reviewers");
     let (asked, mut found, (me, one), artifacts) = tokio::try_join!(
-        async { read::<Reviewers>(reader.get(&reviewers).await?, hide) },
+        async { read::<Reviewers>(faces.learned(of, reader.get(&reviewers).await?), hide) },
         files(reader, hide, number, 1),
-        query::<One>(reader, hide, ONE, Some(number)),
-        async { Ok(artifacts(reader, hide, number).await) },
+        async {
+            let said = reader.query(ONE, Some(number)).await?;
+            answer::<One>(hide, faces.learned(of, said))
+        },
+        async { Ok(artifacts(reader, hide, of, faces, number).await) },
     )?;
     let one = one.pull_request.ok_or(GitHubProblem::NoSuch)?;
     let pages = one.changed_files.div_ceil(FILES).min(FILE_PAGES);
@@ -814,7 +819,7 @@ impl Pulling {
             return no_pull(NoPulls::NoRepository, None);
         };
         let ask = async {
-            let mut said = match whole(reader, hide, &of, number).await {
+            let mut said = match whole(reader, hide, &of, &self.faces, number).await {
                 Ok(pull) => {
                     let mut said = PullAnswer::default();
                     said.pull = Some(pull);

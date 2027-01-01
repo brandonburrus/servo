@@ -285,6 +285,15 @@ only, and with the login that reads.
 - **It is kept for 1 minute in memory**, and nowhere else. `refresh` asks again before that. The model gets none of it unless the owner attaches it, and then in a
   [block](#the-reference-block) that says it is from GitHub. All of it goes through the redactor.
 
+### Pictures of people
+
+An app shows [who wrote what](mac-app.md#the-pull-requests-view) with their picture, and may load nothing itself, so Servo reads it.
+
+- **Only for a login that an answer named**, at the address that GitHub gave with it. The app names the login and never an address.
+- **Only from `avatars.githubusercontent.com`**, over TLS and without a login, 64 pixels wide. A person on a GitHub Enterprise server has none.
+- **Only a PNG, JPEG, GIF, or WebP** by its first bytes, of at most 256 KiB. Anything else counts as none.
+- **It is kept for a day in memory**, and nowhere else. One that could not be read is asked for again after 15 seconds.
+
 ## Resolving when the turn starts
 
 The session resolves a message's references when the turn that carries it starts, as it reads

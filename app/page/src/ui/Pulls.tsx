@@ -23,7 +23,7 @@ import { Lines } from "./Lines";
 import { Grow } from "./Parts";
 import { PickedBar } from "./PickedBar";
 import { Description, Labels, MergeRow, PullButton, Reviewers, WhyFailed } from "./PullEdit";
-import { Face, Notes, PullIcon, Said, Stands, ThreadCard, When, AskToFix, askAbout, checkCount, nameOf } from "./PullParts";
+import { Face, FacesOf, Notes, PullIcon, Said, Stands, ThreadCard, When, AskToFix, askAbout, checkCount, nameOf } from "./PullParts";
 import { OpenLink } from "./Rich";
 import { IN_IT, type Mark, Tree, layAt, useSide, useTree } from "./Tree";
 
@@ -47,7 +47,7 @@ export function Pulls({ at, place, host, isOpen: isShown, isWide }: { at: Conver
   useEffect(() => {
     if (isShown) void at.readMerge();
   }, [at, isShown, number, own?.state]);
-  return number === null ? <List {...{ at, all, own }} /> : <One key={number} {...{ at, place, host, all, own, number, isWide }} />;
+  return number === null ? <List {...{ at, all, own }} /> : <FacesOf value={all.faces}><One key={number} {...{ at, place, host, all, own, number, isWide }} /></FacesOf>;
 }
 
 /** What went wrong the last time, over what was read before that. */
@@ -231,13 +231,21 @@ function Head({ known, summary, pull, me, isMerging }: { known: PullMark; summar
   );
 }
 
+/** So much at the end of the row fades out where it is narrow, in points. */
+const FADES = 26;
+
 function Parts({ at, pull, part }: Shown & { part: Part }) {
   const row = useRef<HTMLDivElement>(null);
-  // The chosen tab is in the middle of its row. `scrollIntoView` would move the whole panel too.
+  // The row moves only where the chosen tab or the one beside it is not all in view, and no further than that takes, so that a click
+  // reaches the next one. `scrollIntoView` would move the whole panel too.
   useLayoutEffect(() => {
     const all = row.current!;
-    const [own, box] = [all.querySelector(".on")!.getBoundingClientRect(), all.getBoundingClientRect()];
-    all.scrollLeft += own.left + own.width / 2 - box.left - box.width / 2;
+    const own = all.querySelector(".on")!;
+    const box = all.getBoundingClientRect();
+    const left = (own.previousElementSibling ?? own).getBoundingClientRect().left - box.left;
+    const right = (own.nextElementSibling ?? own).getBoundingClientRect().right - box.right + FADES;
+    if (left < 0) all.scrollLeft += left;
+    else if (right > 0) all.scrollLeft += Math.min(right, left);
   }, [part]);
   const { summary, left_out: more } = pull;
   const tone = toneOf(summary.checks);
@@ -254,7 +262,7 @@ function Parts({ at, pull, part }: Shown & { part: Part }) {
     <div ref={row} className="ptabs" role="group" aria-label="Parts of the pull request">
       {parts.map(([id, name, icon, count]) => (
         <button key={id} type="button" className={`ptab ${part === id ? "on" : ""}`} aria-pressed={part === id} onClick={() => at.pulls.toPart(id)}>
-          <Ui of={icon} size={14} />{name}{count !== "" && <span className="cnt">{typeof count === "number" ? count.toLocaleString() : count}</span>}
+          <Ui of={icon} size={14} /><span className="ptn" data-name={name}>{name}</span>{count !== "" && <span className="cnt">{typeof count === "number" ? count.toLocaleString() : count}</span>}
           {id === "checks" && tone === "bad" && <span className="mk1" role="img" aria-label="One failed"><Icon of="CROSS" /></span>}
         </button>
       ))}

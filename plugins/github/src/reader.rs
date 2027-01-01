@@ -107,6 +107,11 @@ impl GitHubReader for Reader {
         Ok(String::from_utf8_lossy(&said.await?).into_owned())
     }
 
+    async fn face(&self, address: &str, most: usize) -> Result<Vec<u8>, GitHubProblem> {
+        let repository = self.wanted().await?;
+        self.github.face(repository, address, most, ASKING).await
+    }
+
     async fn writer(&self) -> Result<Option<Arc<dyn GitHubWriter>>, GitHubProblem> {
         let repository = self.wanted().await?;
         let Some(account) = self.github.account_for(repository) else {

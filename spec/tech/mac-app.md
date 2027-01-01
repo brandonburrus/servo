@@ -890,7 +890,8 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
 - **While checks run, the mark has a count**, those that are done out of all, such as `3/5`. Under the pointer a card names the ones that failed and those
   that still run, with their time. When all are done only the mark is left.
 - **One of them has GitHub's layout**, without copying its look: the title, the state, and `sam wants to merge 2 commits into main from webhook-retry`, then the
-  tabs `Overview`, `Files changed`, `Artifacts`, `Comments`, `Checks`, and `Commits`, each but the first with its count. The title has one size on all of them.
+  tabs `Overview`, `Files changed`, `Artifacts`, `Comments`, `Checks`, and `Commits`, each but the first with its count. The title has one size on all of them. The tabs stay where they are when another
+  one is chosen, and a row that is too narrow for all moves only to show the next one. People have [their picture](github.md#pictures-of-people), its round shape while it is read, and their first letter when there is none.
 - **`Overview` has the text and then what stands in the way of merging**, both always at the top: reviews, checks, a draft or a conflict, and Auto-Merge.
 - **`Activity` follows, the newest first**, with a button that turns the order around: the commits, reviews, comments, and changes of state. What one person did several times in
   a row is one line, such as `You pushed 3 commits`, and opens on a click.

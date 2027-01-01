@@ -9256,6 +9256,25 @@
       ],
       "type": "object"
     },
+    "Face": {
+      "description": "The picture of somebody on GitHub. It is empty when there is none to show.",
+      "properties": {
+        "data_b64": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "media_type": {
+          "description": "What the bytes are: `image/png`, `image/jpeg`, `image/gif`, or `image/webp`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "FailedPlugin": {
       "description": "Which plugin an [`ErrorEnvelope`] is of, and where it failed.",
       "properties": {
@@ -18216,6 +18235,23 @@
       ],
       "type": "object"
     },
+    "ReadFace": {
+      "description": "Read the picture of somebody whom an answer about the pull requests of `root` named.",
+      "properties": {
+        "login": {
+          "description": "Their login, as that answer has it.",
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "login"
+      ],
+      "type": "object"
+    },
     "ReadFile": {
       "description": "Read a file of a project.",
       "properties": {
@@ -24718,6 +24754,15 @@
       },
       "reply": {
         "$ref": "#/$defs/PullChoices"
+      }
+    },
+    "pulls.face": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadFace"
+      },
+      "reply": {
+        "$ref": "#/$defs/Face"
       }
     },
     "pulls.list": {

@@ -4771,6 +4771,13 @@ export interface ExportSession {
   thinking?: boolean;
 }
 
+/** The picture of somebody on GitHub. It is empty when there is none to show. */
+export interface Face {
+  data_b64?: string | null;
+  /** What the bytes are: `image/png`, `image/jpeg`, `image/gif`, or `image/webp`. */
+  media_type?: string | null;
+}
+
 /** Which plugin an `ErrorEnvelope` is of, and where it failed. */
 export interface FailedPlugin {
   id: string;
@@ -9851,6 +9858,13 @@ export interface ReadEvents {
   id: SessionId;
 }
 
+/** Read the picture of somebody whom an answer about the pull requests of `root` named. */
+export interface ReadFace {
+  /** Their login, as that answer has it. */
+  login: string;
+  root: string;
+}
+
 /** Read a file of a project. */
 export interface ReadFile {
   /** As `ListFiles::path`. */
@@ -13955,6 +13969,7 @@ export interface AppCalls {
   "providers.test": { params: TestProvider; reply: ProviderTested };
   "pulls.change": { params: ChangePull; reply: EmptyResult };
   "pulls.choices": { params: ListPullChoices; reply: PullChoices };
+  "pulls.face": { params: ReadFace; reply: Face };
   "pulls.list": { params: ListOpenPulls; reply: OpenPulls };
   "pulls.log": { params: ReadCheckLog; reply: CheckLog };
   "pulls.read": { params: ReadPull; reply: PullAnswer };

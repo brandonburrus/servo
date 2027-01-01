@@ -184,6 +184,34 @@ async fn the_token_goes_to_no_other_server() {
     assert_eq!(other.got().len(), 1);
 }
 
+/// A picture is asked for small, without the token, and only where GitHub keeps them.
+#[tokio::test]
+async fn the_picture_of_somebody_comes_from_one_server() {
+    let server = Server::start(|_| json_of("a picture")).await;
+    let api = server.api();
+    let there = format!("{}u/1?s=460&u=ab&v=4", server.address);
+    let face = api.face(&there, 9, SOON).await;
+    assert_eq!(face.expect("a picture"), b"a picture");
+    let got = server.got();
+    assert_eq!(got[0].line, "GET /u/1?u=ab&v=4&s=64 HTTP/1.1");
+    assert!(!got[0].headers.contains("authorization"), "{got:?}");
+    let long = api.face(&there, 8, SOON).await;
+    assert_eq!(long, Err(Problem::Unreadable));
+
+    let github = Api::default();
+    for other in [
+        "http://avatars.githubusercontent.com/u/1",
+        "https://avatars.githubusercontent.com.example.com/u/1",
+        "https://me@avatars.githubusercontent.com/u/1",
+        "https://127.0.0.1/u/1",
+        "u/1",
+    ] {
+        let said = github.face(other, 9, SOON).await;
+        assert_eq!(said, Err(Problem::NoSuch), "{other}");
+        assert_eq!(github.apart().faces, github.faces);
+    }
+}
+
 #[tokio::test]
 async fn a_repository_that_was_renamed_is_followed() {
     let server = Server::start(|got| match got.line.contains("/old/") {
