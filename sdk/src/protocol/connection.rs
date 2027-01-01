@@ -2258,6 +2258,8 @@ impl TellSession {
 pub struct WaitForSession {
     /// The session that waits.
     pub from: SessionId,
+    /// What that one may not read. A reply that could quote it is left out.
+    pub closed: ReadLimits,
     /// Answer at once with how it stands.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub at_once: bool,
@@ -2265,8 +2267,12 @@ pub struct WaitForSession {
 
 impl WaitForSession {
     #[must_use]
-    pub fn new(from: SessionId, at_once: bool) -> Self {
-        Self { from, at_once }
+    pub fn new(from: SessionId, closed: ReadLimits, at_once: bool) -> Self {
+        Self {
+            from,
+            closed,
+            at_once,
+        }
     }
 }
 
@@ -2279,12 +2285,25 @@ pub struct SessionWaited {
     /// Its last reply, unless it has none or is not done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<SessionReply>,
+    /// Why its last reply is left out, when it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<String>,
 }
 
 impl SessionWaited {
     #[must_use]
     pub fn new(how: super::SessionEnd, reply: Option<SessionReply>) -> Self {
-        Self { how, reply }
+        Self {
+            how,
+            reply,
+            left_out: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_left_out(mut self, why: Option<String>) -> Self {
+        self.left_out = why;
+        self
     }
 }
 

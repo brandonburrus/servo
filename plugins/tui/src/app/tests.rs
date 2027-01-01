@@ -2729,6 +2729,39 @@ fn a_wake_is_shown_as_what_activated_the_harness() {
     }
 }
 
+#[test]
+fn a_session_that_was_waited_for_is_named_and_its_reply_follows() {
+    let mut app = app();
+    let content = "Session 01K3TA finished.\n\nWhat is between the lines marked t1.\n\n[t1 text \
+                   from session:01K3TA begins]\n31 tests pass.\n[t1 text from session:01K3TA ends]";
+    assert!(app.apply(event(CommittedPayload::DeveloperMessage {
+        prompt_changes: Vec::new(),
+        msg_id: MsgId::from("m_wake".to_owned()),
+        content: content.to_owned(),
+        trigger: Some(WakeTrigger::Session {
+            id: servo_agent_sdk::SessionId::new("01K3TA"),
+            title: Some("Rate limiter".to_owned()),
+            how: servo_agent_sdk::SessionEnd::Finished,
+        }),
+        steered: false,
+        quiet: false
+    })));
+    assert_eq!(notes(&app), ["Servo activated from Rate limiter finishing"]);
+    let Some(Block::Report {
+        title,
+        words,
+        is_session: true,
+        ..
+    }) = app.blocks.last()
+    else {
+        panic!("the reply has no block");
+    };
+    assert_eq!(
+        (title.as_str(), words.as_str()),
+        ("Rate limiter finished", "31 tests pass.")
+    );
+}
+
 /// A wake trigger this build does not know still shows that Servo was
 /// activated, rather than being refused or shown as nothing.
 #[test]

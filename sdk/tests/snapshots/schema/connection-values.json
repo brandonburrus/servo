@@ -412,6 +412,7 @@
     "PermissionModeSource": [
       "default",
       "parent",
+      "sender",
       "session"
     ],
     "PermissionVerdict": [
@@ -512,6 +513,12 @@
       "always",
       "never",
       "problems"
+    ],
+    "SessionEnd": [
+      "failed",
+      "finished",
+      "stopped",
+      "working"
     ],
     "Sheet": [
       "details",

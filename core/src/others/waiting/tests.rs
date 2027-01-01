@@ -67,14 +67,17 @@ fn a_turn_says_how_the_session_ended_and_never_has_a_reply_whose_limits_do_not_h
         (SessionEnd::Stopped, "Session 01K3TA was stopped."),
         (SessionEnd::Failed, "Session 01K3TA ended with an error."),
     ] {
-        let came = Came::Ended(SessionWaited::new(how, None));
+        let came = Came::Ended(Box::new(SessionWaited::new(how, None)));
         let (text, trigger) = news(came).into_turn(None);
         assert_eq!(text, said);
         assert!(matches!(trigger, WakeTrigger::Session { how: told, .. } if told == how));
     }
     let limits = servo_agent_sdk::SessionLimits::new(PermissionMode::All, "/w");
     let reply = SessionReply::new("31 tests pass.", limits, None, 20);
-    let came = Came::Ended(SessionWaited::new(SessionEnd::Finished, Some(reply)));
+    let came = Came::Ended(Box::new(SessionWaited::new(
+        SessionEnd::Finished,
+        Some(reply),
+    )));
     let (text, _) = news(came).into_turn(None);
     assert!(text.contains("Its last reply is left out:"), "{text}");
     assert!(!text.contains("31 tests pass."), "{text}");

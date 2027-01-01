@@ -1119,6 +1119,34 @@ impl Driven {
         }
     }
 
+    /// The last reply `text` for a session that waited for this one and that `closed` keeps
+    /// from reading something. An error when it could quote that.
+    fn reply_to(
+        &self,
+        closed: &servo_agent_sdk::protocol::connection::ReadLimits,
+        text: &str,
+        message_limit: u64,
+    ) -> Result<SessionReply> {
+        let posture = self.hosted.sandbox();
+        let is_confined = posture.as_ref().is_some_and(|posture| posture.sandboxed);
+        let denied = self.hosted.read_denied();
+        let there = crate::others::limits(&self.permissions, denied.clone(), is_confined)?;
+        crate::others::may_be_told(closed, &there)?;
+        let held = crate::others::Held {
+            permissions: &self.permissions,
+            posture,
+            denied,
+            folder: &self.hosted.cwd().unwrap_or_default(),
+            is_offline: self.hosted.is_offline(),
+        };
+        Ok(SessionReply::new(
+            crate::others::cut(text),
+            held.limits()?,
+            crate::others::owner_wrote(&self.said_so_far()),
+            message_limit,
+        ))
+    }
+
     /// Have a turn read what became of a session that this one waited for. That one's last
     /// reply is a message, so it is taken in as one, and left out where it cannot be.
     pub(crate) async fn hear_of(&self, news: crate::others::News) -> Result<()> {
@@ -1545,27 +1573,13 @@ impl SessionDriver for Driven {
             let _ = tokio::time::timeout(RECHECK, notified).await;
         };
         let text = self.idle.state().reply.as_ref().map(|it| it.text.clone());
-        let reply = match text.filter(|text| !waits.at_once && !text.trim().is_empty()) {
-            Some(text) => {
-                let committed = self.said_so_far();
-                let posture = self.hosted.sandbox();
-                let held = crate::others::Held {
-                    permissions: &self.permissions,
-                    posture,
-                    denied: self.hosted.read_denied(),
-                    folder: &self.hosted.cwd().unwrap_or_default(),
-                    is_offline: self.hosted.is_offline(),
-                };
-                Some(SessionReply::new(
-                    crate::others::cut(&text),
-                    held.limits()?,
-                    crate::others::owner_wrote(&committed),
-                    messages.limit,
-                ))
-            }
-            None => None,
+        let Some(text) = text.filter(|text| !waits.at_once && !text.trim().is_empty()) else {
+            return Ok(SessionWaited::new(how, None));
         };
-        Ok(SessionWaited::new(how, reply))
+        Ok(match self.reply_to(&waits.closed, &text, messages.limit) {
+            Ok(reply) => SessionWaited::new(how, Some(reply)),
+            Err(why) => SessionWaited::new(how, None).with_left_out(Some(why.to_string())),
+        })
     }
 
     // The same published cell as the context: what the next request carries is

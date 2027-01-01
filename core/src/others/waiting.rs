@@ -14,7 +14,7 @@ use servo_agent_sdk::{
 
 use super::finding::Scope;
 use super::sending::{exchanged, hold, too_many};
-use super::{Others, Taking, Unasked};
+use super::{COMMAND, Others, Taking, Unasked};
 use crate::actor::own_work::Waiting;
 use crate::host::{HostFiles, HostRecord, HostState};
 use crate::outside::fenced;
@@ -41,7 +41,7 @@ pub(crate) struct News {
 }
 
 enum Came {
-    Ended(SessionWaited),
+    Ended(Box<SessionWaited>),
     /// The time was up, and whether it waits for the owner.
     TimeUp(Duration, bool),
     /// Nobody can say any more how it stands.
@@ -54,21 +54,23 @@ impl News {
     pub(crate) fn into_turn(self, taking: Option<&Taking<'_>>) -> (String, WakeTrigger) {
         let short = &self.short;
         let (how, text) = match &self.came {
-            Came::Ended(SessionWaited { how, reply, .. }) => {
+            Came::Ended(waited) => {
+                let how = waited.how;
                 let mut text = match how {
                     SessionEnd::Stopped => format!("Session {short} was stopped."),
                     SessionEnd::Failed => format!("Session {short} ended with an error."),
                     _ => format!("Session {short} finished."),
                 };
+                let reply = match (&waited.reply, &waited.left_out) {
+                    (Some(reply), _) => Some(self.taken_in(reply, taking)),
+                    (None, why) => why.clone().map(Err),
+                };
                 if let Some(reply) = reply {
+                    let left_out = |why| format!("Its last reply is left out: {why}.");
                     text.push_str("\n\n");
-                    text.push_str(
-                        &self
-                            .taken_in(reply, taking)
-                            .unwrap_or_else(|why| format!("Its last reply is left out: {why}.")),
-                    );
+                    text.push_str(&reply.unwrap_or_else(left_out));
                 }
-                (*how, text)
+                (how, text)
             }
             Came::TimeUp(time, needs_user) => {
                 let time = readable_time(time.as_secs());
@@ -161,9 +163,10 @@ impl Others {
         within: Option<Duration>,
         all: bool,
     ) -> Result<WakeOnSession> {
-        if self.hosting.place().top.is_some() {
+        // The owner can write in every session that has the command, and watch it.
+        if !self.hosting.commands().iter().any(|name| name == COMMAND) {
             return Err(Error::Invalid(
-                "only a session that the user started can wait for another one".to_owned(),
+                "only a session that the user can write in can wait for another one".to_owned(),
             ));
         }
         let (finder, start) = (self.finder()?, id.to_owned());
@@ -179,7 +182,10 @@ impl Others {
             return nothing("is saved, not open, so it does nothing");
         };
         match self.ask_how(&host, true).await {
-            Ok(SessionWaited { how, .. }) if how == SessionEnd::Working => {}
+            Ok(SessionWaited {
+                how: SessionEnd::Working,
+                ..
+            }) => {}
             Ok(SessionWaited { how, .. }) => {
                 return nothing(match how {
                     SessionEnd::Stopped => "was stopped already",
@@ -258,10 +264,11 @@ impl Others {
         loop {
             let why = match self.host_of(id).await {
                 Ok(None) => {
-                    return Came::Ended(SessionWaited::new(self.how_it_went(id).await, None));
+                    let how = self.how_it_went(id).await;
+                    return Came::Ended(Box::new(SessionWaited::new(how, None)));
                 }
                 Ok(Some(host)) => match self.ask_how(&host, false).await {
-                    Ok(waited) => return Came::Ended(waited),
+                    Ok(waited) => return Came::Ended(Box::new(waited)),
                     Err(Unasked::ReadLog) => "its process doesn't answer".to_owned(),
                     Err(Unasked::Failed(error)) => error.to_string(),
                 },
@@ -297,7 +304,8 @@ impl Others {
     ) -> std::result::Result<SessionWaited, Unasked> {
         // What the host tells meanwhile is nothing without `open`.
         let (client, _from_host) = self.dial(host).await?;
-        let call = WaitForSession::new(self.hosting.id().clone(), at_once);
+        let closed = self.closed().map_err(Unasked::Failed)?;
+        let call = WaitForSession::new(self.hosting.id().clone(), closed, at_once);
         client.call(call).await.map_err(|error| {
             Unasked::Failed(match error.to_string() {
                 // It is an older Servo.

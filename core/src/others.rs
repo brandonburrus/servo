@@ -431,7 +431,7 @@ pub fn closing<'a>(rules: impl Iterator<Item = &'a servo_agent_sdk::FileRule>) -
 
 /// Refuse when the session that `there` holds for may read something that `asking` closes to
 /// the one that asks, since the answer could quote it.
-fn may_be_told(asking: &ReadLimits, there: &ReadLimits) -> Result<()> {
+pub(crate) fn may_be_told(asking: &ReadLimits, there: &ReadLimits) -> Result<()> {
     let is_closed = |path: &PathBuf| there.paths.iter().any(|closed| path.starts_with(closed));
     if let Some(path) = asking.paths.iter().find(|path| !is_closed(path)) {
         return Err(Error::Invalid(format!(

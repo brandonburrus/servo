@@ -11,6 +11,8 @@ use servo_agent_sdk::protocol::TransientPayload;
 use servo_agent_sdk::{Event, Page, PageRow, PickItem, ReqId, StreamItem};
 
 use super::*;
+
+static NO_WAITS: LazyLock<servo_agent_sdk::SessionWaits> = LazyLock::new(Default::default);
 use crate::keymap::{ALT, Key};
 use crate::menu::Kind;
 
@@ -215,7 +217,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         tip: None,
         logo: None,
         sessions_waiting: 0,
-        waits: NO_WAITS.get_or_init(Default::default),
+        waits: &NO_WAITS,
         reviewing: false,
         reviewer_silent: false,
         status,

@@ -3,13 +3,13 @@ type: Technical Spec
 title: Messages between sessions
 description: "The session command: how one session asks, messages, and waits for another, the & mention, whose limits hold after a message, and how an exchange ends."
 tags: [spec, tech, sessions, tui, permissions]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
 ---
 
 # Messages between sessions
 
-**Status**: `session ls`, `session ask`, and `&` are built. `send` and `wake <id>` are planned, and so is all that [whose limits hold](#whose-limits-hold) says. The owner approved the [mock](https://claude.ai/artifact/4jU8UmfVXCrRCFr3vFPuii) on 2026-12-31. They approved the [texts for the model](#what-the-model-reads) of what is planned on the same day · **Owner**: @brandonburrus
+**Status**: Built. The owner approved the [mock](https://claude.ai/artifact/4jU8UmfVXCrRCFr3vFPuii) and most of the [texts for the model](#what-the-model-reads) on 2026-12-31 · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F231`) · **Decision**: [ADR-0172](../adr/0172-sessions-can-ask-and-message-each-other.md)
 
 Two sessions of one project often need something from each other: a decision that one of them made, or word that a shared type has changed. The model of
@@ -33,10 +33,10 @@ wake <id>
 
 - **The project is the boundary.** It is the repository with all its worktrees, or the folder where there is no repository. `--all` lists the sessions of every project, with their folders in place of the branch. `ask`, `send`, and `wake` refuse a session of another
   project without it, unless the owner [named that session](#naming-a-session). `wake` takes `--all` beside an ID for this.
-- **An ID** can be cut to a start of at least 4 characters that only one session has. `ls` prints at least 6. An ID that fits several is refused with the sessions it fits. A session ID begins with `0` and a job's number never does, so `wake` takes both in one line, such as `wake 2 01K3TA`.
+- **An ID** can be cut to a start of at least 4 characters that only one session has. `ls` prints at least 6. An ID that fits several is refused with the sessions it fits. A session ID begins with `0` and a job's number never does, so `wake` takes both in one line, such as `wake 2 01K3TA`. Each session and the jobs together are a wake of their own.
 - **Not listed, and refused by ID:** the session itself, agents, runs of [automations](automations.md), [archived sessions](session-library.md), and sessions that have [this turned off](#settings).
 - **Who has the command:** a session that the owner can write in. Agents don't, because they answer the session that started them. Neither do runs of automations, which may act on a stranger's text, nor `servo run`, which has nobody to watch an exchange.
-- **A run of an automation inside an owner's session** gets `session` and `wake <id>` refused, and messages to that session wait until the run is over. Such a run may act on a stranger's text, and may be [held offline](automations.md#security) for it.
+- **A run of an automation inside an owner's session** gets `session` and `wake <id>` refused. A message to that session is refused until the run is over, and what a wake brings waits until then. Such a run may act on a stranger's text, and may be [held offline](automations.md#security) for it.
 - **`servo session send` stays refused** from a model's `bash` call, because it [speaks as the owner](detached-sessions.md#sending-from-a-script). `session send` never does.
 - **Exit codes:** `0`, `2` for bad usage, and `1` for an unknown ID, a refusal, or a failure.
 
@@ -67,11 +67,12 @@ wake <id>
 
 [`wake <id>`](wakes.md) takes a session where it takes a job or an agent.
 
-- **It fires when the session is [finished](detached-sessions.md#what-counts-as-running)**, was stopped, or has crashed. The turn gets how it ended and its last reply, cut to 8,000 characters, as text from that session. That reply is a message like any other: it brings [that session's limits](#whose-limits-hold) and [counts](#how-an-exchange-ends).
-- **It doesn't fire while that session waits for the owner.** The waiting session's activity line says who needs them, and a key goes there.
-- **A session that is finished already** is told of at once, and no wake is armed.
-- **Two sessions never wait for each other.** `wake` is refused with exit `1` when the other one waits for this one, also through a third. Neither could finish. Both hosts know of a wait, and look again once it is armed. When two armed at the same moment, the session with the later ID gives way.
-- **The other session shows who waits for it.** The wait doesn't keep its host open.
+- **It fires when the session is [finished](detached-sessions.md#what-counts-as-running)**, was stopped, or has crashed. The turn gets how it ended and its last reply, cut to 8,000 characters, as text from that session. That reply is a message like any other: it brings [that session's limits](#whose-limits-hold) and [counts](#how-an-exchange-ends). Where the limits can't hold, the count is used up, or the reply could quote a file that is closed to this session, the turn says so in place of the reply.
+- **It doesn't fire while that session waits for the owner.** The row above the prompt says who needs them, and the key for the sessions list is beside it or below the prompt.
+- **A session that is finished already**, or is only saved, is told of at once, and no wake is armed.
+- **Two sessions never wait for each other.** `wake` is refused with exit `1` when the other one waits for this one, also through a third. Neither could finish. Each session says in its [host file](detached-sessions.md) what it waits for before it follows the waits of the others, so of several that arm at once one sees them all. The one that armed last gives way, and with the same time the one with the later ID.
+- **The other session shows who waits for it.** The wait doesn't keep its host open, but it does that of the session that waits, which is at work until the wake has fired.
+- **A wake on the same session again** takes the place of the one before.
 - `all` and `any` never cover sessions. `--within` works, and `--on-output` and `--only` don't.
 
 ## Naming a session
@@ -98,15 +99,15 @@ A model wrote the message, perhaps after reading something hostile. So these rul
   | Rules | The `ask`, `flag`, and `deny` entries of both, each read from its own checkout. The sender's `allow` entries never count |
   | Approvals for the session | None from before the message, ports included, and none of the sender's |
   | What the owner said | Nothing from before the message counts for the reviewer as asked for, in either session. So an old "push it when it's green" excuses nothing |
-  | Sandbox | On when either has it. A path closed to either is closed. A session may still write in its own project |
-  | Network | Off when either has it off or is held offline. A host has to be allowed by both. `fetch`, `search`, and MCP calls follow this too |
+  | Sandbox | A session without one refuses what a session with one writes, since it can't get one while it runs. A path that is closed to the sender has to be closed to both, or the message is refused |
+  | Network | Off when the sender has it off, is held offline, or may reach fewer hosts. `fetch`, `search`, and MCP calls follow this too |
   | Read-only | When either is |
 
-- **It begins when the session takes the message in**, also when the model reads it later. It ends with the first message that the owner types after the message was shown to them. The text stays in the conversation after that, as anything the model has read does.
+- **It begins when the session takes the message in**, also when the model reads it later. It ends with the first message that the owner types once the model has the other session's words. The text stays in the conversation after that, as anything the model has read does.
 - **It holds for every agent of the session**, also those that run already, from their next command. [Claude Code and Codex](program-agents.md) can't be held, so starting or messaging one is refused.
 - **A job that runs keeps its sandbox.** A Servo command that it calls is decided by the new limits.
 - **It is passed on.** A session that is held to another's limits sends with those limits, so a chain of sessions loosens nothing.
-- **Limits that can't be held refuse the message.** Before the next command, the host builds an executor from both sets of limits. When it can't, the sender is told.
+- **Limits that can't be held refuse the message.** The sender is told.
 - **The owner sees it.** A line names the mode in force and why, and the status line shows it until they write.
 - **An answer to `ask` changes no limits.** The session chose the question, and reads the answer as the output of a command.
 
@@ -135,14 +136,14 @@ In the permission mode `manual`, `ask` and `send` ask first, with the whole text
 The [mock](https://claude.ai/artifact/4jU8UmfVXCrRCFr3vFPuii) has each screen from both sides.
 
 - **`&` is the mark of a session**, in a color of its own: a new role `Session` in [DESIGN](../DESIGN.md), pink, `#f08bb8` on dark and `#a8326f` on light.
-- **A message** stands under the other session's title, `& Billing export: …`. It folds like output, and opening it offers a way to that session.
+- **A message** stands under the other session's title, `& Billing export: …`. It folds like output.
 - **A sent message and a question** are ordinary command blocks. A session that was asked has a quiet row.
 - **A wake that fired** has the note `Servo activated from Rate limiter finishing`.
 - **Titles are the owner's or a model's words**, so they are cleaned for display and never shown as Servo's.
 
 ## What the model reads
 
-The summary, the help, the list, and what the copy is asked are in `core/src/others/`. The owner approved them word for word on 2026-12-31, so a change goes to them. What follows was approved the same way on the same day.
+The summary, the help, the list, and what the copy is asked are in `core/src/others/`. The owner approved them word for word, so a change goes to them, and so it is for what follows.
 
 For a session named with `&`, after the message:
 
@@ -154,16 +155,17 @@ Tell it something with: session send 01K3TA "<message>"
 Wait until it is done with: wake 01K3TA
 ```
 
-The lines for `send` and `wake` come with those commands. A saved session `is saved and not open`, and the others `is idle` or `waits for the user`. With several sessions the lines say `one` for `it` and `<id>` for the ID, and with one of another project they end in `--all`.
+A saved session `is saved and not open`, and the others `is idle` or `waits for the user`. The lines for `send` and `wake` are left out when every session is a saved one. With several sessions the lines say `one` for `it` and `<id>` for the ID, and with one of another project they end in `--all`.
 
-A message has the delimiters of every `outside.message`. A wake that fired says `Session 01K3TA finished.`, `was stopped.`, or `ended with an error.`, and then has the last reply between the same delimiters. The title is left out of Servo's own lines, because a model may have written it.
+A message has the delimiters of every `outside.message`. A wake that fired says `Session 01K3TA finished.`, `was stopped.`, or `ended with an error.`, and then has the last reply between the same delimiters. When the time of `--within` is up, it says `1h is up. Session 01K3TA is still at work.` or `waits for the user.` The title is left out of Servo's own lines, because a model may have written it.
 
 ## Contracts
 
-- **On the [session connection](protocols.md#session-connection):** `session.ask {from, title, question, closed, again}` answers with how it ended, the text, and what its requests used. `closed` has the paths and rules that close files to a read in the session that asks, and `again` marks the one retry, which adds no second row. `send` with `from` also takes the sender's `limits` and when its owner last wrote. `session.wait {from}` tells a host that another session waits for it, and `session.unwait` takes that back.
+- **On the [session connection](protocols.md#session-connection):** `session.ask {from, title, question, closed, again}` answers with how it ended, the text, and what its requests used. `closed` has the paths and rules that close files to a read in the session that asks, and `again` marks the one retry, which adds no second row. `session.tell {from, title, text, limits, owner_wrote, message_limit}` puts a message in. `session.wait {from, closed, at_once}` is answered once the session is finished, with `how`, and with its last `reply` and the limits it brings, or `left_out` and why. A client that leaves takes the wait back, and `at_once` only asks how things stand.
 - **`limits`** has the mode, the entries with the checkout they are read from, whether the read-only list is on, the sandbox, the network, and the closed paths. It has no answers, no `allow` entries, and nothing that the owner said, all of which [`permissions.inherit`](protocols.md) does have. The host of the sender fills it in, never the model's command.
-- **In the log:** the message that arrives records the limits it brought, so they hold after a resume. `session.sent {to}` is what the count needs. That changes the event schema. `session.asked {from, title?, question, duration_ms, problem?}` is the quiet row, and `session.questioned {to}` counts a question. An older Servo keeps both without reading them, so they came without a new schema version. `session.resumed` has the `executor`, which tells whether a sandbox confined the session from there on.
-- **`WakeTrigger`** gets the kind `session`, with the ID and how it ended.
+- **In the host file:** `waits_for`, a list of `{session, since}`.
+- **In the log:** `session.held {from, title?, limits, instead_of?}` stands before the words that it is about, and `session.released {mode}` ends it, so the limits hold after a resume. `session.sent {to}` is what the count needs. `session.asked {from, title?, question, duration_ms, problem?}` is the quiet row, and `session.questioned {to}` counts a question. An older Servo keeps both without reading them, so they came without a new schema version. `session.resumed` has the `executor`, which tells whether a sandbox confined the session from there on.
+- **`WakeTrigger`** has the kind `session`, with the ID, the title, and `how`: `finished`, `stopped`, `failed`, or `working` when the time was up.
 - **`session` is a command of core**, as `wake` is. It adds no crate.
 
 ## Security
