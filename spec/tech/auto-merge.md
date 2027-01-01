@@ -381,8 +381,8 @@ the settings stand under labels, and the checks with their addresses are the det
 - **Settings beside the list.** Where the owner chooses between pull requests, the settings stand to the right of them, and `→` goes into them. A change there holds for the pull
   requests chosen this time, all of them alike, and leaves the defaults. In a narrow terminal the settings take the place of the list, which then sums them up in one line.
 - **A turn that Servo starts begins like a [wake](wakes.md)**, since the owner didn't send it: the [activation note](../DESIGN.md) with `↵`, as in
-  `Servo activated from a failed check on #312: macOS`, `Servo activated from a comment by @sam on #312: upload.rs, line 88`, or, with several causes,
-  `Servo activated from 2 failed checks and a comment on #312`. The one that [opens a pull request](#opening-one) says `Servo activated from Auto-Merge, to open a pull request`.
+  `Servo continued after a failed check on #312: macOS`, `Servo continued after a comment by @sam on #312: upload.rs, line 88`, or, with several causes,
+  `Servo continued after 2 failed checks and a comment on #312`. The one that [opens a pull request](#opening-one) says `Servo continued because you asked for a pull request`.
   What Servo reports is a feedback message with `✦`, such as `Auto-Merge is on for #312`, `Pushed a41c9e2 to #312`, or `Replied to @sam and resolved a comment on #312`, which covers what one command call posted. What is left to the owner is a warning with its hint:
   `▲ Warning: @sam commented on #312: upload.rs, line 88` and `✦ Hint: Waking the model for comments is off. Ask for the fix, or turn it on in /auto-merge status 312`.
   The terminal writes the name as `Auto-Merge` everywhere, and the command as `/auto-merge`. Names from GitHub in it are cut to one line.

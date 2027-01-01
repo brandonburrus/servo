@@ -6563,6 +6563,11 @@ export interface NoteBlock {
    * say about it stand apart by two spaces.
    */
   plan?: PlanNote | null;
+  /**
+   * What had the session go on by itself, when the line says that: the `kind` of the
+   * `WakeTrigger`, or the id of the plugin that did it.
+   */
+  woken_by?: string | null;
   /** The run of a workflow that the line is about. */
   workflow?: WorkflowNote | null;
 }

@@ -909,7 +909,7 @@ pub enum WakeTrigger {
         /// The plugin's id.
         plugin: String,
         /// What it was about, such as `a failed check on #312: macOS`. It follows
-        /// `activated from`.
+        /// `continued after`, or `continued` when it starts with `because `.
         cause: String,
     },
     /// Another session of the owner's that `wake` waited for is done, or the wait's time is up.
@@ -929,6 +929,24 @@ pub enum WakeTrigger {
         /// Every other field the trigger carried, ordered deterministically.
         fields: BTreeMap<String, Value>,
     },
+}
+
+impl WakeTrigger {
+    /// What it came from, for a surface to draw: its `kind`, or the id of the plugin.
+    #[must_use]
+    pub fn source(&self) -> &str {
+        match self {
+            Self::BackgroundJobs { .. } => "background_jobs",
+            Self::Agents { .. } => "agents",
+            Self::Workflow { .. } => "workflow",
+            Self::WakeTime { .. } => "wake_time",
+            Self::JobOutput { .. } => "job_output",
+            Self::Timer { .. } => "timer",
+            Self::Plugin { plugin, .. } => plugin,
+            Self::Session { .. } => "session",
+            Self::Unknown { kind, .. } => kind,
+        }
+    }
 }
 
 impl Serialize for WakeTrigger {

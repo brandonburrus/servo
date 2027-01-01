@@ -11325,6 +11325,13 @@
           ],
           "description": "What became of a plan, when the line says that. What it is called and what there is to\nsay about it stand apart by two spaces."
         },
+        "woken_by": {
+          "description": "What had the session go on by itself, when the line says that: the `kind` of the\n[`WakeTrigger`](crate::protocol::WakeTrigger), or the id of the plugin that did it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "workflow": {
           "anyOf": [
             {

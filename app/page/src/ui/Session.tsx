@@ -47,6 +47,7 @@ import type { SheetOf } from "../model/slash";
 import { Sheets } from "./Sheets";
 import { Under } from "./Under";
 import { WidgetLines } from "./Widgets";
+import { tipOf } from "../model/tips";
 import { heightOf } from "../model/widgets";
 
 const NONE: never[] = [];
@@ -55,7 +56,9 @@ const blockOf = ({ row }: Whole) => (row.kind === "block" ? row.block : null);
 const OVER_DOCK = 48;
 const UNDER_DOCK = 14;
 
-export function Session({ at, desk, place, hasSide }: { at: Conversation; desk: Desk; place: Place; hasSide: boolean }) {
+export function Session({ at, desk, place, hasSide, hasTips }: {
+  at: Conversation; desk: Desk; place: Place; hasSide: boolean; hasTips: boolean;
+}) {
   useStore(at);
   // What waits for the owner belongs to the session, also when one of its agents asks.
   const home = useStore(at.inside?.of ?? at);
@@ -83,7 +86,7 @@ export function Session({ at, desk, place, hasSide }: { at: Conversation; desk: 
   const widgets = useStore(at.widgets);
   const hasWidgets = !at.inside && !at.isBlank;
   const isQuiet = !!(need || ask);
-  const line = <AttentionLine at={home} place={place} hasSide={hasSide} offers={offers} isHidden={isQuiet || !!place.inspector} isUnder={at.isBlank} />;
+  const line = <AttentionLine at={home} place={place} hasSide={hasSide} offers={offers} isHidden={isQuiet || !!place.inspector} />;
   const over = hasWidgets ? widgets.linesIn("top", "below_title") : NONE;
 
   const plan = waitsForPlan ? <PlanReady at={home} /> : home.plan?.state === "working" ? <PlanCard at={home} plan={home.plan} /> : null;
@@ -96,6 +99,13 @@ export function Session({ at, desk, place, hasSide }: { at: Conversation; desk: 
         <div className="wgtop"><div className="col" style={{ margin: "0 auto" }}><WidgetLines at={at} places={["top", "below_title"]} side="up1" isQuiet={isQuiet} /></div></div>
       )}
       {!at.isBlank && <Talk desk={desk} place={place} at={at} above={over.reduce((sum, it) => sum + heightOf(it.line!.length), 0)} dock={dock} read={read} isAway={isAway} setAway={setAway} end={place.endCalls} />}
+      {/* Before the field, so that its menus lie over it. */}
+      {at.isBlank && (
+        <div className="foot">
+          {line}
+          {hasTips && <p className="tip"><span>Tip:</span> {tipOf(at).map(({ text, isKey }, n) => <span key={n} className={isKey ? "kbd" : undefined}>{text}</span>)}</p>}
+        </div>
+      )}
       <div
         className="dock"
         style={{ position: "absolute", left: 0, right: 0, bottom: at.isBlank ? "calc(50% - 90px)" : UNDER_DOCK, pointerEvents: "none" }}
@@ -140,7 +150,6 @@ export function Session({ at, desk, place, hasSide }: { at: Conversation; desk: 
           {hasWidgets && <WidgetLines at={at} places={["below_field"]} side="dn1" isQuiet={isQuiet} />}
           <Under at={at} desk={desk} place={place} offers={offers} load={load} />
           {hasWidgets && <WidgetLines at={at} places={["bottom"]} side="dn1" isQuiet={isQuiet} />}
-          {at.isBlank && line}
         </div>
       </div>
       </div>

@@ -113,7 +113,9 @@ main{container-type:inline-size}main .show-m{display:none!important}@container (
 .hcard::before{content:"";position:absolute;top:0;bottom:0;left:-14px;width:14px}
 .hsay{margin:9px 0 0;font-size:13px;line-height:19px;text-wrap:pretty;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}.fact{display:flex;align-items:center;gap:8px;height:26px;font-size:13px;font-variant-numeric:tabular-nums}
 .mec{display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:82%}.mec .me{max-width:none}.pic{width:240px;max-width:100%;border-radius:14px!important;overflow:hidden;box-shadow:0 0 0 .75px var(--rim)}
-@container ptop (max-width:556px){.sg:not(.on) .nm{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.sg:not(.on)>svg{margin-right:0!important}}
+/* How much of the names of the panel's tabs has room, which fitTabs in Panel.tsx finds out: all, that of the one that is on, or none. */
+:is(.ptop[data-fit="1"] .sg:not(.on),.ptop[data-fit="2"] .sg) .nm{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}:is(.ptop[data-fit="1"] .sg:not(.on),.ptop[data-fit="2"] .sg)>span:first-child{margin-right:0!important}
+.ptop[data-fit="2"] .tabs{min-width:0;overflow-x:auto;scrollbar-width:none}.sv .ptop[data-fit="2"] .tabs .sg{padding:0 9px!important;flex:none}
 
 .sv{--sheet:#141619;--pane:#1b1e20}.sv.light{--sheet:#fffcf4;--pane:#f9f2e2}
 .sheet{position:absolute;top:0;bottom:0;right:0;left:280px;background:var(--sheet);box-shadow:-1px 0 0 var(--hair);transition:left calc(var(--t)*280ms) var(--move)}.sheet.shut{left:0}

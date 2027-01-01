@@ -188,11 +188,11 @@ The terminal shows a cyan `↵` note instead of a user message:
 
 | Fired because | Note |
 |---|---|
-| Jobs ended | `Servo activated from N background job(s) completing` |
-| `--within` was up | `Servo activated with N background job(s) still running` |
-| `--on-output` matched | `Servo activated from the output of background job N` |
-| Another session is done | `Servo activated from TITLE finishing`, `being stopped`, or `failing` |
-| The time of `--in` was up | `Servo activated from a wake: 10m is up` |
+| Jobs ended | `Servo continued after N background job(s) finished` |
+| `--within` was up | `Servo continued with N background job(s) still running` |
+| `--on-output` matched | `Servo continued after background job N printed what it waited for` |
+| Another session is done | `Servo continued after TITLE finished`, `was stopped`, or `failed` |
+| The time of `--in` was up | `Servo continued after waiting 10m` |
 
 - **Each end is reported once**, however many wakes cover the job.
 - **A job the model stops with `job kill` wakes nobody.** One that you stop, with
