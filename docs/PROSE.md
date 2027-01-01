@@ -2,7 +2,7 @@
 
 This profile covers every page under `docs/content/latest/`. It defines two registers, a shared structure pass, the boundary between user-facing content and internals, and a final rewrite pass based on the humanize workflow.
 
-The companion skill is `.claude/skills/docs-prose/SKILL.md`. It includes a vendored copy of the humanize skill under `.claude/skills/docs-prose/references/humanize/`.
+The companion skill is `.servo/skills/docs-prose/SKILL.md`. It includes a vendored copy of the humanize skill under `.servo/skills/docs-prose/references/humanize/`.
 
 ## Two registers
 
@@ -49,7 +49,7 @@ User-facing paths, commands, settings, and file names that the reader edits are 
 
 ## Humanize rules
 
-Apply the humanize skill in `.claude/skills/docs-prose/references/humanize/SKILL.md` and its catalog at `.claude/skills/docs-prose/references/humanize/references/ai-patterns.md`.
+Apply the humanize skill in `.servo/skills/docs-prose/references/humanize/SKILL.md` and its catalog at `.servo/skills/docs-prose/references/humanize/references/ai-patterns.md`.
 
 Hard rules:
 

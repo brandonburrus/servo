@@ -294,7 +294,7 @@ class ReportTests(StepsTestCase):
 class SkillTests(unittest.TestCase):
     def test_the_skill_has_no_positional_parameters(self) -> None:
         # A skill's `$0` or `$1` is replaced by what the person typed after its name.
-        skill = steps.ROOT / ".claude/skills/release/SKILL.md"
+        skill = steps.ROOT / ".servo/skills/release/SKILL.md"
         self.assertNotRegex(skill.read_text(encoding="utf-8"), r"\$\{?\d|\$ARGUMENTS")
 
 
