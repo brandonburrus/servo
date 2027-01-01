@@ -256,6 +256,8 @@ const DIAGRAMS: [string, string][] = [
   ["Journey", "journey\n  title A caller\n  section Ask\n    Send: 5: Client\n    Wait: 2: Client, Router"],
   ["Chart", "xychart-beta\n  title \"Requests\"\n  x-axis [Mon, Tue, Wed]\n  y-axis \"Count\" 0 --> 100\n  bar [40, 70, 90]\n  line [30, 60, 80]"],
   ["Quadrants", "quadrantChart\n  title Reach and effort\n  x-axis Low --> High\n  y-axis Small --> Large\n  Bucket: [0.3, 0.6]\n  Window: [0.7, 0.2]"],
+  ["Sankey", "sankey-beta\n\nFarm,Shop,10\nFarm,Home,5\nShop,People,8"],
+  ["Requirement", "requirementDiagram\n  requirement test_req {\n    id: 1\n    text: the test text.\n    risk: high\n    verifymethod: test\n  }\n  element test_entity {\n    type: simulation\n  }\n  test_entity - satisfies -> test_req"],
   ["Not a diagram", "flowchart LR\n  A[Never closed"],
 ];
 
@@ -483,6 +485,8 @@ export const SCENES: Record<string, Scene> = {
       }, { state: "live" }),
     ],
   },
+  /** One at work, to which a test tells what comes. */
+  live: { session: "night", cost: 0.21e12, full: 9, isWorking: true, blocks: [] },
   thinking: {
     session: "rate", cost: 1.84e12, full: 38, isWorking: true,
     blocks: [...RATE, block("thought", { markdown: "**The tests**\n\nThe bucket has to be shared by all workers" }, { state: "live", at: ago(0.1) })],
@@ -535,6 +539,25 @@ export const SCENES: Record<string, Scene> = {
   gfm: {
     session: "hooks", cost: 0.46e12, full: 12,
     blocks: [user("Show me everything."), reply(GFM), end(3000)],
+  },
+  /** Each kind of line that Servo says of the session. */
+  /** Code in several languages, in the colors of the terminal. */
+  code: {
+    session: "hooks", cost: 0.46e12, full: 12,
+    blocks: [
+      user("The same small job in four languages, please"), reply("### Python\n\n```python\nnums = [1, 2, 3, 4, 5, 6]\ntotal = sum(n for n in nums if n % 2 == 0)\nprint(f\"Sum of evens: {total}\")\n```\n\n### JavaScript\n\n```javascript\nconst nums = [1, 2, 3, 4, 5, 6];\nconst total = nums.filter(n => n % 2 === 0).reduce((a, b) => a + b, 0);\nconsole.log(`Sum of evens: ${total}`);\n```\n\n### Java\n\n```java\npublic class Main {\n    public static void main(String[] args) {\n        for (int i = 0; i < 3; i++) {\n            System.out.println(\"Hello, world!\");\n        }\n    }\n}\n```\n\n### Rust\n\n```rust\nfn main() {\n    println!(\"Hello, world!\");\n    for i in 0..3 {\n        println!(\"{}\", i);\n    }\n}\n```"), end(3000),
+    ],
+  },
+  notes: {
+    session: "hooks", cost: 0.46e12, full: 12,
+    blocks: [
+      user("Which of these does the queue need?"), reply("Both. The table comes first:\n\n```sql\ncreate table orders (\n  id integer primary key,\n  placed_at text not null\n);\n```\n\nThen start it with `make queue`."), end(3000),
+      ...([
+        ["name", "Renamed to Workflow Testing"], ["model", "Model: anthropic/claude-opus-5"], ["effort", "Effort: high"], ["mode", "Permission mode: auto"],
+        ["budget", "Budget: $5.00"], ["compaction", "Compacted 42 messages into a summary"], ["permission", "Allowed for this session: cargo test"],
+        ["goal", "The goal is reached"], ["job", "1 background job completed"], ["session", "Started session 01k2"], ["other", "Nothing to undo"],
+      ] as const).map(([about, text]) => block("note", { about }, { text })),
+    ],
   },
   trust: {
     session: "login", blocks: [],
@@ -621,7 +644,7 @@ const slash = (name: string, kind?: string, summary = ""): Servo.SlashState => (
 });
 export const COMMANDS: Servo.SlashState[] = [
   ...(
-    "agents auto-merge automation branch btw changelog compact config copy cost diff effort fork github goal inspect jobs "
+    "agents auto-merge automation branch btw changelog compact config copy cost diff effort fork github goal handoff inspect jobs "
     + "mcp memory model new permissions plan plugin provider reload rename sandbox storage undo usage widgets workflows worktree"
   ).split(" ").map((it) => slash(it)),
   slash("create-pr", "Skill", "Open a pull request with a short summary"),

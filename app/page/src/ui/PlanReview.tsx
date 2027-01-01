@@ -1,56 +1,92 @@
 import type * as Servo from "servo-protocol";
-import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import { Shown } from "../model/files";
-import { type Review, isWhole, wordsOf } from "../model/review";
+import { type Review, firstTasks, isWhole, wordsOf } from "../model/review";
 import { spelled } from "../model/seen";
-import type { SheetOf } from "../model/slash";
 import { useStore } from "../model/store";
 import { sentence, sized } from "../model/words";
-import { Review as Reading } from "../model/review";
-import { Ui } from "./icons";
+import { FileIcon } from "./FileIcon";
+import { Icon, Ui } from "./icons";
+import { useLight } from "./light";
 import { once } from "./OwnPages";
 import { Code, Inward, Pictures, Rich } from "./Rich";
-import { Segments } from "./Segments";
+import { Tabs } from "./Tabs";
 import { Tasks } from "./Tasks";
 
 /** A review that opens by itself takes no answer from a click that was meant for what it covers, for so long. */
 const TOO_SOON = 500;
 
-/** The plan that waits for an answer, on the whole of the conversation. */
-export function PlanReview({ at, it, isLight }: { at: Conversation; it: Review; isLight: boolean }) {
-  const [began] = useState(() => performance.now());
-  return <Reviewed at={at} it={it} isLight={isLight} leave={() => at.settlesPlan(null)} answer={(one) => performance.now() - began > TOO_SOON && at.settlesPlan(one)} />;
-}
+/** So many tasks are over the text of a plan. All of them are in a tab of their own. */
+const MOST = 5;
 
-/** The plan that is worked on, which takes notes for Servo. */
-export function PlanPage({ at, page, isLight }: { at: Conversation; page: SheetOf<"page">; isLight: boolean }) {
-  const { review } = page.content as Servo.ShownContentReview;
-  const [it] = useState(() => new Reading(page.title, review, null));
-  useLayoutEffect(() => it.shows(page.title, review), [it, page.title, review]);
+/** The plan in the side panel: one that waits for an answer, or one that is worked on, to read. */
+export function PlanTab({ at, isOpen, leave }: { at: Conversation; isOpen: boolean; leave?: () => void }) {
+  useStore(at);
+  const { running } = useStore(at.slash);
+  const { review, planRead, plan, planOver } = at;
+  const facts = plan ?? planOver;
   useEffect(() => {
-    if (page.said) it.fails(page.said);
-  }, [it, page.said]);
-  const leave = () => {
-    at.slash.act(page, "keep", [], it.notes);
-    at.slash.close(page);
-  };
-  return <Reviewed at={at} it={it} isLight={isLight} leave={leave} send={() => it.isNoted && at.slash.act(page, "send", [], it.takes())} />;
+    if (isOpen) at.readsPlan();
+  }, [at, isOpen, plan?.id, plan?.state, plan?.title, !running]);
+  const it = review ?? planRead;
+  // While Servo writes the next one, the owner can read what they sent back.
+  if (!review && plan?.state === "planning" && at.planSent) return <Reviewed key="sent" at={at} it={at.planSent} facts={null} isOld leave={leave} />;
+  if (it) return <Reviewed key={it.question ?? "read"} at={at} it={it} facts={review ? null : facts} leave={leave} />;
+  const { state, title = "", tasks = [] } = facts ?? {};
+  return (
+    <section className="plan-page" aria-label="Plan">
+      <Top leave={leave} />
+      <div className="scroll plan-body">
+        <div className="plan-text">
+          {state === "planning" ? <p className="plan-label">Servo is writing the plan</p> : <><Rich text={`# ${title}`} /><Tasks of={tasks} /></>}
+        </div>
+      </div>
+      {state === "waiting" && <div className="plan-foot"><div className="plan-acts"><span /><button type="button" className="ch go" onClick={() => at.opensPlan()}>Review</button></div></div>}
+    </section>
+  );
 }
 
-function Reviewed({ at, it, isLight, leave, answer, send }: {
-  at: Conversation; it: Review; isLight: boolean; leave: () => void;
-  answer?: (it: Servo.ReviewChoice) => void; send?: () => void;
-}) {
+/** The plan over the conversation, in a window without room for the side panel. It goes once it is answered. */
+export function PlanOver({ at }: { at: Conversation }) {
+  const isAsked = !!at.review && !at.review.isOver;
+  const wasAsked = useRef(isAsked);
+  useEffect(() => {
+    if (wasAsked.current && !isAsked) at.closesPlan();
+    wasAsked.current = isAsked;
+  }, [at, isAsked]);
+  return <div className="in plan-over"><PlanTab at={at} isOpen leave={() => at.closesPlan()} /></div>;
+}
+
+const Top = ({ leave, children }: { leave: (() => void) | undefined; children?: ReactNode }) =>
+  leave || children ? <div className="plan-top">{leave && <button type="button" className="tx t13" title="Back to the conversation" onClick={once(leave)}>‹ Conversation</button>}{children}</div> : null;
+
+/** `tab` with its tasks as they stand now. */
+function current(tab: Servo.ReviewTab, { tasks = [], done = 0, total = 0, failed = 0 }: Servo.PlanFacts): Servo.ReviewTab {
+  if (!tab.parts.some((one) => one.type === "tasks")) return tab;
+  const count = { note: `${done} of ${total}${failed ? "," : ""}`, warns: failed ? `${failed} failed` : "" };
+  const parts = tab.parts.map((one, n) =>
+    one.type === "tasks" ? { ...one, tasks }
+    // The line over them has the count too.
+    : one.type === "label" && one.note && tab.parts[n + 1]?.type === "tasks" ? { ...one, ...count } : one);
+  return { ...tab, ...(tab.note ? count : {}), parts };
+}
+
+/** `facts` is how a plan stands that is only read. */
+function Reviewed({ at, it, facts, isOld = false, leave }: { at: Conversation; it: Review; facts: Servo.PlanFacts | null; isOld?: boolean; leave: (() => void) | undefined }) {
   useStore(it);
   const own = useRef<HTMLElement>(null);
   const scrolled = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
-  const { tabs, content, isNoted, wants } = it;
-  const tab = tabs[it.tab];
+  const { tabs, content, wants } = it;
+  const shown = tabs[it.tab];
+  const tab = shown && facts ? current(shown, facts) : shown;
+  const [began] = useState(() => performance.now());
+  const isAsked = it.question !== null;
+  const answer = (one: Servo.ReviewChoice) => void (performance.now() - began > TOO_SOON && at.settlesPlan(one));
+  const isLight = useLight();
   const pictures = useMemo(() => new Shown("", (path) => at.readsBeside(it.tabs, path)), [at, it]);
   useEffect(() => () => pictures.forget(), [pictures]);
-  useEffect(() => own.current?.focus({ preventScroll: true }), []);
   useEffect(() => {
     if (wants) field.current?.focus();
   }, [wants]);
@@ -62,8 +98,9 @@ function Reviewed({ at, it, isLight, leave, answer, send }: {
       event.preventDefault();
       // It goes back only when nothing smaller is left to close.
       if (event.target === field.current) own.current!.focus({ preventScroll: true });
-      else leave();
-    } else if (event.key === "n" && event.target === own.current && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      else if (leave) leave();
+      else at.toField?.();
+    } else if (isAsked && event.key === "n" && event.target === own.current && !event.metaKey && !event.ctrlKey && !event.altKey) {
       event.preventDefault();
       field.current?.focus();
     }
@@ -72,41 +109,44 @@ function Reviewed({ at, it, isLight, leave, answer, send }: {
     const to = it.named(link);
     return to < 0 ? null : () => it.turns(to);
   };
+  const all = tabs.findIndex((one) => one.parts.length > 0 && one.parts.every((part) => part.type === "tasks"));
+  const toTasks = all >= 0 && all !== it.tab ? () => it.turns(all) : null;
   return (
-    <section ref={own} className="in plan-page" tabIndex={-1} aria-label={spelled(it.title)} onKeyDown={keys}>
-      <div className="plan-top">
-        <button type="button" className="tx t13" title="Back to the conversation  esc" onClick={once(leave)}>‹ Conversation</button>
+    <section ref={own} className="plan-page" tabIndex={-1} aria-label={spelled(it.title)} onKeyDown={keys}>
+      <Top leave={leave}>
         {tabs.length > 1 && (
-          <Segments label="Parts of the plan">
-            {tabs.map((one, n) => (
-              <button key={one.name} type="button" className={`sg ${n === it.tab ? "on" : ""}`} aria-pressed={n === it.tab} onClick={() => it.turns(n)}>
-                {spelled(one.name)}{one.note && <span className="vn">{spelled(one.note)}{one.warns && <b>{spelled(one.warns)}</b>}</span>}
-              </button>
-            ))}
-          </Segments>
+          <Tabs label="Parts of the plan" all="All parts of the plan" tabs={(facts ? tabs.map((one) => current(one, facts)) : tabs).map((one, n) => ({
+            id: one.name, name: one.name, isOn: n === it.tab, pick: () => it.turns(n),
+            icon: n === all ? <Ui of="list-todo" size={15} /> : n === 0 ? <Ui of="scroll-text" size={15} /> : <FileIcon path={one.name} size={15} />,
+            ...(one.note ? { note: <>{spelled(one.note)}{one.warns && <b>{spelled(one.warns)}</b>}</> } : {}),
+          }))} />
         )}
-      </div>
+      </Top>
       <div ref={scrolled} className="scroll plan-body" onScroll={(event) => tab && it.spots.set(tab.name, event.currentTarget.scrollTop)}>
         <Pictures.Provider value={{ isLight, of: (link) => pictures.of(link) }}>
           <Inward.Provider value={lead}>
-            <div className="plan-text">{tab?.parts.map((one, n) => <Part key={`${it.tab} ${n}`} it={one} pictures={pictures} />)}</div>
+            <div className="plan-text">
+              {isOld && <p className="plan-label" role="status">Servo is changing the plan. This is the one that you read before.</p>}
+              {tab?.parts.map((one, n) => <Part key={`${it.tab} ${n}`} it={one} pictures={pictures} toTasks={toTasks} />)}
+            </div>
           </Inward.Provider>
         </Pictures.Provider>
       </div>
-      <div className="plan-foot">
-        {it.problem && <p className="serr" role="alert">{spelled(sentence(it.problem))}</p>}
-        {!isWhole(content) && <p className="plan-old"><Ui of="triangle-alert" size={15} color="var(--need)" />This app is too old to show all of it. Answer it in a terminal</p>}
-        <textarea
-          ref={field} className="well" rows={1} aria-label="Notes" value={it.notes}
-          placeholder={wants ? spelled(content.wanted ?? "") : answer ? "Write notes while you read" : spelled(content.hint ?? "")} onChange={(event) => it.write(event.target.value)}
-          onKeyDown={(event) => {
-            if (!send || event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            send();
-          }}
-        />
-        {answer ? <Answers it={it} answer={answer} /> : <div className="plan-acts"><span /><button type="button" className="ch go" disabled={!isNoted} onClick={send}>Send</button></div>}
-      </div>
+      {(isAsked || it.problem || !isWhole(content)) && (
+        <div className="plan-foot">
+          {it.problem && <p className="serr" role="alert">{spelled(sentence(it.problem))}</p>}
+          {!isWhole(content) && <p className="plan-old"><Ui of="triangle-alert" size={15} color="var(--need)" />This app is too old to show all of it{isAsked && ". Answer it in a terminal"}</p>}
+          {isAsked && (
+            <>
+              <textarea
+                ref={field} className="well" rows={1} aria-label="Notes" value={it.notes}
+                placeholder={wants ? spelled(content.wanted ?? "") : "Write notes while you read"} onChange={(event) => it.write(event.target.value)}
+              />
+              <Answers it={it} answer={answer} />
+            </>
+          )}
+        </div>
+      )}
     </section>
   );
 }
@@ -127,7 +167,7 @@ function Answers({ it, answer }: { it: Review; answer: (it: Servo.ReviewChoice) 
       {last.map((one) => <button key={one.id} type="button" className="tx t13" title={say(one).says} disabled={isBusy} onClick={() => answer(one)}>{say(one).label}</button>)}
       <span />
       {back.map((one) => <button key={one.id} type="button" className="ch" title={say(one).says} disabled={isBusy} onClick={() => answer(one)}>{say(one).label}</button>)}
-      {main && <button type="button" className="ch go" title={say(main).says} disabled={isBusy} onClick={() => answer(main)}>{say(main).label}</button>}
+      {main && !ways.length && <button type="button" className="ch go" title={say(main).says} disabled={isBusy} onClick={() => answer(main)}>{say(main).label}</button>}
       {ways.length > 0 && (
         <div className="plan-more" onKeyDown={(event) => {
           if (event.key !== "Escape" || !isOpen) return;
@@ -135,7 +175,10 @@ function Answers({ it, answer }: { it: Review; answer: (it: Servo.ReviewChoice) 
           setOpen(false);
         }}>
           {isOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setOpen(false)} />}
-          <button type="button" className={`ch plan-arrow ${isOpen ? "on" : ""}`} aria-label="Other ways to approve" title="Other ways to approve" aria-expanded={isOpen} disabled={isBusy} onClick={() => setOpen(!isOpen)}><Ui of="chevron-down" size={14} /></button>
+          <span className={`pbn ${main ? "go" : "glass"}`}>
+            {main && <button type="button" title={say(main).says} disabled={isBusy} onClick={() => answer(main)}>{say(main).label}</button>}
+            <button type="button" className="plan-arrow" aria-label="Other ways to approve" title="Other ways to approve" aria-expanded={isOpen} disabled={isBusy} onClick={() => setOpen(!isOpen)}><Icon of="DOWN" /></button>
+          </span>
           <div className={`glass pop plan-ways ${isOpen ? "on" : ""}`} role="group" aria-label="Other ways to approve" inert={!isOpen}>
             {ways.map((one) => <Way key={one.id} it={it} one={one} says={say(one)} answer={() => answer(one)} />)}
           </div>
@@ -168,12 +211,22 @@ function Way({ it, one, says, answer }: { it: Review; one: Servo.ReviewChoice; s
   );
 }
 
-function Part({ it, pictures }: { it: Servo.ReviewPart; pictures: Shown }) {
+/** The first tasks, with a way to all of them. Without one they are all here. */
+function FirstTasks({ of, toTasks }: { of: Servo.PlanItem[]; toTasks: (() => void) | null }) {
+  const { items, left } = firstTasks(of, toTasks ? MOST : Infinity);
+  if (!left.length) return <Tasks of={of} />;
+  const count = (is: string) => left.filter((it) => it.change === is).length;
+  // A change that is not in view is at least told of, since the owner is asked about it.
+  const more = [`Show ${left.length} more`, ...(count("new") ? [`${count("new")} new`] : []), ...(count("removed") ? [`${count("removed")} removed`] : [])].join(", ");
+  return <><Tasks of={items} /><button type="button" className="ch sml plan-rest" onClick={toTasks!}>{more}</button></>;
+}
+
+function Part({ it, pictures, toTasks }: { it: Servo.ReviewPart; pictures: Shown; toTasks: (() => void) | null }) {
   switch (it.type) {
     case "markdown": return it.change ? <div className={`plan-change ${it.change === "new" ? "is-new" : "gone"}`}><Rich text={it.text} /></div> : <Rich text={it.text} />;
     case "said": return <div className="plan-said"><b>{spelled(it.title)}</b><p>{spelled(it.text)}</p></div>;
     case "label": return <p className="plan-label">{spelled(it.text)}{it.note && <span>{spelled(it.note)}</span>}{it.warns && <span className="bad">{spelled(it.warns)}</span>}</p>;
-    case "tasks": return <Tasks of={it.tasks} />;
+    case "tasks": return <FirstTasks of={it.tasks} toTasks={toTasks} />;
     case "code": return <Code code={it.text} name={it.language ?? null} />;
     case "picture": return <Drawn it={it} pictures={pictures} />;
     case "rule": return <hr />;

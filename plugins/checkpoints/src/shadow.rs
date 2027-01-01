@@ -352,6 +352,27 @@ const HEAD_REF: &str = "refs/servo/head";
 /// The refs holding one row each, named by sequence number.
 const ROWS_REF: &str = "refs/servo/checkpoints";
 
+/// Every row of `repo`, newest first.
+fn rows_of(repo: &Repo) -> Result<Vec<Row>, Refusal> {
+    let raw = repo.output(
+        &[
+            "for-each-ref",
+            "--format=%(refname)%01%(objectname)%01%(parent)%01%(committerdate:unix)%01%(contents)%00",
+            ROWS_REF,
+        ],
+        b"",
+    )?;
+    let raw = raw.bytes()?;
+    let text = String::from_utf8_lossy(&raw);
+    let mut rows = text
+        .split('\0')
+        .filter(|record| !record.trim().is_empty())
+        .map(parse_row)
+        .collect::<Result<Vec<_>, _>>()?;
+    rows.sort_by(|a, b| b.seq.cmp(&a.seq));
+    Ok(rows)
+}
+
 /// The marker that rows were dropped, so what only they held can go.
 const PRUNE_DUE: &str = "prune-due";
 
@@ -648,7 +669,7 @@ pub(crate) fn remember_checkout(plugin_dir: &Path, checkout: &Path) -> std::io::
 
 mod arrived;
 
-mod compared;
+pub(crate) mod compared;
 
 pub(crate) use compared::{Compared, Now, Since};
 
@@ -1171,23 +1192,7 @@ impl Shadow {
     /// keep a thousand and `/undo` lists them all.
     pub(crate) fn rows(&self) -> Result<Vec<Row>, Refusal> {
         let _guard = self.guard();
-        let raw = self.repo.output(
-            &[
-                "for-each-ref",
-                "--format=%(refname)%01%(objectname)%01%(parent)%01%(committerdate:unix)%01%(contents)%00",
-                ROWS_REF,
-            ],
-            b"",
-        )?;
-        let raw = raw.bytes()?;
-        let text = String::from_utf8_lossy(&raw);
-        let mut rows = text
-            .split('\0')
-            .filter(|record| !record.trim().is_empty())
-            .map(parse_row)
-            .collect::<Result<Vec<_>, _>>()?;
-        rows.sort_by(|a, b| b.seq.cmp(&a.seq));
-        Ok(rows)
+        rows_of(&self.repo)
     }
 
     /// Put the work tree back as it was before `row`.

@@ -1826,6 +1826,15 @@ export interface ChangeViewOneTurn {
   turn_id: TurnId;
 }
 
+/**
+ * What one command changed, by the id of its call. A source keeps it for as long as the
+ * command can be undone, and offers it in no list.
+ */
+export interface ChangeViewCommand {
+  kind: "command";
+  call: string;
+}
+
 /** From before the session's first turn until now. */
 export interface ChangeViewSession {
   kind: "session";
@@ -1852,6 +1861,7 @@ export interface ChangeViewAgent {
 export type ChangeView =
   | ChangeViewTurn
   | ChangeViewOneTurn
+  | ChangeViewCommand
   | ChangeViewSession
   | ChangeViewUncommitted
   | ChangeViewBranch
@@ -2136,6 +2146,15 @@ export interface CommandBlock {
   signal?: number | null;
   timed_out?: boolean;
   took_ms?: number | null;
+}
+
+/** What commands changed. */
+export interface CommandChanges {
+  /**
+   * One with the view `ChangeView::Command` for each command that changed a file, as far
+   * as it is still kept. `ReadFileChanges` takes them.
+   */
+  sets: ChangeSet[];
 }
 
 /**
@@ -4785,6 +4804,13 @@ export interface ExportSession {
   thinking?: boolean;
 }
 
+/** The picture of somebody on GitHub. It is empty when there is none to show. */
+export interface Face {
+  data_b64?: string | null;
+  /** What the bytes are: `image/png`, `image/jpeg`, `image/gif`, or `image/webp`. */
+  media_type?: string | null;
+}
+
 /** Which plugin an `ErrorEnvelope` is of, and where it failed. */
 export interface FailedPlugin {
   id: string;
@@ -6937,6 +6963,14 @@ export type NoteAbout =
   | "wake"
   /** A plan of the model's. */
   | "plan"
+  /** Something that the owner allowed. */
+  | "permission"
+  /** The goal that the session works on. */
+  | "goal"
+  /** Work in the background, such as a job that ended while the model worked. */
+  | "job"
+  /** Another session, such as one that was started from here or that asked something. */
+  | "session"
   /** Anything else, and what this build does not know. */
   | "other"
   | NewerWord;
@@ -6954,7 +6988,8 @@ export interface NoteBlock {
    */
   plan?: PlanNote | null;
   /**
-   * What had the session go on by itself, when the line says that: the `kind` of the
+   * What had the session go on by itself, or what it was told of while it worked, when the
+   * line says that: the `kind` of the
    * `WakeTrigger`, or the id of the plugin that did it.
    */
   woken_by?: string | null;
@@ -9818,6 +9853,12 @@ export interface ReadCheckLog {
   root: string;
 }
 
+/** Read what each of some commands changed, for a surface that shows it beside them. */
+export interface ReadCommandChanges {
+  /** The ids of their calls. */
+  calls: string[];
+}
+
 /** Read how full the session's context is. */
 export interface ReadContextUse {
 }
@@ -9864,6 +9905,13 @@ export interface ReadEvents {
   /** The events around the one with this `seq`. Left out, the newest. */
   around?: number | null;
   id: SessionId;
+}
+
+/** Read the picture of somebody whom an answer about the pull requests of `root` named. */
+export interface ReadFace {
+  /** Their login, as that answer has it. */
+  login: string;
+  root: string;
 }
 
 /** Read a file of a project. */
@@ -10004,6 +10052,28 @@ export interface ReadSessionBlob {
   id: SessionId;
   /** Where to start, in bytes. */
   offset?: number;
+}
+
+/**
+ * Read what commands of a session changed, without opening it, as
+ * `ReadCommandChanges` does in one that is open.
+ */
+export interface ReadSessionChanges {
+  /** The ids of their calls. */
+  calls: string[];
+  id: SessionId;
+}
+
+/** Read how one file differs, as it was when `ReadSessionChanges` was answered. */
+export interface ReadSessionFile {
+  /**
+   * How many unchanged lines to have before and after each change, 3 when absent. A
+   * number larger than any file gives all of its lines.
+   */
+  around?: number | null;
+  /** One of the files of the command. */
+  file: ChangedFile;
+  id: SessionId;
 }
 
 /** Read what the session and everything below it spent. */
@@ -13977,6 +14047,7 @@ export interface AppCalls {
   "providers.test": { params: TestProvider; reply: ProviderTested };
   "pulls.change": { params: ChangePull; reply: EmptyResult };
   "pulls.choices": { params: ListPullChoices; reply: PullChoices };
+  "pulls.face": { params: ReadFace; reply: Face };
   "pulls.list": { params: ListOpenPulls; reply: OpenPulls };
   "pulls.log": { params: ReadCheckLog; reply: CheckLog };
   "pulls.read": { params: ReadPull; reply: PullAnswer };
@@ -13989,11 +14060,13 @@ export interface AppCalls {
   "sessions.archive": { params: ArchiveSession; reply: SessionMarked };
   "sessions.blob": { params: ReadSessionBlob; reply: BlobPart };
   "sessions.card": { params: ReadCard; reply: SessionCard };
+  "sessions.changes": { params: ReadSessionChanges; reply: CommandChanges };
   "sessions.close": { params: CloseSession; reply: EmptyResult };
   "sessions.delete": { params: DeleteSession; reply: Deleted };
   "sessions.deletion": { params: ReadDeletion; reply: Deletion };
   "sessions.events": { params: ReadEvents; reply: HistoryPage };
   "sessions.export": { params: ExportSession; reply: SessionExported };
+  "sessions.file_changes": { params: ReadSessionFile; reply: FileDiff };
   "sessions.fork": { params: ForkSession; reply: ForkAnswer };
   "sessions.fork_changes": { params: ReadForkChanges; reply: ForkChanges };
   "sessions.fork_file": { params: ReadForkFile; reply: FileDiff };
@@ -14093,6 +14166,7 @@ export interface SessionCalls {
   "canvas.open": { params: OpenCanvas; reply: EmptyResult };
   "canvas.set_icon": { params: SetCanvasIcon; reply: EmptyResult };
   "changes": { params: ReadChanges; reply: ChangeSet };
+  "changes.commands": { params: ReadCommandChanges; reply: CommandChanges };
   "changes.file": { params: ReadFileChanges; reply: FileDiff };
   "changes.views": { params: ReadChangeViews; reply: ChangeViews };
   "commands.offer": { params: OfferCommands; reply: EmptyResult };

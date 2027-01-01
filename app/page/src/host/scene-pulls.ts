@@ -119,6 +119,14 @@ const MADE = pull({
   files: [{ path: "tests/login.rs", state: "modified", added: 1, removed: 1, patch: text("@@ -8,3 +8,3 @@\n     let page = open(\"/login\");\n-    page.click(\"Sign in\");\n+    page.wait_for(\"form\").click(\"Sign in\");\n     assert!(page.is_signed_in());") }],
 });
 
+/** Sam has no picture, and neither have the apps. */
+const COLORS: Record<string, [back: string, front: string]> = { kai: ["#274c77", "#a3cef1"], lin: ["#386641", "#f2e8cf"], mara: ["#9d4e15", "#ffe0b5"], noor: ["#5a189a", "#e0aaff"], octocat: ["#22577a", "#c7f9cc"] };
+const faceOf = (login: string): Servo.Face => {
+  const [back, front] = COLORS[login] ?? [];
+  const drawn = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><path fill="${back}" d="M0 0h64v64H0z"/><g fill="${front}"><circle cx="32" cy="25" r="12"/><path d="M8 64a24 22 0 0 1 48 0z"/></g></svg>`;
+  return back ? { data_b64: btoa(drawn), media_type: "image/svg+xml" } : {};
+};
+
 const PEOPLE = ["kai", "lin", "mara", "noor", "octocat", "sam"];
 const LABELS: Servo.PullLabel[] = ([
   ["api", "2f81f7", "What callers see"], ["breaking", "f85149", "Callers have to change something"], ["bug", "db6d28", "Something is wrong"], ["docs", "8b949e", "Only words"],
@@ -216,6 +224,7 @@ export function pulls(at: URLSearchParams, tell: (method: string, params: unknow
       case "pulls.choices": return { people: PEOPLE, labels: LABELS } satisfies Servo.PullChoices;
       case "pulls.change": return change(params as unknown as Servo.ChangePull);
       case "pulls.log": return { step: "Run the tests", text: LOG, failed_line: LOG.split("\n").length - 1 } satisfies Servo.CheckLog;
+      case "pulls.face": return faceOf((params as unknown as Servo.ReadFace).login);
       case "pulls.rerun": return {};
       case "session.auto_merge.status": return status();
       case "session.auto_merge.open": {

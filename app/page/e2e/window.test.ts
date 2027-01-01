@@ -6,16 +6,16 @@ import { covered } from "./level";
 
 const SIDEBAR = 'nav[aria-label="Sessions"] [data-id]';
 
-test("a window opens with the shape of what comes", () =>
+test("a window opens empty, and soon has the logo", () =>
   inApp({ replies: [{ text: "Hello." }] }, async (app) => {
     await app.send("Hi");
     await app.says("Hello.");
     app.shell.slow = 400;
     app.shell.isSeen = false;
     await app.again(async () => {
-      await app.box('[aria-label="Reading the sessions"] i');
-      await app.box('[aria-label="Reading the conversation"] i');
+      await app.box(".load canvas");
       expect(app.shell.isSeen).toBe(true);
+      expect(await app.isThere(".sk")).toBe(false);
       expect(await app.isThere("[data-id]")).toBe(false);
     });
     await app.says("Hello.");

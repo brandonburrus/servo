@@ -1,0 +1,36 @@
+require "json"
+kkkkkkk ssssss
+# One user
+c ccc cccc
+class User < Base
+kkkkk tttt . tttt
+  attr_reader :name
+  kkkkkkkkkkk nnnnn
+  LIMIT = 3
+  ttttt . n
+  def initialize(name)
+  kkk ffffffffff.vvvv.
+    @name = 3
+    vvvvv . n
+  end
+  kkk
+  def hi?
+  kkk fff
+    puts "hi #{@name}"
+    ffff sss ..vvvvv.s
+    [1, 2, 3].select { |n| n.even? }
+    .n. n. n..ffffff . .v. v.vvvv. .
+  end
+  kkk
+end
+kkk
+nums = { a: 1, "b" => true }
+vvvv . . nn n. sss .. nnnn .
+nums.each do |k, v|
+vvvv.vvvv kk .v. v.
+  puts k
+  ffff v
+end
+kkk
+User.new("x").hi?
+tttt.kkk.sss..vv.

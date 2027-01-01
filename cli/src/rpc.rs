@@ -74,16 +74,17 @@ use servo_agent_plugin_sdk::protocol::rpc::{
     OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession, PresentSession, PullSuggestions,
     ReadAgent, ReadAppSettings, ReadAttention, ReadAutomation, ReadAutomationNews,
     ReadAutomationOf, ReadBrowserProjects, ReadBrowserTabs, ReadCard, ReadChangelog, ReadCheckLog,
-    ReadDeletion, ReadEvents, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull,
-    ReadRecords, ReadReflection, ReadSession, ReadSessionBlob, ReadStorage, ReadSuggestion,
-    ReadUncommitted, ReadUncommittedFile, ReadUsage, ReadVoice, ReadWorkflow, RemoveAutomation,
-    RemoveMcpServer, RemovePackage, RemoveProvider, RemoveVoice, RemoveWidget, RenameSession,
-    RerunCheck, ReviewSuggestion, RunAutomation, RunDoctor, SaveMcpServer, SearchSessions,
-    SeeSession, SetDefaultModel, SetProviderKey, SetSetting, SetWidget, SetWorkspace,
-    SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StartFromPull, StartVoice,
-    StopSession, StopVoice, SwitchBranch, TakeDownload, TakeFork, TellOwner, TestAutomation,
-    TestProvider, TrustFolder, TurnOffAutomation, TurnOnAutomation, TurnOnWidget, UnsetSetting,
-    UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent, WriteFile,
+    ReadDeletion, ReadEvents, ReadFace, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub,
+    ReadPull, ReadRecords, ReadReflection, ReadSession, ReadSessionBlob, ReadSessionChanges,
+    ReadSessionFile, ReadStorage, ReadSuggestion, ReadUncommitted, ReadUncommittedFile, ReadUsage,
+    ReadVoice, ReadWorkflow, RemoveAutomation, RemoveMcpServer, RemovePackage, RemoveProvider,
+    RemoveVoice, RemoveWidget, RenameSession, RerunCheck, ReviewSuggestion, RunAutomation,
+    RunDoctor, SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel, SetProviderKey,
+    SetSetting, SetWidget, SetWorkspace, SignInToGitHub, SignInToMcp, SignOutOfGitHub,
+    SignOutOfMcp, StartFromPull, StartVoice, StopSession, StopVoice, SwitchBranch, TakeDownload,
+    TakeFork, TellOwner, TestAutomation, TestProvider, TrustFolder, TurnOffAutomation,
+    TurnOnAutomation, TurnOnWidget, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome,
+    WriteAgent, WriteFile,
 };
 use servo_agent_plugin_sdk::{EmptyResult, Error, ErrorCode, RpcError, TrimRequest};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -483,6 +484,12 @@ impl App {
                 ReadSessionBlob => |app, asked: ReadSessionBlob| async move {
                     app.reading.blob(asked).await.map_err(refusal)
                 },
+                ReadSessionChanges => |app, asked: ReadSessionChanges| async move {
+                    reading::changes(app, asked).await.map_err(refusal)
+                },
+                ReadSessionFile => |app, asked: ReadSessionFile| async move {
+                    reading::file_changes(app, asked).await.map_err(refusal)
+                },
                 PresentSession => opening::present,
                 TellOwner => keeping::tell,
                 StopSession => |_, asked: StopSession| async move {
@@ -528,6 +535,7 @@ impl App {
                 ListPullChoices => pulling::choices,
                 ChangePull => pulling::change,
                 ReadCheckLog => pulling::log,
+                ReadFace => pulling::face,
                 RerunCheck => pulling::rerun,
                 ReadGitHub => signing::status,
                 SignInToGitHub => signing::sign_in,

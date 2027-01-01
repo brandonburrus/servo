@@ -71,8 +71,10 @@ impl ChangeSources {
     ) -> Result<ChangeSet> {
         let source = self.of(session, view).await?;
         let mut set = guarded(source.files(session, view)).await??;
-        // An agent's own worktree is not what the session's commands changed.
-        if !matches!(view, ChangeView::Agent { .. }) && !set.files.is_empty() {
+        // An agent's own worktree is not what the session's commands changed, and one command
+        // is its own cause.
+        let is_own = !matches!(view, ChangeView::Agent { .. } | ChangeView::Command { .. });
+        if is_own && !set.files.is_empty() {
             let paths: Vec<String> = set.files.iter().map(|file| file.path.clone()).collect();
             for source in self.all() {
                 let Ok(Some(causes)) = guarded(source.causes(session, &paths)).await else {
@@ -85,6 +87,19 @@ impl ChangeSources {
             }
         }
         Ok(set)
+    }
+
+    /// What the commands of `calls` changed, as the sources record it.
+    pub(crate) async fn commands(
+        &self,
+        session: &dyn SessionOps,
+        calls: &[String],
+    ) -> Result<Vec<ChangeSet>> {
+        let mut sets = Vec::new();
+        for source in self.all() {
+            sets.extend(guarded(source.commands(session, calls)).await??);
+        }
+        Ok(sets)
     }
 
     pub(crate) async fn hunks(

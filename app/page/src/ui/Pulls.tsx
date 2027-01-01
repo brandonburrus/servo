@@ -23,7 +23,7 @@ import { Lines } from "./Lines";
 import { Grow } from "./Parts";
 import { PickedBar } from "./PickedBar";
 import { Description, Labels, MergeRow, PullButton, Reviewers, WhyFailed } from "./PullEdit";
-import { Face, Notes, PullIcon, Said, Stands, ThreadCard, When, AskToFix, askAbout, checkCount, nameOf } from "./PullParts";
+import { Face, FacesOf, Notes, PullIcon, Said, Stands, ThreadCard, When, AskToFix, askAbout, checkCount, nameOf } from "./PullParts";
 import { OpenLink } from "./Rich";
 import { IN_IT, type Mark, Tree, layAt, useSide, useTree } from "./Tree";
 
@@ -47,7 +47,7 @@ export function Pulls({ at, place, host, isOpen: isShown, isWide }: { at: Conver
   useEffect(() => {
     if (isShown) void at.readMerge();
   }, [at, isShown, number, own?.state]);
-  return number === null ? <List {...{ at, all, own }} /> : <One key={number} {...{ at, place, host, all, own, number, isWide }} />;
+  return number === null ? <List {...{ at, all, own }} /> : <FacesOf value={all.faces}><One key={number} {...{ at, place, host, all, own, number, isWide }} /></FacesOf>;
 }
 
 /** What went wrong the last time, over what was read before that. */
@@ -78,12 +78,23 @@ const ComingPull = ({ hasHead }: { hasHead: boolean }) => (
 
 // All of them
 
+/** So long the pointer stays on a row that is about to be clicked, and not on those it passes, in milliseconds. */
+const RESTS = 120;
+type Ahead = Pick<React.ComponentProps<"button">, "onPointerEnter" | "onPointerLeave">;
+
 function List({ at, all, own }: { at: Conversation; all: Repository; own: PullMark | null }) {
   const { open } = all;
   const mine = open.find((it) => it.number === own?.number);
   const asks = open.filter((it) => it.asks_me && it !== mine);
   const rest = open.filter((it) => it !== mine && !asks.includes(it));
   const show = (it: { number: number }) => at.pulls.show(it.number);
+  // One that the pointer rests on is read before the click.
+  const rests = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const leave = () => clearTimeout(rests.current);
+  const ahead = ({ number }: { number: number }) => ({
+    onPointerEnter: () => { leave(); rests.current = setTimeout(() => all.readAhead(number), RESTS); }, onPointerLeave: leave,
+  });
+  useEffect(() => leave, []);
   return (
     <>
       <div className="lh prtop">
@@ -94,9 +105,9 @@ function List({ at, all, own }: { at: Conversation; all: Repository; own: PullMa
       </div>
       <Stale problem={all.problem} readAt={all.openAt} again={() => all.readOpen(true)} />
       <div className="scroll prs">
-        {own && <Group name="This session">{mine ? <Row it={mine} press={() => show(mine)} isMerging={!!at.mergeOf(mine.number)?.on} /> : <Past it={own} press={() => show(own)} />}</Group>}
-        {asks.length > 0 && <Group name="Waiting for your review">{asks.map((it) => <Row key={it.number} it={it} press={() => show(it)} />)}</Group>}
-        {rest.length > 0 && <Group name={own || asks.length ? "Other open ones" : "Open"}>{rest.map((it) => <Row key={it.number} it={it} press={() => show(it)} />)}</Group>}
+        {own && <Group name="This session">{mine ? <Row it={mine} press={() => show(mine)} ahead={ahead(mine)} isMerging={!!at.mergeOf(mine.number)?.on} /> : <Past it={own} press={() => show(own)} ahead={ahead(own)} />}</Group>}
+        {asks.length > 0 && <Group name="Waiting for your review">{asks.map((it) => <Row key={it.number} it={it} press={() => show(it)} ahead={ahead(it)} />)}</Group>}
+        {rest.length > 0 && <Group name={own || asks.length ? "Other open ones" : "Open"}>{rest.map((it) => <Row key={it.number} it={it} press={() => show(it)} ahead={ahead(it)} />)}</Group>}
         {!all.openAt && !all.problem && <ComingRows label="Reading the pull requests" as="prw" icon={16} rows={[["72%", "46%"], ["58%", "52%"], ["80%", "40%"], ["64%", "48%"]]} />}
         {all.openAt > 0 && !open.length && !own && <p className="none">No pull request is open.</p>}
         {all.hasMore && <p className="none" style={{ padding: "10px" }}>GitHub has more. These are the ones that changed last.</p>}
@@ -108,8 +119,8 @@ function List({ at, all, own }: { at: Conversation; all: Repository; own: PullMa
 const Group = ({ name, children }: { name: string; children: ReactNode }) => <section aria-label={name}><h3 className="mh">{name}</h3>{children}</section>;
 
 /** One that is over, of which only little is known here. */
-const Past = ({ it, press }: { it: PullMark; press: () => void }) => (
-  <button type="button" className="row prw" onClick={press}>
+const Past = ({ it, press, ahead }: { it: PullMark; press: () => void; ahead: Ahead }) => (
+  <button type="button" className="row prw" {...ahead} onClick={press}>
     <span style={{ display: "flex", height: 20, alignItems: "center" }}><PullIcon of={it} /></span>
     <span style={{ flex: 1, minWidth: 0 }}>
       <span className="cut" style={{ display: "block", lineHeight: "20px", fontWeight: 500 }}>{spelled(it.title)}</span>
@@ -118,12 +129,12 @@ const Past = ({ it, press }: { it: PullMark; press: () => void }) => (
   </button>
 );
 
-function Row({ it, press, isMerging = false }: { it: Servo.OpenPull; press: () => void; isMerging?: boolean }) {
+function Row({ it, press, ahead, isMerging = false }: { it: Servo.OpenPull; press: () => void; ahead: Ahead; isMerging?: boolean }) {
   const tone = toneOf(it.checks);
   const note = [`#${it.number}`, it.author ? spelled(it.author) : null, spelled(it.fork ? `${it.fork}:${it.branch}` : it.branch), it.updated_at ? age(Date.parse(it.updated_at)) : null].filter(Boolean).join("  ");
   const open = it.checks.open ?? [];
   return (
-    <button type="button" className="row prw" onClick={press}>
+    <button type="button" className="row prw" {...ahead} onClick={press}>
       <span style={{ display: "flex", height: 20, alignItems: "center" }}><PullIcon of={it} isMerging={isMerging} /></span>
       <span style={{ flex: 1, minWidth: 0 }}>
         <span className="cut" style={{ display: "block", lineHeight: "20px", fontWeight: 500 }}>{spelled(it.title)}</span>
@@ -220,13 +231,21 @@ function Head({ known, summary, pull, me, isMerging }: { known: PullMark; summar
   );
 }
 
+/** So much at the end of the row fades out where it is narrow, in points. */
+const FADES = 26;
+
 function Parts({ at, pull, part }: Shown & { part: Part }) {
   const row = useRef<HTMLDivElement>(null);
-  // The chosen tab is in the middle of its row. `scrollIntoView` would move the whole panel too.
+  // The row moves only where the chosen tab or the one beside it is not all in view, and no further than that takes, so that a click
+  // reaches the next one. `scrollIntoView` would move the whole panel too.
   useLayoutEffect(() => {
     const all = row.current!;
-    const [own, box] = [all.querySelector(".on")!.getBoundingClientRect(), all.getBoundingClientRect()];
-    all.scrollLeft += own.left + own.width / 2 - box.left - box.width / 2;
+    const own = all.querySelector(".on")!;
+    const box = all.getBoundingClientRect();
+    const left = (own.previousElementSibling ?? own).getBoundingClientRect().left - box.left;
+    const right = (own.nextElementSibling ?? own).getBoundingClientRect().right - box.right + FADES;
+    if (left < 0) all.scrollLeft += left;
+    else if (right > 0) all.scrollLeft += Math.min(right, left);
   }, [part]);
   const { summary, left_out: more } = pull;
   const tone = toneOf(summary.checks);
@@ -243,7 +262,7 @@ function Parts({ at, pull, part }: Shown & { part: Part }) {
     <div ref={row} className="ptabs" role="group" aria-label="Parts of the pull request">
       {parts.map(([id, name, icon, count]) => (
         <button key={id} type="button" className={`ptab ${part === id ? "on" : ""}`} aria-pressed={part === id} onClick={() => at.pulls.toPart(id)}>
-          <Ui of={icon} size={14} />{name}{count !== "" && <span className="cnt">{typeof count === "number" ? count.toLocaleString() : count}</span>}
+          <Ui of={icon} size={14} /><span className="ptn" data-name={name}>{name}</span>{count !== "" && <span className="cnt">{typeof count === "number" ? count.toLocaleString() : count}</span>}
           {id === "checks" && tone === "bad" && <span className="mk1" role="img" aria-label="One failed"><Icon of="CROSS" /></span>}
         </button>
       ))}
@@ -613,10 +632,10 @@ function PullFiles({ at, pull, me, isOwn, fix, isWide }: Shown & { isWide: boole
       </div>
       <div style={layAt(side)}>
         {hasTree && <Tree isAbove={isAbove} nodes={nodes} chosen={file?.path ?? null} attach={() => null} edit={() => null} choose={(path) => view.choose(path)} fold={(folder) => view.fold(folder)} markOf={markOf} />}
-        <div ref={box} className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+        <div ref={box} className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
           {file && (
-            <div style={{ display: "flex", alignItems: "center", gap: 8, height: 28, padding: "0 4px 0 8px", flex: "none" }}>
-              <span className="cut" title={file.from ? `${file.path}, before ${file.from}` : file.path} style={{ direction: "rtl", textAlign: "left", fontWeight: 500 }}><bdi>{spelled(hasTree ? file.path.split("/").at(-1)! : file.path)}</bdi></span>
+            <div className="fhead">
+              <span className="cut" title={file.from ? `${file.path}, before ${file.from}` : file.path}><bdi>{spelled(hasTree ? file.path.split("/").at(-1)! : file.path)}</bdi></span>
               <Counts of={file} />
               {mine.length > 0 && <span className="sm2">{plural(mine.length, "open comment")}</span>}
             </div>
@@ -640,7 +659,7 @@ function PullFiles({ at, pull, me, isOwn, fix, isWide }: Shown & { isWide: boole
               )}
             </Lines>
           ) : (
-            <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", display: "flex" }}>
+            <div className="paper" style={{ flex: 1, minHeight: 0, display: "flex" }}>
               <p className="none" style={{ padding: 20 }}>{!file ? "It changes no file." : file.state === "renamed" && !file.added && !file.removed ? `Only its name is another. It was ${spelled(file.from ?? "")}.` : "GitHub has no lines for this file. It is large, or not a text."}</p>
             </div>
           )}

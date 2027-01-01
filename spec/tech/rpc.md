@@ -98,6 +98,8 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 | `sessions.read` | `id`, and `before?`, `after?`, or `around?` (a block's ID, or a `seq` from a search), `limit?` | `blocks`, `older`, and `newer`, as [below](#the-conversation-as-blocks), from the log of the session. It starts no host, asks no trust, and runs nothing. What the log of a session that nobody has open leaves unfinished is shown as stopped |
 | `sessions.events` | `id`, `around?` (a `seq` from a search) | `events`, the newest ones or those around it, and whether there are `more`. For a surface that draws events itself, as the terminal does [over SSH](#over-ssh). It starts no host |
 | `sessions.blob` | `id`, `blob`, `offset?` | A part of a file that was sent in the session, as `blob.read` answers it, from the store. It starts no host |
+| `sessions.changes` | `id`, `calls` | `sets`, what each of these commands changed, as [`changes.commands`](visibility.md#sdk-additions) has it, from the checkpoints of the session. It starts no host and writes nothing |
+| `sessions.file_changes` | `id`, `file`, one of those, and `around?` | What `changes.file` answers |
 | `sessions.open` | `id`, or `new` {`cwd` or `chat: true`, `model?`, `effort?`, `mode?`, `worktree?`, `base?`}, `as?`, `browser?`, `on_lost?`, `reopens?`, `mcp_servers?`, `agent?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
 | `folders.list` | `path?` | The `folders` inside one, at most 1,000, and which are repositories. Without a path, the listed projects and the home folder. It lists no files, no hidden folders, and nothing in a folder that may not be read. For an app that cannot show the system's own dialog, such as the [web interface](web.md) |
 | `sessions.present` | `handle`, `as`, `in_view` | `{}` |
@@ -232,6 +234,7 @@ A workspace is such a `root` with what the owner calls it.
   GitHub has another text now, and with `invalid` when what the owner saw was cut or had something hidden, since saving it would lose that.
   A refusal names the parts that were done before it, and the same call can be made again.
 - **`pulls.log`** takes `root` and the `job` of a check, and answers the last 256 KiB of its log without times and colors, the `step` that failed, and `failed_line`. It goes through the redactor.
+- **`pulls.face`** takes `root` and a `login` that one of these answers named, and answers the picture of that person as `data_b64` and `media_type`, or neither when there is [none to show](github.md#pictures-of-people).
 - **`pulls.rerun`** takes `root` and `job`, and has GitHub Actions run it again.
 - **These write with the [sign-in that auto-merge uses](auto-merge.md#logins)**, for a trusted project, and only what the owner pressed ([ADR-0166](../adr/0166-the-app-changes-pull-requests-for-the-owner.md)).
 - **Workspaces are kept in `~/.servo/workspaces.json`**, by root, with the fields of a later version kept. `icon` and `color` are
@@ -515,7 +518,7 @@ shows the same conversation.
 | `question` | The request's ID, what is asked, a line of warning, the choices and whether they are all there is to answer, whether it takes an answer in the owner's `own_words` instead of one, the [page](automations.md#making-one) that has to be read first, the [questions asked together, the recommended choice, the previews, and whether it waits](questions.md), and later how it ended: `answered`, `declined`, `cancelled`, or `withdrawn`. Not what the owner answered, which the [log holds only for one that waited](protocols.md#event-schema) |
 | `permission`, `sandbox` | The request's ID, what is asked, the agent and shell behind it, and later the answer. Who gave it is `user`, `policy`, or `hook` |
 | `grant` | The request's ID, what a job asks for (`listen`, with its `ports` and `command`), the agent behind it, and later the answer and who gave it |
-| `note` | A change of model, effort, mode, or name, a compaction, a wake, a restore, with a line of text |
+| `note` | A change of model, effort, mode, budget, or name, a compaction, a wake, a plan, a goal, a permission, a job, another session, or anything else, as `about` says, with a line of text. An app takes an `about` that it does not know as `other` |
 | `warning`, `failure` | The text, its hint, and whether it can be tried again. A failure of the model has its `cause` too, which is the [`error_kind`](protocols.md#event-schema) of the log: `invalid_key`, `quota`, `rate_limit`, `overloaded`, `connect`, `context_length`, `no_model`, or another word that an app treats as unknown. With it come the `provider` and `model` it is about. A budget is no failure: the `turn_end` says in `stopped_by` that a `limit` stopped the turn |
 | `turn_end` | How the turn ended and what stopped it, its time and tokens, and the messages it answered. The cost is that of those messages in `spending` |
 

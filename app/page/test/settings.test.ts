@@ -1,19 +1,18 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { type Look, type LookChange, Looks, faceOf, rootOf, solidOf } from "../src/model/look";
+import { type Look, type LookChange, Looks, faceOf, rootOf } from "../src/model/look";
 import { choicesOf, linesOf, usable } from "../src/model/listing";
 import { type Page, type Row, amount, found, numberIn, pagesOf, since, spent } from "../src/model/pages";
 import { Settings } from "../src/model/settings";
 import { NodeHost, SERVO, World, until } from "./world";
 
-const LOOK: Look = { glass: true, lights: "monotone", theme: "system" };
+const LOOK: Look = { lights: "monotone", theme: "system" };
 const rowOf = (pages: Page[], id: string): Row =>
   pages.flatMap((it) => it.groups.flatMap((group) => group.rows)).find((it) => it.id === id)!;
 
 describe("how the app looks", () => {
   test("what was not chosen is what it is by itself", () => {
-    expect([solidOf(LOOK), solidOf({ ...LOOK, glass: false }), solidOf({ ...LOOK, solid: 60 })]).toEqual([95, 95, 60]);
     const { className, style } = rootOf({ ...LOOK, lights: "rainbow", size: 1.15 }, true);
     expect(className).toBe("sv k-twins light lt-rain");
     expect([style["--tz"], style["--cz"], style["--ui"]]).toEqual([1.15, 1, '"Geist",system-ui,sans-serif']);
@@ -62,13 +61,13 @@ describe("a slider", () => {
     };
     const looks = new Looks(host as never);
     await looks.start();
-    for (const solid of [70, 60, 50]) looks.set({ solid });
-    expect(kept.map((it) => it.it)).toEqual([{ solid: 70 }]);
-    heard({ ...LOOK, solid: 70, lights: "none" });
-    expect([looks.now.solid, looks.now.lights]).toEqual([50, "none"]);
+    for (const size of [1.3, 1.2, 1.1]) looks.set({ size });
+    expect(kept.map((it) => it.it)).toEqual([{ size: 1.3 }]);
+    heard({ ...LOOK, size: 1.3, lights: "none" });
+    expect([looks.now.size, looks.now.lights]).toEqual([1.1, "none"]);
     kept[0]!.done();
     await until("the last one is sent", () => kept.length === 2);
-    expect(kept[1]!.it).toEqual({ solid: 50 });
+    expect(kept[1]!.it).toEqual({ size: 1.1 });
     kept[1]!.done();
   });
 });

@@ -1,0 +1,82 @@
+package main
+kkkkkkk vvvv
+
+
+import (
+kkkkkk .
+	"fmt"
+	sssss
+	"os"
+	ssss
+)
+.
+
+
+// User is one.
+cc cccc cc cccc
+type User struct {
+kkkk tttt kkkkkk .
+	Name string `json:"name"`
+	vvvv kkkkkk sssssssssssss
+	Age  int
+	vvv  kkk
+}
+.
+
+
+type Shape interface { Area() float64 }
+kkkk ttttt kkkkkkkkk . ffff.. kkkkkkk .
+
+
+const limit = 10
+kkkkk vvvvv . nn
+
+
+func (u *User) Hello(to string) (string, error) {
+kkkk .v .kkkk. fffff.vv kkkkkk. .kkkkkk. kkkkk. .
+	return fmt.Sprintf("hi %s", to), nil
+	kkkkkk vvv.fffffff.sss sss. vv.. nnn
+}
+.
+
+
+func main() {
+kkkk ffff.. .
+	nums := []int{1, 2, 3}
+	vvvv .. ..kkk.n. n. n.
+	total := 0
+	vvvvv .. n
+	for _, n := range nums {
+	kkk v. v .. kkkkk vvvv .
+		if n%2 == 0 {
+		kk v.n .. n .
+			total += n
+			vvvvv .. v
+		}
+		.
+	}
+	.
+	fmt.Println("Sum:", total)
+	vvv.fffffff.ssssss. vvvvv.
+	if ok && err != nil || !no {
+	kk vv .. vvv .. nnn .. .vv .
+		return
+		kkkkkk
+	}
+	.
+	s := &User{Name: "x"}
+	v .. .vvvv.vvvv. sss.
+	s.Name = "y"
+	v.vvvv . sss
+	ch <- 1
+	vv .. n
+	switch x { case 1: break }
+	kkkkkk v . kkkk n. kkkkk .
+	go func() { defer wg.Done() }()
+	kk kkkk.. . kkkkk vv.ffff.. ...
+	users := make(map[string]User)
+	vvvvv .. ffff.kkk.kkkkkk.kkkk.
+	var ok bool = true
+	kkk vv kkkk . nnnn
+}
+.

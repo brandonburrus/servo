@@ -1,0 +1,20 @@
+/* Cards */
+cc ccccc cc
+@media (min-width: 600px) {
+kkkkkk .ttttttttt. nnnnn. .
+  .card, #main > a:hover {
+  .vvvv. .vvvv . v.vvvvv .
+    color: #fff;
+    ttttt. nnnn.
+    margin: 0 auto 1.5rem;
+    tttttt. n vvvv nnnnnn.
+    background: var(--bg) url("x.png");
+    tttttttttt. fff.tttt. fff.sssssss..
+    display: flex !important;
+    ttttttt. vvvv kkkkkkkkkk.
+  }
+  .
+}
+.
+div[data-x="1"]::before { content: "a"; }
+vvv.vvvv.v.sss...vvvvvv . ttttttt. sss. .

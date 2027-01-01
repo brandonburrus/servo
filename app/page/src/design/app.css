@@ -18,37 +18,21 @@
 .sv{--win:calc(26px/var(--zoom));--corner:calc(var(--win) - 8px);--inner:max(4px,calc(var(--corner) - 8px))}
 
 /* What the canvas leaves open. Both are read by the page, so they change in one place. */
-:root{--row:28px;--think:16px;--think-line:26px}
+:root{--row:32px;--think:16px;--think-line:26px}
 .wsh,.wfo,.wsn{height:var(--row)}
-html,body,#root{height:100%;overflow:hidden;background:transparent;overscroll-behavior:none}
+/* The ground of a window before anything is drawn. Around the quick window there is none. */
+.filled{background:#121315}@media (prefers-color-scheme:light){.filled{background:#fffcf4}}
+body,#root{background:transparent}html,body,#root{height:100%;overflow:hidden;overscroll-behavior:none}
 .sv{position:relative;height:100vh;overflow:hidden;color:var(--ink);font-family:var(--ui);font-size:13px;-webkit-font-smoothing:antialiased;cursor:default;user-select:none;-webkit-user-select:none}
-/* The window has its own rim and shadow, and macOS blurs what is behind it. */
-.win>.base{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;box-shadow:none!important}
-.solid>.win>.base{--ba:1}
-/* Behind it is the gray of macOS, so the thinner the ground is, the more color it has: together they keep one tint. */
-.sv:not(.solid)>.win>.base{--tint:calc(1 + 2.1*(1/var(--ba) - 1));--base:rgb(calc(21 - var(--tint)) 22 calc(22 + 3*var(--tint)) / var(--ba))}
-.sv.light:not(.solid)>.win>.base{--of:min(var(--ba) + .06,.5 + var(--ba)/2);--tint:calc(1 + .96*(1/var(--of) - 1));--base:rgb(255 calc(255 - 5*var(--tint)) calc(255 - 17*var(--tint)) / var(--of))}
 .col>*,.ask,.notice{user-select:text;-webkit-user-select:text}
 .col button,.ask button{user-select:none;-webkit-user-select:none}
 .thk{font-size:calc(var(--think)*var(--tz,1));line-height:calc(var(--think-line)*var(--tz,1))}
-/* The icon was placed for a line of 20. */
-:has(+.thw){transform:translateY(calc((var(--think-line)*var(--tz,1) - 20px) / 2))}
 .gone{opacity:.6}
-.kid.on{flex-direction:column;gap:6px}
-.kidb{display:flex!important;align-items:flex-start;gap:8px;width:100%;font-size:13px!important;line-height:20px!important;color:var(--dim)!important}
-.kidb:is(button):hover{color:var(--ink)!important}
-.kidb svg{margin-top:3px;flex:none;fill:none;stroke:currentColor;stroke-width:1.333;stroke-linecap:round;stroke-linejoin:round}
-.kidb .t{margin-left:auto;padding-left:16px;opacity:0}
-.kidb:hover .t{opacity:1}
-.more{padding-left:22px}
 .out{border-radius:12px;background:var(--paper);padding:11px 14px;font:12px/18px var(--code);color:var(--dim);white-space:pre-wrap;overflow-wrap:anywhere}
 .out b{display:block;font:12.5px/20px var(--code);color:var(--ink);padding-left:16px;text-indent:-16px}
 .out b+span{display:block;margin-top:6px}
-.line1{display:block;margin:3px 0 0 42px;color:var(--dim)}
 .notice{display:flex;align-items:flex-start;gap:9px;margin:0 0 8px;padding:10px 8px 10px 14px;border-radius:14px;line-height:20px}
-/* What stands over the conversation lets nothing of it through. */
-.glass:is(.toend,.agents,.ask){background:linear-gradient(180deg,var(--g1),var(--g2)),var(--sheet)}
-.notice,.saidl,.waits{background:linear-gradient(var(--paper),var(--paper)),var(--sheet);box-shadow:inset 0 0 0 .75px var(--hair)}
+.notice,.saidl,.waits{background:var(--sheet);box-shadow:inset 0 0 0 .75px var(--hair)}
 .notice>svg{margin-top:2px;color:var(--need);flex:none}
 .notice .tx{margin:-4px 0}
 .page{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:30px;text-align:center}
@@ -57,14 +41,14 @@ html,body,#root{height:100%;overflow:hidden;background:transparent;overscroll-be
 .page .ch.go{height:32px;font-size:13px!important;padding:0 18px!important;margin-top:6px}
 mark{background:color-mix(in srgb,var(--need) 30%,transparent);color:inherit;border-radius:3px}
 /* As far from the background as the terminal draws it. */
-.load{--a:#ffffff;--b:#9ed3dc}.load canvas{opacity:.18}.sv.light .load{--a:#241f2e;--b:#1b7f78}.sv.light .load canvas{opacity:.31}
+.load{--a:#ffffff;--b:#9ed3dc;animation:loads calc(var(--t)*160ms) linear}@keyframes loads{from{opacity:0}}.load canvas{opacity:.18}.sv.light .load{--a:#241f2e;--b:#1b7f78}.sv.light .load canvas{opacity:.31}
 /* `slip` moves what is beside the sidebar, so that the conversation is laid out once and not in each frame. */
 .slot{transition:none}
 /* The design hides the side panel below 1180, which is wider than the window opens. */
 .slot.panel{display:block!important}
 @media (max-width:900px){.slot.panel,.topanel{display:none!important}}
-/* A thought is read less than a reply of the same size. */
-.thw,.now.thinks>span{color:var(--dim)}
+/* A thought is read less than a reply. */
+.thw{color:var(--dim);font-style:italic}
 .quit{width:380px;box-sizing:border-box;margin:auto;padding:20px;border:0;border-radius:20px;background:var(--base2);color:var(--ink);box-shadow:inset 0 0 0 .75px var(--rim),0 24px 60px rgba(0,0,0,.45);font-size:13px;line-height:20px}
 .quit::backdrop{background:rgba(0,0,0,.25)}
 .quit h2{margin:0 0 4px;font-size:15px;line-height:21px;font-weight:600}
@@ -88,7 +72,7 @@ header>.narrow{display:none!important}
 .md :is(td,th).center{text-align:center}.md caption{padding:6px;color:var(--dim)}
 .fnotes{display:flex;flex-direction:column;gap:4px;margin-top:18px;padding-top:12px;border-top:1px solid var(--hair);font-size:.84em;line-height:1.55;color:var(--dim)}.fnotes .mdin2{flex:0 1 auto}
 /* The settings are a window of their own, which macOS draws the edge of. */
-.setw.whole{position:absolute;inset:0;display:flex;background:none;animation:none;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
+.setw.whole{position:absolute;inset:0;display:flex;background:none;animation:none;box-shadow:none}
 .setw .row.pg:hover:not(.on){background:var(--hov)}
 .sets{flex:1;min-height:0;overflow:auto;padding:4px 26px 26px;display:flex;flex-direction:column;gap:22px}
 .sets h3{margin:0 14px;font-size:13px;font-weight:600}
@@ -151,7 +135,7 @@ span.tx.why:hover{background:none}
 .panel.wide{z-index:3}
 /* The bar beside a selection. The box around it is where the bar may be while the selection scrolls. */
 .ln .sl{background:var(--sel)}::highlight(picked){background-color:var(--sel)}.doc:has(>.beside-pick) .bk ::selection{background:none}
-.doc .bk{user-select:text;-webkit-user-select:text;cursor:auto}.doc .bk :is(button,.mk,.cbh){user-select:none;-webkit-user-select:none}
+.doc .bk{user-select:text;-webkit-user-select:text;cursor:auto}.doc .bk :is(button,.mk,.cbh,legend){user-select:none;-webkit-user-select:none}
 .beside-pick{position:absolute;right:0;z-index:3;display:flex;align-items:flex-end;pointer-events:none}.beside-pick.over{align-items:flex-start}
 .beside-pick>.selbar{position:sticky;bottom:5px;left:auto;margin:5px 8px;max-width:calc(100% - 16px);box-sizing:border-box;pointer-events:auto}.beside-pick.over>.selbar{bottom:auto;top:5px}
 .selbar :is(.ch,.tx){flex:none;white-space:nowrap}.stx{min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -181,13 +165,13 @@ span.tx.why:hover{background:none}
 .shot1{position:relative;width:100%;height:112px;border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px var(--hair)}.theme:hover .shot1{box-shadow:0 0 0 1px var(--fill2)}
 .theme.on{color:var(--ink);font-weight:600}.theme.on .shot1{box-shadow:0 0 0 2px var(--base2),0 0 0 4px var(--accent)}
 .shot1 .half2{position:absolute;inset:0;clip-path:polygon(0 0,58% 0,42% 100%,0 100%)}
-.sv.tiny{position:absolute;inset:0;height:112px;min-height:0;display:flex;--ba:1;background:var(--base)}
+.sv.tiny{position:absolute;inset:0;height:112px;min-height:0;display:flex;background:var(--base)}
 .tiny i{display:block;border-radius:50%;flex:none}.tiny b{display:block;height:4px;border-radius:2px;background:var(--ink);opacity:.34}
 .tside{height:102px;width:31%;margin:5px 0 5px 5px;padding:7px 6px;box-sizing:border-box;border-radius:5px;background:var(--side);box-shadow:inset 0 0 0 .5px var(--hair);display:flex;flex-direction:column;gap:3px}
 .tl3{display:flex;gap:2.5px;margin-bottom:5px}.tl3 i{width:4px;height:4px;background:#ff5f57}.tl3 i:nth-child(2){background:#febc2e}.tl3 i:nth-child(3){background:#28c840}
 .trow{display:flex;align-items:center;gap:4px;height:11px;padding:0 4px;border-radius:4px}.trow.on{background:var(--fill)}.trow i{width:4px;height:4px}.trow b{height:3px}
 .tmain{flex:1;min-width:0;box-sizing:border-box;height:112px;padding:12px 12px 8px;display:flex;flex-direction:column;gap:6px}.tiny .tme{align-self:flex-end;flex:none;width:46%;height:13px;border-radius:6.5px;background:var(--msg);opacity:1;margin-bottom:3px}
-.tfield{margin-top:auto;flex:none;height:17px;border-radius:8.5px;display:flex;align-items:center;justify-content:space-between;padding:0 3px 0 8px;background:var(--g1);box-shadow:inset 0 0 0 .5px var(--rim)}.tfield b{width:38%;opacity:.2}.tfield i{width:11px;height:11px;background:var(--accent)}
+.tfield{margin-top:auto;flex:none;height:17px;border-radius:8.5px;display:flex;align-items:center;justify-content:space-between;padding:0 3px 0 8px;background:var(--up);box-shadow:inset 0 0 0 .5px var(--rim)}.tfield b{width:38%;opacity:.2}.tfield i{width:11px;height:11px;background:var(--accent)}
 /* Long menus */
 .mfind{display:flex;align-items:center;gap:7px;height:30px;margin:8px 8px 0;padding:0 10px;border-radius:10px}.mfind svg{color:var(--dim);flex:none}
 .mfind input{flex:1;min-width:0;width:100%;border:0;outline:0;background:none;color:inherit;font:inherit;font-size:13px}
@@ -195,28 +179,24 @@ span.tx.why:hover{background:none}
 /* One row of a menu is lit, by the mouse or by the keys. Models stand in from the logo of their provider. */
 .lit1 .opt:hover{background:none}.lit1 .opt.hov{background:var(--fill)}.lit1 .opt.in{padding-left:33px!important}.opt.more1 svg{width:15px;flex:none}
 .lit1 h3.mh{display:flex;align-items:center;gap:8px;margin:0;padding:8px 10px 5px;font-size:11px;line-height:16px}.lit1 .mh svg{color:var(--ink)}
-/* Numbers and the slider */
+/* Numbers */
 .numb{display:flex;align-items:center;gap:6px}.numb label{display:flex;align-items:center;gap:3px;height:28px;width:112px;padding:0 10px;box-sizing:border-box;border-radius:8px;cursor:text}
 .numb label:focus-within{box-shadow:0 0 0 2px var(--accent)}.numb .wrong,.numb .wrong:focus-within{box-shadow:0 0 0 2px var(--bad)}.numb i{font-style:normal;color:var(--dim)}
 .numb input{flex:1;min-width:0;width:100%;border:0;outline:0;background:none;color:inherit;font:inherit;font-size:13px;text-align:right;font-variant-numeric:tabular-nums}.numb input::placeholder{color:var(--dim)}
 .numb:has(.steps2) label{width:72px}.steps2{display:flex;flex-direction:column;width:20px;height:28px;border-radius:8px;overflow:hidden}
 .steps2 button{flex:1;display:flex;align-items:center;justify-content:center}.steps2 button:hover{background:var(--hov)}.steps2 button:disabled{opacity:.35}
-.slide{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}.slide>span{width:36px;text-align:right}
-.slide input{-webkit-appearance:none;appearance:none;width:190px;height:20px;margin:0;background:none}
-.slide input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--accent) calc(10px + (100% - 20px)*var(--at)),var(--fill2) 0)}
-.slide input::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-8px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
-.slide input:focus-visible{outline:none}.slide input:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 3px var(--accent)}
 /* The sample of the fonts */
 .codes{margin-top:10px;padding:8px 0;border-radius:12px;background:var(--sheet);box-shadow:inset 0 0 0 1px var(--hair);overflow:hidden}.fsm .codes .ln{margin:0;white-space:pre;cursor:default}
-/* Quiet text nears the ink as the window's ground goes away. From its usual ground on it is as drawn. */
-.sv{--fades:calc((1 - min(1,var(--ba)/.45))*70%);--dim:color-mix(in srgb,var(--ink) var(--fades),#aaa6b2)}.sv.light{--dim:color-mix(in srgb,var(--ink) var(--fades),#655f66)}
 /* The window's own buttons don't zoom: they start 26 points from the left, their middle is 30 from the top,
    and what is beside them starts at 90. So the strip that they are in is 60 points high at any zoom,
    and what else is in it grows with the zoom only as far as it has room there. */
 .sv{--strip:calc(60px/var(--zoom));--clear:max(90px/var(--zoom) - 8px,12px)}
-.strip>:is(.ib,.cap,.segs,.tx,nav,.br,h2){zoom:min(1,1.125/var(--zoom),(60/var(--zoom) - 16)/32)}
+.sv{--fit:min(1,1.125/var(--zoom),(60/var(--zoom) - 16)/32)}
+.strip>:is(.ib,.cap,.segs,.tx,nav,.br,h2){zoom:var(--fit)}
 /* macOS takes the buttons away in full screen, and the shell says so. */
 .full .tls{display:none}.full .sv{--clear:12px}
+/* Then the sidebar's button is over the icon of the search below it, 32 from the window's edge, and stays there when the sidebar is hidden. */
+.full .side1>.strip{padding-left:calc(16px - 16px*var(--fit))!important}.full header>.strip:first-child>:first-child{margin-left:calc(10px - 16px*var(--fit))!important}
 .tls{display:flex;flex:none;width:max(90px/var(--zoom) - 38px,0px);height:0;align-items:center;gap:calc(8px/var(--zoom))}
 .tls .tl{flex:none;width:calc(12px/var(--zoom));height:calc(12px/var(--zoom));position:relative;left:calc(26px/var(--zoom) - 26px)}
 /* How many agents work, over the message field */
@@ -258,27 +238,28 @@ svg[aria-hidden]{rotate:0deg}
 .tpick{position:absolute;inset:0;overflow:auto;font:13px/20px var(--ui);pointer-events:none;scrollbar-width:none}
 .tbad{display:flex;align-items:center;gap:9px;flex:none;margin:8px 0 0;font:13px/20px var(--ui);color:var(--ink)}
 .tmt .renm{width:120px;height:22px!important;margin:0}
-/* The sidebar is one plain color, with the edge of the side panel. It is as solid as the window. */
-.sv{--side:#282a2e;--ask:rgba(234,176,83,.075)}.sv.light{--side:#fefbf1;--ask:rgba(210,116,0,.075)}
-.side1{background:color-mix(in srgb,var(--side) calc(var(--ba,1)*100%),transparent);box-shadow:inset 0 0 0 1px var(--hair)}.solid .side1{background:var(--side)}
-/* The side panel is a touch lighter than the window in dark, and the code in it is not. */
-.sv:not(.light) .panel .pane{background:color-mix(in srgb,#1f2225 calc(var(--ba,1)*100%),transparent)}.sv.solid:not(.light) .panel .pane{background:#1f2225}
-/* A session that waits, with its question. Its name covers the card, so that a click anywhere opens it, and the buttons lie over that. */
-.needs{box-sizing:border-box;padding:9px 12px 12px;border-radius:10px;background:color-mix(in srgb,var(--need) 7%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--need) 48%,transparent);font-size:13px;line-height:18px}.needs:hover,.needs.on{background:color-mix(in srgb,var(--need) 11%,transparent)}
-.needs .wh{position:absolute;left:12px;top:9px;height:18px;display:flex;align-items:center;color:var(--need)}
-.needs .nm{display:block;width:100%;box-sizing:border-box;padding-left:23px;font-weight:600;color:var(--ink);text-align:left}.needs .nm::after{content:"";position:absolute;inset:0;border-radius:inherit}
-.sv .needs .nm:focus-visible{outline:none}.needs .nm:focus-visible::after{border-radius:10px;outline:2px solid var(--accent);outline-offset:-1px}
-.needs .nmf{position:relative;display:flex;height:18px;margin:0 -8px 0 16px}.needs .nmf .renm{margin-top:-4px}
-.needs .wr{display:block;margin:1px 0 0 23px;font-size:12px;line-height:16px;color:var(--dim)}
-.needs p{margin:3px 0 0;color:var(--ink);text-wrap:pretty;overflow-wrap:anywhere}.needs p.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+/* The sidebar is one plain color, with the edge of the side panel. */
+.sv{--ask:rgba(234,176,83,.075)}.sv.light{--ask:rgba(210,116,0,.075)}
+.side1{background:var(--side);box-shadow:inset 0 0 0 1px var(--hair)}
+/* A session that calls the owner, led by what it needs from them, and with no more than that. Each kind has an icon of its own color, and only trouble colors the card. Its name covers the card, so that a click anywhere opens it, and the buttons lie over that. */
+.needs{--call:var(--blue);box-sizing:border-box;padding:10px 8px 8px;border-radius:14px;background:var(--up);font-size:13px;line-height:18px}.needs:not(:has(.as)){padding-bottom:10px}.needs:hover{background:color-mix(in srgb,var(--ink) 4%,var(--up))}.needs.on{background:var(--on1)}
+.needs.is-plan{--call:var(--accent)}.needs.is-permission{--call:var(--kn)}.needs.is-warning{--call:var(--need)}.needs.is-error{--call:var(--bad)}
+.needs:is(.is-warning,.is-error){background:color-mix(in srgb,var(--call) 8%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--call) 46%,transparent)}.needs:is(.is-warning,.is-error):is(:hover,.on){background:color-mix(in srgb,var(--call) 12%,transparent)}
+.needs .wh{position:absolute;left:8px;top:10px;height:18px;display:flex;align-items:center;color:var(--call)}
+.needs .nm{display:block;width:100%;box-sizing:border-box;padding-left:24px;color:var(--dim);text-align:left}.needs .nm::after{content:"";position:absolute;inset:0;border-radius:inherit}.needs:has(.away) .nm{padding-right:26px}
+.sv .needs .nm:focus-visible{outline:none}.needs .nm:focus-visible::after{border-radius:14px;outline:2px solid var(--accent);outline-offset:-1px}
+.needs .nmf{position:relative;display:flex;height:18px;margin:0 -4px 0 20px}.needs .nmf .renm{margin-top:-4px}
+.needs .away{position:absolute;right:6px;top:6px;color:var(--dim)!important}.needs .away:hover{color:var(--ink)!important}
+.needs .wr{display:block;margin:1px 0 0 24px;font-size:12px;line-height:16px;color:var(--dim)}
+.needs p{margin:0;padding-left:24px;color:var(--ink);text-wrap:pretty;overflow-wrap:anywhere}.needs .asks{display:flex;align-items:center;gap:6px;margin-top:2px;padding-right:3px;color:var(--dim)}.needs .asks p{flex:1;min-width:0;font-size:14px;line-height:20px;font-weight:600}.needs .asks>svg{flex:none}.needs:hover .asks>svg{color:var(--ink)}.needs p.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .needs .as{position:relative;display:flex;flex-wrap:wrap;gap:6px;min-height:28px;margin-top:10px;pointer-events:none}.needs .as>*{pointer-events:auto}
-.needs .ch{color:var(--ink)!important;flex:1 1 auto;height:28px;padding:0 8px!important;border-radius:8px;font-size:12.5px!important;white-space:nowrap;text-align:center;background:color-mix(in srgb,var(--ink) 11%,transparent)!important}.needs .ch:hover{background:color-mix(in srgb,var(--ink) 18%,transparent)!important}
+.needs .ch{color:var(--ink)!important;flex:1 1 auto;height:28px;padding:0 8px!important;border-radius:14px;white-space:nowrap;text-align:center;background:color-mix(in srgb,var(--ink) 10%,transparent)!important}.needs .ch:hover{background:color-mix(in srgb,var(--ink) 15%,transparent)!important}
 /* The sidebar's sections: what waits, what is pinned, and the projects. The names of all rows start at one line. */
 .nnew{width:28px;height:28px}.nfind{display:flex!important;align-items:center;gap:9px;flex:none;height:32px;padding:0 11px 0 9px!important;border-radius:16px;background:var(--msg)!important;color:var(--dim)!important;font-size:13px!important}.nfind:hover{background:var(--fill)!important}
 .side1 .scroll{font-size:13px;line-height:18px}
 .sech{position:absolute;top:0;left:8px;margin:0;height:26px;display:flex;align-items:center;gap:8px;font-size:12px;line-height:18px;font-weight:600;color:var(--dim)}.sic,.sfo,.sfo .a{display:flex!important;align-items:center;justify-content:center}.sic{width:16px}.sfo{color:inherit!important}.sech .hgo svg{opacity:0}.sech .hgo:hover svg,.sech .hgo:focus-visible svg{opacity:1}
 .wsh{border-radius:8px}.wfo{padding:0 4px 0 8px!important}.wsn{padding-top:1px!important;padding-right:7px!important}.wnote{flex:none;margin-left:auto;font-size:12px;font-weight:400;color:var(--dim)}.wsh:is(:hover,:focus-within) .wnote{visibility:hidden}.wsh .renm{margin-left:-3px;font-weight:400!important}
-.wsh .acts .ib{width:22px;height:22px;border-radius:8px}.wsh .acts{position:absolute;right:3px;top:3px;gap:2px;padding:0}.wsh:not(.gone):is(:hover,:focus-within) .wsn{padding-right:78px!important}
+.wsh .acts .ib{width:22px;height:22px;border-radius:8px}.wsh .acts{position:absolute;right:3px;top:3px;gap:2px;padding:0}.wsh:not(.gone):is(:hover,:focus-within) .wsn{padding-right:56px!important}
 /* The chats are a section of their own, and fold like a project. */
 .wsh.chh{height:26px;color:var(--dim)}.wsh.chh:not(.sel):hover{background:none}.chh .wfo,.chh .wsn{height:26px}.chh .wsn{font-size:12px;line-height:18px;font-weight:600!important}.chh .swap svg{width:14px;height:14px;margin:1px}.wsh.chh .acts{top:2px}
 .side1 .row[aria-current=true] .ttl{font-weight:600}

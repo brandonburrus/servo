@@ -2,8 +2,8 @@ import type { InitializeConfig } from "mermaid";
 import widths from "../design/geist-widths.json";
 
 /** The colors that tell things apart, in the order of the terminal, as `--s0` to `--s5` of `reading.css` have them. */
-const DARK = { ink: "#e6e4ea", paper: "#0d0f12", line: "#aaa6b2", tones: ["#46a3e3", "#84bd5e", "#eab053", "#a078e1", "#5cb2aa", "#e57c54"] };
-const LIGHT = { ink: "#241f2e", paper: "#fffdf6", line: "#655f66", tones: ["#006dc7", "#2b7c0e", "#a35200", "#6d3be8", "#037d71", "#c23c00"] };
+const DARK = { ink: "#e6e8ea", paper: "#121315", line: "#a2a5a9", tones: ["#46a3e3", "#84bd5e", "#eab053", "#a078e1", "#5cb2aa", "#e57c54"] };
+const LIGHT = { ink: "#26221b", paper: "#fffcf4", line: "#655e52", tones: ["#006dc7", "#2b7c0e", "#a35200", "#6d3be8", "#037d71", "#c23c00"] };
 
 /**
  * How mermaid draws. The colors of lines, boxes, and texts are the variables that `reading.css` sets on `.dia`, so they
@@ -29,5 +29,15 @@ export function lookOf(isLight: boolean): InitializeConfig {
     secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "theme", "themeVariables", "themeCSS", "darkMode", "look", "fontFamily", "altFontFamily", "fontSize", "handDrawnSeed"],
     sequence: { mirrorActors: false, height: 36, width: 110, actorMargin: 60 },
     flowchart: { minNodeWidth: 0, nodeSpacing: 34, rankSpacing: 42, padding: 12 },
+    // As large as they are read well, and no wider than a conversation where that can be said.
+    gantt: { useWidth: 780, barHeight: 24, barGap: 6, leftPadding: 110, rightPadding: 30, fontSize: 12, sectionFontSize: 12 },
+    journey: { width: 130, height: 44, taskMargin: 30, leftMargin: 110 },
+    sankey: { width: 640, height: 320, nodePadding: 18 },
+    xyChart: { width: 620, height: 360 },
+    quadrantChart: { chartWidth: 420, chartHeight: 420 },
+    radar: { width: 320, height: 320 },
+    packet: { bitWidth: 25 },
+    architecture: { iconSize: 56 },
+    treemap: { nodeWidth: 82, nodeHeight: 28 },
   };
 }

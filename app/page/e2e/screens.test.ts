@@ -1,14 +1,12 @@
 import { expect, test } from "vitest";
 import { look, wait } from "./app";
-import { click, isLevel, isUnder, open, page, texts, until } from "./screens";
+import { click, isLevel, isUnder, open, page, texts, until, tab } from "./screens";
 
 /** The screens that no other `screens-*.test.ts` has. A new screen, menu, or dialog gets a line in one of them. */
 
-test("the conversation, in every state", async () => {
-  for (const scene of ["first", "nomodel", "refused", "thought", "working", "files", "agents", "agent-asks", "asking", "question", "failed", "trust", "gfm", "reading", "page", "began", "chat", "woken"]) {
-    await open(`scene=${scene}`);
-    await isLevel(scene);
-  }
+test.each(["first", "nomodel", "refused", "thought", "working", "files", "agents", "agent-asks", "asking", "question", "failed", "trust", "gfm", "reading", "page", "began", "chat", "woken"])("the conversation: %s", async (scene) => {
+  await open(`scene=${scene}`);
+  await isLevel(scene);
 });
 
 test("several questions are answered one after another, and one that waits is opened and closed", async () => {
@@ -30,6 +28,12 @@ test("several questions are answered one after another, and one that waits is op
   await click(".ask .ch", "Leave out");
   await until("the summary says what is missing", () => document.querySelectorAll(".qsum .no").length === 1 && document.querySelector(".ask .ch.go")?.textContent === "Send 2 of 3");
   await isLevel("the summary of the answers");
+  expect(await page.run(() => document.querySelector(".qrow.looks pre")?.textContent ?? "")).toContain("items json");
+  await click(".qrow .tx", "Change");
+  await until("its question is there again", () => document.querySelector(".ask h2")?.textContent === "Which database should the orders go to?");
+  await click(".qts button", "Naming");
+  await click(".ask .ch", "Leave out");
+  await until("the answers are there again", () => document.querySelectorAll(".qrow").length === 3);
 
   await open("scene=later");
   await until("it is closed", () => !!document.querySelector(".qlater"));
@@ -39,6 +43,12 @@ test("several questions are answered one after another, and one that waits is op
   await isLevel("a question that waited");
   await click(".ask .tx", "Later");
   await until("it is closed again", () => !!document.querySelector(".qlater"));
+});
+
+test("each kind of diagram is drawn and fits beside the text", async () => {
+  await open("scene=diagrams");
+  await until("all but the broken one are drawn", () => document.querySelectorAll("[data-dia=drawn] svg[role=img]").length === document.querySelectorAll("[data-dia]").length - 1);
+  expect(await page.run(() => [...document.querySelectorAll(".diap")].filter((it) => it.scrollWidth > it.clientWidth + 1).map((it) => it.textContent!.slice(0, 7)))).toEqual(["Request"]);
 });
 
 test("a question in Markdown has its diagram and what it asks in view, also where there is little room", async () => {
@@ -58,6 +68,19 @@ test("a question in Markdown has its diagram and what it asks in view, also wher
   await open("scene=drawn");
   await until("the preview is a diagram", () => !!document.querySelector(".qpm [data-dia=drawn]"));
   await isLevel("a choice that is drawn");
+  expect(await page.run(() => {
+    const [name, mark] = [".choice .chn>span", ".choice .chn>em"].map((it) => document.querySelector(it)!.getBoundingClientRect());
+    return Math.abs(name!.top + name!.height / 2 - mark!.top - mark!.height / 2);
+  }), "Recommended is on the line of the choice's name").toBeLessThan(2);
+  await page.size(1440, 900);
+  const drawn = await page.run(() => document.querySelector(".qpm svg[role=img]")!.getBoundingClientRect().width);
+  await click('button[aria-label="Show the whole diagram"]');
+  await until("the whole diagram is as large as the window lets it be", () => document.querySelector("dialog .diaw")!.getBoundingClientRect().height > innerHeight * 0.7);
+  expect(await page.run(() => getComputedStyle(document.querySelector("dialog")!).backgroundColor), "it has a ground").not.toBe("rgba(0, 0, 0, 0)");
+  expect(await page.run(() => document.querySelector("dialog svg[role=img]")!.getBoundingClientRect().width)).toBeGreaterThan(drawn);
+  await isLevel("the whole diagram", true);
+  await click('dialog button[aria-label="Close"]');
+  await until("it is closed", () => !document.querySelector("dialog .diaw"));
   await click(".ask .choice", "Begin again");
   await until("the preview is a table", () => !!document.querySelector(".qpm table"));
   await isLevel("a choice with a table");
@@ -172,7 +195,7 @@ test("projects fold: one alone, and all of them with their heading", async () =>
   await isLevel("folded projects");
   // Without sessions between them they stand like any rows.
   const folded = await tops();
-  expect(folded.slice(1).map((it, n) => Math.round(it - folded[n]!))).toEqual(folded.slice(1).map(() => 28));
+  expect(folded.slice(1).map((it, n) => Math.round(it - folded[n]!))).toEqual(folded.slice(1).map(() => 32));
   await click('button[aria-label="Show the projects"]');
   await isLevel("all projects folded");
   expect(await tops()).toEqual([]);
@@ -245,9 +268,7 @@ test("the menu of the item in the menu bar, and the quick window", async () => {
 
 test("the tabs of open files, and the list of all", async () => {
   await open("scene=thought");
-  await click('button[aria-label="Show the side panel"]');
-  await wait(400);
-  await click("aside .segs .sg:nth-of-type(1)");
+  await tab("Files");
   await wait(400);
   await isLevel("one file");
   for (const name of ["Cargo.toml", ".gitignore", "README.md", "src", "src/router.rs", "src/limit.rs", "src/main.rs", "src/auth.rs"]) {
@@ -258,7 +279,7 @@ test("the tabs of open files, and the list of all", async () => {
   await isLevel("a file under the pointer");
   await isUnder('button[aria-label="All open files"]');
   await isUnder('aside button[aria-label="More"]');
-  await click("aside .segs .sg", "Changes");
+  await tab("Changes");
   await isUnder("aside .lh .tx[aria-expanded]", "left");
 });
 
@@ -335,17 +356,23 @@ test("what waits for the owner, over the field and at the bottom of a new sessio
 
 test("a plan is read, put aside, sent back, and followed", async () => {
   await open("scene=plan");
-  await until("its tasks are under the title", () => document.querySelectorAll(".plan-text .tasks .tk").length === 9);
+  await until("it has a tab", () => document.querySelector(".panel .tabs .sg.on .nm")?.textContent === "Plan" && document.querySelector(".plan-chip[data-on=true]")?.textContent === "PlanNeeds you");
+  await until("its first tasks are under the title", () => document.querySelectorAll(".plan-text .tasks .tk").length === 7 && document.querySelector(".plan-rest")?.textContent === "Show 2 more");
   await isLevel("a plan to review");
   await page.run(() => document.querySelector(".plan-text button.a")!.scrollIntoView({ block: "center" }));
   await wait(200);
   await click(".plan-text button.a", "measurements");
-  await until("the link leads to the other part", () => document.querySelector(".segs .sg.on")?.textContent === "timings.md");
+  await until("the link leads to the other part", () => document.querySelector(".plan-top .tmt.on .cut")?.textContent === "timings.md");
   await isLevel("a file of a plan");
-  await click(".segs .sg", "startup.png");
+  await click(".plan-top .tbn", "startup.png");
   await until("the picture is there", () => (document.querySelector<HTMLImageElement>(".plan-picture img")?.naturalWidth ?? 0) > 0);
   await isLevel("a picture of a plan");
-  await click(".segs .sg", "Tasks");
+  await click(".plan-top .tbn", "Plan");
+  // The part is where it was left, at the link.
+  await page.run(() => document.querySelector(".plan-rest")!.scrollIntoView({ block: "center" }));
+  await wait(200);
+  await click(".plan-rest");
+  await until("all tasks are there", () => document.querySelector(".plan-top .tmt.on .cut")?.textContent === "Tasks" && document.querySelectorAll(".plan-text .tk").length === 9);
   await click(".plan-arrow");
   await until("the other ways are open", () => document.querySelectorAll(".plan-ways.on .plan-way").length === 2);
   await isLevel("the other ways to approve", true);
@@ -353,28 +380,114 @@ test("a plan is read, put aside, sent back, and followed", async () => {
   await click(".plan-acts .ch", "Send back with notes");
   await until("it asks what to change", () => document.activeElement === document.querySelector(".plan-foot textarea") && document.querySelector<HTMLTextAreaElement>(".plan-foot textarea")!.placeholder === "What should Servo change?");
   await page.type("Keep the old files for a month");
-  await until("the answer says that there are notes", () => document.querySelector(".plan-acts .ch.go")?.textContent === "Approve with notes");
+  await until("the answer says that there are notes", () => document.querySelector(".plan-acts .pbn.go")?.textContent === "Approve with notes");
+  await page.size(1120, 860);
+  await isLevel("a plan where the side panel is narrow");
   await page.size(700, 860);
+  await until("it is over the conversation", () => !!document.querySelector(".plan-over .plan-page") && document.querySelector<HTMLTextAreaElement>(".plan-over textarea")!.value !== "");
   await isLevel("a plan in a narrow window");
   await page.size(1440, 900);
-  await click(".plan-top .tx");
-  await until("it waits above the field", () => !document.querySelector(".plan-page") && document.querySelector(".qlater strong")?.textContent === "A plan is ready");
+  await click(".panel .cvx");
+  await until("it is put aside", () => !document.querySelector(".plan-page") && !!document.querySelector(".plan-chip[data-on=true] .dot"));
   await isLevel("a plan that waits");
 
+  await open("scene=plan");
+  await click(".plan-acts .ch", "Send back with notes");
+  await page.type("Keep the old files for a month");
+  await click(".plan-acts .ch", "Send back with notes");
+  await until("the plan can still be read", () => document.querySelector(".plan-chip")?.textContent === "Planning" && !!document.querySelector(".plan-text .md") && !document.querySelector(".plan-foot"));
+  await until("the notes went with the answer", () => document.querySelector("main .mdin")?.textContent === "");
+  await isLevel("a plan that Servo changes");
+
   await open("scene=plan-changes");
-  await until("what changed is marked", () => document.querySelectorAll(".plan-change").length === 2 && document.querySelectorAll(".tk em.is-new").length === 1);
+  await until("what changed is marked", () => document.querySelectorAll(".plan-change").length === 2 && /^Show \d more, 2 new/.test(document.querySelector(".plan-rest")?.textContent ?? ""));
   await isLevel("a changed plan");
 
   await open("scene=plan-works");
-  await until("the next task is named", () => document.querySelector(".plh strong")?.textContent === "Next: Read from SQLite");
+  await until("it says how far it is", () => document.querySelector(".plan-chip[data-on=true]")?.textContent === "Plan4 of 7, 1 failed");
   await isLevel("a plan at work");
-  await click(".plh");
-  await until("all tasks are there", () => document.querySelectorAll(".pll .tk").length === 9);
-  await isLevel("the tasks of a plan at work");
-  await click(".plo .tx");
-  await until("the plan can be read", () => !!document.querySelector(".plan-page") && !document.querySelector(".plan-arrow"));
+  await click("button.plq");
+  await until("the notes are shown", () => document.querySelector(".grow.on .plb")?.textContent === "Keep the old files for a month.");
+  await click(".plan-chip");
+  await until("the plan can be read", () => !!document.querySelector(".plan-text .md") && document.querySelectorAll(".plan-text .tk").length === 7 && !document.querySelector(".plan-foot"));
+  await until("only what is done is struck through", () => document.querySelectorAll(".plan-text .tk del").length === 5 && !document.querySelector(".plan-text .tkm.failed + span del"));
   await isLevel("a plan at work to read");
   await open("scene=plan-over");
-  await until("it says so", () => document.querySelector(".plq:last-of-type")?.textContent?.startsWith("Plan completed") === true && !document.querySelector(".plc"));
+  await until("it says so", () => document.querySelector(".plq:last-of-type")?.textContent?.startsWith("Plan completed") === true && !document.querySelector(".plan-chip[data-on=true]"));
   await isLevel("a plan that is completed");
+});
+
+test("the sessions that call the owner: three cards, and how many more there are", async () => {
+  const cards = () => page.run(() => [...document.querySelectorAll(".needs")].map((it) => /is-(\w+)/.exec(it.className)![1]!).sort().join());
+  await page.size(1440, 1400);
+  await open("scene=thought&github=servo&calls=question,plan,warning,error");
+  expect(await cards()).toBe("permission,plan,question");
+  await isLevel("three cards");
+  await click("nav button", "Show 3 more");
+  await until("all are there", () => document.querySelectorAll(".needs .as button").length === 4);
+  expect(await cards()).toBe("error,error,permission,plan,question,warning");
+  await isLevel("all cards");
+  await click(".needs.is-warning .nm");
+  await until("the pull request is there", () => !!document.querySelector<HTMLElement>("aside")?.innerText.includes("Read the settings once a minute"));
+  await click("nav button", "Show fewer");
+  await until("three are left", () => document.querySelectorAll(".needs").length === 3);
+  await page.size(1440, 900);
+});
+
+test("the conversation slides with the sidebar and the side panel, in line with the message field", async () => {
+  await page.size(1440, 900);
+  await open("scene=thought");
+  await until("the panel is there", () => !!document.querySelector('aside button[aria-label="Hide the side panel"]'));
+  await wait(500);
+  for (const name of ["Hide the sidebar", "Show the sidebar", "Hide the side panel", "Show the side panel"]) {
+    const ways = await page.run(async (name: string) => {
+      const left = (css: string) => document.querySelector(css)!.getBoundingClientRect().left;
+      // Each one is held and put to the same moments, so a slow machine measures the same.
+      const held: Animation[] = [];
+      const { animate } = Element.prototype;
+      Element.prototype.animate = function (...how) {
+        const it = animate.apply(this, how);
+        it.pause();
+        held.push(it);
+        return it;
+      };
+      [...document.querySelectorAll<HTMLElement>(`button[aria-label="${name}"]`)].find((it) => it.checkVisibility())!.click();
+      for (let n = 0; n < 3; n++) await new Promise(requestAnimationFrame);
+      Element.prototype.animate = animate;
+      const all = [0, 70, 140, 210, 279].map((time): [text: number, field: number] => {
+        for (const it of held) it.currentTime = time;
+        return [left(".read>.col"), left(".dock>.col")];
+      });
+      for (const it of held) it.finish();
+      await new Promise((done) => setTimeout(done, 400));
+      return all;
+    }, name);
+    // It is on its way, and not simply there.
+    expect(new Set(ways.map(([text]) => Math.round(text))).size, name).toBeGreaterThan(1);
+    for (const [text, field] of ways) expect(Math.abs(text - field), name).toBeLessThan(2);
+  }
+});
+
+test("in full screen the sidebar's button is over the icon of the search, also while the sidebar is hidden", async () => {
+  const middle = (name: string) => page.run((name: string) => {
+    const it = [...document.querySelectorAll(`button[aria-label="${name}"]`)].find((it) => it.checkVisibility())!.querySelector("svg")!.getBoundingClientRect();
+    return it.left + it.width / 2;
+  }, name);
+  await page.size(1440, 900);
+  for (const zoom of ["1", "1.5"]) {
+    await open("scene=thought");
+    await page.run((zoom: string) => {
+      const all = document.querySelector<HTMLElement>(".sv")!;
+      all.style.setProperty("--zoom", zoom);
+      (window as unknown as { fill: (isFull: boolean) => void }).fill(true);
+    }, zoom);
+    await wait(300);
+    const search = await middle("Search");
+    expect(Math.abs((await middle("Hide the sidebar")) - search), zoom).toBeLessThan(1);
+    await click('button[aria-label="Hide the sidebar"]');
+    await wait(600);
+    expect(Math.abs((await middle("Show the sidebar")) - search), zoom).toBeLessThan(1);
+    await click('button[aria-label="Show the sidebar"]');
+    await wait(600);
+  }
 });

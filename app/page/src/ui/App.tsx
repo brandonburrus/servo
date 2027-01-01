@@ -263,7 +263,7 @@ export function App({ desk, place, looks, shellAnswered }: {
           <div className="base" aria-hidden style={{ position: "absolute", inset: 0 }} />
           {isStarting ? (
             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}><StartPage start={desk.first!} server={server} isShellSilent={!shellAnswered()} newProject={() => place.projects(true)} /></div>
-          ) : desk.isLoading ? <Starting desk={desk} hasSide={hasSide} /> : (
+          ) : desk.isLoading ? <Starting /> : (
             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}>
               <div className={`slot side ${hasSide ? "" : "shut"}`} style={{ flex: "none", position: "relative", zIndex: 2 }}>
                 <Sidebar desk={desk} place={place} hide={() => showSide(false)} search={() => setFinding(true)} />
@@ -482,7 +482,7 @@ function Header({ desk, place, hasSide, show, showPanel }: {
       {showPanel && (
         <span className="glass cap topanel">
           {at && <NewBrowser at={at} />}
-          <button type="button" className="ib" aria-label="Show the side panel" title="Show the side panel" onClick={showPanel}><Icon of="PANEL" /></button>
+          <button type="button" className="ib" aria-label="Show the side panel" title="Show the side panel" onPointerEnter={() => at?.readsAhead()} onClick={showPanel}><Icon of="PANEL" /></button>
         </span>
       )}
     </header>

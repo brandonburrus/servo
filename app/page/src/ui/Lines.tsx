@@ -1,6 +1,6 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Diff, type Fold, type Line, type Picked, type Row, blockAt, cutOf, excerptOf, isPicked, reach, wordAt } from "../model/diff";
-import type { Colored } from "../model/colors";
+import { type Colored, inked } from "../model/colors";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { FindInFile } from "../model/find-in-file";
@@ -11,6 +11,7 @@ import { Beside } from "./PickedBar";
 
 /** The height of a row, as `.ln` has it. All are the same, so that only those near the view are drawn. */
 const HEIGHT = 21;
+/** What is free above and below the rows. In the side panel the first one stands right under the name of the file. */
 const EDGE = 10;
 /** For what can't be searched. */
 const NOWHERE = new FindInFile();
@@ -69,7 +70,7 @@ const LineView = memo(function LineView({ row, diff, column, isOn, isNew, from, 
       <button type="button" className="n" aria-label={`Select line ${n}`} aria-pressed={isOn}>{n}</button>
       <span className="k">{kind === "a" ? "+" : kind === "d" ? "−" : ""}</span>
       <span data-words style={{ whiteSpace: "pre", tabSize: 4 }}>
-        {selected(diff.colorsOf(line), from, to).map((it, at) => <span key={at} className={it.isOn ? "sl" : undefined} style={it.color ? { color: `var(${it.color})` } : {}}>{it.text}</span>)}
+        {selected(diff.colorsOf(line), from, to).map((it, at) => <span key={at} className={it.isOn ? "sl" : undefined} style={inked(it.color)}>{it.text}</span>)}
         {to === Infinity && <span className="sl"> </span>}
       </span>
     </div>
@@ -179,6 +180,7 @@ export function Lines({ diff, columns, picked = null, pick, most, label, marked,
   /** How high it gets, when it does not fill what it is in. */
   most?: number; label: string; children?: React.ReactNode;
 }) {
+  const above = most ? EDGE : 0;
   const box = useRef<HTMLDivElement>(null);
   const { isOpen: isSought } = useStore(find);
   const room = isSought ? ROOM : 0;
@@ -233,11 +235,11 @@ export function Lines({ diff, columns, picked = null, pick, most, label, marked,
       });
     }),
     at: (it) => it.row,
-    top: () => spaces.rowAt(box.current!.scrollTop - ROOM - EDGE),
+    top: () => spaces.rowAt(box.current!.scrollTop - ROOM - above),
     mark: (_, at) => void (now.current = at),
     show: (hit) => {
       const it = box.current!;
-      const y = ROOM + EDGE + spaces.topOf(hit.row);
+      const y = ROOM + above + spaces.topOf(hit.row);
       if (y < it.scrollTop + ROOM + 8 || y + HEIGHT > it.scrollTop + it.clientHeight - 24) it.scrollTop = y - it.clientHeight / 3;
       see();
       requestAnimationFrame(() => {
@@ -263,7 +265,7 @@ export function Lines({ diff, columns, picked = null, pick, most, label, marked,
     const it = box.current!;
     const view = it.getBoundingClientRect();
     const inside = Math.min(Math.max(y, view.top + 1), view.bottom - 1);
-    const index = spaces.rowAt(inside - view.top + it.scrollTop - EDGE - room);
+    const index = spaces.rowAt(inside - view.top + it.scrollTop - above - room);
     let at = Math.min(Math.max(index, 0), rows.length - 1);
     const row = rows[at];
     let line = row ? lineOf(row, side) : null;
@@ -403,16 +405,16 @@ export function Lines({ diff, columns, picked = null, pick, most, label, marked,
   return (
     <div
       ref={box} className={`paper scroll ${isSought ? "fnr" : ""}`} {...(find === NOWHERE ? {} : { "data-sought": "" })} role="group" aria-label={label} onScroll={see}
-      style={{ ...(most ? { maxHeight: most } : { flex: 1, minHeight: 0 }), borderRadius: most ? 12 : "var(--inner)", overflowX: "hidden", overflowY: "auto" }}
+      style={{ ...(most ? { maxHeight: most, borderRadius: 12 } : { flex: 1, minHeight: 0 }), overflowX: "hidden", overflowY: "auto" }}
       {...(pick ? { onMouseDown: down, onClick: press } : {})}
     >
-      <div style={{ position: "relative", display: "flex", minHeight: "100%", boxSizing: "border-box", height: spaces.topOf(rows.length) + 2 * EDGE + (children ? 44 : 0) }}>
+      <div style={{ position: "relative", display: "flex", minHeight: "100%", boxSizing: "border-box", height: spaces.topOf(rows.length) + above + EDGE + (children ? 44 : 0) }}>
         {(columns === 1 ? [null] : SIDES).map((side, n) => (
           <div
             key={side ?? ""} ref={(it) => void (halves.current[n] = it)} className={`scroll half ${side ?? ""}`}
             {...(side ? { "data-side": side, onScroll: follow } : {})}
           >
-            <div className="ln" style={{ display: "block", padding: `${EDGE + spaces.topOf(near.from)}px 0 0`, minWidth: `max(100%, calc(${diff.longest}ch + ${BESIDE}px))`, width: "min-content" }}>
+            <div className="ln" style={{ display: "block", padding: `${above + spaces.topOf(near.from)}px 0 0`, minWidth: `max(100%, calc(${diff.longest}ch + ${BESIDE}px))`, width: "min-content" }}>
               {own.map((row, at) => {
                 const line = lineOf(row, side);
                 const cut = line && cutOf(line, picked, side);
@@ -433,7 +435,7 @@ export function Lines({ diff, columns, picked = null, pick, most, label, marked,
           </div>
         ))}
         {children && last >= 0 && (
-          <Beside isHidden={isDragging} left={picked?.side === "after" ? "50%" : 0} top={EDGE + spaces.topOf(first < 0 ? last : first)} bottom={EDGE + spaces.topOf(last) + HEIGHT}>{children}</Beside>
+          <Beside isHidden={isDragging} left={picked?.side === "after" ? "50%" : 0} top={above + spaces.topOf(first < 0 ? last : first)} bottom={above + spaces.topOf(last) + HEIGHT}>{children}</Beside>
         )}
       </div>
     </div>

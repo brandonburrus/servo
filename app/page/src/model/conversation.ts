@@ -10,6 +10,7 @@ import { type Steps, answered, begun, inWords, wordsIn } from "./steps";
 import { Canvases } from "./canvases";
 import { Changes, withoutSession } from "./changes";
 import type { Desk, Handoff } from "./desk";
+import { CommandEdits, callsIn } from "./command-edits";
 import { FlowRun } from "./flow-run";
 import { Files, isElsewhere, plainPath } from "./files";
 import { Find } from "./find";
@@ -91,10 +92,14 @@ interface Chosen {
 }
 
 /** The parts of the side panel, in their order. The pages of widgets come after them. */
-export const TABS = ["Files", "Changes", "Terminal", "Browser", "Agents", "Workflow", "Pull requests"] as const;
+export const TABS = ["Files", "Changes", "Terminal", "Browser", "Agents", "Workflow", "Plan", "Pull requests"] as const;
+export type Part = (typeof TABS)[number];
+/** The one that is always there. */
+export const LASTING: Part = "Files";
+const isPart = (tab: Tab): tab is Part => (TABS as readonly string[]).includes(tab);
 const WIDGET = "widget:";
 const CANVAS = "canvas:";
-export type Tab = (typeof TABS)[number] | `${typeof WIDGET | typeof CANVAS}${string}`;
+export type Tab = Part | `${typeof WIDGET | typeof CANVAS}${string}`;
 /** The tab with the page of the widget `name`, and the widget of a tab that is one. */
 export const tabOf = (name: string): Tab => `${WIDGET}${name}`;
 /** The tab of the canvas `name`, and the canvas of a tab that is one. */
@@ -129,11 +134,23 @@ export class Conversation extends Store {
   private typed = new Map<Servo.QuestionId, string>();
   /** The plan that is written, waits, or is worked on. */
   plan: Servo.PlanFacts | null = null;
-  isPlanOpen = false;
-  /** The plan that waits for the owner's answer, and whether they are reading it. */
+  /** One that was completed while it was in view. It stays there until the owner closes it. */
+  planOver: Servo.PlanFacts | null = null;
+  /** The plan that waits for the owner's answer. */
   review: Review | null = null;
-  isReviewing = false;
-  /** Whether the owner asked for the next one, which then opens over what they typed too. */
+  /** The plan as it was before the owner sent it back, to read while the next one is written. */
+  planSent: Review | null = null;
+  /** The plan that is worked on, to read. How its tasks stand is in `plan`. */
+  planRead: Review | null = null;
+  /** The plan that `planRead` is the text of, or was asked for. It is asked for once, also when that fails. */
+  private readOf: string | null = null;
+  /** Whether the app itself asks for that text now. */
+  private isGettingPlan = false;
+  /** The side panel as it was before the plan. */
+  private beforePlan: { panel: boolean | null; tab: Tab | null } | null = null;
+  /** The plan that there was last, which can be over. */
+  private lastPlan: Pick<Servo.PlanFacts, "id" | "title"> | null = null;
+  /** Whether the owner asked for the next one, which then opens also while they type. */
   private wantsReview = false;
   queue: Servo.QueuedInput[] = [];
   unsent: Servo.UnsentInput[] = [];
@@ -147,6 +164,12 @@ export class Conversation extends Store {
   hasSilentReviewer = false;
   /** The mode that it starts in when the owner chooses none. */
   usualMode: Servo.PermissionMode | null = null;
+  /** Whether Servo has said so, or could not. */
+  private hasUsual = false;
+  /** Its mode is not known yet, and will be in a moment. */
+  get isModeComing() {
+    return !this.now.mode && (this.isNew ? !this.hasUsual : this.stage.is === "opening");
+  }
   context: Servo.ContextUse | null = null;
   spending: Servo.SpendingTotals | null = null;
   /** What a message does during a turn when nothing else is said. */
@@ -161,6 +184,21 @@ export class Conversation extends Store {
   readonly changes = new Changes({
     ask: (method, params) => (this.isNew ? withoutSession(this.server, this.cwd, method, params) as Promise<never> : this.inSession.ask(method, params)),
   });
+  /** What its commands changed. A session that is only looked at is not started for it. */
+  readonly commandEdits = new CommandEdits({
+    ask: async (method, params) => {
+      // Not by `open`, which would count as the owner doing something with the session.
+      if (this.handle) return this.server.askIn(this.handle, method, params);
+      const id = this.session!;
+      if (method === "changes.commands") return this.server.ask("sessions.changes", { id, ...(params as Servo.ReadCommandChanges) }) as Promise<never>;
+      const { set, around } = params as Servo.ReadFileChanges;
+      return this.server.ask("sessions.file_changes", { id, file: set.files[0]!, around }) as Promise<never>;
+    },
+  }, (sets) => this.transcript.learns(sets));
+  /** A chat has no files, and what an agent did belongs to the command that started it. */
+  private seesEdits(blocks: readonly Servo.Block[]) {
+    if (!this.isChat && !this.inside && this.session) this.commandEdits.look(callsIn(blocks));
+  }
   readonly branches = new Branches((method, params) => this.server.ask(method, params as Servo.ListBranches & Servo.SwitchBranch), () => (this.isChat ? null : this.cwd));
   readonly files: Files;
   /** What the model and the owner browse beside it, in an app that can. A chat has none. */
@@ -207,6 +245,8 @@ export class Conversation extends Store {
   /** What the side panel shows, once the owner or a command said so. */
   private tab: Tab | null = null;
   private hasChanged = false;
+  /** Something ran, and whether it changed files is asked once the panel shows something else. */
+  private owesLook = false;
   private looksForChanges: ReturnType<typeof setTimeout> | null = null;
   /** The dialog that puts files back, while it is open. */
   undo: Undo | null = null;
@@ -237,7 +277,14 @@ export class Conversation extends Store {
       return { id: next.session!, cwd: next.cwd };
     },
     wentTo: () => this.goesOnIn?.slash ?? null,
-    showsPage: (command) => {
+    showsPage: (command, { title, content }) => {
+      if (content.type === "review") {
+        this.planRead = new Review(title, content.review, null);
+        // The owner can have gone elsewhere while the app read it by itself.
+        if (!this.isGettingPlan) this.toPlan();
+        this.changed();
+        return true;
+      }
       const name = this.widgets.openedBy(command);
       if (name !== null) this.showPanel(true, tabOf(name));
       return name !== null;
@@ -546,8 +593,9 @@ export class Conversation extends Store {
 
   private show(blocks: Servo.Block[], older: boolean, waiting?: Servo.Block[], plan?: Servo.PlanFacts | null) {
     blocks.forEach(this.arrives);
-    this.plan = plan ?? null;
+    this.plans(plan ?? null);
     this.transcript.show(blocks, older, waiting);
+    this.seesEdits(blocks);
     this.isLoaded = true;
     this.isComing = false;
     this.read();
@@ -576,23 +624,98 @@ export class Conversation extends Store {
     this.changed();
   }
 
-  /** Take the plan that waits by now. It opens by itself, unless that would cover what the owner types. */
+  /** Take the plan that waits by now. It opens by itself, unless the owner types. */
   private reviews(block: Reviewed | undefined) {
     const was = this.review;
     if (was?.question === block?.question_id) return;
     this.review = block ? new Review(block.page!.about, block.page!.review!, block.question_id) : null;
-    this.isReviewing = !!block && (this.wantsReview || !this.draft.trim());
-    if (block) this.wantsReview = false;
-    // Somebody else answered it, or it is not asked any more.
-    if (was && !was.isOver && was.unsaved) this.write([this.draft, was.unsaved].filter(Boolean).join("\n\n"), "undone");
-  }
-  /** Show the plan. One that was put aside is asked about again, and one that is worked on has a page. */
-  opensPlan() {
-    if (this.review && !this.review.isOver) this.isReviewing = true;
-    else if (this.plan) {
-      this.wantsReview = this.plan.state === "waiting";
-      void this.slash.run("plan");
+    if (block) {
+      this.forgetsPlan();
+      this.chosenTabs.delete("Plan");
+      if (this.wantsReview || !this.draft.trim()) this.toPlan();
+      this.wantsReview = false;
     }
+    this.planSent = was && !block ? was.toRead() : null;
+    // Somebody else answered it, or it is not asked any more. What the owner answers now has its notes with it.
+    if (was && !was.isOver && !was.isBusy) this.savesNotes(was);
+    if (!this.hasTab("Plan")) this.leavesPlanTab();
+  }
+  /** Take how the plan stands by now. */
+  private plans(plan: Servo.PlanFacts | null) {
+    const state = plan?.state ?? "";
+    const isSeen = this.isPlanInFront;
+    const last = this.lastPlan;
+    if (plan) {
+      this.lastPlan = { id: plan.id, title: plan.title };
+      if (last && last.id !== plan.id) {
+        this.chosenTabs.delete("Plan");
+        this.planSent = null;
+      }
+      if (last && (last.id !== plan.id || last.title !== plan.title)) this.forgetsPlan();
+    }
+    this.plan = ["planning", "waiting", "working"].includes(state) ? plan : null;
+    this.planOver = state === "completed" && isSeen ? plan : null;
+    if (!this.hasTab("Plan")) this.leavesPlanTab();
+  }
+  private forgetsPlan() {
+    this.planRead = null;
+    this.readOf = null;
+  }
+  /** Whether the side panel shows the plan, or would if it had room. */
+  get isPlanInFront() {
+    return this.isPanelOpen && this.panelTab === "Plan";
+  }
+  /** Whether the owner is asked about the plan in front of them. */
+  get isReviewing() {
+    return !!this.review && !this.review.isOver && this.isPlanInFront;
+  }
+  private toPlan() {
+    if (!this.isPlanInFront) this.beforePlan = { panel: this.panel, tab: this.tab };
+    this.showPanel(true, "Plan");
+  }
+  /** Have the side panel as it was before the plan, unless the owner went on to something else in it. */
+  private leavesPlanTab() {
+    const before = this.beforePlan;
+    this.beforePlan = null;
+    if (this.tab !== "Plan") return;
+    this.tab = before?.tab ?? null;
+    // One that the owner hid meanwhile stays hidden.
+    if (before && this.panel !== false) this.panel = before.panel;
+  }
+  /** Show the plan. One that was put aside is asked about again. */
+  opensPlan() {
+    this.toPlan();
+    if (this.review && !this.review.isOver) return;
+    if (this.plan?.state === "waiting") {
+      this.wantsReview = true;
+      void this.slash.run("plan");
+    } else {
+      // One that couldn't be read is asked for again when the owner opens it.
+      if (!this.planRead) this.readOf = null;
+      this.readsPlan();
+    }
+  }
+  /** Get the text of the plan that is worked on. */
+  readsPlan() {
+    const { plan } = this;
+    if (plan?.state !== "working" || this.planRead || this.isGettingPlan || this.slash.running) return;
+    const of = `${plan.id} ${plan.title}`;
+    if (this.readOf === of) return;
+    this.readOf = of;
+    this.isGettingPlan = true;
+    void this.slash.run("plan").finally(() => (this.isGettingPlan = false));
+  }
+  /** Close the tab of the plan. One that waits for an answer is put aside with the notes that there are. */
+  closesPlan() {
+    const { review } = this;
+    if (review?.isBusy && !review.isOver) return;
+    if (review && !review.isOver) {
+      this.settlesPlan(null);
+      if (!review.isOver) return;
+    }
+    this.leavesPlanTab();
+    this.closesTab("Plan");
+    this.planOver = null;
     this.changed();
   }
   /** A picture that a plan shows. It is read from the copy that Servo made for the review. */
@@ -602,10 +725,6 @@ export class Conversation extends Store {
     if (at < 1) throw new Problem("No part of the plan has this name");
     const { root } = await this.server.ask("folders.open", { path: found!.path.slice(0, at) });
     return this.server.ask("files.read", { root, path: found!.path.slice(at + 1) });
-  }
-  foldsPlan() {
-    this.isPlanOpen = !this.isPlanOpen;
-    this.changed();
   }
   /** Answer the plan with the choice `answer`, or put it aside with the notes that there are. */
   settlesPlan(answer: Servo.ReviewChoice | null) {
@@ -618,7 +737,12 @@ export class Conversation extends Store {
     this.server.callIn(this.handle, "answer", { question_id: review.question!, reply: { reviewed: review.reply(answer?.id ?? null) } }, (it) => {
       if (it instanceof Problem) {
         // Somebody else was first, and the plan says so by going.
-        if (it.code === "invalid") return;
+        if (it.code === "invalid" || this.review !== review) {
+          this.savesNotes(review);
+          this.leavesPlan(review);
+          if (it.code !== "invalid") this.fail(it);
+          return;
+        }
         review.isOver = false;
         review.fails(it.message);
         if (!answer) this.fail(it);
@@ -629,9 +753,12 @@ export class Conversation extends Store {
       if (then) this.run(then[1]!, then[2]!);
     });
   }
+  /** Notes that nobody got go on in the message field. */
+  private savesNotes({ unsaved }: Review) {
+    if (unsaved) this.write([this.draft, unsaved].filter(Boolean).join("\n\n"), "undone");
+  }
   private leavesPlan(review: Review) {
     review.isOver = true;
-    if (this.review === review) this.isReviewing = false;
     this.changed();
   }
 
@@ -663,6 +790,10 @@ export class Conversation extends Store {
     if (draft) this.write([draft, this.draft].filter(Boolean).join("\n\n"), "undone");
   }
 
+  private putOlder(blocks: Servo.Block[], hasMore: boolean) {
+    this.transcript.putOlder(blocks, hasMore);
+    this.seesEdits(blocks);
+  }
   /** Load the blocks before the first one. */
   loadOlder() {
     const first = this.transcript.oldest;
@@ -671,7 +802,7 @@ export class Conversation extends Store {
       this.isLoadingOlder = false;
       // Another page may have come instead, after the session was opened.
       if (!(it instanceof Problem) && this.transcript.oldest === first)
-        this.transcript.putOlder(it.blocks, !!it.older);
+        this.putOlder(it.blocks, !!it.older);
       this.changed();
     };
     this.isLoadingOlder = true;
@@ -702,7 +833,7 @@ export class Conversation extends Store {
             this.fail(it);
             return done();
           }
-          if (this.transcript.oldest === first) this.transcript.putOlder(it.blocks, !!it.older && it.blocks.length > 0);
+          if (this.transcript.oldest === first) this.putOlder(it.blocks, !!it.older && it.blocks.length > 0);
           next();
         }, PAGE);
       };
@@ -1090,6 +1221,7 @@ export class Conversation extends Store {
         const block = params as Servo.Block;
         this.arrives(block);
         this.transcript.put(block);
+        this.seesEdits([block]);
         this.read();
         if (block.state === "done" && ASKS_AFTER.has(block.kind)) this.refresh();
         if (block.state === "done" && WRITES.has(block.kind)) this.filesChanged();
@@ -1101,7 +1233,7 @@ export class Conversation extends Store {
         return this.read();
       case "view.plan": {
         const plan = params as Servo.PlanFacts;
-        this.plan = ["planning", "waiting", "working"].includes(plan.state ?? "") ? plan : null;
+        this.plans(plan);
         return this.changed();
       }
       case "view.queue": {
@@ -1178,6 +1310,7 @@ export class Conversation extends Store {
       const was = this.isWorking;
       const flow = JSON.stringify(this.activity?.workflow ?? null);
       this.activity = state.activity;
+      if (!this.isWorking) this.transcript.rests();
       if (flow !== JSON.stringify(state.activity.workflow ?? null)) this.flow.touch();
       if (was !== this.isWorking) this.read();
       if (was && !this.isWorking) {
@@ -1222,7 +1355,7 @@ export class Conversation extends Store {
   }
   /** Whether there is anything to show beside it. A chat has no files, but it can have agents, a workflow, a canvas, or the page of a widget. */
   get hasPanel() {
-    return !this.isChat || this.hasTab("Agents") || this.hasTab("Workflow") || this.widgets.tabs.length > 0 || this.canvases.open.length > 0;
+    return !this.isChat || this.hasTab("Agents") || this.hasTab("Workflow") || this.hasTab("Plan") || this.widgets.tabs.length > 0 || this.canvases.open.length > 0;
   }
   /** Whether the side panel can show `tab` here. */
   hasTab(tab: Tab): boolean {
@@ -1233,11 +1366,53 @@ export class Conversation extends Store {
     switch (tab) {
       case "Agents": return !this.isChat || this.agents.length > 0;
       case "Workflow": return this.hasFlow;
+      case "Plan": return !!(this.review ?? this.plan ?? this.planOver);
       case "Browser": return !!this.browser;
       case "Terminal": return !!this.terminals;
       case "Pull requests": return this.repository.isShown;
       default: return !this.isChat;
     }
+  }
+  /** The parts that the owner opened with the `+` or a click, and those they closed. Any other comes by itself. */
+  private readonly chosenTabs = new Map<Part, boolean>();
+  /** Whether there is something to see in `tab` that nobody asked for. */
+  private comesItself(tab: Part): boolean {
+    switch (tab) {
+      // What is not committed before the first message is not the session's.
+      case "Changes": return !this.isNew && (this.hasChanged || (this.changes.view.kind === "session" && !!this.changes.set?.files.length));
+      case "Terminal": return !!this.terminals?.all.length;
+      case "Browser": return this.hasNewBrowser || !!this.browser?.leaves.length;
+      case "Agents": return this.agents.length > 0;
+      case "Pull requests": return this.pull !== null;
+      default: return true;
+    }
+  }
+  /** The parts that have a tab now. The one in front always does. */
+  get openTabs(): Part[] {
+    return TABS.filter((it) => this.hasTab(it) && (it === this.panelTab || (this.chosenTabs.get(it) ?? this.comesItself(it))));
+  }
+  /** Those that the `+` offers. */
+  get closedTabs(): Part[] {
+    const open = this.openTabs;
+    return TABS.filter((it) => this.hasTab(it) && !open.includes(it));
+  }
+  /** Take the tab away, and nothing that is in it. The one before it comes to the front in its place. */
+  closeTab(tab: Part) {
+    if (tab === LASTING) return;
+    if (tab === "Plan") return this.closesPlan();
+    this.closesTab(tab);
+    this.changed();
+  }
+  private closesTab(tab: Part) {
+    const open = this.openTabs;
+    if (this.panelTab === tab) this.tab = open[open.indexOf(tab) - 1] ?? open.find((it) => it !== tab) ?? null;
+    this.chosenTabs.set(tab, false);
+  }
+  /** Read what the panel can show before it is asked for. That starts no session, and asks GitHub at most once a minute. */
+  readsAhead() {
+    if (this.isChat || this.inside) return;
+    this.files.ahead();
+    this.repository.ahead(this.pulls.at(this.pull));
   }
   /** What the panel shows: what was chosen here last, and the files before that. */
   get panelTab(): Tab {
@@ -1253,18 +1428,27 @@ export class Conversation extends Store {
     if (is && !this.hasTab(tab ?? this.panelTab) && this.isChat) return;
     this.panel = is;
     this.tab = tab ?? this.tab;
+    if (is && tab && isPart(tab)) this.chosenTabs.set(tab, true);
     if (is && tab === "Terminal") this.terminals?.opened();
+    if (is && this.owesLook && this.looksForChanges === null && this.panelTab !== "Files" && this.panelTab !== "Changes") this.looksAtChanges();
     this.changed();
+  }
+  /** Show a file in the panel, among all that the session changed. */
+  showChanged(path: string) {
+    this.changes.seek(path);
+    this.showPanel(true, "Changes");
   }
   /** It has no side panel until there is a reason for one again. */
   shutPanel() {
     this.panel = null;
-    this.hasChanged = false;
+    this.hasChanged = this.owesLook = false;
     this.changed();
   }
   /** The model opened its first page, or needs the owner in one. Only for that the browser opens by itself. */
   private showsBrowser(isUrgent: boolean) {
     if (isUrgent) return this.showPanel(true, "Browser");
+    // It is something new, also for somebody who closed the tab before.
+    this.chosenTabs.delete("Browser");
     this.browserSince = this.transcript.newest ?? 0;
     this.hasNewBrowser = !this.isPanelOpen || this.panelTab !== "Browser";
     this.changed();
@@ -1310,7 +1494,14 @@ export class Conversation extends Store {
     this.changes.touch();
     this.files.touch();
     this.seeksWork();
-    if (this.panel !== null || this.hasChanged || this.looksForChanges !== null) return;
+    // Somebody who closed the panel needs to know nothing, and who looks at the files in it is told by them.
+    const isSeen = this.isPanelOpen && this.changes.view.kind === "session" && (this.panelTab === "Files" || this.panelTab === "Changes");
+    if (this.hasChanged || this.looksForChanges !== null) return;
+    this.owesLook = this.panel === false || isSeen;
+    if (!this.owesLook) this.looksAtChanges();
+  }
+  private looksAtChanges() {
+    this.owesLook = false;
     this.looksForChanges = setTimeout(async () => {
       const { handle } = this;
       this.hasChanged = !!handle && (await Changes.hasAny({ ask: (method, params) => this.server.askIn(handle, method, params) }));
@@ -2301,9 +2492,16 @@ export class Conversation extends Store {
 
   /** The models that this session could ask. */
   offers(): Promise<Servo.ModelOffers> {
-    return this.handle && this.hasView
-      ? this.server.askIn(this.handle, "session.models", {})
-      : this.server.ask("models.list", { cwd: this.folder });
+    if (this.handle && this.hasView) return this.server.askIn(this.handle, "session.models", {});
+    const { folder } = this;
+    return this.server.ask("models.list", { cwd: folder }).then((it) => {
+      this.desk.offers.set(folder ?? "", it);
+      return it;
+    });
+  }
+  /** Those that were found in its folder the last time, to show until they are read again. */
+  get knownOffers(): Servo.ModelOffers | null {
+    return this.desk.offers.get(this.folder ?? "") ?? null;
   }
 
   /** Read what it starts with, as long as it has not begun. */
@@ -2313,6 +2511,7 @@ export class Conversation extends Store {
     this.server.call("config.app", { cwd: this.folder }, (it) => {
       if (cwd !== this.cwd) return;
       this.usualMode = (it instanceof Problem ? null : it.permission_mode) ?? null;
+      this.hasUsual = true;
       this.changed();
     });
   }
@@ -2331,6 +2530,7 @@ export class Conversation extends Store {
     this.files.touch();
     this.changes.starts();
     this.usualMode = null;
+    this.hasUsual = false;
     this.attachments.moves();
     if (this.draft) return this.wrote(this.draft);
     this.restore(this.desk.draftOf(this.desk.draftKey(this)));

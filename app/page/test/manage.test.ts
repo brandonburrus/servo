@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
 import { type Ask, askOf } from "../src/model/ask";
@@ -63,7 +64,7 @@ test("a question that is not in the log yet is read again", async () => {
   let reads = 0;
   // The list says that a session waits a moment before its log has what it waits for.
   const ask = async (method: string) => (method === "sessions.read" ? { blocks: (reads += 1) > 2 ? [block] : [] } : null);
-  const manage = new Manage({ server: { ask }, row: () => row } as unknown as Desk);
+  const manage = new Manage({ server: { ask }, row: () => row, item: () => null } as unknown as Desk);
   manage.about("s");
   await vi.waitFor(() => expect(manage.known("s")).not.toBeNull());
   expect(briefly(manage.known("s")!.ask)?.choices.map((it) => it.name)).toEqual(["Left", "Right"]);
@@ -280,6 +281,27 @@ describe.skipIf(!SERVO)("managing sessions", { timeout: 30_000 }, () => {
       await until("it did it", () => existsSync(`${world.project}/made`));
       await until("it is done", () => desk.item(id)?.state === "idle");
       expect(desk.manage.toast).toBeNull();
+    }));
+
+  test.each(["runs", "was stopped"])("goes on with a turn that failed in a session that is not in view and %s", (how) =>
+    World.with([{ refuse: 400 }, { text: "Here it is." }], "all", async (world) => {
+      const desk = await world.desk();
+      const it = desk.newConversation(await desk.add(world.project));
+      desk.shows(it);
+      it.write("Find it");
+      it.send();
+      await until("it fails", () => !!it.failed);
+      const id = it.session!;
+      desk.leaves(it);
+      if (how === "was stopped") execFileSync(SERVO!, ["session", "stop", "--all"], { env: world.env, stdio: "ignore" });
+      expect(await desk.manage.retry(id)).toBe(true);
+      const answers = async () => JSON.stringify((await desk.server.ask("sessions.read", { id })).blocks);
+      let said = "";
+      for (let n = 0; n < 100 && !said.includes("Here it is."); n += 1) {
+        await new Promise((done) => setTimeout(done, 100));
+        said = await answers();
+      }
+      expect(said).toContain("Here it is.");
     }));
 
   test("/config opens the settings window, and with words goes to Servo", () =>

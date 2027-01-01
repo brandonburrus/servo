@@ -1,6 +1,6 @@
 {
-  "protocol": 8,
-  "raised_after": "0.33.2",
+  "protocol": 9,
+  "raised_after": "0.35.0",
   "values": {
     "AgentProgram": [
       "claude-code",
@@ -87,6 +87,7 @@
     "ChangeView": [
       "agent",
       "branch",
+      "command",
       "one_turn",
       "session",
       "turn",
@@ -338,17 +339,6 @@
       "allowlist",
       "off",
       "open"
-    ],
-    "NoteAbout": [
-      "budget",
-      "compaction",
-      "effort",
-      "mode",
-      "model",
-      "name",
-      "other",
-      "plan",
-      "wake"
     ],
     "NotifyMethod": [
       "auto",

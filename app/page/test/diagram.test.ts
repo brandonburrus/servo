@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import { Diagrams, isClosed } from "../src/model/diagram";
 import { lookOf } from "../src/model/diagram-look";
 import { type Drawing, type Shape, drawingOf } from "../src/model/drawing";
+import { fixed } from "../src/model/drawing-fixed";
 import { type Toned, memberOf, toned, wordsOf } from "../src/model/drawing-tones";
 
 const svg = (inside: string) => drawingOf(`<svg xmlns="http://www.w3.org/2000/svg">${inside}</svg>`, 10, 10);
@@ -47,6 +48,46 @@ describe("the picture of a diagram", () => {
     expect(await draw(`%%{init: {"theme": "forest", "themeVariables": {"mainBkg": "#ff0000"}, "fontFamily": "Papyrus"}}%%\n${plain}`)).toEqual(it);
     const linked = await draw(`${plain}\n  click A "https://x.y" _blank\n  style A fill:#f00`);
     expect(JSON.stringify(linked)).not.toContain("x.y");
+  });
+});
+
+describe("what mermaid draws wrong", () => {
+  const draw = async (text: string) => {
+    const it = await mermaid.render("a", text, { config: lookOf(false) });
+    return fixed(drawingOf(it.svg, it.width, it.height)!);
+  };
+  const those = (it: Drawing, name: string) => all(it.root).filter((one) => ` ${one.attributes.class ?? ""} `.includes(` m-${name} `));
+  test("the names of a sankey diagram are over its flows", async () => {
+    const it = await draw("sankey-beta\n\nFarm,Shop,10\nShop,People,8");
+    expect((it.root.inside.at(-1) as Shape).attributes.class).toBe("m-node-labels");
+  });
+  test("a commit has the name that it was given, and none that was made up", async () => {
+    const it = await draw('gitGraph\n  commit\n  commit id: "Start"\n  branch b\n  commit');
+    const [labels] = those(it, "commit-labels");
+    expect(textOf(labels!).trim()).toBe("Start");
+    expect((labels!.inside[0] as Shape).attributes.transform).toBeUndefined();
+    const long = await draw('gitGraph\n  commit id: "Add the limiter"');
+    expect((those(long, "commit-labels")[0]!.inside[0] as Shape).attributes.transform).toContain("rotate");
+  });
+  test("the days of a plan don't run into each other, and all of it fits", async () => {
+    const it = await draw("gantt\n  dateFormat YYYY-MM-DD\n  section Build\n  Design :a, 2024-01-01, 5d\n  Code :after a, 7d");
+    const at = those(it, "tick").flatMap((one) => all(one).filter((text) => text.name === "text" && text.inside.length)).map((text) => Number(text.attributes.x));
+    expect(at.length).toBeGreaterThan(3);
+    expect(Math.min(...at.slice(1).map((x, n) => x - at[n]!))).toBeGreaterThan(60);
+    expect(it.width).toBeLessThanOrEqual(832);
+  });
+  test("people of a journey stand below the step and apart", async () => {
+    const it = await draw("journey\n  section Work\n    Meet: 2: Me, Team");
+    const [task] = those(it, "task");
+    const box = (task!.inside as Shape[]).find((one) => one.name === "rect")!.attributes;
+    const people = (task!.inside as Shape[]).filter((one) => one.attributes.class?.includes("m-actor-")).map((one) => one.attributes);
+    expect(people).toHaveLength(2);
+    expect(Number(people[0]!.cy)).toBeGreaterThan(Number(box.y) + Number(box.height));
+    expect(Number(people[1]!.cx) - Number(people[0]!.cx)).toBe(12);
+  });
+  test("a table has one line around it", async () => {
+    const it = await draw("erDiagram\n  A {\n    int id\n  }");
+    expect(those(it, "divider").map((one) => one.attributes.d).join()).not.toMatch(/Z|^$/);
   });
 });
 

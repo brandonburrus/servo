@@ -19,7 +19,7 @@ function made(says: { memories: number; suggestions: number }, news: Servo.Autom
       heard(method === "automations.news" ? news : { ...says });
     },
   };
-  const waiting: { id: string; name: string; used: number; since: number }[] = [];
+  const waiting: { id: string; name: string; used: number; since: number; mark?: string }[] = [];
   const at = {
     session: "here", root: "/work", mode: "auto", hasSilentReviewer: false, model: { name: "anthropic/b", main: null as string | null },
     pull: null as object | null, repository: { failedOf: () => 2 }, pulls: { show: (...what: unknown[]) => did.push(`show ${what.join()}`) },
@@ -52,6 +52,12 @@ test("what needs the owner comes first, in the order of the terminal", () => {
   expect(texts(false)).toEqual(["“Export” needs you", ...rest]);
   for (const it of all(false)) it.does();
   expect(did).toEqual(["open other", "settings permissions", '{"model":"x/a"}', "Pull requests", "show 7,checks", "side", "automations", "memory", "reflect"]);
+});
+
+test("a session that stopped is not said to wait", () => {
+  const { waiting, texts } = made({ memories: 0, suggestions: 0 });
+  waiting.push({ id: "a", name: "A", used: 1, since: 5, mark: "failed" }, { id: "b", name: "B", used: 1, since: 5, mark: "paused" });
+  expect(texts(false)).toEqual(["“A” failed", "“B” is paused"]);
 });
 
 test("what was put away comes back only when there is more of it", () => {

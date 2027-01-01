@@ -1,6 +1,6 @@
 /* The attention line: one thing at a time over the message field, at the left of the Agents button. */
 .atl-w{position:relative;flex:0 1 auto;min-width:0;margin-right:auto}
-.atl-l{display:flex;align-items:center;gap:8px;height:28px;box-sizing:border-box;padding:0 4px 0 11px;border-radius:14px;font-size:12.5px;line-height:18px;color:var(--ink);background:linear-gradient(180deg,var(--g1),var(--g2)),var(--sheet);transition:opacity calc(var(--t)*600ms) linear}.atl-l.gone{opacity:0}
+.atl-l{display:flex;align-items:center;gap:8px;height:28px;box-sizing:border-box;padding:0 4px 0 11px;border-radius:14px;font-size:12.5px;line-height:18px;color:var(--ink);background:var(--up);transition:opacity calc(var(--t)*600ms) linear}.atl-l.gone{opacity:0}
 .atl-l .cut{min-width:0}.atl-l button{flex:none}
 .sv :is(.atl-a,.atl-m){height:20px;padding:0 9px;border-radius:10px;font-size:12.5px;line-height:18px;display:flex;align-items:center;gap:4px;white-space:nowrap}
 .sv .atl-a{margin-left:2px;background:var(--fill)}.sv .atl-m{color:var(--dim);padding:0 6px;margin:0 2px 0 -6px}.sv :is(.atl-a,.atl-m):hover{background:var(--hov);color:var(--ink)}

@@ -18,13 +18,14 @@ export function canvasLook(width: number): InitializeConfig {
     ...look,
     themeVariables: { ...look.themeVariables, plotColorArray: tones, ...Object.fromEntries(tones.map((it, at) => [`pie${at + 1}`, it])) },
     xyChart: { width, height: 220, xAxis: axis, yAxis: axis },
+    gantt: { ...look.gantt, useWidth: width },
     quadrantChart: { chartWidth: 236, chartHeight: 236, xAxisLabelFontSize: 12, yAxisLabelFontSize: 12, pointLabelFontSize: 12 },
   };
 }
 
 /** The colors that `lookOf` gives mermaid as values, by what `servo.css` of a canvas calls them, which is right in light and in dark. */
 const NAMES: Record<string, string> = {
-  "#46a3e3": "s0", "#84bd5e": "s1", "#eab053": "s2", "#a078e1": "s3", "#5cb2aa": "s4", "#e57c54": "s5", "#e6e4ea": "ink", "#0d0f12": "under", "#aaa6b2": "dim",
+  "#46a3e3": "s0", "#84bd5e": "s1", "#eab053": "s2", "#a078e1": "s3", "#5cb2aa": "s4", "#e57c54": "s5", "#e6e8ea": "ink", "#121315": "under", "#a2a5a9": "dim",
 };
 const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
 

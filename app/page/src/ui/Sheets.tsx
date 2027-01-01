@@ -29,8 +29,6 @@ export function Sheets({ at }: { at: Conversation }) {
 
 /** A page without rows or words, behind a question that says all there is. */
 const isBlank = (it: Sheet) =>
-  // The session shows a plan in its own place.
-  (it.is === "page" && it.content.type === "review") ||
   it.is === "page" && it.content.type === "browser" && !it.content.browser.rows.length && !it.content.browser.empty?.length && !it.content.browser.actions?.length;
 
 function One({ it, slash, at }: { it: Sheet; slash: Slash; at: Conversation }): ReactNode {

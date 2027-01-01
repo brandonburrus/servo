@@ -27,9 +27,8 @@ import { FlowButton } from "./FlowRun";
 import { FromAutomation } from "./FromAutomation";
 import { AttachedRow } from "./Attached";
 import { HandoffCard } from "./Began";
-import { PlanCard, PlanReady } from "./PlanCard";
-import { PlanPage, PlanReview } from "./PlanReview";
-import { useLight } from "./light";
+import { PlanButton } from "./PlanCard";
+import { PlanOver } from "./PlanReview";
 import { FixCard, FixWaits } from "./FixCard";
 import { Field, type FieldHandle } from "./Field";
 import { iconUrlOf } from "./FileIcon";
@@ -43,7 +42,7 @@ import { type Reader, reader } from "./reader";
 import { FixKey } from "./Start";
 import { Message, RowView, type Whole, wholes } from "./Rows";
 import { Told } from "./Told";
-import type { SheetOf } from "../model/slash";
+import { useHasRoom } from "./has-room";
 import { Sheets } from "./Sheets";
 import { Under } from "./Under";
 import { WidgetLines } from "./Widgets";
@@ -65,20 +64,19 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
   const [dock, setDock] = useState<HTMLDivElement | null>(null);
   const read = useRef<Reader | null>(null);
   const [isAway, setAway] = useState(false);
-  const [offers, setOffers] = useState<Servo.ModelOffers | null>(null);
+  const [offers, setOffers] = useState(home.knownOffers);
+  const [hasAsked, setAsked] = useState(false);
   const load = () => {
-    home.offers().then(setOffers, () => {});
+    void home.offers().then(setOffers, () => {}).then(() => setAsked(true));
     home.readUsual();
   };
   useEffect(load, [at, at.isNew ? at.root : null, desk.changes]);
 
   const need = home.stage.is === "needs" ? home.stage.need : null;
   const homeWidgets = useStore(home.widgets);
-  const slash = useStore(home.slash);
-  const isLight = useLight();
-  const page = slash.sheets.findLast((it) => it.is === "page" && it.content.type === "review") as SheetOf<"page"> | undefined;
-  const review = home.isReviewing ? home.review : null;
-  const isRead = !!(page || review);
+  useStore(home.slash);
+  // Without room beside it, the plan is over the conversation, since the owner has to be able to answer it.
+  const isRead = !useHasRoom() && home.isPlanInFront;
   const waitsForPlan = !!home.review || home.plan?.state === "waiting";
   const ask = need ? null : (home.asks[0] ?? homeWidgets.held);
   const crash = home.stage.is === "crashed" ? (home.stage.problem ?? new Problem("This session stopped without a word")) : null;
@@ -89,10 +87,9 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
   const line = <AttentionLine at={home} place={place} hasSide={hasSide} offers={offers} isHidden={isQuiet || !!place.inspector} />;
   const over = hasWidgets ? widgets.linesIn("top", "below_title") : NONE;
 
-  const plan = waitsForPlan ? <PlanReady at={home} /> : home.plan?.state === "working" ? <PlanCard at={home} plan={home.plan} /> : null;
   return (
     <>
-      {review ? <PlanReview key={review.question} at={home} it={review} isLight={isLight} /> : page && <PlanPage key={page.key} at={home} page={page} isLight={isLight} />}
+      {isRead && <PlanOver at={home} />}
       {/* It stays as it is behind the plan, so that it is where it was after it. */}
       <div className={isRead ? "behind" : ""} style={{ display: "contents" }} inert={isRead}>
       {over.length > 0 && (
@@ -119,12 +116,12 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
               <path d="M8 3v10M3.600 8.700 8 13l4.400-4.300" />
             </svg>
           </button>
-          <div className="pills">{!at.isBlank && line}<FlowButton at={home} place={place} /><AgentsButton at={home} place={place} /></div>
+          <div className="pills">{!at.isBlank && line}<PlanButton at={home} /><FlowButton at={home} place={place} /><AgentsButton at={home} place={place} /></div>
           {hasWidgets && <WidgetLines at={at} places={["above_field"]} side="up1" isQuiet={isQuiet} />}
-          <Grow show={isQuiet || home.waitsLater.length > 0 || !!plan} className="card">
+          <Grow show={isQuiet || home.waitsLater.length > 0} className="card">
             {need ? <NeedCard at={home} need={need} />
             : ask ? <AskCard key={ask.order} at={home} ask={ask} count={home.asks.length} focus={place.cardCalls} />
-            : home.waitsLater.length > 0 ? <LaterCard at={home} all={home.waitsLater} /> : plan}
+            : home.waitsLater.length > 0 ? <LaterCard at={home} all={home.waitsLater} /> : null}
           </Grow>
           <NoticesOffer at={desk.notices} />
           {crash && <Notice problem={crash} act="Open again" press={() => home.again()} />}
@@ -148,7 +145,7 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
           <SaidLine at={home} />
           <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || (ask && !ask.isLater))} hasPlan={waitsForPlan && !at.inside} />
           {hasWidgets && <WidgetLines at={at} places={["below_field"]} side="dn1" isQuiet={isQuiet} />}
-          <Under at={at} desk={desk} place={place} offers={offers} load={load} />
+          <Under at={at} desk={desk} place={place} offers={offers} isReading={!offers && !hasAsked} load={load} />
           {hasWidgets && <WidgetLines at={at} places={["bottom"]} side="dn1" isQuiet={isQuiet} />}
         </div>
       </div>
@@ -211,7 +208,7 @@ function SaidLine({ at }: { at: Conversation }) {
 
 const Waiting = ({ at, what, text, names = [], request, act, press }: { at: Conversation; what: string; text: string; names?: Said[]; request?: Request | null; act?: string; press?: () => void }) => (
   <div className="waits" style={{ display: "flex", alignItems: "center", gap: 9, margin: "0 0 8px", padding: "4px 8px 4px 14px", borderRadius: 14, fontSize: 13, lineHeight: "26px" }}>
-    <span style={{ color: "var(--need)", fontWeight: 600 }}>{what}</span>
+    <span style={{ color: `var(${{ Now: "--steer", Next: "--queue" }[what] ?? "--need"})`, fontWeight: 600 }}>{what}</span>
     {request ? <FixWaits request={request} /> : <span className="cut" style={{ flex: 1 }} title={text}><SaidText text={text} names={names} open={(it) => at.opens(it)} lead={leadOf(text, at.knownCommands)} size={14} /></span>}
     {act && <button type="button" className="tx" onClick={press}>{act}</button>}
   </div>
@@ -295,7 +292,7 @@ function Talk({ desk, place, at, above, dock, read, isAway, setAway, end }: {
             const cost = block?.kind === "turn_end" && spending ? at.costOf(block) : null;
             const view = n !== firstSaid && (
               <RowView
-                key={row.id} whole={it} at={at} known={block?.kind === "user" && /^(\/|<skill)/u.test(block.message) ? commands : null} beside={block?.kind === "user" && block.message.includes("@terminal") ? at.besideOf(row.order) : null} canUndo={n < lastWork && !at.inside} cost={cost === null ? null : Words.cost(cost)}
+                key={row.isNow ? "now" : row.id} whole={it} at={at} known={block?.kind === "user" && /^(\/|<skill)/u.test(block.message) ? commands : null} beside={block?.kind === "user" && block.message.includes("@terminal") ? at.besideOf(row.order) : null} canUndo={n < lastWork && !at.inside} cost={cost === null ? null : Words.cost(cost)}
                 remedies={failed?.order === row.order ? failed.remedies : NONE}
                 next={at.hasNewKey && failed?.order === row.order ? "tryAgain" : null} level={transcript.detail.commands}
                 reply={() => replyBefore(all, n)}
@@ -335,7 +332,7 @@ function FirstPage({ at }: { at: Conversation }) {
 }
 
 /** The shape of a conversation: what was asked, and an answer. */
-export const ComingTalk = () => (
+const ComingTalk = () => (
   <Coming label="Reading the conversation" className="skv">
     <Bar w="46%" h={44} r={18} />
     <div><Bar w="94%" /><Bar w="88%" /><Bar w="61%" /></div>
@@ -462,6 +459,9 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
     }
     at.send(way);
   };
+  const isHeld = useCommandKey();
+  /** What the message does while a turn runs, which the button shows by its color. */
+  const way = !isWorking || isEmpty || isBang || answers || at.inside ? null : isHeld ? otherWay(at.usualWay) : at.usualWay;
   const help =
     stops ? (at.inside ? "Stop this agent  ⌘." : "Stop  ⌘.")
     : isBang ? "Run  ⏎"
@@ -515,8 +515,8 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
             }}
           />
           <button
-            type="button" className={`send ${stops ? "stop" : isEmpty ? "quiet" : ""}`} aria-label={stops ? (at.inside ? "Stop this agent" : "Stop the turn") : "Send"}
-            title={help} aria-disabled={isEmpty && !stops} onClick={() => (stops ? at.stop() : send())}
+            type="button" className={`send ${stops ? "stop" : isEmpty ? "quiet" : (way ?? "")}`} aria-label={stops ? (at.inside ? "Stop this agent" : "Stop the turn") : "Send"}
+            title={help} aria-disabled={isEmpty && !stops} onClick={(event) => (stops ? at.stop() : send(event.metaKey ? otherWay(at.usualWay) : undefined))}
           >
             <span className="i1"><Icon of="UP" /></span><span className="i2"><Icon of="STOP" /></span>
           </button>
@@ -524,6 +524,21 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
       </div>
     </div>
   );
+}
+
+/** Whether Command is held. */
+function useCommandKey(): boolean {
+  const [isHeld, setHeld] = useState(false);
+  useEffect(() => {
+    // The key can also go up while another app is in front.
+    const look = (event: Event) => {
+      if (event instanceof KeyboardEvent || event.target === window) setHeld(event instanceof KeyboardEvent && event.metaKey);
+    };
+    const all = ["keydown", "keyup", "blur"];
+    for (const it of all) window.addEventListener(it, look, true);
+    return () => all.forEach((it) => window.removeEventListener(it, look, true));
+  }, []);
+  return isHeld;
 }
 
 /** Attach the files that were copied. Text that comes with a picture, such as its address, is not what was meant. */

@@ -14,7 +14,11 @@ test("the file tree has a row and an indent for each folder", () =>
     await app.click(".nd", "src");
     await app.click(".nd", "deep");
     await app.box(".nd", "inner.ts");
-    const left = async (name: string) => (await app.box(".nd .nn", name)).left;
+    // A file has no arrow, and its icon stands where a folder beside it has one.
+    const left = (name: string) => app.page.run((name) => {
+      const row = [...document.querySelectorAll(".nd")].find((it) => it.querySelector(".nn")?.textContent === name)!;
+      return [...row.querySelectorAll("svg,img")].find((it) => it.checkVisibility())!.getBoundingClientRect().left;
+    }, name);
     const [src, deep, inner, main] = [await left("src"), await left("deep"), await left("inner.ts"), await left("main.ts")];
     expect(deep).toBeGreaterThan(src + 8);
     expect(inner).toBeGreaterThan(deep + 8);
@@ -57,7 +61,7 @@ test("a new session leaves the side panel closed, also when it was open in one t
     await app.says("Hello.");
     const begin = async () => {
       await app.hover(".wsh:not(.chh)");
-      await app.click('.wsh button[aria-label^="New session in"]');
+      await app.click('.wsh button[aria-label^="New session in"]', undefined, 2);
       await app.box("h2", "New session in work");
     };
     await begin();

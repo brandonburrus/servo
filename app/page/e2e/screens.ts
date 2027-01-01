@@ -25,8 +25,14 @@ afterAll(async () => {
   served?.close();
 });
 
+/**
+ * How old a page is, in milliseconds, once the side panel has opened by itself or will not. The app looks for changes half a second after it has the
+ * session. Settings have no panel. A test that goes on before that finds buttons and the field somewhere else when it clicks.
+ */
+const DECIDED = 1000;
 /** Where the buttons and rows are, or null while nothing is drawn. */
-const places = () => {
+const places = (decided: number) => {
+  if (performance.now() < decided) return null;
   const all = [...document.querySelectorAll(".sv button, .sv .glide")].map((it) => it.getBoundingClientRect());
   return all.length ? all.map((it) => [it.x, it.y, it.width, it.height].map(Math.round).join()).join(" ") : null;
 };
@@ -36,7 +42,7 @@ export async function open(query: string) {
   await wait(400);
   const giveUp = Date.now() + 10_000;
   for (let was: string | null = null; ; ) {
-    const is = await page.run(places);
+    const is = await page.run(places, query.includes("scene=") ? DECIDED : 0);
     if (is !== null && is === was) return;
     if (Date.now() > giveUp) throw new Error(`never: ${query} is drawn and stands still`);
     was = is;
@@ -113,11 +119,26 @@ export async function ask() {
   await wait(400);
 }
 
+/** Show the side panel, unless it opened by itself. */
+export async function showPanel() {
+  const button = 'button[aria-label="Show the side panel"]';
+  if (await page.run(look, button, null, false)) await click(button);
+}
+/** Show a part of the side panel, by its tab or with the `+`. */
+export async function tab(name: string) {
+  // The panel can still be on its way.
+  await until("the side panel has tabs", () => !!document.querySelector("aside .tabs .sg"));
+  const isThere = (name: string) => [...document.querySelectorAll<HTMLElement>("aside .tabs .sg")].some((it) => it.title === name);
+  if (await page.run(isThere, name)) return click("aside .tabs .sg", name);
+  await click('aside button[aria-label="Open a tab"]');
+  await click('aside .pop.on [role="menuitem"]', name);
+}
+
 /** Opens a scene with the pull requests in the panel. */
 export async function pulls(query = "") {
   await open(`scene=reading&github=servo${query}`);
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await wait(400);
-  await click("aside .segs .sg", "Pull requests");
+  await tab("Pull requests");
 }
 export const texts = (css: string) => page.run((css) => [...document.querySelectorAll<HTMLElement>(css)].map((it) => it.innerText.replace(/\s+/g, " ").trim()), css);

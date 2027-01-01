@@ -1,6 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { type KeyboardEvent, type ReactNode, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Form, Inspector as Steps, type Step } from "../model/inspector";
+import { inked } from "../model/colors";
 import { jsonLines } from "../model/json-lines";
 import type { Place } from "../model/place";
 import { output, spelled } from "../model/seen";
@@ -508,7 +509,7 @@ function Body({ parts, text, note }: { parts: Servo.PagePart[]; text: string | n
         {lines.slice(0, most).map((line, at) => (
           <div key={at} className="ln wrap">
             <span className="n">{at + 1}</span><span className="k" />
-            <span>{line.map((it, n) => <span key={n} style={it.color ? { color: `var(${it.color})` } : {}}>{spelled(it.text)}</span>)}</span>
+            <span>{line.map((it, n) => <span key={n} style={inked(it.color)}>{spelled(it.text)}</span>)}</span>
           </div>
         ))}
         <div ref={end} />

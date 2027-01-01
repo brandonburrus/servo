@@ -45,8 +45,8 @@ This document has all of them but the browser, which has [its own](browser.md).
 - **Each has an icon**, which the model (`--icon`) or its plugin (`icon`) gives it, and otherwise one for its kind. A click on the icon of the tab in
   front, or a right click on any tab of a canvas, opens [the icons that a project can have](mac-app.md). What the owner chooses stays when the page
   is replaced, until they go back to the usual one. It belongs to the canvas in this session.
-- **A `+` beside the tabs** lists what can be opened: canvases that were closed, and those of plugins. It is there
-  when there is something to open.
+- **A `+` beside the tabs** lists what can be opened: [the parts of the panel](mac-app.md#the-panel) without a tab, canvases that were closed,
+  and those of plugins. It is there when there is something to open.
 - **The conversation has a line for each**, where it was shown, and a click opens it. In the terminal and on other
   surfaces it is a [note](rpc.md#the-conversation-as-blocks), `Canvas: Costs`, and the surface that shows canvases finds the
   name in the `canvas` of the block.
@@ -124,7 +124,7 @@ A page that the model shows looks like the app, without any CSS of its own
 [those of the conversation](mac-app.md), in a worker of its own, and the page gets a picture that only draws.
 
 - **The colors are those of the canvas's copy**, by name, so one drawing is right in light and in dark.
-- **A chart is as wide as its place**, and begins with teal and amber.
+- **A chart is as wide as its place when it is drawn**, never larger later, and begins with teal and amber.
 - **The drawing is kept with the canvas**, so it is there at once the next time, and a later engine draws it no other way. At most 100 for each canvas
   and 4 MB, where the oldest go first.
 - **When a script changes the text, it is drawn again.** The one before stays until then.

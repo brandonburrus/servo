@@ -20,6 +20,8 @@ const KNOWN: [group: string, commands: Known[]][] = [
     { name: "new", icon: "plus", note: "Start a new session", keys: "⌘N" },
     { name: "fork", icon: "git-fork", note: "Try another direction in a copy" },
     { name: "rename", icon: "pencil", note: "Give this session a name" },
+    { name: "handoff", icon: "handoff", note: "Go on in a new session with a message you can edit" },
+    { name: "plan", icon: "list-todo", note: "Plan with Servo before it changes anything" },
     { name: "goal", icon: "goal", note: "Say what has to be true at the end" },
     { name: "critic", icon: "eye", note: "Have another company’s model look for problems" },
     { name: "btw", icon: "messages-square", note: "Ask a side question" },
@@ -63,6 +65,9 @@ const KNOWN: [group: string, commands: Known[]][] = [
   ]],
 ];
 
+/** Whether the app has a command in its own words, or leaves it out. */
+export const isPlaced = (name: string) => HIDDEN.has(name) || iconOf(name) !== null;
+
 /** What the app has menus of its own for, or what only a terminal needs. */
 const HIDDEN = new Set(["sessions", "theme", "keybinds", "help", "detach", "quit", "voice", "import", "update"]);
 
@@ -76,7 +81,13 @@ const WAKES: Record<string, string> = {
   background_jobs: "monitor-cog", job_output: "monitor-cog", wake_time: "alarm-clock", timer: "alarm-clock", agents: "bot", workflow: "workflow",
   session: "message-square-reply", goals: "goal", "auto-merge": "git-pull-request",
 };
-export const wakeIcon = (by: string | null | undefined): string => ICONS[WAKES[by ?? ""] ?? "zap"]!;
+/** What a line that Servo says of the session is about, each with the icon that its subject has elsewhere. */
+const TOLD: Partial<Record<Servo.NoteAbout, string>> = {
+  model: "graph-star", effort: "signal-high", mode: "check-check", permission: "check-check", budget: "gauge", name: "pencil",
+  compaction: "arrows-to-axis-dashed-horizontal", plan: "list-todo", goal: "goal", job: "monitor-cog", session: "message-square-reply", wake: "zap",
+};
+/** The icon beside such a line. */
+export const noteIcon = ({ about, woken_by }: Servo.NoteBlock): string => ICONS[(woken_by && WAKES[woken_by]) || TOLD[about] || "info"]!;
 /** The icon beside what a command says. */
 export const drawingOf = (name: string): Drawing => iconOf(name) ?? drawing("slash");
 

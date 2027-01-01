@@ -1,5 +1,5 @@
 import { type CSSProperties, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type Looks, SETTINGS_SOLID, rootOf } from "../model/look";
+import { type Looks, rootOf } from "../model/look";
 import { BROWSER_OF, PAGES, type PageId, browserOf, found, pagesOf } from "../model/pages";
 import { backOf, homeOf, limitOf, partIn } from "../model/own-pages";
 import type { Settings } from "../model/settings";
@@ -97,7 +97,7 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
   // One of a project stands under the project.
   const under = root ?? part?.root ?? null;
   const page = under === null ? pages.find((it) => it.id === (part ? homeOf(part) : provider !== null ? "providers" : browsed !== null ? "browser" : at)) ?? pages[0]! : null;
-  const looked = rootOf({ ...look, solid: SETTINGS_SOLID }, isLight);
+  const looked = rootOf(look, isLight);
   const problem = server.state.is === "failed" ? server.state.problem : settings.problem;
   // How the app looks is known before anything is drawn.
   const isWaiting = !settings.isRead && !problem && (isSearch || page?.id !== "look");

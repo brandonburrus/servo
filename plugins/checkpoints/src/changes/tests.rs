@@ -15,14 +15,17 @@ async fn set(project: &Project, view: ChangeView) -> ChangeSet {
 
 /// Each file as `git diff --stat` would say it.
 async fn seen(project: &Project, view: ChangeView) -> Vec<String> {
+    stat(&set(project, view).await)
+}
+
+fn stat(set: &ChangeSet) -> Vec<String> {
     let letter = |file: &ChangedFile| match file.status {
         ChangeStatus::Added => 'A',
         ChangeStatus::Deleted => 'D',
         ChangeStatus::Renamed => 'R',
         _ => 'M',
     };
-    let files = set(project, view).await.files;
-    files
+    set.files
         .iter()
         .map(|file| {
             let counts = file.counts.map_or("binary".to_owned(), |counts| {
@@ -352,4 +355,122 @@ async fn a_single_turn_is_a_view_that_no_list_offers() {
     assert!(Turns.has(&*project.handle, &one).await);
     assert!(!Turns.has(&*project.handle, &ChangeView::Branch).await);
     assert!(!Turns.views(&*project.handle).await.contains(&one));
+}
+
+/// What each of `calls` changed, newest first.
+async fn by_command(project: &Project, calls: &[String]) -> Vec<(ChangeView, Vec<String>)> {
+    let sets = Turns.commands(&*project.handle, calls).await;
+    let sets = sets.expect("the commands").into_iter();
+    sets.map(|set| (set.view.clone(), stat(&set))).collect()
+}
+
+/// An app asks right after the call is over, when its files are still being kept.
+#[tokio::test]
+async fn each_command_has_the_files_that_it_changed_itself() {
+    let project = Project::new();
+    project.turn("go").await;
+    project.settled().await;
+    project.write("mine", "1\n");
+    let write = |p: &Project| {
+        p.write("a", "1\n2\n");
+        p.write("b", "1\n");
+    };
+    let first = project.call("Make two", "x", write).await;
+    let nothing = project.call("Look", "x", |_| {}).await;
+    project.write("a", "mine too\n");
+    let second = project.call("Edit b", "x", |p| p.write("b", "2\n")).await;
+    let of = |call: &str| ChangeView::command(call);
+    let changed = |call: &str, files: &[&str]| {
+        let files = files.iter().map(|&file| file.to_owned());
+        (of(call), files.collect::<Vec<_>>())
+    };
+    let calls = [&first, &nothing, &second, "call_gone"].map(str::to_owned);
+    assert_eq!(
+        by_command(&project, &calls).await,
+        [
+            changed(&second, &["M b +1 -1"]),
+            changed(&first, &["A a +2 -0", "A b +1 -0"]),
+        ]
+    );
+    // What came later is not in the lines either.
+    assert_eq!(lines(&project, of(&first), "a").await, ["+1", "+2"]);
+    assert_eq!(seen(&project, of(&second)).await, ["M b +1 -1"]);
+    let none = set(&project, of(&nothing)).await;
+    assert!(none.files.is_empty());
+    assert!(none.about.starts_with("This command changed no file"));
+    assert!(by_command(&project, &[]).await.is_empty());
+    assert!(Turns.has(&*project.handle, &of(&first)).await);
+}
+
+/// A list of sessions shows one that no process has open.
+#[tokio::test]
+async fn what_a_command_changed_is_read_without_the_session() {
+    let project = Project::new();
+    let dir = project.plugin_dir();
+    let asked = |folder: &Path, call: &str| {
+        commands_of(&dir, folder, &[call.to_owned()]).expect("the commands")
+    };
+    let folder = (&*project.handle as &dyn SessionOps)
+        .cwd()
+        .expect("a folder");
+    assert!(asked(&folder, "call_1").is_empty());
+    project.turn("go").await;
+    let call = project.call("Make a", "x", |p| p.write("a", "1\n")).await;
+    project.settled().await;
+    let sets = asked(&folder, &call);
+    assert_eq!(sets[0].view, ChangeView::command(&call));
+    assert_eq!(stat(&sets[0]), ["A a +1 -0"]);
+    let file = file_of(&dir, &folder, &sets[0].files[0], 3).expect("its lines");
+    assert!(matches!(file, FileDiff::Hunks { hunks } if hunks.len() == 1));
+    let gone = folder.join("gone");
+    assert!(asked(&folder, "call_9").is_empty());
+    assert!(
+        commands_of(&gone, &folder, &[call])
+            .expect("nothing")
+            .is_empty()
+    );
+    assert!(file_of(&gone, &folder, &sets[0].files[0], 3).is_err());
+}
+
+/// The files of a commit are only in the repository of the project, where git removes what
+/// nothing points to any more.
+#[tokio::test]
+async fn a_file_that_git_removed_hides_only_its_own_command() {
+    let project = Project::new();
+    project.turn("go").await;
+    project.settled().await;
+    let root = project.root.clone();
+    let blob = run(&root, &["rev-parse", "HEAD:README"]);
+    let edit = |p: &Project| p.write("README", "2\n");
+    let first = project.call("Edit it", "x", edit).await;
+    let second = project.call("Make b", "x", |p| p.write("b", "2\n")).await;
+    let (folder, name) = blob.trim().split_at(2);
+    let object = root.join(".git/objects").join(folder).join(name);
+    let calls = [first, second];
+    assert_eq!(by_command(&project, &calls).await.len(), 2);
+    std::fs::remove_file(object).expect("the object");
+    assert_eq!(
+        by_command(&project, &calls).await,
+        [(ChangeView::command(&calls[1]), vec!["A b +1 -0".to_owned()])]
+    );
+    let none = Turns.commands(&*project.handle, &calls[..1]).await;
+    assert!(none.is_err(), "nobody can tell");
+}
+
+#[tokio::test]
+async fn an_id_that_two_calls_have_says_nothing() {
+    let project = Project::new();
+    project.turn("go").await;
+    project.settled().await;
+    let call = project.call("Make a", "x", |p| p.write("a", "1\n")).await;
+    assert_eq!(
+        by_command(&project, std::slice::from_ref(&call))
+            .await
+            .len(),
+        1
+    );
+    *project.calls.lock().unwrap() = 0;
+    let again = project.call("Make b", "x", |p| p.write("b", "1\n")).await;
+    assert_eq!(again, call);
+    assert!(by_command(&project, &[call]).await.is_empty());
 }

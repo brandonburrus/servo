@@ -4,6 +4,6 @@
   "permissions": [
     "core:event:allow-listen", "core:event:allow-unlisten",
     "allow-look", "allow-open-settings", "allow-pass-on",
-    "allow-quick-ground", "allow-quick-open", "allow-quick-hide", "allow-quick-records", "allow-quick-key"
+    "allow-quick-open", "allow-quick-hide", "allow-quick-records", "allow-quick-key"
   ]
 }

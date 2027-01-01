@@ -17,17 +17,17 @@ use servo_agent_plugin_sdk::Widgets;
 use servo_agent_plugin_sdk::protocol::connection::{
     ActOnPage, AgentClosed, AgentViewed, Answer, Apply, AskForBrowser, AskSession, Attach,
     AttachmentId, Call, CallCanvas, CancelSlash, ChangeViews, CheckGlob, CheckPermissions,
-    ClientKind, CloseAside, CloseCanvas, Complete, Data, DeliveryKind, Departed, DropQueued,
-    FindInPage, ForAgent, GiveServers, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt,
-    KeepDrawing, KeepForCanvas, Leave, ListCanvases, MessageBody, NOT_GREETED, OfferBrowser,
-    OfferCanvases, OfferCommands, Open, OpenCanvas, PARSE_ERROR, PROTOCOL, Phase, Place, Present,
-    PreviewAnswer, ReadBlob, ReadCanvas, ReadChangeViews, ReadChanges, ReadContextUse, ReadData,
-    ReadDetail, ReadFileChanges, ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals,
-    ReleaseAttachment, Reload, RetryTurn, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent,
-    Set, SetBudget, SetCanvasIcon, ShellStarted, SlashEnded, SlashOutcome, Spent, SpentTotals,
-    StagedFile, State, SteerInput, Steered, Stop, StopHandoff, StoredRequest, SurfaceEnv,
-    TakeQueued, Taken, TellSession, UNKNOWN_METHOD, ViewClose, ViewOpen, WaitForSession, Welcome,
-    WriteHandoff,
+    ClientKind, CloseAside, CloseCanvas, CommandChanges, Complete, Data, DeliveryKind, Departed,
+    DropQueued, FindInPage, ForAgent, GiveServers, Hello, History, INVALID_PARAMS, INVALID_REQUEST,
+    Interrupt, KeepDrawing, KeepForCanvas, Leave, ListCanvases, MessageBody, NOT_GREETED,
+    OfferBrowser, OfferCanvases, OfferCommands, Open, OpenCanvas, PARSE_ERROR, PROTOCOL, Phase,
+    Place, Present, PreviewAnswer, ReadBlob, ReadCanvas, ReadChangeViews, ReadChanges,
+    ReadCommandChanges, ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadModels,
+    ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn, RunShell,
+    RunSlash, Running, SendInput, SendUnsent, Sent, Set, SetBudget, SetCanvasIcon, ShellStarted,
+    SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop,
+    StopHandoff, StoredRequest, SurfaceEnv, TakeQueued, Taken, TellSession, UNKNOWN_METHOD,
+    ViewClose, ViewOpen, WaitForSession, Welcome, WriteHandoff,
 };
 use servo_agent_plugin_sdk::protocol::connection::{
     BLOB_PART_MOST, BlobPart, PressWidget, ReadWidgetPage,
@@ -1440,6 +1440,12 @@ impl Served {
                     .unwrap_or(servo_agent_plugin_sdk::changes::AROUND);
                 session.file_changes(&asked.set, 0, around).await
             }),
+            ReadCommandChanges::METHOD => {
+                self.run(id, params, |asked: ReadCommandChanges| async move {
+                    let sets = session.command_changes(&asked.calls).await?;
+                    Ok(CommandChanges::new(sets))
+                })
+            }
             ReadOutput::METHOD => self.run(id, params, |asked: ReadOutput| async move {
                 session
                     .read_output(asked.seq, asked.offset, asked.limit)

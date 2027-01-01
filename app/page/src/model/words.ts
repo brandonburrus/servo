@@ -80,13 +80,27 @@ export function sized(bytes: number): string {
 
 export type Kind =
   | "thought" | "command" | "job" | "question" | "skill" | "memory" | "mcp" | "agent" | "hook"
-  | "browser" | "picture" | "download";
+  | "browser" | "picture" | "download" | "new" | "edit" | "gone" | "files";
 
 /** One part of the line that stands for folded blocks, such as `Ran 3 commands`. */
 export interface Part {
   kind: Kind;
   text: string;
+  /** The lines that came and went, for files that changed. */
+  lines?: Servo.LineCounts;
 }
+
+/** What commands changed in files: whether all of them are new or gone, how many there are, and their lines. */
+export interface Edit {
+  kind: "new" | "edit" | "gone";
+  files: number;
+  counts: Servo.LineCounts;
+}
+const filesOf = (n: number) => (n === 1 ? "1 file" : `${n.toLocaleString("en-US")} files`);
+/** Commands that were not allowed to run. */
+export const refused = (n: number): Part => ({ kind: "command", text: n === 1 ? "1 command refused" : `${n} commands refused` });
+export const edited = ({ kind, files, counts }: Edit): Part =>
+  ({ kind, text: `${kind === "new" ? "Created" : kind === "gone" ? "Deleted" : "Changed"} ${filesOf(files)}`, lines: counts });
 
 export function parts(counts: Servo.Counts): Part[] {
   const out: Part[] = [];
@@ -119,12 +133,9 @@ export function parts(counts: Servo.Counts): Part[] {
   return out;
 }
 
-/** The line that stands for folded blocks: `Thought for 4.2s and ran 3 commands`. */
+/** The line that stands for folded blocks: `Thought for 4.2s, ran 3 commands`. */
 export function folded(counts: Servo.Counts): string {
-  const said = parts(counts).map((it, at) =>
-    at === 0 ? it.text : it.text.slice(0, 1).toLowerCase() + it.text.slice(1),
-  );
-  return said.join(said.length === 2 ? " and " : ", ");
+  return parts(counts).map((it, at) => (at === 0 ? it.text : it.text.slice(0, 1).toLowerCase() + it.text.slice(1))).join(", ");
 }
 
 /** How a turn ended: `Completed in 21s`. */

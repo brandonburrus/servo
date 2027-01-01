@@ -4,8 +4,7 @@ use crate::{
     look::{self, Look, MAIN, SETTINGS},
     quick::{self, QUICK},
 };
-use serde_json::{Map, Value};
-use std::sync::Mutex;
+use serde_json::Map;
 use tauri::{
     AppHandle, Emitter, Manager, Wry,
     menu::{CheckMenuItem, MenuBuilder, MenuItem, SubmenuBuilder},
@@ -19,13 +18,11 @@ const LIGHTS: [(&str, &str); 3] = [
 
 /// The items that say what is chosen.
 pub struct Marks {
-    glass: CheckMenuItem<Wry>,
     lights: Vec<CheckMenuItem<Wry>>,
 }
 
 impl Marks {
     pub fn set(&self, look: &Look) {
-        let _ = self.glass.set_checked(look.glass);
         for it in &self.lights {
             let _ = it.set_checked(it.id().as_ref().strip_prefix("lights-") == Some(&look.lights));
         }
@@ -38,7 +35,6 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
     let check = |id: &str, name: &str, is_on: bool| {
         CheckMenuItem::with_id(app, id, name, true, is_on, None::<&str>)
     };
-    let glass = check("glass", "Liquid Glass", look.glass)?;
     let lights = LIGHTS
         .iter()
         .map(|(id, name)| check(id, name, id.ends_with(&look.lights)))
@@ -106,7 +102,6 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
         .item(&item("annotate", "Annotate the Page", Some("Cmd+Shift+M"))?)
         .item(&item("sessions", "All Sessions", Some("Cmd+Shift+A"))?)
         .separator()
-        .item(&glass)
         .item(&lit.build()?)
         .separator()
         .item(&item("zoom-none", "Actual Size", Some("Cmd+0"))?)
@@ -135,7 +130,7 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
             .build()?,
     )?;
 
-    app.manage(Marks { glass, lights });
+    app.manage(Marks { lights });
     app.on_menu_event(|app, event| picked(app, event.id().as_ref()));
     Ok(())
 }
@@ -145,16 +140,11 @@ fn picked(app: &AppHandle, id: &str) {
     if quick::is_recording() && !["quit", "open-settings"].contains(&id) {
         return;
     }
-    let choose = |name: &str, value: Value| {
-        let _ = look::change(app, Map::from_iter([(name.to_owned(), value)]));
-    };
     if id == "open-settings" {
         let _ = look::settings(app, None);
-    } else if id == "glass" {
-        let is_on = app.state::<Mutex<Look>>().lock().is_ok_and(|it| it.glass);
-        choose("glass", Value::Bool(!is_on));
     } else if let Some(kind) = id.strip_prefix("lights-") {
-        choose("lights", kind.into());
+        let change = Map::from_iter([("lights".to_owned(), kind.into())]);
+        let _ = look::change(app, change);
     } else {
         tell(app, id);
     }

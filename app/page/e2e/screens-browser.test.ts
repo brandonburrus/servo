@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { expect, test } from "vitest";
 import { look, wait } from "./app";
-import { QUESTION, ask, click, isLevel, isUnder, open, page } from "./screens";
+import { QUESTION, ask, click, isLevel, isUnder, open, page, tab, showPanel } from "./screens";
 
 /** The browser in the side panel. */
 
@@ -13,8 +13,8 @@ const uses = (...args: string[]) =>
 
 test.skipIf(!HAS_BROWSER)("the browser in the side panel", async () => {
   await open("scene=page");
-  await click('button[aria-label="Show the side panel"]');
-  await click("aside .segs .sg", "Browser");
+  await showPanel();
+  await tab("Browser");
   await isLevel("what there is to open");
   await click(".wnew .lrow", "localhost");
   await isLevel("a page");
@@ -29,7 +29,7 @@ test.skipIf(!HAS_BROWSER)("the browser in the side panel", async () => {
   await isLevel("the browser in the whole window");
 });
 
-test.skipIf(!HAS_BROWSER)("the row under a page has its buttons first, and what it says gives way", async () => {
+test.skipIf(!HAS_BROWSER).each([800, 700, 600, 540, 400])("the row under a page %i wide has its buttons first, and what it says gives way", async (width) => {
   /** What is seen in the row, from the left, and how much of the text is cut off. */
   const row = () => page.run(() => {
     const row = document.querySelector<HTMLElement>(".wbar")!;
@@ -42,29 +42,27 @@ test.skipIf(!HAS_BROWSER)("the row under a page has its buttons first, and what 
       annotate: Math.round(row.querySelector(".wcm")!.getBoundingClientRect().left - left),
     };
   });
-  for (const width of [800, 700, 600, 540, 400]) {
-    await open("scene=page");
-    await page.run((width) => localStorage.setItem("panel", String(width)), width);
-    await open("scene=page");
-    await click('button[aria-label="Show the side panel"]');
-    await click("aside .segs .sg", "Browser");
-    await click(".wnew .lrow", "localhost");
-    await wait(400);
-    const before = await row();
-    expect(before.has, `at ${width}`).toEqual(["Share with Servo", "Annotate", "Only you see this tab"]);
-    expect(before.isInside, `at ${width}`).toBe(true);
-    expect(before.cut, `nothing is cut at ${width}`).toEqual([]);
-    await isLevel(`the row under a page at ${width}`);
-    await click(".wbar .wcm");
-    await wait(300);
-    const during = await row();
-    expect(during.isInside, `annotating at ${width}`).toBe(true);
-    expect(during.has.slice(0, 3), `annotating at ${width}`).toEqual([...(width > 550 ? ["Share with Servo"] : []), "Annotate", "Element", "Area"].slice(0, 3));
-    if (width > 550) expect(during.annotate, "it stays under the pointer").toBe(before.annotate);
-    expect(during.has.at(-1)).toBe("Done");
-    expect(during.cut, `nothing is cut at ${width}`).toEqual([]);
-    await isLevel(`the row while annotating at ${width}`);
-  }
+  await open("scene=page");
+  await page.run((width) => localStorage.setItem("panel", String(width)), width);
+  await open("scene=page");
+  await showPanel();
+  await tab("Browser");
+  await click(".wnew .lrow", "localhost");
+  await wait(400);
+  const before = await row();
+  expect(before.has, `at ${width}`).toEqual(["Share with Servo", "Annotate", "Only you see this tab"]);
+  expect(before.isInside, `at ${width}`).toBe(true);
+  expect(before.cut, `nothing is cut at ${width}`).toEqual([]);
+  await isLevel(`the row under a page at ${width}`);
+  await click(".wbar .wcm");
+  await wait(300);
+  const during = await row();
+  expect(during.isInside, `annotating at ${width}`).toBe(true);
+  expect(during.has.slice(0, 3), `annotating at ${width}`).toEqual([...(width > 550 ? ["Share with Servo"] : []), "Annotate", "Element", "Area"].slice(0, 3));
+  if (width > 550) expect(during.annotate, "it stays under the pointer").toBe(before.annotate);
+  expect(during.has.at(-1)).toBe("Done");
+  expect(during.cut, `nothing is cut at ${width}`).toEqual([]);
+  await isLevel(`the row while annotating at ${width}`);
   await page.run(() => localStorage.removeItem("panel"));
 });
 
@@ -98,8 +96,8 @@ test.skipIf(!HAS_BROWSER)("the page of the browser never lies over a side questi
   for (const width of [1600, 1300, 1100]) {
     await page.size(width, 900);
     await open("scene=page");
-    await click('button[aria-label="Show the side panel"]');
-    await click("aside .segs .sg", "Browser");
+    await showPanel();
+    await tab("Browser");
     await click(".wnew .lrow", "localhost");
     await wait(400);
     await page.run(() => {

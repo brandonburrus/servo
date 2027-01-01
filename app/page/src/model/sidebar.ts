@@ -1,9 +1,16 @@
 import type * as Servo from "servo-protocol";
 import type { PullMark, PullState } from "./pulls";
 
-/** What the sidebar shows: the sessions that wait for the owner, those they pinned, and the others in groups. */
+/** What the sidebar shows: the sessions that call the owner, those they pinned, and the others in groups. */
 
-export type Mark = "needsYou" | "working" | "finished" | "failed";
+export type Mark = "needsYou" | "working" | "finished" | "failed" | "paused";
+/** How Servo's fixed lines begin for what needs the owner. */
+export const NEED = "Needs you: ";
+export const GOAL = `${NEED}the goal needs input`;
+/** What stops something and asks nothing, so that the session itself does not wait. */
+const PAUSES = [GOAL, `${NEED}Auto-Merge is paused`];
+/** Those that call the owner: what waits for an answer, and what stopped. */
+const CALLS: (Mark | undefined)[] = ["needsYou", "failed", "paused"];
 export type State = "needsYou" | "working" | "finished" | "idle";
 export const STATES: Record<State, string> = {
   needsYou: "Needs you", working: "Working", finished: "Finished", idle: "Idle",
@@ -100,6 +107,8 @@ export const CHATS_SPACE = { name: "Chats", root: CHATS, icon: CHATS, color: nul
 export const NO_CHATS: Group = { ...CHATS_SPACE, isMissing: false, items: [], more: 0, waiting: 0, isOff: false };
 export const rootOf = (row: Servo.SessionRow) => (row.chat ? CHATS : (row.root ?? row.cwd));
 
+/** An automation that failed says so on its own page, since the next run may come soon. */
+const calls = (it: Item) => CALLS.includes(it.mark) && !(it.mark === "failed" && it.from === "automation");
 /** The latest first. */
 export const byUse = (a: Item, b: Item) => b.used - a.used || (a.id < b.id ? 1 : -1);
 const RANK: State[] = ["needsYou", "working", "finished", "idle"];
@@ -142,7 +151,7 @@ export function listsOf(
     if (all) all.push(item);
     else byRoot.set(item.root, [item]);
   }
-  const waits = (it: Item) => now.held?.has(it.id) ?? it.mark === "needsYou";
+  const waits = (it: Item) => now.held?.has(it.id) ?? calls(it);
   const fits = (it: Item) => {
     const has = <T>(chosen: T[], value: T | null) => !chosen.length || (value !== null && chosen.includes(value));
     return has(view.states, it.state) && has(view.branches, it.branch) && has(view.from, it.from) && has(view.pulls, stateOf(it));
@@ -169,11 +178,13 @@ export function listsOf(
       root, name: known?.name ?? nameOf(root), icon: known?.icon ?? null,
       color: known?.color ?? null, isMissing: known?.missing ?? false,
       ...(isChats || view.group === "workspace" ? cut(rest, root, SHOWN) : { items: [], more: 0 }),
-      waiting: all.length - calm.length, isOff: isFiltered(view) && !rest.length,
+      waiting: all.filter((it) => waits(it) && it.mark === "needsYou").length, isOff: isFiltered(view) && !rest.length,
     };
     return { group, used: all.reduce((latest, it) => Math.max(latest, it.used), -Infinity) };
   });
-  waiting.sort((a, b) => (a.since ?? a.used) - (b.since ?? b.used) || (a.id < b.id ? -1 : 1));
+  // What waits for an answer comes before what stopped.
+  const stopped = (it: Item) => Number(it.mark !== "needsYou");
+  waiting.sort((a, b) => stopped(a) - stopped(b) || (a.since ?? a.used) - (b.since ?? b.used) || (a.id < b.id ? -1 : 1));
   const chats = made.find((it) => it.group.root === CHATS)!.group;
   const groups = made.filter((it) => it.group !== chats);
   groups.sort((a, b) => (a.used === b.used ? (a.group.root < b.group.root ? -1 : 1) : b.used - a.used));
@@ -217,6 +228,11 @@ export function itemOf(row: Servo.SessionRow, known: Known): Item {
     // It is news until the owner has looked.
     const event = now ? now.event : row.ended;
     const isNews = event && !known.inView.has(row.id) && Date.parse(event.at) > (known.seen.get(row.id) ?? -Infinity);
+    if (isNews && now && event.kind === "needs_you" && PAUSES.includes(event.line)) {
+      item.mark = "paused";
+      item.state = "finished";
+      item.line = event.line;
+    }
     if (isNews && (event.kind === "finished" || event.kind === "error")) {
       item.mark = event.kind === "error" ? "failed" : "finished";
       item.state = "finished";

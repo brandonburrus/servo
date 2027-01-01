@@ -1,17 +1,18 @@
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import guides from "../design/guides.json";
 import { type Desk, PROJECTS } from "../model/desk";
-import { type Details, briefly } from "../model/manage";
+import { type Call, type CallKind, callOf } from "../model/calls";
+import type { Details } from "../model/manage";
 import type { Place } from "../model/place";
 import { lookOf } from "../model/pulls";
-import { short, spelled } from "../model/seen";
+import { short } from "../model/seen";
 import { CHATS, nameOf, type Group, type Item, type Mark, SHOWN, SHOWN_IN_ALL, isFiltered } from "../model/sidebar";
 import { useStore } from "../model/store";
 import { ago, told } from "../model/words";
 import { GAP, edgesOf } from "./below";
 import { CreateFrom } from "./CreateFrom";
 import { useHover } from "./HoverCard";
-import { Icon, Line, SpaceIcon, Ui } from "./icons";
+import { Icon, type IconName, Line, SpaceIcon, Ui } from "./icons";
 import { Lights } from "./Lights";
 import { isNaming, NameField } from "./NameField";
 import { MenuItem, RowMenu } from "./RowMenu";
@@ -26,20 +27,31 @@ export const MARKS: Record<Mark, [icon: ReactNode, words: string]> = {
   working: [<Icon of="SPIN" />, "Working"],
   finished: [<Icon of="CHECK" />, "Finished"],
   failed: [<Icon of="CROSS" />, "Failed"],
+  paused: [<Ui of="triangle-alert" size={14} color="var(--need)" />, "Paused"],
+};
+const CALLS: Record<CallKind, [icon: IconName, words: string]> = {
+  question: ["message-circle-question-mark", "Question"], plan: ["list-todo", "Plan"], permission: ["key-round", "Permission"],
+  warning: ["triangle-alert", "Warning"], error: ["circle-x", "Error"],
 };
 /** What a line of `--row` is higher by when it has a second line. */
 const SECOND = 17;
 /** What the card of a session that waits is high until it was measured, and the gap below it. */
-const CARD = { height: 101, gap: 6 };
-/** Above the name of a section and from there to its first row, and below a project whose sessions are shown. */
-const SECTION = { above: 13, name: 27, between: 6 };
+const CARD = { height: 60, gap: 8 };
+/** How many of these cards there are before a line counts the others, and what that line is known by. */
+const CALLED = 3;
+const CALLING = "calling";
+/** Above the name of a section, and from there to its first row. */
+const SECTION = { above: 16, name: 32 };
+
+/** Two clicks that come this close after one another are a double one, as macOS has it unless somebody changed that, in milliseconds. */
+const TWICE = 500;
 
 const rowHeight = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row"));
 const at = (y: number, more?: CSSProperties): CSSProperties => ({
   position: "absolute", top: 0, transform: `translateY(${y}px)`, ...more,
 });
 
-type Menu = { x: number; y: number } & ({ group: Group } | { item: Item } | { from: string });
+type Menu = { x: number; y: number } & ({ group: Group } | { item: Item } | { from: string; above: number });
 
 /** `Servo · main`, as far as the owner wants to see it. */
 function whereOf(item: Item, view: Desk["view"]): string {
@@ -78,11 +90,13 @@ function layOut(desk: Desk, row: number, tall: Map<string, number>) {
     y += row;
   };
   // What waits needs no heading: the cards say it.
-  for (const item of waiting) {
+  const calling = desk.isWhole(CALLING) ? waiting : waiting.slice(0, CALLED);
+  for (const item of calling) {
     const h = tall.get(item.id) ?? CARD.height;
     cards.push({ item, group: groupOf(item), y, h, where: whereOf(item, view) });
     y += h + CARD.gap;
   }
+  rest(CALLING, waiting.length - calling.length, calling.length, CALLED);
   if (pinned.length) {
     head("Pinned", { icon: "pin" });
     apart(pinned);
@@ -112,8 +126,6 @@ function layOut(desk: Desk, row: number, tall: Map<string, number>) {
     texts.push({ key: "none", y, text: isFiltered(view) ? "No session matches" : "No sessions yet" });
     y += row;
   }
-  /** Whether the sessions of the project above are shown. Folded ones follow each other like any rows. */
-  let isAfterRows = false;
   const isFolded = !desk.isOpen(PROJECTS);
   for (const group of view.group === "workspace" ? groups.filter((it) => !it.isOff) : []) {
     const isOpen = desk.isOpen(group.root);
@@ -124,13 +136,11 @@ function layOut(desk: Desk, row: number, tall: Map<string, number>) {
       for (const item of group.items) put(item, group, false, top);
       continue;
     }
-    if (isAfterRows) y += SECTION.between;
     const top = y;
     spaces.push({ group, y, isOpen, isOff: false });
     y += row;
     for (const item of group.items) put(item, group, false, isOpen ? undefined : top);
     if (isOpen) rest(group.root, group.more, group.items.length, SHOWN);
-    isAfterRows = isOpen && y > top + row;
   }
   return { heads, rows, cards, spaces, texts, arranged, height: y };
 }
@@ -169,6 +179,16 @@ export function Sidebar({ desk, place, hide, search }: {
   const chosen = rows.find((it) => it.item.id === now?.session);
   const hover = useHover();
   const closeMenu = () => setMenu(null);
+  // The menu of a project opens with the first click, and what closes it then lies over the button. So the second click of two lands on that.
+  const pressed = useRef<{ at: number; root: string; edges: ReturnType<typeof edgesOf> } | null>(null);
+  const closeOrBegin = ({ clientX: x, clientY: y }: React.MouseEvent) => {
+    closeMenu();
+    const it = pressed.current;
+    pressed.current = null;
+    if (!it || performance.now() - it.at > TWICE) return;
+    const { left, right, top, bottom } = it.edges;
+    if (x >= left && x <= right && y >= top && y <= bottom) place.new(it.root);
+  };
   /** How much waits on them, before their menu opens. */
   const countPages = () => {
     void desk.memories.read();
@@ -233,7 +253,7 @@ export function Sidebar({ desk, place, hide, search }: {
           <div style={{ height }} />
           <div
             className={`glide pill ${pill ? "" : "off"}`} aria-hidden
-            style={at(last.current.y, { left: 0, right: 0, borderRadius: 8, height: last.current.h })}
+            style={at(last.current.y, { left: 0, right: 0, borderRadius: 10, height: last.current.h })}
           />
           <button
             ref={filter} type="button" className={`glide ib sm ${menu === "view" || isFiltered(view) ? "on" : ""}`} aria-label="Group, sort and filter"
@@ -242,7 +262,7 @@ export function Sidebar({ desk, place, hide, search }: {
               hover.hide();
               setMenu(menu === "view" ? null : "view");
             }}
-            style={at(arranged, { right: 1, zIndex: 2 })}
+            style={at(arranged + 3, { right: 1, zIndex: 2 })}
           >
             <Icon of="FILTER" />
           </button>
@@ -265,7 +285,12 @@ export function Sidebar({ desk, place, hide, search }: {
               key={group.root} {...{ group, y, isOpen, isOff, desk, place }}
               isChosen={place.hall?.root === group.root}
               openMenu={(x, top) => { hover.hide(); setMenu({ group, x, y: top }); }}
-              createFrom={(x, top) => { hover.hide(); setMenu({ from: group.root, x, y: top }); }}
+              createFrom={(button) => {
+                hover.hide();
+                const edges = edgesOf(button);
+                setMenu({ from: group.root, x: edges.left, y: edges.bottom + GAP, above: edges.top - GAP });
+                pressed.current = { at: performance.now(), root: group.root, edges };
+              }}
               isFrom={typeof menu === "object" && !!menu && "from" in menu && menu.from === group.root}
             />
           ))}
@@ -281,7 +306,7 @@ export function Sidebar({ desk, place, hide, search }: {
             );
           })}
           {[...cards].sort((a, b) => (a.item.id < b.item.id ? -1 : 1)).map((it) => (
-            <Waiting key={it.item.id} {...it} {...handles(it.item)} desk={desk} isChosen={it.item.id === now?.session} grew={grew} />
+            <Waiting key={it.item.id} {...it} {...handles(it.item)} desk={desk} place={place} isChosen={it.item.id === now?.session} grew={grew} />
           ))}
           {[...rows].sort((a, b) => (a.item.id < b.item.id ? -1 : 1)).map((it) => (
             <Session key={it.item.id} {...it} {...handles(it.item)} isChosen={it === chosen} showsTime={view.time} />
@@ -320,13 +345,13 @@ export function Sidebar({ desk, place, hide, search }: {
         </span>
       </div>
     </nav>
-    {menu && <button type="button" className="veil" aria-label="Close" onClick={closeMenu} onContextMenu={(e) => { e.preventDefault(); closeMenu(); }} />}
+    {menu && <button type="button" className="veil" aria-label="Close" onClick={closeOrBegin} onContextMenu={(e) => { e.preventDefault(); closeMenu(); }} />}
     <NewMenu place={place} isOpen={menu === "new"} close={closeMenu} button={() => plus.current} side="right" />
     <PagesMenu desk={desk} place={place} isOpen={menu === "pages"} close={closeMenu} />
     <ViewMenu desk={desk} isOpen={menu === "view"} button={() => filter.current} close={closeMenu} />
     {menu && typeof menu !== "string" && ("item" in menu
       ? <RowMenu desk={desk} place={place} item={menu.item} x={menu.x} y={menu.y} at="sidebar" close={closeMenu} />
-      : "from" in menu ? <CreateFrom key={menu.from} root={menu.from} x={menu.x} y={menu.y} close={closeMenu} desk={desk} place={place} />
+      : "from" in menu ? <CreateFrom key={menu.from} root={menu.from} x={menu.x} y={menu.y} above={menu.above} close={closeMenu} desk={desk} place={place} />
       : <SpaceMenu menu={menu} close={closeMenu} desk={desk} place={place} />)}
     {hover.card(desk)}
     </>
@@ -342,7 +367,7 @@ const Swap = ({ isOpen, children }: { isOpen: boolean; children: ReactNode }) =>
 );
 
 function Space({ group, y, isOpen, isOff, isChosen, desk, place, openMenu, createFrom, isFrom }: {
-  createFrom: (x: number, y: number) => void; isFrom: boolean; group: Group; y: number; isOpen: boolean; isOff: boolean; isChosen: boolean; desk: Desk; place: Place;
+  createFrom: (button: Element) => void; isFrom: boolean; group: Group; y: number; isOpen: boolean; isOff: boolean; isChosen: boolean; desk: Desk; place: Place;
   openMenu: (x: number, y: number) => void;
 }) {
   const { root, name, isMissing, waiting } = group;
@@ -386,17 +411,8 @@ function Space({ group, y, isOpen, isOff, isChosen, desk, place, openMenu, creat
             <Icon of="WSET" />
           </button>
           <button
-            type="button" className={`ib sm ${isFrom ? "on" : ""}`} data-tip="Create from…" aria-label={`Create from, in ${name}`} aria-haspopup="menu" aria-expanded={isFrom}
-            onClick={(event) => {
-              const { left, bottom } = edgesOf(event.currentTarget);
-              createFrom(left, bottom + GAP);
-            }}
-          >
-            <Ui of="git-branch" size={15} />
-          </button>
-          <button
-            type="button" className="ib sm" data-tip="New session" aria-label={`New session in ${name}`}
-            onClick={() => place.new(root)}
+            type="button" className={`ib sm ${isFrom ? "on" : ""}`} data-tip="New session" aria-label={`New session in ${name}`} aria-haspopup="menu" aria-expanded={isFrom}
+            onClick={(event) => createFrom(event.currentTarget)}
           >
             <Icon of="PLUS" />
           </button>
@@ -430,9 +446,9 @@ interface Handles {
   rename: ((name: string | null) => void) | null;
 }
 
-/** A session that waits for the owner, with what it asks. What is short is answered here, and anything else in the session. */
-function Waiting({ item, group, y, where, desk, isChosen, grew, open, openMenu, over, out, hide, beginName, rename }: Handles & {
-  item: Item; group: Group | undefined; y: number; where: string; desk: Desk; isChosen: boolean; grew: (id: string, height: number) => void;
+/** A session that calls the owner, led by what it needs from them. What is short is answered here, and anything else in the session. */
+function Waiting({ item, group, y, where, desk, place, isChosen, grew, open, openMenu, over, out, hide, beginName, rename }: Handles & {
+  item: Item; group: Group | undefined; y: number; where: string; desk: Desk; place: Place; isChosen: boolean; grew: (id: string, height: number) => void;
 }) {
   const own = useRef<HTMLDivElement>(null);
   const { manage } = desk;
@@ -448,10 +464,15 @@ function Waiting({ item, group, y, where, desk, isChosen, grew, open, openMenu, 
   if (next && (isAnswered ? is !== undefined : !desk.isHeld || was === is)) kept.current = next;
   const details = kept.current;
   const ask = details?.ask ?? null;
-  const brief = briefly(ask);
   /** Nothing is written until it is known what it asks, so that it doesn't change right away. */
   const isKnown = !!details || desk.isHeld;
-  const waits = item.mark === "needsYou";
+  const waits = item.mark === "needsYou" || item.mark === "failed" || item.mark === "paused";
+  const isStopped = waits && item.mark !== "needsYou";
+  // One that is over stays as it looked.
+  const shown = useRef<Call | null>(null);
+  if (waits || !shown.current) shown.current = callOf(item, details, desk.row(id)?.running?.event?.line);
+  const call = shown.current;
+  const { kind, brief } = call;
   // While the pointer is over the list, one that was answered stays as high as it was.
   const last = useRef(0);
   useEffect(() => void (waits && manage.about(id)), [id, waits, manage.version, desk.version]);
@@ -473,9 +494,22 @@ function Waiting({ item, group, y, where, desk, isChosen, grew, open, openMenu, 
     setAnswered(ask.order);
     if (!(await manage.answer(id, choice))) setAnswered(null);
   };
+  const [isTrying, setTrying] = useState(false);
+  const retry = async (event: React.MouseEvent) => {
+    if (event.detail > 1) return;
+    setTrying(true);
+    await manage.retry(id);
+    setTrying(false);
+  };
+  const go = () => {
+    open();
+    if (call.does === "pull") place.toTab("Pull requests");
+  };
+  // Room is kept for buttons until it is known whether there are some.
+  const hasButtons = !!brief || call.does === "retry" || (!isKnown && (kind === "question" || kind === "error"));
   return (
     <div
-      ref={own} className={`glide needs ${isChosen ? "on" : ""}`} role="group" aria-label={`${item.name} needs you`}
+      ref={own} className={`glide needs is-${kind} ${isChosen ? "on" : ""}`} role="group" aria-label={`${CALLS[kind][1]}: ${item.name}`}
       style={at(y, { left: 0, right: 0, minHeight: waits ? undefined : last.current })}
       onMouseLeave={out}
       onContextMenu={(event) => {
@@ -483,29 +517,35 @@ function Waiting({ item, group, y, where, desk, isChosen, grew, open, openMenu, 
         openMenu(event.clientX, event.clientY);
       }}
     >
-      <span className="wh"><Ui of="triangle-alert" size={15} /></span>
+      <span className="wh"><Ui of={CALLS[kind][0]} /></span>
       {rename ? (
         <div className="nmf"><NameField name={item.name} label="Name of the session" done={rename} /></div>
       ) : (
         <button
-          type="button" className="nm cut" data-id={id} aria-current={isChosen} onClick={open} onDoubleClick={beginName} onBlur={out}
+          type="button" className="nm cut" data-id={id} aria-current={isChosen} onClick={go} onDoubleClick={beginName} onBlur={out}
           onMouseEnter={() => over(own.current!)}
           onFocus={(event) => event.currentTarget.matches(":focus-visible") && over(own.current!)}
           onKeyDown={(event) => event.key === "Escape" && hide()}
-          aria-label={[item.name, group && `in ${group.name}`, waits && MARKS.needsYou[1]].filter(Boolean).join(", ")}
+          aria-label={[item.name, group && `in ${group.name}`, waits && MARKS[item.mark!][1]].filter(Boolean).join(", ")}
         >
           {item.name}
         </button>
       )}
+      {isStopped && !rename && <button type="button" className="ib sm away" aria-label={`Put away ${item.name}`} title="Put away" onClick={() => { hide(); desk.putAway(id); }}><Icon of="X" /></button>}
       {where && <span className="cut wr">{where}</span>}
       {!waits ? <p className="cut" style={{ color: "var(--dim)" }}>{item.mark ? MARKS[item.mark][1] : "Answered"}</p> : (
         <>
-          <p className={brief ? "" : "clamp"} style={isKnown ? {} : { visibility: "hidden" }}>{ask?.title ?? spelled(item.line ?? "Needs you")}</p>
-          <div className="as">
-            {brief ? brief.choices.map((it, n) => (
-              <button key={n} type="button" className="ch" disabled={ask!.order === answered} onClick={answer(it)}>{it.name}</button>
-            )) : isKnown && <button type="button" className="ch" onClick={open}>Answer</button>}
+          <div className="asks">
+            <p className={brief ? "" : "clamp"} style={isKnown ? {} : { visibility: "hidden" }}>{call.title}</p>
+            {!hasButtons && <Icon of="CHEV" />}
           </div>
+          {hasButtons && (
+            <div className="as">
+              {brief ? brief.choices.map((it, n) => (
+                <button key={n} type="button" className="ch" disabled={ask!.order === answered} onClick={answer(it)}>{it.name}</button>
+              )) : isKnown && <button type="button" className="ch" disabled={isTrying} onClick={retry}>Try again</button>}
+            </div>
+          )}
         </>
       )}
     </div>
@@ -535,7 +575,7 @@ function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime
   };
   if (rename)
     return (
-      <div className={`glide rw ${isOff ? "off" : ""}`} style={at(y, { left: 0, right: 0, height: h, display: "flex", padding: "1px 4px 0 25px", boxSizing: "border-box" })}>
+      <div className={`glide rw ${isOff ? "off" : ""}`} style={at(y, { left: 0, right: 0, height: h, display: "flex", padding: "3px 4px 0 25px", boxSizing: "border-box" })}>
         <NameField name={item.name} label="Name of the session" done={rename} />
       </div>
     );
@@ -555,7 +595,7 @@ function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime
         }}
         aria-label={[item.name, isApart && group && `in ${group.name}`, item.mark && MARKS[item.mark][1], item.pull && `Pull request ${item.pull.number}, ${lookOf(item.pull.state, item.pull.isMerging).name}`].filter(Boolean).join(", ")}
         style={{
-          width: "100%", height: "100%", boxSizing: "border-box", borderRadius: 8, padding: "calc((var(--row) - 18px) / 2) 7px 0 32px",
+          width: "100%", height: "100%", boxSizing: "border-box", borderRadius: 10, padding: "calc((var(--row) - 18px) / 2) 9px 0 32px",
           display: "flex", gap: 8, alignItems: "flex-start",
         }}
       >

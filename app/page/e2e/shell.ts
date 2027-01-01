@@ -162,7 +162,7 @@ export async function scenes(): Promise<{ url: string; close: () => void }> {
 export class Shell {
   /** What the page asked the system for, such as `open_link https://getservo.dev`. */
   readonly asked: string[] = [];
-  look: Look = { glass: true, lights: "monotone", theme: "system" };
+  look: Look = { lights: "monotone", theme: "system" };
   /** The windows of the app, which all hear of a change of its look. */
   windows: Shell[] = [this];
   /** What the item in the menu bar shows. */
@@ -384,9 +384,6 @@ export class Shell {
       case "quick_open": return (this.windows.at(-1) ?? this).emit("opens", "quick");
       case "quick_key": return this.takes(args.key);
       case "quick_records": return;
-      case "quick_ground":
-        this.asked.push(args.part ? "glass" : "no glass");
-        return;
       // It goes to the main window, as a choice of the menu does.
       case "write_message": return this.windows[0]!.emit("picked", `write ${args.text}`);
       // The page is drawn, so the window can show itself.

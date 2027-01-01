@@ -1,5 +1,6 @@
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::style::Modifier;
 use servo_agent_plugin_sdk::palette::{Palette, Theme};
 use servo_agent_plugin_sdk::protocol::{PlanItem, PlanTask, ReviewTab, TaskChange, TaskState};
 
@@ -289,4 +290,29 @@ fn a_window_too_small_for_all_tabs_keeps_the_one_on_screen() {
         press(&mut review, KeyCode::Tab);
     }
     assert!(screen(&review, 20, 5).starts_with("Make the window"));
+}
+
+#[test]
+fn only_what_is_done_is_struck_through() {
+    let palette = Palette::new(Theme::dark(), true, false);
+    let struck: Vec<String> = tasks::rows(&tasks(), 80, &palette)
+        .iter()
+        .map(|row| {
+            row.iter()
+                .filter(|span| span.style.add_modifier.contains(Modifier::CROSSED_OUT))
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        })
+        .filter(|row| !row.is_empty())
+        .collect();
+    assert_eq!(
+        struck,
+        [
+            "Add the store",
+            "Write the schema in src/store/schema.sql",
+            "Create 2,000 sample sessions",
+            "Add a migration that can run twice",
+            "Write to SQLite after the JSON file",
+        ]
+    );
 }

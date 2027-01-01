@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { ROOTS } from "../src/host/scene-data";
 import { look, wait } from "./app";
-import { click, isLevel, open, page } from "./screens";
+import { click, isLevel, open, page, tab, until, showPanel } from "./screens";
 
 /** The settings, the dialogs, and what stands where something loads. */
 
@@ -84,6 +84,14 @@ test("signing in to GitHub, in the settings and at the first start", async () =>
   await isLevel("signed in at the first start");
 });
 
+/** Run a command. The field has the focus from the start. A click on it can miss, since the panel opens by itself and makes it narrower. */
+async function run(command: string) {
+  await until("the field has the focus", () => !!document.activeElement?.matches(".mdin"));
+  await page.type(command);
+  await until("the command is in the list", () => !!document.querySelector(".lst.open"));
+  await page.press("Enter");
+}
+
 /** Open the menu of one of the sessions in the sidebar. */
 const menuOf = (n: number) =>
   page.run((n) => {
@@ -108,67 +116,65 @@ test("each dialog", async () => {
     await isLevel(name, true);
   }
   await open("scene=thought");
-  await click('[aria-label="Message"]');
-  await page.type("/goal");
-  await wait(200);
-  await page.press("Enter");
+  await run("/goal");
   await wait(500);
   expect(await page.run(look, "dialog[open]", null, false)).toBeTruthy();
   await isLevel("/goal", true);
 });
 
-test("what loads has the shape of what comes, and no spinner", async () => {
-  const side = async (name: string) => {
-    await click('button[aria-label="Show the side panel"]');
-    await click("aside .segs .sg", name);
-  };
-  const run = async (command: string) => {
-    await click(".mdin");
-    await page.type(command);
-    await wait(250);
-    await page.press("Enter");
-  };
-  const all: [query: string, name: string, go?: () => Promise<void>][] = [
-    ["scene=reading&github=servo&wait=pulls.read", "Reading the pull request", () => side("Pull requests")],
-    ["scene=reading&github=servo&wait=pulls.list", "Reading the pull requests", async () => {
-      await side("Pull requests");
-      await click("aside .lh .tx", "All pull requests");
-    }],
-    ["scene=reading&github=servo&wait=pulls.choices", "Reading them", async () => {
-      await side("Pull requests");
-      await click('button[aria-label="Ask for reviews"]');
-    }],
-    ["scene=reading&github=servo&wait=pulls.log", "Reading the log", async () => {
-      await side("Pull requests");
-      await click(".ptab", "Checks");
-      await click(".pcb");
-    }],
-    ["scene=files&wait=files.list", "Reading the files", () => side("Files")],
-    ["scene=files&wait=session.changes.views", "Reading what changed", () => side("Changes")],
-    ["scene=thought&wait=session.view.open,sessions.read", "Reading the conversation"],
-    ["scene=thought&wait=usage", "Counting", () => run("/usage")],
-    ["scene=thought&wait=inspect.open", "Reading the session", () => run("/inspect")],
-    ["scene=thought&wait=sessions.search", "Searching what was said", async () => {
-      await click('button[aria-label="Search"]');
-      await page.type("zebra");
-    }],
-    ["settings=models&wait=config.app", "Loading"],
-    ["settings=github&github=servo&wait=github.status", "Reading the sign-in"],
-    ["settings=provider/&wait=providers.presets", "Looking at what is set up, and for servers on this Mac"],
-  ];
-  const stands = (name: string) => {
-    const it = [...document.querySelectorAll<HTMLElement>(".soon")].find((one) => one.getAttribute("aria-label") === name);
-    const bars = [...(it?.querySelectorAll("i") ?? [])].map((one) => one.getBoundingClientRect());
-    return !!it && bars.length > 0 && bars.every((one) => one.width > 0 && one.right <= innerWidth) && getComputedStyle(it.firstElementChild!).animationName.split(", ").includes("sk");
-  };
-  for (const [query, name, go] of all) {
-    await open(query);
-    await go?.();
-    const giveUp = Date.now() + 5_000;
-    while (!(await page.run(stands, name))) {
-      if (Date.now() > giveUp) throw new Error(`never: ${name}`);
-      await wait(20);
-    }
-    await isLevel(name, true);
+const side = async (name: string) => {
+  await showPanel();
+  await tab(name);
+};
+const begin = async () => {
+  await page.move((await page.run(look, ".wsh .wsn", "Public API", false))!);
+  await click('button[aria-label="New session in Public API"]', null, 2);
+};
+/** What loads, and what it is called meanwhile. */
+const LOADS: [query: string, name: string, go?: () => Promise<void>][] = [
+  ["scene=reading&github=servo&wait=pulls.read", "Reading the pull request", () => side("Pull requests")],
+  ["scene=reading&github=servo&wait=pulls.list", "Reading the pull requests", async () => {
+    await side("Pull requests");
+    await click("aside .lh .tx", "All pull requests");
+  }],
+  ["scene=reading&github=servo&wait=pulls.choices", "Reading them", async () => {
+    await side("Pull requests");
+    await click('button[aria-label="Ask for reviews"]');
+  }],
+  ["scene=reading&github=servo&wait=pulls.log", "Reading the log", async () => {
+    await side("Pull requests");
+    await click(".ptab", "Checks");
+    await click(".pcb");
+  }],
+  ["scene=files&wait=files.list", "Reading the files", () => side("Files")],
+  ["scene=files&wait=session.changes.views", "Reading what changed", () => side("Changes")],
+  ["scene=thought&wait=session.view.open,sessions.read", "Reading the conversation"],
+  ["scene=reading&wait=models.list", "Reading the model", begin],
+  ["scene=reading&wait=models.list", "Reading the effort", begin],
+  ["scene=reading&wait=config.app", "Reading the permission mode", begin],
+  ["scene=thought&wait=usage", "Counting", () => run("/usage")],
+  ["scene=thought&wait=inspect.open", "Reading the session", () => run("/inspect")],
+  ["scene=thought&wait=sessions.search", "Searching what was said", async () => {
+    await click('button[aria-label="Search"]');
+    await page.type("zebra");
+  }],
+  ["settings=models&wait=config.app", "Loading"],
+  ["settings=github&github=servo&wait=github.status", "Reading the sign-in"],
+  ["settings=provider/&wait=providers.presets", "Looking at what is set up, and for servers on this Mac"],
+];
+/** Whether that stands there, in the shape of what comes. */
+const stands = (name: string) => {
+  const it = [...document.querySelectorAll<HTMLElement>(".soon")].find((one) => one.getAttribute("aria-label") === name);
+  const bars = [...(it?.querySelectorAll("i") ?? [])].map((one) => one.getBoundingClientRect());
+  return !!it && bars.length > 0 && bars.every((one) => one.width > 0 && one.right <= innerWidth) && getComputedStyle(it.firstElementChild!).animationName.split(", ").includes("sk");
+};
+test.each(LOADS)("what loads has the shape of what comes, and no spinner: %s, %s", async (query, name, go) => {
+  await open(query);
+  await go?.();
+  const giveUp = Date.now() + 5_000;
+  while (!(await page.run(stands, name))) {
+    if (Date.now() > giveUp) throw new Error(`never: ${name}`);
+    await wait(20);
   }
+  await isLevel(name, true);
 });

@@ -51,8 +51,8 @@ UNANSWERED: dict[str, dict[str, str]] = {
             "resolve_grant resolve_permission resolve_permission_always resolve_question "
             "watch history set_in_view view take_queued drop_queued send_unsent retry_turn "
             "reload apply_config run_shell system_prompt inspect change_views "
-            "changes spending_report spending_totals context_use read_output read_blob "
-            "widgets press_widget file_changes interrupt_run workflow stop_workflow"
+            "changes command_changes spending_report spending_totals context_use read_output "
+            "read_blob widgets press_widget file_changes interrupt_run workflow stop_workflow"
         ),
     },
     "core/src/actor.rs::Driven": {

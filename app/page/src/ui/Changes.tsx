@@ -141,7 +141,9 @@ export function Changes({ at, place, host, isWide, isOpen }: { at: Conversation;
             }}
             choose={(path) => it.choose(path)} fold={(folder) => it.fold(folder)} markOf={markOf}
           />}
-          <File at={at} place={place} isWide={isWide} hasTree={hasTree} pull={pull} />
+          {it.missing
+            ? <p className="none">{`${spelled(it.missing)} is not different any more. Something later undid the change or gave the file another name.`}</p>
+            : <File at={at} place={place} isWide={isWide} hasTree={hasTree} pull={pull} />}
         </div>
       ) : words ? <p className="none">{words}</p>
       : <ComingFiles label="Reading what changed" side={side} hasTree={hasTree} />}
@@ -185,9 +187,9 @@ function File({ at, place, isWide, hasTree, pull }: { pull: Servo.Pull | null; a
   const when = cause?.at_ms == null ? undefined : new Date(cause.at_ms).toLocaleString();
   const name = hasTree ? file.path.split("/").at(-1)! : file.path;
   return (
-    <div ref={own} className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 6 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, height: 28, padding: "0 4px 0 8px", flex: "none" }}>
-        <span className="cut" title={file.renamed_from ? `${file.path}, before ${file.renamed_from}` : file.path} style={{ direction: "rtl", textAlign: "left", fontWeight: 500 }}>
+    <div ref={own} className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
+      <div className="fhead">
+        <span className="cut" title={file.renamed_from ? `${file.path}, before ${file.renamed_from}` : file.path}>
           <bdi>{spelled(name)}</bdi>
         </span>
         <Counts of={file.counts} />
@@ -207,7 +209,7 @@ function File({ at, place, isWide, hasTree, pull }: { pull: Servo.Pull | null; a
           {changes.picked && <PickedBar key={`${changes.picked.a}`} at={at} canAttach={!!inside} of={excerptOf(shown.diff, changes.picked, inside ?? file.path)} clear={() => changes.pick(null)} />}
         </Lines>
       ) : (
-        <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", display: "flex" }}>
+        <div className="paper" style={{ flex: 1, minHeight: 0, display: "flex" }}>
           {shown ? <p className="none" style={{ padding: 20 }}>{shown.is === "words" ? shown.text : shown.problem.message}</p> : <ComingText isCode label="Reading the lines" />}
         </div>
       )}

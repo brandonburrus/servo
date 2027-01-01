@@ -823,7 +823,8 @@ pub struct NoteBlock {
     /// say about it stand apart by two spaces.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<PlanNote>,
-    /// What had the session go on by itself, when the line says that: the `kind` of the
+    /// What had the session go on by itself, or what it was told of while it worked, when the
+    /// line says that: the `kind` of the
     /// [`WakeTrigger`](crate::protocol::WakeTrigger), or the id of the plugin that did it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub woken_by: Option<String>,
@@ -936,6 +937,14 @@ pub enum NoteAbout {
     Wake,
     /// A plan of the model's.
     Plan,
+    /// Something that the owner allowed.
+    Permission,
+    /// The goal that the session works on.
+    Goal,
+    /// Work in the background, such as a job that ended while the model worked.
+    Job,
+    /// Another session, such as one that was started from here or that asked something.
+    Session,
     /// Anything else, and what this build does not know.
     #[default]
     #[serde(other)]

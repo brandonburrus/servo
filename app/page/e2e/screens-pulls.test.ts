@@ -1,14 +1,14 @@
 import { expect, test } from "vitest";
 import { look, wait } from "./app";
-import { click, isLevel, open, page, pulls, texts } from "./screens";
+import { click, isLevel, open, page, pulls, texts, tab, until, showPanel } from "./screens";
 
 /** The pull requests in the side panel. */
 
 test("pull requests that could not be read again", async () => {
   await open("scene=reading&github=old");
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await wait(400);
-  await click("aside .segs .sg", "Pull requests");
+  await tab("Pull requests");
   await click("aside button", "All pull requests");
   await click('button[aria-label="Read them again"]');
   await isLevel("what was read before");
@@ -22,9 +22,9 @@ test("pull requests that could not be read again", async () => {
 
 test("the pull requests, in every part", async () => {
   await open("scene=reading&github=servo");
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await wait(400);
-  await click("aside .segs .sg", "Pull requests");
+  await tab("Pull requests");
   await isLevel("the session's own");
   // Its title stays in view, since the words beside an icon in a line of their own are measured by themselves.
   await page.run(() => void (document.querySelector(".prd")!.scrollTop = 60));
@@ -58,9 +58,9 @@ test("the pull requests, in every part", async () => {
   await click('.nd[title="docs/webhooks.png"]');
   await isLevel("a file without lines");
   await open("scene=reading&github=servo&merging=paused");
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await wait(400);
-  await click("aside .segs .sg", "Pull requests");
+  await tab("Pull requests");
   await click('button[aria-label="Review in the whole window"]');
   await isLevel("the whole window, with auto-merge");
   await click(".ptab", "Files changed");
@@ -72,9 +72,9 @@ test("asking to fix a comment sends it at once as a card, and what is typed stay
   await open("scene=reading&github=servo");
   await click('[aria-label="Message"]');
   await page.type("half a thought");
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await wait(400);
-  await click("aside .segs .sg", "Pull requests");
+  await tab("Pull requests");
   await click(".ptab", "Comments");
   await click(".rvf .tx", "Ask to fix");
   await wait(300);
@@ -96,9 +96,9 @@ test("asking to fix a comment sends it at once as a card, and what is typed stay
 
 test("requests during a turn wait as one line, and taking it back brings the buttons back", async () => {
   await open("scene=working&github=servo");
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await wait(400);
-  await click("aside .segs .sg", "Pull requests");
+  await tab("Pull requests");
   const lines = () => page.run(() => [...document.querySelectorAll<HTMLElement>(".waits:has(.fxq)")].map((it) => it.innerText.replace(/\s+/g, " ").trim()));
   await click(".ptab", "Comments");
   await click(".rvf .tx", "Ask to fix");
@@ -155,11 +155,50 @@ test("a tab of a pull request comes into view, and the panel stays where it is",
     return { panel: row!.left - aside!.left, isSeen: tab!.left >= row!.left - 1 && tab!.right <= row!.right + 1 };
   });
   const { panel } = await stands();
-  for (const name of ["Comments", "Commits", "Overview"]) {
+  // Beside the chosen tab the next one can be clicked too, in both directions.
+  for (const name of ["Comments", "Checks", "Commits", "Checks", "Comments", "Artifacts", "Files changed", "Overview"]) {
     await click(".ptab", name);
     await wait(200);
     expect(await stands(), name).toEqual({ panel, isSeen: true });
   }
+});
+
+test("no tab of a pull request moves when another one is chosen", async () => {
+  // The names of the front tab are bold, which takes more room.
+  await pulls();
+  // From the first tab, since a row that is too narrow for all of them moves to show the next one.
+  const stand = () => page.run(() => {
+    const all = [...document.querySelectorAll("aside .ptab")].map((it) => it.getBoundingClientRect());
+    return all.map((it) => `${it.left - all[0]!.left} ${it.width}`);
+  });
+  const first = await stand();
+  for (const name of ["Files changed", "Artifacts", "Comments", "Checks", "Commits", "Checks"]) {
+    await click(".ptab", name);
+    await wait(50);
+    expect(await stand(), name).toEqual(first);
+  }
+});
+
+test("people have their picture, its shape while it is read, and else their first letter", async () => {
+  const faces = () => page.run(() => [...document.querySelectorAll("aside .av")].map((it) => {
+    const { width, height } = it.getBoundingClientRect();
+    const img = it.querySelector("img");
+    return `${img ? `picture ${img.naturalWidth > 0}` : it.querySelector(".sk") ? "shape" : it.textContent} ${width}x${height}`;
+  }));
+  await pulls("&wait=pulls.face");
+  await click(".ptab", "Commits");
+  await wait(150);
+  expect(new Set(await faces())).toEqual(new Set(["shape 22x22"]));
+  await isLevel("the commits while pictures are read");
+  await pulls();
+  await wait(150);
+  // Sam has none.
+  expect(new Set(await faces())).toEqual(new Set(["picture true 22x22", "S 22x22"]));
+  await isLevel("the people of a pull request");
+  await click(".ptab", "Commits");
+  await wait(100);
+  expect(new Set(await faces())).toEqual(new Set(["picture true 22x22"]));
+  await isLevel("the commits with pictures");
 });
 
 test("a check that failed opens to its log", async () => {
@@ -222,9 +261,9 @@ test("without work of its own a session offers no pull request", async () => {
   const start = async (more: string) => {
     await open(`scene=reading&github=servo${more}`);
     await click(".side .row", "Fix flaky login test");
-    await click('button[aria-label="Show the side panel"]');
+    await showPanel();
     await wait(400);
-    await click("aside .segs .sg", "Pull requests");
+    await tab("Pull requests");
     await wait(700);
   };
   const offered = async () => {
@@ -257,9 +296,9 @@ test("Auto-Merge on the page of a pull request", async () => {
   await click("aside .lh .tx", "All pull requests");
   await open("scene=reading&github=servo");
   await click(".side .row", "Fix flaky login test");
-  await click('button[aria-label="Show the side panel"]');
+  await showPanel();
   await wait(400);
-  await click("aside .segs .sg", "Pull requests");
+  await tab("Pull requests");
   await click('button[aria-label="How to create it"]');
   await isLevel("creating one from the list", true);
 });
@@ -272,19 +311,19 @@ test("where the sidebar and the menus name a pull request", async () => {
   await page.press("Escape");
   await open("scene=reading&github=servo");
   await page.move((await page.run(look, ".wsh .wsn", "Public API", false))!);
-  await click('button[aria-label="Create from, in Public API"]');
+  await click('button[aria-label="New session in Public API"]');
   await isLevel("what a session can start from", true);
   for (const name of ["A branch", "A pull request", "An existing worktree"]) {
-    await click('[aria-label="Create from"] .opt', name);
+    await click('[role="menu"][aria-label="New session"] .opt', name);
     await isLevel(name, true);
-    await click('[aria-label="Create from"] .opt');
+    await click('[role="menu"][aria-label="New session"] .opt');
   }
 });
 
 test("the line over the pull requests starts where the list does, also in the whole window", async () => {
   await open("scene=reading&github=servo");
-  await click('button[aria-label="Show the side panel"]');
-  await click("aside .segs .sg", "Pull requests");
+  await showPanel();
+  await tab("Pull requests");
   await click("aside .lh .tx", "All pull requests");
   const starts = () => page.run(() => ["aside .lhs span", "aside .prs .mh", "aside .prw svg"].map((css) => {
     const range = document.createRange();
@@ -306,4 +345,22 @@ test("the line over the pull requests starts where the list does, also in the wh
     }));
     expect(Math.abs(words! - button!), width).toBeLessThan(1);
   }
+});
+
+test("the menu of a project low in the window stands above its button, where a second click goes", async () => {
+  await open("scene=reading&github=servo");
+  const button = 'button[aria-label="New session in Public API"]';
+  const at = () => page.run((css: string) => {
+    const { top, bottom } = document.querySelector(css)!.getBoundingClientRect();
+    const menu = document.querySelector('[role="menu"][aria-label="New session"]')?.getBoundingClientRect();
+    return { top, bottom, menu: menu ? { top: menu.top, bottom: menu.bottom } : null };
+  }, button);
+  await page.size(1280, Math.round((await at()).bottom) + 160);
+  await page.move((await page.run(look, ".wsh .wsn", "Public API", false))!);
+  await click(button);
+  await until("the menu is there", () => !!document.querySelector('[role="menu"][aria-label="New session"]'));
+  await wait(300);
+  const { top, menu } = await at();
+  await page.size(1440, 900);
+  expect(Math.round(top - menu!.bottom)).toBe(6);
 });

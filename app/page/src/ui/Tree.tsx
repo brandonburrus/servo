@@ -19,7 +19,7 @@ export type Side = NonNullable<Look["tree"]>;
 export const TreeSide = createContext<Side>("right");
 /** The files and their lines, in that order in the document, with the files at `side` of them. */
 export const layAt = (side: Side): CSSProperties => ({
-  flex: 1, minHeight: 0, display: "flex", flexDirection: side === "above" ? "column" : side === "right" ? "row-reverse" : "row", gap: 6, padding: "0 8px 8px",
+  flex: 1, minHeight: 0, display: "flex", flexDirection: side === "above" ? "column" : side === "right" ? "row-reverse" : "row", paddingTop: 4,
   ["--tree" as string]: localStorage.getItem(WIDE) ?? undefined,
 });
 
@@ -27,8 +27,8 @@ export const layAt = (side: Side): CSSProperties => ({
 export const ComingFiles = ({ label, side, hasTree }: { label: string; side: Side; hasTree: boolean }) => (
   <div style={layAt(side)}>
     {hasTree && <div className={`flc ${side === "above" ? "above" : "beside"}`}><ComingTree label={label} /></div>}
-    <div className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", paddingTop: 34 }}>
-      <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)" }}><ComingText isCode label="Reading the file" /></div>
+    <div className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", paddingTop: 32 }}>
+      <div className="paper" style={{ flex: 1, minHeight: 0 }}><ComingText isCode label="Reading the file" /></div>
     </div>
   </div>
 );

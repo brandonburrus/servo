@@ -34,7 +34,7 @@ const lists = (
 ): Lists => listsOf(rows, spaces, { seen: new Map(), inView: new Set(), whole: new Set(), ...more });
 const names = (all: { name: string }[]) => all.map((it) => it.name);
 
-const LOOK: Look = { glass: false, lights: "monotone", theme: "system" };
+const LOOK: Look = { lights: "monotone", theme: "system" };
 
 describe("the sidebar", () => {
   test("has the latest workspace and session first, and no agents", () => {
@@ -53,6 +53,21 @@ describe("the sidebar", () => {
     expect([group!.items.length, group!.more, group!.items.at(-1)!.mark]).toEqual([10, 20, "working"]);
     const [whole] = lists(rows, { whole: new Set(["/a"]) }).groups;
     expect([whole!.items.length, whole!.more]).toEqual([30, 0]);
+  });
+
+  test("has what stopped after what waits, until the owner has seen it", () => {
+    const event = (kind: Servo.LastEventKind, line: string) => now("idle", { event: { at: "2026-12-01T10:00:00Z", kind, line } });
+    const rows = [
+      row("failed", 9, { running: event("error", "Stopped: error") }), row("paused", 8, { running: event("needs_you", "Needs you: Auto-Merge is paused") }),
+      row("goal", 7, { running: event("needs_you", "Needs you: the goal needs input") }), row("asks", 6, { running: now("needs_you", { since: "2026-12-02T09:00:00Z" }) }),
+      row("ran", 5, { running: event("error", "Stopped: error"), source: "automation" }), row("over", 4, { running: event("needs_you", "Needs you: question") }),
+    ];
+    const { waiting, groups } = lists(rows);
+    expect(waiting.map((it) => [it.id, it.mark])).toEqual([["asks", "needsYou"], ["failed", "failed"], ["goal", "paused"], ["paused", "paused"]]);
+    // Only an answer that is needed counts.
+    expect(groups.map((it) => [it.waiting, names(it.items)])).toEqual([[1, ["The ran", "The over"]]]);
+    const seen = new Map(rows.map((it) => [it.id, Date.parse("2026-12-01T11:00:00Z")]));
+    expect(lists(rows, { seen }).waiting.map((it) => it.id)).toEqual(["asks"]);
   });
 
   test("has what waits first, and moves none of it under the pointer", () => {
@@ -245,10 +260,10 @@ describe("words", () => {
   });
 
   test("folded work", () => {
-    expect(Words.folded({ commands: 3, thought_ms: 4200 })).toBe("Thought for 4.2s and ran 3 commands");
+    expect(Words.folded({ commands: 3, thought_ms: 4200 })).toBe("Thought for 4.2s, ran 3 commands");
     expect(Words.folded({ agents_started: 2, commands: 1, skills: 1 }))
       .toBe("Ran 1 command, loaded 1 skill, started 2 agents");
-    expect(Words.folded({ commands: 1, web_pages: 1 })).toBe("Ran 1 command and read 1 web page");
+    expect(Words.folded({ commands: 1, web_pages: 1 })).toBe("Ran 1 command, read 1 web page");
     expect(Words.folded({ web_pages: 2 })).toBe("Read 2 web pages");
     expect(Words.folded({})).toBe("");
   });
@@ -433,5 +448,5 @@ test("a spinner says that a session or a program of it works, and never that som
   const folder = new URL("../src/ui/", import.meta.url);
   const files = readdirSync(folder).filter((it) => readFileSync(new URL(it, folder), "utf8").includes('of="SPIN"'));
   // What loads has a shape of `Coming.tsx`. The checks of a pull request run on GitHub, so their icon is still.
-  expect(files.sort()).toEqual(["Agents.tsx", "FlowDiagram.tsx", "FlowRun.tsx", "JobList.tsx", "PageParts.tsx", "PullEdit.tsx", "Reflection.tsx", "Rows.tsx", "Session.tsx", "Side.tsx", "Sidebar.tsx", "Terminal.tsx", "TopGroup.tsx", "Web.tsx", "Workflows.tsx"]);
+  expect(files.sort()).toEqual(["Agents.tsx", "FlowDiagram.tsx", "FlowRun.tsx", "JobList.tsx", "PageParts.tsx", "PlanCard.tsx", "PullEdit.tsx", "Reflection.tsx", "Rows.tsx", "Session.tsx", "Side.tsx", "Sidebar.tsx", "Terminal.tsx", "TopGroup.tsx", "Web.tsx", "Workflows.tsx"]);
 });

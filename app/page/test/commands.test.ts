@@ -1,5 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { expect, test } from "vitest";
+import ui from "../src/design/ui.json";
+import { iconOf, isPlaced } from "../src/model/commands";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 const found = (text: string, by: RegExp) => [...new Set([...text.matchAll(by)].map((it) => it[1]!))].sort();
@@ -15,4 +17,12 @@ test("the page may use each command that the shell has", () => {
   expect(allowed).toEqual(handled);
   expect(handled).toEqual(expect.arrayContaining(used));
   expect(used).toContain("drawn");
+});
+
+/** The docs have a page for each command. */
+test("every command of Servo's has an icon and a place in the list", () => {
+  const all = readdirSync(new URL("../../../docs/content/latest/reference/slash-commands/", import.meta.url)).map((it) => it.replace(/\.mdx$/, ""));
+  expect(all.length).toBeGreaterThan(30);
+  expect(all.filter((it) => !isPlaced(it))).toEqual([]);
+  expect(all.filter((it) => iconOf(it)?.path === ui.slash)).toEqual([]);
 });

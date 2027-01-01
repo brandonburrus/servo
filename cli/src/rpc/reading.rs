@@ -1,16 +1,21 @@
 //! The conversation of a session as its log has it, for an app that only looks.
 
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use servo_agent_core::connection::blob_part;
 use servo_agent_core::{SessionStore, StoredConversation};
-use servo_agent_plugin_sdk::protocol::connection::BlobPart;
-use servo_agent_plugin_sdk::protocol::rpc::{ReadSession, ReadSessionBlob};
+use servo_agent_plugin_checkpoints::{ID as CHECKPOINTS, commands_of, file_of};
+use servo_agent_plugin_sdk::changes::AROUND;
+use servo_agent_plugin_sdk::protocol::connection::{BlobPart, CommandChanges};
+use servo_agent_plugin_sdk::protocol::rpc::{
+    ReadSession, ReadSessionBlob, ReadSessionChanges, ReadSessionFile,
+};
 use servo_agent_plugin_sdk::view::{BlockPage, VIEW_LIMIT};
-use servo_agent_plugin_sdk::{Result, SessionId};
+use servo_agent_plugin_sdk::{Error, FileDiff, PLUGIN_STATE_DIR, Result, SessionId};
 
+use super::App;
 use super::listing::beside;
 use crate::manager::failed;
 use crate::sessions;
@@ -59,6 +64,40 @@ impl Reading {
         })
         .await
     }
+}
+
+/// What the commands of a stored session changed, as its checkpoints have it.
+pub(super) async fn changes(app: Arc<App>, asked: ReadSessionChanges) -> Result<CommandChanges> {
+    let store = app.reading.store.clone();
+    beside(move || {
+        let Some((dir, folder)) = checkpoints(&store, &asked.id)? else {
+            return Ok(CommandChanges::default());
+        };
+        let sets = commands_of(&dir, &folder, &asked.calls).map_err(Error::Other)?;
+        Ok(CommandChanges::new(sets))
+    })
+    .await
+}
+
+/// How one file that [`changes`] found differs.
+pub(super) async fn file_changes(app: Arc<App>, asked: ReadSessionFile) -> Result<FileDiff> {
+    let store = app.reading.store.clone();
+    beside(move || {
+        let gone = || Error::Invalid("this session has no folder any more".to_owned());
+        let (dir, folder) = checkpoints(&store, &asked.id)?.ok_or_else(gone)?;
+        let around = asked.around.unwrap_or(AROUND);
+        file_of(&dir, &folder, &asked.file, around).map_err(Error::Other)
+    })
+    .await
+}
+
+/// Where the checkpoints of session `id` are, and the folder that it works in.
+fn checkpoints(store: &SessionStore, id: &SessionId) -> Result<Option<(PathBuf, PathBuf)>> {
+    let dir = store
+        .dir(id)
+        .map_err(|error| failed(sessions::fail(error)))?;
+    let dir = dir.join(PLUGIN_STATE_DIR).join(CHECKPOINTS);
+    Ok(store.cwd_of(id).map(|folder| (dir, folder)))
 }
 
 /// The conversation of session `id`, which is gone through again only if it went on since.

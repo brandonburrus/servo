@@ -10,7 +10,7 @@ const TOKEN = /"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\],:]|[^\s"{}[\],:]+/gs;
  */
 export function jsonLines(json: string): Colored[][] {
   const lines: Colored[][] = [[]];
-  const put = (text: string, color: string | null = null) => lines.at(-1)!.push({ text, color });
+  const put = (text: string, color: string | null = "--kp") => lines.at(-1)!.push({ text, color });
   let depth = 0;
   const line = () => lines.push(depth ? [{ text: "  ".repeat(depth), color: null }] : []);
   const tokens = json.match(TOKEN) ?? [];
@@ -38,7 +38,7 @@ export function jsonLines(json: string): Colored[][] {
     else if (it.startsWith('"')) {
       put(it.length > LONG ? it.slice(0, LONG) : it, next === ":" ? "--kv" : "--ks");
       if (it.length > LONG) put(` … ${(it.length - LONG).toLocaleString("en")} more characters, which Copy takes too`, "--dim");
-    } else put(it, "--kn");
+    } else put(it, it === "null" ? "--kt" : "--kn");
   }
   return lines;
 }

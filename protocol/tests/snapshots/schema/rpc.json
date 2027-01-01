@@ -2902,6 +2902,23 @@
           "type": "object"
         },
         {
+          "description": "What one command changed, by the id of its call. A source keeps it for as long as the\ncommand can be undone, and offers it in no list.",
+          "properties": {
+            "call": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "call"
+          ],
+          "type": "object"
+        },
+        {
           "description": "From before the session's first turn until now.",
           "properties": {
             "kind": {
@@ -3597,6 +3614,22 @@
       "required": [
         "command",
         "ran"
+      ],
+      "type": "object"
+    },
+    "CommandChanges": {
+      "description": "What commands changed.",
+      "properties": {
+        "sets": {
+          "description": "One with the view [`ChangeView::Command`] for each command that changed a file, as far\nas it is still kept. [`ReadFileChanges`] takes them.",
+          "items": {
+            "$ref": "#/$defs/ChangeSet"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sets"
       ],
       "type": "object"
     },
@@ -9256,6 +9289,25 @@
       ],
       "type": "object"
     },
+    "Face": {
+      "description": "The picture of somebody on GitHub. It is empty when there is none to show.",
+      "properties": {
+        "data_b64": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "media_type": {
+          "description": "What the bytes are: `image/png`, `image/jpeg`, `image/gif`, or `image/webp`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "FailedPlugin": {
       "description": "Which plugin an [`ErrorEnvelope`] is of, and where it failed.",
       "properties": {
@@ -12958,6 +13010,26 @@
           "type": "string"
         },
         {
+          "const": "permission",
+          "description": "Something that the owner allowed.",
+          "type": "string"
+        },
+        {
+          "const": "goal",
+          "description": "The goal that the session works on.",
+          "type": "string"
+        },
+        {
+          "const": "job",
+          "description": "Work in the background, such as a job that ended while the model worked.",
+          "type": "string"
+        },
+        {
+          "const": "session",
+          "description": "Another session, such as one that was started from here or that asked something.",
+          "type": "string"
+        },
+        {
           "const": "other",
           "description": "Anything else, and what this build does not know.",
           "type": "string"
@@ -13000,7 +13072,7 @@
           "description": "What became of a plan, when the line says that. What it is called and what there is to\nsay about it stand apart by two spaces."
         },
         "woken_by": {
-          "description": "What had the session go on by itself, when the line says that: the `kind` of the\n[`WakeTrigger`](crate::protocol::WakeTrigger), or the id of the plugin that did it.",
+          "description": "What had the session go on by itself, or what it was told of while it worked, when the\nline says that: the `kind` of the\n[`WakeTrigger`](crate::protocol::WakeTrigger), or the id of the plugin that did it.",
           "type": [
             "string",
             "null"
@@ -18203,6 +18275,23 @@
       ],
       "type": "object"
     },
+    "ReadFace": {
+      "description": "Read the picture of somebody whom an answer about the pull requests of `root` named.",
+      "properties": {
+        "login": {
+          "description": "Their login, as that answer has it.",
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "login"
+      ],
+      "type": "object"
+    },
     "ReadFile": {
       "description": "Read a file of a project.",
       "properties": {
@@ -18389,6 +18478,52 @@
       "required": [
         "id",
         "blob"
+      ],
+      "type": "object"
+    },
+    "ReadSessionChanges": {
+      "description": "Read what commands of a session changed, without opening it, as\n[`ReadCommandChanges`](crate::connection::ReadCommandChanges) does in one that is open.",
+      "properties": {
+        "calls": {
+          "description": "The ids of their calls.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "id",
+        "calls"
+      ],
+      "type": "object"
+    },
+    "ReadSessionFile": {
+      "description": "Read how one file differs, as it was when [`ReadSessionChanges`] was answered.",
+      "properties": {
+        "around": {
+          "description": "How many unchanged lines to have before and after each change, 3 when absent. A\nnumber larger than any file gives all of its lines.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "file": {
+          "$ref": "#/$defs/ChangedFile",
+          "description": "One of the files of the command."
+        },
+        "id": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "id",
+        "file"
       ],
       "type": "object"
     },
@@ -24707,6 +24842,15 @@
         "$ref": "#/$defs/PullChoices"
       }
     },
+    "pulls.face": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadFace"
+      },
+      "reply": {
+        "$ref": "#/$defs/Face"
+      }
+    },
     "pulls.list": {
       "from": "app",
       "params": {
@@ -24827,6 +24971,15 @@
         "$ref": "#/$defs/SessionsChanged"
       }
     },
+    "sessions.changes": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadSessionChanges"
+      },
+      "reply": {
+        "$ref": "#/$defs/CommandChanges"
+      }
+    },
     "sessions.close": {
       "from": "app",
       "params": {
@@ -24876,6 +25029,15 @@
       },
       "reply": {
         "$ref": "#/$defs/SessionExported"
+      }
+    },
+    "sessions.file_changes": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadSessionFile"
+      },
+      "reply": {
+        "$ref": "#/$defs/FileDiff"
       }
     },
     "sessions.fork": {
