@@ -1,7 +1,8 @@
 import type { List, ListItem, Nodes, PhrasingContent, RootContent, Table } from "mdast";
 import { Fragment, type ReactNode, createContext, createElement, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { colored } from "../model/colors";
+import { type Colored, colored } from "../model/colors";
 import { isClosed } from "../model/diagram";
+import { Growing } from "../model/growing";
 import { type Named, type Tag, isPhrase, namedIn, paragraphs } from "../model/html";
 import { alertOf, destination, isTitle, parse, plain, settled } from "../model/rich";
 import { spelled } from "../model/seen";
@@ -28,8 +29,11 @@ const FADE = 400;
 export const Rich = memo(function Rich({ text: all, isLive = false, order }: { text: string; isLive?: boolean; order?: number }) {
   const text = isLive ? settled(all) : all;
   const id = useId();
+  const [growing] = useState(() => new Growing());
+  // Even lines would move words that are read already. What came that way stays as it is.
+  const [hasGrown] = useState(isLive);
   const { root, names, said } = useMemo(() => {
-    const root = parse(text);
+    const root = growing.read(text);
     const names = { ...namedIn(root), id };
     // A name that comes later changes what was said before it.
     return { root, names, said: [...names.links.keys(), ...names.notes.map((it) => it.identifier)].join() };
@@ -43,7 +47,7 @@ export const Rich = memo(function Rich({ text: all, isLive = false, order }: { t
   length.current = text.length;
   const fresh = came.current.map((it) => it.from);
   return (
-    <Names.Provider value={names}><div className="md" data-b={order}>
+    <Names.Provider value={names}><div className={hasGrown ? "md grown" : "md"} data-b={order}>
       {root.children.map((it, at) => {
         const end = it.position?.end.offset ?? 0;
         const isFresh = fresh.length > 0 && end > fresh[0]!;
@@ -325,14 +329,23 @@ function Grid({ table }: { table: Table }) {
   );
 }
 
+/** A line that says the same is not drawn again while more code comes. */
+const CodeLine = memo(
+  ({ line, number }: { line: Colored[]; number?: number }) => (
+    <div {...(number ? { "data-l": `${number}-${number}` } : {})} style={{ minHeight: 20 }}>
+      {line.map((it, n) => <span key={n} style={it.color ? { color: `var(${it.color})` } : {}}>{it.text}</span>)}
+    </div>
+  ),
+  (one, other) => one.number === other.number && one.line.length === other.line.length
+    && one.line.every((it, at) => it.text === other.line[at]!.text && it.color === other.line[at]!.color),
+);
+
 function Code({ code, name, first }: { code: string; name: string | null | undefined; first?: number | undefined }) {
   const lines = useMemo(() => colored(spelled(code), name), [code, name]);
   const [isDone, copy] = useCopy(() => code);
   const isOpen = useContext(Unended);
   const written = lines.map((line, at) => (
-    <div key={at} {...(first ? { "data-l": `${first + at}-${first + at}` } : {})} style={{ minHeight: 20 }}>
-      {line.map((it, n) => <span key={n} style={it.color ? { color: `var(${it.color})` } : {}}>{it.text}</span>)}
-    </div>
+    <CodeLine key={at} line={line} {...(first ? { number: first + at } : {})} />
   ));
   if (name?.toLowerCase() === "mermaid") return <Diagram code={code} isOpen={isOpen}>{written}</Diagram>;
   return (

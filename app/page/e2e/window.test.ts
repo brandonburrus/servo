@@ -193,3 +193,48 @@ test("a folder that servo app opens is the first one of the app", () =>
     await app.send("Hi");
     await app.says("Welcome.");
   }));
+
+test("the sidebar is dragged to another width, keeps it, and gets its usual one back with a double click", () =>
+  inApp({ replies: [{ text: "Hello." }] }, async (app) => {
+    await app.send("Hi");
+    await app.says("Hello.");
+    const { page } = app;
+    const edge = async () => (await app.box('nav[aria-label="Sessions"]')).right;
+    const drag = async (to: number) => {
+      const from = { x: (await edge()) + 2, y: 400 };
+      await page.drag(from, { x: from.x + (to - (await edge())) / 2, y: 410 }, { x: from.x + to - (await edge()), y: 420 });
+      await app.frames(3);
+    };
+    const usual = await edge();
+    await drag(usual + 120);
+    expect(await edge()).toBe(usual + 120);
+    // What is beside it begins where it ends.
+    expect((await app.box("main")).left).toBe(usual + 120);
+    expect(await page.run(covered)).toEqual([]);
+    await drag(20);
+    expect(await edge()).toBe(200);
+    expect(await page.run(covered)).toEqual([]);
+    await drag(900);
+    expect(await edge()).toBe(480);
+    await app.again();
+    expect(await edge()).toBe(480);
+    // The panel in the whole window begins beside it too.
+    await app.click("button", "Show the side panel");
+    await app.click("button", "Review in the whole window");
+    await app.until("the panel is as wide as it can be", () => Math.abs(document.querySelector('aside[aria-label="Side panel"]')!.getBoundingClientRect().left - 488) < 1);
+    await app.click("button", "Back to the conversation");
+    await app.click("button", "Hide the side panel");
+    await app.frames(30);
+    await app.click("button", "Hide the sidebar");
+    await app.until("it is hidden", () => document.querySelector("main")!.getBoundingClientRect().left === 0);
+    await app.click("button", "Show the sidebar");
+    await app.until("it is back", () => document.querySelector("main")!.getBoundingClientRect().left === 480);
+    await app.frames(30);
+    // In a small window it leaves room for the conversation.
+    await page.size(780, 760);
+    await app.until("it gives way", () => document.querySelector("main")!.getBoundingClientRect().left === 380);
+    await page.size(1280, 860);
+    await app.until("it is wide again", () => document.querySelector("main")!.getBoundingClientRect().left === 480);
+    await page.click({ x: (await edge()) + 2, y: 400 }, 2);
+    await app.until("it is as at first", (usual) => document.querySelector("main")!.getBoundingClientRect().left === usual, usual);
+  }));
