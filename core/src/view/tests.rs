@@ -1601,6 +1601,17 @@ fn what_a_session_says_of_itself_is_a_note_or_a_warning() {
     assert_eq!(hints.len(), 4);
     assert_eq!(hints[2], "make room");
     assert!(blocks[before + 1].text.contains("session two"));
+    let blocks = script.blocks();
+    let about = |said: &str| {
+        let block = blocks.iter().find(|block| block.text.starts_with(said));
+        match &block.expect("a line").kind {
+            BlockKind::Note(it) => it.about,
+            other => panic!("{said} is {other:?}"),
+        }
+    };
+    assert_eq!(about("Allowed for"), NoteAbout::Permission);
+    assert_eq!(about("stopped the command"), NoteAbout::Job);
+    assert_eq!(about("Rated"), NoteAbout::Other);
 }
 
 #[test]

@@ -368,7 +368,9 @@ opens the session there, with the field of `⌘F` open on the longest word that 
 - **Nothing lets through what is behind it** ([ADR-0183](../adr/0183-nothing-in-the-mac-app-is-see-through.md)): no window, sidebar, menu, or dialog. Only around the quick window, which has a shape of its own, there is nothing.
 - **Only the message field has a gradient, a rim, and a lit edge**, and `Send` in it. Every other button is one flat color, without a rim or a shadow. Menus, cards, and widgets have the thin plain outline of the sidebar.
 - **Two grounds carry everything**: that of the window, and one step beside it for the sidebar, the panel, and cards. A control on them is one step further, and what is chosen one more. In dark they are cool grays, without the purple of the brand, and in light they are cream and sand.
-- **Boxes don't stand in boxes.** Code, changes, files, terminals, and the browser's first page stand on the panel itself. Lines that did not change have no tint.
+- **Code stands out from the side panel.** Code, changes, files, and terminals have the ground of the conversation, set into the panel with a small edge. In dark mode that is a step darker. The browser's first page stands on the panel itself. Lines that did not change have no tint.
+- **Code in a message has an outline** and no ground of its own, with its language in the top line, as in the terminal. The button that copies it shows under the pointer and with the keyboard.
+- **Each line that Servo says of the session has an icon** for its subject, such as the model, the name, or what was allowed, and it is the one that the subject has elsewhere in the app.
 - **Text has two tones**, and only headings, titles, and buttons are heavier. Icons have lines of 1.5 points at any size.
 - **Finished work is one sentence with one icon**, such as `Thought for 4.2s, ran 3 commands`, with its arrow after the words.
 - **The icons of workspaces have strong colors of their own.** Those that tell states and code apart are softer in dark.

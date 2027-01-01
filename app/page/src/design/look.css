@@ -64,16 +64,23 @@
 .needs{padding:10px 8px 8px;border-radius:14px}.needs .wh{left:8px;top:10px}.needs .nm,.needs p{padding-left:24px}.needs .nmf{margin:0 -4px 0 20px}.needs .wr{margin-left:24px}.needs .nm:focus-visible::after{border-radius:14px}
 .needs .ch{border-radius:14px;background:color-mix(in srgb,var(--ink) 10%,transparent)!important}.needs .ch:hover{background:color-mix(in srgb,var(--ink) 15%,transparent)!important}
 
-/* The side panel. Code stands on it without a box, and the lines that did not change have no tint. */
+/* The side panel. Code and terminals have the ground of the conversation, a step darker than the panel, set into it. The lines that did not change have no tint. */
 .panel .lh{height:36px;padding:0 10px 0 16px;box-sizing:border-box}.lh.trR>.tx{margin-left:-8px}.lhs{font-size:13px;font-weight:400;color:var(--dim)}.lh .ib.on{background:none}.lh .ib.on:hover{background:var(--hov)}
 .fhead{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px 0 16px;flex:none}.fhead>.cut:first-child{direction:rtl;text-align:left;font-size:14px;line-height:20px;font-weight:600}
 .prs .mh{padding-inline:8px}.prs .prw{padding-inline:8px!important}
 .why{margin:-2px 0 12px;padding:0 16px!important}
-.pane .codec .paper{background:none}.pane .cme .cm-editor .cm-gutters{background:var(--side)}
-.pane .cme .cm-editor .cm-content{padding-top:0}.pane .ln.gap,.pane .ln.gap.more{background:none;color:var(--dim)}.pane .ln.gap.more:is(:hover,:focus-visible){background:none;color:var(--ink)}
+
+.pane .ln.gap,.pane .ln.gap.more{background:none;color:var(--dim)}.pane .ln.gap.more:is(:hover,:focus-visible){background:none;color:var(--ink)}
 .rnote{left:64px;margin:8px 12px 8px 64px;width:min(336px,calc(100cqw - 84px));padding:12px;gap:10px;border-radius:14px;background:var(--up);box-shadow:none;line-height:20px}
 .edn{margin:4px 8px 8px;background:var(--up)}
 .flc.beside{width:min(var(--tree,clamp(130px,32%,216px)),calc(100% - 200px))}.flc .fl{padding:0 8px 8px}.flc .ffd{margin:0 8px 8px}
 .ndw,.nd{height:32px}.nd{gap:8px}.row.nd{padding:0 8px 0 calc(8px + var(--depth,0)*20px)!important}.nd>span:first-child:empty{display:none}.nd :is(svg,img){width:16px;height:16px}.nd .chev svg{width:12px;height:12px}.clp{top:5.500px;margin-right:2.500px}
 .ndw:has(>.ffr),.nd.ffr{height:auto}.nd.ffr{min-height:44px;gap:8px}
-.tpane{padding:0}.tpane>.tabrow{margin:0 8px}.tpane>.fkb{margin:0}.pane .paper.term{background:none;border-radius:0;padding-inline:16px}
+.pane .codec>.paper{margin:0 8px 8px;border-radius:12px}.codec:has(+*)>.paper{margin-right:0}
+.pane .paper.term{padding-inline:8px}
+
+/* Code in a message: an outline and no ground, with the language in its top line, as in the terminal app. */
+.cb{position:relative;min-width:0;margin:0;padding:0;overflow:visible;background:none;border:1px solid color-mix(in srgb,var(--dim) 40%,transparent)}
+.cb:has(>legend){margin-top:4px}.cb>legend{margin-left:8px;padding:0 6px;font-size:12px;line-height:16px;color:var(--dim)}.cb pre{padding:8px 14px 13px}.cb>legend~pre{padding-top:5px}
+.cbc{position:absolute;top:5px;right:5px;opacity:0;background:var(--up)!important}.cb:hover>.cbc,.cbc:focus-visible,.cbc.on{opacity:1}
+.cbh{justify-content:flex-end;height:24px;padding:0 5px}

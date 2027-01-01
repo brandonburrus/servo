@@ -135,7 +135,7 @@ span.tx.why:hover{background:none}
 .panel.wide{z-index:3}
 /* The bar beside a selection. The box around it is where the bar may be while the selection scrolls. */
 .ln .sl{background:var(--sel)}::highlight(picked){background-color:var(--sel)}.doc:has(>.beside-pick) .bk ::selection{background:none}
-.doc .bk{user-select:text;-webkit-user-select:text;cursor:auto}.doc .bk :is(button,.mk,.cbh){user-select:none;-webkit-user-select:none}
+.doc .bk{user-select:text;-webkit-user-select:text;cursor:auto}.doc .bk :is(button,.mk,.cbh,legend){user-select:none;-webkit-user-select:none}
 .beside-pick{position:absolute;right:0;z-index:3;display:flex;align-items:flex-end;pointer-events:none}.beside-pick.over{align-items:flex-start}
 .beside-pick>.selbar{position:sticky;bottom:5px;left:auto;margin:5px 8px;max-width:calc(100% - 16px);box-sizing:border-box;pointer-events:auto}.beside-pick.over>.selbar{bottom:auto;top:5px}
 .selbar :is(.ch,.tx){flex:none;white-space:nowrap}.stx{min-width:0;overflow:hidden;text-overflow:ellipsis}

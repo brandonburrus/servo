@@ -47,7 +47,7 @@ export function Diagram({ code, isOpen, children }: { code: string; isOpen: bool
   const [isWhole, setWhole] = useState(false);
   const [isWide, setWide] = useState(false);
   const [isDone, copy] = useCopy(() => code);
-  const own = useRef<HTMLDivElement>(null);
+  const own = useRef<HTMLFieldSetElement>(null);
   const place = useRef<HTMLDivElement>(null);
   const last = useRef<{ code: string; it: Drawing } | null>(null);
 
@@ -84,9 +84,9 @@ export function Diagram({ code, isOpen, children }: { code: string; isOpen: bool
   }, [drawing, shows]);
 
   return (
-    <div className="cb" ref={own} data-dia={shows ? "drawn" : "text"}>
+    <fieldset className="cb" ref={own} data-dia={shows ? "drawn" : "text"}>
+      <legend>Diagram</legend>
       <div className="cbh">
-        <span style={{ flex: 1 }}>Diagram</span>
         {picture && <button type="button" className="tx" aria-pressed={!shows} onClick={() => (setSource(shows), setSought(false))}>{shows ? "Show source" : "Show diagram"}</button>}
         {shows && isWide && <button type="button" className="ib sm" aria-label="Show the whole diagram" title="Show the whole diagram" onClick={() => setWhole(true)}><Line d={GROW} size={14} /></button>}
         <button type="button" className="ib sm" aria-label="Copy the diagram" title="Copy the diagram" onClick={copy}><Icon of={isDone ? "CHECK" : "COPY"} /></button>
@@ -99,6 +99,6 @@ export function Diagram({ code, isOpen, children }: { code: string; isOpen: bool
           <div className="scroll paper diaw" data-first tabIndex={0} role="group" aria-label="The whole diagram"><div className="dia"><Picture it={drawing} id={`${id}w`} label="Diagram" /></div></div>
         </Dialog>
       )}
-    </div>
+    </fieldset>
   );
 }

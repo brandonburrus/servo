@@ -355,7 +355,7 @@ export function theme(): ITheme {
     }
     return `#${[...pen.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((it) => it.toString(16).padStart(2, "0")).join("")}`;
   };
-  const ground = ["var(--side)"];
+  const ground = ["var(--sheet)"];
   const mixed = (color: string, other: string, share: number) => over(...ground, `color-mix(in srgb,${color} ${share}%,${other})`);
   const [ink, dim] = [over(...ground, "var(--ink)"), over(...ground, "var(--dim)")];
   const isLight = own.classList.contains("light");
