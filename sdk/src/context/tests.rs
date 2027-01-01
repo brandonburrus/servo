@@ -1,5 +1,4 @@
 use super::*;
-use crate::protocol::ContextInfo;
 use crate::protocol::{CallId, ToolCall};
 
 fn id(n: u32) -> MsgId {
@@ -371,4 +370,15 @@ fn only_the_plugin_withdraws_its_pin() {
     let withdrawn = [pin, ContextEdit::pin(vec![id(2)]), release];
     assert!(plugin_pins(&withdrawn).is_empty());
     assert_eq!(pinned_ids(&withdrawn), [id(2)].into_iter().collect());
+}
+
+#[test]
+fn what_commands_printed_is_counted_while_it_is_held() {
+    let printed = |id: &str, bytes| {
+        crate::protocol::ContextEntry::new(id, "assistant", 900).with_output_bytes(bytes)
+    };
+    let info = ContextInfo::default().with_entries(vec![printed("m1", 400), printed("m2", 80)]);
+    assert_eq!(output_tokens(&info), 120);
+    let dropped = ContextEdit::new(ContextOp::Drop, vec![MsgId::new("m1")], None);
+    assert_eq!(output_tokens(&info.with_edits(vec![dropped])), 20);
 }

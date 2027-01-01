@@ -106,13 +106,6 @@ impl ContextInfo {
         with_measured_edits => measured_edits: usize,
     );
 
-    /// The estimated tokens of what commands printed, without what the edits took out.
-    pub(crate) fn output_tokens(&self) -> u64 {
-        let removed = crate::context::removed_ids(&self.edits);
-        let held = self.entries.iter().filter(|it| !removed.contains(&it.id));
-        crate::estimate_tokens(held.map(|it| it.output_bytes).sum())
-    }
-
     /// How full the context is, without what it holds. An edit since the last request
     /// makes its count one of another context, so there is none until the next reply.
     #[must_use]

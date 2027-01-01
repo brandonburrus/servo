@@ -54,7 +54,6 @@ fn an_empty_context_report_round_trips() {
     );
 }
 
-/// The count is of the last request, so an edit after it makes it one of something else.
 #[test]
 fn a_prompt_is_split_by_who_wrote_each_part() {
     let shares = prompt_shares([
@@ -88,16 +87,7 @@ fn a_prompt_is_split_by_who_wrote_each_part() {
     assert!(prompt_shares([]).is_empty());
 }
 
-#[test]
-fn what_commands_printed_is_counted_while_it_is_held() {
-    let printed =
-        |id: &str, bytes| ContextEntry::new(id, "assistant", 900).with_output_bytes(bytes);
-    let info = ContextInfo::default().with_entries(vec![printed("m1", 400), printed("m2", 80)]);
-    assert_eq!(info.output_tokens(), 120);
-    let dropped = ContextEdit::new(ContextOp::Drop, vec![MsgId::new("m1")], None);
-    assert_eq!(info.with_edits(vec![dropped]).output_tokens(), 20);
-}
-
+/// The count is of the last request, so an edit after it makes it one of something else.
 #[test]
 fn a_count_from_before_an_edit_is_not_of_what_is_in_use() {
     let mut info = ContextInfo::default()

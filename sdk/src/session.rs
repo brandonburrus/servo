@@ -1889,7 +1889,7 @@ pub trait SessionDriver: SessionOps {
         if let Some(all) = used.used {
             let begins: u64 = parts.iter().map(|part| part.tokens).sum();
             let conversation = all.saturating_sub(begins);
-            let output = context.output_tokens().min(conversation);
+            let output = crate::context::output_tokens(&context).min(conversation);
             parts.push(ContextPart::new("Messages", conversation - output));
             if output > 0 {
                 parts.push(ContextPart::new("Command output", output));
