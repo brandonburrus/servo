@@ -3,7 +3,7 @@
 //! Both the headless run and `inspect` start here, so the prompt a person
 //! prints is the prompt a session sends.
 
-use crate::outside::GivenPlugins;
+use crate::outside::{GivenPlugins, Reading};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -518,8 +518,13 @@ pub(crate) fn prepare_from(
         Some(plugins) => plugins,
         None => {
             let mut all = plugins::installed(sources);
-            given.plugins.add_to(&mut all)?;
             let prices = config.price_table();
+            let reading = Reading {
+                sources,
+                settings: &config.plugins,
+                prices: &prices,
+            };
+            given.plugins.add_to(&mut all, &reading)?;
             plugins::register_from(&all, &config.plugins, &prices, sources, Load::Full)
                 .map_err(fail_plugin)?
         }
@@ -534,6 +539,7 @@ pub(crate) fn prepare_from(
         .redaction()
         .with_seeds(config.credential_values_from_env(&sources.env))
         .with_seeds(given_server_secrets(&sources.given_servers))
+        .with_seeds(given.plugins.granted())
         .with_seeds(sources.agent.iter().flat_map(crate::described::secrets));
     redaction.withhold(config.secret_env_names());
     let secret_env = plugins.contributions().secret_env();
