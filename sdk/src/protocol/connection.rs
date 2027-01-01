@@ -301,6 +301,8 @@ methods! {
         WriteHandoff => "session.handoff" -> HandoffDraft,
         StopHandoff => "session.handoff.stop" -> EmptyResult,
         AskSession => "session.ask" -> SessionAnswer,
+        TellSession => "session.tell" -> Steered [changes],
+        WaitForSession => "session.wait" -> SessionWaited,
         ReadAutoMerge => "auto_merge.status" -> AutoMergeStatus [in_place],
         StartAutoMerge => "auto_merge.start" -> AutoMergeStarted [changes],
         OpenOwnPull => "auto_merge.open" -> EmptyResult [changes],
@@ -2200,6 +2202,150 @@ impl AskSession {
     pub fn with_again(mut self, again: bool) -> Self {
         self.again = again;
         self
+    }
+}
+
+/// Have the session take a message from another one of the owner's. It is in the log before
+/// the answer, holds the session to `limits` until the owner writes there, and approves
+/// nothing. [`Steered`] says whether the turn that runs reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct TellSession {
+    /// The session that writes.
+    pub from: SessionId,
+    /// What that one is called.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub text: String,
+    /// What that one is held to.
+    pub limits: super::SessionLimits,
+    /// When the owner last wrote there, as its log says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_wrote: Option<String>,
+    /// The most messages that go between the two without a word from the owner. The lower
+    /// one of both sessions counts.
+    pub message_limit: u64,
+}
+
+impl TellSession {
+    #[must_use]
+    pub fn new(
+        from: SessionId,
+        text: impl Into<String>,
+        limits: super::SessionLimits,
+        message_limit: u64,
+    ) -> Self {
+        Self {
+            from,
+            title: None,
+            text: text.into(),
+            limits,
+            owner_wrote: None,
+            message_limit,
+        }
+    }
+
+    #[must_use]
+    pub fn with_title(mut self, title: Option<String>) -> Self {
+        self.title = title;
+        self
+    }
+
+    #[must_use]
+    pub fn with_owner_wrote(mut self, at: Option<String>) -> Self {
+        self.owner_wrote = at;
+        self
+    }
+}
+
+/// Wait until the session has nothing left to do, for another one of the owner's that `wake`
+/// has wait for it. A client that leaves takes the wait back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct WaitForSession {
+    /// The session that waits.
+    pub from: SessionId,
+    /// What that one may not read. A reply that could quote it is left out.
+    pub closed: ReadLimits,
+    /// Answer at once with how it stands.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub at_once: bool,
+}
+
+impl WaitForSession {
+    #[must_use]
+    pub fn new(from: SessionId, closed: ReadLimits, at_once: bool) -> Self {
+        Self {
+            from,
+            closed,
+            at_once,
+        }
+    }
+}
+
+/// What came of [`WaitForSession`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SessionWaited {
+    pub how: super::SessionEnd,
+    /// Its last reply, unless it has none or is not done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<SessionReply>,
+    /// Why its last reply is left out, when it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<String>,
+}
+
+impl SessionWaited {
+    #[must_use]
+    pub fn new(how: super::SessionEnd, reply: Option<SessionReply>) -> Self {
+        Self {
+            how,
+            reply,
+            left_out: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_left_out(mut self, why: Option<String>) -> Self {
+        self.left_out = why;
+        self
+    }
+}
+
+/// The last reply of a session that another one waited for. It is a message to that one, so
+/// it comes with what one holds the reader to, as in [`TellSession`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SessionReply {
+    pub text: String,
+    /// What the session is held to.
+    pub limits: super::SessionLimits,
+    /// When the owner last wrote there, as its log says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_wrote: Option<String>,
+    /// As [`TellSession::message_limit`].
+    pub message_limit: u64,
+}
+
+impl SessionReply {
+    #[must_use]
+    pub fn new(
+        text: impl Into<String>,
+        limits: super::SessionLimits,
+        owner_wrote: Option<String>,
+        message_limit: u64,
+    ) -> Self {
+        Self {
+            text: text.into(),
+            limits,
+            owner_wrote,
+            message_limit,
+        }
     }
 }
 

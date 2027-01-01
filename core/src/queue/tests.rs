@@ -339,3 +339,22 @@ fn a_name_without_a_number_waits_as_any_other() {
     assert_eq!(waiting, ["one", "other"]);
     assert_eq!(named, 1);
 }
+
+/// Its limits hold for as long as it can still be sent, whatever the owner writes meanwhile.
+#[test]
+fn a_message_of_a_session_that_was_not_sent_still_counts_as_one_to_read() {
+    let waits = |from: &str| {
+        let mut events = log(&["queue_1: push it"]);
+        if let EventPayload::MessageQueued { from: sender, .. } = &mut events[0].payload {
+            *sender = Some(from.to_owned());
+        }
+        let (board, _) = board();
+        board.restore(Left::by(&events));
+        let waited = board.has_one_of_a_session();
+        board.withdraw_unsent(&QueueId::new("queue_1"), Withdrawal::Dropped);
+        assert!(!board.has_one_of_a_session());
+        waited
+    };
+    assert!(waits("session:01K3TA"));
+    assert!(!waits("script"));
+}

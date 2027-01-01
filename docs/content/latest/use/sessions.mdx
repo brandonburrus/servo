@@ -187,6 +187,42 @@ what was asked. This works for a saved session too, which stays saved.
   [rule](/docs/use/permissions/) or the [sandbox](/docs/use/sandbox/) closes to the one that asks.
 - **In `manual`** you are shown the question first. `auto` doesn't review it, because the copy can run no command.
 
+### Tell another session something
+
+When one session changes what another relies on, ask it to pass that on:
+
+```text
+Tell the rate limiter session that RetryPolicy takes a Duration now.
+```
+
+The model sends a message with `session send <id> "<message>"`. The other session reads it before its next
+step, or starts a turn on it if it is idle. You see the message there under the title of the session that sent it.
+
+A model wrote that message, so it gets no more than its own session may do. **Until you write in the other session, the
+stricter limits of the two sessions hold there.** Say the exporter runs in `auto` and the rate limiter in `all`. After a
+message from the exporter, the rate limiter runs in `auto` too, and its status line shows `Auto until you write`.
+
+- **It only reaches an open session.** A saved one can still be asked.
+- **It approves nothing**, and can't answer a question that waits for you.
+- **Some messages are refused** because the limits can't hold there, such as one from a session with a sandbox to
+  one without.
+- **It ends by itself.** After 20 messages between two sessions without a word from you, the next one is refused.
+- **In `manual`** you are shown the whole message before it is sent.
+
+### Wait for another session
+
+A session can also go on once another one is done:
+
+```text
+Once &"Rate limiter" is done, rebase on its branch.
+```
+
+The model runs `wake <id>` and ends its turn. Above the prompt, this session shows `Waiting for Rate limiter`, and the
+other one shows who waits for it. When that one has finished, was stopped, or failed, a new turn starts here with its
+last reply. If it stops to ask you something, the wait goes on, and this session shows that the other one needs you.
+
+Two sessions can't wait for each other, because neither could finish.
+
 ### Name the session you mean
 
 Type `&` in a message to pick one of your other sessions, so that the model doesn't have to look for it. Letters
@@ -197,7 +233,7 @@ Follow the retry rules that &"Rate limiter" settled on.
 ```
 
 Your message goes to the session you type it in. Servo sends nothing to the other one. It tells the model which
-session you mean and whether it is working, and the model asks it if it needs to.
+session you mean and whether it is working, and the model asks it, writes to it, or waits for it if it needs to.
 
 If two sessions have the same title, the list puts in the start of the ID, as in `&01K3TA`. An `&` that names no
 session is an ordinary character, and so is one that you paste.
@@ -216,8 +252,10 @@ until this is released in full:
 }
 ```
 
-`session_messages: "off"` takes the command and the `&` list away, and no other session can find or ask yours. The
-limit is how often a session asks another one before you have to write again. It is 20 by default.
+`session_messages: "off"` takes the command and the `&` list away, and no other session can find, ask, or write to
+yours. With `"named"`, the model sends messages only to a session that you named with `&` in your latest message. The
+limit is for the questions to one session, and for the messages between two, before you have to write again. It is 20 by
+default.
 
 ## Run one-shot tasks against a session
 

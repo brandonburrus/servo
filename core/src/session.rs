@@ -113,6 +113,7 @@ use crate::hooks::{AfterMessage, HookChain, HookText, Verdict};
 use crate::keyed;
 use crate::metering::Meter;
 use crate::names::{self, Elsewhere, FirstNames, Names};
+use crate::others;
 use crate::outside;
 use crate::permissions::{
     History, InShell, Permissions, Remembered, Surroundings, hardened_git_env,
@@ -2774,6 +2775,7 @@ impl Session {
         }
         self.follow_history(&permissions, true);
         permissions.restore(self.remembered.clone());
+        permissions.settle_offline(&self.place.offline, |before| before);
         let workspace = &self.shell.settings().workspace_root;
         permissions.work_in(permission::checkout_of(workspace, workspace));
         self.permissions = permissions;
@@ -4460,6 +4462,18 @@ impl Session {
         {
             self.place.tree.attention().owner_spoke(sent);
         }
+        // What another session wrote goes on holding until the model has read it, and the task
+        // of an automation is nothing that the owner writes now.
+        let is_task = self.takes_task();
+        if self.depth() == 0
+            && !is_task
+            && !self.turn.steering.has_one_of_a_session()
+            && self
+                .permissions
+                .release_from_senders(sent.map(crate::attention::Moment::at))
+        {
+            self.settle_network();
+        }
         if let Some(background) = self.shell.background() {
             background.heard_owner();
         }
@@ -4499,6 +4513,7 @@ impl Session {
             pass.name(&mut from);
         }
         self.place.outside.store(true, Ordering::SeqCst);
+        let note = servo_agent_sdk::sending_session(&from).map(others::arrived);
         self.record_message(CommittedPayload::OutsideMessage {
             msg_id: MsgId::from(self.mint("msg")),
             content: outside::fenced(&from, attachments, text.clone()),
@@ -4506,6 +4521,9 @@ impl Session {
             steered,
             queue_id,
         });
+        if let Some(note) = note {
+            self.record_quietly(note, steered);
+        }
         text
     }
 
@@ -4932,9 +4950,10 @@ impl Session {
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         let outside = match &origin {
-            // What a plugin starts a turn with can hold a stranger's comment.
+            // What a plugin starts a turn with can hold a stranger's comment, and the last
+            // reply of a session that this one waited for is another model's.
             TurnOrigin::Developer {
-                trigger: Some(WakeTrigger::Plugin { .. }),
+                trigger: Some(WakeTrigger::Plugin { .. } | WakeTrigger::Session { .. }),
             } => true,
             // It has what the turn before it had, which is not known of one that ran
             // before the session was opened again.

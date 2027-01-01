@@ -763,6 +763,10 @@ pub trait SessionRef: Send + Sync {
     fn title(&self) -> Option<String> {
         None
     }
+    /// The other sessions of the owner's that this one waits for, as `wake` has it do.
+    fn waits_for(&self) -> Vec<crate::SessionWait> {
+        Vec::new()
+    }
     /// Whether the session is working now, and how its last turn ended.
     ///
     /// Unlike [`wait_idle`](SessionDriver::wait_idle) it never waits. A handle that
@@ -1373,6 +1377,32 @@ pub trait SessionDriver: SessionOps {
         Err(crate::Error::Invalid(
             "this session cannot be asked".to_owned(),
         ))
+    }
+    /// Take the message that the model of another session of the owner's wrote.
+    ///
+    /// # Errors
+    ///
+    /// The session takes none, cannot be held to the limits of the one that wrote, or got as
+    /// many as the owner lets go between two sessions without a word from them.
+    async fn tell_other(
+        &self,
+        told: &crate::protocol::connection::TellSession,
+    ) -> Result<Delivery> {
+        let _ = told;
+        Err(crate::Error::Invalid("it takes no messages".to_owned()))
+    }
+    /// Wait until the session has nothing left to do, for another session of the owner's. It
+    /// has something to do for as long as it waits for the owner's answer.
+    ///
+    /// # Errors
+    ///
+    /// The session cannot be waited for, as it could not be written to.
+    async fn wait_for_end(
+        &self,
+        waits: &crate::protocol::connection::WaitForSession,
+    ) -> Result<crate::protocol::connection::SessionWaited> {
+        let _ = waits;
+        Err(crate::Error::Invalid("it can't be waited for".to_owned()))
     }
     /// Answer the pending request named `approval_id`. A request that is not
     /// pending is refused, so a late or repeated answer grants nothing.

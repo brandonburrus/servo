@@ -13,8 +13,8 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::{
-    PermissionAccess, PermissionCause, PermissionMode, PermissionPattern, PermissionVerdict,
-    ReviewAnswer, ReviewContext, ReviewResult,
+    PermissionAccess, PermissionCause, PermissionEntry, PermissionMode, PermissionPattern,
+    PermissionVerdict, ReviewAnswer, ReviewContext, ReviewResult,
 };
 
 pub use command_glob::CommandGlob;
@@ -163,34 +163,8 @@ pub enum PermissionModeSource {
     Session,
     /// The session that started this one.
     Parent,
-}
-
-/// One entry in force, and where it was written.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[non_exhaustive]
-pub struct PermissionEntry {
-    pub pattern: PermissionPattern,
-    pub verdict: PermissionVerdict,
-    /// The file that holds it, or `-c`. Absent when it is known only to this
-    /// session.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<String>,
-}
-
-impl PermissionEntry {
-    #[must_use]
-    pub fn new(
-        pattern: PermissionPattern,
-        verdict: PermissionVerdict,
-        source: Option<String>,
-    ) -> Self {
-        Self {
-            pattern,
-            verdict,
-            source,
-        }
-    }
+    /// A session that wrote to this one. It holds until the owner writes here.
+    Sender,
 }
 
 /// The mode a project asks for, and where.

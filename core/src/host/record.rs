@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{SessionId, display_safe, is_invisible};
+use servo_agent_sdk::{SessionId, SessionWait, display_safe, is_invisible};
 
 use crate::title::{TITLE_CHARS, cut};
 
@@ -59,6 +59,9 @@ pub struct HostRecord {
     /// Whether the owner keeps other sessions from asking this one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_messages: bool,
+    /// The other sessions that it waits for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waits_for: Vec<SessionWait>,
     /// The last thing the owner should hear of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub news: Option<HostNews>,

@@ -1261,6 +1261,28 @@ pub trait SessionControl: Send + Sync + 'static {
     async fn waiting(&self) -> usize {
         0
     }
+    /// For which sessions `id` waits, and which wait for it, as `wake` has them do. A
+    /// frontend asks as often as for [`news`](Self::news).
+    async fn waits(&self, _id: &SessionId) -> SessionWaits {
+        SessionWaits::default()
+    }
+}
+
+/// What [`SessionControl::waits`] finds, each session by its title.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SessionWaits {
+    /// Those that are waited for, with whether they need the owner now.
+    pub on: Vec<(String, bool)>,
+    /// Those that wait for this one.
+    pub by: Vec<String>,
+}
+
+impl SessionWaits {
+    #[must_use]
+    pub fn new(on: Vec<(String, bool)>, by: Vec<String>) -> Self {
+        Self { on, by }
+    }
 }
 
 pub trait SessionSurfaces: Send + Sync + 'static {

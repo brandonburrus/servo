@@ -22,6 +22,7 @@ pub(in crate::host) fn record(session: &str) -> HostRecord {
         attended: false,
         automation: false,
         no_messages: false,
+        waits_for: Vec::new(),
         news: None,
     }
 }

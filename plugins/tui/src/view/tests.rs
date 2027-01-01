@@ -11,6 +11,8 @@ use servo_agent_sdk::protocol::TransientPayload;
 use servo_agent_sdk::{Event, Page, PageRow, PickItem, ReqId, StreamItem};
 
 use super::*;
+
+static NO_WAITS: LazyLock<servo_agent_sdk::SessionWaits> = LazyLock::new(Default::default);
 use crate::keymap::{ALT, Key};
 use crate::menu::Kind;
 
@@ -215,6 +217,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         tip: None,
         logo: None,
         sessions_waiting: 0,
+        waits: &NO_WAITS,
         reviewing: false,
         reviewer_silent: false,
         status,
@@ -8742,6 +8745,7 @@ fn a_question_withholds_timers_and_resolving_it_restores_them() {
             state: Some(AgentState::Finished),
             took_ms: Some(3_240),
             program: None,
+            is_session: false,
             expanded: false,
         },
         Block::Reply {
@@ -9535,6 +9539,7 @@ fn an_agents_answer_is_drawn_as_a_commands_output_is() {
         state,
         took_ms: Some(3_240),
         program: None,
+        is_session: false,
         expanded,
     };
     let report = |expanded| {
@@ -9566,6 +9571,37 @@ fn an_agents_answer_is_drawn_as_a_commands_output_is() {
     };
     let drawn = drawn_at(&hidden, 60, 30);
     assert!(drawn.contains('✓') && !drawn.contains("3.2s"), "{drawn}");
+    for width in [1, 6, 20] {
+        drawn_at(&view(&blocks, &Status::Idle), width, 24);
+    }
+}
+
+#[test]
+fn a_message_of_another_session_follows_its_title_and_folds() {
+    let message = |words: &str, expanded| Block::Report {
+        title: "Billing export".to_owned(),
+        words: words.to_owned(),
+        state: None,
+        took_ms: None,
+        program: None,
+        is_session: true,
+        expanded,
+    };
+    let long = "one two three four five six seven ".repeat(12);
+    let blocks = vec![
+        message("RetryPolicy::new now takes a Duration, not seconds.", false),
+        Block::Note {
+            kind: NoteKind::Feedback,
+            text: servo_agent_sdk::held_line(
+                Some("Billing export"),
+                PermissionMode::All,
+                PermissionMode::Auto,
+            ),
+        },
+        message(&long, false),
+        message(&long, true),
+    ];
+    insta::assert_snapshot!(drawn_at(&view(&blocks, &Status::Idle), 60, 34));
     for width in [1, 6, 20] {
         drawn_at(&view(&blocks, &Status::Idle), width, 24);
     }
