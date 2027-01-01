@@ -5,6 +5,7 @@ import { type Attached, Attachments, FROM_GITHUB, type Given, type Remark } from
 import { isSilent } from "./attention";
 import { Branches } from "./branches";
 import { type Ask, type Choice, type Question, type Rule, type Step, answerWith, askOf, widgetIn } from "./ask";
+import { toldIn } from "./told";
 import { type Steps, answered, begun, inWords, wordsIn } from "./steps";
 import { Changes } from "./changes";
 import type { Desk, Handoff } from "./desk";
@@ -172,6 +173,18 @@ export class Conversation extends Store {
   get newestRun(): number | null {
     const last = this.transcript.loaded.findLast(({ block }) => block.kind === "note" && !!block.workflow?.is_start);
     return last?.block.kind === "note" ? (last.block.workflow?.run ?? null) : null;
+  }
+  /** Show what `agent` does, in a place of its own, until what this gives is called. */
+  watches(agent: Conversation): () => void {
+    this.desk.shows(agent);
+    return () => this.desk.leaves(agent);
+  }
+  /** For a message that a workflow sent to its agent and not the owner, what there is to know of that agent. */
+  toldTo(block: Servo.Block): Servo.AgentInfo | null {
+    const info = this.inside?.of.agents.find((it) => it.id === this.inside!.id);
+    if (!info?.workflow || block.kind !== "user") return null;
+    const isFirst = !this.transcript.hasOlder && this.transcript.loaded.find((it) => it.block.kind === "user")?.block.order === block.order;
+    return isFirst || toldIn(block.message).given.length > 0 ? info : null;
   }
   get hasFlow() {
     return !this.inside && (!!this.activity?.workflow || this.flow.isKnown || this.newestRun !== null);
@@ -2166,7 +2179,8 @@ export class Conversation extends Store {
     this.read();
   }
 
-  choose(question: Question, choices: string[]) {
+  /** `comment` is what the owner has to say beside their choice. */
+  choose(question: Question, choices: string[], comment = "") {
     const several = this.asks.find((it) => it.steps?.includes(question as Step));
     if (several) {
       const steps = this.stepsOf(several);
@@ -2177,7 +2191,7 @@ export class Conversation extends Store {
     const widget = ask && widgetIn(ask);
     const isOn = !!widget && ask.bar!.yes.includes(choices[0]!);
     this.give({
-      question_id: question.id, reply: { answered_choices: { choices, context: null } },
+      question_id: question.id, reply: { answered_choices: { choices, context: comment.trim() || null } },
     }, isOn ? () => {
       this.slash.sayOf("widgets", `The widget ${widget} is on. You can turn it off in Settings`);
       this.desk.readWidgets();

@@ -196,6 +196,7 @@ pub(super) fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
         // picks, so `updated_at` is left where it was.
         EventPayload::UserMessage { .. }
         | EventPayload::OutsideMessage { .. }
+        | EventPayload::PluginEvent { .. }
         | EventPayload::SessionRenamed { .. } => {
             retitle(&mut meta.title, named, &event.payload);
         }

@@ -8169,6 +8169,13 @@
               "description": "Whether a free-form answer may be empty or whitespace-only.",
               "type": "boolean"
             },
+            "asks": {
+              "description": "The sentence of the question that asks, word for word, when more stands around it than\na person reads at once. Only what wrote the question says it, so that no text from\nelsewhere in it can pass for what is asked.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "call_id": {
               "$ref": "#/$defs/CallId",
               "description": "The call that asks. For an agent's it is the agent's number and its call, such as\n`2/call_7`, which is no call of the session that records it."
@@ -16683,6 +16690,13 @@
         "allow_blank": {
           "type": "boolean"
         },
+        "asks": {
+          "description": "The sentence of the question that asks, word for word, when more stands around it than\na person reads at once. Only what wrote the question says it, so that no text from\nelsewhere in it can pass for what is asked.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "call_id": {
           "$ref": "#/$defs/CallId"
         },
@@ -17131,6 +17145,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "asks": {
+          "description": "The sentence of the question that asks, word for word, when more stands around it than\na person reads at once. Only what wrote the question says it, so that no text from\nelsewhere in it can pass for what is asked.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "choices": {
           "items": {
