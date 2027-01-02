@@ -410,6 +410,38 @@ export class Place extends Store {
   }
 
   /** The chat in view, if it can become a project: it has begun, and is not busy. */
+  /** The session in view, when there is something to do with it. */
+  get ownSession(): string | null {
+    const at = this.conversation;
+    return at?.session && !at.isBlank ? at.session : null;
+  }
+  renames() {
+    const id = this.ownSession;
+    if (!id) return;
+    // Inside an agent the title is the agent's, so the name to type is a step back.
+    if (this.agent) this.enter(null);
+    this.desk.manage.rename(id, "title");
+  }
+  exports() {
+    if (this.ownSession) this.desk.manage.export([this.ownSession]);
+  }
+  archives(of = this.ownSession) {
+    const id = this.stopped("archived", of);
+    if (id) void this.desk.manage.archive([id]);
+  }
+  deletes() {
+    const id = this.stopped("deleted");
+    if (id) this.desk.manage.delete([id]);
+  }
+  /** The session `id`, unless it works, which is said. */
+  private stopped(done: string, id = this.ownSession): string | null {
+    const item = id && this.desk.item(id);
+    if (!item) return null;
+    if (this.desk.manage.canGo(item)) return id;
+    this.desk.manage.tell(`“${item.name}” still works. Stop it before it is ${done}`);
+    return null;
+  }
+
   get canMakeProject(): boolean {
     const at = this.conversation;
     return !!at?.isChat && !!at.session && !at.isBlank && !at.isBusy;
