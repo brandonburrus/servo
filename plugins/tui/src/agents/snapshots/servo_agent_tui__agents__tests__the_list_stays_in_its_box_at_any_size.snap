@@ -4,7 +4,6 @@ expression: "surface.frame(48, 14)"
 ---
  ~/src/servo ⤷ main
  ╭ Agents ────────────────────────────────────╮
- │ Agents › reviewer                          │
  │ Running                                    │
  │ ◆ reviewer                              1m │
  │ ◇   tokens                              1s │
@@ -12,6 +11,7 @@ expression: "surface.frame(48, 14)"
  │ Ended                                      │
  │ ✗ docs                                  1h │
  │ ✓ lexer                                 1m │
+ │                                            │
  │                                            │
  │                                            │
  ╰──────────────────────────────────── 1 of 4 ╯

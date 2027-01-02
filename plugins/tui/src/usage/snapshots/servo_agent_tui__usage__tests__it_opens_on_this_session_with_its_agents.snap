@@ -4,8 +4,6 @@ expression: surface.wide()
 ---
  ~/src/shop
  ╭ Usage · $0.5400 ───────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Usage › This session                                                                                               │
- │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
  │ This session  This project  All sessions                                                                           │
  │ Round invoice totals, with 1 agent                                                                       1 message │
  │                                                                                                                    │
@@ -14,6 +12,8 @@ expression: surface.wide()
  │                                                                                                                    │
  │   Sonnet 5                                                      3      40.0k       1.2k           75%      $0.4000 │
  │   Haiku 5                                                       3      80.0k       2.4k           75%      $0.1400 │
+ │                                                                                                                    │
+ │                                                                                                                    │
  │                                                                                                                    │
  │                                                                                                                    │
  │                                                                                                                    │

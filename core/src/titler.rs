@@ -3,9 +3,8 @@
 //!
 //! This is one request to one provider and nothing around it: no child session,
 //! no tools, no transcript. Its result reaches the log, as a `session.renamed` that
-//! says it was generated, and what it used, with nothing of what was asked. It is best
-//! effort. A
-//! title is a label, so a model that is slow, wrong, or unreachable costs the
+//! says it was generated, and what it used. What was asked is kept beside the log. It is
+//! best effort. A title is a label, so a model that is slow, wrong, or unreachable costs the
 //! session nothing but a title: the first line of its first message stays.
 
 use std::time::{Duration, Instant};
@@ -88,19 +87,28 @@ async fn generate_within(
         choice: &choice,
     };
     let started = Instant::now();
-    let mut said = tokio::time::timeout(wait, send(&*provider, &request, account))
+    let asking = async {
+        // First, because the key a provider resolves on first use is a secret to scrub from
+        // then on, and the prompt may hold it.
+        provider.prepare().await?;
+        if let Some(pass) = redaction.pass() {
+            pass.request(&mut request);
+        }
+        send(&*provider, &request, account).await
+    };
+    let mut said = tokio::time::timeout(wait, asking)
         .await
         .map_err(|_| "the summarizer did not answer in time".to_owned())?
         .map_err(|error| error.to_string())?;
-    account.answered(&said, started);
-    // A refusal arrives as text, and its words are not a title.
-    if said.declined() {
-        return Err("the summarizer declined to give a title".to_owned());
-    }
     // Redacted whole, before it is cut to length. The pass is taken now, when the
     // key the request resolved is known to it.
     if let Some(pass) = redaction.pass() {
         pass.text(&mut said.text);
+    }
+    account.answered(&said, started);
+    // A refusal arrives as text, and its words are not a title.
+    if said.declined() {
+        return Err("the summarizer declined to give a title".to_owned());
     }
     tidy(&said.text).ok_or_else(|| "the summarizer did not give a title".to_owned())
 }

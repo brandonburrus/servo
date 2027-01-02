@@ -80,11 +80,13 @@ pub(super) const fn bold(role: Role) -> Ink {
     }
 }
 
-/// The rule that takes a heading of `said` cells to the edge.
+/// The rule that takes a heading of `said` cells to the edge. A time that stands there alone
+/// has none, for it would lie right under the edge of the box.
 pub(super) fn rule(said: usize, width: usize) -> (String, Ink) {
     let room = width.saturating_sub(said + 1);
     let line = match room {
         0 => String::new(),
+        room if said == 0 => " ".repeat(room + 1),
         room => format!(" {}", "─".repeat(room)),
     };
     (line, ink(Role::Faint))

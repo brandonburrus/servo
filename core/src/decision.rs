@@ -322,7 +322,7 @@ impl One<'_> {
             }
             let asks = request.questions.iter().map(|asked| asked.text.len());
             let bytes = request.instructions.len() + request.state.len() + asks.sum::<usize>();
-            let sent = self.account(&request).follow(bytes, None);
+            let sent = self.account(&request).follow(bytes, None, None);
             let answered = model.decide(&request, cancel).await;
             match &answered {
                 Ok(_) => {

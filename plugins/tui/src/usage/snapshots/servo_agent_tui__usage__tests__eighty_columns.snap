@@ -4,8 +4,6 @@ expression: "surface.frame(80, 24)"
 ---
  ~/src/shop
  ╭ Usage · $27.90 ────────────────────────────────────────────────────────────╮
- │ Usage › All sessions                                                       │
- │ ────────────────────────────────────────────────────────────────────────── │
  │ This session  This project  All sessions                                   │
  │ 12 sessions, agents included                                  Last 30 days │
  │                                                                            │
@@ -20,6 +18,8 @@ expression: "surface.frame(80, 24)"
  │   Mon Dec 21        ████████████████                       20        $7.00 │
  │   Sun Dec 20        ███████████████████████████████        40       $14.00 │
  │   Sat Nov 28        █                                       4      $0.4000 │
+ │                                                                            │
+ │                                                                            │
  │                                                                            │
  │                                                                            │
  │                                                                            │

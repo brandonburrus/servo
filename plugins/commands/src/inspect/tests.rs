@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 use servo_agent_plugin_sdk::{
     AgentState, Browser, BrowserRowKind, BrowserSource, Event, EventPayload, InspectedAgent,
     InspectedMessage, InspectedStep, Inspection, Message, MsgId, PageContent, PagePart, Pricing,
-    PromptReport, PromptSection, SentRequest, SentRequests, SentReview, SessionId, SessionMeta,
-    SessionStatus, Sheet, StepKind, StoredRecord, ToolDefinition,
+    PromptReport, PromptSection, SentAside, SentRequest, SentRequests, SentReview, SessionId,
+    SessionMeta, SessionStatus, Sheet, StepKind, StoredRecord, ToolDefinition,
 };
 
 use super::*;
@@ -1021,6 +1021,136 @@ fn servos_own_request_has_its_cost() {
     );
 }
 
+/// One of Servo's own requests shows what was sent and what came back, and one from before that
+/// was kept says so.
+#[test]
+fn servos_own_request_shows_what_was_sent() {
+    let about = |purpose: &str| {
+        let aside = json!({"type": "model.side_request", "req_id": "side_1", "purpose": purpose,
+            "provider": "acme", "model": "large", "finish_reason": "stop", "latency_ms": 700,
+            "usage": {"input_tokens": 1_000, "output_tokens": 0}});
+        let mut inspection = inspection();
+        inspection.steps[9] = step(StepKind::Event, "", vec![(31, aside)]);
+        inspection
+    };
+    let sends = |mut inspection: Inspection, sent: SentAside| {
+        let read = move |_: &servo_agent_plugin_sdk::ReqId| Ok(Some(sent.clone()));
+        inspection.sent = SentRequests::default().with_asides(read);
+        Book::new(inspection, &prices(), None)
+    };
+    let title = SentAside::new(
+        Some("You write titles.".to_owned()),
+        "What can you do?",
+        Some("What Servo can do".to_owned()),
+    );
+    let book = sends(about("title"), title);
+    let row = &book.browser().rows[9];
+    assert_eq!(
+        (row.text.as_str(), row.mark.text.as_str()),
+        ("Named the session", "✦")
+    );
+    let details = book.read(9, Sheet::Details);
+    says(
+        &details,
+        &[
+            "Servo asked a model for a short title, from your first message.\n\
+             # Its answer\nWhat Servo can do\n\
+             # What it was sent\nWhat can you do?\n\
+             # How it was told to answer\nYou write titles.",
+            "Cost = $0.0020",
+        ],
+    );
+    assert!(!words(&details).contains("record 31"), "r shows it");
+    says(&book.read(9, Sheet::Records), &["record 31"]);
+
+    // A long one is folded, and a side question came after the conversation.
+    let long = "x".repeat(3_000);
+    let side = SentAside::new(None, long, Some(" ".to_owned()));
+    let book = sends(about("btw"), side);
+    let details = book.read(9, Sheet::Details);
+    says(
+        &details,
+        &[
+            "You asked this with /btw.",
+            "It answered with no text.",
+            "After the system prompt and the conversation up to here:",
+        ],
+    );
+    let folded = |part: &PagePart| matches!(part, PagePart::Fold { open: false, .. });
+    assert_eq!(details.iter().filter(|part| folded(part)).count(), 1);
+    assert!(!words(&details).contains("How it was told"));
+
+    for (purpose, name, why) in [
+        (
+            "btw",
+            "Answered a side question",
+            "Sessions from older versions",
+        ),
+        (
+            "ask",
+            "Asked another session",
+            "with the command that asked",
+        ),
+        ("handoff", "Wrote a handoff message", "begins a new session"),
+        ("goal", "Checked the goal", "whether the goal is met"),
+        ("review", "Reviewed a command", "whether a command may run"),
+        ("compaction", "Summarized earlier messages", "to summarize"),
+        ("other", "Servo's own request: other", "for itself"),
+    ] {
+        let book = Book::new(about(purpose), &prices(), None);
+        assert_eq!(book.browser().rows[9].text, name);
+        says(&book.read(9, Sheet::Details), &[why]);
+    }
+    let mut broken = about("title");
+    broken.sent = SentRequests::default()
+        .with_asides(|_| Err(servo_agent_plugin_sdk::Error::Other("no access".to_owned())));
+    let book = Book::new(broken, &prices(), None);
+    says(&book.read(9, Sheet::Details), &["no access"]);
+}
+
+/// A compaction shows what each summarizer was sent, and its answer only where no summary does.
+#[test]
+fn a_compaction_shows_what_the_summarizer_was_sent() {
+    let mut inspection = compacted();
+    inspection.sent = SentRequests::default().with_asides(|_| {
+        Ok(Some(SentAside::new(
+            Some("Summarize".to_owned()),
+            "All of it",
+            Some("A summary".to_owned()),
+        )))
+    });
+    let book = Book::new(inspection, &prices(), None);
+    let names = |row: usize| -> Vec<String> {
+        let parts = book.read(row, Sheet::Details).into_iter();
+        parts
+            .filter_map(|part| match part {
+                PagePart::Fold { name, .. } => Some(name),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        names(11),
+        [
+            "The conversation, 1 of 2",
+            "How it was told to answer, 1 of 2",
+            "The conversation, 2 of 2",
+            "How it was told to answer, 2 of 2",
+        ]
+    );
+    assert_eq!(
+        names(10),
+        [
+            "The conversation",
+            "How it was told to answer",
+            "Its answer"
+        ]
+    );
+    let old = Book::new(compacted(), &prices(), None);
+    let old = words(&old.read(11, Sheet::Details));
+    assert_eq!(old.matches("What was sent is not here").count(), 1, "{old}");
+}
+
 fn summarized(at: u64, messages: &[&str], text: &str) -> (u64, Value) {
     let edit = json!({"type": "context.edit", "op": "summarize", "msg_ids": messages,
         "text": text});
@@ -1902,7 +2032,7 @@ fn a_script_says_what_it_called() {
         &book.read(OWN + 1, Sheet::Details),
         &[
             "# What it called: 3 Servo commands, 1 failed\n✓ linear get A  40ms\n\
-           ✗ linear get B  exit 1, 40ms\n· agent start 'look around'  no result\n",
+           ✗ linear get B  exit 1, 40ms\n$ agent start 'look around'  no result\n",
         ],
     );
     assert!(!words(&book.read(OWN + 2, Sheet::Details)).contains("called"));
@@ -1941,7 +2071,7 @@ fn a_reply_after_a_try_that_was_cut_off_has_the_cost_of_both() {
         ],
     );
     let rows = listed(&book.browser(), "Everything");
-    assert_eq!(rows[OWN + 2].0, "Servo's own request, cut off: title");
+    assert_eq!(rows[OWN + 2].0, "Named the session, cut off");
     says(&book.read(OWN + 2, Sheet::Details), &["$0.0020"]);
 }
 

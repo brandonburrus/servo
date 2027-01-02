@@ -3,9 +3,7 @@ source: plugins/tui/src/view/tests.rs
 expression: "drawn_at(&view, 80, 24)"
 ---
  ~/src/servo ⤷ agents/tui-visual-design
- ╭────────────────────────────────────────────────────────────────────────────╮
- │ Proposed automation › triage                                               │
- │ ────────────────────────────────────────────────────────────────────────── │
+ ╭ Proposed automation › triage ──────────────────────────────────────────────╮
  │ Tell me which new issues need me                                           │
  │                                                                            │
  │ When ───────────────────────────────────────────────────────────────────── │
@@ -18,6 +16,8 @@ expression: "drawn_at(&view, 80, 24)"
  │ What it may do ─────────────────────────────────────────────────────────── │
  │ Folder       ~/servo                                                       │
  │ Commands     Runs every command without asking                             │
+ │                                                                            │
+ │                                                                            │
  │                                                                            │
  │                                                                            │
  │                                                                            │

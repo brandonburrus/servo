@@ -302,9 +302,17 @@ impl Desk {
         assert!(!screen.contains(what), "{what:?} is on:\n{screen}");
     }
 
-    /// The row the path is on.
+    /// The path on the edge, without the facts after it.
     fn path(&self) -> String {
-        self.screen()[1].trim_matches(['│', ' ']).to_owned()
+        let edge = self.screen()[0].clone();
+        let (path, _) = edge.split_once(" ─").expect("an edge");
+        let path = path.trim_start_matches(['╭', ' ']);
+        path.split(" · ").next().unwrap_or(path).to_owned()
+    }
+
+    /// What the row under the cursor says.
+    fn on(&self) -> &str {
+        &self.browser.page.rows[self.browser.at].text
     }
 
     #[track_caller]
@@ -314,13 +322,13 @@ impl Desk {
     }
 }
 
-/// The page opens on the last row, with the path to it, the views and how many rows each
+/// The page opens on the last row, with what the page is on its edge, the views and how many rows each
 /// has, and what is behind it beside the list.
 #[test]
 fn it_opens_on_the_last_row_with_what_is_behind_it() {
     let desk = Desk::wide();
     assert_eq!(desk.browser.at, DONE);
-    assert_eq!(desk.path(), "Session › Second message › Done");
+    assert_eq!(desk.path(), "Inspect", "the list shows its own row");
     desk.shows(&[
         "Inspect · facts of Whole session · 1 failed",
         "Everything 4",
@@ -454,14 +462,17 @@ fn an_agent_is_gone_into_and_out_of() {
     assert_eq!(desk.browser.within, Some(AGENT));
     desk.shows(&["facts of Whole agent", "Peek"]);
     desk.hides("Build it");
-    assert_eq!(desk.path(), "Session › Agent reader › Whole agent");
+    assert_eq!(desk.path(), "Inspect › Agent reader");
     desk.press(KeyCode::End);
-    assert_eq!(desk.path(), "Session › Agent reader › Read it all › Peek");
+    assert_eq!(
+        (desk.path().as_str(), desk.on()),
+        ("Inspect › Agent reader", "Peek")
+    );
     desk.press(KeyCode::Esc);
     assert_eq!((desk.browser.within, desk.browser.at), (None, AGENT));
 
     desk.press(KeyCode::Enter);
-    desk.click("Session ›");
+    desk.click("Inspect ›");
     assert_eq!((desk.browser.within, desk.browser.at), (None, WHOLE));
     desk.closes();
 }
@@ -544,7 +555,7 @@ fn an_open_row_has_the_whole_page() {
     assert!(desk.browser.open);
     desk.hides("Everything");
     desk.shows(&["Build it", "10:00:01", "of 48"]);
-    assert_eq!(desk.path(), "Session › First message › Build it");
+    assert_eq!(desk.path(), "Inspect › First message › Build it");
     desk.press(KeyCode::Down);
     desk.hides("10:00:01");
     desk.press(KeyCode::Up);
@@ -718,11 +729,11 @@ fn a_view_with_no_name_has_no_line() {
     let hints = desk.browser.hints();
     let keys: Vec<_> = hints.iter().map(|(key, _)| key.as_str()).collect();
     assert_eq!(keys, ["↑↓", "Enter", "/", "Esc"]);
-    assert!(desk.screen()[3].contains("Two"), "{:?}", desk.screen());
+    assert!(desk.screen()[1].contains("Two"), "{:?}", desk.screen());
     desk.types("r");
     assert_eq!(desk.browser.sheet(), Sheet::Details);
     desk.types("/");
-    assert!(desk.screen()[3].contains("/ ▏"), "{:?}", desk.screen());
+    assert!(desk.screen()[1].contains("/ ▏"), "{:?}", desk.screen());
 }
 
 /// Going into a row that has no row for the whole of it starts on the first thing in it,
@@ -733,7 +744,8 @@ fn going_in_starts_past_the_heading() {
     desk.press(KeyCode::Down);
     desk.press(KeyCode::Enter);
     assert_eq!(desk.browser.at, 5);
-    assert_eq!(desk.path(), "Inspect › One › Fixed › Its repair");
+    assert_eq!(desk.path(), "Inspect › One");
+    assert_eq!(desk.on(), "Its repair");
     desk.click("Inspect ›");
     assert_eq!((desk.browser.within, desk.browser.at), (None, 3));
 }
@@ -846,7 +858,7 @@ fn every_size_draws() {
     desk.press(KeyCode::Enter);
     desk.types("g");
     let path = desk.path();
-    assert!(path.contains("Session › Agent reader ›"), "{path}");
+    assert!(path.contains("Inspect › Agent reader"), "{path}");
 }
 
 /// A page with nothing on it, or one whose rows name rows it does not have, is drawn all
@@ -1240,7 +1252,7 @@ fn a_label_is_no_stop() {
     desk.shows(&["git push"]);
     desk.click("Runs");
     assert_eq!(desk.browser.at, 1, "a click on it is none on a row");
-    assert_eq!(desk.path(), "Inspect › git push");
+    assert_eq!(desk.on(), "git push");
     desk.hides("All 5");
     desk.types("/make");
     desk.shows(&["/ make", "Runs"]);
@@ -1423,7 +1435,7 @@ fn a_page_shown_anew_keeps_the_level_and_the_search() {
     }
     desk.shows_anew(more.clone());
     assert_eq!(desk.browser.within, Some(6));
-    assert_eq!(desk.path(), "Inspect › Reviews › The first review");
+    assert_eq!(desk.path(), "Inspect › Reviews");
     desk.press(KeyCode::Esc);
     assert_eq!(desk.browser.at, 6, "back to where they went in");
 
@@ -1757,7 +1769,6 @@ fn the_name_of_a_workflow_in_the_title_has_its_color() {
     let buffer = terminal.backend().buffer();
     let color = |x, y| buffer[(x, y)].fg;
     let workflow = palette().style(Role::Workflow).fg.expect("a color");
-    // On the edge and in the path.
-    assert_eq!((color(2, 0), color(2, 1)), (workflow, workflow));
+    assert_eq!(color(2, 0), workflow);
     assert_ne!(color(13, 0), workflow);
 }

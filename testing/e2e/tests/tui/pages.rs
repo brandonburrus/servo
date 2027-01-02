@@ -47,7 +47,7 @@ fn undo_shows_the_files_and_their_lines_and_restores_once_confirmed() {
 
     // Enter only looks, and Esc comes back to the change.
     surface.type_at("\r");
-    surface.wait_for("work with an agent \u{203a} README");
+    surface.wait_for("\u{256d} Undo \u{203a} work with an agent \u{2500}");
     surface.type_at("/totals\r");
     surface.wait_for("2 +     return round(sum(lines), 2)");
     surface.wait_for("2 -     return round(sum(lines), 0)");
@@ -138,7 +138,7 @@ fn worktrees_are_made_gone_to_and_removed_on_their_page() {
     // Esc ends the search, and then closes the page. The first one can come before the
     // command is through with the removal.
     surface.press_until_gone(ESC, "Nothing matches");
-    surface.press_until_gone(ESC, "Worktrees \u{203a}");
+    surface.press_until_gone(ESC, "\u{256d} Worktrees ");
     surface.wait_for(SETTLED);
     leave_from(&mut surface, 0);
 }

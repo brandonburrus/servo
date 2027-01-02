@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { ROOTS } from "../src/host/scene-data";
 import { look, wait } from "./app";
-import { click, isLevel, open, page, tab, until, showPanel } from "./screens";
+import { click, isLevel, open, pick, page, tab, until, showPanel } from "./screens";
 
 /** The settings, the dialogs, and what stands where something loads. */
 
@@ -161,7 +161,7 @@ const LOADS: [query: string, name: string, go?: () => Promise<void>][] = [
   ["scene=thought&wait=usage", "Counting", () => run("/usage")],
   ["scene=thought&wait=inspect.open", "Reading the session", () => run("/inspect")],
   ["scene=thought&wait=sessions.search", "Searching what was said", async () => {
-    await click('button[aria-label="Search"]');
+    await pick("search");
     await page.type("zebra");
   }],
   ["settings=models&wait=config.app", "Loading"],

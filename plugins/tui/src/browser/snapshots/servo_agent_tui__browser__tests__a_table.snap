@@ -3,10 +3,10 @@ source: plugins/tui/src/browser/tests.rs
 expression: "desk.screen().join(\"\\n\")"
 ---
 ╭ Automations ──────────────────────────────────────────────────────────────────────── Today $1.06 of $25.00 ╮
-│ Automations › morning-issues                                                                               │
 │   Name                                                  Next                 Last run                Today │
 │ ? morning-issues                                        A run waits for you  waits, Fri 09:00        $0.22 │
 │ ● nightly-tests                                         Tonight, 02:00       completed, today 02:41  $0.84 │
+│                                                                                                            │
 │                                                                                                            │
 │                                                                                                            │
 │                                                                                                            │

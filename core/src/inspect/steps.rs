@@ -18,6 +18,7 @@ use servo_agent_plugin_sdk::{
 
 use crate::clock::{local_clock, millis_of};
 use crate::decision::{Kept, kept_at};
+use crate::own_text;
 use crate::replay;
 use crate::session::KEPT_DIR;
 
@@ -47,6 +48,7 @@ impl Log<'_> {
         };
         let events = Arc::clone(self.events);
         let reviews = dir.join(KEPT_DIR);
+        let session = dir.clone();
         SentRequests::new(move |seq| {
             // Rebuilding a request takes the events in one stretch, which is copied for as
             // long as that takes.
@@ -56,6 +58,7 @@ impl Log<'_> {
                 .map_err(|error| servo_agent_plugin_sdk::Error::Other(error.to_string()))
         })
         .with_reviews(move |req_id| sent_review(&reviews, req_id))
+        .with_asides(move |req_id| own_text::read(&session, req_id))
     }
 
     /// The steps of the log. An agent it starts is added to `agents`, below `parent`.
