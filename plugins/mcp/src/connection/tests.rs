@@ -1,9 +1,10 @@
 use super::*;
+use crate::client::STREAM_CLOSED;
 use crate::config::DEFAULT_CALL_TIMEOUT;
 use crate::error::Kind;
 use crate::testing::store::MemoryStore;
 use crate::testing::{Fake, Step, entry, entry_with_env, eventually, resolved, shadowed};
-use rmcp::model::{ContentBlock, CreateTaskResult};
+use rmcp::model::{ContentBlock, CreateTaskResult, ErrorCode, ErrorData};
 use serde_json::{Value, json};
 use servo_agent_plugin_sdk::host::SecretsSlot;
 use servo_agent_plugin_sdk::{ConfigScope, ExecChild, Executor, ExecutorInfo, SpawnSpec};
@@ -126,6 +127,12 @@ async fn only_a_server_that_was_started_held_starts_again_after_the_hold() {
 async fn the_tool_list_is_fetched_once_per_connection() {
     let fake = Arc::new(Fake::serving());
     let server = server(&fake);
+
+    let line = server.ready().await.expect("is up");
+    eventually("the server tells of changes", || async {
+        line.stale.tells_of_tools.load(Ordering::SeqCst)
+    })
+    .await;
 
     let first = server.tools().await.expect("lists");
     let second = server.tools().await.expect("lists again");
@@ -850,7 +857,10 @@ async fn a_stale_failure_does_not_tear_down_a_fresh_connection() {
             client,
             stale: Arc::<Stale>::default(),
             busy: Arc::default(),
-            tools: Some(Arc::new(Vec::new())),
+            tools: Some(Kept {
+                tools: Arc::default(),
+                until: None,
+            }),
             following: JoinSet::new(),
             stderr: None,
         });
@@ -887,36 +897,6 @@ async fn a_stale_failure_does_not_tear_down_a_fresh_connection() {
             .contains("the connection closed during the request")
     );
     assert!(matches!(server.state.lock().await.link, Link::Down));
-}
-
-#[test]
-fn only_the_exact_closed_stream_signal_is_recognized() {
-    let closed = ErrorData::new(
-        ErrorCode::INTERNAL_ERROR,
-        STREAM_CLOSED,
-        Some(json!({ "io.modelcontextprotocol/transportClosed": 7_u64 })),
-    );
-    assert!(is_stream_closed(&closed));
-    for data in [
-        ErrorData::internal_error(STREAM_CLOSED, None),
-        ErrorData::new(
-            ErrorCode::INTERNAL_ERROR,
-            STREAM_CLOSED,
-            Some(json!({ "io.modelcontextprotocol/transportClosed": true })),
-        ),
-        ErrorData::new(
-            ErrorCode::INTERNAL_ERROR,
-            "another error",
-            Some(json!({ "io.modelcontextprotocol/transportClosed": 7_u64 })),
-        ),
-        ErrorData::new(
-            ErrorCode::INVALID_PARAMS,
-            STREAM_CLOSED,
-            Some(json!({ "io.modelcontextprotocol/transportClosed": 7_u64 })),
-        ),
-    ] {
-        assert!(!is_stream_closed(&data), "{data:?}");
-    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -1698,4 +1678,105 @@ async fn a_call_that_is_given_up_drops_only_a_connection_that_is_stuck() {
     fake.hang(false);
     server.tools().await.expect("connects again");
     assert_eq!(fake.attempts(), 2);
+}
+
+#[tokio::test]
+async fn a_change_while_nobody_listens_is_found_once_the_stream_is_open_again() {
+    let fake = Arc::new(Fake::serving());
+    let server = server(&fake);
+    server.tools().await.expect("lists");
+    let line = server.ready().await.expect("is up");
+    let told = || async { line.stale.tells_of_tools.load(Ordering::SeqCst) };
+    eventually("the server tells of changes", told).await;
+
+    server
+        .call("hush", arguments(json!({})))
+        .await
+        .expect("ends");
+    eventually("the stream ended", || async { !told().await }).await;
+    server
+        .call("grow", arguments(json!({})))
+        .await
+        .expect("grows");
+
+    let tools = server.tools().await.expect("lists");
+    assert!(tools.iter().any(|tool| tool.name == "grown"));
+    eventually("the stream is open again", told).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn tools_that_the_server_tells_no_change_of_are_kept_for_as_long_as_it_says() {
+    let fake = Arc::new(Fake::holding(60_000));
+    let server = server(&fake);
+    let first = server.tools().await.expect("lists");
+
+    tokio::time::advance(Duration::from_secs(50)).await;
+    assert!(Arc::ptr_eq(&first, &server.tools().await.expect("lists")));
+    tokio::time::advance(Duration::from_secs(11)).await;
+    assert!(!Arc::ptr_eq(&first, &server.tools().await.expect("lists")));
+}
+
+#[tokio::test]
+async fn a_current_list_is_asked_for_however_long_the_last_one_holds() {
+    let fake = Arc::new(Fake::holding(3_600_000));
+    fake.tag("echo", Some(true), None);
+    let server = server(&fake);
+    let read_only = || async {
+        let (tools, _) = server.current_tools().await.expect("lists");
+        let echo = tools.iter().find(|tool| tool.name == "echo");
+        echo.and_then(|tool| tool.annotations.as_ref()?.read_only_hint)
+    };
+    assert_eq!(read_only().await, Some(true));
+
+    fake.tag("echo", Some(false), None);
+
+    assert_eq!(read_only().await, Some(false));
+}
+
+#[tokio::test]
+async fn a_server_that_asks_for_the_roots_gets_the_projects_folder_and_finishes() {
+    let fake = Arc::new(Fake::serving());
+    let server = server(&fake).with_project_root(Some(PathBuf::from("/project")));
+
+    let result = server.call("ask", arguments(json!({}))).await;
+
+    let roots: Value = serde_json::from_str(&text_of(&result.expect("finishes"))).expect("JSON");
+    assert_eq!(roots["roots"][0]["uri"], "file:///project");
+}
+
+#[tokio::test]
+async fn a_server_that_only_wants_to_be_asked_again_is() {
+    let fake = Arc::new(Fake::serving());
+
+    let result = server(&fake).call("again", arguments(json!({}))).await;
+
+    assert_eq!(text_of(&result.expect("finishes")), "the third time");
+}
+
+#[tokio::test]
+async fn a_request_for_sampling_is_refused_by_name() {
+    let fake = Arc::new(Fake::serving());
+
+    let result = server(&fake).call("sample", arguments(json!({}))).await;
+
+    let error = result.expect_err("does not finish");
+    assert!(
+        error.problem().contains("sampling ×1"),
+        "{}",
+        error.problem()
+    );
+}
+
+#[tokio::test]
+async fn a_prompt_and_a_resource_can_ask_the_owner_first() {
+    let fake = Arc::new(Fake::offering());
+    let server = server(&fake);
+
+    // No session is here to ask, so the answer is a decline, and it arrives.
+    let prompt = server.prompt("ask me", arguments(json!({}))).await;
+    let prompt = serde_json::to_string(&prompt.expect("finishes")).expect("JSON");
+    assert!(prompt.contains("decline"), "{prompt}");
+    let read = server.read("guide://ask-me").await.expect("finishes");
+    let read = serde_json::to_string(&read).expect("JSON");
+    assert!(read.contains("decline"), "{read}");
 }

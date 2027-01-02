@@ -205,6 +205,14 @@ names the server, its transport, and the tool count, and a usage block follows
 `--help`. The listing needs a live connection; `--help` is answered by the
 plugin through `Command::help` rather than the static `CommandSpec::help`.
 
+**Instructions.** What the server says about how to use it as a whole (`instructions` of
+its answer to the handshake) costs nothing until the server is used. The listing and `--help` always
+have it, between the line about the server and the tools, under `Instructions from the server:`, whole, each
+line indented and escaped like other [server text](#the-mcp-server-command). When another run is the first of a session, such as
+a call, a tool's help, or a `--grep`, it goes to stderr after the output, so that a program that reads the
+output gets only that, cut at 2,000 characters with a line that names `--help`. It is printed there once,
+and again only when the server's text has changed.
+
 **Read-only agents.** The sandbox does not hold every server, so in a session with no write
 access to its project ([read-only agents](subagents.md#read-only-agents)) the tool's
 tags decide. Before a call Servo asks the server for its tools again, because a server
@@ -250,13 +258,15 @@ it does not repeat the flags.
 
 `structuredContent` prints as pretty JSON, but only when no `text` block was
 printed: servers are asked to mirror structured results as text, and printing
-both would spend the context twice. A call whose response requires only
-elicitation is answered: each request goes through
+both would spend the context twice.
+
+A call, a prompt, or a resource that the server answers with requests for input is sent again with
+the answers and the server's state, for at most ten rounds. An elicitation goes through
 [MCP elicitation](plugin-system.md#hooks), to a hook, the owner, or the no-owner
-policy, and the call is sent again with the answers and the server's state, for at
-most ten rounds. The time the owner takes does not count against the call's
-timeout. Servo does not answer sampling or roots requests, or poll asynchronous
-task results. A call whose response requires any other input, or still requires
+policy, and the time the owner takes does not count against the call's
+timeout. A request for the [roots](#connections) gets them. An answer with only a state is a
+request to ask again, after 0.1 seconds and then twice as long each time, up to 3.2. Servo does not
+answer sampling requests, or poll asynchronous task results. A request that needs any other input, or still needs
 input after the last round, fails with exit code 1 and names the kinds requested
 (`sampling`, `elicitation`, `roots`, or opaque state); a task response fails with
 the task id and status. Neither is
@@ -296,7 +306,9 @@ error: mcp server `<name>` needs authorization
 hint: run `servo mcp login <name>` in a terminal, or `/mcp login <name>`
 ```
 
-The model cannot run either: login is interactive.
+The model cannot run either: login is interactive. A server that answers `401` after the connection was made
+gets the same message. One that answers that the login lacks scopes (`insufficient_scope`) fails with their names and the
+hint to add them to `oauth.scopes` and log in again.
 
 ## Connections
 
@@ -314,7 +326,8 @@ parent's ([ADR-0005](../adr/0005-process-per-session.md)).
   connections down.
 - **Negotiation.** The client first tries `server/discover` (protocol
   `2026-07-28`) and falls back to `initialize` (`2025-11-25` down to
-  `2024-11-05`), as rmcp's `ClientLifecycleMode::Auto` does.
+  `2024-11-05`), as rmcp's `ClientLifecycleMode::Auto` does. A server that knows
+  `server/discover` and names only older versions gets `initialize` too.
 - **stdio.** The program runs with Servo's environment plus `env`, in its own
   process group, with stdin and stdout carrying MCP. Its working directory is
   `cwd` when set (absolute as written, anchored relative against the defining
@@ -336,7 +349,7 @@ parent's ([ADR-0005](../adr/0005-process-per-session.md)).
   number is never signaled. A program that cannot be started, or that exits
   during the handshake, is not retried.
 - **Roots.** When the host supplies a project root, the client advertises the
-  `roots` capability and answers `roots/list` with a `file://` URI for that
+  `roots` capability and answers a request for them, alone or as input that a call needs, with a `file://` URI for that
   root. It is advisory context for a server that asks, not a filesystem
   confinement or an access grant.
 - **Streamable HTTP.** Requests go through the workspace HTTP client (rustls with
@@ -371,8 +384,12 @@ parent's ([ADR-0005](../adr/0005-process-per-session.md)).
   because a tool call may already have taken effect: it exits 1 and says to run the
   command again. A late failure from an older generation does not drop a newer
   connection.
-- **Tool list.** Fetched once per connection (every page, up to 64) and refreshed
-  when the server sends `notifications/tools/list_changed`. A read-only session fetches it
+- **List changes.** A server of `2025-11-25` or before says unasked that a list changed. From `2026-07-28` on it
+  says so only on a stream, so Servo opens one (`subscriptions/listen`) for the lists that the server says it tells of. One that
+  ends is opened again after 1 second, then after twice as long each time, up to 5 minutes, and a server that refuses it is not asked again.
+- **Tool list.** Fetched once per connection (every page, up to 64), and again
+  when the server says that it changed. One that came with `ttlMs` is fetched again after that time, unless the server tells of changes. rmcp's own
+  cache of responses is off. A read-only session fetches it
   again for each command.
 - **Stop.** When the session ends, its connections close together within about
   four seconds: a stdio server's stdin is closed, its process group gets `SIGTERM`

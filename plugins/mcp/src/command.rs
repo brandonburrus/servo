@@ -1,6 +1,6 @@
 //! The `mcp-<server>` command the model runs.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use rmcp::model::{CallToolResult, ReadResourceResult, Tool};
@@ -206,6 +206,8 @@ pub(crate) struct McpCommand {
     connections: Arc<Connections>,
     /// What a session with only this command has read of the items it may change.
     reads: Reads,
+    /// The server's instructions as they were last printed.
+    told: Mutex<Option<String>>,
 }
 
 impl McpCommand {
@@ -214,6 +216,7 @@ impl McpCommand {
             server,
             connections,
             reads: Reads::default(),
+            told: Mutex::default(),
         }
     }
 
@@ -239,6 +242,13 @@ impl McpCommand {
         }
     }
 
+    /// The server's instructions, when they were not printed yet.
+    async fn untold(&self) -> Option<String> {
+        let text = self.server.instructions().await?;
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        (told.as_ref() != Some(&text)).then(|| told.insert(text).clone())
+    }
+
     /// The listing `--help` and a bare `mcp-<server>` print.
     async fn listing(
         &self,
@@ -254,10 +264,22 @@ impl McpCommand {
         if self.server.unknown() {
             let _ = self.server.current_offers().await;
         }
+        // A search has them only when they are new to the reader, as any other run does.
+        let instructions = match narrow.grep {
+            Some(_) => None,
+            None => self.server.instructions().await,
+        };
+        if instructions.is_some() {
+            *self.told.lock().unwrap_or_else(PoisonError::into_inner) = instructions.clone();
+        }
         Outcome::ok(render::tool_list_matching(
             self.server.name(),
             self.server.entry().def.transport.kind(),
-            (&tools, self.server.offers().resources.len()),
+            (
+                &tools,
+                self.server.offers().resources.len(),
+                instructions.as_deref(),
+            ),
             &|tool| hold.is_some_and(|hold| hold.marks(tool)),
             with_usage,
             narrow,
@@ -509,6 +531,13 @@ impl Command for McpCommand {
         }
         write(io.stdout(), &outcome.stdout).await?;
         write(io.stderr(), &outcome.stderr).await?;
+        // Beside the output and not in it, which another program may read.
+        if session.is_some()
+            && let Some(text) = self.untold().await
+        {
+            let text = render::instructions_beside(self.server.name(), &text);
+            write(io.stderr(), &text).await?;
+        }
         Ok(outcome.exit_code)
     }
 

@@ -1466,3 +1466,62 @@ async fn a_cancelled_call_ends_and_leaves_no_stuck_connection() {
         .expect("runs");
     assert_eq!(fake.attempts(), 2);
 }
+
+/// The outcome in a session, as the model gets it.
+async fn in_session(command: &McpCommand, words: &[&str]) -> (String, String) {
+    let (io, stdout, stderr) = capture::io();
+    let mut invocation = invocation(words);
+    let session = Questioned::new(ElicitationOutcome::cancelled("cancel", None));
+    invocation.session = Some(session as Arc<dyn SessionOps>);
+    command.invoke(invocation, io).await.expect("runs");
+    (stdout.text(), stderr.text())
+}
+
+#[tokio::test]
+async fn the_listing_always_has_the_servers_instructions_before_its_tools() {
+    let fake = Arc::new(Fake::serving());
+    fake.instruct("Call echo first.\n\nThen\u{1b}[31m add.\n");
+    let command = command(&fake);
+
+    for words in [&[][..], &["--all"], &[]] {
+        let (stdout, stderr) = in_session(&command, words).await;
+        let block = "tools\n\nInstructions from the server:\n  Call echo first.\n\n  Then\\u{1b}[31m add.\n\nadd ";
+        assert!(stdout.contains(block), "{stdout}");
+        assert_eq!(stderr, "");
+    }
+}
+
+#[tokio::test]
+async fn the_first_run_that_is_no_listing_has_the_instructions_beside_its_output() {
+    let fake = Arc::new(Fake::serving());
+    fake.instruct("Call echo first.");
+    let command = command(&fake);
+
+    let (stdout, stderr) = in_session(&command, &["echo", "--text", "hi"]).await;
+    assert_eq!(stdout, "hi\n");
+    assert_eq!(
+        stderr,
+        "Instructions from the server:\n  Call echo first.\n"
+    );
+
+    for words in [
+        &["echo", "--text", "hi"][..],
+        &["echo", "--help"],
+        &["--grep", "echo"],
+    ] {
+        assert_eq!(in_session(&command, words).await.1, "", "{words:?}");
+    }
+}
+
+#[tokio::test]
+async fn long_instructions_are_cut_beside_an_output_and_whole_in_the_listing() {
+    let fake = Arc::new(Fake::serving());
+    fake.instruct(&"é".repeat(5000));
+    let command = command(&fake);
+
+    let (_, stderr) = in_session(&command, &["--grep", "echo"]).await;
+    assert_eq!(stderr.matches('é').count(), 2000);
+    assert!(stderr.ends_with("... and more; run mcp-fixture --help to read all of it\n"));
+    let (stdout, _) = in_session(&command, &[]).await;
+    assert_eq!(stdout.matches('é').count(), 5000);
+}
