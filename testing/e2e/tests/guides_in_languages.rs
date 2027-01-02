@@ -1,10 +1,10 @@
-//! Every example of the guides to agents in other languages than Rust, word for word as the guide has
-//! it, on the real `servo` with a model that is scripted.
+//! Every example of the guides to agents in other languages than Rust, and of the READMEs of their
+//! packages, word for word as they are there, on the real `servo` with a model that is scripted.
 
 #![cfg(unix)]
 
 use std::os::unix::fs::symlink;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use serde_json::Value;
@@ -97,7 +97,7 @@ fn last(request: &Value) -> String {
 fn write_all(found: &[(String, String)], examples: &[Example], place: &Path, extension: &str) {
     let headings: Vec<_> = found.iter().map(|(heading, _)| heading.as_str()).collect();
     let wanted: Vec<_> = examples.iter().map(|example| example.heading).collect();
-    assert_eq!(headings, wanted, "each example of the guide is tested here");
+    assert_eq!(headings, wanted, "each example is tested here");
     for (at, ((_, code), example)) in found.iter().zip(examples).enumerate() {
         let text = format!("{}\n{code}\n{}\n", example.before, example.after);
         std::fs::write(place.join(format!("example-{at}.{extension}")), text).expect("written");
@@ -240,6 +240,35 @@ fn in_typescript() -> Vec<Example> {
             after: "await limited.run('Go on.').catch((error) => console.log(error.name));",
             replies: || (0..30).map(|_| runs("true")).collect(),
             prints: &["LimitError"],
+            reads: &[],
+        },
+    ]
+}
+
+fn in_typescript_readme() -> Vec<Example> {
+    vec![
+        Example {
+            heading: "Your first agent",
+            before: "",
+            after: "",
+            replies: || vec![runs("opening-hours --day monday"), says("Until 6 pm.")],
+            prints: &["Until 6 pm."],
+            reads: &["9 am to 6 pm"],
+        },
+        Example {
+            heading: "Hold a conversation",
+            before: SHOP,
+            after: "",
+            replies: || vec![says("28 x 1.75"), says("Studded ones.")],
+            prints: &["Studded ones."],
+            reads: &["And for winter?"],
+        },
+        Example {
+            heading: "Get a typed answer",
+            before: SHOP,
+            after: "",
+            replies: || vec![says(r#"{"urgent": true, "summary": "The brakes fail."}"#)],
+            prints: &["Call them: The brakes fail."],
             reads: &[],
         },
     ]
@@ -393,8 +422,43 @@ except Exception as error: print(type(error).__name__)",
     ]
 }
 
-#[test]
-fn every_example_of_the_guide_for_typescript_works() {
+fn in_python_readme() -> Vec<Example> {
+    vec![
+        Example {
+            heading: "Your first agent",
+            before: "",
+            after: "",
+            replies: || vec![runs("opening-hours --day monday"), says("Until 6 pm.")],
+            prints: &["Until 6 pm."],
+            reads: &["9 am to 6 pm"],
+        },
+        Example {
+            heading: "Hold a conversation",
+            before: PY_SHOP,
+            after: "",
+            replies: || vec![says("28 x 1.75"), says("Studded ones.")],
+            prints: &["Studded ones."],
+            reads: &["And for winter?"],
+        },
+        Example {
+            heading: "Get a typed answer",
+            before: PY_SHOP,
+            after: "",
+            replies: || vec![says(r#"{"urgent": true, "summary": "The brakes fail."}"#)],
+            prints: &["Call them: The brakes fail."],
+            reads: &[],
+        },
+    ]
+}
+
+/// The guide or the README at `path` in the repository.
+fn document(path: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(path)
+}
+
+fn typescript_works(path: &str, examples: &[Example]) {
     let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/typescript");
     let sdk = sdk.canonicalize().expect("it is there");
     let packages = sdk.join("node_modules");
@@ -422,31 +486,40 @@ fn every_example_of_the_guide_for_typescript_works() {
         "include": ["*.ts"]}"#;
     std::fs::write(place.join("tsconfig.json"), options).expect("written");
 
-    let guide = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/content/latest/reference/programmatic-agents-typescript.mdx");
-    let (found, examples) = (examples_of(&guide, "ts"), in_typescript());
-    write_all(&found, &examples, place, "ts");
+    let found = examples_of(&document(path), "ts");
+    write_all(&found, examples, place, "ts");
     let mut tsc = Command::new(packages.join(".bin/tsc"));
     let checked = tsc.current_dir(place).output().expect("tsc runs");
     succeeds("the types of the examples", &checked);
-    run_all(&found, &examples, place, "ts", &|file| {
+    run_all(&found, examples, place, "ts", &|file| {
         let mut node = Command::new("node");
         node.arg(file);
         node
     });
 }
 
-#[test]
-fn every_example_of_the_guide_for_python_works() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let guide = root.join("../../docs/content/latest/reference/programmatic-agents-python.mdx");
-    let (found, examples) = (examples_of(&guide, "python"), in_python());
+fn python_works(path: &str, examples: &[Example]) {
+    let found = examples_of(&document(path), "python");
     let place = tempfile::tempdir().expect("a folder");
-    write_all(&found, &examples, place.path(), "py");
-    let runner = root.join("agents/guide/run.py");
-    run_all(&found, &examples, place.path(), "py", &|file| {
+    write_all(&found, examples, place.path(), "py");
+    let runner = Path::new(env!("CARGO_MANIFEST_DIR")).join("agents/guide/run.py");
+    run_all(&found, examples, place.path(), "py", &|file| {
         let mut python = Command::new("python3");
         python.arg(&runner).arg(file);
         python
     });
+}
+
+#[test]
+fn every_example_for_typescript_works() {
+    let guide = "docs/content/latest/reference/programmatic-agents-typescript.mdx";
+    typescript_works(guide, &in_typescript());
+    typescript_works("sdk/typescript/README.md", &in_typescript_readme());
+}
+
+#[test]
+fn every_example_for_python_works() {
+    let guide = "docs/content/latest/reference/programmatic-agents-python.mdx";
+    python_works(guide, &in_python());
+    python_works("sdk/python/README.md", &in_python_readme());
 }
