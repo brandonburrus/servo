@@ -5,8 +5,9 @@ description: >-
 
 # The cache holds the packages that are missing on one version of the runner's image, so that
 # nothing is asked of a server. GitHub runs several versions side by side, so without one for
-# this version the newest is tried, which nearly always fits. Only `main` saves, as in `.github/actions/rust`, and the job
-# `Old caches` removes what a newer cache replaced (`scripts/prune-caches.py`).
+# this version the newest is tried. Packages that don't fit are downloaded. Only `main` saves,
+# as in `.github/actions/rust`, and the job `Old caches` removes what a newer cache replaced
+# (`scripts/prune-caches.py`).
 inputs:
   name:
     description: What the packages are for. Jobs with the same list can share one.
