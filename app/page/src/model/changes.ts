@@ -11,6 +11,8 @@ import { ago } from "./words";
 const REST = 400;
 
 const sameView = (a: Servo.ChangeView, b: Servo.ChangeView) => JSON.stringify(a) === JSON.stringify(b);
+/** One that is in no list, and there all the same. */
+const isApart = (it: Servo.ChangeView) => it.kind === "agent" || it.kind === "commit";
 const SESSION: Servo.ChangeView = { kind: "session" };
 
 /** Whether no command of the session changed a file: the owner or another program did. False also when nobody can tell. */
@@ -111,10 +113,10 @@ export class Changes extends Store {
       const { views } = await this.asks.ask("changes.views", {});
       if (mine !== this.reading) return;
       this.views = views;
-      // Without checkpoints there is no view of the session. An agent's is in no list.
-      if (this.view.kind !== "agent" && !views.some((it) => sameView(it, this.view)))
+      // Without checkpoints there is no view of the session. Some are in no list.
+      if (!isApart(this.view) && !views.some((it) => sameView(it, this.view)))
         this.view = (this.wasChosen ? undefined : views.find((it) => it.kind === "uncommitted")) ?? views[0] ?? SESSION;
-      const set = views.length || this.view.kind === "agent" ? await this.asks.ask("changes", { view: this.view }) : null;
+      const set = views.length || isApart(this.view) ? await this.asks.ask("changes", { view: this.view }) : null;
       if (mine !== this.reading) return;
       this.takes(set);
     } catch (error) {
@@ -166,6 +168,8 @@ export class Changes extends Store {
 
   /** The lines of the file at `path` that are new or others, once they are read. */
   newLinesOf(path: string): ReadonlySet<number> | undefined {
+    // The file can have other lines since a commit.
+    if (this.view.kind === "commit") return undefined;
     const file = this.set?.files.find((it) => it.path === path);
     if (!file) return undefined;
     const shown = this.shown.get(this.keyOf(file));
@@ -326,5 +330,6 @@ export const viewName = (view: Servo.ChangeView, agents: Servo.AgentInfo[] = [])
   : view.kind === "uncommitted" ? "Uncommitted"
   : view.kind === "session" ? "This session"
   : view.kind === "branch" ? "This branch"
+  : view.kind === "commit" ? `Commit ${view.id.slice(0, 7)}`
   : view.kind === "agent" ? `${agents.find((it) => it.id === view.id)?.label ?? `Agent ${view.id}`}’s worktree`
   : "Another view";

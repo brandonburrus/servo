@@ -71,9 +71,12 @@ impl ChangeSources {
     ) -> Result<ChangeSet> {
         let source = self.of(session, view).await?;
         let mut set = guarded(source.files(session, view)).await??;
-        // An agent's own worktree is not what the session's commands changed, and one command
-        // is its own cause.
-        let is_own = !matches!(view, ChangeView::Agent { .. } | ChangeView::Command { .. });
+        // An agent's own worktree is not what the session's commands changed, neither is a
+        // commit, which can be an old one, and one command is its own cause.
+        let is_own = !matches!(
+            view,
+            ChangeView::Agent { .. } | ChangeView::Command { .. } | ChangeView::Commit { .. }
+        );
         if is_own && !set.files.is_empty() {
             let paths: Vec<String> = set.files.iter().map(|file| file.path.clone()).collect();
             for source in self.all() {

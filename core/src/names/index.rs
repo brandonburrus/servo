@@ -149,6 +149,18 @@ impl Index {
         Self::of(paths.into_iter().filter(|(path, _)| fits(path)))
     }
 
+    /// The file whose path ends with the segments of `end`, when it is the only one.
+    pub(crate) fn only_file(&self, end: &str) -> Option<&str> {
+        let ends = |path: &str| {
+            let above = path.strip_suffix(end);
+            above.is_some_and(|above| above.is_empty() || above.ends_with('/'))
+        };
+        let files = self.entries.iter().filter(|entry| !entry.dir);
+        let mut found = files.filter(|entry| ends(&entry.path));
+        let first = found.next()?;
+        found.next().is_none().then_some(first.path.as_str())
+    }
+
     /// An index of `paths`, whatever they are called.
     pub(crate) fn of(paths: impl IntoIterator<Item = (String, bool)>) -> Self {
         let mut entries: Vec<Entry> = paths

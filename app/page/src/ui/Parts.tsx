@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** Something that opens and closes by growing. It keeps what it showed until it is closed. */
 export function Grow({ show, className = "", children }: { show: boolean; className?: string; children: ReactNode }) {
@@ -70,6 +70,16 @@ export function Pane({ most, isCommand = false, followsEnd = false, label, child
       {!isCommand && <i ref={knob} className="kn4" />}
     </>
   );
+}
+
+/** What opens for as long as the search in the conversation is at a place in it. It has `data-seek`. */
+export function useSought(own: React.RefObject<Element | null>, set: (isSought: boolean) => void) {
+  useEffect(() => {
+    const it = own.current;
+    const seek = (event: Event) => set((event as CustomEvent<boolean>).detail);
+    it?.addEventListener("sought", seek);
+    return () => it?.removeEventListener("sought", seek);
+  }, []);
 }
 
 /** Copy, with a check for a moment. The root lights up what was copied, by the button's name. */

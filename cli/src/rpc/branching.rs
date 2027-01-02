@@ -1,21 +1,22 @@
 //! The branches of a project, and moving a session to a worktree of its own.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use servo_agent_core::host::{HostFiles, HostState};
 use servo_agent_core::{ProjectConfigPolicy, ProjectRoot, SessionStore, TrustStore, is_chat};
 use servo_agent_plugin_sdk::changes::AROUND;
 use servo_agent_plugin_sdk::protocol::rpc::{
-    BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, ReadUncommitted,
+    BranchRow, Branches, EntryKind, FindNamed, FoundNamed, ListBranches, MoveToWorktree,
+    MovedToWorktree, Named, NamedBranch, NamedChange, NamedCommit, NamedThing, ReadUncommitted,
     ReadUncommittedFile, SwitchBranch, WorktreeRow,
 };
 use servo_agent_plugin_sdk::{
     AgentWorktree, ChangeSet, Error, ErrorCode, FileDiff, RpcError, SessionId,
 };
 use servo_agent_plugin_worktree::changes::{uncommitted, uncommitted_file};
-use servo_agent_plugin_worktree::git::{self, Checkout, agent};
+use servo_agent_plugin_worktree::git::{self, Checkout, agent, named};
 use tempfile::TempDir;
 
 use super::projecting::{is_at_work, refuse_busy};
@@ -120,6 +121,94 @@ impl Places {
 pub(super) async fn list(app: Arc<App>, asked: ListBranches) -> Result<Branches> {
     let places = Arc::clone(&app.places);
     beside(move || Place::of(&places, &asked.folder)?.read(&places, asked.changes)).await
+}
+
+/// So many names are looked up at once.
+const NAMES_MOST: usize = 200;
+
+/// The path of `name` from the top of the project on, when it is written from `folder` on,
+/// which is below the top, or as a whole path in the project. Nothing for one that leads out.
+fn placed(root: &Path, folder: &Path, name: &str) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    let (above, name) = match Path::new(name).strip_prefix(root) {
+        Ok(inside) => (Path::new(""), inside),
+        Err(_) => (folder, Path::new(name)),
+    };
+    for part in above.components().chain(name.components()) {
+        match part {
+            Component::Normal(part) => parts.push(part.to_str()?),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                parts.pop()?;
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+pub(super) async fn named(app: Arc<App>, asked: FindNamed) -> Result<FoundNamed> {
+    if asked.names.len() > NAMES_MOST {
+        return Err(invalid(format!(
+            "at most {NAMES_MOST} names can be looked up at once"
+        )));
+    }
+    let places = Arc::clone(&app.places);
+    beside(move || {
+        let Place { root, checkout } = Place::of(&places, &asked.folder)?;
+        let browse = places.browse(&root)?;
+        let folder = asked.folder.canonicalize().unwrap_or_default();
+        let folder = folder.strip_prefix(&root).unwrap_or(Path::new(""));
+        let mut found = Vec::new();
+        let mut left = Vec::new();
+        for name in asked.names.iter().map(String::as_str) {
+            let there = [folder, Path::new("")].into_iter().find_map(|from| {
+                let path = placed(&root, from, name)?;
+                match browse.kind(&path)? {
+                    EntryKind::File => Some(NamedThing::File { path }),
+                    EntryKind::Folder => Some(NamedThing::Folder { path }),
+                    _ => None,
+                }
+            });
+            match there {
+                Some(thing) => found.push(Named::new(name, thing)),
+                None => left.push(name),
+            }
+        }
+        // A word alone is the end of too many names.
+        let ends = left.iter().copied().filter(|name| {
+            let last = name.rsplit('/').next().unwrap_or_default();
+            last.trim_start_matches('.').contains('.') && !name.starts_with(['/', '.', '~'])
+        });
+        let ends: Vec<&str> = ends.collect();
+        for (name, path) in ends.iter().zip(browse.ending(&ends)) {
+            if let Some(path) = path {
+                found.push(Named::new(*name, NamedThing::File { path }));
+            }
+        }
+        left.retain(|name| !found.iter().any(|one| one.name == *name));
+        // The checkout can be a larger one, of which only the folder may be read.
+        let Some(checkout) = checkout.filter(|checkout| checkout.root == root) else {
+            return Ok(FoundNamed::new(root, found));
+        };
+        // A repository that git refuses still has its files.
+        let commits = named::commits(&root, &left).unwrap_or_default();
+        left.retain(|name| !commits.iter().any(|one| one.name == *name));
+        found.extend(commits.into_iter().map(|it| {
+            let changed = it.changed;
+            let changed = changed.map(|it| NamedChange::new(it.files, it.added, it.removed));
+            let commit = NamedCommit::new(it.id, it.title, it.author, it.at);
+            Named::new(it.name, NamedThing::Commit(commit.with_changed(changed)))
+        }));
+        let branches = named::branches(&checkout, &left).unwrap_or_default();
+        found.extend(branches.into_iter().map(|it| {
+            let branch = NamedBranch::new(it.title, it.at).with_current(it.current);
+            let branch = branch.with_local(it.local).with_pushed(it.pushed);
+            Named::new(it.name, NamedThing::Branch(branch))
+        }));
+        Ok(FoundNamed::new(root, found))
+    })
+    .await
 }
 
 pub(super) async fn switch(app: Arc<App>, asked: SwitchBranch) -> Result<Branches> {

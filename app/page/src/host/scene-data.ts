@@ -1,4 +1,6 @@
 import type * as Servo from "servo-protocol";
+import { LIMIT } from "./scene-files";
+import { CALLS, DATA, MATH, PAGES, PATCH, TROUBLE } from "./scene-shown";
 
 /** The sessions and conversations that the design's boards show, as `servo rpc` would tell them. */
 export interface Scene {
@@ -567,6 +569,41 @@ export const SCENES: Record<string, Scene> = {
   gfm: {
     session: "hooks", cost: 0.46e12, full: 12,
     blocks: [user("Show me everything."), reply(GFM), end(3000)],
+  },
+  /** What a reply can name, and long code, tables, and colors. */
+  data: {
+    session: "hooks", cost: 0.34e12, full: 11,
+    blocks: [user("What does the gateway answer, and how is it deployed?"), reply(DATA), end(21_000), user("And how does the limiter decide?"), reply(MATH), end(12_000), user("Show me the change, and how to try it."), reply(PATCH), end(9_000), user("What went wrong last night?"), reply(TROUBLE), end(9_000), user("Draw the numbers."), reply(PAGES), end(9_000), user("And the calls?"), reply(CALLS), end(9_000)],
+  },
+  names: {
+    session: "hooks", cost: 0.34e12, full: 11,
+    blocks: [
+      user("Where is the limit now, and what did you change for it?"),
+      reply(`The limiter is in \`src/limit.rs:12-28\`, and the router calls it in \`src/router.rs:20\`. A caller over the limit gets its answer from \`Reject::too_many\`, which [the guide on limits](docs/guides/limits.md) explains.
+
+I committed it as \`e07b31d\` on \`given-up\`, right after 1c9c4a4. \`webhook-retries\` and \`csv-export\` don’t touch these files. The tests are in tests/limits.rs, and \`src/queue.rs\` is not there any more.
+
+\`\`\`rust src/limit.rs
+${LIMIT.trimEnd()}
+\`\`\``), end(21_000),
+      user("How do the routes compare, and which colors does the new page use?"),
+      reply(`\`/invoices\` is the busiest by far:
+
+| Route | Requests | Slowest | Who calls it |
+| --- | ---: | ---: | --- |
+| \`/customers\` | 9,310 | 1.2 s | The website |
+| \`/invoices\` | 41,200 | 840 ms | Billing |
+| \`/webhooks\` | 870 | 96 ms | The worker |
+| \`/keys\` | 12,045 | 110 ms | The website |
+
+The page has three colors: \`#46a3e3\` for links, \`#e5484d\` for errors, and \`rgba(70, 163, 227, 0.35)\` behind what is selected.
+
+\`\`\`toml title="Cargo.toml"
+[package]
+name = "api"
+version = "1.4.0"
+\`\`\``), end(9000),
+    ],
   },
   /** A message of the owner with every style of the message field. */
   said: {
