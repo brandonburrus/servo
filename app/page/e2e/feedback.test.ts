@@ -126,6 +126,8 @@ test("a click or a key shows something at once, however slow Servo is", { timeou
     await app.page.press("Escape");
     await times.click(".pop", "button", "Model");
     await app.page.press("Escape");
+    await times.click("dialog", ".mic");
+    await app.page.press("Escape");
     for (const tab of ["files", "changes", "inspector"]) await times.menu(tab, "body");
     await app.page.press("Escape");
     app.shell.menu("files");

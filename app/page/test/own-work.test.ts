@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { ACTIONS, followsKeys, hint, holderOf, isBare, isOfApp, keyFor, withHint, withKey } from "../src/model/keys";
+import { ACTIONS, followsKeys, hint, holderOf, isBare, isKeyOf, isOfApp, keyFor, withHint, withKey } from "../src/model/keys";
 import { NEW_HOOK, draftOf as hookDraft, isSame, lineOf, wordsOf, writtenOf } from "../src/model/own-hooks";
 import { NEW_SKILL, draftOf as skillDraft } from "../src/model/own-skills";
 import { menuKeyOf } from "../src/model/shortcut";
@@ -17,7 +17,7 @@ describe("the shortcuts", () => {
     const menu = readFileSync(new URL("../../shell/src/menu.rs", import.meta.url), "utf8");
     const list = menu.slice(menu.indexOf("const ACTIONS"), menu.indexOf("];", menu.indexOf("const ACTIONS:") + 60));
     const there = [...list.matchAll(/\(\s*"([\w-]+)",\s*"[^"]+",\s*(?:Some\("([^"]+)"\)|None),?\s*\)/g)].map(([, id, usual]) => [id, usual]);
-    expect(there).toEqual(ACTIONS.flatMap((it) => it.actions).map((it) => [it.id, it.usual]).sort((one, other) => there.findIndex(([id]) => id === one[0]) - there.findIndex(([id]) => id === other[0])));
+    expect(there).toEqual(ACTIONS.flatMap((it) => it.actions).filter((it) => !it.isOfPage).map((it) => [it.id, it.usual]).sort((one, other) => there.findIndex(([id]) => id === one[0]) - there.findIndex(([id]) => id === other[0])));
     for (const [id] of there) expect(menu).toContain(`action("${id}")`);
   });
   test("one that is taken moves, and its old holder has none", () => {
@@ -43,8 +43,11 @@ describe("the shortcuts", () => {
     const press = (code: string) => ({ code, ctrlKey: true, altKey: false, shiftKey: false, metaKey: false });
     expect([hint("new"), withHint("Stop", "stop")]).toEqual(["⌘N", "Stop  ⌘."]);
     expect([isOfApp(press("Backquote")), isOfApp(press("KeyU"))]).toEqual([true, false]);
-    followsKeys(() => ({ keys: { usage: "Ctrl+KeyU", terminal: null, stop: null } }));
+    // The page hears this one itself, and a shell has its own use for it.
+    expect([isKeyOf("dictate", press("KeyT")), isOfApp(press("KeyT"))]).toEqual([true, false]);
+    followsKeys(() => ({ keys: { dictate: null, usage: "Ctrl+KeyU", terminal: null, stop: null } }));
     expect([isOfApp(press("Backquote")), isOfApp(press("KeyU"))]).toEqual([false, true]);
+    expect(isKeyOf("dictate", press("KeyT"))).toBe(false);
     expect([hint("usage"), withHint("Stop", "stop")]).toEqual(["⌃U", "Stop"]);
     followsKeys(() => ({}));
   });

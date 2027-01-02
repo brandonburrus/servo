@@ -296,9 +296,9 @@ and to no session.
 
 | Method | Params | Answer |
 |---|---|---|
-| `voice.status` | none | `state`: `ready`, `not_installed` with the `files`, their sizes, sources, and licenses, `installing` with how far it is, `in_use` by another Servo, `off` when the plugin is, or `unsupported` on a machine without a speech program |
+| `voice.status` | none | `state`: `ready`, `not_installed` with the `files`, their sizes, sources, and licenses, `installing` with how far it is, `in_use` by another Servo, `off` when the plugin is, or `unsupported` on a machine without a speech program. `ready` and `in_use` have `holds` when `voice.record` is `hold` |
 | `voice.install`, `voice.remove` | none | `{}` when done, with `voice.progress` on the way to installed. The app shows the files and asks the person first |
-| `voice.start` | none | `{}`. Then `voice.text` with `settled`, which is added to, and `pending`, which is replaced, and `voice.level`, from 0 to 100 in even steps of decibels, at most 20 times a second |
+| `voice.start` | none | `{}`. Then `voice.text` with `settled`, which is added to, and `pending`, which is replaced, and `voice.level`, from 0 to 100 in even steps of decibels, at most 20 times a second, with `loading` until the model can recognize |
 | `voice.stop`, `voice.cancel` | none | `stop` settles the last words first. `cancel` drops them, and stops a download, which goes on from there next time |
 
 `voice.warning` says what the person should know while it goes on, a microphone that gives only silence and the

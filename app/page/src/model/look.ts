@@ -38,6 +38,8 @@ export interface Look {
   keys?: Record<string, string | null>;
   /** Set to `false` to have no browser beside sessions, for the owner and for Servo. */
   browser?: boolean;
+  /** Whether the owner read who can use the microphone, once the app has it. */
+  hears?: boolean;
   /** Set to `false` to have no tip in a new session. */
   tips?: boolean;
   /** Whether the files that Git ignores are listed too. */

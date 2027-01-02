@@ -23,6 +23,7 @@ import { tree } from "./scene-tree";
 import { owned } from "./scene-owned";
 import { SETTINGS } from "./scene-settings";
 import { shells } from "./scene-shells";
+import { voice } from "./scene-voice";
 import { widgets } from "./scene-widgets";
 
 interface Asked {
@@ -84,6 +85,8 @@ export class SceneHost implements Host {
 
   private answer(method: string, params: Asked): unknown {
     const { scene } = this;
+    if (method === "prompts.list") return { prompts: [] };
+    if (method.startsWith("voice.")) return this.voice(method) ?? undefined;
     const shown = this.widgets.answer(method, (params.name === undefined ? ((params as { params?: Asked }).params ?? {}) : params) as Asked);
     if (shown) return shown;
     const canvas = this.canvases.answer(method, (params as { params?: { name?: string } }).params ?? {});
@@ -165,6 +168,7 @@ export class SceneHost implements Host {
   /** `?attention=` names what waits for the owner: memories, suggestions, automations, reviewer, backup. */
   private waitsFor = (what: string) => !!this.at.get("attention")?.split(",").includes(what);
   private widgets = widgets(this.at);
+  private voice = voice(this.at, (method, params) => this.say({ method, params }));
   private canvases = canvases(this.at, (method, params) => this.tell(method, params));
   private get blocks() {
     const { blocks } = this.scene;

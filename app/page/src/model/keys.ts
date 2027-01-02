@@ -8,9 +8,11 @@ export interface Action {
   name: string;
   /** The shortcut that it has by itself. */
   usual?: string;
+  /** The page hears it itself, as what is held down has to be. It is in no menu, and a terminal keeps its keys. */
+  isOfPage?: true;
 }
 
-/** Every one that the owner can change, in the order of the page. `shell/src/menu.rs` has the same with the same shortcuts. */
+/** Every one that the owner can change, in the order of the page. `shell/src/menu.rs` has the same with the same shortcuts, apart from what the page hears itself. */
 export const ACTIONS: { name: string; actions: Action[] }[] = [
   {
     name: "Sessions", actions: [
@@ -26,6 +28,7 @@ export const ACTIONS: { name: string; actions: Action[] }[] = [
       { id: "end", name: "Go to the end", usual: "Alt+Cmd+ArrowDown" }, { id: "find", name: "Find", usual: "Cmd+KeyF" },
       { id: "find-next", name: "Find next", usual: "Cmd+KeyG" }, { id: "find-previous", name: "Find previous", usual: "Shift+Cmd+KeyG" },
       { id: "model", name: "Choose the model" }, { id: "effort", name: "Choose the effort" },
+      { id: "dictate", name: "Dictate", usual: "Ctrl+KeyT", isOfPage: true },
     ],
   },
   {
@@ -77,8 +80,13 @@ export const withHint = (says: string, id: string): string => [says, hint(id)].f
 /** Whether a key belongs to the app and not to what runs in the terminal: `⌘` with anything, and what has a shortcut with `⌃`. */
 export function isOfApp(key: Pressed): boolean {
   const pressed = key.ctrlKey ? menuKeyOf(key) : null;
-  return key.metaKey || (!!pressed && ALL.some((it) => keyFor(shown(), it.id) === pressed));
+  return key.metaKey || (!!pressed && ALL.some((it) => !it.isOfPage && keyFor(shown(), it.id) === pressed));
 }
+/** Whether the owner pressed the shortcut of `id`. */
+export const isKeyOf = (id: string, key: Pressed): boolean => {
+  const at = keyFor(shown(), id);
+  return at !== null && menuKeyOf(key) === at;
+};
 /** What `key` does now, apart from `id`. One that is fixed can't be moved. */
 export function holderOf(look: Pick<Look, "keys">, key: string, id: string): { name: string; id: string | null } | null {
   if (FIXED[key]) return { name: FIXED[key], id: null };
