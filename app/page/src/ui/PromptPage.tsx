@@ -87,7 +87,7 @@ export function PromptPage(props: PageProps) {
     moves(true);
     props.field.current?.focus();
   }, []);
-  // The list stands at the word that is typed, on the side where there is more room.
+  // The list stands at the word that is typed, under it while there is room, so that what was just written stays in view.
   const [spot, setSpot] = useState<CSSProperties>({});
   useLayoutEffect(() => {
     if (!props.list) return;
@@ -95,7 +95,7 @@ export function PromptPage(props: PageProps) {
     const caret = own.current!.querySelector(".ppbody .cm-cursor-primary")?.getBoundingClientRect();
     if (!caret) return;
     const left = Math.max(8, Math.min(caret.left - box.left - 24, box.width - Math.min(380, box.width - 16) - 8));
-    setSpot(caret.top - box.top > box.height * 0.45 ? { left, bottom: box.bottom - caret.top + 6 } : { left, top: caret.bottom - box.top + 6 });
+    setSpot(box.bottom - caret.bottom < 330 && caret.top - box.top > box.bottom - caret.bottom ? { left, bottom: box.bottom - caret.top + 6 } : { left, top: caret.bottom - box.top + 6 });
   }, [props.list]);
   const leave = () => void moves(false).finished.then(props.close);
   const format = (it: Format) => { setTip(null); setOpen(false); props.field.current!.format(it); };
