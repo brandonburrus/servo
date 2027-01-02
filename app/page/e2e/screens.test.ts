@@ -74,6 +74,11 @@ test("a question in Markdown has its diagram and what it asks in view, also wher
   }), "Recommended is on the line of the choice's name").toBeLessThan(2);
   await page.size(1440, 900);
   const drawn = await page.run(() => document.querySelector(".qpm svg[role=img]")!.getBoundingClientRect().width);
+  // The buttons of a block show under the pointer.
+  await page.move(await page.run(() => {
+    const { left, top, width, height } = document.querySelector(".qpm .cb")!.getBoundingClientRect();
+    return { x: left + width / 2, y: top + height / 2 };
+  }));
   await click('button[aria-label="Show the whole diagram"]');
   await until("the whole diagram is as large as the window lets it be", () => document.querySelector("dialog .diaw")!.getBoundingClientRect().height > innerHeight * 0.7);
   expect(await page.run(() => getComputedStyle(document.querySelector("dialog")!).backgroundColor), "it has a ground").not.toBe("rgba(0, 0, 0, 0)");
