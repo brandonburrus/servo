@@ -2965,6 +2965,24 @@
           "type": "object"
         },
         {
+          "description": "What one commit changed, compared with its first parent. A source offers it in no list.",
+          "properties": {
+            "id": {
+              "description": "Its hash, or as much of it as names no other.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "commit",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
           "description": "What an agent did in the worktree it has of its own.",
           "properties": {
             "id": {
@@ -9610,6 +9628,26 @@
       ],
       "type": "object"
     },
+    "FindNamed": {
+      "description": "Find out which of `names` are files, folders, commits, or branches of the project around\n`folder`, as a reply writes them. Nothing that they name is read or run.\n\n`folder` is one that [`ListBranches`](super::ListBranches) takes.",
+      "properties": {
+        "folder": {
+          "type": "string"
+        },
+        "names": {
+          "description": "At most 200, and none with the lines of a file after it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "folder",
+        "names"
+      ],
+      "type": "object"
+    },
     "FindPackage": {
       "description": "Fetch what `source` names, for the owner to look at. Nothing of it runs.",
       "properties": {
@@ -10274,6 +10312,26 @@
         "at",
         "kind",
         "text"
+      ],
+      "type": "object"
+    },
+    "FoundNamed": {
+      "description": "Those of the names that are something. The others are missing.",
+      "properties": {
+        "found": {
+          "items": {
+            "$ref": "#/$defs/Named"
+          },
+          "type": "array"
+        },
+        "root": {
+          "description": "The top of the project.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "found"
       ],
       "type": "object"
     },
@@ -12556,6 +12614,119 @@
       "description": "Identifies a message in the transcript.",
       "type": "string"
     },
+    "Named": {
+      "description": "One name, and what it is.",
+      "properties": {
+        "name": {
+          "description": "As it was asked about.",
+          "type": "string"
+        },
+        "thing": {
+          "$ref": "#/$defs/NamedThing"
+        }
+      },
+      "required": [
+        "name",
+        "thing"
+      ],
+      "type": "object"
+    },
+    "NamedBranch": {
+      "description": "Where a branch stands.",
+      "properties": {
+        "at": {
+          "description": "When that was made, in RFC 3339.",
+          "type": "string"
+        },
+        "current": {
+          "description": "Whether the folder is on it.",
+          "type": "boolean"
+        },
+        "local": {
+          "description": "Whether there is one here.",
+          "type": "boolean"
+        },
+        "pushed": {
+          "description": "Whether `origin` had one when it was last asked.",
+          "type": "boolean"
+        },
+        "title": {
+          "description": "The first line of its last commit's message.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "at"
+      ],
+      "type": "object"
+    },
+    "NamedChange": {
+      "description": "How much a commit changed.",
+      "properties": {
+        "added": {
+          "description": "How many lines.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "description": "How many files.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "files",
+        "added",
+        "removed"
+      ],
+      "type": "object"
+    },
+    "NamedCommit": {
+      "description": "What a commit is about.",
+      "properties": {
+        "at": {
+          "description": "When it was made, in RFC 3339.",
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "changed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NamedChange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it changed, compared with its first parent. Missing when that is not known."
+        },
+        "id": {
+          "description": "Its whole hash.",
+          "type": "string"
+        },
+        "title": {
+          "description": "The first line of its message.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "author",
+        "at"
+      ],
+      "type": "object"
+    },
     "NamedFile": {
       "description": "Something that a message names and that was sent with it.",
       "properties": {
@@ -12605,6 +12776,70 @@
         "path"
       ],
       "type": "object"
+    },
+    "NamedThing": {
+      "description": "What a name is.",
+      "oneOf": [
+        {
+          "description": "A file of the project, by its path from the top of it on.",
+          "properties": {
+            "is": {
+              "const": "file",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "is",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "is": {
+              "const": "folder",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "is",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/NamedCommit",
+          "properties": {
+            "is": {
+              "const": "commit",
+              "type": "string"
+            }
+          },
+          "required": [
+            "is"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/NamedBranch",
+          "properties": {
+            "is": {
+              "const": "branch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "is"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Need": {
       "description": "What has to be settled before a session can be opened.",
@@ -25504,6 +25739,15 @@
       },
       "reply": {
         "$ref": "#/$defs/Workspaces"
+      }
+    },
+    "workspaces.named": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/FindNamed"
+      },
+      "reply": {
+        "$ref": "#/$defs/FoundNamed"
       }
     },
     "workspaces.pulls": {

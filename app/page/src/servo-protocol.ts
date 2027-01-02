@@ -1850,6 +1850,13 @@ export interface ChangeViewBranch {
   kind: "branch";
 }
 
+/** What one commit changed, compared with its first parent. A source offers it in no list. */
+export interface ChangeViewCommit {
+  kind: "commit";
+  /** Its hash, or as much of it as names no other. */
+  id: string;
+}
+
 /** What an agent did in the worktree it has of its own. */
 export interface ChangeViewAgent {
   kind: "agent";
@@ -1865,6 +1872,7 @@ export type ChangeView =
   | ChangeViewSession
   | ChangeViewUncommitted
   | ChangeViewBranch
+  | ChangeViewCommit
   | ChangeViewAgent;
 
 /** The states of the files that can be compared, in the order to offer them. */
@@ -4960,6 +4968,18 @@ export interface FindInPage {
   text: string;
 }
 
+/**
+ * Find out which of `names` are files, folders, commits, or branches of the project around
+ * `folder`, as a reply writes them. Nothing that they name is read or run.
+ *
+ * `folder` is one that `ListBranches` takes.
+ */
+export interface FindNamed {
+  folder: string;
+  /** At most 200, and none with the lines of a file after it. */
+  names: string[];
+}
+
 /** Fetch what `source` names, for the owner to look at. Nothing of it runs. */
 export interface FindPackage {
   /** The folder that a source like `./mine` is in. */
@@ -5349,6 +5369,13 @@ export interface FoundLine {
    * nothing a terminal would act on.
    */
   text: string;
+}
+
+/** Those of the names that are something. The others are missing. */
+export interface FoundNamed {
+  found: Named[];
+  /** The top of the project. */
+  root: string;
 }
 
 /** A session in which something matches. */
@@ -6728,6 +6755,49 @@ export interface MovedToWorktree {
 /** Identifies a message in the transcript. */
 export type MsgId = string;
 
+/** One name, and what it is. */
+export interface Named {
+  /** As it was asked about. */
+  name: string;
+  thing: NamedThing;
+}
+
+/** Where a branch stands. */
+export interface NamedBranch {
+  /** When that was made, in RFC 3339. */
+  at: string;
+  /** Whether the folder is on it. */
+  current?: boolean;
+  /** Whether there is one here. */
+  local?: boolean;
+  /** Whether `origin` had one when it was last asked. */
+  pushed?: boolean;
+  /** The first line of its last commit's message. */
+  title: string;
+}
+
+/** How much a commit changed. */
+export interface NamedChange {
+  /** How many lines. */
+  added: number;
+  /** How many files. */
+  files: number;
+  removed: number;
+}
+
+/** What a commit is about. */
+export interface NamedCommit {
+  /** When it was made, in RFC 3339. */
+  at: string;
+  author: string;
+  /** What it changed, compared with its first parent. Missing when that is not known. */
+  changed?: NamedChange | null;
+  /** Its whole hash. */
+  id: string;
+  /** The first line of its message. */
+  title: string;
+}
+
 /** Something that a message names and that was sent with it. */
 export interface NamedFile {
   kind?: MentionKind;
@@ -6744,6 +6814,32 @@ export interface NamedFile {
   state?: GithubState | null;
   title?: string | null;
 }
+
+/** A file of the project, by its path from the top of it on. */
+export interface NamedThingFile {
+  is: "file";
+  path: string;
+}
+
+export interface NamedThingFolder {
+  is: "folder";
+  path: string;
+}
+
+export interface NamedThingCommit extends NamedCommit {
+  is: "commit";
+}
+
+export interface NamedThingBranch extends NamedBranch {
+  is: "branch";
+}
+
+/** What a name is. */
+export type NamedThing =
+  | NamedThingFile
+  | NamedThingFolder
+  | NamedThingCommit
+  | NamedThingBranch;
 
 /** Its project is not trusted. */
 export interface NeedTrust extends TrustNeed {
@@ -14128,6 +14224,7 @@ export interface AppCalls {
   "workspaces.create": { params: CreateWorkspace; reply: FolderRoot };
   "workspaces.file_changes": { params: ReadUncommittedFile; reply: FileDiff };
   "workspaces.list": { params: ListWorkspaces; reply: Workspaces };
+  "workspaces.named": { params: FindNamed; reply: FoundNamed };
   "workspaces.pulls": { params: ListPulls; reply: BranchPulls };
   "workspaces.references": { params: FindReferences; reply: Completions };
   "workspaces.set": { params: SetWorkspace; reply: EmptyResult };
