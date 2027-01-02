@@ -16722,3 +16722,65 @@ async fn a_close_before_a_turn_saves_the_usage_of_the_log_it_was_resumed_from() 
         .expect("the resumed log has a summary again");
     assert_eq!(saved.requests.len(), 1);
 }
+
+/// What a command showed the user is stored as it came, and its words are redacted. When
+/// it can't be stored, the log cites nothing, the user is warned, and the model reads why.
+#[tokio::test]
+async fn what_the_user_is_shown_is_stored_redacted_or_said_to_be_missing() {
+    use crate::dispatch::{OneToUser, ToUser};
+    use servo_agent_plugin_sdk::{CommittedPayload, EventPayload, PictureToShow};
+
+    let shown = || {
+        let picture = PictureToShow::new("a.png", b"the file".to_vec())
+            .with_caption(Some("With session-secret".to_owned()));
+        vec![ToUser {
+            pictures: vec![OneToUser {
+                picture,
+                media_type: "image/png",
+                size: (4, 2),
+            }],
+            compare: false,
+        }]
+    };
+    let cwd = std::env::temp_dir();
+    let id = CallId::from("call_1");
+    let keeps = Keeps::default();
+    let over = |blobs: Option<Arc<dyn super::BlobStore>>| {
+        let set = SessionSettings {
+            blobs,
+            ..settings(&cwd)
+        };
+        let mut session = started(set, &cwd, Arc::new(keeps.clone()));
+        session.set_redaction(test_redaction());
+        session
+    };
+
+    let captures = Arc::new(Captures::default());
+    let session = over(Some(captures.clone()));
+    let kept = session.keep_shown(&id, shown()).await.expect("it is kept");
+    let [CommittedPayload::PicturesShown { pictures, .. }] = &kept[..] else {
+        panic!("one event: {kept:?}")
+    };
+    assert_eq!(pictures[0].caption.as_deref(), Some("With [redacted]"));
+    let blob = super::BlobStore::read(&*captures, &pictures[0].blob);
+    assert_eq!(blob.expect("its file"), b"the file");
+    let none = session.keep_shown(&id, Vec::new()).await;
+    assert_eq!(none.map(|all| all.len()).ok(), Some(0));
+
+    for (blobs, why) in [
+        (None, "no blob store"),
+        (
+            Some(Arc::new(FailingBlobs) as Arc<dyn super::BlobStore>),
+            "the disk is full",
+        ),
+    ] {
+        let session = over(blobs);
+        let error = session.keep_shown(&id, shown()).await;
+        let note = session.leaves_out_pictures(&error.expect_err("it is not kept"));
+        assert!(note.contains(why), "{note}");
+    }
+    let warned = committed_of(&keeps, |payload| {
+        matches!(payload, EventPayload::Warning { .. })
+    });
+    assert_eq!(warned.len(), 2, "{warned:?}");
+}

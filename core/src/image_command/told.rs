@@ -145,4 +145,15 @@ mod tests {
             assert!(!is_known(&ran(command)), "{command}");
         }
     }
+
+    #[test]
+    fn a_model_is_told_only_of_what_it_can_do() {
+        let names = |hears: Hears| {
+            let note = hears.note();
+            (note.contains("`image view "), note.contains("`image show "))
+        };
+        assert_eq!(names(Hears::Both), (true, true));
+        assert_eq!(names(Hears::View), (true, false));
+        assert_eq!(names(Hears::Show), (false, true));
+    }
 }
