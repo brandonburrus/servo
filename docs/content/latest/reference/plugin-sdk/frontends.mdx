@@ -1203,7 +1203,7 @@ let reply = session
 [Other sessions and memories](/reference/plugin-sdk/sessions/).
 
 `ephemeral_fork` returns a handle on a copy of the session that lives only in
-memory, for a question that must leave nothing behind (`/btw` uses it). The copy
+memory, for a question that stays out of the conversation (`/btw` uses it). The copy
 is cut from what the session has committed, at the last point a message can
 follow: a call that is still running, and the reply that made it, are left out.
 
@@ -1307,6 +1307,10 @@ An `Inspection` also has the session as steps:
 - `sent.review(req_id)` reads what a permission review asked as a `SentReview`: its
   `instructions`, the `state` the reviewer saw, and its `questions`. `kept` is the file as
   it is stored. It reads a file too.
+- `sent.aside(req_id)` reads what one of Servo's own requests said as a `SentAside`, given the
+  `req_id` of its `model.side_request`: its `instructions`, its `input`, and its `answer`.
+  `instructions` is `None` when it was asked with the conversation, as for `/btw`. The result is
+  `None` when nothing was kept. It reads a file too.
 
 `PromptReport`,
 `PromptSize`, `Inspection`, `InspectedMessage`, `StoredRecord`, `Page`, `PageContent`, and

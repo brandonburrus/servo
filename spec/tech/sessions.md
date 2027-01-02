@@ -126,6 +126,7 @@ How later features map onto the API (validation of "zero loop changes"):
                                   # session (visibility.md)
     blobs/<sha256>                # system prompts, persisted parsed replies, and the
                                   # files a person attached to a message
+    requests/<req_id>.json        # what Servo's own requests said (usage-records.md)
     outputs/bash-<n>.txt          # saved bash outputs (model-readable), counted from 1
                                   # and never overwritten
     run/<servo_pid>-<ordinal>.guard  # a running command's process group, so a later

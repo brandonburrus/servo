@@ -744,3 +744,24 @@ async fn what_a_hook_told_the_model_is_a_step() {
     assert_eq!(steps[place("done")].under, Some(place("look")));
     assert_eq!(steps[place("really")].under, Some(place("not yet")));
 }
+
+/// What one of Servo's own requests said is found by the id of its record.
+#[tokio::test]
+async fn what_servo_asked_for_itself_is_read_from_the_session() {
+    let events = log(vec![aside("side_1", "title")]);
+    let dir = tempfile::tempdir().expect("a directory");
+    write(dir.path(), &events);
+    std::fs::create_dir(dir.path().join("requests")).expect("a folder");
+    let kept = json!({"instructions": "Be short", "input": "Hello", "answer": "A greeting"});
+    std::fs::write(dir.path().join("requests/side_1.json"), kept.to_string()).expect("written");
+    let inspection = inspected(events, Some(dir.path())).await;
+    let sent = |id: &str| {
+        let found = inspection
+            .sent
+            .aside(&servo_agent_plugin_sdk::ReqId::from(id));
+        found.expect("nothing is wrong")
+    };
+    let found = sent("side_1").expect("it is kept");
+    assert_eq!(found.answer.as_deref(), Some("A greeting"));
+    assert_eq!(sent("side_2"), None);
+}
