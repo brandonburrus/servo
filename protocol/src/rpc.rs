@@ -69,7 +69,7 @@ pub use automations::{
 };
 pub use branches::{
     BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, ReadUncommitted,
-    ReadUncommittedFile, SwitchBranch, WorktreeRow,
+    ReadUncommittedContent, ReadUncommittedFile, SwitchBranch, WorktreeRow,
 };
 pub use browser::{
     AdmitBrowser, BrowserAdmitted, BrowserConfigSite, BrowserProject, BrowserProjects,
@@ -144,10 +144,10 @@ pub use workflows::{
 };
 pub use workspaces::{
     AttachFile, BranchPull, BranchPulls, ContentKind, CreateWorkspace, EntryKind, FileContent,
-    FileEntry, FileList, FileToAttach, FilesChanged, FindFiles, FindReferences, FolderList,
-    FolderRoot, FoundFiles, ListFiles, ListFolders, ListPulls, ListWorkspaces, ListedFolder,
-    NoPulls, OpenFolder, PullState, ReadFile, SetWorkspace, WatchFiles, Workspace, Workspaces,
-    WorkspacesChanged, WriteFile, WrittenFile,
+    FileEntry, FileList, FilePart, FileToAttach, FilesChanged, FindFiles, FindReferences,
+    FolderList, FolderRoot, FoundFiles, ListFiles, ListFolders, ListPulls, ListWorkspaces,
+    ListedFolder, NoPulls, OpenFolder, PullState, ReadFile, ReadFilePart, SetWorkspace, WatchFiles,
+    Workspace, Workspaces, WorkspacesChanged, WriteFile, WrittenFile,
 };
 
 /// The version of this protocol, which is apart from that of the session connection. It moves
@@ -269,6 +269,7 @@ methods! {
         FindNamed => "workspaces.named" -> FoundNamed,
         ReadUncommitted => "workspaces.changes" -> ChangeSet,
         ReadUncommittedFile => "workspaces.file_changes" -> FileDiff,
+        ReadUncommittedContent => "workspaces.file_content" -> BlobPart,
         ListOpenPulls => "pulls.list" -> OpenPulls,
         ReadPull => "pulls.read" -> PullAnswer,
         ListPullChoices => "pulls.choices" -> PullChoices,
@@ -287,6 +288,7 @@ methods! {
         ListFiles => "files.list" -> FileList,
         FindFiles => "files.find" -> FoundFiles,
         ReadFile => "files.read" -> FileContent,
+        ReadFilePart => "files.part" -> FilePart,
         WriteFile => "files.write" -> WrittenFile,
         AttachFile => "files.attach" -> FileToAttach,
         WatchFiles => "files.watch" -> EmptyResult,

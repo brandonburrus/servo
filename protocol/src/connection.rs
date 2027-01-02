@@ -27,7 +27,7 @@ use crate::auto_merge::{
     SetAutoMerge, StartAutoMerge, StopAutoMerge,
 };
 use crate::browser::{Browser, Sheet};
-use crate::changes::{ChangeSet, ChangeView, FileDiff};
+use crate::changes::{ChangeSet, ChangeSide, ChangeView, FileDiff};
 use crate::diagram::Diagram;
 use crate::error::ErrorEnvelope;
 use crate::frontend::{
@@ -325,6 +325,7 @@ methods! {
         ReadChangeViews => "changes.views" -> ChangeViews,
         ReadChanges => "changes" -> ChangeSet,
         ReadFileChanges => "changes.file" -> FileDiff,
+        ReadChangedContent => "changes.content" -> BlobPart,
         ReadCommandChanges => "changes.commands" -> CommandChanges,
         ReadSpending => "spending" -> Spent,
         ReadSpendingTotals => "spending.totals" -> SpentTotals,
@@ -1929,6 +1930,27 @@ impl ReadFileChanges {
     pub fn with_around(mut self, around: u32) -> Self {
         self.around = Some(around);
         self
+    }
+}
+
+/// Read a stretch of one file as it was before or after the change, at most 2 MiB at a time,
+/// for a surface that shows something else than its lines. One of more than 32 MiB is refused.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadChangedContent {
+    /// What [`ReadChanges`] answered, with no other file in it.
+    pub set: ChangeSet,
+    pub side: ChangeSide,
+    /// Where to start, in bytes.
+    #[serde(default)]
+    pub offset: u64,
+}
+
+impl ReadChangedContent {
+    #[must_use]
+    pub fn new(set: ChangeSet, side: ChangeSide, offset: u64) -> Self {
+        Self { set, side, offset }
     }
 }
 

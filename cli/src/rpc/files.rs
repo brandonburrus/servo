@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use servo_agent_core::browse::Stamp;
 use servo_agent_plugin_sdk::protocol::rpc::{
-    AttachFile, FileContent, FileList, FileToAttach, FilesChanged, FindFiles, FoundFiles,
-    ListFiles, ReadFile, WatchFiles, WriteFile, WrittenFile,
+    AttachFile, FileContent, FileList, FilePart, FileToAttach, FilesChanged, FindFiles, FoundFiles,
+    ListFiles, ReadFile, ReadFilePart, WatchFiles, WriteFile, WrittenFile,
 };
 use servo_agent_plugin_sdk::{EmptyResult, Error};
 use tokio::task::JoinHandle;
@@ -79,6 +79,16 @@ pub(super) async fn find(app: Arc<App>, asked: FindFiles) -> Result<FoundFiles> 
 pub(super) async fn read(app: Arc<App>, asked: ReadFile) -> Result<FileContent> {
     let places = Arc::clone(&app.places);
     beside(move || Ok(places.browse(&asked.root)?.read(&asked.path)?)).await
+}
+
+pub(super) async fn part(app: Arc<App>, asked: ReadFilePart) -> Result<FilePart> {
+    let places = Arc::clone(&app.places);
+    beside(move || {
+        let limit = asked.limit.unwrap_or(u64::MAX);
+        let browse = places.browse(&asked.root)?;
+        Ok(browse.part(&asked.path, asked.offset, limit, asked.version.as_deref())?)
+    })
+    .await
 }
 
 pub(super) async fn write(app: Arc<App>, asked: WriteFile) -> Result<WrittenFile> {

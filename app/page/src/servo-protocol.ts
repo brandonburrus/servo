@@ -1851,6 +1851,14 @@ export interface ChangeSet {
   view: ChangeView;
 }
 
+/** One of the two states of a file that changed. */
+export type ChangeSide =
+  /** One of the two states of a file that changed. */
+  | "before"
+  /** One of the two states of a file that changed. */
+  | "after"
+  | NewerWord;
+
 /** How a file differs. */
 export type ChangeStatus =
   | "added"
@@ -4992,6 +5000,16 @@ export interface FileList {
   entries: FileEntry[];
   /** Whether others come after these. */
   more?: boolean;
+}
+
+/** A stretch of a file of a project. */
+export interface FilePart {
+  /** How many bytes the whole file has. */
+  bytes: number;
+  /** Base64 of this part alone. It is empty from the end of the file on. */
+  data_b64: string;
+  /** Another one once the file changes. It says nothing else. */
+  version: string;
 }
 
 /** A file that a message can carry. */
@@ -10142,6 +10160,18 @@ export interface ReadCard {
 export interface ReadChangeViews {
 }
 
+/**
+ * Read a stretch of one file as it was before or after the change, at most 2 MiB at a time,
+ * for a surface that shows something else than its lines. One of more than 32 MiB is refused.
+ */
+export interface ReadChangedContent {
+  /** Where to start, in bytes. */
+  offset?: number;
+  /** What `ReadChanges` answered, with no other file in it. */
+  set: ChangeSet;
+  side: ChangeSide;
+}
+
 /** What changed in each release up to this one. */
 export interface ReadChangelog {
 }
@@ -10235,6 +10265,26 @@ export interface ReadFileChanges {
   around?: number | null;
   /** What `ReadChanges` answered, with no other file in it. */
   set: ChangeSet;
+}
+
+/**
+ * Read a stretch of a file of a project, whatever is in it and however large it is, so that
+ * an app can show a part of it or put it together.
+ */
+export interface ReadFilePart {
+  /** How many bytes to read, at most 2 MiB, which it also is when absent. */
+  limit?: number | null;
+  /** Where to start, in bytes. */
+  offset?: number;
+  /** As `ListFiles::path`. */
+  path: string;
+  /** As `ListFiles::root`. */
+  root: string;
+  /**
+   * The `FilePart::version` of the parts before this one. A file that is another one by
+   * now is refused as `changed`.
+   */
+  version?: string | null;
 }
 
 /** A view reads a resource of its server. */
@@ -10425,6 +10475,19 @@ export interface ReadSuggestion {
  */
 export interface ReadUncommitted {
   folder: string;
+}
+
+/**
+ * Read a stretch of one of these files as it was before or after the change, at most 2 MiB
+ * at a time. One of more than 32 MiB is refused.
+ */
+export interface ReadUncommittedContent {
+  /** One of the files that `ReadUncommitted` answered with. */
+  file: ChangedFile;
+  folder: string;
+  /** Where to start, in bytes. */
+  offset?: number;
+  side: ChangeSide;
 }
 
 /** Read how one file differs, as it was when `ReadUncommitted` was answered. */
@@ -14401,6 +14464,7 @@ export interface AppCalls {
   "files.attach": { params: AttachFile; reply: FileToAttach };
   "files.find": { params: FindFiles; reply: FoundFiles };
   "files.list": { params: ListFiles; reply: FileList };
+  "files.part": { params: ReadFilePart; reply: FilePart };
   "files.read": { params: ReadFile; reply: FileContent };
   "files.watch": { params: WatchFiles; reply: EmptyResult };
   "files.write": { params: WriteFile; reply: WrittenFile };
@@ -14510,6 +14574,7 @@ export interface AppCalls {
   "workspaces.changes": { params: ReadUncommitted; reply: ChangeSet };
   "workspaces.create": { params: CreateWorkspace; reply: FolderRoot };
   "workspaces.file_changes": { params: ReadUncommittedFile; reply: FileDiff };
+  "workspaces.file_content": { params: ReadUncommittedContent; reply: BlobPart };
   "workspaces.list": { params: ListWorkspaces; reply: Workspaces };
   "workspaces.named": { params: FindNamed; reply: FoundNamed };
   "workspaces.pulls": { params: ListPulls; reply: BranchPulls };
@@ -14572,6 +14637,7 @@ export interface SessionCalls {
   "canvas.set_icon": { params: SetCanvasIcon; reply: EmptyResult };
   "changes": { params: ReadChanges; reply: ChangeSet };
   "changes.commands": { params: ReadCommandChanges; reply: CommandChanges };
+  "changes.content": { params: ReadChangedContent; reply: BlobPart };
   "changes.file": { params: ReadFileChanges; reply: FileDiff };
   "changes.views": { params: ReadChangeViews; reply: ChangeViews };
   "commands.offer": { params: OfferCommands; reply: EmptyResult };

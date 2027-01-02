@@ -78,6 +78,10 @@
       "page",
       "plugin"
     ],
+    "ChangeSide": [
+      "after",
+      "before"
+    ],
     "ChangeStatus": [
       "added",
       "deleted",

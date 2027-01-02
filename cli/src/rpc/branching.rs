@@ -4,18 +4,20 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use servo_agent_core::connection::blob_part;
 use servo_agent_core::host::{HostFiles, HostState};
 use servo_agent_core::{ProjectConfigPolicy, ProjectRoot, SessionStore, TrustStore, is_chat};
 use servo_agent_plugin_sdk::changes::AROUND;
+use servo_agent_plugin_sdk::protocol::connection::BlobPart;
 use servo_agent_plugin_sdk::protocol::rpc::{
     BranchRow, Branches, EntryKind, FindNamed, FoundNamed, ListBranches, MoveToWorktree,
     MovedToWorktree, Named, NamedBranch, NamedChange, NamedCommit, NamedThing, ReadUncommitted,
-    ReadUncommittedFile, SwitchBranch, WorktreeRow,
+    ReadUncommittedContent, ReadUncommittedFile, SwitchBranch, WorktreeRow,
 };
 use servo_agent_plugin_sdk::{
     AgentWorktree, ChangeSet, Error, ErrorCode, FileDiff, RpcError, SessionId,
 };
-use servo_agent_plugin_worktree::changes::{uncommitted, uncommitted_file};
+use servo_agent_plugin_worktree::changes::{uncommitted, uncommitted_content, uncommitted_file};
 use servo_agent_plugin_worktree::git::{self, Checkout, agent, named};
 use tempfile::TempDir;
 
@@ -306,6 +308,15 @@ pub(super) async fn file_changes(app: Arc<App>, asked: ReadUncommittedFile) -> R
         let (top, dir) = comparable(&app, &asked.folder)?;
         let around = asked.around.unwrap_or(AROUND);
         uncommitted_file(&top, &dir, &asked.file, around).map_err(from_git)
+    })
+    .await
+}
+
+pub(super) async fn file_content(app: Arc<App>, asked: ReadUncommittedContent) -> Result<BlobPart> {
+    beside(move || {
+        let (top, dir) = comparable(&app, &asked.folder)?;
+        let bytes = uncommitted_content(&top, &dir, &asked.file, asked.side).map_err(from_git)?;
+        Ok(blob_part(&bytes, asked.offset))
     })
     .await
 }

@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::ffi::{CStr, OsStr};
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::os::fd::AsFd as _;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Component, Path, PathBuf};
@@ -29,8 +29,9 @@ use nix::libc::{dev_t, ino_t};
 use nix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstat, fstatat};
 use nix::unistd::{UnlinkatFlags, unlinkat};
 use servo_agent_plugin_sdk::helpers::files::{FileId, open_pinned};
+use servo_agent_plugin_sdk::protocol::connection::BLOB_PART_MOST;
 use servo_agent_plugin_sdk::protocol::rpc::{
-    ContentKind, EntryKind, FileContent, FileEntry, FileToAttach,
+    ContentKind, EntryKind, FileContent, FileEntry, FilePart, FileToAttach,
 };
 use servo_agent_plugin_sdk::{AttachmentError, AttachmentKind, Error, ErrorCode, RpcError};
 
@@ -251,6 +252,39 @@ impl Browse {
             return Err(BrowseError::Kind(said()));
         }
         content(opened, &full)
+    }
+
+    /// A stretch of the file at `path` from `offset` on, of at most `limit` bytes and never more
+    /// than one answer has. `was` is the version of the parts before it: another file by now is
+    /// refused, so that nobody puts two files together.
+    pub fn part(&self, path: &str, offset: u64, limit: u64, was: Option<&str>) -> Result<FilePart> {
+        use base64::Engine as _;
+        let full = self.full(path)?;
+        let opened = self.open(&full)?;
+        let said = || full.display().to_string();
+        if kind_of(&opened.stat) != EntryKind::File {
+            return Err(BrowseError::Kind(said()));
+        }
+        let version = version_of(&opened.stat);
+        if was.is_some_and(|was| was != version) {
+            return Err(BrowseError::Changed(said()));
+        }
+        let mut file = opened.file;
+        let mut bytes = Vec::new();
+        file.seek(SeekFrom::Start(offset))
+            .and_then(|_| {
+                let most = limit.min(BLOB_PART_MOST as u64);
+                (&mut file).take(most).read_to_end(&mut bytes)
+            })
+            .map_err(|error| BrowseError::Io(said(), error))?;
+        // It can have changed while it was read.
+        let after = fstat(&file).map_err(|error| BrowseError::of(&full, error))?;
+        if version_of(&after) != version {
+            return Err(BrowseError::Changed(said()));
+        }
+        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let size = u64::try_from(opened.stat.st_size).unwrap_or_default();
+        Ok(FilePart::new(data, size, version))
     }
 
     /// Save `text` as the file at `path`, and say its hash. `was` is the hash of the text that its
@@ -526,6 +560,18 @@ fn content(opened: Opened, full: &Path) -> Result<FileContent> {
         Ok(text) if !text.contains('\0') => text_of(text),
         _ => FileContent::new(ContentKind::Other, bytes),
     })
+}
+
+/// What is another one once the file changes.
+fn version_of(stat: &FileStat) -> String {
+    let FileStat {
+        st_ino,
+        st_size,
+        st_mtime,
+        st_mtime_nsec,
+        ..
+    } = stat;
+    format!("{st_ino:x}-{st_size:x}-{st_mtime:x}-{st_mtime_nsec:x}")
 }
 
 fn text_of(text: String) -> FileContent {

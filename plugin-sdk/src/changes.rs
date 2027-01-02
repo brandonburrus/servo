@@ -20,6 +20,9 @@ pub const MOST_BYTES: u64 = 1024 * 1024;
 /// The most changed lines of one file that are shown.
 pub const MOST_LINES: u64 = 20_000;
 
+/// The largest file that is given whole as it was before or after a change, in bytes.
+pub const MOST_CONTENT: u64 = 32 * 1024 * 1024;
+
 /// How many unchanged lines come before and after each change when nobody asks for another
 /// number.
 pub const AROUND: u32 = 3;
@@ -65,6 +68,26 @@ pub trait ChangeSource: Send + Sync {
         file: usize,
         around: u32,
     ) -> Result<FileDiff>;
+
+    /// What the file at index `file` of `set` held on `side`, for a surface that shows something
+    /// else than its lines. Nothing where there was no such file. As with
+    /// [`hunks`](Self::hunks), what the set says is checked.
+    ///
+    /// # Errors
+    ///
+    /// The source cannot give it, or the file has more than [`MOST_CONTENT`].
+    async fn content(
+        &self,
+        session: &dyn SessionOps,
+        set: &ChangeSet,
+        file: usize,
+        side: ChangeSide,
+    ) -> Result<Vec<u8>> {
+        let _ = (session, set, file, side);
+        Err(crate::Error::Invalid(
+            "only the lines of this comparison can be read".to_owned(),
+        ))
+    }
 
     /// What changed each of `paths` during the session, for a source that records it.
     ///

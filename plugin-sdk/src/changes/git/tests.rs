@@ -319,3 +319,42 @@ fn many_comparisons_take_two_runs_and_keep_their_files_apart() {
     let none = files_of_each(|_, _| Err("git ran"), &[]);
     assert!(none.expect("nothing to compare").is_empty());
 }
+
+#[test]
+fn a_side_of_a_file_is_read_by_its_id_and_never_when_it_is_too_large() {
+    let file = changed(Some(OLD), Some(NEW));
+    let read = |file: &ChangedFile, side, answers: &[&str]| {
+        let mut git = Scripted::new(answers);
+        let read = content(|args, stdin| git.run(args, stdin), file, side);
+        (
+            read,
+            git.asked
+                .into_iter()
+                .map(|(args, _)| args)
+                .collect::<Vec<_>>(),
+        )
+    };
+    let (bytes, asked) = read(&file, ChangeSide::Before, &["5\n", "a\0b\nc"]);
+    assert_eq!(bytes.unwrap(), b"a\0b\nc");
+    assert_eq!(asked, [["cat-file", "-s", OLD], ["cat-file", "blob", OLD]]);
+    let (_, asked) = read(&file, ChangeSide::After, &["1\n", "a"]);
+    assert_eq!(asked[1][2], NEW);
+
+    let most = crate::changes::MOST_CONTENT;
+    let large = format!("{}\n", most + 1);
+    let (refused, asked) = read(&file, ChangeSide::After, &[&large, "a"]);
+    assert_eq!(unreadable(refused), "this file is too large to show");
+    assert_eq!(asked.len(), 1, "nothing of it is read");
+
+    let (none, asked) = read(&changed(None, Some(NEW)), ChangeSide::Before, &[]);
+    assert_eq!((none.unwrap(), asked.len()), (Vec::new(), 0));
+    for id in ["--batch", "commit:1111111111111111111111111111111111111111"] {
+        let (refused, asked) = read(&changed(Some(id), None), ChangeSide::Before, &["1", "a"]);
+        assert_eq!(unreadable(refused), "the file names no content");
+        assert!(asked.is_empty());
+    }
+    let mut filtered = file;
+    filtered.filtered = true;
+    let (refused, _) = read(&filtered, ChangeSide::Before, &["1", "a"]);
+    assert_eq!(unreadable(refused), "a git filter stands before this file");
+}

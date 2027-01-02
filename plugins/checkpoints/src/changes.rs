@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use servo_agent_plugin_sdk::{
-    ChangeCause, ChangeSet, ChangeSource, ChangeView, ChangedFile, Error, FileDiff, Result,
-    SessionOps,
+    ChangeCause, ChangeSet, ChangeSide, ChangeSource, ChangeView, ChangedFile, Error, FileDiff,
+    Result, SessionOps,
 };
 
 use crate::ID;
@@ -215,6 +215,23 @@ impl ChangeSource for Turns {
             .cloned()
             .ok_or_else(|| Error::Invalid("there is no such file in the set".to_owned()))?;
         on_shadow(session, move |shadow| shadow.hunks(&file, around))
+            .await?
+            .ok_or_else(|| Error::Other("the checkpoints were removed".to_owned()))
+    }
+
+    async fn content(
+        &self,
+        session: &dyn SessionOps,
+        set: &ChangeSet,
+        file: usize,
+        side: ChangeSide,
+    ) -> Result<Vec<u8>> {
+        let file = set
+            .files
+            .get(file)
+            .cloned()
+            .ok_or_else(|| Error::Invalid("there is no such file in the set".to_owned()))?;
+        on_shadow(session, move |shadow| shadow.content(&file, side))
             .await?
             .ok_or_else(|| Error::Other("the checkpoints were removed".to_owned()))
     }

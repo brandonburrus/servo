@@ -577,6 +577,77 @@ impl ReadFile {
     }
 }
 
+/// Read a stretch of a file of a project, whatever is in it and however large it is, so that
+/// an app can show a part of it or put it together.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadFilePart {
+    /// As [`ListFiles::root`].
+    pub root: PathBuf,
+    /// As [`ListFiles::path`].
+    pub path: String,
+    /// Where to start, in bytes.
+    #[serde(default)]
+    pub offset: u64,
+    /// How many bytes to read, at most 2 MiB, which it also is when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+    /// The [`FilePart::version`] of the parts before this one. A file that is another one by
+    /// now is refused as `changed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+impl ReadFilePart {
+    #[must_use]
+    pub fn new(root: PathBuf, path: impl Into<String>, offset: u64) -> Self {
+        Self {
+            root,
+            path: path.into(),
+            offset,
+            limit: None,
+            version: None,
+        }
+    }
+
+    with_fields!(with_limit => limit: Option<u64>, with_version => version: Option<String>);
+}
+
+/// A stretch of a file of a project.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FilePart {
+    /// Base64 of this part alone. It is empty from the end of the file on.
+    pub data_b64: String,
+    /// How many bytes the whole file has.
+    pub bytes: u64,
+    /// Another one once the file changes. It says nothing else.
+    pub version: String,
+}
+
+impl FilePart {
+    #[must_use]
+    pub fn new(data_b64: impl Into<String>, bytes: u64, version: impl Into<String>) -> Self {
+        Self {
+            data_b64: data_b64.into(),
+            bytes,
+            version: version.into(),
+        }
+    }
+}
+
+/// Prints the sizes, never what is in the file.
+impl std::fmt::Debug for FilePart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FilePart")
+            .field("data_b64", &self.data_b64.len())
+            .field("bytes", &self.bytes)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Save a text that the owner edited in an app.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

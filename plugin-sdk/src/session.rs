@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use crate::agents::ChildHandle;
 use crate::assignment::Assignment;
-use crate::changes::{ChangeSet, ChangeView, FileDiff};
+use crate::changes::{ChangeSet, ChangeSide, ChangeView, FileDiff};
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::hosted::{HostedJob, HostedWork, JobPost};
 use crate::lines::{LineOutcome, PluginLine, StartRequest};
@@ -1864,6 +1864,18 @@ pub trait SessionDriver: SessionOps {
     /// The files that differ in `view` now, whoever changed them. It answers while a turn
     /// runs. An error says why the view cannot be given.
     async fn changes(&self, _view: &ChangeView) -> Result<ChangeSet> {
+        Err(crate::Error::Other(
+            "this session handle cannot compare files".to_owned(),
+        ))
+    }
+
+    /// What the file at index `file` of `set` held on `side`, when the set was made.
+    async fn changed_content(
+        &self,
+        _set: &ChangeSet,
+        _file: usize,
+        _side: ChangeSide,
+    ) -> Result<Vec<u8>> {
         Err(crate::Error::Other(
             "this session handle cannot compare files".to_owned(),
         ))

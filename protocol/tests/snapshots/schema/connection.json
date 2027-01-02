@@ -2817,6 +2817,14 @@
       ],
       "type": "object"
     },
+    "ChangeSide": {
+      "description": "One of the two states of a file that changed.",
+      "enum": [
+        "before",
+        "after"
+      ],
+      "type": "string"
+    },
     "ChangeStatus": {
       "description": "How a file differs.",
       "oneOf": [
@@ -16497,6 +16505,30 @@
       "description": "Read which states of the files can be compared now.",
       "type": "object"
     },
+    "ReadChangedContent": {
+      "description": "Read a stretch of one file as it was before or after the change, at most 2 MiB at a time,\nfor a surface that shows something else than its lines. One of more than 32 MiB is refused.",
+      "properties": {
+        "offset": {
+          "default": 0,
+          "description": "Where to start, in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "set": {
+          "$ref": "#/$defs/ChangeSet",
+          "description": "What [`ReadChanges`] answered, with no other file in it."
+        },
+        "side": {
+          "$ref": "#/$defs/ChangeSide"
+        }
+      },
+      "required": [
+        "set",
+        "side"
+      ],
+      "type": "object"
+    },
     "ReadChanges": {
       "description": "Read which files differ in one view, as they are now.",
       "properties": {
@@ -22805,6 +22837,15 @@
       },
       "reply": {
         "$ref": "#/$defs/CommandChanges"
+      }
+    },
+    "changes.content": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadChangedContent"
+      },
+      "reply": {
+        "$ref": "#/$defs/BlobPart"
       }
     },
     "changes.file": {

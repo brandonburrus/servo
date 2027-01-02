@@ -22,13 +22,14 @@ use servo_agent_plugin_sdk::protocol::connection::{
     GiveServers, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, KeepDrawing,
     KeepForCanvas, Leave, ListCanvases, ListMcpViews, MessageBody, NOT_GREETED, OfferBrowser,
     OfferCanvases, OfferCommands, Open, OpenCanvas, PARSE_ERROR, PROTOCOL, Phase, PinMcpView,
-    Place, Present, PreviewAnswer, ReadBlob, ReadCanvas, ReadChangeViews, ReadChanges,
-    ReadCommandChanges, ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadForMcpView,
-    ReadMcpView, ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment,
-    Reload, RetryTurn, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, SetBudget,
-    SetCanvasIcon, ShellStarted, SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State,
-    SteerInput, Steered, Stop, StopHandoff, StoredRequest, SurfaceEnv, TakeQueued, Taken,
-    TellSession, UNKNOWN_METHOD, ViewClose, ViewOpen, WaitForSession, Welcome, WriteHandoff,
+    Place, Present, PreviewAnswer, ReadBlob, ReadCanvas, ReadChangeViews, ReadChangedContent,
+    ReadChanges, ReadCommandChanges, ReadContextUse, ReadData, ReadDetail, ReadFileChanges,
+    ReadForMcpView, ReadMcpView, ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals,
+    ReleaseAttachment, Reload, RetryTurn, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent,
+    Set, SetBudget, SetCanvasIcon, ShellStarted, SlashEnded, SlashOutcome, Spent, SpentTotals,
+    StagedFile, State, SteerInput, Steered, Stop, StopHandoff, StoredRequest, SurfaceEnv,
+    TakeQueued, Taken, TellSession, UNKNOWN_METHOD, ViewClose, ViewOpen, WaitForSession, Welcome,
+    WriteHandoff,
 };
 use servo_agent_plugin_sdk::protocol::connection::{
     BLOB_PART_MOST, BlobPart, PressWidget, ReadWidgetPage,
@@ -1474,6 +1475,12 @@ impl Served {
                     .unwrap_or(servo_agent_plugin_sdk::changes::AROUND);
                 session.file_changes(&asked.set, 0, around).await
             }),
+            ReadChangedContent::METHOD => {
+                self.run(id, params, |asked: ReadChangedContent| async move {
+                    let bytes = session.changed_content(&asked.set, 0, asked.side).await?;
+                    Ok(blob_part(&bytes, asked.offset))
+                })
+            }
             ReadCommandChanges::METHOD => {
                 self.run(id, params, |asked: ReadCommandChanges| async move {
                     let sets = session.command_changes(&asked.calls).await?;

@@ -28,13 +28,13 @@ use servo_agent_plugin_sdk::protocol::connection::{
 };
 use servo_agent_plugin_sdk::{
     Activity, AgentInfo, AgentLoad, AnswerResult, Attachment, BTW_PURPOSE, BackgroundProcesses,
-    BackgroundWakeEvent, BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec,
-    ConfigApplied, ContentPart, Delivery, EndReason, Error, Event, EventPayload, EventStream,
-    FileDiff, HistoryPage, HostedJob, HostedWork, Input, JobPost, LineOutcome, ModelInfo,
-    PluginLine, Provider, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result,
-    RunTerms, SessionDriver, SessionEnd, SessionError, SessionHandle, SessionOps, SessionRef,
-    SessionWait, Spawned, SpendingReport, Standing, StartRequest, TurnOutcome, Viewed, WakeTrigger,
-    WatchFrom, Watched, Withdrawal, display_safe,
+    BackgroundWakeEvent, BlobRef, CallId, ChangeSet, ChangeSide, ChangeView, ChildHandle,
+    ChildSpec, ConfigApplied, ContentPart, Delivery, EndReason, Error, Event, EventPayload,
+    EventStream, FileDiff, HistoryPage, HostedJob, HostedWork, Input, JobPost, LineOutcome,
+    ModelInfo, PluginLine, Provider, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReplyEnd,
+    Result, RunTerms, SessionDriver, SessionEnd, SessionError, SessionHandle, SessionOps,
+    SessionRef, SessionWait, Spawned, SpendingReport, Standing, StartRequest, TurnOutcome, Viewed,
+    WakeTrigger, WatchFrom, Watched, Withdrawal, display_safe,
 };
 use servo_agent_plugin_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -1693,6 +1693,15 @@ impl SessionDriver for Driven {
 
     async fn file_changes(&self, set: &ChangeSet, file: usize, around: u32) -> Result<FileDiff> {
         self.changes.hunks(self, set, file, around).await
+    }
+
+    async fn changed_content(
+        &self,
+        set: &ChangeSet,
+        file: usize,
+        side: ChangeSide,
+    ) -> Result<Vec<u8>> {
+        self.changes.content(self, set, file, side).await
     }
 
     async fn resolve_approval(

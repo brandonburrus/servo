@@ -8,7 +8,9 @@
 use std::collections::HashMap;
 
 use super::{MOST_BYTES, MOST_LINES};
-use crate::changes::{ChangeStatus, ChangedFile, DiffLine, FileDiff, Hunk, LineCounts, LineSide};
+use crate::changes::{
+    ChangeSide, ChangeStatus, ChangedFile, DiffLine, FileDiff, Hunk, LineCounts, LineSide,
+};
 
 /// What stands before the id of a nested repository's commit in
 /// [`ChangedFile::content`], since it is no blob.
@@ -235,6 +237,41 @@ pub fn hunks<E>(
         b"",
     )?;
     patch(&printed).map_err(Problem::Unreadable)
+}
+
+/// What `file`, one that [`files`] listed, held on `side`. Nothing where there was no such file.
+///
+/// # Errors
+///
+/// `file` names no content, git keeps it behind a filter or has it no more, or it has more than
+/// [`MOST_CONTENT`](super::MOST_CONTENT).
+pub fn content<E>(
+    mut run: impl FnMut(&[&str], &[u8]) -> Result<Vec<u8>, E>,
+    file: &ChangedFile,
+    side: ChangeSide,
+) -> Result<Vec<u8>, Problem<E>> {
+    let id = match side {
+        ChangeSide::Before => &file.content.0,
+        _ => &file.content.1,
+    };
+    let Some(id) = id else {
+        return Ok(Vec::new());
+    };
+    if !is_id(id) || id.starts_with(COMMIT) {
+        return Err(Problem::Unreadable("the file names no content"));
+    }
+    if file.filtered {
+        return Err(Problem::Unreadable("a git filter stands before this file"));
+    }
+    // The set can come from another process, so what it says of the size counts for nothing.
+    let size = run(&["cat-file", "-s", id], b"")?;
+    let size = String::from_utf8_lossy(&size).trim().parse::<u64>();
+    match size {
+        Ok(size) if size <= super::MOST_CONTENT => {}
+        Ok(_) => return Err(Problem::Unreadable("this file is too large to show")),
+        Err(_) => return Err(Problem::Unreadable("git has the file no more")),
+    }
+    Ok(run(&["cat-file", "blob", id], b"")?)
 }
 
 /// Whether `id` is one that [`files`] can have made, and so never an option or a name.

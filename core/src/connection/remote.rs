@@ -18,21 +18,21 @@ use base64::engine::general_purpose::STANDARD;
 use futures::future::BoxFuture;
 use servo_agent_plugin_sdk::protocol::connection::PressWidget;
 use servo_agent_plugin_sdk::protocol::connection::{
-    Answer, Apply, Attach, AttachmentId, Call, CheckGlob, CheckPermissions, ClientKind, Complete,
-    Data, DeliveryKind, DropQueued, HandoffDraft, HandoffTo, History, Interrupt, Leave,
+    Answer, Apply, Attach, AttachmentId, BlobPart, Call, CheckGlob, CheckPermissions, ClientKind,
+    Complete, Data, DeliveryKind, DropQueued, HandoffDraft, HandoffTo, History, Interrupt, Leave,
     MessageBody, Moved, Open, OutputPart, Phase, Place, Present, ReadBlob, ReadChangeViews,
-    ReadChanges, ReadCommandChanges, ReadContextUse, ReadData, ReadFileChanges, ReadModels,
-    ReadOutput, ReadSpending, ReadSpendingTotals, Reload, RetryTurn, RunShell, SendInput,
-    SendUnsent, Set, SetBudget, Settled, State, SteerInput, Stop, StopHandoff, TakeQueued,
-    WriteHandoff,
+    ReadChangedContent, ReadChanges, ReadCommandChanges, ReadContextUse, ReadData, ReadFileChanges,
+    ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, Reload, RetryTurn, RunShell,
+    SendInput, SendUnsent, Set, SetBudget, Settled, State, SteerInput, Stop, StopHandoff,
+    TakeQueued, WriteHandoff,
 };
 use servo_agent_plugin_sdk::protocol::{AssistantBlock, ShownWidget, WidgetAnswer};
 use servo_agent_plugin_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
-    BackgroundProcesses, BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec,
-    CommittedPayload, Completions, ConfigApplied, ContextUse, Delivery, Error, Event, EventPayload,
-    EventStream, FileDiff, ForkTake, GlobCheck, GrantDecision, GrantId, HistoryPage, Input,
-    ModelInfo, ModelOffers, PermissionAnswer, PermissionCheck, PermissionId, PermissionMode,
+    BackgroundProcesses, BlobRef, CallId, ChangeSet, ChangeSide, ChangeView, ChildHandle,
+    ChildSpec, CommittedPayload, Completions, ConfigApplied, ContextUse, Delivery, Error, Event,
+    EventPayload, EventStream, FileDiff, ForkTake, GlobCheck, GrantDecision, GrantId, HistoryPage,
+    Input, ModelInfo, ModelOffers, PermissionAnswer, PermissionCheck, PermissionId, PermissionMode,
     PermissionPattern, PermissionReport, PromptAdornment, PromptReport, QuestionId, QuestionReply,
     QueueId, ReadWorkflowRun, ReasoningInfo, ReloadReport, Result, SandboxPosture, SessionDriver,
     SessionId, SessionOps, SessionRef, SessionSnapshot, SlashCommandEntry, Spawned, SpendingReport,
@@ -939,6 +939,27 @@ impl Drop for Writing<'_> {
     }
 }
 
+impl RemoteSession {
+    /// A file that comes in parts. `ask` is the call for the one from that many bytes on.
+    async fn parts<C: Call<Reply = BlobPart>>(&self, ask: impl Fn(u64) -> C) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        loop {
+            let read = bytes.len() as u64;
+            let part = self.call(ask(read)).await?;
+            let more = STANDARD.decode(&part.data_b64);
+            bytes.extend(more.map_err(|error| Error::Decode(error.to_string()))?);
+            match part.next {
+                None => return Ok(bytes),
+                Some(next) if next == bytes.len() as u64 && next > read => {}
+                Some(_) => {
+                    let problem = "the session's host skipped a part of the file";
+                    return Err(Error::Decode(problem.to_owned()));
+                }
+            }
+        }
+    }
+}
+
 #[async_trait]
 impl SessionDriver for RemoteSession {
     async fn ask(&self, task: &str) -> Result<String> {
@@ -1260,21 +1281,20 @@ impl SessionDriver for RemoteSession {
     }
 
     async fn read_blob(&self, blob: &BlobRef) -> Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        loop {
-            let read = bytes.len() as u64;
-            let part = self.call(ReadBlob::new(blob.clone(), read)).await?;
-            let more = STANDARD.decode(&part.data_b64);
-            bytes.extend(more.map_err(|error| Error::Decode(error.to_string()))?);
-            match part.next {
-                None => return Ok(bytes),
-                Some(next) if next == bytes.len() as u64 && next > read => {}
-                Some(_) => {
-                    let problem = "the session's host skipped a part of the file";
-                    return Err(Error::Decode(problem.to_owned()));
-                }
-            }
-        }
+        self.parts(|read| ReadBlob::new(blob.clone(), read)).await
+    }
+
+    async fn changed_content(
+        &self,
+        set: &ChangeSet,
+        file: usize,
+        side: ChangeSide,
+    ) -> Result<Vec<u8>> {
+        let set = set
+            .only(file)
+            .ok_or_else(|| Error::Invalid("there is no such file in the set".to_owned()))?;
+        self.parts(|read| ReadChangedContent::new(set.clone(), side, read))
+            .await
     }
 
     async fn command_changes(&self, calls: &[String]) -> Result<Vec<ChangeSet>> {
