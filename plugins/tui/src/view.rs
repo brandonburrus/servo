@@ -6468,7 +6468,7 @@ fn shown_lines(
     ink: Ink,
 ) {
     const LEAD: &str = "Image · ";
-    let room = width.saturating_sub(MARK);
+    let room = width.saturating_sub(gutter());
     let name = |place: usize, room: usize| {
         let it = &shown[place];
         let named = clip(&plain(&it.name), room.saturating_sub(cells(LEAD)));
@@ -6488,7 +6488,7 @@ fn shown_lines(
         };
         pictures::rows(path, columns, room)
     };
-    let indent = || Span::raw(" ".repeat(MARK));
+    let indent = || Span::raw(" ".repeat(gutter()));
 
     let count = shown.len().max(1);
     let each = (room.saturating_sub(BETWEEN_PICTURES * (count - 1)) / count).min(pictures::WIDEST);
@@ -6502,7 +6502,7 @@ fn shown_lines(
             let mut spans = vec![indent()];
             spans.extend(name(place, room));
             let used = spans.iter().map(Span::width).sum::<usize>();
-            let column = MARK + cells(LEAD) + widest.unwrap_or(0) + 2;
+            let column = gutter() + cells(LEAD) + widest.unwrap_or(0) + 2;
             // Words that have little room beside the name go under it.
             let words = caption(place).unwrap_or_default();
             if words.is_empty() {
@@ -6511,7 +6511,7 @@ fn shown_lines(
             }
             let (from, left) = match column + cells(&words).min(20) <= width {
                 true => (column, width - column),
-                false => (MARK, room.max(1)),
+                false => (gutter(), room.max(1)),
             };
             let mut rows = wrap(&words, left).into_iter();
             if from == column {
