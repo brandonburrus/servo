@@ -74,6 +74,7 @@ test("what was typed before the note stays in front of what is said", async () =
   await open("scene=thought&voice=new&quick-voice");
   await click(FIELD);
   await page.type("Look at ");
+  await until("what is typed is in the field", () => document.querySelector<HTMLElement>(".mdin.mkd")!.innerText.startsWith("Look at"));
   await click(MIC);
   await click(`${DIALOG} .go`);
   await until("it is ready", () => document.querySelector("dialog.dict .go")?.textContent === "Start dictating");
