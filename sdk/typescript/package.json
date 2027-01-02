@@ -1,9 +1,11 @@
 {
   "name": "servo-agent-sdk",
   "version": "0.36.0",
-  "description": "Build AI agents in code that run on the Servo agent harness",
-  "keywords": ["servo", "agent", "sdk", "llm", "ai"],
+  "description": "Build AI agents into your own program, with your functions as commands in a sandboxed shell",
+  "keywords": ["servo", "agent", "agents", "sdk", "llm", "ai", "sandbox", "mcp"],
   "homepage": "https://getservo.dev/reference/programmatic-agents-typescript/",
+  "bugs": "https://github.com/brandonburrus/servo/issues",
+  "author": "Brandon Burrus",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/brandonburrus/servo.git",

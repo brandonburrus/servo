@@ -256,6 +256,36 @@ impl SentReview {
     }
 }
 
+/// What Servo itself asked a model beside the conversation, and what came back, as it was kept
+/// beside the log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SentAside {
+    /// How the model was told to answer. `None` when it was asked with the conversation up to
+    /// there and its system prompt, as for `/btw`.
+    pub instructions: Option<String>,
+    /// What it was given to work on.
+    pub input: String,
+    /// What it answered. `None` when no whole answer came.
+    pub answer: Option<String>,
+}
+
+impl SentAside {
+    #[must_use]
+    pub fn new(
+        instructions: Option<String>,
+        input: impl Into<String>,
+        answer: Option<String>,
+    ) -> Self {
+        Self {
+            instructions,
+            input: input.into(),
+            answer,
+        }
+    }
+}
+
+type ReadAside = dyn Fn(&ReqId) -> Result<Option<SentAside>> + Send + Sync;
 type ReadReview = dyn Fn(&ReqId) -> Result<SentReview> + Send + Sync;
 type ReadSent = dyn Fn(u64) -> Result<SentRequest> + Send + Sync;
 
@@ -267,6 +297,7 @@ type ReadSent = dyn Fn(u64) -> Result<SentRequest> + Send + Sync;
 pub struct SentRequests {
     read: Option<Arc<ReadSent>>,
     review: Option<Arc<ReadReview>>,
+    aside: Option<Arc<ReadAside>>,
 }
 
 impl SentRequests {
@@ -276,6 +307,7 @@ impl SentRequests {
         Self {
             read: Some(Arc::new(read)),
             review: None,
+            aside: None,
         }
     }
 
@@ -288,6 +320,27 @@ impl SentRequests {
     ) -> Self {
         self.review = Some(Arc::new(read));
         self
+    }
+
+    /// The same, where `read` finds what one of Servo's own requests said, given the `req_id`
+    /// of its `model.side_request`.
+    #[must_use]
+    pub fn with_asides(
+        mut self,
+        read: impl Fn(&ReqId) -> Result<Option<SentAside>> + Send + Sync + 'static,
+    ) -> Self {
+        self.aside = Some(Arc::new(read));
+        self
+    }
+
+    /// What Servo itself asked as `req_id`, or `None` when that was not kept. It reads files,
+    /// as [`read`](Self::read) does.
+    ///
+    /// # Errors
+    ///
+    /// When it was kept and cannot be read.
+    pub fn aside(&self, req_id: &ReqId) -> Result<Option<SentAside>> {
+        self.aside.as_ref().map_or(Ok(None), |read| read(req_id))
     }
 
     /// What the reviewer was sent as `req_id`. It reads files, as [`read`](Self::read) does.

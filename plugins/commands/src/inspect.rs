@@ -6,6 +6,7 @@ use servo_agent_plugin_sdk::{
     NoticeKind, Page, PriceTable, Result, SessionHandle, SlashCommand,
 };
 
+mod aside;
 mod beside;
 mod book;
 mod compaction;

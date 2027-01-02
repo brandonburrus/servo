@@ -552,7 +552,8 @@ the `msg_id` of the last reply whose thinking is no longer sent. See
 #### `model.side_request`
 
 An answered request that Servo sent to a model beside the conversation. It belongs to no
-turn, and nothing of it is in the transcript.
+turn, and nothing of it is in the transcript. What it was sent and what it answered are in the session
+folder as [`requests/<req_id>.json`](/reference/session-files/), except for a `review` and an `ask`.
 
 | Field | Meaning |
 |---|---|
@@ -1362,7 +1363,7 @@ Neither notices nor warnings are sent to the model.
 | `message` | What happened. |
 | `hint?` | What to do about it. |
 
-`hint` is absent from a `review_kept` warning and from logs written before hints existed. A
+`hint` is absent from a `review_kept` or `request_kept` warning and from logs written before hints existed. A
 warning without one is shown as a plain message.
 
 | `code` | When |
@@ -1379,6 +1380,7 @@ warning without one is shown as a plain message.
 | `prompt_cache` | The first request after a resume cannot use the provider's prompt cache. The message says why. Or the endpoint's `system_fingerprint` changed between two replies, in a session whose caching mode is not `none`. |
 | `reasoning_effort` | A level is sent that no source lists for the model, once per model. Or the endpoint rejected one, and the session went back to the level before it. |
 | `refusal` | The reply ended as a refusal. |
+| `request_kept` | What [one of Servo's own requests](#modelside_request) said could not be saved. |
 | `review_kept` | What a [permission review](#permissionreviewed) was asked could not be saved. |
 | `sandbox.audit` | A network denial could not be written to the audit log, or sandbox refusals could not be read. |
 | `sandbox.listen` | A listener is still open to others after its job was ended, or local ports could not be checked. |
