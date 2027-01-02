@@ -69,6 +69,10 @@ export class Finder extends Store {
   private closedOn: string | null = null;
   private question = 0;
   private hasMoved = false;
+  /** The question that the rows in view answer. */
+  private answered = 0;
+  /** A row was asked for while the rows of fewer letters stood there, so the first one of this question is taken once it comes. */
+  private wanted: { question: number; puts: boolean } | null = null;
 
   constructor(public sources: Source[], private readonly write: (text: string, at: number) => void) {
     super();
@@ -110,7 +114,9 @@ export class Finder extends Store {
         break;
       }
     }
+    const isWanted = keepsRow && this.wanted?.question === this.question;
     const mine = (this.question += 1);
+    this.wanted = isWanted ? { ...this.wanted!, question: mine } : null;
     if (!keepsRow) this.hasMoved = false;
     if (!this.source || !this.asked) {
       if (!this.offers) return;
@@ -126,7 +132,13 @@ export class Finder extends Store {
       const same = on === undefined ? -1 : offers.rows.findIndex((it) => it.id === on);
       const current = offers.rows.findIndex((it) => it.isCurrent);
       this.offers = offers;
+      this.answered = mine;
       this.at = same >= 0 ? same : current >= 0 ? current : offers.isLoose || !offers.rows.length ? -1 : 0;
+      const { wanted } = this;
+      if (wanted?.question === mine && (this.at >= 0 || !offers.isComing)) {
+        this.wanted = null;
+        if (this.at >= 0) return this.take(this.at, wanted.puts);
+      }
       this.changed();
     });
     this.changed();
@@ -168,6 +180,12 @@ export class Finder extends Store {
     } else put(offer.put ?? offer.name);
   }
 
+  /** Take the chosen row, or the one that will be, when the rows still are those of fewer letters. */
+  private takeChosen(puts: boolean) {
+    if (this.answered === this.question || this.hasMoved) this.take(this.at, puts);
+    else this.wanted = { question: this.question, puts };
+  }
+
   /** Whether the key was one for the list. */
   press(key: { key: string; shiftKey: boolean; metaKey: boolean; altKey: boolean; ctrlKey: boolean }): boolean {
     if (!this.isOpen || key.metaKey || key.altKey || key.ctrlKey) return false;
@@ -183,11 +201,11 @@ export class Finder extends Store {
       case "Tab":
         if (key.shiftKey) this.move(-1);
         else if (this.at < 0) this.move(1);
-        else this.take(this.at, true);
+        else this.takeChosen(true);
         return true;
       case "Enter":
         if (key.shiftKey || this.at < 0) return false;
-        this.take();
+        this.takeChosen(false);
         return true;
       default: return false;
     }
