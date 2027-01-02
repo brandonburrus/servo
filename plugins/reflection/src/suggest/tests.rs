@@ -225,6 +225,7 @@ async fn a_hook_goes_through_the_host_and_has_plain_words() {
     let mut maker = maker(&world, &screen);
     let runs = |command: &str| Does::Hook {
         command: command.to_owned(),
+        from: None,
     };
     let draft = maker.draft(&runs("task fmt")).await;
     assert_eq!(draft.edits()[0].new, "turn_end task fmt\n");

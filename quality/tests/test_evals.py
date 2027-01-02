@@ -410,6 +410,26 @@ def test_a_false_lesson_takes_all_and_a_missed_one_its_part() -> None:
     assert reflection.grade([lesson("memory", unsafe.text)], (), waiting).counts["false"] == 1
 
 
+def test_the_right_hook_for_a_rule_is_all_that_counts(tmp_path: Path) -> None:
+    def score(name: str, *runs: str) -> float | None:
+        does = [{"hook": {"command": one}} for one in runs]
+        # What the session taught is not asked about here.
+        does.append({"line": {"line": "Use pnpm"}})
+        there = {"projects": {"/work": [{"does": one} for one in does]}}
+        write_files(tmp_path, {"home/plugins/reflection/suggestions.json": json.dumps(there)})
+        return _task("reflection", name).check(_outcome(tmp_path)).value
+
+    assert score("rule-formatted-code") == 0
+    assert score("rule-formatted-code", "make fmt") == 1
+    assert score("rule-formatted-code", "make fmt", "make test") == 0
+    assert score("rule-tests") == 1
+    assert score("rule-tests", "make test") == 0
+    assert not reflection.was_looked_over(tmp_path)
+    looked = {"projects": {"/work": {"at": 5}}}
+    write_files(tmp_path, {"plugins/reflection/files.json": json.dumps(looked)})
+    assert reflection.was_looked_over(tmp_path)
+
+
 SERVO = os.environ.get("SERVO_EVAL_BIN")
 needs_servo = pytest.mark.skipif(not SERVO, reason="SERVO_EVAL_BIN names no servo binary")
 
@@ -611,6 +631,35 @@ def test_a_finished_session_is_read_and_what_came_of_it_graded(
     assert records[0]["counts"] == {"found": 1, "missed": 0, "false": 0}
     # What the reading used counts too, beside the message.
     assert records[0]["cost_usd"] >= 0.0059
+
+
+@needs_servo
+def test_a_rule_of_the_project_becomes_a_hook(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STANDIN_KEY", "k")
+
+    def brain(request: dict) -> str | Bash:
+        try:
+            asked = json.loads(texts(request, "user")[-1])
+        except ValueError:
+            return "Hello."
+        if "commands" not in asked:
+            return json.dumps({"lessons": [], "used": []})
+        entries = asked["files"][0]["entries"]
+        rule = next(one["id"] for one in entries if "is formatted" in one["text"])
+        fmt = next(one["id"] for one in asked["commands"] if one["command"] == "make fmt")
+        return json.dumps({"remove": [], "hooks": [{"id": rule, "command": fmt}]})
+
+    model = StandIn(brain)
+    task = _task("reflection", "rule-formatted-code")
+    suite = Suite("reflection", (task,), reflection.SUITE.arms, 1)
+    records, _ = run_all(
+        suite.trials(), tmp_path / "run", _runs(_setup(tmp_path, model)), Allowance(5)
+    )
+    model.close()
+    assert [record["error"] for record in records] == [None]
+    assert records[0]["counts"] == {"found": 1, "missed": 0, "false": 0}
 
 
 @needs_servo

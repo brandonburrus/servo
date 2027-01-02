@@ -1,7 +1,7 @@
 //! A command that the owner wants to run each time, and the hook that runs it.
 //!
-//! The model only picks it from the commands that ran and passed in the session, so none comes
-//! from its own words. A hook gets no shell, so the command has to be plain words.
+//! The model only picks it from a list that code made: the commands that ran and passed in the
+//! session, or those that the project has. So none comes from its own words. A hook gets no shell, so the command has to be plain words.
 
 use servo_agent_plugin_sdk::{CommandHook, display_safe};
 
@@ -42,6 +42,20 @@ pub(crate) fn hook_of(line: &str) -> Result<CommandHook, String> {
     Ok(CommandHook::new(EVENT, program, words.collect()))
 }
 
+/// Whether a hook that runs `line` may be suggested, as far as its words tell.
+pub(crate) fn may_run(line: &str) -> bool {
+    let Ok(hook) = hook_of(line) else {
+        return false;
+    };
+    let program = hook.command.rsplit('/').next().unwrap_or_default();
+    !NO_STEPS.contains(&program)
+        && !REACHES.contains(&program)
+        && !runs_as_somebody(program)
+        && !program.starts_with("mcp-")
+        && masked(line) == line
+        && turns_off(line, "").is_none()
+}
+
 /// The commands in `text` that passed and that a hook could run, the latest first.
 pub(crate) fn candidates(text: &Text) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
@@ -53,18 +67,7 @@ pub(crate) fn candidates(text: &Text) -> Vec<String> {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        let Ok(hook) = hook_of(&line) else {
-            continue;
-        };
-        let program = hook.command.rsplit('/').next().unwrap_or_default();
-        let is_one = command.passed == Some(true)
-            && !NO_STEPS.contains(&program)
-            && !REACHES.contains(&program)
-            && !runs_as_somebody(program)
-            && !program.starts_with("mcp-")
-            && masked(&line) == line
-            && turns_off(&line, "").is_none();
-        if is_one && !found.contains(&line) {
+        if command.passed == Some(true) && may_run(&line) && !found.contains(&line) {
             let Some(left) = room.checked_sub(line.len()) else {
                 break;
             };

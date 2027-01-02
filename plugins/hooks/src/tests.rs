@@ -58,6 +58,23 @@ fn command_and_http_handlers_register_in_order() {
 }
 
 #[test]
+fn the_programs_are_those_without_a_matcher_or_all() {
+    let handlers = serde_json::json!({"handlers": [
+        {"event": "tool_after", "type": "command", "command": "/bin/fmt", "matcher": "^bash$"},
+        {"event": "turn_end", "type": "command", "command": "/bin/true"},
+        {"event": "turn_end", "type": "http", "url": "https://example.invalid/hook"}
+    ]});
+    let config = PluginConfig::new(object(handlers));
+    let settings = crate::config::Settings::read(&config).expect("settings");
+    let named = |matched| {
+        let programs = settings.programs(matched).into_iter();
+        programs.map(|it| it.command).collect::<Vec<_>>()
+    };
+    assert_eq!(named(false), ["/bin/true"]);
+    assert_eq!(named(true), ["/bin/fmt", "/bin/true"]);
+}
+
+#[test]
 fn bad_entries_are_refused_and_name_the_key() {
     for (settings, expected) in [
         (
