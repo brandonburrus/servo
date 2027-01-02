@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Diagrams and lists in questions.** When Servo asks you something, the question and its previews
   can hold Markdown and Mermaid diagrams. A long question scrolls with `PageUp` and `PageDown`
   instead of being cut off.
+- **Hooks for rules in your instructions.** With reflection on, Servo also looks for rules in files
+  such as `AGENTS.md` that a command can carry out, such as "make sure the code is formatted". It
+  suggests a hook that runs the command each time a turn ends.
 
 ### Changed
 
