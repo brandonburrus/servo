@@ -21,6 +21,12 @@ export const FOUND: Script[] = [
   { id: "gh setup", name: "Setup docs", command: "npm --prefix docs ci", does: "npm --prefix docs ci", from: ".github/github-app.yml" },
   { id: "gh run", name: "Run docs", command: "npm --prefix docs run dev", does: "npm --prefix docs run dev", from: ".github/github-app.yml" },
 ];
+const KINDS: Script[] = ([
+  ["package.json", "pnpm run ", "dev", "vite"], ["deno.json", "deno task ", "start", "deno run -A main.ts"], ["pyproject.toml", "poe ", "test", "pytest"], ["pixi.toml", "pixi run ", "train", "python train.py"],
+  ["composer.json", "composer ", "serve", "php artisan serve"], [".cargo/config.toml", "cargo ", "xtask", "run --package xtask --"], ["Makefile.toml", "cargo make ", "ci", "cargo test --all"], ["Makefile", "make ", "build", "go build ./..."],
+  ["justfile", "just ", "fmt", "dprint fmt"], ["Taskfile.yml", "task ", "lint", "cargo clippy"], ["mise.toml", "mise run ", "db", "docker compose up db"], ["Procfile.dev", "", "web", "bin/rails server"], [".vscode/tasks.json", "", "Watch", "tsc --watch"],
+  [".zed/tasks.json", "", "Bench", "cargo bench"], [".github/github-app.yml", "", "Run docs", "npm --prefix docs run dev"], [".conductor/settings.toml", "", "app", "bin/dev"], [".codex/environments/environment.toml", "", "Run", "npm start"],
+] as const).map(([from, start, name, does]) => ({ id: `${from} ${name}`, name, command: start ? `${start}${name}` : does, does, from }));
 const CUSTOM: Script = { id: "db", name: "Reset my database", command: "dropdb api_dev; createdb api_dev", does: "dropdb api_dev; createdb api_dev", from: null, isShared: false };
 const DEV = "docs/package.json dev", LOAD = "Taskfile.yml test:load";
 const ADDRESS: Record<string, string> = { "npm --prefix docs run dev": "localhost:4321", "task serve": "localhost:5480" };
@@ -145,12 +151,13 @@ export const launch = new Launch();
 addEventListener("message", ({ data }) => {
   const at = launch.at;
   if (!at || typeof data?.mock !== "string") return;
-  const full = () => { if (!launch.scripts.length) launch.scripts = [...FOUND, CUSTOM]; if (!launch.pins.length) { launch.pins = [DEV, LOAD]; launch.last ??= DEV; } };
+  const full = () => { if (!launch.scripts.length || launch.scripts === KINDS) launch.scripts = [...FOUND, CUSTOM]; if (!launch.pins.length) { launch.pins = [DEV, LOAD]; launch.last ??= DEV; } };
   const starts = (id: string) => launch.start(FOUND.find((it) => it.id === id)!);
   launch.put({ open: null, dialog: null });
   const go: Record<string, () => void> = {
     run: () => { full(); launch.put({ open: "run" }); },
     first: () => launch.put({ scripts: FOUND, pins: [], last: null, open: "run" }),
+    kinds: () => launch.put({ scripts: KINDS, pins: [], last: null, open: "run" }),
     none: () => launch.put({ scripts: [], pins: [], last: null, open: "run" }),
     docs: () => { full(); starts(DEV); },
     fails: () => { full(); starts(LOAD); },
