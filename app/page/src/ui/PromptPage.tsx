@@ -80,6 +80,16 @@ export function PromptPage(props: PageProps) {
     moves(true);
     props.field.current?.focus();
   }, []);
+  // The list stands at the word that is typed, on the side where there is more room.
+  const [spot, setSpot] = useState<CSSProperties>({});
+  useLayoutEffect(() => {
+    if (!props.list) return;
+    const box = own.current!.getBoundingClientRect();
+    const caret = own.current!.querySelector(".ppbody .cm-cursor-primary")?.getBoundingClientRect();
+    if (!caret) return;
+    const left = Math.max(8, Math.min(caret.left - box.left - 24, box.width - Math.min(380, box.width - 16) - 8));
+    setSpot(caret.top - box.top > box.height * 0.45 ? { left, bottom: box.bottom - caret.top + 6 } : { left, top: caret.bottom - box.top + 6 });
+  }, [props.list]);
   const leave = () => void moves(false).finished.then(props.close);
   const format = (it: Format) => { setTip(null); setOpen(false); props.field.current!.format(it); };
   const style = LINES.find((it) => on.includes(it.id)) ?? LINES[0]!;
@@ -148,7 +158,8 @@ export function PromptPage(props: PageProps) {
       >
         {layout === "sheet" ? <div className="ppbar">{plus}{tools}{raw}<span className="ppgap" />{shut}{sends}</div> : shut}
         {words}
-        <div className="ppunder">{props.offered}{props.attached}</div>
+        <div className="ppoffer" style={spot}>{props.offered}</div>
+        <div className="ppunder">{props.attached}</div>
         {layout !== "sheet" && <div className={`ppbar ${isGrown ? "" : "glass field"}`}>{plus}{tools}{raw}<span className="ppgap" />{sends}</div>}
       </div>
     </>,
