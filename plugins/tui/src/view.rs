@@ -15,7 +15,7 @@
 //! block happened to be drawn last.
 
 mod cache;
-mod fade;
+pub(crate) mod fade;
 pub(crate) mod permission;
 pub(crate) mod run;
 mod scroll;
@@ -87,7 +87,7 @@ use servo_agent_plugin_sdk::{
 };
 
 pub(crate) use cache::draws;
-use cache::{Changed, Settings, range};
+use cache::{Changed, Settings};
 pub(crate) use cache::{Moved, Rendered, Snapshot};
 pub(crate) use fade::mixed;
 use scroll::{Pos, Sheet};
@@ -331,9 +331,6 @@ pub(crate) struct View<'a> {
     pub(crate) startup_pick: Option<usize>,
     /// Whether that question takes keys yet: its choices are dim until it does.
     pub(crate) startup_ready: bool,
-    /// How many ticks the surface has counted while busy, which is where the
-    /// transcript's spinner positions come from.
-    pub(crate) ticks: u64,
     /// How many ticks the surface has counted, including while idle, which is
     /// where prompt adornments' spinners come from.
     pub(crate) adornment_ticks: u64,
@@ -395,7 +392,7 @@ impl View<'_> {
     fn widget_look(&self) -> crate::widgets::Look<'_> {
         crate::widgets::Look {
             palette: self.palette,
-            turning: spinner((self.adornment_ticks / WEDGE) as u8),
+            turning: spinner(),
             quiet: self.widgets_quiet,
             commands: self.candidates,
         }
@@ -795,7 +792,6 @@ impl<'a> From<&'a App> for View<'a> {
                 (None, leaving) => leaving.map(|leaving| &leaving.shown),
             },
             approval,
-            ticks: app.ticks,
             adornment_ticks: app.adornment_ticks,
             palette: &app.palette,
             cache: Some(&app.rendered),
@@ -1452,10 +1448,7 @@ fn pieces_width(pieces: &[Piece], gap: usize) -> usize {
 
 /// `pieces` as one, with a ` / ` between them.
 fn joined(pieces: &[Piece], palette: &Palette) -> Piece {
-    let turns = |span: &Span<'_>| {
-        let mut chars = span.content.chars();
-        chars.next().is_some_and(|ch| SPINNER.contains(&ch)) && chars.next().is_none()
-    };
+    let turns = |span: &Span<'_>| span.content == spinner();
     let mut one = Piece::new();
     // What turns does so for all of it, so it goes to the front.
     let mut turning = Piece::new();
@@ -1626,8 +1619,8 @@ const COMMAND: char = '↳';
 /// The mark a thought takes: `◌` (DOTTED CIRCLE, U+25CC), drawn dimmed.
 ///
 /// A thought is a block of its own the way a turn and a reply are, so it gets a mark
-/// of its own rather than the column's empty cells: `◆` is the person and the wedge
-/// or disc is the model's answer, and an outline is the model working towards one.
+/// of its own rather than the column's empty cells: `◆` is the person and the
+/// spinner or disc is the model's answer, and an outline is the model working towards one.
 /// Dimmed, because it is the model's own aside and it sits over its own words.
 const THOUGHT: char = '◌';
 
@@ -1669,12 +1662,18 @@ pub(crate) const COMPACTED: char = '▰';
 /// The cell every mark on the surface sits in, and the cells a block's words start
 /// after.
 ///
-/// The turn's `◆`, the reply's wedge and disc, a command's `$` and `↳`, the notes'
+/// The turn's `◆`, the reply's spinner and disc, a command's `$` and `↳`, the notes'
 /// `~`, `?`, `↵` and `▰`, and a warning or failure's `▲` all take the same
 /// column, so the transcript has one ragged edge instead of one per block type. A
 /// body starts in the cell after the mark, which is what makes a wrapped row and
 /// its first row line up.
-pub(crate) const MARK: usize = 3;
+pub(crate) fn gutter() -> usize {
+    match pictures::spinner::shown() {
+        true => 3,
+        // Three dots of text and the blank after them.
+        false => 4,
+    }
+}
 
 /// The title line or the status line, as config arranges it.
 ///
@@ -1756,10 +1755,10 @@ fn draw_line(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, which: Which) {
     if let Some(said) = told.or(working).filter(|_| which == Which::Status) {
         let mut told = vec![Span::styled(said.to_owned(), palette.style(Role::Prose))];
         if working.is_some() {
-            let turning = spinner((view.adornment_ticks / WEDGE) as u8);
+            let turning = spinner();
             told.insert(
                 0,
-                Span::styled(format!("{turning} "), palette.style(Role::Accent)),
+                Span::styled(format!("{turning} "), palette.style(Role::Dim)),
             );
         }
         let around = right_pieces_width(&left, GAP) + right_pieces_width(&center, GAP) + 2 * GAP;
@@ -3003,45 +3002,22 @@ struct Window<'a> {
     content: usize,
 }
 
-/// What the rows drawn hold besides themselves.
-struct Drawn {
-    /// What each row is of.
-    rows: Vec<Option<Hit>>,
-    /// The first row in the window and the height of the unit whose reply is
-    /// running, when the window holds where it starts.
-    running: Option<(usize, usize)>,
-}
-
 /// Add the rows from `top` that fit to `visible`, colouring the units that hold
-/// them.
+/// them. The answer is what each row is of.
 fn window_rows(
     visible: &mut Vec<Line<'static>>,
     sheet: &mut Sheet<'_>,
     window: &Window<'_>,
-) -> Drawn {
+) -> Vec<Option<Hit>> {
     let &Window { view, top, content } = window;
-    let mut running = None;
     let mut rows = Vec::with_capacity(content);
     // While something is looked for it is marked wherever it is.
     let finds = view.browse.is_some_and(|browse| browse.find.is_some());
-    // A frozen snapshot is the transcript as the reader left it: the live turn's
-    // mark turning inside those old rows would be the one thing moving while the
-    // rest of the view holds still.
-    let animates = sheet.kept.is_none();
     let (mut index, mut skip, mut used) = (top.unit, top.row, 0);
     while index < sheet.len() && used < content {
         // Only the units the window holds are coloured, which is what keeps the
         // cost of a draw to the rows it shows.
         let block = sheet.shown(index);
-        if animates
-            && skip == 0
-            && sheet.layout.get(index).is_some_and(|unit| {
-                range(*unit, view.blocks)
-                    .any(|block| matches!(block, Block::Reply { running: true, .. }))
-            })
-        {
-            running = Some((used, block.len()));
-        }
         let from = skip.min(block.len());
         let to = block.len().min(skip + content - used);
         let shown = visible.len();
@@ -3074,7 +3050,7 @@ fn window_rows(
     if index == sheet.len() && used < content {
         visible.push(Line::default());
     }
-    Drawn { rows, running }
+    rows
 }
 
 /// The reply that is being written, or was last, with how many rows its words take.
@@ -3121,34 +3097,6 @@ fn rows_to(sheet: &mut Sheet<'_>, top: Pos, block: usize, most: usize) -> Option
         }
     }
     rows.checked_sub(top.row)
-}
-
-/// Turn the running reply's mark, which is patched into the row it already has.
-/// `lead` is how many rows of `visible` come before the transcript's own.
-fn turn_spinner(
-    visible: &mut [Line<'static>],
-    running: Option<(usize, usize)>,
-    lead: usize,
-    ticks: u64,
-) {
-    // The one mark on the transcript that moves is the running turn's, and it is
-    // patched into the row it already has rather than re-rendered: a spinner is not
-    // a reason to parse and highlight a reply the reader is already looking at.
-    if let Some((start, len)) = running {
-        let from = start + lead;
-        let end = (start + len + lead).min(visible.len());
-        // The mark is not always the block's first row — a thought row can sit above
-        // it — so the row is found by the mark it already carries rather than by its
-        // position in the block.
-        if from <= end
-            && let Some(row) = visible
-                .get_mut(from..end)
-                .and_then(|rows| rows.iter_mut().find(|row| turning(row)))
-            && let Some(mark) = row.spans.get_mut(1)
-        {
-            mark.content = spinner((ticks / WEDGE) as u8).to_string().into();
-        }
-    }
 }
 
 fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settled {
@@ -3253,8 +3201,11 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         visible.push(row.map_or_else(|| marker_row(view, at_first, width), |(row, _)| row));
     }
     let window = Window { view, top, content };
-    let Drawn { mut rows, running } = window_rows(&mut visible, &mut sheet, &window);
-    turn_spinner(&mut visible, running, usize::from(marker), view.ticks);
+    let mut rows = window_rows(&mut visible, &mut sheet, &window);
+    if kept.is_some() && !busy {
+        // They are from when the turn ran, and nothing would ever settle their marks.
+        visible.iter_mut().for_each(pictures::spinner::still);
+    }
     let spots: Vec<_> = rows.iter().map(|hit| hit.and_then(Hit::item)).collect();
     let stood = view.spot.and_then(|at| stood(&mut sheet, top, at, &spots));
     if marker {
@@ -3312,9 +3263,9 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     frame.render_widget(Paragraph::new(visible), area);
     if let (Some((from, to)), Some(page)) = (fading, page) {
         let words = Rect {
-            x: area.x + (MARK as u16).min(area.width),
+            x: area.x + (gutter() as u16).min(area.width),
             y: area.y + from as u16,
-            width: area.width.saturating_sub(MARK as u16),
+            width: area.width.saturating_sub(gutter() as u16),
             height: (to - from) as u16,
         };
         fade.paint(frame.buffer_mut(), words, page, now);
@@ -3510,13 +3461,13 @@ fn pinned(
             .filter(|up| *up > 0)?;
         format!("↑ {up} row{}", if up == 1 { "" } else { "s" })
     };
-    let room = width.saturating_sub(MARK + cells(&count) + GAP);
+    let room = width.saturating_sub(gutter() + cells(&count) + GAP);
     let words = one_line(text, room);
-    let space = width.saturating_sub(MARK + cells(&words) + cells(&count));
+    let space = width.saturating_sub(gutter() + cells(&words) + cells(&count));
     let line = Line::from(vec![
         Span::raw(" "),
         Span::styled("◆", ink.mark),
-        Span::raw(" "),
+        Span::raw(" ".repeat(gutter() - 2)),
         Span::styled(words, ink.prose),
         Span::raw(" ".repeat(space)),
         Span::styled(count, ink.dim),
@@ -3623,15 +3574,17 @@ fn adornment_pieces_within(view: &View<'_>, slot: PromptAdornmentSlot, room: usi
         .map(|spans| {
             let drawn = spans.into_iter().map(|span| {
                 let text = match span.turning {
-                    true => spinner((view.adornment_ticks / WEDGE) as u8).to_string(),
+                    true => spinner().to_owned(),
                     false => {
                         let shown = |ch: char| if ch.is_control() { ' ' } else { ch };
                         span.text.chars().map(shown).collect()
                     }
                 };
-                let style = view.palette.style(span.role);
-                let link = span.link.as_deref().and_then(crate::links::tag);
-                let style = match link {
+                let role = if span.turning { Role::Dim } else { span.role };
+                let style = view.palette.style(role);
+                // A link would hide the mark from what draws the dots.
+                let link = span.link.as_deref().filter(|_| !span.turning);
+                let style = match link.and_then(crate::links::tag) {
                     Some(link) => style
                         .add_modifier(Modifier::UNDERLINED)
                         .underline_color(link),
@@ -3778,15 +3731,9 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         };
         // One cell in, the column the block marks hang in, so the row reads as part of
         // the transcript rather than as a second status line under it.
-        left.push(vec![
-            Span::raw(" "),
-            Span::styled(
-                spinner((view.ticks / WEDGE) as u8).to_string(),
-                palette.style(Role::Accent),
-            ),
-            Span::raw(" "),
-            Span::styled(word, palette.style(tone)),
-        ]);
+        let mut doing = lead(spinner(), palette.style(Role::Dim));
+        doing.push(Span::styled(word, palette.style(tone)));
+        left.push(doing);
     }
     left.extend(programs);
     left.extend(others);
@@ -3889,14 +3836,8 @@ fn waits_for_programs(view: &View<'_>) -> Option<Piece> {
         .iter()
         .find(|name| Role::of_agent(name) != Role::Agent)?;
     let dim = palette.style(Role::Dim);
-    let mut piece = vec![
-        Span::raw(" "),
-        Span::styled(
-            spinner((view.adornment_ticks / WEDGE) as u8).to_string(),
-            palette.style(Role::Accent),
-        ),
-        Span::styled(" Waiting for ", dim),
-    ];
+    let mut piece = lead(spinner(), dim);
+    piece.push(Span::styled("Waiting for ", dim));
     for (at, name) in names.iter().enumerate() {
         let joint = match at {
             0 => "",
@@ -4322,10 +4263,9 @@ const DOCK_SHOWN: usize = 2;
 /// than a reply or a command.
 const BLOCK_GAP: usize = 1;
 
-/// How long a wedge holds before it turns. Four ticks of the surface's 33ms
-/// clock is about 130ms: long enough that the eye reads the turn as motion and
-/// short enough that a paused surface still looks awake.
-pub(crate) const WEDGE: u64 = 4;
+/// How many ticks of the surface's 33ms clock go by before what may have gained or lost a
+/// spinner is drawn again. The dots themselves go by the time (`pictures::spinner`).
+pub(crate) const PULSE: u64 = 4;
 
 /// The cells between two pieces of a chrome row.
 const GAP: usize = 2;
@@ -4336,13 +4276,11 @@ const REASON_MIN: usize = 14;
 
 /// The mark a reply settles into when its turn ends.
 ///
-/// A finished turn is the spinner's own resting state: the wedge is a quarter arc,
-/// and the filled disc is that arc closed and filled, so the mark never becomes a
-/// second symbol. `●` (BLACK CIRCLE, U+25CF) is drawn from the same geometric block
+/// It stands where the middle one of the spinner's three dots was. `●` (BLACK CIRCLE, U+25CF) is drawn from the same geometric block
 /// as the turn's `◆` and at the same size, so the two marks a transcript alternates
 /// between weigh the same in the gutter and neither reads as a bullet that wandered
 /// in from prose.
-const FINISHED: char = '●';
+const FINISHED: &str = "●";
 
 /// The shortest thought worth a sentence. Below this the row is just the mark: a
 /// `Thought for 0.0s` would take a line to say nothing happened.
@@ -6476,14 +6414,16 @@ fn turned(
     // so a wrapped line stays in the column its first row started in.
     let drawn: usize = words.iter().map(|span| cells(&span.content)).sum();
     let mut spans = Vec::with_capacity(words.len() + 4);
-    spans.push(Span::raw(" ".repeat(MARK - 2)));
+    spans.push(Span::raw(" "));
     match mark {
         Some(mark) => spans.push(Span::styled(mark.to_owned(), mark_style)),
         None => spans.push(Span::raw(" ")),
     }
-    spans.push(Span::raw(" "));
+    spans.push(Span::raw(" ".repeat(gutter() - 2)));
     spans.extend(words);
-    spans.push(Span::raw(" ".repeat(width.saturating_sub(MARK + drawn))));
+    spans.push(Span::raw(
+        " ".repeat(width.saturating_sub(gutter() + drawn)),
+    ));
     Line::from(spans).style(ink.band)
 }
 
@@ -6507,8 +6447,8 @@ fn attached(attachment: &Attachment, width: usize, ink: Ink) -> Line<'static> {
         false => format!("{kind} · {name}"),
     };
     Line::from(vec![
-        Span::raw(" ".repeat(MARK)),
-        Span::styled(clip(&row, width.saturating_sub(MARK)), ink.dim),
+        Span::raw(" ".repeat(gutter())),
+        Span::styled(clip(&row, width.saturating_sub(gutter())), ink.dim),
     ])
 }
 
@@ -6532,7 +6472,7 @@ fn heading(head: &str, clock: Option<String>, width: usize, ink: Ink) -> Line<'s
     let mut spans = lead(THOUGHT, ink.dim);
     spans.push(Span::styled(head.to_owned(), style));
     if let Some(clock) = clock {
-        let room = width.saturating_sub(MARK + cells(head) + cells(&clock));
+        let room = width.saturating_sub(gutter() + cells(head) + cells(&clock));
         if room >= 2 {
             spans.push(Span::raw(" ".repeat(room)));
             spans.push(Span::styled(clock, ink.dim));
@@ -6777,7 +6717,7 @@ fn thought_rows(
 /// Lay out a thought source in its column, without trailing blank rows.
 fn thought_layout(source: &str, room: usize, ink: Ink, style: Style) -> Vec<Line<'static>> {
     let mut rows =
-        crate::markdown::render_styled(source, room, ink.chrome.monochrome(), style, MARK);
+        crate::markdown::render_styled(source, room, ink.chrome.monochrome(), style, gutter());
     while rows
         .last()
         .is_some_and(|row| row.spans.iter().all(|span| span.content.trim().is_empty()))
@@ -6795,7 +6735,7 @@ fn thought_rows_stream(
     limit: Option<usize>,
     stream: &mut ThoughtStream,
 ) -> (Vec<Line<'static>>, usize) {
-    let room = width.saturating_sub(MARK).max(1);
+    let room = width.saturating_sub(gutter()).max(1);
     let style = ink.dim.add_modifier(Modifier::ITALIC);
     let bounded = limit.is_some();
     if bounded {
@@ -6818,7 +6758,7 @@ fn thought_rows_stream(
         // The rows above are not on the screen, and a thought that starts mid
         // sentence without saying so reads as the model losing its place.
         out.push(Line::from(vec![
-            Span::raw(" ".repeat(MARK)),
+            Span::raw(" ".repeat(gutter())),
             Span::styled("…", style),
         ]));
     }
@@ -6832,7 +6772,7 @@ fn thought_rows_stream(
     }
     for row in rows.drain(cut..) {
         let mut spans = Vec::with_capacity(row.spans.len() + 1);
-        spans.push(Span::raw(" ".repeat(MARK)));
+        spans.push(Span::raw(" ".repeat(gutter())));
         spans.extend(row.spans);
         out.push(Line::from(spans));
     }
@@ -6847,7 +6787,7 @@ fn thought_arrival_stream(
     ink: Ink,
     stream: &mut ThoughtStream,
 ) -> usize {
-    let room = width.saturating_sub(MARK).max(1);
+    let room = width.saturating_sub(gutter()).max(1);
     if !stream.update(reasoning, room, ink) {
         return stream.arrived;
     }
@@ -6865,7 +6805,7 @@ fn thought_arrival_stream(
 /// under it. While the turn runs the mark turns, and the motion is the only thing on
 /// the surface that says it has not stopped; when it ends the mark settles into a
 /// dot and stops asking to be looked at.
-fn marked_row(mark: char, style: Style, line: Line<'static>) -> Line<'static> {
+fn marked_row(mark: &str, style: Style, line: Line<'static>) -> Line<'static> {
     let mut spans = lead(mark, style);
     spans.extend(line.spans);
     Line::from(spans).style(line.style)
@@ -6877,11 +6817,15 @@ fn marked_row(mark: char, style: Style, line: Line<'static>) -> Line<'static> {
 /// One helper so a block cannot land its mark in a column of its own: a turn, a
 /// reply, a command and a note all begin here, and everything that draws a mark
 /// derives its inset from `MARK` rather than from a literal.
-fn lead(mark: char, style: Style) -> Vec<Span<'static>> {
+fn lead(mark: impl Into<String>, style: Style) -> Vec<Span<'static>> {
+    let mark = mark.into();
+    let wide = cells(&mark);
+    // Three dots reach the edge, and everything else stands under the middle one.
+    let before = usize::from(wide == 1);
     vec![
-        Span::raw(" ".repeat(MARK - 2)),
-        Span::styled(mark.to_string(), style),
-        Span::raw(" "),
+        Span::raw(" ".repeat(before)),
+        Span::styled(mark, style),
+        Span::raw(" ".repeat(gutter().saturating_sub(before + wide))),
     ]
 }
 
@@ -7200,8 +7144,8 @@ fn report_lines(
         status.extend(paid);
     }
     let status_width: usize = status.iter().map(Span::width).sum();
-    let title = clip(title, width.saturating_sub(MARK + status_width + 2));
-    let between = width.saturating_sub(MARK + cells(&title) + status_width);
+    let title = clip(title, width.saturating_sub(gutter() + status_width + 2));
+    let between = width.saturating_sub(gutter() + cells(&title) + status_width);
     let mut line = lead(CALL, ink.accent);
     let name = program.map(|it| it.name.as_str());
     match name.and_then(|name| Some((name, title.strip_prefix('@')?.strip_prefix(name)?))) {
@@ -7217,7 +7161,7 @@ fn report_lines(
     if words.is_empty() {
         return 1;
     }
-    let room = width.saturating_sub(MARK).max(1);
+    let room = width.saturating_sub(gutter()).max(1);
     let total = words.lines().count();
     // What a failed one said is what went wrong, as a failed command's output is.
     let quiet = if state == Some(AgentState::Failed) && !ink.plain {
@@ -7243,7 +7187,7 @@ fn report_lines(
         ))]
     };
     for row in rows {
-        let mut spans = vec![Span::raw(" ".repeat(MARK))];
+        let mut spans = vec![Span::raw(" ".repeat(gutter()))];
         spans.extend(row.spans);
         out.push(Line::from(spans).style(row.style));
     }
@@ -7261,7 +7205,7 @@ fn message_lines(
 ) -> usize {
     /// How many rows are shown of a folded one.
     const SHOWN: usize = 4;
-    let room = width.saturating_sub(MARK).max(1);
+    let room = width.saturating_sub(gutter()).max(1);
     let named = format!("{}:", clip(title, room.saturating_sub(1)));
     let text = format!("{named} {words}");
     let rows = prompt_lines(&text, room);
@@ -7271,7 +7215,7 @@ fn message_lines(
     for (at, (row, start)) in rows.into_iter().zip(starts).enumerate() {
         let mut spans = match at {
             0 => lead(SESSION, ink.session),
-            _ => vec![Span::raw(" ".repeat(MARK))],
+            _ => vec![Span::raw(" ".repeat(gutter()))],
         };
         if !expanded && total > SHOWN && at == SHOWN - 1 {
             let head: Vec<(char, Style)> = row.chars().map(|ch| (ch, ink.prose)).collect();
@@ -7308,7 +7252,7 @@ fn user_lines(
         true => ink.mark,
         false => ink.alert,
     };
-    let room = width.saturating_sub(MARK).max(1);
+    let room = width.saturating_sub(gutter()).max(1);
     let rows = prompt_lines(text, room);
     for (at, (row, offset)) in rows.iter().zip(prompt_offsets(text, room)).enumerate() {
         let words = marked_each(row, offset, marks);
@@ -7320,8 +7264,8 @@ fn user_lines(
     for attachment in attachments {
         out.push(attached(attachment, width, ink));
         if let (Some(path), Some(room)) = (&attachment.kept, ink.pictures) {
-            for row in pictures::rows(path, width.saturating_sub(MARK), room) {
-                out.push(Line::from(vec![Span::raw(" ".repeat(MARK)), row]));
+            for row in pictures::rows(path, width.saturating_sub(gutter()), room) {
+                out.push(Line::from(vec![Span::raw(" ".repeat(gutter())), row]));
             }
         }
     }
@@ -7483,23 +7427,19 @@ fn reply_lines(
         let drawn = out.len() - before;
         return drawn + thought_height.saturating_sub(drawn_thought_height);
     }
-    let mark = match running {
-        // The placeholder the transcript patches as the turn turns.
-        true => spinner(0),
-        false => FINISHED,
+    let (mark, style) = match running {
+        true => (spinner(), ink.dim),
+        false => (FINISHED, ink.accent),
     };
-    // The wedge and the disc are one mark in two states, so they are one
-    // colour: the arc the spinner turns through, then the disc it rests
-    // as. It is the accent `$` and the branch glyph take, so the three are
-    // the surface's own chrome and cannot drift apart.
-    let style = ink.accent;
+    // What works is quiet, and the disc it settles into takes the accent of `$` and
+    // the branch glyph, so the three are the surface's own chrome.
     let mut body = cache
         .render(
             text,
-            width.saturating_sub(MARK).max(1),
+            width.saturating_sub(gutter()).max(1),
             ink.chrome,
             Style::new(),
-            MARK,
+            gutter(),
         )
         .iter();
     match body.next() {
@@ -7509,7 +7449,7 @@ fn reply_lines(
         None => out.push(marked_row(mark, style, Line::default())),
     }
     for line in body {
-        let mut spans = vec![Span::raw(" ".repeat(MARK))];
+        let mut spans = vec![Span::raw(" ".repeat(gutter()))];
         spans.extend(line.spans.iter().cloned());
         out.push(Line::from(spans).style(line.style));
     }
@@ -7582,12 +7522,12 @@ fn output_lines(
     // row would say is that nothing said it.
     for line in cache.render(
         text,
-        width.saturating_sub(MARK).max(1),
+        width.saturating_sub(gutter()).max(1),
         ink.chrome,
         Style::new(),
-        MARK,
+        gutter(),
     ) {
-        let mut spans = vec![Span::raw(" ".repeat(MARK))];
+        let mut spans = vec![Span::raw(" ".repeat(gutter()))];
         spans.extend(line.spans.iter().cloned());
         out.push(Line::from(spans).style(line.style));
     }
@@ -7613,15 +7553,15 @@ fn asked_lines(
     let mark = if answered { "✓" } else { "✗" };
     let went = format!("{mark} {}", elapsed(duration_ms));
     let edge = Span::raw(went.as_str()).width() + 2;
-    let body = width.saturating_sub(MARK + edge).max(1);
+    let body = width.saturating_sub(gutter() + edge).max(1);
     for (at, row) in prompt_lines(text, body).into_iter().enumerate() {
         if at > 0 {
-            let indent = Span::raw(" ".repeat(MARK));
+            let indent = Span::raw(" ".repeat(gutter()));
             out.push(Line::from(vec![indent, Span::styled(row, ink.dim)]));
             continue;
         }
-        let gap =
-            (width.saturating_sub(MARK)).saturating_sub(Span::raw(row.as_str()).width() + edge - 2);
+        let gap = (width.saturating_sub(gutter()))
+            .saturating_sub(Span::raw(row.as_str()).width() + edge - 2);
         let mut spans = lead(SESSION, ink.session);
         spans.push(Span::styled(row, ink.dim));
         spans.push(Span::raw(" ".repeat(gap)));
@@ -7645,7 +7585,7 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
         return asked_lines(out, (answered, duration_ms), text, width, ink);
     }
     let text = plain_feedback(text);
-    let body = width.saturating_sub(MARK).max(1);
+    let body = width.saturating_sub(gutter()).max(1);
     // A compaction and a feedback message are one remark each, so the mark is
     // on the first row and the rest hangs in the body column.
     let once = match kind {
@@ -7664,7 +7604,7 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
         for (at, (row, start)) in rows.into_iter().zip(starts).enumerate() {
             let mut spans = match at {
                 0 => lead(mark, ink.dim),
-                _ => vec![Span::raw(" ".repeat(MARK))],
+                _ => vec![Span::raw(" ".repeat(gutter()))],
             };
             spans.extend(leading(&row, start, &marks, ink.dim));
             out.push(Line::from(spans));
@@ -7707,7 +7647,9 @@ const JOINED_LAST: &str = "└→";
 
 /// The cells before the words of a block about a workflow: a column more than elsewhere,
 /// because an arrow that joins its line takes two.
-const WORKFLOW_MARK: usize = MARK + 1;
+fn workflow_gutter() -> usize {
+    gutter() + 1
+}
 
 /// The most rows of the diagram over the start of a workflow. A larger one would push away what
 /// the person was reading, and `/workflows` has it.
@@ -7734,7 +7676,7 @@ fn workflow_plan(
 /// What happened to a run of a workflow. The rows that belong to it hang below, joined by a
 /// line in the gutter.
 fn workflow_lines(out: &mut Vec<Line<'static>>, news: &WorkflowNews, width: usize, ink: Ink) {
-    let body = width.saturating_sub(WORKFLOW_MARK).max(1);
+    let body = width.saturating_sub(workflow_gutter()).max(1);
     if let WorkflowNews::Started {
         diagram: Some(source),
         ..
@@ -7742,16 +7684,16 @@ fn workflow_lines(out: &mut Vec<Line<'static>>, news: &WorkflowNews, width: usiz
         && let Some(rows) = workflow_plan(source, body, ink.chrome)
     {
         for mut row in rows {
-            row.spans.insert(0, Span::raw(" ".repeat(WORKFLOW_MARK)));
+            row.spans
+                .insert(0, Span::raw(" ".repeat(workflow_gutter())));
             out.push(row);
         }
         out.push(Line::default());
     }
     let gutter = |mark: &str, style: Style| {
-        let left = " ".repeat(MARK - 2);
-        let right = " ".repeat(WORKFLOW_MARK.saturating_sub(MARK - 2 + cells(mark)));
+        let right = " ".repeat(workflow_gutter().saturating_sub(1 + cells(mark)));
         vec![
-            Span::raw(left),
+            Span::raw(" "),
             Span::styled(mark.to_owned(), style),
             Span::raw(right),
         ]
@@ -7887,7 +7829,7 @@ fn goal_lines(out: &mut Vec<Line<'static>>, note: GoalNote, text: &str, width: u
         _ => (ink.dim, ink.dim),
     };
     let safe = servo_agent_plugin_sdk::display_safe(text);
-    let body = width.saturating_sub(MARK).max(1);
+    let body = width.saturating_sub(gutter()).max(1);
     // The head is short enough to be on the first line, but for a very narrow terminal.
     let mut left = match safe.starts_with(note.head()) {
         true => note.head().len(),
@@ -7896,7 +7838,7 @@ fn goal_lines(out: &mut Vec<Line<'static>>, note: GoalNote, text: &str, width: u
     for (at, row) in prompt_lines(&safe, body).into_iter().enumerate() {
         let mut spans = match at {
             0 => lead(GOAL, tone),
-            _ => vec![Span::raw(" ".repeat(MARK))],
+            _ => vec![Span::raw(" ".repeat(gutter()))],
         };
         let head = left.min(row.len());
         left = match row.len() < left {
@@ -7955,7 +7897,7 @@ fn without_ticks(text: &str) -> (String, Vec<Range<usize>>) {
 /// spaces what there is to say about it. The person's own notes are under it.
 fn plan_lines(out: &mut Vec<Line<'static>>, note: PlanNote, text: &str, width: usize, ink: Ink) {
     let safe = servo_agent_plugin_sdk::display_safe(text).replace("**", "");
-    let body = width.saturating_sub(MARK).max(1);
+    let body = width.saturating_sub(gutter()).max(1);
     let (first, below) = safe.split_once('\n').unwrap_or((&safe, ""));
     let (first, codes) = without_ticks(first);
     let first = first.as_str();
@@ -8006,7 +7948,7 @@ fn plan_lines(out: &mut Vec<Line<'static>>, note: PlanNote, text: &str, width: u
     for (at, (row, start)) in prompt_lines(first, body).iter().zip(starts).enumerate() {
         let mut spans = match at {
             0 => lead(note.mark(), mark),
-            _ => vec![Span::raw(" ".repeat(MARK))],
+            _ => vec![Span::raw(" ".repeat(gutter()))],
         };
         spans.extend(leading(row, start, &marks, ink.dim));
         out.push(Line::from(spans));
@@ -8018,7 +7960,7 @@ fn plan_lines(out: &mut Vec<Line<'static>>, note: PlanNote, text: &str, width: u
     if !below.is_empty() {
         for row in prompt_lines(below, body) {
             out.push(Line::from(vec![
-                Span::raw(" ".repeat(MARK)),
+                Span::raw(" ".repeat(gutter())),
                 Span::styled(row, under),
             ]));
         }
@@ -8036,7 +7978,7 @@ fn labeled_lines(
     width: usize,
 ) {
     let text = plain_feedback(text);
-    let body = width.saturating_sub(MARK).max(1);
+    let body = width.saturating_sub(gutter()).max(1);
     let label = format!("{label}: ");
     let first_guard = label.chars().count();
     let mut rows = wrap_guarded(&format!("{label}{text}"), body, first_guard).into_iter();
@@ -8047,7 +7989,7 @@ fn labeled_lines(
     }
     for row in rows {
         out.push(Line::from(vec![
-            Span::raw(" ".repeat(MARK)),
+            Span::raw(" ".repeat(gutter())),
             Span::styled(row, text_style),
         ]));
     }
@@ -8125,7 +8067,7 @@ fn referenced(
     let said = crate::list::fit(&format!("{before}{} {title}", file.path), room);
     let number = before.len()..before.len() + file.path.len();
     let tone = file.state.map_or(ink.dim, |state| ink.github(state));
-    let mut spans = vec![Span::raw(" ".repeat(MARK))];
+    let mut spans = vec![Span::raw(" ".repeat(gutter()))];
     match (said.get(..number.start), said.get(number.clone())) {
         (Some(before), Some(number_said)) if number_said == file.path => {
             spans.push(Span::styled(before.to_owned(), ink.dim));
@@ -8152,10 +8094,10 @@ fn mentioned(
     width: usize,
     ink: Ink,
 ) -> Line<'static> {
-    let room = width.saturating_sub(MARK);
+    let room = width.saturating_sub(gutter());
     let row = |said: String| {
         Line::from(vec![
-            Span::raw(" ".repeat(MARK)),
+            Span::raw(" ".repeat(gutter())),
             Span::styled(clip(&said, room), ink.dim),
         ])
     };
@@ -8196,46 +8138,38 @@ fn skill_row(said: &str, name: &str, width: usize, ink: Ink) -> Line<'static> {
 /// One dim row that says what happened.
 fn quiet_row(row: &str, width: usize, ink: Ink) -> Line<'static> {
     heading(
-        &crate::list::fit(row, width.saturating_sub(MARK).max(1)),
+        &crate::list::fit(row, width.saturating_sub(gutter()).max(1)),
         None,
         width,
         ink,
     )
 }
 
-/// The frames the running mark steps through: a wedge turning a quarter at a
-/// time, so what a running command shows is one object rotating rather than four
-/// pictures. Beside `running` it says which state the block is in; the word says
-/// what it is. kitty and Ghostty show a smooth arc instead (`pictures::spinner`).
-const SPINNER: [char; 4] = crate::pictures::spinner::WEDGES;
+/// What stands for the running mark until the frame is written (`pictures::spinner`): one
+/// cell in kitty and Ghostty, whose image also takes the blanks beside it, and three
+/// anywhere else. A blank has to follow it.
+pub(crate) fn spinner() -> &'static str {
+    match pictures::spinner::shown() {
+        true => pictures::spinner::MARK,
+        false => pictures::spinner::DOTS,
+    }
+}
 
-/// Whether `row` is the row a turn's mark is on: the one whose second cell is a
-/// wedge or the dot it settles into. The mark's cell is the same for every turn, so
-/// finding it by what it holds is the same answer as finding it by where it is,
-/// and it stays right when a row is added above it.
+/// The same where a mark has one cell in every terminal, as in a list.
+pub(crate) fn small_spinner() -> &'static str {
+    match pictures::spinner::shown() {
+        true => pictures::spinner::MARK,
+        false => pictures::spinner::SMALL,
+    }
+}
+
+/// Whether `row` is the row a turn's mark is on: the one whose second span is the spinner
+/// or the dot it settles into. Finding it by what it holds stays right when a row is added
+/// above it.
 fn turning(row: &Line<'_>) -> bool {
     row.spans
         .get(1)
-        .and_then(|span| {
-            span.content
-                .chars()
-                .next()
-                .filter(|_| span.content.chars().count() == 1)
-        })
-        .is_some_and(|mark| {
-            SPINNER.contains(&mark) || mark == pictures::spinner::MARK || mark == FINISHED
-        })
-}
-
-/// The spinner's frame for a phase counter.
-///
-/// The counter is the surface's, not the view's: a tick every other frame is
-/// what makes one turn of the wedge take half a second.
-pub(crate) fn spinner(phase: u8) -> char {
-    if pictures::spinner::shown() {
-        return pictures::spinner::MARK;
-    }
-    SPINNER[usize::from(phase) % SPINNER.len()]
+        .is_some_and(|mark| mark.content == spinner() || mark.content == FINISHED)
 }
 
 /// What a command shows: what the agent said it was doing, what it ran, and
@@ -8291,13 +8225,13 @@ fn tool_title(
     };
     // The description wraps with the `$` on its first row only: the mark names
     // the block, and every row after it is the same sentence continuing.
-    let mut rows = wrap(&tool.description, width.saturating_sub(MARK).max(1)).into_iter();
+    let mut rows = wrap(&tool.description, width.saturating_sub(gutter()).max(1)).into_iter();
     let first = rows.next().unwrap_or_default();
     let rest: Vec<String> = rows.collect();
     // The status shares the row only when the description is one row and the two
     // fit side by side. A clipped exit code is a different fact than the whole
     // one, so it moves to a row of its own rather than losing its last digit.
-    let beside = rest.is_empty() && MARK + cells(&first) + 2 + status_width <= width;
+    let beside = rest.is_empty() && gutter() + cells(&first) + 2 + status_width <= width;
     // A command the person ran is something they said, so its line takes their
     // green and sits on their band, however it ended. What it printed does not.
     let mark_style = if tool.person { ink.mark } else { ink.accent };
@@ -8315,7 +8249,7 @@ fn tool_title(
         line.push(Span::raw(
             " ".repeat(
                 width
-                    .saturating_sub(MARK + cells(&first) + status_width)
+                    .saturating_sub(gutter() + cells(&first) + status_width)
                     .max(2),
             ),
         ));
@@ -8327,7 +8261,7 @@ fn tool_title(
     out.push(banded(line));
     for row in rest {
         out.push(banded(vec![
-            Span::raw(" ".repeat(MARK)),
+            Span::raw(" ".repeat(gutter())),
             Span::styled(row, description_style),
         ]));
     }
@@ -8344,14 +8278,14 @@ fn tool_title(
             // A summary wider than the row is not optional detail: its tail is the
             // exit code or the path where the rest of the output went, so it wraps
             // under the mark instead of the terminal cutting it off.
-            let room = width.saturating_sub(MARK).max(1);
+            let room = width.saturating_sub(gutter()).max(1);
             let mut rows = wrap(word.trim_start(), room).into_iter();
-            let mut first = vec![Span::raw(" ".repeat(MARK - 2)), mark, Span::raw(" ")];
+            let mut first = lead(mark.content, mark.style);
             first.push(Span::styled(rows.next().unwrap_or_default(), ink.dim));
             out.push(Line::from(first));
             for row in rows {
                 out.push(Line::from(vec![
-                    Span::raw(" ".repeat(MARK)),
+                    Span::raw(" ".repeat(gutter())),
                     Span::styled(row, ink.dim),
                 ]));
             }
@@ -8394,14 +8328,14 @@ fn ran_rows(
     if shows_command {
         let lines: Vec<&str> = tool.command.lines().collect();
         let first = command_lead(tool, ink);
-        let full = width.saturating_sub(MARK);
+        let full = width.saturating_sub(gutter());
         let beside = cells(&shell_label(tool));
         if tool.expanded {
             for (at, line) in lines.iter().enumerate() {
                 let mut spans = if at == 0 {
                     first.clone()
                 } else {
-                    vec![Span::raw(" ".repeat(MARK))]
+                    vec![Span::raw(" ".repeat(gutter()))]
                 };
                 spans.push(Span::styled((*line).to_owned(), ink.dim));
                 out.push(Line::from(spans));
@@ -8429,7 +8363,7 @@ fn ran_rows(
             let skip = lines.len().saturating_sub(keep);
             if hidden {
                 out.push(Line::from(vec![
-                    Span::raw(" ".repeat(MARK)),
+                    Span::raw(" ".repeat(gutter())),
                     Span::styled("…", ink.dim),
                 ]));
             }
@@ -8437,7 +8371,7 @@ fn ran_rows(
                 let (mut spans, room) = if skip == 0 && at == 0 {
                     (first.clone(), full.saturating_sub(beside))
                 } else {
-                    (vec![Span::raw(" ".repeat(MARK))], full)
+                    (vec![Span::raw(" ".repeat(gutter()))], full)
                 };
                 spans.push(Span::styled(clip(line, room).to_owned(), ink.dim));
                 out.push(Line::from(spans));
@@ -8464,7 +8398,11 @@ fn printed_rows(
     }
     // Two cells under the command's words rather than under its mark, because it
     // is the command's output rather than the command.
-    let indent = if shows_command { MARK + 2 } else { MARK };
+    let indent = if shows_command {
+        gutter() + 2
+    } else {
+        gutter()
+    };
     let room = width.saturating_sub(indent);
     // A failed command's output takes the alert tone at dim weight, so the row
     // that says something went wrong is red even when the command said nothing.
@@ -8546,7 +8484,7 @@ fn printed_rows(
 /// run still writing its command, and output that replaced its oldest row with a
 /// new one all arrive without making the block taller on screen.
 fn tool_arrived(tool: &Tool, width: usize, commands: CommandLevel) -> usize {
-    let room = width.saturating_sub(MARK).max(1);
+    let room = width.saturating_sub(gutter()).max(1);
     let mut rows = wrap(&tool.description, room).len();
     // The outcome is beside the description when it fits and on a row of its own
     // when it does not; one row either way is enough to keep the count moving.
@@ -8609,11 +8547,11 @@ fn with_more(input: &[(char, Style)], room: usize, more: usize, ink: Ink) -> Vec
 fn outcome(tool: &Tool, ink: Ink, hide_timers: bool) -> (Span<'static>, String) {
     let (mark, style) = match tool.state {
         // A call being written and a call that is out are both the model at work,
-        // and the row is the reader's answer to a silence either way. It turns: a
+        // and the row is the reader's answer to a silence either way. It moves: a
         // mark that stood still through the longest silence in a turn said nothing
         // was happening in it. It is one call reporting on itself rather than the
-        // turn's mark, so it is a wedge of its own.
-        ToolState::Composing | ToolState::Running => (spinner(tool.phase).to_string(), ink.accent),
+        // turn's mark, so it is a spinner of its own.
+        ToolState::Composing | ToolState::Running => (spinner().to_owned(), ink.dim),
         // The same green the turn's `◆` takes, because a call that worked and the
         // turn that asked for it are the same kind of news. The two marks stay
         // different shapes so the green is never asked to say which is which.

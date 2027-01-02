@@ -84,7 +84,7 @@ impl State {
     fn sign(&self) -> (&'static str, Role) {
         match self {
             Self::Ready(_) => ("✓", Role::Accent),
-            Self::Starting | Self::Changed => ("◜", Role::Queued),
+            Self::Starting | Self::Changed => ("⋯", Role::Queued),
             Self::NeedsLogin | Self::NeedsApproval => ("!", Role::Warn),
             Self::Failed(_) => ("✗", Role::Alert),
             Self::Off => ("–", Role::Faint),

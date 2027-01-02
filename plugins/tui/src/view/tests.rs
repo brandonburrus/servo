@@ -299,7 +299,6 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         approval: None,
         startup_pick: None,
         startup_ready: true,
-        ticks: 0,
         adornment_ticks: 0,
         palette: palette(),
         cache: None,
@@ -334,7 +333,6 @@ fn finished(output: &str) -> Tool {
         output_whole: true,
         binary: false,
         expanded: false,
-        phase: 0,
         started: None,
         person: false,
         questions: 0,
@@ -1046,6 +1044,35 @@ fn a_capped_tool_tail_counts_rows_that_replace_the_tail() {
         "the replacing tail row is counted: {settled:?}"
     );
     assert!(held.contains("new row"), "the counter is drawn: {held}");
+}
+
+/// The rows of a reader who scrolled up are from when the turn ran. Once it is over, a mark in
+/// them that still moved would say that it goes on, and draw the surface again for ever.
+#[test]
+fn a_mark_in_rows_kept_from_a_turn_that_is_over_stands_still() {
+    let mut tool = finished("");
+    tool.state = ToolState::Running;
+    let mut blocks = vec![Block::Tool(tool)];
+    blocks.extend((1..=24).map(|n| turn(&format!("question {n}"))));
+    let status = Status::Executing;
+    let mut live = view(&blocks, &status);
+    live.scroll = 0;
+    live.follow = false;
+    let (_, scrolled) = drawn_settled(&live, 40, 12);
+    let snapshot = scrolled.frozen.clone().expect("scrolling away freezes");
+
+    for (status, turns) in [(Status::Executing, true), (Status::Idle, false)] {
+        let mut frozen = view(&blocks, &status);
+        frozen.scroll = scrolled.top;
+        frozen.follow = false;
+        frozen.frozen = Some(&snapshot);
+        frozen.frozen_high = scrolled.high;
+        let (held, _) = drawn_settled(&frozen, 40, 12);
+        let row = held.lines().find(|row| row.contains('$')).expect("a tool");
+        let mark = pictures::spinner::MARK;
+        assert_eq!(row.contains(mark), turns, "{held}");
+        assert_eq!(row.contains('⋯'), !turns, "{held}");
+    }
 }
 
 /// Appending rows below a reader who paged up does not move what they read:
@@ -1906,7 +1933,7 @@ fn a_captured_output_keeps_its_summary_on_one_row() {
 }
 
 /// A command as it is being run, so a test can ask what a live block says.
-fn running(phase: u8) -> Tool {
+fn running() -> Tool {
     Tool {
         shell: None,
         state: ToolState::Running,
@@ -1916,7 +1943,6 @@ fn running(phase: u8) -> Tool {
         output_bytes: None,
         output_newlines: 0,
         output_path: None,
-        phase,
         ..finished("")
     }
 }
@@ -1995,78 +2021,17 @@ fn every_row_of_the_field_ends_on_its_own_border() {
     }
 }
 
-/// A scrolled view still finds the row its moving mark is on.
-///
-/// The marker the window starts with is a row of the window and not of the
-/// transcript, and the spawn patch counted from the transcript: a one-row
-/// reply at the very bottom of the window fell one row past the slice, so the
-/// wedge sat at its first frame for as long as the transcript filled the view.
+/// The mark and the clock are both quiet: motion is the signal, `running` is a label.
 #[test]
-fn a_scrolled_view_still_turns_the_mark() {
-    let mut blocks: Vec<Block> = (0..12)
-        .map(|index| Block::Note {
-            kind: NoteKind::Feedback,
-            text: format!("row {index}"),
-        })
-        .collect();
-    blocks.push(Block::Reply {
-        reasoning: String::new(),
-        text: "the last word".to_owned(),
-        running: true,
-        thought: None,
-        thinking: false,
-    });
-    let mut view = view(&blocks, &Status::Thinking);
-    for height in 8..14 {
-        for ticks in [0, WEDGE, WEDGE * 3] {
-            view.ticks = ticks;
-            let probe = probe_at(&view, 60, height);
-            // Two marks turn: the running reply's own, and the one on the
-            // readout under it. Both are the transcript's, so the rows between
-            // the title and the field are what this test reads, and neither
-            // may sit at a frame the others are not at.
-            let drawn: Vec<char> = (1..height as usize - 1)
-                .filter_map(|y| probe.row(y).chars().find(|ch| SPINNER.contains(ch)))
-                .collect();
-            assert!(!drawn.is_empty(), "no mark at {height} rows, tick {ticks}");
-            for mark in drawn {
-                assert_eq!(
-                    mark,
-                    spinner((ticks / WEDGE) as u8),
-                    "the mark at {height} rows, tick {ticks}"
-                );
-            }
-        }
-    }
-}
-
-/// The mark turns a quarter at a time and starts over, so one revolution is
-/// four frames rather than eight glyphs that read as noise.
-#[test]
-fn the_mark_turns_a_quarter_at_a_time() {
-    let frames: Vec<char> = (0..5).map(spinner).collect();
-    assert_eq!(frames, ['◜', '◝', '◞', '◟', '◜']);
-    for frame in SPINNER {
-        assert_eq!(
-            unicode_width::UnicodeWidthChar::width(frame),
-            Some(1),
-            "{frame} takes one cell, or the status corner shifts"
-        );
-    }
-}
-
-/// The only thing moving on the surface is coloured and the word that reports
-/// it is not: motion is the signal, `running` is a label.
-#[test]
-fn a_running_command_is_a_cyan_mark_and_a_dim_clock() {
-    let blocks = [Block::Tool(running(1))];
+fn a_running_command_is_a_quiet_mark_and_a_dim_clock() {
+    let blocks = [Block::Tool(running())];
     let probe = probe_at(&view(&blocks, &Status::Executing), 40, 8);
     let y = (0..8)
-        .find(|y| probe.row(*y).contains('◝'))
+        .find(|y| probe.row(*y).contains(spinner()))
         .expect("the mark is drawn");
     let row = probe.row(y);
-    let at = row.find('◝').expect("the mark is drawn");
-    assert_eq!(probe.hue(at, y), hue(Role::Accent), "the mark is accent");
+    let at = row.find(spinner()).expect("the mark is drawn");
+    assert_eq!(probe.hue(at, y), hue(Role::Dim), "the mark is quiet");
     // What it has cost so far, against the right edge and dim: the mark is the
     // signal, and the number is metadata. It is the same field a settled call
     // reports, so the row reads one number before and after the answer comes.
@@ -2123,12 +2088,12 @@ fn every_outcome_has_its_own_mark() {
         rendered_tool(tool, 40, level())
             .join("\n")
             .chars()
-            .find(|ch| "✓✗■◜".contains(*ch))
+            .find(|ch| "✓✗■".contains(*ch) || spinner().contains(*ch))
     };
     assert_eq!(mark(ToolState::Ok), Some('✓'));
     assert_eq!(mark(ToolState::Failed), Some('✗'));
     assert_eq!(mark(ToolState::Stopped), Some('■'));
-    assert_eq!(mark(ToolState::Running), Some('◜'));
+    assert_eq!(mark(ToolState::Running), spinner().chars().next());
 }
 
 /// A turn's band is its words, and every row around it is the page's.
@@ -2328,7 +2293,7 @@ fn a_prompt_longer_than_the_width_is_wrapped_rather_than_clipped() {
     let body: Vec<&String> = drawn.iter().collect();
     let joined: String = body
         .iter()
-        .map(|line| line.chars().skip(MARK).collect::<String>())
+        .map(|line| line.chars().skip(gutter()).collect::<String>())
         .collect();
     // The wrap breaks at words where it can, and what reads back is the text
     // in order without its spaces, and every row fits.
@@ -3195,7 +3160,7 @@ fn every_row_of_the_box_is_one_width_at_every_terminal_width() {
 
 /// The question is in the tone of what a person sends, the heading in the prose tone over a
 /// faint rule, the border dim, the window faint on the bottom edge, and the spinner in the
-/// accent the readout's is drawn in.
+/// same quiet tone as the readout's.
 #[test]
 fn the_sidebar_is_drawn_in_the_surfaces_tones() {
     let blocks = conversation();
@@ -3221,9 +3186,9 @@ fn the_sidebar_is_drawn_in_the_surfaces_tones() {
     let pending = asked("why");
     let frame = probe_at(&floating(&blocks, &status, &pending), 80, 24);
     let (spinner, y) = (0..24)
-        .find_map(|y| column(frame.row(y), "◜").map(|x| (x, y)))
+        .find_map(|y| column(frame.row(y), spinner()).map(|x| (x, y)))
         .expect("the spinner is drawn");
-    assert_eq!(frame.hue(spinner, y), hue(Role::Accent), "the spinner");
+    assert_eq!(frame.hue(spinner, y), hue(Role::Dim), "the spinner");
 }
 
 /// What became of a side question that was closed is on the line above the status line.
@@ -3257,22 +3222,6 @@ fn the_attention_line_says_what_happened_since_the_last_start() {
     let x = column(frame.row(22), "4 automation runs, 1 did not finish").expect("it is said");
     assert_eq!(frame.hue(x, 22), hue(Role::Dim));
     assert_eq!(frame.hue(x + 20, 22), hue(Role::Warn));
-}
-
-/// The pending box has a spinner of its own that the tick turns, so the
-/// answer is seen to be on its way whether or not a turn is running.
-#[test]
-fn the_pending_spinner_turns_with_the_boxes_own_ticks() {
-    let blocks = conversation();
-    let status = Status::Idle;
-    let mut open = asked("why");
-    let first = drawn_at(&floating(&blocks, &status, &open), 80, 24);
-    assert!(first.contains('◜'), "{first}");
-    for _ in 0..WEDGE {
-        open.tick();
-    }
-    let next = drawn_at(&floating(&blocks, &status, &open), 80, 24);
-    assert!(next.contains('◝') && !next.contains('◜'), "{next}");
 }
 
 /// The status row teaches what the next key does, so while the sidebar is up it teaches
@@ -3568,7 +3517,38 @@ fn the_view_of_an_app_holds_the_page_the_app_has_open() {
     assert!(View::from(&app).page.is_none());
 }
 
-/// A turn is one object down one column: the user's `◆`, the reply's wedge
+/// Where no image is shown the three dots take a cell each. The gutter is a cell wider for
+/// them, and the other marks stand under the middle one.
+#[test]
+fn dots_of_text_have_room_in_the_gutter() {
+    crate::pictures::spinner::as_text();
+    let blocks = [
+        turn("run the tests"),
+        Block::Tool(running()),
+        Block::Reply {
+            reasoning: String::new(),
+            text: "looking".to_owned(),
+            running: true,
+            thought: None,
+            thinking: false,
+        },
+    ];
+    let status = Status::Working;
+    let frame = probe_at(&view(&blocks, &status), 60, 16);
+    let rows: Vec<&str> = (0..16).map(|y| frame.row(y).trim_end()).collect();
+    let dots = spinner();
+    assert_eq!(cells(dots), 3);
+    let has = |start: String| rows.iter().any(|row| row.starts_with(&start));
+    assert!(has(" ◆  run the tests".to_owned()), "{rows:?}");
+    assert!(has(format!("{dots} looking")), "{rows:?}");
+    assert!(has(format!(" {dots} Working")), "{rows:?}");
+    let command = rows.iter().find(|row| row.starts_with(" $  run"));
+    let command = command.expect("the command");
+    assert!(command.ends_with(&format!(" {dots} 1.4s")), "{rows:?}");
+    assert_eq!(cells(command), 59, "up to the margin");
+}
+
+/// A turn is one object down one column: the user's `◆`, the reply's spinner
 /// while it is being written, and the dot it settles into are all the cell
 /// after the turn's own leading cell.
 #[test]
@@ -3591,8 +3571,8 @@ fn a_reply_is_marked_in_the_column_the_turn_is_marked_in() {
             .unwrap_or_else(|| panic!("{mark:?} is drawn"))
     };
     let (band, _) = column('◆');
-    let (wedge, _) = column('◜');
-    assert_eq!(wedge, band, "the reply starts where the turn's mark is");
+    let (dots, _) = column(spinner().chars().next().unwrap());
+    assert_eq!(dots, band, "the reply starts where the turn's mark is");
 
     let done = vec![
         turn("run the tests"),
@@ -3621,8 +3601,7 @@ fn a_reply_is_marked_in_the_column_the_turn_is_marked_in() {
         "the mark shares the reply's first line: {}",
         frame.row(line)
     );
-    // The disc is the spinner's resting state, so it is the spinner's own
-    // ink: the accent the wedge turns in, and the one `$` is drawn with.
+    // The ink that `$` is drawn with.
     assert_eq!(frame.hue(settled, line), hue(Role::Accent));
 }
 
@@ -3664,7 +3643,7 @@ fn a_failure_reads_as_an_error_and_a_hint() {
         "the hint hangs under the problem, in the body's column: {}",
         frame.row(hint)
     );
-    assert_eq!(frame.hue(MARK - 2, error), hue(Role::Alert), "the `▲`");
+    assert_eq!(frame.hue(gutter() - 2, error), hue(Role::Alert), "the `▲`");
     assert_eq!(frame.hue(0, error), hue(Role::Prose), "the margin is bare");
     let body = frame.row(error).find("Error:").expect("the word is there");
     assert_eq!(frame.hue(body, error), hue(Role::Alert));
@@ -3708,7 +3687,7 @@ fn a_note_says_its_kind_by_its_mark_and_its_tone() {
         let mark = frame
             .row(y)
             .chars()
-            .nth(MARK - 2)
+            .nth(gutter() - 2)
             .expect("the mark's cell is drawn");
         let body = frame.row(y).find(words).expect("the words are there");
         (mark, y, body)
@@ -3716,13 +3695,17 @@ fn a_note_says_its_kind_by_its_mark_and_its_tone() {
 
     let (mark, y, body) = at("started session");
     assert_eq!(mark, HINT, "a feedback message's mark");
-    assert_eq!(frame.hue(MARK - 2, y), hue(Role::Dim), "a remark is dim");
+    assert_eq!(
+        frame.hue(gutter() - 2, y),
+        hue(Role::Dim),
+        "a remark is dim"
+    );
     assert_eq!(frame.hue(body, y), hue(Role::Dim));
 
     let (mark, y, body) = at("which model?");
     assert_eq!(mark, ASKED, "a question's mark");
     assert_eq!(
-        frame.hue(MARK - 2, y),
+        frame.hue(gutter() - 2, y),
         hue(Role::Accent),
         "a question the surface waits on takes the accent"
     );
@@ -3731,7 +3714,7 @@ fn a_note_says_its_kind_by_its_mark_and_its_tone() {
     let (mark, y, body) = at("the log has a gap");
     assert_eq!(mark, FAULT, "a warning's mark is `▲`");
     assert_eq!(
-        frame.hue(MARK - 2, y),
+        frame.hue(gutter() - 2, y),
         hue(Role::Warn),
         "a warning is amber"
     );
@@ -3740,7 +3723,7 @@ fn a_note_says_its_kind_by_its_mark_and_its_tone() {
     let (mark, y, body) = at("Servo continued");
     assert_eq!(mark, ACTIVATED, "a wake's mark");
     assert_eq!(
-        frame.hue(MARK - 2, y),
+        frame.hue(gutter() - 2, y),
         hue(Role::Accent),
         "a wake's mark is primary cyan"
     );
@@ -3858,13 +3841,13 @@ fn a_wrapped_warning_keeps_one_mark_and_has_its_hint_under_it() {
     let hint_y = hint_rows[0];
     assert_eq!(
         rows[hint_y].find(HINT),
-        Some(MARK - 2),
+        Some(gutter() - 2),
         "the hint shares the mark column: {}",
         rows[hint_y]
     );
     assert!(rows[hint_y].starts_with(" ✦ Hint: "), "{}", rows[hint_y]);
     assert_eq!(
-        frame.hue(MARK - 2, hint_y),
+        frame.hue(gutter() - 2, hint_y),
         hue(Role::Dim),
         "the hint's mark"
     );
@@ -3885,7 +3868,7 @@ fn a_wrapped_warning_keeps_one_mark_and_has_its_hint_under_it() {
     assert_eq!(shown_message, message, "the wrapped message is complete");
     for row in &rows[fault_rows[0] + 1..message_end] {
         assert!(
-            row.starts_with(&" ".repeat(MARK)),
+            row.starts_with(&" ".repeat(gutter())),
             "a continuation hangs in the body column: {row:?}"
         );
         assert!(!row.contains(FAULT), "one mark only: {row}");
@@ -3905,7 +3888,7 @@ fn a_wrapped_warning_keeps_one_mark_and_has_its_hint_under_it() {
     assert_eq!(shown_hint, hint, "the wrapped hint is complete");
     for row in &rows[hint_y + 1..hint_end] {
         assert!(
-            row.starts_with(&" ".repeat(MARK)),
+            row.starts_with(&" ".repeat(gutter())),
             "a hint continuation hangs in the body column: {row:?}"
         );
         assert!(!row.contains(HINT), "one hint mark only: {row}");
@@ -3951,7 +3934,7 @@ fn a_wrapped_compaction_note_has_one_mark_in_the_dim_tone() {
         rows[marked[0]]
     );
     assert_eq!(
-        frame.hue(MARK - 2, marked[0]),
+        frame.hue(gutter() - 2, marked[0]),
         hue(Role::Dim),
         "the compaction mark is dim"
     );
@@ -4157,7 +4140,7 @@ fn a_thought_is_drawn_while_the_model_is_having_it() {
 
 /// A thought is a block, so it is drawn with a mark like one: `◌` in the column
 /// the turn's `◆` and the reply's disc sit in, dimmed because the row is the
-/// model's aside over its own words. It is never a turning row — the wedge is
+/// model's aside over its own words. It is never a turning row — the spinner is
 /// the answer's — so nothing replaces it and the spinner never lands here.
 #[test]
 fn a_thought_is_drawn_with_a_mark_of_its_own() {
@@ -4610,7 +4593,6 @@ fn a_call_is_drawn_while_it_is_being_written() {
         binary: false,
         expanded: false,
         call_id: CallId::new("c1"),
-        phase: 0,
         started: None,
         person: false,
         questions: 0,
@@ -4633,7 +4615,7 @@ fn a_call_is_drawn_while_it_is_being_written() {
         .lines()
         .find(|row| row.contains("run the tests"))
         .expect("the call is on the transcript");
-    assert!(row.contains('◜'), "{row}");
+    assert!(row.contains('∴'), "{row}");
     assert!(!row.contains('·'), "no dot on a row that is moving: {row}");
 }
 
@@ -4730,7 +4712,7 @@ fn the_readout_clocks_the_turn_at_its_right_end() {
 }
 
 /// Background jobs keep a count before the turn clock, which always ends the
-/// readout, with a spinner of their own that turns with the surface's ticks.
+/// readout, with a spinner of their own.
 /// With no turn running the pane still shows the count above the field.
 #[test]
 fn background_jobs_show_before_the_turn_clock_and_while_idle() {
@@ -4739,8 +4721,6 @@ fn background_jobs_show_before_the_turn_clock_and_while_idle() {
     let mut running = view(&blocks, &thinking);
     running.turn_ms = Some(65_000);
     running.background_jobs = 2;
-    running.ticks = 0;
-    running.adornment_ticks = 0;
     let frame = probe_at(&running, 80, 24);
     let readout = (1..23)
         .map(|y| frame.row(y))
@@ -4760,16 +4740,7 @@ fn background_jobs_show_before_the_turn_clock_and_while_idle() {
         80,
         "the clock ends the row at the right edge: {readout}"
     );
-    let mark = spinner(0);
-    assert!(readout.contains(&format!("{mark} Background Jobs: 2")));
-
-    running.adornment_ticks = WEDGE;
-    let turned = probe_at(&running, 80, 24);
-    let readout = (1..23)
-        .map(|y| turned.row(y))
-        .find(|row| row.contains("Thinking"))
-        .expect("the readout is still drawn");
-    let mark = spinner(1);
+    let mark = spinner();
     assert!(readout.contains(&format!("{mark} Background Jobs: 2")));
 
     // The job count stays when the clock is shed to fit a narrow screen.
@@ -4793,7 +4764,7 @@ fn background_jobs_show_before_the_turn_clock_and_while_idle() {
         .unwrap_or_else(|| panic!("the idle row shows the count"));
     assert!(!readout.contains("Thinking"), "{readout}");
     assert_eq!(cells(readout), 80, "{readout}");
-    assert!(readout.contains(&format!("{} Background Jobs: 3", spinner(0))));
+    assert!(readout.contains(&format!("{} Background Jobs: 3", spinner())));
 }
 
 struct TestAdornment<F> {
@@ -4997,7 +4968,8 @@ fn an_adornment_that_lists_things_counts_what_it_leaves_out() {
             let text = format!("#{number}");
             spans.push(PromptAdornmentSpan::new(text, Role::GithubOpen).with_link(Some(link)));
         }
-        spans.push(PromptAdornmentSpan::new("", Role::Dim).with_turning(true));
+        let turning = PromptAdornmentSpan::new("", Role::Dim).with_turning(true);
+        spans.push(turning.with_link(Some("https://github.com/o/r/pulls".to_owned())));
         Some(spans)
     };
     let list = vec![test_adornment(
@@ -5022,6 +4994,10 @@ fn an_adornment_that_lists_things_counts_what_it_leaves_out() {
     assert_eq!(frame.hue(x, y), hue(Role::GithubOpen));
     let first = &frame.styles[y * frame.width + x];
     assert!(first.add_modifier.contains(Modifier::UNDERLINED));
+    // The dots take the place of the mark's character, which a link would wrap.
+    let (x, _) = frame.find(pictures::spinner::MARK);
+    let mark = &frame.styles[y * frame.width + x];
+    assert!(!mark.add_modifier.contains(Modifier::UNDERLINED));
 }
 
 /// Adornments render from the live environment, and empty renders, empty
@@ -5114,7 +5090,7 @@ fn what_goes_on_is_one_line() {
     };
     let one = format!(
         "{} Goal: Working / Agents: 2 / Background Jobs: 1",
-        spinner(0)
+        spinner()
     );
     assert!(row(80).ends_with(&one), "{}", row(80));
     let narrow = row(50);
@@ -5186,15 +5162,15 @@ fn the_goals_lines_say_how_it_stands() {
         let frame = probe_at(&view(&blocks, &Status::Idle), 80, 20);
         let y = (0..20).find(|y| frame.row(*y).contains(text)).expect(text);
         let row: Vec<char> = frame.row(y).chars().collect();
-        assert_eq!(row[MARK - 2], GOAL);
-        assert_eq!(frame.hue(MARK - 2, y), hue(head), "{text}");
-        assert_eq!(frame.hue(MARK, y), hue(head), "{text}");
+        assert_eq!(row[gutter() - 2], GOAL);
+        assert_eq!(frame.hue(gutter() - 2, y), hue(head), "{text}");
+        assert_eq!(frame.hue(gutter(), y), hue(head), "{text}");
         assert_eq!(
-            frame.hue(MARK + note.head().len() - 1, y),
+            frame.hue(gutter() + note.head().len() - 1, y),
             hue(head),
             "{text}"
         );
-        assert_eq!(frame.hue(MARK + text.len() - 1, y), hue(rest), "{text}");
+        assert_eq!(frame.hue(gutter() + text.len() - 1, y), hue(rest), "{text}");
     }
 }
 
@@ -5524,7 +5500,7 @@ fn every_mark_shares_one_column() {
             .unwrap_or_else(|| panic!("{mark:?} is drawn: {}", drawn_at(&held, 80, 20)))
     };
     let turn = column('◆', "run the tests");
-    assert_eq!(column(FINISHED, "retry budget"), turn, "the reply's mark");
+    assert_eq!(column('●', "retry budget"), turn, "the reply's mark");
     assert_eq!(column(CALL, "run the tests"), turn, "the command's `$`");
     assert_eq!(column(FAULT, "provider said no"), turn, "the warning's `▲`");
     // The stepped row only exists once the surface was asked for the command.
@@ -5534,7 +5510,7 @@ fn every_mark_shares_one_column() {
         .unwrap_or_else(|| panic!("the command is drawn: {}", drawn_at(&commands, 80, 20)));
     assert_eq!(found, turn, "the command's `↳`");
     // The body starts one cell after the mark, whichever block drew it.
-    assert_eq!(MARK, turn + 2, "the body's column");
+    assert_eq!(gutter(), turn + 2, "the body's column");
 }
 
 /// What a command said hangs off the column a body starts in, under the `\u{21b3}`
@@ -5553,7 +5529,7 @@ fn a_command_output_starts_where_a_body_starts() {
         .expect("the output is drawn");
     assert_eq!(
         frame.row(y).find("Model is"),
-        Some(MARK),
+        Some(gutter()),
         "the output's column: {}",
         frame.row(y)
     );
@@ -6687,7 +6663,7 @@ fn a_running_surface_says_so_above_the_field() {
         .expect("the field has a top border");
     let readout = frame.row(prompt - 1);
     assert!(
-        readout.contains("Executing") && readout.contains('◜'),
+        readout.contains("Executing") && readout.contains('∴'),
         "the word is the mark's and sits directly above the field: {readout:?}"
     );
     for y in 1..prompt - 1 {
@@ -6715,7 +6691,7 @@ fn the_activity_row_stays_above_the_field_while_the_transcript_scrolls() {
         .expect("the field has a top border");
     let readout = rows[prompt - 1];
     assert!(
-        readout.contains("Executing") && readout.contains('◜'),
+        readout.contains("Executing") && readout.contains('∴'),
         "the activity row stays directly above the field: {readout:?}"
     );
     assert!(settled.frozen.is_some(), "the reader was scrolled away");
@@ -6814,7 +6790,6 @@ fn the_view_of_an_app_is_the_state_the_app_is_in() {
         "a line that is not a command has no list"
     );
     assert!(view.picker.is_none());
-    assert_eq!(view.ticks, 0);
     assert_eq!(
         view.palette.style(Role::Accent),
         app.palette.style(Role::Accent),
@@ -7015,7 +6990,7 @@ fn a_failure_wider_than_the_row_hangs_in_the_body_column() {
         .position(|row| row.contains("Error:"))
         .expect("the problem is said");
     assert!(
-        rows[first + 1].starts_with(&" ".repeat(MARK)),
+        rows[first + 1].starts_with(&" ".repeat(gutter())),
         "the next row is the same problem: {:?}",
         rows[first]
     );
@@ -7044,8 +7019,8 @@ fn a_command_that_spans_two_lines_hangs_the_second_under_the_first() {
         .find(|line| line.contains("--workspace"))
         .unwrap_or_else(|| panic!("the second line is drawn: {drawn:?}"));
     assert_eq!(
-        continued.chars().take(MARK).collect::<String>(),
-        " ".repeat(MARK),
+        continued.chars().take(gutter()).collect::<String>(),
+        " ".repeat(gutter()),
         "the continuation is indented to the body's column: {continued:?}"
     );
 }
@@ -7434,7 +7409,7 @@ fn a_skill_the_model_loaded_replaces_the_command_and_its_output() {
         assert_eq!(rows.len(), 1, "{level:?}: {rows:?}");
         assert!(rows[0].contains("Loaded 1 skill: fix"), "{rows:?}");
     }
-    let mut loading = running(0);
+    let mut loading = running();
     loading.command = "skill fix".to_owned();
     let rows = rendered_tool(loading, 60, CommandLevel::Output);
     assert_eq!(rows.len(), 1, "{rows:?}");
@@ -8357,7 +8332,7 @@ fn an_owner_question_says_it_is_waiting_for_input_above_the_field() {
             .expect("the field has a top border");
         let readout = frame.row(prompt - 1);
         assert!(
-            readout.contains("Waiting for your answer") && readout.contains('◜'),
+            readout.contains("Waiting for your answer") && readout.contains('∴'),
             "the waiting message sits above the field: {readout:?}"
         );
         assert!(!readout.contains("Executing"), "{readout:?}");
@@ -8384,15 +8359,11 @@ fn a_keychain_wait_is_announced_above_the_field_and_outranks_a_question() {
         .expect("the field has a top border");
     let readout = frame.row(prompt - 1);
     assert!(
-        readout.contains("Waiting for you to unlock the keychain") && readout.contains('◜'),
+        readout.contains("Waiting for you to unlock the keychain") && readout.contains('∴'),
         "the keychain wait sits above the field: {readout:?}"
     );
     let (x, y) = frame.find("Waiting for you to unlock the keychain");
-    assert_eq!(
-        frame.hue(x - 2, y),
-        hue(Role::Accent),
-        "the mark has its hue"
-    );
+    assert_eq!(frame.hue(x - 2, y), hue(Role::Dim), "the mark has its hue");
 
     screen.question = Some(&q);
     let frame = probe_at(&screen, 80, 24);
@@ -9811,7 +9782,7 @@ fn a_command_the_person_ran_sits_on_their_band_and_its_output_does_not() {
     }
     let (_, printed) = frame.find("src");
     assert_ne!(
-        frame.ground(MARK, printed),
+        frame.ground(gutter(), printed),
         band,
         "the output is off the band"
     );
@@ -10209,10 +10180,10 @@ fn what_another_session_asked_is_a_quiet_row_with_its_time_at_the_edge() {
         .find(|y| frame.row(*y).contains("Billing export asked:"))
         .expect("it is drawn");
     let row = frame.row(y);
-    assert_eq!(row.chars().nth(MARK - 2), Some('&'), "{row}");
+    assert_eq!(row.chars().nth(gutter() - 2), Some('&'), "{row}");
     assert!(row.trim_end().ends_with("✓ 6.2s"), "{row}");
-    assert_eq!(frame.hue(MARK - 2, y), hue(Role::Session));
-    assert_eq!(frame.hue(MARK, y), hue(Role::Dim));
+    assert_eq!(frame.hue(gutter() - 2, y), hue(Role::Session));
+    assert_eq!(frame.hue(gutter(), y), hue(Role::Dim));
     assert!(frame.row(y + 1).contains("they?"), "{}", frame.row(y + 1));
     let failed = drawn_at(&view(&asked(false), &Status::Idle), 60, 12);
     assert!(failed.contains("✗ 6.2s"), "{failed}");

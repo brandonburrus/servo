@@ -183,9 +183,18 @@ const php: Rule = (it) => {
 };
 
 /** By the name that the highlighter has for a language. */
+/** Files that are mostly words for people, or names of other things: only what the highlighter found has a color. */
+const plain: Rule = ({ found }) => (found ? undefined : null);
+const latex: Rule = (it) => {
+  if (/\\(?:begin|end)\{$/.test(before(it))) return "type";
+  if (it.text === "$") return "constant";
+  return it.found === "keyword" || it.found === "comment" ? undefined : /^[{}[\]&^_\\]$/.test(it.text) ? "delimiter" : null;
+};
+
 const RULES: Record<string, Rule> = {
   JavaScript: script(false, false), TypeScript: script(true, false), TSX: script(false, true), Python: python, Rust: rust, Java: java, C: c, "C++": c, "C#": csharp,
   Go: go, Bash: shell, "Shell Session": shell, JSON: json, CSS: css, SCSS: css, Less: css, SQL: sql, Ruby: ruby, PHP: php, php, Kotlin: block, "HTML, XML": page,
+  LaTeX: latex, Crontab: plain, "Git ignore": plain, Syslog: plain, BibTeX: plain, MIME: plain, reStructuredText: plain, AsciiDoc: plain, PEM: plain, Environment: plain,
 };
 
 const KINDS: Record<string, Kind> = {};

@@ -23,7 +23,8 @@ use crate::store::{Store, is_name, name_of};
 use crate::styles::styles;
 
 const NAME: &str = "canvas";
-const SUMMARY: &str = "Show the user a page that you write as HTML, beside the conversation";
+const SUMMARY: &str =
+    "Show the user something visually, on a page that you write as HTML, beside the conversation";
 
 /// How much of a page's text the model reads at once.
 const TEXT_MOST: usize = 32 * 1024;

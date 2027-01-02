@@ -226,6 +226,23 @@ fn a_run_reads_as_the_transcript_and_leaves_nothing_that_moves() {
     assert_eq!(shown.len(), 17, "{text}");
 }
 
+/// A run that is cut off writes its command for good while it runs, and what stands for its
+/// mark in the surface's own frames is nothing a terminal can draw.
+#[test]
+fn a_command_that_never_ended_has_dots_that_a_terminal_can_draw() {
+    // As `servo run` always is.
+    crate::pictures::spinner::as_text();
+    let (mut run, window) = output(plain(), true, true, (60, 30));
+    for event in [said(1, "fix it"), begun(), ran("one", "cargo test")] {
+        assert!(run.event(&event));
+    }
+    run.end();
+    let text = window.text();
+    assert!(text.contains("•••"), "{text:?}");
+    assert!(!text.contains(crate::pictures::spinner::MARK), "{text:?}");
+    assert!(!text.contains(crate::pictures::spinner::DOTS), "{text:?}");
+}
+
 /// What the run is doing can be taken back only while it is in the window.
 #[test]
 fn a_reply_longer_than_the_window_is_whole_once_and_never_taller_than_it() {

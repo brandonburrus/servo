@@ -15,11 +15,40 @@ export const LEVELS = 3;
 
 const many = (count: number, one: string, more: string) => `${count.toLocaleString()} ${count === 1 ? one : more}`;
 const JSONS = new Set(["json", "jsonc", "json5"]);
+/** Others that have braces around what belongs together, with names before them. */
+const BRACES = new Set(["hcl", "terraform", "tf", "tfvars", "opentofu", "nginx", "bibtex", "bib", "biblatex"]);
 const YAMLS = new Set(["yaml", "yml"]);
-export const isData = (language: string | null) => JSONS.has(language?.toLowerCase() ?? "") || YAMLS.has(language?.toLowerCase() ?? "");
+export const isData = (language: string | null) => JSONS.has(language?.toLowerCase() ?? "") || YAMLS.has(language?.toLowerCase() ?? "") || BRACES.has(language?.toLowerCase() ?? "");
 
 export function foldsOf(code: string, language: string): Fold[] {
-  return JSONS.has(language.toLowerCase()) ? ofBrackets(code) : ofIndents(code);
+  const name = language.toLowerCase();
+  return JSONS.has(name) ? ofBrackets(code) : BRACES.has(name) ? ofBraces(code, name) : ofIndents(code);
+}
+
+/** What is in braces over lines, in a language with comments after a `#`, or between the entries of BibTeX after a `%`. */
+function ofBraces(code: string, language: string): Fold[] {
+  const all: Fold[] = [];
+  const open: number[] = [];
+  let line = 0;
+  const parts = /^bib/.test(language) ? /\\[^]|%|[{}]|\n/g
+    : language === "nginx" ? /\\[^]|"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|(?<!\S)#[^\n]*|[{}]|\n/g
+    : /<<-?[ \t]*(\w+)[^]{0,4000}?\n[ \t]*\1(?!\w)|\\[^]|"(?:[^"\\\n]|\\.)*"|\/\*(?:[^]*?\*\/|[^]*$)|(?:#|\/\/)[^\n]*|[{}[\]]|\n/g;
+  const ends = (to: number, closes: boolean) => {
+    const from = open.pop()!;
+    if (to > from) all.push({ from, to, depth: open.length + 1, closes, says: many(Math.max(1, to - from - (closes ? 1 : 0)), "line", "lines") });
+  };
+  for (let found = parts.exec(code); found; found = parts.exec(code)) {
+    const [it] = found;
+    if (it === "%") {
+      const end = open.length ? -1 : code.indexOf("\n", found.index);
+      if (end > 0) parts.lastIndex = end;
+    } else if (it === "{" || it === "[") open.push(line);
+    else if (it === "}" || it === "]") open.length && ends(line, true);
+    else for (let at = it.indexOf("\n"); at >= 0; at = it.indexOf("\n", at + 1)) line += 1;
+  }
+  while (open.length) ends(line, false);
+  const begin = new Set(all.map((it) => it.from));
+  return outermost(all.flatMap((it) => (!begin.has(it.to) ? [it] : it.to - 1 > it.from ? [{ ...it, to: it.to - 1, closes: false }] : [])));
 }
 
 function ofBrackets(code: string): Fold[] {
@@ -95,14 +124,17 @@ const isDeeper = (it: unknown, than: number): boolean => typeof it === "object" 
 
 /** JSON in one long line, with a line for each name. Anything else stays as it is. */
 export function spread(code: string, language: string): string {
-  if (language.toLowerCase() !== "json" || code.trim().includes("\n") || code.length < 80) return code;
+  return language.toLowerCase() !== "json" || code.trim().includes("\n") || code.length < 80 ? code : apartIn(code) ?? code;
+}
+/** JSON with a line for each name. Nothing when it is none, or would become something else by that. */
+export function apartIn(code: string): string | null {
   try {
     // Numbers that JavaScript can't hold would come out as others.
     const it = JSON.parse(code);
     // Each level adds to the indent of all that is in it.
-    if (isDeeper(it, 40)) return code;
-    return JSON.stringify(it) === code.replace(/"(?:[^"\\]|\\.)*"|\s+/g, (one) => (one.startsWith('"') ? one : "")) ? JSON.stringify(it, null, 2) : code;
+    if (typeof it !== "object" || it === null || isDeeper(it, 40)) return null;
+    return JSON.stringify(it) === code.replace(/"(?:[^"\\]|\\.)*"|\s+/g, (one) => (one.startsWith('"') ? one : "")) ? JSON.stringify(it, null, 2) : null;
   } catch {
-    return code;
+    return null;
   }
 }

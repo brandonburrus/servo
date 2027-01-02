@@ -68,9 +68,8 @@ use reaching::Reaching;
 /// draw: a fast reply sends hundreds of them and the eye sees none of them.
 ///
 /// 33 ms rather than 60 ms so the oldest undrawn delta waits at most about one
-/// tick, plus the frame, against the 50 ms p95 target. Marks and spinner wedges
-/// turn every fourth tick so the motion on screen still reads at about the same
-/// pace as before.
+/// tick, plus the frame, against the 50 ms p95 target. A spinner has
+/// a frame for each tick.
 pub(crate) const TICK: Duration = Duration::from_millis(33);
 
 /// How long a command or a switch runs before the surface says it is busy: long

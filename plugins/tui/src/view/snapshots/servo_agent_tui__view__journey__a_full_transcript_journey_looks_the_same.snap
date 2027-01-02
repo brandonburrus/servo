@@ -539,7 +539,7 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
  ╰────────────────────────────────────────────────────────────────────╯
 
  a/model <key hints>
-== 26 turn started behind a frozen view [72x20 top=133 bottom=172 follow=false newest=Some(Block(26)) unseen=1 styles=d596f29ee0240230]
+== 26 turn started behind a frozen view [72x20 top=133 bottom=172 follow=false newest=Some(Block(26)) unseen=1 styles=72c783d70b5aadc5]
  /work/project
  ◆ question 4                                                  ↑ 5 rows
  ↳ step-4-1
@@ -554,13 +554,13 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
    Now summarise.
 
  ↓ 1 new row, Ctrl+End to follow
-  ◜ Working                                                        0ms
+  ∴ Working                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
 
  a/model <key hints>
-== 27 thought behind [72x20 top=133 bottom=174 follow=false newest=Some(Block(26)) unseen=3 styles=ba4bf8052dd1db2e]
+== 27 thought behind [72x20 top=133 bottom=174 follow=false newest=Some(Block(26)) unseen=3 styles=5ab0fe37d2563a95]
  /work/project
  ◆ question 4                                                  ↑ 5 rows
  ↳ step-4-1
@@ -575,13 +575,13 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
    Now summarise.
 
  ↓ 3 new rows, Ctrl+End to follow
-  ◜ Thinking                                                       0ms
+  ∴ Thinking                                                       0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
 
  a/model <key hints>
-== 28 reply behind [72x20 top=133 bottom=176 follow=false newest=Some(Block(26)) unseen=5 styles=d664c3a129a79c2e]
+== 28 reply behind [72x20 top=133 bottom=176 follow=false newest=Some(Block(26)) unseen=5 styles=0f939418c0564d9d]
  /work/project
  ◆ question 4                                                  ↑ 5 rows
  ↳ step-4-1
@@ -596,13 +596,13 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
    Now summarise.
 
  ↓ 5 new rows, Ctrl+End to follow
-  ◜ Writing                                                        0ms
+  ∴ Writing                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
 
  a/model <key hints>
-== 29 jump to top [72x20 top=0 bottom=176 follow=false newest=Some(Block(4)) unseen=5 styles=095e90e166ad3dae]
+== 29 jump to top [72x20 top=0 bottom=176 follow=false newest=Some(Block(4)) unseen=5 styles=24ec8a1ede8ad078]
  /work/project
 
  ◆ question 1
@@ -617,13 +617,13 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
 
  $ running step-1-3                                              ✓ 1.5s
  ↓ 5 new rows, Ctrl+End to follow
-  ◜ Writing                                                        0ms
+  ∴ Writing                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
 
  a/model <key hints>
-== 30 page down from top [72x20 top=13 bottom=176 follow=false newest=Some(Block(5)) unseen=5 styles=ebbf8d157b2d5b94]
+== 30 page down from top [72x20 top=13 bottom=176 follow=false newest=Some(Block(5)) unseen=5 styles=62c49efa637903b8]
  /work/project
  ◆ question 1                                                 ↑ 12 rows
 
@@ -638,13 +638,13 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
    • second item
 
  ↓ 5 new rows, Ctrl+End to follow
-  ◜ Writing                                                        0ms
+  ∴ Writing                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
 
  a/model <key hints>
-== 31 follow [72x20 top=176 bottom=176 follow=true newest=Some(Block(32)) unseen=0 styles=67d975f58529ef8d]
+== 31 follow [72x20 top=176 bottom=176 follow=true newest=Some(Block(32)) unseen=0 styles=6c9c59c150df05d6]
  /work/project
  ◆ question 4                                                 ↑ 48 rows
  ✦ Hint: adjust the sandbox policy or change the command, then ask
@@ -655,17 +655,17 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
 
  ◆ a live question
 
- ◜ ╭─────────────────────────────────────────────────────────── rust ─╮
+ ∴ ╭─────────────────────────────────────────────────────────── rust ─╮
    │ fn live() {                                                      │
    ╰──────────────────────────────────────────────────────────────────╯
 
-  ◜ Writing                                                        0ms
+  ∴ Writing                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
 
  a/model <key hints>
-== 32 reply grows while following [72x20 top=178 bottom=178 follow=true newest=Some(Block(32)) unseen=0 styles=48321b7ae64dde24]
+== 32 reply grows while following [72x20 top=178 bottom=178 follow=true newest=Some(Block(32)) unseen=0 styles=46d79686ac2d1b5e]
  /work/project
  ◆ question 4                                                 ↑ 50 rows
 
@@ -674,36 +674,36 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
 
  ◆ a live question
 
- ◜ ╭─────────────────────────────────────────────────────────── rust ─╮
+ ∴ ╭─────────────────────────────────────────────────────────── rust ─╮
    │ fn live() {                                                      │
    │     one();                                                       │
    │     two();                                                       │
    ╰──────────────────────────────────────────────────────────────────╯
 
-  ◜ Writing                                                        0ms
+  ∴ Writing                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
 
  a/model <key hints>
-== 33 resize while following [60x16 top=182 bottom=182 follow=true newest=Some(Block(32)) unseen=0 styles=bb14a161bdc97008]
+== 33 resize while following [60x16 top=182 bottom=182 follow=true newest=Some(Block(32)) unseen=0 styles=e60ca1eae4eb7035]
  /work/project
  ⋯
  ◆ a live question
 
- ◜ ╭─────────────────────────────────────────────── rust ─╮
+ ∴ ╭─────────────────────────────────────────────── rust ─╮
    │ fn live() {                                          │
    │     one();                                           │
    │     two();                                           │
    ╰──────────────────────────────────────────────────────╯
 
-  ◜ Writing                                            0ms
+  ∴ Writing                                            0ms
  ╭────────────────────────────────────────────────────────╮
  │ Anything to add?                                     → │
  ╰────────────────────────────────────────────────────────╯
 
  a/model <key hints>
-== 34 resize back [72x20 top=178 bottom=178 follow=true newest=Some(Block(32)) unseen=0 styles=48321b7ae64dde24]
+== 34 resize back [72x20 top=178 bottom=178 follow=true newest=Some(Block(32)) unseen=0 styles=46d79686ac2d1b5e]
  /work/project
  ◆ question 4                                                 ↑ 50 rows
 
@@ -712,19 +712,19 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
 
  ◆ a live question
 
- ◜ ╭─────────────────────────────────────────────────────────── rust ─╮
+ ∴ ╭─────────────────────────────────────────────────────────── rust ─╮
    │ fn live() {                                                      │
    │     one();                                                       │
    │     two();                                                       │
    ╰──────────────────────────────────────────────────────────────────╯
 
-  ◜ Writing                                                        0ms
+  ∴ Writing                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
 
  a/model <key hints>
-== 35 reply settled [72x20 top=179 bottom=179 follow=true newest=Some(Block(32)) unseen=0 styles=7ff54a29951815cd]
+== 35 reply settled [72x20 top=179 bottom=179 follow=true newest=Some(Block(32)) unseen=0 styles=daf4f148673e3e60]
  /work/project
  ◆ question 4                                                 ↑ 51 rows
  ▲ Warning: an opening warning
@@ -739,13 +739,13 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
    │ }                                                                │
    ╰──────────────────────────────────────────────────────────────────╯
 
-  ◜ Writing                                                        0ms
+  ∴ Writing                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
 
  a/model <key hints>
-== 36 call being written [72x20 top=182 bottom=182 follow=true newest=Some(Block(33)) unseen=0 styles=0a083bdd36b769bb]
+== 36 call being written [72x20 top=182 bottom=182 follow=true newest=Some(Block(33)) unseen=0 styles=a6e76ae4591a0cf4]
  /work/project
  ⋯
  ◆ a live question
@@ -757,16 +757,16 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
    │ }                                                                │
    ╰──────────────────────────────────────────────────────────────────╯
 
- $ writing it                                                         ◜
+ $ writing it                                                         ∴
  ↳ cargo
 
-  ◜ Preparing                                                      0ms
+  ∴ Preparing                                                      0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
 
  a/model <key hints>
-== 37 call finished [72x20 top=183 bottom=183 follow=true newest=Some(Block(33)) unseen=0 styles=d593f0d5d0223664]
+== 37 call finished [72x20 top=183 bottom=183 follow=true newest=Some(Block(33)) unseen=0 styles=f87219bb9b1d8b65]
  /work/project
  ◆ a live question                                              ↑ 1 row
 
@@ -781,13 +781,13 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
  ↳ cargo test
      cargo test output line 1 with a tail long enough to w…(+ 39 lines)
 
-  ◜ Working                                                        0ms
+  ∴ Working                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
 
  a/model <key hints>
-== 38 expand the live call [72x20 top=183 bottom=183 follow=false newest=Some(Block(33)) unseen=0 styles=cf2d36dc6595cb32]
+== 38 expand the live call [72x20 top=183 bottom=183 follow=false newest=Some(Block(33)) unseen=0 styles=9f1fc97b86f0bab3]
  /work/project
  ◆ a live question                                              ↑ 1 row
 
@@ -802,13 +802,13 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
 ▎↳ cargo test
 ▎    cargo test output line 1 with a tail long enough to w…(+ 39 lines)
 
-  ◜ Working                                                        0ms
+  ∴ Working                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
 
  a/model                Enter Open  Shift+Up Messages  / Find  Esc Back
-== 39 enter [72x20 top=191 bottom=222 follow=false newest=Some(Block(33)) unseen=0 styles=709235f81cee01c2]
+== 39 enter [72x20 top=191 bottom=222 follow=false newest=Some(Block(33)) unseen=0 styles=4cfb6a0922ee2745]
  /work/project
  ◆ a live question                                             ↑ 9 rows
 ▎$ running cargo test                                   ✗ (exit 1) 1.5s
@@ -823,13 +823,13 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
 ▎    cargo test output line 8 with a tail long enough to wrap
 ▎    cargo test output line 9 with a tail long enough to wrap
 ▎    cargo test output line 10 with a tail long enough to wrap
-  ◜ Working                                                        0ms
+  ∴ Working                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
 
  a/model               Enter Close  Shift+Up Messages  / Find  Esc Back
-== 40 back [72x20 top=222 bottom=222 follow=true newest=Some(Block(33)) unseen=0 styles=e693410108f256cf]
+== 40 back [72x20 top=222 bottom=222 follow=true newest=Some(Block(33)) unseen=0 styles=2693878b1f1793ad]
  /work/project
  ◆ a live question                                            ↑ 40 rows
      cargo test output line 30 with a tail long enough to wrap
@@ -844,13 +844,13 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
      cargo test output line 39 with a tail long enough to wrap
      cargo test output line 40 with a tail long enough to wrap
 
-  ◜ Working                                                        0ms
+  ∴ Working                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
 
  a/model <key hints>
-== 41 page up in it [72x20 top=210 bottom=222 follow=false newest=Some(Block(33)) unseen=0 styles=8f7d117d78dba51c]
+== 41 page up in it [72x20 top=210 bottom=222 follow=false newest=Some(Block(33)) unseen=0 styles=15ad7f78d409be73]
  /work/project
  ◆ a live question                                            ↑ 28 rows
      cargo test output line 18 with a tail long enough to wrap
@@ -865,13 +865,13 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
      cargo test output line 27 with a tail long enough to wrap
      cargo test output line 28 with a tail long enough to wrap
      cargo test output line 29 with a tail long enough to wrap
-  ◜ Working                                                        0ms
+  ∴ Working                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
 
  a/model <key hints>
-== 42 page up in it again [72x20 top=198 bottom=222 follow=false newest=Some(Block(33)) unseen=0 styles=88550edb0da85a8b]
+== 42 page up in it again [72x20 top=198 bottom=222 follow=false newest=Some(Block(33)) unseen=0 styles=4fb89ab3bde126fa]
  /work/project
  ◆ a live question                                            ↑ 16 rows
      cargo test output line 6 with a tail long enough to wrap
@@ -886,13 +886,13 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
      cargo test output line 15 with a tail long enough to wrap
      cargo test output line 16 with a tail long enough to wrap
      cargo test output line 17 with a tail long enough to wrap
-  ◜ Working                                                        0ms
+  ∴ Working                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
 
  a/model <key hints>
-== 43 another call behind the frozen view [72x20 top=198 bottom=225 follow=false newest=Some(Block(33)) unseen=3 styles=b56855acfde45bba]
+== 43 another call behind the frozen view [72x20 top=198 bottom=225 follow=false newest=Some(Block(33)) unseen=3 styles=4aaa57d8ec020bcb]
  /work/project
  ◆ a live question                                            ↑ 16 rows
      cargo test output line 6 with a tail long enough to wrap
@@ -907,13 +907,13 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
      cargo test output line 15 with a tail long enough to wrap
      cargo test output line 16 with a tail long enough to wrap
  ↓ 3 new rows, Ctrl+End to follow
-  ◜ Working                                                        0ms
+  ∴ Working                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
 
  a/model <key hints>
-== 44 follow again [72x20 top=225 bottom=225 follow=true newest=Some(Block(34)) unseen=0 styles=83dc7cce0b9477ab]
+== 44 follow again [72x20 top=225 bottom=225 follow=true newest=Some(Block(34)) unseen=0 styles=9cdc3d44533748e8]
  /work/project
  ◆ a live question                                            ↑ 43 rows
      cargo test output line 33 with a tail long enough to wrap
@@ -928,7 +928,7 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
  $ running cargo clippy                                          ✓ 1.5s
  ↳ cargo clippy
 
-  ◜ Working                                                        0ms
+  ∴ Working                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯

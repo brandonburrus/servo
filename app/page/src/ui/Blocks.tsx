@@ -2,17 +2,20 @@ import type { Table } from "mdast";
 import { type ReactNode, useContext, useMemo, useRef, useState } from "react";
 import { type FileDiff, type Kind, type Leaf, type Message, commandsIn, filesOf, foldersOf, forTerminal, levelIn, libraryRuns, messagesOf, rowsOf, shellOf, traceOf } from "../model/blocks";
 import { type Colored, colored, inked } from "../model/colors";
+import { runsWhen } from "../model/cron";
 import { Diff, type Line, languageOf } from "../model/diff";
-import { spelled } from "../model/seen";
+import { paperOf } from "../model/latex";
+import { aboutToken, secretsOf } from "../model/secrets";
+import { spelled, spelledCode } from "../model/seen";
 import { LINES_MOST, askedFor, csvOf, markdownOf, numberIn, piecesOf, placeIn } from "../model/spoken";
 import { Counts } from "./Changes";
-import { Box, CopyButton, useCut } from "./Box";
-import { Data, useData } from "./Data";
-import { FileIcon } from "./FileIcon";
+import { AllButtons, Box, CopyButton, useCut } from "./Box";
+import { Data, Records, useData } from "./Data";
+import { FileIcon, Named } from "./FileIcon";
 import { Ui } from "./icons";
-import { Preview } from "./Preview";
+import { Preview, Seen } from "./Preview";
 import { PullsNear } from "./PullLinks";
-import { Grid } from "./Rich";
+import { Blocks, Grid, Unended } from "./Rich";
 import { SpokenRef, opens, useSpoken } from "./SpokenLinks";
 
 const inkOf = (line: Colored[]) => line.map((it, n) => <span key={n} style={inked(it.color)}>{it.text}</span>);
@@ -20,14 +23,18 @@ const inkOf = (line: Colored[]) => line.map((it, n) => <span key={n} style={inke
 /** A block of code in a conversation as what it is. `title` is its file or its language. */
 export function Special({ kind, code, language, title, isNamed }: { kind: Kind; code: string; language: string | null; title: ReactNode; isNamed: boolean }) {
   switch (kind) {
+    case "records": return <Records code={code} title={title} />;
+    case "secret": return <Keys code={code} language={language?.toLowerCase() ?? ""} title={title || <Named language="secret" says="Secret" />} />;
+    case "cron": return <Cron code={code} title={title} />;
+    case "paper": return <Paper code={code} title={title} />;
     case "data": return <Data code={code} language={language!} title={title} />;
     case "diff": return <Changed code={code} />;
-    case "shell": return <Shell code={code} title={title || "Shell"} isFile={isNamed} />;
+    case "shell": return <Shell code={code} title={title || <Named language="shell" says="Shell" />} isFile={isNamed} />;
     case "trace": return <Trace code={code} />;
-    case "log": return <Log code={code} title={isNamed ? title : "Log"} />;
+    case "log": return <Log code={code} title={isNamed || language === "syslog" ? title : <Named language="log" says="Log" />} isSystem={language === "syslog"} />;
     case "table": return <Sheet code={code} language={language!} title={isNamed ? title : null} />;
-    case "svg": case "page": return <Shown code={code} isPage={kind === "page"} title={isNamed ? title : kind === "svg" ? "SVG" : "HTML"} />;
-    case "http": return <Http code={code} />;
+    case "svg": case "page": return <Shown code={code} isPage={kind === "page"} title={isNamed ? title : <Named language={kind === "svg" ? "svg" : "html"} says={kind === "svg" ? "SVG" : "HTML"} />} />;
+    case "http": return <Http code={code} language={language!} title={title} />;
     case "tree": return <Folders code={code} />;
   }
 }
@@ -85,7 +92,7 @@ function Shell({ code, title, isFile }: { code: string; title: ReactNode; isFile
   const own = useRef<HTMLFieldSetElement>(null);
   const { lines, colors } = useMemo(() => {
     const lines = shellOf(code);
-    return { lines, colors: colored(spelled(lines.map((it) => it.text).join("\n")), "bash") };
+    return { lines, colors: colored(spelledCode(lines.map((it) => it.text).join("\n")), "bash") };
   }, [code]);
   const cut = useCut(lines.length, own);
   const puts = useMemo(() => (isFile ? null : forTerminal(code)), [code, isFile]);
@@ -100,7 +107,7 @@ function Shell({ code, title, isFile }: { code: string; title: ReactNode; isFile
       <pre>{lines.map((it, n) => (
         <div key={n} className="cdl" hidden={cut.isOut(n)}>
           {it.sign && <span className="sgn">{it.sign}</span>}
-          {it.isCommand ? inkOf(colors[n] ?? []) : <span className="shd">{spelled(it.text)}</span>}
+          {it.isCommand ? inkOf(colors[n] ?? []) : <span className="shd">{spelledCode(it.text)}</span>}
         </div>
       ))}</pre>
     </Box>
@@ -109,8 +116,11 @@ function Shell({ code, title, isFile }: { code: string; title: ReactNode; isFile
 
 /** Words in which the files of the project are links. */
 const Words = ({ text }: { text: string }) =>
-  piecesOf(text).map(({ text, name }, n) => (name ? <SpokenRef key={n} text={text} name={name}>{spelled(text)}</SpokenRef> : spelled(text)));
+  piecesOf(text).map(({ text, name }, n) => (name ? <SpokenRef key={n} text={text} name={name}>{spelledCode(text)}</SpokenRef> : spelledCode(text)));
 
+/** The language whose program failed, for its icon. */
+const speaks = (code: string) =>
+  /^Traceback/m.test(code) ? "python" : /panicked at /.test(code) ? "rust" : /^goroutine \d+/m.test(code) ? "go" : /\.(?:java|kt|scala):\d+\)/.test(code) ? "java" : /\.(?:[cm]?[jt]sx?):\d+|node:/.test(code) ? "javascript" : null;
 function Trace({ code }: { code: string }) {
   const own = useRef<HTMLFieldSetElement>(null);
   const lines = useMemo(() => traceOf(code), [code]);
@@ -125,7 +135,7 @@ function Trace({ code }: { code: string }) {
       <div key={n} className={`cdl ${isError ? "tre" : isOutside ? "shd" : ""}`} hidden={isOut}>
         {parts.map((it, k) => {
           const name = it.isPlace && !isOutside ? askedFor(placeIn(it.text).path) : null;
-          return name ? <SpokenRef key={k} text={it.text} name={name}>{spelled(it.text)}</SpokenRef> : <span key={k} className={!isError && parts.length > 1 ? "shd" : undefined}>{spelled(it.text)}</span>;
+          return name ? <SpokenRef key={k} text={it.text} name={name}>{spelledCode(it.text)}</SpokenRef> : <span key={k} className={!isError && parts.length > 1 ? "shd" : undefined}>{spelledCode(it.text)}</span>;
         })}
       </div>
     );
@@ -151,19 +161,19 @@ function Trace({ code }: { code: string }) {
     for (; n < run.to; n += 1) drawn.push(line(n, isOut || !(isOpen || cut.isSought)));
     n -= 1;
   }
-  return <Box own={own} title="Stack trace" copies={() => code} className="trc" isCut={cut.isCut && last < 0} foot={cut.button}><pre>{drawn}</pre></Box>;
+  return <Box own={own} title={<Named language={speaks(code)} says="Stack trace" />} copies={() => code} className="trc" isCut={cut.isCut && last < 0} foot={cut.button}><pre>{drawn}</pre></Box>;
 }
 
 const LEVEL = { error: ["lge", "var(--bad)"], warning: ["lgw", "var(--need)"], info: ["", "var(--blue)"], debug: ["", "var(--dim)"] } as const;
-function Log({ code, title }: { code: string; title: ReactNode }) {
+function Log({ code, title, isSystem }: { code: string; title: ReactNode; isSystem: boolean }) {
   const own = useRef<HTMLFieldSetElement>(null);
-  const lines = useMemo(() => code.split("\n").map((text) => ({ text, it: levelIn(text) })), [code]);
+  const lines = useMemo(() => code.split("\n").map((text) => ({ text, it: levelIn(text, isSystem) })), [code, isSystem]);
   const cut = useCut(lines.length, own);
   return (
     <Box own={own} title={title} copies={() => code} name="Copy the log" className="trc" isCut={cut.isCut} foot={cut.button}>
       <pre className="lgs">{lines.map(({ text, it }, n) => (
         <div key={n} className={`cdl ${it ? LEVEL[it.level][0] : ""}`} hidden={cut.isOut(n)}>
-          {it ? <><span className="shd">{spelled(text.slice(0, it.from))}</span><b style={{ color: LEVEL[it.level][1] }}>{text.slice(it.from, it.to)}</b><Words text={text.slice(it.to)} /></> : <Words text={text} />}
+          {it ? <><span className="shd">{spelledCode(text.slice(0, it.from))}</span><b style={{ color: LEVEL[it.level][1] }}>{text.slice(it.from, it.to)}</b><Words text={text.slice(it.to)} /></> : <Words text={text} />}
         </div>
       ))}</pre>
     </Box>
@@ -190,7 +200,7 @@ function Sheet({ code, language, title }: { code: string; language: string; titl
 }
 
 function Shown({ code, isPage, title }: { code: string; isPage: boolean; title: ReactNode }) {
-  const lines = useMemo(() => colored(spelled(code), "xml"), [code]);
+  const lines = useMemo(() => colored(spelledCode(code), "xml"), [code]);
   return <Preview code={code} isPage={isPage} title={title} count={lines.length} lines={(isOut) => lines.map((it, n) => <div key={n} className="cdl" hidden={isOut(n)}>{inkOf(it)}</div>)} />;
 }
 
@@ -199,9 +209,9 @@ function Shown({ code, isPage, title }: { code: string; isPage: boolean; title: 
 const METHODS: Record<string, string> = { POST: "var(--ok)", PUT: "var(--need)", PATCH: "var(--need)", DELETE: "var(--bad)" };
 const colorOf = (status: string) => ({ 2: "var(--ok)", 3: "var(--blue)", 4: "var(--need)", 5: "var(--bad)" })[status[0]!] ?? "var(--dim)";
 
-const Http = ({ code }: { code: string }) => {
-  const all = useMemo(() => messagesOf(code), [code]);
-  return <Box title="HTTP" copies={() => code} className="dat"><div className="hpa">{all.map((it, n) => <Said key={n} it={it} />)}</div></Box>;
+const Http = ({ code, language, title }: { code: string; language: string; title: ReactNode }) => {
+  const all = useMemo(() => messagesOf(code, language), [code, language]);
+  return <Box title={title} copies={() => code} className="dat"><div className="hpa">{all.map((it, n) => <Said key={n} it={it} />)}</div></Box>;
 };
 function Said({ it }: { it: Message }) {
   const { asks, answers } = it;
@@ -225,7 +235,7 @@ function TextBody({ text }: { text: string }) {
   const own = useRef<HTMLDivElement>(null);
   const lines = text.split("\n");
   const cut = useCut(lines.length, own);
-  return <div ref={own} data-seek className={`hbd ${cut.isCut ? "cut1" : ""}`}><pre>{lines.map((it, n) => <div key={n} className="dln" hidden={cut.isOut(n)}>{spelled(it)}</div>)}</pre>{cut.button}</div>;
+  return <div ref={own} data-seek className={`hbd ${cut.isCut ? "cut1" : ""}`}><pre>{lines.map((it, n) => <div key={n} className="dln" hidden={cut.isOut(n)}>{spelledCode(it)}</div>)}</pre>{cut.button}</div>;
 }
 
 // Folders
@@ -254,10 +264,17 @@ function Folders({ code }: { code: string }) {
   const isOpen = (n: number) => cut.isSought || (pressed.get(n) ?? leaves[n]!.depth < LEVELS);
   const shows = shownIn(leaves, isOpen);
   const end = cut.isCut ? begins[LINES_MOST]! : Infinity;
+  const folders = leaves.flatMap((it, n) => (it.isFolder ? [n] : []));
+  const all = folders.length > 0 && (
+    <AllButtons
+      isAllOpen={!cut.isCut && folders.every(isOpen)} isAllShut={!folders.some(isOpen)}
+      turn={(is) => (setPressed(new Map(folders.map((n) => [n, is]))), is && cut.opens())}
+    />
+  );
   // The top is often the project itself, which has no folder of that name.
   const isProject = top === null || /^\.?$/.test(top) || [at.root, at.cwd, at.repository.name ?? ""].some((it) => it.replace(/\/+$/, "").endsWith(`/${top}`));
   return (
-    <Box own={own} title="Folders" copies={() => code} name="Copy the folders" foot={cut.button}>
+    <Box own={own} title={<span className="cbf"><Ui of="folder-tree" size={14} /><span>Folders</span></span>} copies={() => code} name="Copy the folders" buttons={all} foot={cut.button}>
       <div className="trl">
         {leaves.map((it, n) => (
           <LeafRow key={n} it={it} path={isProject ? it.path : `${top}/${it.path}`} isOut={!shows[n] || n >= end} isOpen={isOpen(n)} flip={() => setPressed(new Map(pressed).set(n, !isOpen(n)))} />
@@ -277,5 +294,102 @@ function LeafRow({ it, path, isOut, isOpen, flip }: { it: Leaf; path: string; is
         : known?.is === "file" ? <button type="button" className="trb tri" title="Open this file" onClick={() => opens(near.at, known.path, null)}>{inside}</button> : <span className="trb">{inside}</span>}
       {it.note && <span className="trs cut">{spelled(it.note)}</span>}
     </div>
+  );
+}
+
+// Files with keys in them
+
+/** Values stay hidden until somebody asks for them. What is copied has them. */
+function Keys({ code, language, title }: { code: string; language: string; title: ReactNode }) {
+  const own = useRef<HTMLFieldSetElement>(null);
+  const { rows, count, token } = useMemo(() => {
+    const lines = secretsOf(code, language);
+    const colors = colored(spelledCode(code), language);
+    // The lines of a key are one thing to show.
+    const rows: { from: number; lines: typeof lines; colors: Colored[][] }[] = [];
+    for (const [at, line] of lines.entries()) {
+      const last = rows.at(-1);
+      const isWhole = (it: (typeof lines)[number] | undefined) => it?.length === 1 && it[0]!.isHidden;
+      if (last && isWhole(line) && line[0]!.name && last.lines.at(-1)!.at(-1)!.name === line[0]!.name) {
+        last.lines.push(line);
+        last.colors.push(colors[at] ?? []);
+      } else rows.push({ from: at, lines: [line], colors: [colors[at] ?? []] });
+    }
+    return { rows, count: lines.flat().filter((it) => it.isHidden).length, token: language === "jwt" || /^\s*eyJ/.test(code) ? aboutToken(code) : null };
+  }, [code, language]);
+  const [shown, setShown] = useState<ReadonlySet<number>>(new Set());
+  // One by one or by the eye, it is the same: once all of them show, the eye hides them.
+  const secret = rows.flatMap((it) => (it.lines[0]!.some((one) => one.isHidden) ? [it.from] : []));
+  const isAll = secret.every((it) => shown.has(it));
+  const [was, setWas] = useState(code);
+  if (was !== code) {
+    setWas(code);
+    // What was shown is what was asked for, and never what came in its place.
+    if (!code.startsWith(was)) setShown(new Set());
+  }
+  const cut = useCut(rows.length, own, { what: "row" });
+  return (
+    <Box
+      own={own} title={title} copies={() => code} name="Copy it with its values" isCut={cut.isCut} foot={cut.button}
+      buttons={count > 0 && (
+        <button type="button" className="ib sm" aria-pressed={isAll} aria-label={isAll ? "Hide the values" : "Show the values"} title={isAll ? "Hide the values" : "Show the values"} onClick={() => setShown(new Set(isAll ? [] : secret))}>
+          <Ui of={isAll ? "eye-off" : "eye"} size={16} />
+        </button>
+      )}
+    >
+      <pre>
+        {rows.map(({ from, lines, colors }, n) => {
+          const isShown = shown.has(from);
+          const hides = (key: number, name: string | undefined) => (
+            <button key={key} type="button" className="sch" aria-label={`Show ${name?.startsWith("the ") ? name : name ? `the value of ${name}` : "this line"}`} title="Show it" onClick={() => setShown(new Set([...shown, from]))}>
+              {"•".repeat(10)}{lines.length > 1 && <small>{lines.length} lines</small>}
+            </button>
+          );
+          return (
+            <div key={from} className="cdl" hidden={cut.isOut(n)}>
+              {lines[0]!.some((it) => it.isHidden) && isShown
+                ? lines.map((line, k) => <div key={k}>{line.map((it, m) => <span key={m} className={it.isHidden ? "scv" : "shn"}>{spelledCode(it.text)}</span>)}</div>)
+                : lines[0]!.some((it) => it.isHidden) ? lines[0]!.map((it, m) => (it.isHidden ? hides(m, it.name) : <span key={m} className="shn">{spelledCode(it.text)}</span>))
+                : inkOf(colors[0]!)}
+            </div>
+          );
+        })}
+      </pre>
+      {token && (
+        <div className="sab">
+          {shown.size > 0 && token.parts.map((it, n) => <pre key={n}>{colored(spelledCode(it), "json").map((line, at) => <div key={at}>{inkOf(line)}</div>)}</pre>)}
+          <span>{token.says.join(" · ")}</span>
+        </div>
+      )}
+    </Box>
+  );
+}
+
+// Times, and papers
+
+function Cron({ code, title }: { code: string; title: ReactNode }) {
+  const own = useRef<HTMLFieldSetElement>(null);
+  const { lines, says, width } = useMemo(() => {
+    const own = code.split("\n");
+    const says = own.map(runsWhen);
+    return { lines: colored(spelledCode(code), "crontab"), says, width: Math.min(64, Math.max(0, ...own.map((it, n) => (says[n] ? it.length : 0)))) };
+  }, [code]);
+  const cut = useCut(lines.length, own);
+  return (
+    <Box own={own} title={title} copies={() => code} isCut={cut.isCut} foot={cut.button}>
+      <pre>{lines.map((line, n) => <div key={n} className="cdl" hidden={cut.isOut(n)}>{says[n] ? <span className="crn" style={{ minWidth: `${width}ch` }}>{inkOf(line)}</span> : inkOf(line)}{says[n] && <span className="crs">{says[n]}</span>}</div>)}</pre>
+    </Box>
+  );
+}
+
+/** A text in LaTeX as it reads. */
+function Paper({ code, title }: { code: string; title: ReactNode }) {
+  const isOpen = useContext(Unended);
+  const lines = useMemo(() => colored(spelledCode(code), "latex"), [code]);
+  const parts = useMemo(() => (isOpen ? [] : paperOf(code)), [code, isOpen]);
+  return (
+    <Seen code={code} title={title} count={lines.length} lines={(isOut) => lines.map((it, n) => <div key={n} className="cdl" hidden={isOut(n)}>{inkOf(it)}</div>)} starts>
+      {parts.length ? () => <div className="ppr"><PullsNear.Provider value={null}><Blocks of={parts} /></PullsNear.Provider></div> : null}
+    </Seen>
   );
 }

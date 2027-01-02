@@ -131,12 +131,20 @@ fn path(app: &AppHandle) -> Option<std::path::PathBuf> {
 
 /// Tauri gives its policy only with a page, and a worker has none but that of its own script.
 const OF_SCRIPTS: &str = include_str!("../script-policy.txt");
+/// Graphviz is WebAssembly. Its worker may run that, and may load nothing, not even from here.
+const OF_GRAPHS: &str = include_str!("../graph-policy.txt");
+const GRAPHS: &str = "/assets/graph-worker-";
 
 /// Give each script of the app the policy that a worker needs. A page heeds only its own.
-pub fn guard(_: Request<Vec<u8>>, response: &mut Response<Cow<'static, [u8]>>) {
+pub fn guard(request: Request<Vec<u8>>, response: &mut Response<Cow<'static, [u8]>>) {
     let policy = "content-security-policy";
     if !response.headers().contains_key(policy) {
-        let value = HeaderValue::from_static(OF_SCRIPTS.trim_ascii_end());
+        let own = if request.uri().path().starts_with(GRAPHS) {
+            OF_GRAPHS
+        } else {
+            OF_SCRIPTS
+        };
+        let value = HeaderValue::from_static(own.trim_ascii_end());
         response.headers_mut().insert(policy, value);
     }
 }

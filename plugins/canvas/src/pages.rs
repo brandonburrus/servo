@@ -278,19 +278,25 @@ usage: canvas show <file> [--name N] [--title T] [--icon I] [--plain] [--site HO
 
 Run `canvas <subcommand> --help` for one of them.
 
-Show the user a page beside the conversation in their Servo app. Use it where looking or trying
-says more than text: a chart, a table to sort, a diagram, a design to choose from. Write one HTML
-file, and show it again under the same name after you change it.
+Show the user something visually, on a page beside the conversation in their Servo app. It can be
+anything custom: a dashboard, designs to compare, a prototype to try, an explanation with controls.
+Write one HTML file, and show it again under the same name after you change it.
+
+Simpler things need no canvas, because the app already renders them in your replies: GitHub
+Flavored Markdown with tables that the user can sort, code blocks with colors, diffs, LaTeX
+formulas, JSON, YAML, and CSV, diagrams and charts in Mermaid, diagrams in Graphviz and PlantUML,
+and previews of SVG and HTML.
 
 The page has no network. Scripts, styles, and pictures are in the file or are files in its folder.
 What it has to have from a site, the user can allow: see --site in `canvas show --help`.
 In the page:
   servo.saved        what it kept the last time, or null
   servo.save(value)  keep up to 1 MB as JSON, which is there again after a restart
-Plain HTML looks like the app by itself, in light and dark, so write little or no CSS, with
-light-dark() for a color of your own. Read `canvas style --help` before your first page: it has the
-classes, icons, and colors, and how to get diagrams and charts from Mermaid. Plugins can have
-canvases too, which `canvas ls` lists, and you use them with `open` and `do`.
+Every page gets default CSS, so plain HTML looks like the app, in light and dark. Your own CSS
+overrides it for anything custom, with light-dark() for your colors, and `canvas show --plain`
+leaves it out. Use JavaScript to make the page interactive. Read `canvas style --help` before your
+first page: it has the classes, icons, and colors, and how to get diagrams and charts from Mermaid.
+Plugins can have canvases too, which `canvas ls` lists, and you use them with `open` and `do`.
 
 ",
         exit_codes!()
