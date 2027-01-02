@@ -1,4 +1,5 @@
 import type * as Servo from "servo-protocol";
+import { type CallKind, callIn } from "./calls";
 import type { Conversation } from "./conversation";
 import type { Desk } from "./desk";
 import type { Place } from "./place";
@@ -13,6 +14,8 @@ export interface Waiting {
   /** The same as long as it is about the same. It begins with the kind. */
   key: string;
   icon: "circle-x" | "triangle-alert" | "arrow-right-left" | "git-pull-request-arrow" | "message-circle-question-mark" | "calendar-clock" | "brain" | "lightbulb";
+  /** What a session calls the owner for, whose icon and color it has. */
+  call?: CallKind;
   text: string;
   /** What its button says, and does. */
   act: string;
@@ -123,12 +126,17 @@ export class Attention extends Store {
   }
 
   private sessions(desk: Desk, at: Conversation, place: Place): Waiting[] {
-    return desk.lists.waiting.filter((it) => it.id !== at.session).map((it) => ({ ...this.item(sessionKey(it), {
+    return desk.lists.waiting.filter((it) => it.id !== at.session).map((it) => {
+      const call = callIn(desk, it);
       // It stays until it is answered, and while it is in view the line leaves it out.
-      ...(it.mark === "failed" ? { icon: "circle-x", text: `“${spelled(it.name)}” failed`, act: "Show" }
-      : it.mark === "paused" ? { icon: "triangle-alert", text: `“${spelled(it.name)}” is paused`, act: "Show" }
-      : { icon: "triangle-alert", text: `“${spelled(it.name)}” needs you`, act: "Answer" }), isUrgent: true, does: () => {},
-    }), does: () => place.open(it.id) }));
+      const line = this.item(sessionKey(it), {
+        ...(it.mark === "failed" ? { icon: "circle-x", text: `“${spelled(it.name)}” failed`, act: "Show" }
+        : it.mark === "paused" ? { icon: "triangle-alert", text: `“${spelled(it.name)}” is paused`, act: "Show" }
+        : { icon: "triangle-alert", text: `“${spelled(it.name)}” needs you`, act: "Answer" }),
+        ...(call ? { call: call.kind } : {}), isUrgent: true, does: () => {},
+      });
+      return { ...line, does: () => place.open(it.id) };
+    });
   }
 
   private ofSession(at: Conversation, place: Place, nameOf: (model: string) => string): Waiting[] {

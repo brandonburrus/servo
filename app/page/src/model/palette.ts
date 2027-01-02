@@ -1,8 +1,9 @@
+import { type CallKind, callIn } from "./calls";
 import type { PageId } from "./pages";
 import type { Place } from "./place";
 import { Problem } from "./server";
 import { Search } from "./search";
-import { CHATS, type Item, itemOf } from "./sidebar";
+import { CHATS, type Item, calls, itemOf } from "./sidebar";
 import { Store } from "./store";
 import { ago } from "./words";
 
@@ -17,6 +18,8 @@ export interface Hit {
   end: string;
   /** The workspace whose icon it has. */
   root?: string;
+  /** What the session calls the owner for. */
+  call?: CallKind;
   /** The icon of a command that has its own. */
   icon?: "folder";
   path?: string;
@@ -89,13 +92,17 @@ export class Palette extends Store {
     const { desk } = place;
     const text = this.text.trim().toLowerCase();
     const most = text ? MOST : MOST_AT_FIRST;
-    const fits = (hit: Hit) => `${hit.name} ${hit.note}`.toLowerCase().includes(text);
-    const session = (it: Item): Hit => ({
-      id: it.id, kind: "Sessions", name: it.name, note: desk.nameOf(it.root), root: it.root,
-      end: it.state === "needsYou" ? "Needs you" : ago(it.used), go: () => place.open(it.id),
-    });
+    const fits = (hit: Hit) => `${hit.name} ${hit.note} ${hit.call ? hit.end : ""}`.toLowerCase().includes(text);
+    const session = (it: Item): Hit => {
+      const own = { id: it.id, kind: "Sessions", name: it.name, root: it.root, go: () => place.open(it.id) } as const;
+      const call = callIn(desk, it);
+      if (!call) return { ...own, note: desk.nameOf(it.root), end: ago(it.used) };
+      desk.manage.about(it.id);
+      return { ...own, call: call.kind, note: call.title, end: desk.nameOf(it.root) };
+    };
     const all = desk.items();
-    const sessions = [...all.filter((it) => it.state === "needsYou"), ...all.filter((it) => it.state !== "needsYou")];
+    const first = desk.lists.waiting.filter(calls);
+    const sessions = [...first, ...all.filter((it) => !first.some((one) => one.id === it.id))];
     const shown = new Set(all.map((it) => it.id));
     const said = !text ? [] : this.search.found.flatMap((found): Hit[] => {
       const line = found.matches.find((it) => it.kind !== "title");

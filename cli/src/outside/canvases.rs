@@ -113,6 +113,7 @@ impl Canvas for Board {
         });
         CanvasSpec::new(&it.name, &it.title)
             .with_about(it.about.clone())
+            .with_icon(it.icon.clone())
             .with_input(it.input.clone())
             .with_actions(actions.collect())
     }

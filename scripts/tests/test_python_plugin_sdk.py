@@ -92,7 +92,8 @@ async def main():
     session = await join_session(
         tools=[everything, waits, sleeps, told, several], hooks=Hooks(tool_before=guard),
         canvases=[Canvas(name="live", about="Live", open=opened, actions=[double]),
-                  Canvas(name="page", about="Page", page="page", open=lambda: {"a": 1})],
+                  Canvas(name="page", about="Page", page="page", icon="star",
+                         open=lambda: {"a": 1})],
         providers=[Provider("acme", ask=answers, models=lambda at: ["a", ProviderModel("b")]),
                    Provider("slow", ask=slowly),
                    Provider("corp", speaks="messages", connect=signed)],

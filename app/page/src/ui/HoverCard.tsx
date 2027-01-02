@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Desk } from "../model/desk";
 import { spelled } from "../model/seen";
+import { callIn } from "../model/calls";
 import { useStore } from "../model/store";
 import { ago } from "../model/words";
 import type icons from "../design/ui.json";
 import { type About, Tone, aboutOf, countOf } from "./About";
 import { SpaceIcon, Ui } from "./icons";
 import { PullIcon } from "./PullParts";
+import { CallIcon } from "./CallIcon";
 import { MARKS } from "./Sidebar";
 import { heat } from "./Under";
 
@@ -85,6 +87,7 @@ function HoverCard({ desk, shown, reads, enter, leave }: {
   if (!at || !item) return null;
   const it = aboutOf(desk, item, details);
   const space = desk.space(item.root);
+  const call = callIn(desk, item);
   return (
     <div
       ref={own} className={`glass hcard ${isOn ? "on" : ""} ${at.glides ? "go" : ""}`} role="tooltip" aria-label="About this session"
@@ -94,8 +97,8 @@ function HoverCard({ desk, shown, reads, enter, leave }: {
         <span style={{ flex: 1, minWidth: 0, fontSize: 15, lineHeight: "20px", fontWeight: 600, textWrap: "balance", overflowWrap: "anywhere" }}>{item.name}</span>
         <span className="t" style={{ fontSize: 12 }}>{ago(item.used)}</span>
       </div>
-      <div style={{ display: "flex", gap: 7, marginTop: 3, fontSize: 13, lineHeight: "18px", color: item.mark === "needsYou" ? "var(--need)" : "inherit" }}>
-        <span className="st">{MARKS[item.mark ?? "finished"][0]}</span><span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{it.state}</span>
+      <div style={{ display: "flex", gap: 7, marginTop: 3, fontSize: 13, lineHeight: "18px" }}>
+        <span className="st">{call ? <CallIcon of={call.kind} /> : MARKS[item.mark ?? "finished"][0]}</span><span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{it.state}</span>
       </div>
       {it.command && <code className="cmd clamp" style={{ marginTop: 9, fontSize: 12 }}>{it.command}</code>}
       {it.text && <p className="hsay">{it.isOwner && <span style={{ color: "var(--dim)" }}>You: </span>}{spelled(it.text)}</p>}

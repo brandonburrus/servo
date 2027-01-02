@@ -1,0 +1,23 @@
+/* The side panel while no tab is open */
+.em{flex:1;min-height:0;display:flex;flex-direction:column;font-size:14px;line-height:20px;container:em/inline-size}
+.emt{flex:1;min-height:0;overflow-y:auto}.emw{padding:12px 16px 24px;max-width:760px;width:100%;margin:0 auto;box-sizing:border-box}
+.em h3{display:flex;align-items:center;gap:3px;height:22px;margin:0;padding:20px 6px 8px;font-size:13px;line-height:20px;font-weight:600;color:var(--dim)}.em h3:first-child{padding-top:0}
+.emc{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 14px}.emi{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+@container em (max-width:400px){.emc{grid-template-columns:minmax(0,1fr)}}
+.sv :is(.emc,.emi)>button{display:flex;flex-direction:column;gap:8px;min-width:0;border-radius:10px}.sv .emi>button{align-items:center}
+.emc .pv{position:relative;display:block;width:100%;height:150px;border-radius:10px;background:var(--sheet);overflow:hidden}
+/* Over the page, which would hide a shadow on the inside. */
+.emc .pv::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px var(--hair)}.emc>button:hover .pv::after{box-shadow:inset 0 0 0 1px var(--dim)}
+.emc iframe{position:absolute;top:0;left:0;width:200%;height:200%;border:0;background:transparent;transform:scale(.5);transform-origin:0 0;pointer-events:none;transition:opacity calc(var(--t)*120ms)}
+.emc .no{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;height:100%;padding:0 20px;box-sizing:border-box;color:var(--dim);font-size:13px;line-height:18px;text-align:center;text-wrap:balance}
+.emc .nm{display:flex;align-items:center;gap:8px;width:100%;padding:0 3px;box-sizing:border-box;font-weight:500}.emc .nm svg{color:var(--dim)}.emc .nm .cut{min-width:0}.emc .ago{flex:none;margin-left:auto;font-weight:400;font-size:13px;color:var(--dim)}
+.emi .pv{display:flex;align-items:center;justify-content:center;width:100%;height:96px;border-radius:10px;border:1.5px dashed var(--on1);box-sizing:border-box}.emi>button:hover .pv{border-color:var(--dim);background:var(--hov)}
+.emi svg{width:120px;max-width:90%;height:64px}.emi rect{fill:var(--on1)}.emi rect[data-lit]{fill:color-mix(in srgb,var(--accent) 55%,var(--on1))}.emi path{fill:none;stroke:var(--dim);stroke-width:1.2}.emi path.in{stroke:var(--side);stroke-width:2.5;stroke-linecap:round}
+/* What a canvas is. It takes no clicks, so it is never in the way of what is under it. */
+.emq{position:relative;display:flex}.emq .ib{color:var(--dim)}.emq .ib:is(:hover,:focus-visible){color:var(--ink)}
+.emq>.glass{pointer-events:none;position:absolute;z-index:5;top:calc(100% + 4px);left:-8px;width:292px;box-sizing:border-box;padding:13px 15px 14px;border-radius:12px;display:flex;flex-direction:column;gap:6px;font-size:13.5px;line-height:20px;font-weight:400;color:var(--dim);visibility:hidden;opacity:0;transform:translateY(-3px);transition:opacity calc(var(--t)*120ms),transform calc(var(--t)*120ms),visibility 0s calc(var(--t)*120ms)}.emq b{color:var(--ink);font-weight:600;font-size:14px}
+.emq .ib:is(:hover,:focus-visible)+.glass{visibility:visible;opacity:1;transform:none;transition-delay:calc(var(--t)*250ms)}
+.emb{flex:none;border-top:1px solid var(--hair);padding:6px 16px 8px}.emb>div{display:flex;justify-content:space-between;gap:2px;max-width:728px;margin:0 auto}.emb>.few{justify-content:center}
+.sv .emb button{flex:1 1 0;min-width:0;max-width:104px;display:flex;flex-direction:column;align-items:center;gap:3px;padding:10px 0 8px;border-radius:10px;font-size:13px;line-height:18px;white-space:nowrap}.sv .emb .few button{max-width:92px}
+.emb button:hover{background:var(--hov)}.emb svg{color:var(--dim);margin-bottom:5px}.emb button:hover svg{color:var(--ink)}
+.emb .sy{display:flex;gap:5px;height:18px;font-size:12.5px;color:var(--dim);font-variant-numeric:tabular-nums}.emb .ok{color:var(--ok)}.emb .bad{color:var(--bad)}

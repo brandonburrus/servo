@@ -170,11 +170,18 @@ test("in dark, code and the terminal stand on a darker ground than the side pane
   }
 });
 
-test("the projects' own icons in the sidebar have a thinner line than all others", async () => {
+test("the projects' own icons in the sidebar and those in the conversation have a thinner line than all others", async () => {
   await open("scene=reading");
   const lines = (css: string) => page.run((css) => [...new Set([...document.querySelectorAll(css)].map((it) => getComputedStyle(it).strokeWidth))], css);
   expect(await lines(".wsh:not(.chh) .wfo .a path")).toEqual(["1.25px"]);
   expect(await lines(".wsh.chh .wfo .a path")).toEqual(["1.71px"]);
+  // 1.25 points too, in a drawing of 16 that is 14 wide.
+  const wide = () => page.run(() => [...new Set([...document.querySelectorAll(".sig>svg,.plm>svg")].map((it) => it.getBoundingClientRect().width))]);
+  for (const [scene, css] of [["thought", ".sig>svg path"], ["notes", ".plm>svg path"]] as const) {
+    await open(`scene=${scene}`);
+    expect(await lines(css), scene).toEqual(["1.43px"]);
+    expect(await wide(), scene).toEqual([14]);
+  }
 });
 
 test("the send button is flat, and says by its color whether a message steers or queues", async () => {
@@ -185,12 +192,14 @@ test("the send button is flat, and says by its color whether a message steers or
   });
   const key = (type: string, metaKey: boolean) => page.run((type, metaKey) => void window.dispatchEvent(new KeyboardEvent(type, { key: "Meta", metaKey })), type, metaKey);
   await open("scene=thought");
-  await click(".mdin");
+  // A click can miss the field, since the side panel opens by itself and makes it narrower.
+  const hasFocus = () => page.run(() => !!document.activeElement?.matches(".mdin"));
+  await expect.poll(hasFocus).toBe(true);
   await page.type("Go on");
   await expect.poll(send).toEqual({ is: "send", isFlat: true });
   await open("scene=working");
   await expect.poll(send).toMatchObject({ is: "stop" });
-  await click(".mdin");
+  await expect.poll(hasFocus).toBe(true);
   await page.type("Go on");
   await expect.poll(send).toEqual({ is: "steer", isFlat: true });
   await key("keydown", true);

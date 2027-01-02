@@ -60,9 +60,12 @@ export function nesting(markdown: string): number {
   return most;
 }
 
-/** `markdown` without a tag that is still written at its end, which would show as text until it is whole. */
+/**
+ * `markdown` without what is still written at its end: a tag, which would show as text until it is whole, and an
+ * address at GitHub, which would name another pull request with each digit.
+ */
 export const settled = (markdown: string): string =>
-  markdown.replace(/<\/?(?:[a-z][a-z\d]*(?:\s+[a-z]+=(?:"[^"]*"?)?)*\s*)?$/i, "");
+  markdown.replace(/https:\/\/github\.com\/[^\s()<>]*$/, "").replace(/<\/?(?:[a-z][a-z\d]*(?:\s+[a-z]+=(?:"[^"]*"?)?)*\s*)?$/i, "");
 
 /** Whether it is a line that is only bold, as models often write a title. */
 export function isTitle(it: Paragraph): boolean {

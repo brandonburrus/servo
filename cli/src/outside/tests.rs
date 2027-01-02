@@ -409,6 +409,12 @@ impl SessionCanvases for Keeps {
     fn keep(&self, _: &SessionCtx, _: connection::KeepForCanvas) -> Result<()> {
         Ok(())
     }
+    fn set_icon(&self, _: &SessionCtx, _: connection::SetCanvasIcon) -> Result<()> {
+        Ok(())
+    }
+    fn keep_drawing(&self, _: &SessionCtx, _: connection::KeepDrawing) -> Result<()> {
+        Ok(())
+    }
     async fn call(
         &self,
         _: &SessionCtx,
@@ -433,7 +439,7 @@ impl SessionCanvases for Keeps {
 const BOARD: &str = r#"
 say() { echo "$1" >> heard; }
 number() { rest=${line#*\"$1\":}; echo "$rest" | sed 's/[^0-9].*//'; }
-echo '{"id": 1, "method": "join", "params": {"protocol": 1, "canvases": [{"name": "board", "title": "Board", "about": "Look", "page": "board.html", "input": {"type": "object", "properties": {"env": {"type": "string"}}}, "actions": [{"name": "merge", "about": "Merge it", "reads": true}]}]}}'
+echo '{"id": 1, "method": "join", "params": {"protocol": 1, "canvases": [{"name": "board", "title": "Board", "icon": "rocket", "about": "Look", "page": "board.html", "input": {"type": "object", "properties": {"env": {"type": "string"}}}, "actions": [{"name": "merge", "about": "Merge it", "reads": true}]}]}}'
 while read -r line; do
   say "$line"
   case "$line" in
@@ -465,6 +471,7 @@ async fn the_canvases_of_a_plugin_are_offered_and_lead_to_its_program() {
         ("board", "Board", "Look")
     );
     assert!(spec.actions[0].reads);
+    assert_eq!(spec.icon.as_deref(), Some("rocket"));
     // What a command writes there later is not shown.
     fs::write(&page, "other").unwrap();
     assert_eq!(board.page().await.unwrap(), "<p>as it was started</p>");

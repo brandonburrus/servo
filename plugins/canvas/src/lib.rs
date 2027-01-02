@@ -15,6 +15,7 @@ mod gate;
 mod hub;
 mod pages;
 mod store;
+mod styles;
 
 use std::sync::Arc;
 

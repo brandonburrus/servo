@@ -60,14 +60,14 @@ function offeredTool(tool) {
   return { name, about, input, asks, reads, subtools: tools?.map(offeredTool) };
 }
 
-function offeredCanvas({ name, title, about, page, input, actions = {} }) {
+function offeredCanvas({ name, title, icon, about, page, input, actions = {} }) {
   const offered = Object.entries(actions).map(([action, { about, input, reads }]) => ({
     name: action,
     about,
     input,
     reads,
   }));
-  return { name, title: title ?? name, about, page, input, actions: offered };
+  return { name, title: title ?? name, icon, about, page, input, actions: offered };
 }
 
 export async function joinSession(plugin = {}) {

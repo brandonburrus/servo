@@ -46,7 +46,7 @@ describe.skipIf(!SERVO)("a chat", { timeout: 30_000 }, () => {
     const { desk, place, it } = await begun(world);
     expect([place.root, place.folder, desk.own.roots, desk.lists.groups]).toEqual([CHATS, null, [], []]);
     expect(it.cwd).toBe(`${world.home}/.servo/app/chats/${it.session}`);
-    expect([it.hasPanel, it.terminals, it.branchLabel]).toEqual([false, null, null]);
+    expect([it.isPanelOpen, it.panelTab, it.branchLabel]).toEqual([false, null, null]);
     it.showPanel(true, "Files");
     expect(it.isPanelOpen).toBe(false);
     expect(knownOf(desk).fresh).toMatchObject([{ root: CHATS, name: "Chats" }]);

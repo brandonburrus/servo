@@ -1,7 +1,7 @@
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import guides from "../design/guides.json";
 import { type Desk, PROJECTS } from "../model/desk";
-import { type Call, type CallKind, callOf } from "../model/calls";
+import { type Call, callOf } from "../model/calls";
 import type { Details } from "../model/manage";
 import type { Place } from "../model/place";
 import { lookOf } from "../model/pulls";
@@ -10,9 +10,10 @@ import { CHATS, nameOf, type Group, type Item, type Mark, SHOWN, SHOWN_IN_ALL, i
 import { useStore } from "../model/store";
 import { ago, told } from "../model/words";
 import { GAP, edgesOf } from "./below";
+import { CALLS, CallIcon } from "./CallIcon";
 import { CreateFrom } from "./CreateFrom";
 import { useHover } from "./HoverCard";
-import { Icon, type IconName, Line, SpaceIcon, Ui } from "./icons";
+import { Icon, Line, SpaceIcon, Ui } from "./icons";
 import { Lights } from "./Lights";
 import { isNaming, NameField } from "./NameField";
 import { MenuItem, RowMenu } from "./RowMenu";
@@ -28,10 +29,6 @@ export const MARKS: Record<Mark, [icon: ReactNode, words: string]> = {
   finished: [<Icon of="CHECK" />, "Finished"],
   failed: [<Icon of="CROSS" />, "Failed"],
   paused: [<Ui of="triangle-alert" size={14} color="var(--need)" />, "Paused"],
-};
-const CALLS: Record<CallKind, [icon: IconName, words: string]> = {
-  question: ["message-circle-question-mark", "Question"], plan: ["list-todo", "Plan"], permission: ["key-round", "Permission"],
-  warning: ["triangle-alert", "Warning"], error: ["circle-x", "Error"],
 };
 /** What a line of `--row` is higher by when it has a second line. */
 const SECOND = 17;
@@ -517,7 +514,7 @@ function Waiting({ item, group, y, where, desk, place, isChosen, grew, open, ope
         openMenu(event.clientX, event.clientY);
       }}
     >
-      <span className="wh"><Ui of={CALLS[kind][0]} /></span>
+      <span className="wh"><CallIcon of={kind} /></span>
       {rename ? (
         <div className="nmf"><NameField name={item.name} label="Name of the session" done={rename} /></div>
       ) : (

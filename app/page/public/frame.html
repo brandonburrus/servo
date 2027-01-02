@@ -7,7 +7,7 @@
 addEventListener("message", (event) => {
   const [port] = event.ports;
   if (event.source !== parent || !port) return;
-  const { html, saved, data, theme, isPlugin } = event.data;
+  const { html, styles, drawings, saved, data, theme, isPlugin } = event.data;
   const errors = [], log = [], waits = new Map();
   let calls = 0, isDrawn = false;
   const cut = (text, most) => (text.length > most ? `${text.slice(0, most)}…` : text);
@@ -91,6 +91,11 @@ addEventListener("message", (event) => {
       waits.delete(id);
       if (problem === undefined) wait?.done(result);
       else wait?.fail(new Error(problem));
+    } else if (it.drawn) {
+      const { id, svg, problem } = it.drawn;
+      const wait = waits.get(id);
+      waits.delete(id);
+      wait?.(svg, problem);
     } else if (it.theme) {
       themed(it.theme);
     } else if (it.look) {
@@ -99,7 +104,48 @@ addEventListener("message", (event) => {
   };
   const themed = (theme) => {
     // A page that knows only one of them keeps it.
-    if (/light-dark\(/.test(html)) document.documentElement.style.colorScheme = theme;
+    if (styles || /light-dark\(/.test(html)) document.documentElement.style.colorScheme = theme;
+  };
+
+  // A page that has Servo's styles has its diagrams drawn by the app, which answers with a picture that only draws.
+  const shown = new WeakMap(), wanted = new WeakMap(), drawn = new Map(Object.entries(drawings ?? {}));
+  const drawing = new Set();
+  const draws = (at) => {
+    if (at.firstChild && at.firstChild === shown.get(at) && at.childNodes.length === 1) return;
+    const text = at.textContent.trim();
+    if (!text || wanted.get(at) === text) return;
+    wanted.set(at, text);
+    const shows = (svg) => {
+      at.innerHTML = svg;
+      shown.set(at, at.firstChild);
+      at.style.removeProperty("visibility");
+      wanted.delete(at);
+    };
+    const known = drawn.get(text);
+    if (known) return shows(known);
+    // The one before it stays until this one is there, or else the text only keeps the place.
+    const { width } = at.getBoundingClientRect();
+    if (shown.has(at)) at.replaceChildren(shown.get(at));
+    else at.style.visibility = "hidden";
+    const id = (calls += 1);
+    const done = new Promise((ends) => waits.set(id, (svg, problem) => {
+      ends();
+      if (svg) drawn.set(text, svg);
+      // It can have another text by now, which has been asked for by itself.
+      if (wanted.get(at) !== text) return;
+      if (svg) return shows(svg);
+      shown.delete(at);
+      at.style.removeProperty("visibility");
+      at.textContent = text;
+      fails(`A diagram could not be drawn: ${problem}\n${text}`);
+    }));
+    drawing.add(done);
+    void done.then(() => drawing.delete(done));
+    port.postMessage({ draws: { id, text, width } });
+  };
+  const looks = () => {
+    const all = document.querySelectorAll("pre.mermaid");
+    if (all.length && getComputedStyle(document.documentElement).getPropertyValue("--servo").trim()) all.forEach(draws);
   };
 
   document.open();
@@ -120,16 +166,21 @@ addEventListener("message", (event) => {
   });
   addEventListener("load", () => {
     themed(theme);
-    setTimeout(() => {
+    looks();
+    setTimeout(async () => {
+      while (drawing.size) await Promise.all(drawing);
       isDrawn = true;
       port.postMessage({ drawn: errors });
     });
   });
   clears(document);
+  new MutationObserver(looks).observe(document, { childList: true, characterData: true, subtree: true });
   // The page of a plugin can have things done, and shows text from anywhere. So only the scripts that came with it
   // run, which have addresses by now, and none that is part of such a text.
   const first = isPlugin ? '<meta http-equiv="Content-Security-Policy" content="script-src blob:">' : "";
-  document.write(withAddresses.replace(/^(\s*<!doctype[^>]*>)?/i, (doctype) => doctype + first));
+  // Servo's styles go before all of the page, and need the rules that a doctype asks for.
+  const begins = (doctype = "") => (styles ? `${doctype || "<!doctype html>"}${first}<style>${styles}</style>` : doctype + first);
+  document.write(withAddresses.replace(/^((?:\s|<!--[^]*?-->)*<!doctype[^>]*>)?/i, (_, doctype) => begins(doctype)));
   document.close();
 }, { once: true });
 </script>

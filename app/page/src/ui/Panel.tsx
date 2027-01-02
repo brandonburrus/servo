@@ -1,6 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { type Conversation, LASTING, type Part, type Tab, canvasOf, canvasTab, tabOf, widgetOf } from "../model/conversation";
+import { type Conversation, type Part, type Tab, canvasOf, canvasTab, tabOf, widgetOf } from "../model/conversation";
 import type { Host } from "../model/host";
 import type { Place } from "../model/place";
 import { hasRoomForPanel, QUESTION, type Room, panelBeside, panelMost } from "../model/room";
@@ -8,12 +8,13 @@ import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { sentence } from "../model/words";
 import { Agents, liveCount } from "./Agents";
-import { CanvasPages, iconOf } from "./Canvas";
+import { CanvasIcons, CanvasTabIcon, CanvasPages } from "./Canvas";
 import { Changes } from "./Changes";
+import { EmptyPanel } from "./EmptyPanel";
 import { Files } from "./Files";
 import { FlowPanel } from "./FlowRun";
 import { DRAGGED, dragEdge } from "./grip";
-import { Icon, Line, Ui } from "./icons";
+import { Icon, Line } from "./icons";
 import { PlanTab } from "./PlanReview";
 import { Pulls } from "./Pulls";
 import { TabIcon } from "./TabIcon";
@@ -104,6 +105,8 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
     ...canvases.open.map((it) => ({ id: canvasTab(it.name), name: canvases.titleOf(it), icon: null, canvas: it })),
   ];
   const canvas = canvasOf(tab);
+  /** The canvas whose icon is being chosen. */
+  const [dressed, setDressed] = useState<string | null>(null);
   const widget = widgetOf(tab);
   const isRunning = useSyncExternalStore(terminals ? terminals.subscribe : nobody, () => !!terminals?.running.length);
   const count = liveCount(at);
@@ -192,12 +195,13 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
                 {/* Without a tab, its ground would stay as a dark spot. */}
                 {tabs.length > 0 && <Segments label="Show" className="segs tabs">
                   {tabs.map(({ id: it, name, icon, canvas: page }) => {
-                    const close = page ? () => canvases.closes(page.name) : icon && icon !== LASTING && (icon === "Plan" || !at.isChat) ? () => at.closeTab(icon) : null;
+                    const close = page ? () => canvases.closes(page.name) : icon ? () => at.closeTab(icon) : null;
                     const isNew = (it === "Browser" && at.hasNewBrowser) || (page && canvases.hasNews(page.name));
                     return (
                       <Fragment key={it}>
                         <button
                           type="button" title={name} className={`sg ${tab === it ? "on" : ""} ${isNew ? "isnew" : ""} ${close && tab === it ? "hasx" : ""}`} aria-pressed={tab === it}
+                          onContextMenu={(event) => page && (event.preventDefault(), setDressed(page.name))}
                           onAuxClick={(event) => event.button === 1 && close?.()}
                           onClick={() => {
                             // Once more, and it goes from one of them to the list.
@@ -205,7 +209,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
                             at.showPanel(true, it);
                           }}
                         >
-                          <span style={{ display: "flex", marginRight: 5 }}>{it === "Terminal" && isRunning ? <Runs name="Something runs in it" /> : page ? <Ui of={iconOf(page)} size={14} /> : <TabIcon of={icon} />}</span><span className="nm">{name}</span>
+                          <span style={{ display: "flex", marginRight: 5 }}>{it === "Terminal" && isRunning ? <Runs name="Something runs in it" /> : page ? <CanvasTabIcon of={page} change={tab === it ? () => setDressed(page.name) : null} /> : <TabIcon of={icon} />}</span><span className="nm">{name}</span>
                           {it === "Agents" && count > 0 && <span className="cnt" style={{ marginLeft: 6 }}>{count}</span>}
                         </button>
                         {close && tab === it && <button type="button" className="cvx" aria-label={`Close ${name}`} title="Close" onClick={close}><Icon of="X" /></button>}
@@ -213,7 +217,8 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
                     );
                   })}
                 </Segments>}
-                <TabMenu at={at} parts={at.closedTabs} />
+                {tabs.length > 0 && <TabMenu at={at} parts={at.closedTabs} />}
+                {dressed !== null && <CanvasIcons canvases={canvases} name={dressed} tab={() => top.current?.querySelectorAll(".tabs > .sg")[tabs.findIndex((it) => it.canvas?.name === dressed)]} close={() => setDressed(null)} />}
                 <span data-free style={{ flex: 1 }} data-tauri-drag-region />
                 {isWide && <Attached at={at} press={flipWide} />}
                 <button type="button" className={`ib ${isWide ? "on" : ""}`} aria-label={wideName} title={wideName} aria-pressed={isWide} data-wide onClick={flipWide} style={{ margin: "0 -6px 0 -4px" }}>
@@ -222,7 +227,8 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
                 <button type="button" className="ib" aria-label="Hide the side panel" title="Hide the side panel  ⌥⌘B" aria-pressed onClick={hide}><Icon of="PANEL" /></button>
               </div>
             </div>
-            {canvas !== null ? null
+            {tab === null ? <EmptyPanel at={at} host={host} isOpen={isOpen} leavesWide={() => isWide && flipWide()} />
+            : canvas !== null ? null
             : widget !== null ? <WidgetPage key={widget} at={at} name={widget} />
             : tab === "Files" ? <Files at={at} host={host} isOpen={isOpen} {...{ opensFormatted, showsIgnored, showIgnored }} />
             : tab === "Agents" ? <Agents at={at} place={place} isOpen={isOpen} leaveWide={() => isWide && flipWide()} />
