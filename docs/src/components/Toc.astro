@@ -17,7 +17,7 @@ const items = headings.filter((heading) => heading.depth === 2 || heading.depth 
 ---
 
 {items.length > 0 && variant === 'sidebar' && (
-  <nav class="docs-toc" id="docs-toc" aria-label="On this page" data-pagefind-ignore="all">
+  <nav class="docs-toc docs-toc--side" id="docs-toc" aria-label="On this page" data-pagefind-ignore="all">
     <p>On this page</p>
     <ul>
       {items.map((heading) => (
@@ -33,7 +33,7 @@ const items = headings.filter((heading) => heading.depth === 2 || heading.depth 
   <details class="docs-toc-inline" data-pagefind-ignore="all">
     <summary>
       <span>On this page</span>
-      <Icon name="chevron-down" size={15} class="docs-toc-inline-chevron" />
+      <Icon name="chevron-down" size={15} />
     </summary>
     <nav class="docs-toc" id="docs-toc-inline" aria-label="On this page">
       <ul>

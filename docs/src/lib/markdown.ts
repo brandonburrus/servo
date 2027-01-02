@@ -160,29 +160,50 @@ function textContent(node: Node): string {
   return (node.children ?? []).map(textContent).join('');
 }
 
-/** The words of a breaking entry's bold headline, without `Breaking:` and the period. */
-function breakingHeadline(item: Node): Node[] | null {
+/** The bold line that an entry of the release notes opens with. */
+function entryHeadline(item: Node): Node | null {
   let lead = item.children?.find((child) => child.type === 'element' || child.value?.trim());
   if (lead?.tagName === 'p') lead = lead.children?.[0];
-  if (lead?.tagName !== 'strong') return null;
+  return lead?.tagName === 'strong' ? lead : null;
+}
+
+/** Drops the period that ends a headline, which stands on a line of its own. */
+function dropPeriod(lead: Node) {
+  const last = lead.children?.at(-1);
+  if (last?.type === 'text') last.value = (last.value ?? '').replace(/\.$/, '');
+}
+
+/** The words of a breaking entry's headline, without `Breaking:`. */
+function breakingHeadline(lead: Node): Node[] | null {
   const [first, ...rest] = structuredClone(lead.children ?? []);
   if (first?.type !== 'text' || !/^Breaking:\s/.test(first.value ?? '')) return null;
   first.value = (first.value ?? '').replace(/^Breaking:\s+/, '').replace(/^\p{Ll}/u, (letter) => letter.toUpperCase());
-  const words = [first, ...rest].filter((node) => node.type !== 'text' || node.value !== '');
-  const last = words.at(-1);
-  if (last?.type === 'text') last.value = (last.value ?? '').replace(/\.$/, '');
-  return words;
+  return [first, ...rest].filter((node) => node.type !== 'text' || node.value !== '');
 }
 
-/** Lists a release's breaking entries above its first category, each linked to its entry. */
-function addUpgradeList(tree: Node, prefix: string) {
+/**
+ * Marks the entries that open with a bold line, and lists the breaking ones above the first
+ * category, each linked to its entry.
+ */
+function shapeReleaseNotes(tree: Node, prefix: string) {
   const links: Node[] = [];
   const visit = (node: Node) => {
     if (node.tagName === 'li') {
-      const headline = breakingHeadline(node);
-      if (headline) {
+      const lead = entryHeadline(node);
+      if (lead) {
+        dropPeriod(lead);
+        node.properties = { ...(node.properties ?? {}), class: 'changelog-item' };
+      }
+      const headline = lead && breakingHeadline(lead);
+      if (lead && headline) {
         const id = `${prefix}-breaking-${links.length + 1}`;
         node.properties = { ...(node.properties ?? {}), id };
+        const word = { type: 'text', value: 'Breaking.' };
+        lead.children = [
+          { type: 'element', tagName: 'span', properties: { class: 'changelog-breaking' }, children: [word] },
+          { type: 'text', value: ' ' },
+          ...structuredClone(headline),
+        ];
         links.push({
           type: 'element',
           tagName: 'li',
@@ -233,7 +254,7 @@ export function rehypeDocEnhance() {
       node.children?.forEach(ensureIds);
     };
     ensureIds(tree);
-    if (prefix) addUpgradeList(tree, prefix);
+    if (prefix) shapeReleaseNotes(tree, prefix);
 
     const walk = (node: Node) => {
       if (!node.children) return;

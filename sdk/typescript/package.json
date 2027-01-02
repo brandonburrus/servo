@@ -1,6 +1,6 @@
 {
   "name": "servo-agent-sdk",
-  "version": "0.36.0",
+  "version": "0.37.0",
   "description": "Build AI agents into your own program, with your functions as commands in a sandboxed shell",
   "keywords": ["servo", "agent", "agents", "sdk", "llm", "ai", "sandbox", "mcp"],
   "homepage": "https://getservo.dev/reference/programmatic-agents-typescript/",

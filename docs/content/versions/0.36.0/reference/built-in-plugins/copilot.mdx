@@ -1,0 +1,142 @@
+---
+title: Copilot
+description: "The copilot built-in plugin: GitHub Copilot's models and Copilot Fusion as a provider, through the Copilot CLI."
+order: 33
+---
+
+`copilot` makes GitHub Copilot a model provider, with Copilot Fusion as one of its
+models. It runs GitHub's own `copilot` program and asks it for each reply. The default
+build links the plugin. Setting `copilot.disabled: true` in user config removes it.
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": { "default": "copilot/fusion" },
+  "providers": { "copilot": { "preset": "copilot" } }
+}
+```
+
+## Contributions
+
+- The `copilot` provider API, which the
+  [`copilot` preset](/reference/configuration/models/#built-in-providers) uses.
+
+It adds no hooks, commands, slash commands, or prompt blocks.
+
+## The Copilot CLI
+
+The plugin needs the [Copilot CLI](https://github.com/github/copilot-cli) and does not
+install or update it. It runs the program that `COPILOT_CLI_PATH` names, which has to be
+an absolute path, or else the first `copilot` in an absolute folder on your `PATH`. Folders that commands in
+a session can write, such as the project, are skipped.
+
+The program starts with the first message to a Copilot model and ends when Servo does. An
+older or newer one that speaks another version of the protocol is refused with a message
+that says which of the two to update.
+
+## Signing in
+
+The plugin uses the account that `copilot login` signed in. To use a token instead, name the
+variable that holds a fine-grained GitHub token with the **Copilot Requests** permission:
+
+```jsonc
+{
+  "providers": {
+    "copilot": { "preset": "copilot", "api_key_env": "COPILOT_TOKEN" }
+  }
+}
+```
+
+## What Servo keeps to itself
+
+The Copilot CLI is an agent of its own, and Servo uses it only to reach the models:
+
+- The model gets Servo's system prompt and Servo's `bash` tool. The CLI's own tools,
+  instruction files, skills, MCP servers, memory, and compaction are off.
+- Servo runs every command, under your permission mode and sandbox, including one that a
+  step of Copilot Fusion asks for.
+- The conversation is stored in Servo's session. The CLI's working copy is in a temporary
+  folder that is removed when Servo ends.
+
+After a resume, a compaction, or a context edit, Servo gives the CLI the history again. That
+request reads nothing from the prompt cache, and the model's earlier thinking is left out.
+
+The session records what Servo asked the CLI for. It does not record the separate requests
+that the CLI made to each model.
+
+## Copilot Fusion
+
+`copilot/fusion` can use several models for one turn, such as one that drafts and another
+that checks the draft. The effort level selects the tier: `standard`, `high`, or `max`. With no
+level set, it is `standard`. Any other level is refused.
+
+When a turn starts, two lines say how Fusion goes about it and which models it picked:
+
+```text
+✦ Fusion is using Single: one solver will work on your request.
+
+✦ Fusion picked GPT-5.5
+```
+
+With more than one model, the second line says what each is for. These lines are for you and
+are not part of the conversation the model reads.
+
+Servo shows each step and its model as thinking. The reply is the answer that Fusion
+settled on, and the row that closes the turn names the models it used, such as
+`Fusion used Opus 5.6 and GPT-5.5`. From four models on, it names two and counts the
+rest.
+
+On `copilot/auto`, where Copilot picks the model, the row says `Auto used` and its name.
+Token counts are those of the main conversation, so they leave out what the other steps
+read and wrote.
+
+Servo also asks a model for a title for each new session, and for summaries. On Fusion
+those are `standard` turns of their own. To spend less on them, set
+[`model.summarizer`](/reference/configuration/models/#model) to a small Copilot model.
+
+## Cost
+
+Copilot says how many AI credits a reply used, those of every Fusion step included, and
+Servo counts that as its cost at one US cent per credit. A price in your config does not
+change it.
+
+A `cost` limit stops a turn on a model with no known price before its first request. Fusion has
+none, so state one to use it with a limit. The amount can be `0`, because the credits are what
+counts:
+
+```jsonc
+{
+  "providers": {
+    "copilot": {
+      "preset": "copilot",
+      "models": {
+        "fusion": { "pricing": { "input_per_mtok": 0, "output_per_mtok": 0 } }
+      }
+    }
+  }
+}
+```
+
+Servo learns the credits with the reply, so the limit takes effect after the reply that
+crosses it.
+
+## Settings
+
+The plugin has no settings. The host-owned `copilot.disabled` key turns it off; see
+[Configuration](/reference/configuration/). The provider entry takes no `headers`, no
+`extra_body`, and no other `base_url`.
+
+## Errors
+
+| Message | What to do |
+|---|---|
+| `the GitHub Copilot CLI is not installed` | Install it, then run `copilot login` |
+| `GitHub Copilot is not signed in` | Run `copilot login`, or name a token in `api_key_env` |
+| `GitHub Copilot CLI <version> is too old for Servo` | Run `copilot update` |
+| `GitHub Copilot CLI <version> is newer than this version of Servo can use` | Update Servo, or install an earlier Copilot CLI |
+| A status of 403 | Check at [github.com/settings/copilot](https://github.com/settings/copilot) that your plan or organization allows the model |
+
+## Related
+
+- [Setting up a model provider](/docs/setup-provider/)
+- [Choosing a model](/docs/use/models/)
+- [Harness Built-ins](/reference/built-in-plugins/)

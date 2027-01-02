@@ -333,6 +333,13 @@ impl Tips {
         self.known.insert(name);
     }
 
+    /// Whether `name` is heard of for the first time, and remember it.
+    pub(crate) fn is_new(&mut self, name: &str) -> bool {
+        let is_new = !self.known.contains(name);
+        self.learn(name.to_owned());
+        is_new
+    }
+
     /// The key of `action` was pressed, so a tip about it says nothing new.
     pub(crate) fn pressed(&mut self, action: KeyAction) {
         let about = |tip: &Tip| parts(tip.says).contains(&Part::Key(action));
