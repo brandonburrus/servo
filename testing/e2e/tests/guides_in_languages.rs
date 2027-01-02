@@ -4,7 +4,7 @@
 #![cfg(unix)]
 
 use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
 use serde_json::Value;
@@ -451,13 +451,7 @@ fn in_python_readme() -> Vec<Example> {
     ]
 }
 
-/// The guide or the README at `path` in the repository.
-fn document(path: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(path)
-}
-
+/// Run `examples`, which are those of the guide or the README at `path`.
 fn typescript_works(path: &str, examples: &[Example]) {
     let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/typescript");
     let sdk = sdk.canonicalize().expect("it is there");
@@ -486,7 +480,7 @@ fn typescript_works(path: &str, examples: &[Example]) {
         "include": ["*.ts"]}"#;
     std::fs::write(place.join("tsconfig.json"), options).expect("written");
 
-    let found = examples_of(&document(path), "ts");
+    let found = examples_of(Path::new(path), "ts");
     write_all(&found, examples, place, "ts");
     let mut tsc = Command::new(packages.join(".bin/tsc"));
     let checked = tsc.current_dir(place).output().expect("tsc runs");
@@ -499,7 +493,7 @@ fn typescript_works(path: &str, examples: &[Example]) {
 }
 
 fn python_works(path: &str, examples: &[Example]) {
-    let found = examples_of(&document(path), "python");
+    let found = examples_of(Path::new(path), "python");
     let place = tempfile::tempdir().expect("a folder");
     write_all(&found, examples, place.path(), "py");
     let runner = Path::new(env!("CARGO_MANIFEST_DIR")).join("agents/guide/run.py");
@@ -512,14 +506,33 @@ fn python_works(path: &str, examples: &[Example]) {
 
 #[test]
 fn every_example_for_typescript_works() {
-    let guide = "docs/content/latest/reference/programmatic-agents-typescript.mdx";
-    typescript_works(guide, &in_typescript());
-    typescript_works("sdk/typescript/README.md", &in_typescript_readme());
+    typescript_works(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/content/latest/reference/programmatic-agents-typescript.mdx"
+        ),
+        &in_typescript(),
+    );
+    typescript_works(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../sdk/typescript/README.md"
+        ),
+        &in_typescript_readme(),
+    );
 }
 
 #[test]
 fn every_example_for_python_works() {
-    let guide = "docs/content/latest/reference/programmatic-agents-python.mdx";
-    python_works(guide, &in_python());
-    python_works("sdk/python/README.md", &in_python_readme());
+    python_works(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/content/latest/reference/programmatic-agents-python.mdx"
+        ),
+        &in_python(),
+    );
+    python_works(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../sdk/python/README.md"),
+        &in_python_readme(),
+    );
 }
