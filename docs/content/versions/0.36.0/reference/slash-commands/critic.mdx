@@ -1,0 +1,95 @@
+---
+title: /critic
+description: "Have a read-only agent on another company's model look for problems in the last answer and in the changes of the session."
+order: 37
+---
+
+`/critic` starts a read-only [agent](/docs/use/agents/) that looks for problems in what
+your session just did. It runs on a model of another company, which tends to make other
+mistakes than the one you work with. It comes from the
+[agents plugin](/reference/built-in-plugins/agents/), and only you can start it.
+
+```text
+/critic [what to look at]
+```
+
+Without words the critic looks at the last answer and at the changes of the session. Name
+something else to have it look at that:
+
+<Prompt>
+  /critic the plan in PLAN.md
+</Prompt>
+
+With no words, no answer, and no change, `/critic` says that there is nothing to look at.
+
+## What happens
+
+1. The critic works in the background, like any agent. You can go on, and
+   [`/agents`](/reference/slash-commands/agents/) shows how it stands.
+2. Its answer arrives in your conversation when it ends.
+3. Your session's model is told to check each point and to say which ones it agrees with.
+4. For changes to files, the model is told to ask what to fix, with the points it agrees
+   with already selected. For a plan or an answer, it says what it would change and asks in words.
+
+The model is told to change nothing before you answer.
+
+## Choose its model
+
+The first `/critic` asks which model to use. It lists up to three models of each other
+[provider](/reference/slash-commands/provider/) that is set up, under the name of the
+company, and says which company would get your code. Two more choices follow: the model of
+your session, and setting up another provider, which comes back to the list.
+
+When no other provider is set up, `/critic` offers to set one up or to use the model of your
+session.
+
+Servo saves the answer once the critic has started, and doesn't ask again. To use another
+model, change `critic_model` in your own config, or remove it to be asked again:
+
+```jsonc title="~/.servo/config.json"
+{
+  "agents": { "critic_model": "openai/gpt-6.2-sol" }
+}
+```
+
+A project cannot set it.
+
+## What the critic gets
+
+| It gets | Limit |
+|---|---|
+| The words after `/critic` | None |
+| Your messages of this session | The newest 32 KB, and 8 KB of each |
+| The last answer | 32 KB |
+| The changes of the session, or the uncommitted ones when Servo has no record of the session's | 64 KB of changed lines. The rest of the files are named. |
+
+It can read the project. It does not get the rest of the conversation, which would bring
+the same assumptions along. The values of known secrets are taken out first.
+
+The critic makes at most 20 model requests. It cannot write to the project or start agents
+of its own.
+
+## Your own critic
+
+A [definition file](/reference/built-in-plugins/agents/#definition-files) of yours with the
+name `critic`, such as `~/.servo/agents/critic.md`, takes the place of the built-in one. Its
+instructions, model, and limits apply, and with a model in it `/critic` never asks for one. It
+stays read-only. A project's definition with that name is an ordinary agent, and
+`/critic` does not use it.
+
+## When it does not start
+
+| What you see | What to do |
+|---|---|
+| Nothing enforces read-only agents here | The critic needs a sandbox that keeps it from writing, which the `macos` and `linux` [executors](/reference/built-in-plugins/sandbox/) are. `agents.allow_unenforced_read_only` starts it without one. |
+| A limit needs the budgeting plugin | Turn the [budgeting plugin](/reference/built-in-plugins/budgeting/) on, which holds the critic to its requests. |
+| The provider is set up, and `/critic` has to be run again | A turn was running, and a new provider takes effect when it ends. |
+
+With `agents.max_depth: 0` there is no `/critic`.
+
+## Related
+
+- [Agents](/docs/use/agents/)
+- [`/agents`](/reference/slash-commands/agents/)
+- [Agents plugin](/reference/built-in-plugins/agents/)
+- [Slash commands](/reference/slash-commands/)

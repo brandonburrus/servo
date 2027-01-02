@@ -138,7 +138,11 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **A workspace can leave the sidebar** with `Remove from Sidebar` in its context menu. Nothing of it is deleted, and opening the folder brings it back.
 - **Its right edge drags**, from 200 to 480 points wide, as long as the conversation keeps its room. The width stays for the next start, and a double click goes back to the usual 272.
 - **The conversation slides with it** when it opens or closes, and with the side panel too, in line with the message field. It is laid out once before it moves, so a long one slides as evenly.
-- **At the top are the button for a new session**, a pen on a square, and under it a field that opens [the search](#search-everything).
+- **At the top are the button for a new session**, a pen on a square, and under it a field that searches the sidebar.
+- **The search leaves what fits as the owner types**: each session with every word in its name or in that of its project, the cards at the top included, and each project that is called so. What is folded
+  is open meanwhile. `Return` opens the first, `↓` goes to the list, and `Esc` or the `×` empties the field. It stays until then, but not for the next start. What was said, files, and commands are found with [`⌘K`](#search-everything).
+- **At the bottom are `Settings` and, across from them, one button, `⋮`, by owner decision.** Its menu has `Automations`, `Workflows`, `Memory`, `Reflection`, and `Usage`. `Settings` always has its row. Under the pointer each has a pin, which gives it a row over `Settings` and takes it out of the menu. The same place on that row puts it back. At first nothing is pinned. The order is always that of the menu, and once all are pinned there is no button.
+  What waits is a quiet number at each, drawn alike for all. While automations that need the owner are in the menu, their number stands beside the `⋮` too, by owner decision. The app keeps what is pinned.
 - **The button for a new session opens a menu**: `New Session` (`⌘N`), `New Project…` (`⇧⌘N`), and `Open Folder…` (`⌘O`). It is the same while the sidebar is hidden.
   The `+` of a workspace starts a session there at once. A new session never opens the panel when it was closed.
 - **A double click on a session's name changes it in place**, here and in the toolbar, with `Return` and `Esc` as above. The first click opens the session at once.
@@ -337,7 +341,7 @@ own shortcuts. Each new session shows the next one, and a setting turns them off
 
 ### Automations
 
-A row over `Settings` in the sidebar opens the page, with an amber number when some [automations](automations.md) need the owner. The rows at the bottom of the sidebar are as wide as those of the list and answer the pointer as they do.
+The [menu at the bottom of the sidebar](#the-sidebar) opens the page, with a number when some [automations](automations.md) need the owner. The rows that are pinned there are as wide as those of the list and answer the pointer as they do.
 
 - **The list** has what all of them cost today, and the automations in three groups: `Needs you`, `On`, and `Off`. A row says when it runs, in which workspace, and what it did last. It has a switch, or `Look at it` for one that is no longer what the owner approved.
 - **The page of one** has its task or workflow, its scripts, its last runs, and beside them the facts that `/automation` shows. `Run now` asks first when a limit of the day is reached. `Test it` says what its checks find, and starts nothing.
@@ -348,7 +352,7 @@ A row over `Settings` in the sidebar opens the page, with an amber number when s
 
 ### Workflows
 
-The row below opens the [workflows](workflows.md), by the folder that they are in. The page of one has its steps as a diagram, and below it what each step does, or its file. `Start…` asks for its inputs and its project, and starts it in a new session.
+The same menu opens the [workflows](workflows.md), by the folder that they are in. The page of one has its steps as a diagram, and below it what each step does, or its file. `Start…` asks for its inputs and its project, and starts it in a new session.
 
 While one runs, its line in the conversation is a card with a bar for each step. The tab `Workflow` of the [panel](#the-panel) has the diagram over every step, with the chosen one in full. In the narrow panel the steps that run for each entry are drawn once, and a click on a step chooses the entry that is there now. In the whole window the diagram has a row for each entry. Lines, frames, and finished steps are gray, and a step at work has a border in the accent color. A step that failed can run again or be skipped there, and the run can be stopped, continued, and saved. `Save` asks whether it is for this project or only for the owner. In a chat, which has no project, it is for the owner.
 
@@ -364,7 +368,7 @@ While it works, a button with its name and how far it is stands over the message
 
 ### Memory, reflection, and usage
 
-A button across from `Settings` opens a menu with three pages that are needed less often, each with the number of what waits for the owner. `/memory`, `/reflect`, and `/usage`, `⌘K`, and the line over the message field open them too. Each is about all projects in the sidebar.
+The [menu at the bottom of the sidebar](#the-sidebar) has these three pages too, the first two with the number of what waits for the owner. `/memory`, `/reflect`, and `/usage`, `⌘K`, and the line over the message field open them too. Each is about all projects in the sidebar.
 
 - **Memory** has what waits for the owner's yes, then the [memories](memory.md) of each project and those for every project. One opens in its place, to edit, mark, move, or remove it, and its text is drawn as Markdown that keeps its lines. A search looks in all their words.
 - **Usage** has the cost by model and by day, for one project or all, and for a span of days.
@@ -380,7 +384,7 @@ A button across from `Settings` opens a menu with three pages that are needed le
 
 ### Search everything
 
-`⌘K`, or the field at the top of the sidebar, opens a field over the window that finds sessions, files of
+`⌘K` opens a field over the window that finds sessions, files of
 the workspace in view, commands, and settings. With nothing typed it lists the sessions that call the
 owner, in the order of their cards and with what each is about, its project, and [its sign](#the-sidebar), and those used last. From three letters on it also finds what was said in a session, and a match shows its line and
 opens the session there, with the field of `⌘F` open on the longest word that was typed. `Return` never takes a result of what stood in the field before. The arrows and
@@ -560,6 +564,9 @@ How these pages work:
 - **`@`, `#`, and `/` complete** files and agents, pull requests and issues, and commands and skills, also before the session has begun. The list slides up from behind the field, whose outline stays as it is, and has an icon and a
   description for each command. `Tab` completes, `Return` runs what is chosen, and `Esc` closes the list. A command that Servo has under another name, or that a plugin adds, is there too.
   Skills, workflows, and MCP prompts come after the commands, each under a heading of their own and with the icon that the docs give them.
+  Before its first session is open, a folder offers what its files and the owner's have: skills, workflows, and agents, with Claude Code and Codex. MCP prompts and what Agent Plugins add come
+  with the session. Agents stand above files. The field marks an agent and a skill with their icon and a name for reading, as the sent message does, an agent in the
+  color that it has in the terminal.
 - **Every slash command works**, one at a time in a session. One that asks the model something or starts work is [in the message](#commands-in-the-conversation). What one shows is a dialog over the window: a list with search and buttons, a form, or text. An answer of one
   short line stands above the field instead, until it is closed or the next message. A command that can't run gives its line back to the field. `/help`, `/copy`, `/new`, `/sessions`,
   `/detach`, `/quit`, and `/changelog` act on the app. `/model`, `/effort`, `/branch`, and
@@ -568,7 +575,7 @@ How these pages work:
   `/inspect` the [inspector](#the-inspector). `/cost` opens [the cost](#cost-and-budget), `/undo`
   [its dialog](#undo), `/fork` and `/fork take` [theirs](#forks), and `/btw` a [side question](#a-side-question). `/theme` and `/keybinds` say that they are the terminal's.
 - **A line that begins with `!` runs in the shell**, in the session's folder, and the model gets the output. The field says `Shell` in the place of `+`, and the command
-  stands in the conversation in a box with its output.
+  stands in the conversation in one card with its output, over a line. Output over 240 points high scrolls in the box. It starts at its end, and follows what comes until the owner scrolls up. What the sandbox refused is one line above the output, which opens to the text that the model reads.
 - **`+` opens a menu** with what can begin or join a message: a file or an image, a mention, a skill, a shell command, and a side question.
 - **A reply has a button that copies it.**
 - **When a backup model answers**, a line above the field names both models, with a button that tries the first one again.
@@ -610,18 +617,21 @@ How these pages work:
 A slash command that asks the model something or starts work stays in the owner's message as it was typed, and copying the message gives that line. The model reads what the command made of it.
 A command that opens a menu or a page, or sets something, leaves no message, and neither does `/btw`.
 
-**What starts something is a card**, in a color of its own, with the command as its title. What was typed after the command stands in it apart, so it begins with a capital unless it begins with a name such as `src/limit.rs`.
+**What starts something is a card** on the ground of every other message, with what it began as its title, over a line. Its icon has the color of its kind, and that of an agent the accent color. Nothing else has one but the green and red of what passed, was met, or changed. The title is for reading: `/goal` is `Goal`, and `/review-the-pr` is `Workflow: Review the PR`, with the capitals that short forms such as PR and E2E have. The command itself shows when the pointer rests on the title, and copying the message copies it as it was typed. What was typed after the command stands in it apart, so it begins with a capital unless it begins with a name such as `src/limit.rs`.
 
-| Command | Color and icon | What the card has |
+| Command | Icon | What the card has |
 |---|---|---|
-| `/widgets new` | Pink, the widget | The words, in a dashed frame. Once the owner turned the widget on, the frame closes, the widget's line stands in it, and `On` opens the widgets in the settings |
-| `/critic` | Orange, an eye | The model that reads, and what was asked. Without words, what it reads: the last answer, and how many files changed |
-| `/handoff` | Teal, an arrow | What was typed, and `Goes on in` with the new session, which it opens. It stands in the earlier session, where the work was handed off |
-| `/goal` | Green, the goal | The goal, the check, and how it stands: the turns, the cost, and a bar for the limit that is nearer. It changes as the work goes on, up to `Met` |
-| `/auto-merge` | Purple, a merge | The pull request, which it opens, what is looked after, and who merges |
-| A workflow | Indigo, the workflow | How many steps it has, and its inputs. Only its icon has the color: the name of a workflow is plain everywhere in the app |
+| `/widgets new` | The widget | The words, in a dashed frame. Once the owner turned the widget on, the frame closes, the widget's line stands in it, and `On` opens the widgets in the settings |
+| `/critic` | An eye | The model that reads, and what was asked. Without words, what it reads: the last answer, and how many files changed |
+| `/handoff` | An arrow | What was typed, and `Goes on in` with the new session, which it opens. It stands in the earlier session, where the work was handed off |
+| `/goal` | The goal | The goal, the check, and how it stands: the turns, the cost, and a bar for the limit that is nearer. It changes as the work goes on, up to `Met` |
+| `/auto-merge` | A merge | The pull request, which it opens, what is looked after, and who merges |
+| A workflow | The workflow | How many steps it has, and its inputs |
+| `/agents start` | A robot | `Agent: Tester`, and what it is to do |
 
-**Any other command is a normal message that begins with it**, in the accent color and with an icon: a skill, a prompt of an MCP server, `/agents start`, and what a plugin adds. A message that waits as `Next` begins with its command too.
+**A skill is marked where it stands**, by a name for reading such as `Deploy Docs`, with its icon and in the accent color, and so are an agent after an `@` and a prompt of an MCP server at the start. The name as it was typed shows when the pointer rests on it, and is what is copied. [Servo loads every skill that a message names](sessions.md#names-in-a-message), and a later `/` that begins a word offers them. What was pasted names no skill, and what follows another command belongs to that command.
+
+**Any other command is a normal message that begins with it**, in the accent color and with an icon, such as what a plugin adds. A message that waits as `Next` begins with its command too.
 
 What the cards say comes from [`command` on the message](rpc.md#the-conversation-as-blocks). The terminal doesn't draw it.
 
@@ -904,7 +914,7 @@ with `1 of 3` when more wait. The row under the field, with the model and the mo
   their path. The arrows go through them, `Return` opens one, and with `⌘` its tab stays. `Esc` brings the tree back. Hidden files are found too, and gitignored ones while they are shown.
 - **`⌘F` finds text in the file**, also in a formatted one and in the shown lines of a change, with the bar of the [conversation](#the-conversation) over the top right of the text. `Return` and `⌘G` go down, and with `⇧` up. The text
   stays where it is, with room over it to scroll its first lines out from under the bar. The search stays for the next file and begins there at the first place. In the whole window `⌘F` is always for the file.
-- **`⌘F` opens the search of what is under the pointer**: `Find a file` over the tree, the file, the conversation, the field over the window that finds sessions over the sidebar, and the field of
+- **`⌘F` opens the search of what is under the pointer**: `Find a file` over the tree, the file, the conversation, the search of the sidebar, and the field of
   the page with all sessions there. Over anything else it follows where the owner clicked or typed last, or that they just opened a file from a message. A dialog and the inspector have it to themselves.
 - **Several files can be open at once, each in a tab** over the tree and the text. A click in the tree opens a file in a slanted tab, which the next click takes over. A double
   click, there or on the tab, and typing keep it. A file that is open already comes into view in its own tab, as far down as it was left. `×` or a middle click closes a tab, and
@@ -1253,7 +1263,7 @@ For [the limits on what sessions take](storage.md):
 
 `/changelog`, a search, and the settings open a window with every version up to the one in use, the newest first,
 and [its entries](surfaces.md) by headline under what is new, changed, and fixed. A breaking change is marked. A search
-goes through every version. After an update `What's new` stands beside `Settings` in the sidebar until it was opened. Nothing opens
+goes through every version. After an update `What's new` stands at the bottom of the sidebar until it was opened. Nothing opens
 by itself.
 
 ## Outside the window

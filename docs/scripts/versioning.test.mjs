@@ -10,6 +10,7 @@ import {
   breadcrumbs,
   candidatesOf,
   changelogAnchor,
+  changelogNav,
   compareVersions,
   docsRsAvailable,
   docsRsUrl,
@@ -494,7 +495,11 @@ test('breaking entries are listed above the first category and link to their ent
   assert.equal(links[1].children[0].value, '`paste` is gone');
   assert.equal(entry.properties.id, 'v0-9-0-breaking-1');
   assert.equal(other.properties.id, undefined);
-  assert.equal(entry.children[0].children[0].value, 'Breaking: new keys in ');
+  const [word, space, ...headline] = entry.children[0].children;
+  assert.deepEqual([word.properties.class, word.children[0].value, space.value], ['changelog-breaking', 'Breaking.', ' ']);
+  assert.equal(headline[0].value, 'New keys in ');
+  assert.equal(other.properties.class, 'changelog-item');
+  assert.equal(other.children[0].children[0].value, 'A new command');
 });
 
 test('a release without breaking entries, or a page that is not a release, gets no list', () => {
@@ -505,6 +510,22 @@ test('a release without breaking entries, or a page that is not a release, gets 
   const page = tree('Breaking: a word.');
   rehypeDocEnhance()(page, { path: 'content/latest/start/install.mdx' });
   assert.equal(page.children.length, 2);
+});
+
+test('the changelog sidebar lists stable releases by month, newest first', () => {
+  const groups = changelogNav([
+    { version: '0.9.0', date: '2026-12-31' },
+    { version: '0.10.0', date: '2027-01-01' },
+    { version: '0.11.0-rc.1', date: '2027-01-02' },
+    { version: '0.8.0', date: '2026-12-01' },
+  ]);
+  assert.deepEqual(
+    groups.map(({ label, items }) => [label, items.map(({ title, note, href }) => [title, note, href])]),
+    [
+      ['January 2027', [['0.10.0', 'Jan 1', '/changelog/0.10.0/']]],
+      ['December 2026', [['0.9.0', 'Dec 31', '/changelog/0.9.0/'], ['0.8.0', 'Dec 1', '/changelog/0.8.0/']]],
+    ],
+  );
 });
 
 test('changelog headings are prefixed and demoted so release headings stay unique', () => {

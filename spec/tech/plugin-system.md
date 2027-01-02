@@ -1258,8 +1258,8 @@ pub trait SessionDriver: SessionOps {
     /// Have a config that was just changed apply, when the running work ends at the latest;
     /// its permissions from the next command. Defaults to an error.
     async fn apply_config(&self) -> Result<ConfigApplied>;
-    /// An in-memory copy of the session as it has committed, for a question that must
-    /// leave nothing behind (`/btw`). Defaults to an error.
+    /// An in-memory copy of the session as it has committed, for a question that stays
+    /// out of the conversation (`/btw`). Defaults to an error.
     async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>>;
     /// Run `command` for the person, outside any turn; returns its `shell_<n>` id once it
     /// has started. Refused while a turn runs. Defaults to an error.

@@ -113,7 +113,28 @@ impl Seen {
     }
 
     fn path(&self) -> String {
-        self.rows()[1].trim_matches(['│', ' ']).to_owned()
+        let edge = self.rows()[0].clone();
+        let (path, _) = edge.split_once(" ─").expect("an edge");
+        let path = path.trim_start_matches(['╭', ' ']);
+        path.split(" · ").next().unwrap_or(path).to_owned()
+    }
+
+    /// The names that lead to the row the person is on.
+    fn on(&self) -> Vec<&str> {
+        let topics = &self.screen.topics;
+        match self.screen.place() {
+            None => vec![&self.screen.topic().name],
+            Some(Place::Sign(topic, sign)) => vec![&topics[topic].name, SIGNS[sign].sign],
+            Some(Place::Item(topic, item, subs)) => {
+                let names = (0..=subs.len()).map(|upto| {
+                    let item = below(&topics[topic].items[item], &subs[..upto]);
+                    item.name.as_str()
+                });
+                std::iter::once(topics[topic].name.as_str())
+                    .chain(names)
+                    .collect()
+            }
+        }
     }
 
     /// The names a search found, in order.
@@ -138,7 +159,7 @@ fn it_opens_on_the_topics_with_the_commands_of_the_first_beside_them() {
     let seen = Seen::wide();
     let text = seen.text();
 
-    assert_eq!(seen.path(), "Help › Sessions");
+    assert_eq!(seen.on(), ["Sessions"]);
     let names: Vec<&str> = seen
         .screen
         .topics
@@ -223,7 +244,7 @@ fn no_topic_is_listed_twice() {
     // It is the command, with what the entry says of it, and its steps are there once.
     seen.look_for("/fix");
     let text = seen.text();
-    assert_eq!(seen.path(), "Help › Workflows › /fix");
+    assert_eq!(seen.on(), ["Workflows", "/fix"]);
     assert!(text.contains("/fix goal"), "{text}");
     assert!(text.contains("From") && text.contains("project"), "{text}");
     assert_eq!(text.matches("The steps").count(), 1, "{text}");
@@ -253,7 +274,7 @@ fn memory_has_a_topic_of_its_own() {
 fn enter_goes_into_a_topic_and_then_writes_the_command() {
     let mut seen = Seen::wide();
     seen.go(&[DOWN, DOWN, ENTER]);
-    assert_eq!(seen.path(), "Help › Files and git › /undo");
+    assert_eq!(seen.on(), ["Files and git", "/undo"]);
     let text = seen.text();
     assert!(
         text.contains("Files git ignores are never touched"),
@@ -271,10 +292,10 @@ fn enter_goes_into_a_topic_and_then_writes_the_command() {
 fn esc_goes_back_a_level_at_a_time() {
     let mut seen = Seen::wide();
     seen.go(&[ENTER, ESC]);
-    assert_eq!(seen.path(), "Help › Sessions");
+    assert_eq!(seen.on(), ["Sessions"]);
     assert_eq!(seen.press(ESC), Outcome::Close);
     seen.go(&[KeyCode::Right, KeyCode::Left]);
-    assert_eq!(seen.path(), "Help › Sessions");
+    assert_eq!(seen.on(), ["Sessions"]);
     let key = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
     seen.go(&[ENTER]);
     let left = seen.screen.key(&Keymap::default(), &key);
@@ -286,7 +307,7 @@ fn an_agent_shows_how_it_is_set_up_and_starts_in_the_prompt() {
     let mut seen = Seen::wide();
     seen.look_for("reviewer");
     let text = seen.text();
-    assert_eq!(seen.path(), "Help › Agents › reviewer");
+    assert_eq!(seen.on(), ["Agents", "reviewer"]);
     assert!(text.contains("the same as your session"), "{text}");
     assert!(text.contains("Instructions ───"), "{text}");
     assert!(text.contains("Read the diff first."), "{text}");
@@ -318,7 +339,7 @@ fn a_search_puts_names_before_summaries_and_finds_subcommands_and_aliases() {
 fn a_subcommand_that_was_found_leads_with_its_own_help() {
     let mut seen = Seen::wide();
     seen.look_for("remove a");
-    assert_eq!(seen.path(), "Help › Files and git › /worktree › rm");
+    assert_eq!(seen.on(), ["Files and git", "/worktree", "/worktree rm"]);
     let text = seen.text();
     let own = text.find("/worktree rm [name]").expect("its usage");
     let all = text
@@ -337,7 +358,7 @@ fn a_search_lists_everything_until_something_is_typed() {
     seen.look_for("");
     assert_eq!(seen.found().len(), 7 + 1 + 6, "but no subcommands");
     assert!(seen.text().contains("14 found"), "{}", seen.text());
-    assert_eq!(seen.caret, Some((4, 3)));
+    assert_eq!(seen.caret, Some((4, 1)));
     seen.look_for("");
     assert_eq!(
         seen.found()[0],
@@ -345,11 +366,7 @@ fn a_search_lists_everything_until_something_is_typed() {
         "a slash is looked for like any character"
     );
     seen.go(&[KeyCode::Backspace, KeyCode::Backspace]);
-    assert_eq!(
-        seen.path(),
-        "Help › Sessions",
-        "nothing is left to take back"
-    );
+    assert_eq!(seen.on(), ["Sessions"], "nothing is left to take back");
 }
 
 #[test]
@@ -414,10 +431,10 @@ fn a_section_with_nothing_in_it_says_how_to_begin() {
     let mut seen = Seen::of(vec![docs().remove(0)], 130, 30);
     seen.go(&[KeyCode::End]);
     let text = seen.text();
-    assert_eq!(seen.path(), "Help › Skills");
+    assert_eq!(seen.on(), ["Skills"]);
     assert!(text.contains("You have none yet."), "{text}");
     seen.go(&[ENTER]);
-    assert_eq!(seen.path(), "Help › Skills", "there is nothing to go into");
+    assert_eq!(seen.path(), "Help", "there is nothing to go into");
 
     let mut seen = Seen::of(vec![docs().remove(0)], 80, 24);
     assert!(seen.text().contains("None yet"), "{}", seen.text());
@@ -453,7 +470,7 @@ fn a_list_longer_than_the_screen_follows_the_row() {
     });
     let mut seen = Seen::of(many.collect(), 130, 14);
     seen.go(&[KeyCode::End, ENTER, KeyCode::End]);
-    assert_eq!(seen.path(), "Help › Skills › /skill-39");
+    assert_eq!(seen.on(), ["Skills", "/skill-39"]);
     assert!(seen.text().contains("│ /skill-39"), "{}", seen.text());
     seen.go(&[KeyCode::Home]);
     assert!(seen.text().contains("│ /skill-0 "), "{}", seen.text());
@@ -523,20 +540,19 @@ fn a_click_selects_a_topic_then_opens_it() {
         clicked
     };
     assert_eq!(clicks(&mut seen, "Files and git"), Clicked::Moved);
-    assert!(seen.path().starts_with("Help › Files and git"));
+    assert_eq!(seen.on(), ["Files and git"]);
     let (x, y) = crate::app::clicking::tests::place(&seen.rows(), "Background work");
     let again = seen.screen.click(x, y - 1);
     assert_eq!(again, Clicked::code(KeyCode::Enter));
     seen.go(&[KeyCode::Enter]);
-    let path = seen.path();
-    assert!(path.starts_with("Help › Files and git › "), "{path}");
-    assert_eq!(clicks(&mut seen, "Help"), Clicked::Moved);
     assert_eq!(seen.path(), "Help › Files and git");
+    assert_eq!(clicks(&mut seen, "Help"), Clicked::Moved);
+    assert_eq!(seen.path(), "Help");
+    assert_eq!(seen.on(), ["Files and git"]);
     // What is beside the topic is in it.
     clicks(&mut seen, "Sessions");
     clicks(&mut seen, "/sessions");
-    let path = seen.path();
-    assert!(path.ends_with("› /sessions"), "{path}");
+    assert_eq!(seen.on(), ["Sessions", "/sessions"]);
 }
 
 /// Another program stands under a heading of its own, which no key or click lands on.
@@ -571,7 +587,7 @@ fn a_group_is_below_the_others_of_its_topic() {
     let shown = &seen.terminal.backend().buffer()[(x, y)];
     assert_eq!(Some(shown.fg), palette().style(Role::Codex).fg);
     click(&mut seen, "Your own Codex");
-    assert_eq!(seen.path(), "Help › Agents › codex");
+    assert_eq!(seen.on(), ["Agents", "codex"]);
     // Inside the topic it is the same list.
     assert!(row(&seen, "External Agents") > row(&seen, "reviewer"));
 

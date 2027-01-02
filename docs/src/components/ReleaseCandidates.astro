@@ -1,27 +1,16 @@
 ---
 import type { Release } from '../lib/versioning';
-import { changelogAnchor, releaseNotesHref } from '../lib/versioning';
+import { releaseNotesHref } from '../lib/versioning';
 
 interface Props {
   label: string;
   candidates: Release[];
-  /** Keeps links to `/changelog/#v<candidate>` working on the changelog page. */
-  anchors?: boolean;
 }
 
-const { label, candidates, anchors = false } = Astro.props;
+const { label, candidates } = Astro.props;
 ---
 
 <p class="changelog-candidates">
   <span>{label}</span>
-  {candidates.map(({ version }) => (
-    <a
-      class="changelog-chip"
-      id={anchors ? changelogAnchor(version) : undefined}
-      href={releaseNotesHref(version)}
-      aria-label={`Release candidate ${version}`}
-    >
-      {version.slice(version.indexOf('-') + 1)}
-    </a>
-  ))}
+  {candidates.map(({ version }) => <a href={releaseNotesHref(version)}>{version}</a>)}
 </p>

@@ -15,6 +15,8 @@ const APP: Record<string, string[]> = {
 };
 /** What they are when `app` doesn't say it: what the terminal has for the same. */
 const ROLES: Record<string, string> = { text: "prose", quiet: "dim", accent: "accent", link: "steer", warn: "warn", bad: "alert", good: "github_open" };
+/** What names an agent, in the color of the terminal. */
+const AGENTS: Record<string, string> = { agent: "--agent", claude_code: "--claude", codex: "--codex" };
 const CODE: Record<string, string> = {
   keyword: "--kk", string: "--ks", type: "--kt", function: "--kf", variable: "--kv", comment: "--kc", constant: "--kn", delimiter: "--kp", special: "--kx", preproc: "--kq", error: "--ke",
 };
@@ -62,6 +64,7 @@ export function colorsOf(theme: Servo.ThemeColors): Colors {
     own.button_text ??= wantsWhite(button) ? "#ffffff" : "#000000";
     all["--btnh"] = mix(button, 90, text);
   }
+  for (const [role, at] of Object.entries(AGENTS)) if (theme.roles?.[role]) all[at] = theme.roles[role];
   for (const [name, color] of Object.entries(own)) for (const at of APP[name] ?? []) all[at] = color;
   for (const [name, at, or] of [["added", "--add", own.good], ["removed", "--del", own.bad]] as const)
     if (own[name] ?? or) all[at] = mix((own[name] ?? or)!, 16, "transparent");

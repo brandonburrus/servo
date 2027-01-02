@@ -127,6 +127,8 @@ mod others;
 pub use others::*;
 mod past;
 pub use past::*;
+mod passage;
+pub use passage::*;
 pub mod paths;
 pub use paths::*;
 mod permissions;

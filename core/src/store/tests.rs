@@ -3603,6 +3603,10 @@ const RECORDED_LOGS: &[(&str, &[u8])] = &[
         "0.36.0",
         include_bytes!("../../tests/fixtures/logs/0.36.0.jsonl"),
     ),
+    (
+        "0.37.0",
+        include_bytes!("../../tests/fixtures/logs/0.37.0.jsonl"),
+    ),
 ];
 
 /// Seed a session directory with a release's log and the one blob its
@@ -4744,6 +4748,45 @@ fn a_fork_copies_the_saved_output_of_a_persons_command() {
         fs::read_to_string(&copy).expect("the copy"),
         "everything the command printed"
     );
+}
+
+/// What Servo's own requests said goes along, and one whose text was not kept is no reason to
+/// refuse the fork.
+#[test]
+fn a_fork_copies_what_servos_own_requests_said() {
+    let (_home, store) = store();
+    let (source, from_dir) = forkable(&store);
+    let log = from_dir.join(EVENTS_FILE);
+    let text = fs::read_to_string(&log).expect("the source log");
+    // Two of its records become such requests, which keeps the numbers as they are.
+    let mut made = 0;
+    let lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            let mut event: serde_json::Value = serde_json::from_str(line).expect("JSON");
+            if made < 2 && event["type"] == "model.changed" {
+                made += 1;
+                event = serde_json::json!({"v": event["v"], "seq": event["seq"], "ts": event["ts"],
+                    "type": "model.side_request", "req_id": format!("side_{made}"),
+                    "purpose": "title", "provider": "p", "model": "m", "finish_reason": "stop",
+                    "usage": {"input_tokens": 1, "output_tokens": 1}, "latency_ms": 1});
+            }
+            event.to_string()
+        })
+        .collect();
+    assert!(made > 0, "{text}");
+    fs::write(&log, lines.join("\n") + "\n").expect("the new log");
+    let plain = store.fork(&source, Some(1)).expect("a fork without it");
+    let requests = |id: &SessionId| store.dir(id).expect("a folder").join("requests");
+    assert!(!requests(&plain.id).exists());
+
+    fs::create_dir(from_dir.join("requests")).expect("a folder");
+    fs::write(from_dir.join("requests/side_1.json"), "{}").expect("written");
+    fs::write(from_dir.join("requests/side_9.json"), "{}").expect("one of a later turn");
+    let forked = store.fork(&source, Some(1)).expect("a fork");
+    let copied = fs::read_dir(requests(&forked.id)).expect("the copies");
+    let copied: Vec<_> = copied.map(|file| file.unwrap().file_name()).collect();
+    assert_eq!(copied, ["side_1.json"]);
 }
 
 /// A source that lost the file its result cites cannot be copied whole, for a

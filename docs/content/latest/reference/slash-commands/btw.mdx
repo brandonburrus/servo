@@ -1,13 +1,14 @@
 ---
 title: /btw
-description: "Ask the model a side question about the conversation, answered in a sidebar that leaves no trace."
+description: "Ask the model a side question about the conversation, answered in a sidebar and kept out of the conversation."
 order: 34
 ---
 
 `/btw` asks the model one question about the conversation so far and shows the
 answer in a sidebar at the right of the terminal. The question and the answer
 are never added to the conversation: the model does not see them on its next
-turn, and the session log does not hold them.
+turn. Servo keeps them in the session's folder, where
+[`/inspect`](/reference/slash-commands/inspect/) shows them.
 
 It comes from the [btw plugin](/reference/built-in-plugins/btw/) and exists only
 while that plugin is enabled. With `btw.disabled: true`, `/btw` is an unknown
@@ -72,7 +73,7 @@ You can go on working while the model thinks. The bottom row says
 `/btw is still thinking`, and then `/btw has your answer` or
 `/btw could not answer`. Type `/btw` to open it.
 
-Servo keeps the last question in the terminal's memory only. It is gone once you
+`/btw` opens only the last question, which the terminal keeps in memory. That is gone once you
 ask another, change sessions, or leave the terminal.
 
 ## What the model can do
@@ -89,7 +90,10 @@ text.
 ## What is recorded
 
 - The question and the answer are not in the transcript or the session log, and
-  a resumed session does not show them.
+  a resumed session does not show them in the conversation.
+- They are saved without secrets in the session's folder, as
+  [`requests/<req_id>.json`](/reference/session-files/), and
+  [`/inspect`](/reference/slash-commands/inspect/) shows them. Deleting the session deletes them.
 - The session log gets the model, the tokens, and the time of each request, so
   [`/cost`](/reference/slash-commands/cost/) and [`/usage`](/reference/slash-commands/usage/)
   include it. A question you stop is recorded with

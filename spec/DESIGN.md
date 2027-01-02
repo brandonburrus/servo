@@ -634,6 +634,13 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 [The keys](tech/surfaces.md#transcript-cursor) are the `browse` context of the keymap.
 
+### Selected text
+
+What the mouse selects has a third of `ACCENT` laid over its ground, as what was just copied
+has, and only under its words: not the margin, the mark at the left, or a frame. With 16
+colors or `NO_COLOR` the colors are turned around. It stays until the next key or press.
+[How it is selected](tech/surfaces.md#mouse).
+
 ### Your turn
 
 - **Shape:** the full width — one cell of band, then `◆` and the words. The mark
@@ -1292,6 +1299,7 @@ A [plan](tech/plans.md#the-review) that waits for the owner takes the whole scre
 
 - **The tabs are on top**: the plan, its tasks, and each file. The one in view is in `ACCENT`, with a `DIM` note such as the number of tasks.
 - **Tasks have their marks**: `○` `✓` `…` `✗` `–`. A line of characters joins a task to the next, a bent one to those below it, and a frame holds tasks that can be done in any order. The words of one that is done are `DIM` and struck through. Reasons are `DIM` below the task, and numbers aren't shown.
+- **The title is said once.** It is on the first row, in bold, so the text begins with what follows its heading. The number of tasks is on their tab, so no row over the tasks repeats it. A title too long for the first row keeps the heading.
 - **A line in the transcript about a task** begins with `Task:` in the color of its mark.
 - **A dim line** divides the tasks from the text, which has the look of a [reply](#markdown).
 - **The notes box** is always at the bottom, with the frame of the prompt field. `Enter` turns it into the answers, with the notes below them. No answer is marked while there are notes.
@@ -1523,16 +1531,16 @@ the line already ran once and was stopped at a guarded file.
 
 - **The `/keybinds` box over the same band**, `╭ Diff · 3 files · +5 -2 ─╮`, with `still running` in
   `ACCENT` after the totals while the last turn runs. What the screen has to say, such as
-  `Files changed since you opened this  Ctrl+R shows them`, is a row under the breadcrumbs.
-- **Breadcrumbs first**: `Diff › Last turn › shop/totals.py › change 1 of 1`, `DIM` with the last
-  part in `PROSE`, over a rule. An agent's own copy is one more part.
+  `Files changed since you opened this  Ctrl+R shows them`, is the first row.
+- **An open file puts the [path](#a-page-to-look-through) on the edge**: `╭ Diff › Last turn › shop/totals.py › change 1 of 1 ─╮`.
+  An agent's own copy is one more part. The list has no path, for the tab in use names the view.
 - **The views on one row**, the open one in `PROSE` and the others `DIM`, and under them one `DIM`
   sentence with what is compared.
 - **The files by folder**, each folder a `FAINT` heading with a blank row before it. A row is the
   status letter (`A`, `M`, `D`, `R`), the name, and the counts at the right. `A` is `USER`, `D` is `ALERT`,
   and the others `DIM`. The row under the cursor has the selected fill.
-- **The file beside the list** from 110 columns up, behind a `FAINT` rule. It begins with the path and
-  its counts, then `Changed by` in `FAINT` with the command's description in `ACCENT` and the time.
+- **The file beside the list** from 110 columns up, behind a `FAINT` rule. It begins with the file's path, which
+  an open file has on the edge instead, and its counts, then `Changed by` in `FAINT` with the command's description in `ACCENT` and the time.
 - **A line** has its number in `FAINT`, its sign, and its code. A removed line has the old number,
   and an added one the new. Added and kept lines have syntax colors, and removed ones are `DIM`, so
   what is there now reads first.
@@ -1553,12 +1561,12 @@ the line already ran once and was stopped at a guarded file.
   file. `s Send 2` is before the last while there are comments. While one is written it is
   `Enter Save`, `Esc Cancel`.
 - **It steps aside for nothing but the question before leaving.** A question that waits behind it is one row
-  in `WARN` under the breadcrumbs, `? Servo asks: <what>  Close this screen to answer`.
+  in `WARN` on top, `? Servo asks: <what>  Close this screen to answer`.
 
 ### The cost screen
 
 - **The frame of the diff screen**, `╭ Cost · $1.84 of $5.00 · still running ─╮`. The amount is `DIM`, and `WARN`
-  when it is `Unknown` or from 80% of the limit. Breadcrumbs, a rule, the row for a question that
+  when it is `Unknown` or from 80% of the limit. The path on the edge, the row for a question that
   waits, and the views on one row are the same.
 - **The list** begins with `≡ Whole session` in `ACCENT`, set apart by a blank row. An agent is `◇` in `PASTE`,
   two cells further in than the one that started it, the session itself `●` in `ACCENT`, and a message
@@ -1576,7 +1584,7 @@ the line already ran once and was stopped at a guarded file.
 
 - **The frame of the cost screen**, `╭ Usage · $27.90 ─╮`, with the scopes in place of the views. The amount is `WARN` when
   a price is missing, as `Unknown` or `At least $27.90`. Under the scopes a `DIM` row says what is counted, and at its right
-  the period or the number of messages. Inside a model or a day the breadcrumbs name it and the scopes are gone.
+  the period or the number of messages. Inside a model or a day the edge names it, `╭ Usage › All sessions › Sonnet 5 · $24.50 ─╮`, and the scopes are gone.
 - **The table** has the width of the screen. The names of its columns are `FAINT`, figures `DIM`, and the cost `PROSE`, or
   `WARN` with `Unknown` or a `+`. `≡ Total` is first in `ACCENT`, set apart by a blank row. Under 62 columns the
   tokens and the share from the cache are left out, and under 96 `From cache` is `Cached`.
@@ -1622,7 +1630,7 @@ at the size of the band, so the two read as one kind of object.
   (down to four), and only then the last again. A cut cell ends in `…`. A row with
   fewer cells than headings leaves the rest blank, and an extra cell is not drawn.
 - **A detail is text, and the heading says whose.** Opening a row replaces the
-  table with the row's detail, and the top edge reads `<title> · <first cell>`.
+  table with the row's detail, and the top edge reads `<title> › <first cell>`.
   An eager detail is already in hand; a lazy one is built only when its row is
   opened and held while it stays open, then dropped on back or close. The opened
   row is empty until its text is there, which `Esc` does not wait for. `Esc`
@@ -1656,10 +1664,14 @@ at the size of the band, so the two read as one kind of object.
 `/inspect` and `/changelog` are a list with what is behind the chosen row beside it. It is the
 page's box and its rules hold here, with these of its own:
 
-- **The path is the first line:** `Session › Fix the build › Run tests › Records`, in `DIM`
-  with the last part bold. A message and a step give way when it does not fit, down to 12
-  cells. What a person went into is never cut. Each part is a way back.
-- **The views are on a line under it**, each with its count, the one in use bold and
+- **A title is said once.** The top edge has it, and no row of the box repeats it. What is
+  behind a row is headed by its name only beside the list, where the edge does not have it. The
+  row under the cursor is not in the path, for the list marks it.
+- **The path is on the top edge**, from the first thing a person goes into:
+  `╭ Inspect › Fix the build › Run tests › Records ─╮`, in `DIM` with the last part in `PROSE`.
+  A message and a step give way when it does not fit, down to 12 cells. What a person went
+  into is never cut. Each part is a way back.
+- **The views are on the first line**, each with its count, the one in use bold and
   underlined. A search stands at the end of that line in the steer tone, and what it found
   is reversed in the `WARN` tone.
 - **A search goes to the next row that says it**, and leaving one goes back to the row that
@@ -1687,7 +1699,7 @@ page's box and its rules hold here, with these of its own:
 - **A heading in the details is never in the ink of what it heads.** It is bold in the steer
   tone, and a `FAINT` `─` rule goes from its end to the edge, so it stays a heading without
   colour. What a row is called and the type of a record have the same form, with their time
-  after the rule. A heading that tells how something came out keeps the tone of that.
+  after the rule. Where the edge has the name, the time stands there without a rule. A heading that tells how something came out keeps the tone of that.
 - **Details read from the top down:** headings, fields with their names in one `FAINT`
   column, a bar for a share of time, and a link in the accent.
 - **Markdown in the details is drawn as a reply is**, so inline code is in the accent.
@@ -1717,7 +1729,7 @@ page's box and its rules hold here, with these of its own:
   press opens them and the next one acts, so nothing is changed unread.
 - **A choice about one row is a small list** under that row, or over it at the foot of the screen.
 - **A question is a box over the page.** One step of several has the whole page, with the path to
-  it on the first line, and `Esc` goes back one step.
+  it on the top edge, and `Esc` goes back one step.
 - **What was typed before a question was drawn answers nothing.**
 - **An answer that is refused stays in the field**, with the reason in the `ALERT` tone under it until
   the next key.
@@ -1729,11 +1741,11 @@ page's box and its rules hold here, with these of its own:
 
 ### Help screen
 
-- **`/help` alone is a screen** in the `/keybinds` box over the same band, `╭─╮` with no
-  title. It lists and explains; it runs nothing.
-- **The first row says where the person is**: `Help › Files and git › /worktree`, with ` › `
-  in `FAINT`, the last part bold in `PROSE`, and the ones before it in `DIM`. A `FAINT` rule
-  runs under it.
+- **`/help` alone is a screen** in the `/keybinds` box over the same band, `╭ Help ─╮`.
+  It lists and explains; it runs nothing.
+- **The top edge says where the person is** once they go into a topic: `╭ Help › Files and git ─╮`, and
+  `/worktree` after it where a command has the whole box,
+  with ` › ` in `FAINT`, the last part in `PROSE`, and the ones before it in `DIM`.
 - **Topics beside their commands.** The topics have 24 cells on the left: Sessions,
   Conversation, Model, Files and git, Background work, Permissions, Setup, and Other for a
   command that names none. After a blank row come what the person set up: Agents, then any
@@ -1753,7 +1765,7 @@ page's box and its rules hold here, with these of its own:
   when it takes arguments. A line that was there already stays, after it. Nothing is
   sent. An agent writes `/agents start --agent <name> `.
 - **`/` searches everything**: commands, subcommands, other names, agents, skills, and the three
-  signs. What is typed follows a `/` in `STEER` under the path. A name that starts with it comes
+  signs. What is typed follows a `/` in `STEER` on the first row. A name that starts with it comes
   first, then a name or another name that has it, then a summary, then the rest of the help. What
   matched is reversed in `WARN`, in the list and in the help beside it. The bottom edge counts
   them (`4 found`) in `FAINT`.

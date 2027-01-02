@@ -534,7 +534,14 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                     return Ok(Over::Left);
                 }
                 let done = match event {
-                    Input::Key(key) => Some(pressed(shared, key)),
+                    Input::Key(key) => {
+                        let action = pressed(shared, key);
+                        // Nothing is open yet that a press too many could lose.
+                        Some(match shared.app().is_about_to_leave() {
+                            true => Action::Quit,
+                            false => action,
+                        })
+                    }
                     Input::Mouse(mouse) => shared.app().mouse(&mouse),
                     Input::Paste(text) => {
                         shared.app().paste(&text);

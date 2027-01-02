@@ -2,8 +2,9 @@
 # has `servo` in it: scripts/python-packages.py.
 [project]
 name = "servo-agent-sdk"
-version = "0.36.0"
+version = "0.37.0"
 description = "Build AI agents into your own program, with your functions as commands in a sandboxed shell"
+keywords = ["servo", "agent", "agents", "sdk", "llm", "ai", "sandbox", "mcp"]
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT AND FSL-1.1-MIT"
@@ -12,8 +13,10 @@ authors = [{ name = "Brandon Burrus" }]
 classifiers = ["Operating System :: MacOS", "Operating System :: POSIX :: Linux", "Typing :: Typed"]
 
 [project.urls]
+Changelog = "https://getservo.dev/changelog/"
 Documentation = "https://getservo.dev/reference/programmatic-agents-python/"
 Homepage = "https://getservo.dev/"
+Issues = "https://github.com/brandonburrus/servo/issues"
 Repository = "https://github.com/brandonburrus/servo"
 
 [build-system]

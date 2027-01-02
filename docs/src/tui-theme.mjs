@@ -1,25 +1,25 @@
 import { readdirSync } from 'node:fs';
 
 // Syntax palette derived from the terminal UI (`plugins/tui/src/neonchalk.rs`).
-// Dark hues are the raw neonchalk palette. Light hues are clamped against the
-// cool docs code surface, which stands in for the TUI's warm paper here.
+// Dark hues are the neonchalk palette, with the darkest lifted until they read well on
+// the docs' code surface. Light hues are clamped against the light one.
 
-const LIGHT_BACKGROUND = '#edf1f6';
+const LIGHT_BACKGROUND = '#f8f2e4';
 const PAPER = LIGHT_BACKGROUND;
 const TARGET_CONTRAST = 4.6;
 
-const DARK_BACKGROUND = '#171d26';
-const DARK_BAND = '#191f28';
-const DARK_SELECTED = '#1c3032';
-const DARK_PROSE = '#e7ecf3';
-const DARK_DIM = '#a3adbc';
-const DARK_RULE = '#2a333f';
+const DARK_BACKGROUND = '#1d1f22';
+const DARK_BAND = '#1d1f22';
+const DARK_SELECTED = '#323438';
+const DARK_PROSE = '#e6e8ea';
+const DARK_DIM = '#a2a5a9';
+const DARK_RULE = '#2a2c30';
 
-const LIGHT_BAND = '#e5e9f0';
-const LIGHT_SELECTED = '#dce8e7';
-const LIGHT_PROSE = '#1c2430';
-const LIGHT_DIM = '#566173';
-const LIGHT_RULE = '#d3dae4';
+const LIGHT_BAND = '#f8f2e4';
+const LIGHT_SELECTED = '#e9e0cd';
+const LIGHT_PROSE = '#26221b';
+const LIGHT_DIM = '#655e52';
+const LIGHT_RULE = '#eee6d5';
 
 function toLinear(channel) {
   const value = channel / 255;
@@ -57,17 +57,17 @@ function srgbChannel(linear) {
 }
 
 const DARK_HUES = {
-  keyword: '#da0caa',
-  string: '#e8212f',
+  keyword: '#e03fb5',
+  string: '#f0565b',
   function: '#02a7ff',
   variable: '#82cb4d',
   comment: '#41b645',
   delimiter: '#dddddd',
   type: '#49c0b6',
-  constant: '#7264ce',
+  constant: '#8f83dd',
   regex: '#49c0b6',
-  special: '#364ded',
-  preproc: '#757575',
+  special: '#7d8bf5',
+  preproc: '#a2a5a9',
   error: '#ff5050',
   title: '#70b950',
   normal: '#e8e8e8',

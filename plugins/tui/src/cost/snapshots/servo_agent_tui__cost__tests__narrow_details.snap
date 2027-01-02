@@ -3,10 +3,8 @@ source: plugins/tui/src/cost/tests.rs
 expression: surface.narrow()
 ---
  ~/src/shop
- ╭ Cost · $1.00 of $5.00 ─────────────────────────────────────────────────────╮
- │ Cost › By agent › Agent money types                                        │
- │ ────────────────────────────────────────────────────────────────────────── │
- │ money types                                                        $0.1200 │
+ ╭ Cost › By agent › Agent money types ───────────────────────────────────────╮
+ │ $0.1200                                                                    │
  │ Find every place that rounds money                                         │
  │ $0.1800 with the agent it started                                          │
  │                                                                            │
@@ -23,6 +21,8 @@ expression: surface.narrow()
  │ Tokens                                                                     │
  │ In            40.0k, 75% from cache                                        │
  │ Out           1.2k                                                         │
- ╰──────────────────────────────────────────────────────────────── 1–17 of 21 ╯
+ │ Cache saved   $0.0600                                                      │
+ │                                                                            │
+ ╰──────────────────────────────────────────────────────────────── 1–19 of 21 ╯
 
  a/model                              Enter Steps in /inspect  Esc Back to list

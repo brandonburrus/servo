@@ -67,8 +67,11 @@ Sessions from older versions of Servo don't have the reason, and the step says s
 A session that [`/handoff`](/reference/slash-commands/handoff/) started, or that handed its work on,
 names the other session under `Whole session`.
 
-Servo's own requests, such as `/btw`, are listed with their model, tokens, and
-cost. Their text is not in the log.
+Servo also sends requests of its own, such as the one that names the session or the
+questions you ask with `/btw`. Each is listed by what it did, such as `Named the session`, with
+what the model was sent, how it was told to answer, its answer, and the cost. A long
+text starts folded: click it to open it. What a compaction sent is with the compaction. Sessions
+from older versions of Servo don't have the text, and the step says so.
 
 A request that was cut off, by you or because the reply broke off, has
 [an estimate](/reference/commands/usage/#requests-that-were-cut-off) of its tokens and cost, and

@@ -16,10 +16,10 @@ use crate::cost::{PRICING, one_line, tokens};
 use crate::list::{self, cells, fit};
 use crate::palette_style::PaletteStyle;
 use crate::panes::{
-    Around, DOT, Drawn, ROOMY, Spans, asked, cleared, counted, left_edge, row_of, sides, tabs,
-    text, trail, window,
+    self, Around, DOT, Drawn, ROOMY, Spans, asked, cleared, counted, left_edge, row_of, sides,
+    tabs, text, window,
 };
-use crate::picker;
+use crate::trail::{self, EDGES, Part, Trail};
 
 /// The columns from which each column of the table has the space around it, and those from
 /// which it says how many tokens there were.
@@ -63,8 +63,8 @@ pub(crate) fn draw(
     let room = (area.height as usize).saturating_sub(rows.len() + 2);
     let (body, range) = page.body(room);
     rows.extend(body);
-    let mut drawn = vec![page.title(width, around)];
     screen.clicks.clear();
+    let mut drawn = vec![page.title(area, around)];
     drawn.extend(rows.into_iter().enumerate().map(|(at, row)| {
         let place = Rect {
             x: area.x + 1,
@@ -113,9 +113,8 @@ impl Page<'_> {
     }
 
     /// The top edge: what everything that is shown cost.
-    fn title(&self, width: usize, around: &Around<'_>) -> Line<'static> {
-        let name = Span::styled("Usage", self.palette.style(Role::Prose));
-        let mut spans = vec![Span::raw(" "), name];
+    fn title(&self, area: Rect, around: &Around<'_>) -> Line<'static> {
+        let mut spans = Vec::new();
         if let Some(facts) = &self.facts {
             let sum = self.sum(facts, &Place::Total);
             let role = Self::cost_role(&sum, Role::Dim);
@@ -128,23 +127,14 @@ impl Page<'_> {
             spans.push(self.dim(DOT));
             spans.push(Span::styled("still running", running));
         }
-        spans.push(Span::raw(" "));
-        let used: usize = spans.iter().map(Span::width).sum();
-        if used + 2 > width {
-            spans.truncate(2);
-            spans.push(Span::raw(" "));
-        }
-        picker::seam('╭', '╮', spans, Vec::new(), width, self.palette)
+        let path = self.path(usize::from(area.width) - EDGES);
+        let clicks = &self.screen.clicks;
+        panes::top(area, &path, spans, Vec::new(), clicks, self.palette)
     }
 
     /// The rows over the table: where the person is, the scopes, and what is counted.
     fn head(&self, around: &Around<'_>, roomy: bool) -> Vec<Drawn> {
-        let mut rows = vec![self.crumbs()];
-        if roomy {
-            let rule = "─".repeat(self.width);
-            let rule = Span::styled(rule, self.palette.style(Role::Faint));
-            rows.push(Drawn::plain(vec![rule]));
-        }
+        let mut rows = Vec::new();
         if let Some(asks) = around.asks {
             rows.push(asked(asks, self.width, self.palette));
         }
@@ -163,15 +153,15 @@ impl Page<'_> {
         rows
     }
 
-    /// Where the person is, down to the row that was gone into.
-    fn crumbs(&self) -> Drawn {
-        let mut parts = vec!["Usage".to_owned(), self.screen.scope.name().to_owned()];
+    /// The path to where the person is. The scopes have a row of their own until a row of the
+    /// table was gone into.
+    fn path(&self, room: usize) -> Trail {
+        let mut parts = vec![Part::new("Usage")];
         if let Some(inside) = &self.screen.inside {
-            let used: usize = parts.iter().map(|part| cells(part) + 3).sum();
-            let room = self.width.saturating_sub(used).max(1);
-            parts.push(fit(&self.named(inside), room));
+            parts.push(Part::new(self.screen.scope.name()));
+            parts.push(Part::new(self.named(inside)));
         }
-        trail(parts, self.palette)
+        trail::trail(parts, room, self.palette)
     }
 
     /// Which sessions are counted, and how much of them.

@@ -1676,6 +1676,10 @@ impl AgentAsk {
     }
 }
 
+/// How long a second press of the key that leaves is taken for one: as long as the line that
+/// asks for it stands.
+const AGAIN: Duration = Duration::from_secs(3);
+
 /// Which way a notch of the wheel turns, `true` for down, or `None` for any other
 /// mouse report.
 pub(crate) fn notch(event: &MouseEvent) -> Option<bool> {
@@ -1734,6 +1738,11 @@ pub(crate) struct App {
     pub(crate) pointer: Option<(u16, u16)>,
     /// What it is over that takes a click.
     pub(crate) hover: Option<hovering::Hover>,
+    /// Where the button of the mouse went down.
+    pub(crate) pressed: Option<crate::selecting::Pressed>,
+    pub(crate) selection: Option<crate::selecting::Selection>,
+    /// When the key that leaves was pressed, which a second press confirms.
+    leaves_since: Option<Instant>,
     /// Where the person was when they last went to another window.
     pub(crate) since: Option<crate::since::Since>,
     /// The lights around the prompt.
@@ -2009,6 +2018,9 @@ impl App {
             flash: None,
             pointer: None,
             hover: None,
+            pressed: None,
+            selection: None,
+            leaves_since: None,
             since: None,
             lights: Default::default(),
             pace: Default::default(),
@@ -2532,6 +2544,7 @@ impl App {
         changed |= self.lights_go();
         changed |= self.flash_goes();
         changed |= self.hovers();
+        changed |= self.scrolls_selecting();
         changed |= self.proof.came();
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
         let runs = self.background_jobs + self.live_agents > 0 || self.workflow.is_some();
@@ -2660,6 +2673,7 @@ impl App {
         self.answer_top = settled.answer_top;
         self.dirty = self.blocks.end();
         self.touched.clear();
+        self.settles_selection(settled.selected);
     }
 
     /// What has the keyboard.
@@ -2817,7 +2831,7 @@ impl App {
 
     /// Follow the newest row again, dropping the frozen transcript and the count
     /// of what arrived behind it.
-    fn resume(&mut self) {
+    pub(crate) fn resume(&mut self) {
         self.scrolls(false);
         self.follow = true;
         self.frozen = None;
@@ -2834,7 +2848,7 @@ impl App {
     /// transcript's height: asking for a row past the end lands on the end, and
     /// landing there is what starts the view following again. Says whether there is
     /// something to draw.
-    fn scroll_by(&mut self, up: bool, rows: usize) -> bool {
+    pub(crate) fn scroll_by(&mut self, up: bool, rows: usize) -> bool {
         if rows == 0 {
             return false;
         }
@@ -3968,6 +3982,9 @@ impl App {
         if key.kind != KeyEventKind::Release {
             self.aside_note = None;
             self.lights.typed();
+            let stays = matches!(key.code, KeyCode::Modifier(_))
+                || self.keymap.focus(&key) == Some(KeyAction::Interrupt);
+            self.leaves_since.take_if(|_| !stays);
         }
         // Typing, moving the cursor, and paging change no block, so the transcript
         // the view keeps stays good: only the handlers that change one say so.
@@ -5083,15 +5100,21 @@ impl App {
     /// What ctrl-c does, which depends on what is happening.
     ///
     /// A busy session is interrupted, a line with text in it goes to the history, and
-    /// otherwise the person asked to leave, which `/quit` is the other way to say:
-    /// what is still going behind an idle prompt is asked about there.
+    /// otherwise a second press soon after leaves, since the first may have been one too
+    /// many for a line. `/quit` is the other way to say it: what is still going behind an
+    /// idle prompt is asked about there.
     pub(crate) fn interrupt(&mut self) -> Action {
         if self.status.busy() {
             self.status = Status::Stopping;
             return Action::Interrupt;
         }
         if self.input.is_empty() {
-            return Action::Quit;
+            if self.is_about_to_leave() {
+                return Action::Quit;
+            }
+            self.leaves_since = Some(Instant::now());
+            self.say("Press Ctrl+C again to quit".to_owned());
+            return Action::None;
         }
         // The walk that put a prompt in the line goes with it: a draft left behind would
         // come back on the next Down, and Up would recall from a place in the history this
@@ -5100,6 +5123,12 @@ impl App {
         self.history.reset();
         self.recall(&dropped);
         Action::None
+    }
+
+    /// Whether the key that leaves was pressed a moment ago.
+    pub(crate) fn is_about_to_leave(&self) -> bool {
+        self.leaves_since
+            .is_some_and(|since| since.elapsed() < AGAIN)
     }
 
     /// Close every block that is open, which is what escape does.

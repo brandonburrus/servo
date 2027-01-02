@@ -1,7 +1,10 @@
 import { expect, test } from "vitest";
 import { click, isLevel, isUnder, open, page, texts, until } from "./screens";
 
-const foot = (name: string) => click(".at-foot button", name);
+const foot = async (name: string) => {
+  await click(".rf-grid");
+  await click(".rf-pages .opt", name);
+};
 /** Open the page of `name` from the list that the foot of the sidebar leads to. */
 const own = async (list: string, name: string) => {
   await open("scene=thought");
@@ -141,6 +144,8 @@ test("a long question of a workflow, and a run that its owner ends at it", async
   await until("its lines stand apart", () => document.querySelectorAll(".qlong [role=listitem]").length === 6);
   expect(await texts(".ask .choice")).toEqual(["All", "Some", "None", "Stop"]);
   expect((await texts(".ask")).join()).toContain("Asked by the workflow Roadmap Drift.");
+  // The buttons under the message stand over the card of the run and not on its edge.
+  expect(await page.run(() => document.querySelector(".fl-card")!.getBoundingClientRect().top - document.querySelector(".mact")!.getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(2);
   await page.run(() => document.querySelector<HTMLTextAreaElement>(".ask .qcom")!.focus());
   await page.type("The first two");
   await isLevel("a long question of a workflow");

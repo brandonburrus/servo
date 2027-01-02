@@ -25,16 +25,20 @@ export function Pane({ most, isCommand = false, followsEnd = false, label, child
   const own = useRef<HTMLDivElement>(null);
   const knob = useRef<HTMLElement>(null);
   const isAtEnd = useRef(true);
-  const see = () => {
+  const lastTop = useRef(0);
+  const see = (isTurned = false) => {
     const it = own.current!;
+    // Whoever scrolls it up leaves the end, and it is not taken back there.
+    if (isTurned && it.scrollTop < lastTop.current - 1) isAtEnd.current = false;
     const length = isCommand ? 44 : 28;
     // Not for a line or two.
     const isTall = it.firstElementChild!.scrollHeight > most + (isCommand ? 0 : 40);
     it.style.maxHeight = isTall ? `${most}px` : "none";
     if (followsEnd && isAtEnd.current && isTall) it.scrollTop = it.scrollHeight;
+    lastTop.current = it.scrollTop;
     const isMore = isTall && it.scrollTop + it.clientHeight < it.scrollHeight - 4;
     isAtEnd.current = !isMore;
-    it.style.setProperty("--fu", `${!isCommand && it.scrollTop > 1 ? length : 0}px`);
+    it.style.setProperty("--fu", `${(!isCommand || followsEnd) && it.scrollTop > 1 ? length : 0}px`);
     it.style.setProperty("--fd", `${isMore ? length : 0}px`);
     it.parentElement!.toggleAttribute("data-more", isMore);
     if (!knob.current) return;
@@ -49,14 +53,15 @@ export function Pane({ most, isCommand = false, followsEnd = false, label, child
   useLayoutEffect(() => {
     const it = own.current!;
     const now = () => latest.current();
+    const turned = () => latest.current(true);
     const eye = new ResizeObserver(now);
     eye.observe(it);
     eye.observe(it.firstElementChild!);
-    it.addEventListener("scroll", now, { passive: true });
+    it.addEventListener("scroll", turned, { passive: true });
     now();
     return () => {
       eye.disconnect();
-      it.removeEventListener("scroll", now);
+      it.removeEventListener("scroll", turned);
     };
   }, []);
   return (

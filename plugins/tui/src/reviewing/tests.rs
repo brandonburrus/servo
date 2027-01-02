@@ -276,6 +276,25 @@ fn a_file_opens_from_its_name() {
 }
 
 #[test]
+fn neither_the_title_nor_a_tab_is_said_again_at_the_start() {
+    let label = |text: &str| ReviewPart::Label {
+        text: text.to_owned(),
+        note: "3 of 7,".to_owned(),
+        warns: "1 failed".to_owned(),
+    };
+    let mut tabs = tabs();
+    tabs[0]
+        .parts
+        .splice(1..1, [label("Tasks"), label("Left out")]);
+    let review = QuestionReview::new(tabs, "Type while you read.");
+    let title = vec!["Keep sessions in SQLite".to_owned()];
+    let drawn = screen(&Review::new(title, review), 80, 24);
+    for once in ["Keep sessions in SQLite", "Tasks 3 of 7", "Left out 3 of 7"] {
+        assert_eq!(drawn.matches(once).count(), 1, "{once}: {drawn}");
+    }
+}
+
+#[test]
 fn a_window_too_small_for_all_tabs_keeps_the_one_on_screen() {
     let mut review = asked();
     for wanted in [

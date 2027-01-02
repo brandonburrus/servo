@@ -4,6 +4,7 @@ use servo_agent_plugin_sdk::protocol::ForkWorkspace;
 use servo_agent_plugin_sdk::{SESSION_PLAN_DIR, STORAGE_FILE};
 
 use super::*;
+use crate::own_text::{self, ASIDES_DIR};
 use crate::queue::Left;
 use crate::storage::{OUTPUTS, Record, hold_output_number, output_number};
 
@@ -330,6 +331,15 @@ impl SessionStore {
                 let blob = BlobRef::new(format!("sha256:{hash}"));
                 files.insert(PathBuf::from(BLOBS_DIR).join(blob_name(&blob)?));
             }
+            // What Servo's own requests said goes along where it was kept, and a request
+            // without it is still whole.
+            if let EventPayload::ModelSideRequest { req_id, .. }
+            | EventPayload::ModelUnfinished { req_id, .. } = &event.payload
+                && let Some(file) = own_text::file_of(req_id)
+                && fs::symlink_metadata(from_dir.join(&file)).is_ok_and(|meta| meta.is_file())
+            {
+                files.insert(file);
+            }
             if let Some(name) = spill_name(&event.payload, source) {
                 outputs.insert(PathBuf::from(OUTPUTS_DIR).join(name), output_number(name));
             }
@@ -364,6 +374,10 @@ impl SessionStore {
         if let Some(top) = child.as_ref().and_then(|below| below.unsaved.as_ref()) {
             mark_unsaved(&dir, top)?;
         }
+        if files.iter().any(|file| file.starts_with(ASIDES_DIR)) {
+            let folder = dir.join(ASIDES_DIR);
+            ensure_private_dir(&folder).map_err(|error| StoreError::io(&folder, error))?;
+        }
         for file in &files {
             copy_private(&from_dir.join(file), &dir.join(file))?;
         }
@@ -386,7 +400,7 @@ impl SessionStore {
         // The copies are on disk, and so are the names they are under, before the
         // log that cites them is: a crash after the log is published must not
         // leave a fork whose records name files that are gone or half written.
-        for folder in [BLOBS_DIR, OUTPUTS_DIR] {
+        for folder in [BLOBS_DIR, OUTPUTS_DIR, ASIDES_DIR] {
             let folder = dir.join(folder);
             if folder.is_dir() {
                 sync_dir(&folder)?;

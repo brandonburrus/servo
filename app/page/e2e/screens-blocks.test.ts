@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { isLevel, open, page, until } from "./screens";
+import { wait } from "./app";
+import { click as press, isLevel, open, page, until } from "./screens";
 
 /** What replies hold beside words: data, formulas, changes, commands, traces, tables, drawings, calls, and folders. */
 const drawn = async () => {
@@ -64,4 +65,30 @@ test("a folder closes, and a file of the project is a link", async () => {
   expect(await page.run(() => [...document.querySelectorAll(".trb.tri")].map((it) => it.textContent))).toContain("limit.rs");
   await click(".trb", "src");
   expect(await page.run(() => [...document.querySelectorAll<HTMLElement>(".trw")].filter((it) => it.offsetHeight).map((it) => it.textContent))).not.toContain("main.rs");
+});
+
+test("the output of a command that the owner ran scrolls", async () => {
+  await open("scene=ran");
+  const at = () => page.run(() => {
+    const it = [...document.querySelectorAll(".shl .scroll")].at(-1)!;
+    const { x, y, width, height } = it.getBoundingClientRect();
+    return { top: it.scrollTop, left: it.scrollHeight - it.clientHeight - it.scrollTop, x: x + width / 2, y: y + height / 2 };
+  });
+  const before = await at();
+  expect(before.left, "it shows its end").toBeLessThan(2);
+  expect(before.top).toBeGreaterThan(60);
+  await page.wheel(before, -60);
+  await wait(300);
+  expect((await at()).top).toBeLessThan(before.top);
+});
+
+test("what the sandbox refused is one line, which opens by a click", async () => {
+  await open("scene=ran");
+  await isLevel("commands of the owner", true);
+  const height = () => page.run(() => document.querySelector<HTMLElement>(".shfo .grow")!.offsetHeight);
+  expect(await height()).toBe(0);
+  await press(".shfo button");
+  await until("it is open", () => document.querySelector<HTMLElement>(".shfo .grow")!.offsetHeight > 30);
+  await press(".shfo button");
+  await until("it is closed", () => !document.querySelector<HTMLElement>(".shfo .grow")!.offsetHeight);
 });
