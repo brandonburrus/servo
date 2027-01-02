@@ -12,8 +12,8 @@ use servo_agent_core::{ProjectConfigPolicy, ProjectContent, SessionStore};
 use servo_agent_core::{TrustStore, host::HostState};
 use servo_agent_plugin_sdk::protocol::connection::{ClientKind, Hello};
 use servo_agent_plugin_sdk::{
-    CommandActivity, FrontendServices, OpenOptions, Placed, SlashCommand, SlashCommandOptions,
-    WorktreeChoice,
+    CommandActivity, FrontendServices, OpenOptions, Placed, PluginAdmin as _, SlashCommand,
+    SlashCommandOptions, WorktreeChoice,
 };
 
 use super::super::tests::{
@@ -492,8 +492,6 @@ fn a_terminal_takes_its_own_from_the_plugins_its_startup_loaded() {
 #[cfg(feature = "voice")]
 #[test]
 fn a_plugin_that_is_turned_off_or_on_changes_what_the_terminal_has_of_it() {
-    use servo_agent_plugin_sdk::PluginAdmin as _;
-
     at_home(
         "host::hosted::tests::a_plugin_that_is_turned_off_or_on_changes_what_the_terminal_has_of_it",
         |root| async move {

@@ -148,9 +148,7 @@ tasks:
   test:native:cli:
     desc: Run the native tests of the CLI
     cmds:
-      # None of them is about the terminal interface, the web interface, or voice input. Without
-      # those there is less to compile, which is nearly all that this takes.
-      - cargo nextest run -p servo-agent --lib --locked --no-default-features --no-fail-fast -E 'test(/macos|agent::worktree|automation::(links|runner|script|service)|^widgets::/)'
+      - cargo nextest run -p servo-agent --lib --locked --no-fail-fast -E 'test(/macos|agent::worktree|automation::(links|runner|script|service)|^widgets::/)'
 
   test:native:e2e:
     desc: Run the end-to-end containment tests
