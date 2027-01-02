@@ -3465,7 +3465,9 @@ html:not([data-theme='dark']) .doc-video-poster--dark {
   opacity: 0;
 }
 
+/* Keeps its row while nothing runs, so the window has one height. */
 .tui-demo .tui-mock-readout {
+  height: 1lh;
   visibility: hidden;
 }
 
@@ -3497,7 +3499,7 @@ html:not([data-theme='dark']) .doc-video-poster--dark {
   display: none;
 }
 
-@container (max-width: 34rem) {
+@container (max-width: 40rem) {
   .tui-mock-screen[data-busy='true'] .tui-mock-hint--newline {
     display: none;
   }
