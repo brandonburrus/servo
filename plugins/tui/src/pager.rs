@@ -956,7 +956,7 @@ impl Pager {
             return self.title.clone();
         };
         match row.cells.first().filter(|cell| !cell.is_empty()) {
-            Some(cell) => format!("{} · {cell}", self.title),
+            Some(cell) => format!("{} › {cell}", self.title),
             None => self.title.clone(),
         }
     }
@@ -1038,7 +1038,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, pager: &Pager, palette: &P
     }
     if let Some(question) = pager.question() {
         let near = pager.browser().and_then(Browser::beside);
-        draw_question(frame, area, question, &pager.title, near, palette);
+        draw_question(frame, area, question, near, palette);
     }
 }
 

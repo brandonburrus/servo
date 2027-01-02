@@ -4,8 +4,6 @@ expression: surface.wide()
 ---
  ~/src/shop
  ╭ Cost · $1.00 of $5.00 ─────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Cost › By agent › Agent money types                                                                                │
- │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
  │ By agent  By message  By model                                                                                     │
  │                                                                                                                    │
  │ ≡ Whole session                        $1.00 │ money types                                                 $0.1200 │
@@ -29,6 +27,8 @@ expression: surface.wide()
  │                                              │                                                                     │
  │                                              │ Models                                                              │
  │                                              │ $0.1200    Haiku 5  3 requests                                      │
+ │                                              │                                                                     │
+ │                                              │                                                                     │
  │                                              │                                                                     │
  │                                              │                                                                     │
  │                                              │                                                                     │

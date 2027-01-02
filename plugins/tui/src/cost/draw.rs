@@ -17,10 +17,10 @@ use crate::clicks::Zone;
 use crate::list::{self, cells, fit};
 use crate::palette_style::PaletteStyle;
 use crate::panes::{
-    Around, BESIDE, DOT, Drawn, ROOMY, asked, bold, cleared, left_edge, row_of, sides, tabs, text,
-    trail, window, wrapped,
+    self, Around, BESIDE, DOT, Drawn, ROOMY, asked, bold, cleared, left_edge, row_of, sides, tabs,
+    text, window, wrapped,
 };
-use crate::picker;
+use crate::trail::{self, EDGES, Part, Trail};
 
 /// The widest that the list is with the details beside it: a message is worth more room than
 /// the name of a file.
@@ -61,8 +61,9 @@ pub(crate) fn draw(
     let width = area.width as usize;
     let inner = width - 2;
     let edge = palette.style(Role::Dim);
-    let mut drawn = vec![title(width, screen, around, palette)];
     screen.clicks.clear();
+    let path = path(screen, width - EDGES, palette);
+    let mut drawn = vec![title(area, &path, screen, around, palette)];
     // Where a row between the edges goes that has `width` cells.
     let at = |row: usize, width: usize| Rect {
         x: area.x + 1,
@@ -94,7 +95,7 @@ pub(crate) fn draw(
             let left = usize::from(list_width(area.width));
             let (rows, range) = listed(screen, report, left - 2, room, palette);
             let right = inner - left - 1;
-            let (beside, _) = details(screen, report, right - 2, room, palette);
+            let (beside, _) = details(screen, report, (false, right - 2), room, palette);
             for (row, beside) in rows.into_iter().zip(beside) {
                 row.place(&screen.clicks, at(drawn.len(), left));
                 let mut spans = vec![left_edge(row.picked, palette)];
@@ -108,7 +109,7 @@ pub(crate) fn draw(
         }
         Some(report) => {
             let (rows, range) = match open {
-                true => details(screen, report, inner - 2, room, palette),
+                true => details(screen, report, (path.says_last(), inner - 2), room, palette),
                 false => listed(screen, report, inner - 2, room, palette),
             };
             for row in rows {
@@ -143,14 +144,18 @@ fn empty(screen: &Screen) -> &str {
     }
 }
 
-/// The top edge: what everything cost, and how much of the limit that is.
-fn title(width: usize, screen: &Screen, around: &Around<'_>, palette: &Palette) -> Line<'static> {
+/// The top edge: where the person is, and on the list what everything cost and how much of the
+/// limit that is.
+fn title(
+    area: Rect,
+    path: &Trail,
+    screen: &Screen,
+    around: &Around<'_>,
+    palette: &Palette,
+) -> Line<'static> {
     let dim = palette.style(Role::Dim);
-    let mut spans = vec![
-        Span::raw(" "),
-        Span::styled("Cost", palette.style(Role::Prose)),
-    ];
-    if let Some(report) = screen.report() {
+    let mut spans = Vec::new();
+    if let Some(report) = screen.report().filter(|_| !screen.over_the_list()) {
         let sum = sum::sum(report, &Place::Everything);
         let limit = sum::cost_limit(report);
         let role = match sum.cost().is_none() || limit.is_some_and(sum::near) {
@@ -168,13 +173,7 @@ fn title(width: usize, screen: &Screen, around: &Around<'_>, palette: &Palette) 
         spans.push(Span::styled(DOT, dim));
         spans.push(Span::styled("still running", palette.style(Role::Accent)));
     }
-    spans.push(Span::raw(" "));
-    let used: usize = spans.iter().map(Span::width).sum();
-    if used + 2 > width {
-        spans.truncate(2);
-        spans.push(Span::raw(" "));
-    }
-    picker::seam('╭', '╮', spans, Vec::new(), width, palette)
+    panes::top(area, path, spans, Vec::new(), &screen.clicks, palette)
 }
 
 /// The rows over the figures: where the person is, what waits for them, and the views.
@@ -186,11 +185,7 @@ fn head(
     roomy: bool,
     palette: &Palette,
 ) -> Vec<Drawn> {
-    let mut rows = vec![crumbs(screen, room, palette)];
-    if roomy {
-        let rule = Span::styled("─".repeat(room), palette.style(Role::Faint));
-        rows.push(Drawn::plain(vec![rule]));
-    }
+    let mut rows = Vec::new();
     if let Some(asks) = around.asks {
         rows.push(asked(asks, room, palette));
     }
@@ -204,29 +199,24 @@ fn head(
     rows
 }
 
-/// Where the person is, from the session down to the row under the cursor.
-fn crumbs(screen: &Screen, room: usize, palette: &Palette) -> Drawn {
-    let mut parts = vec!["Cost".to_owned(), screen.view.name().to_owned()];
-    let picked = screen.picked();
-    if let Some(report) = screen.report()
-        && picked != Place::Everything
-    {
+/// The path to where the person is. The list shows its own row and its view, so those are only
+/// named where the details have taken its place.
+fn path(screen: &Screen, room: usize, palette: &Palette) -> Trail {
+    let mut parts = vec![Part::new("Cost")];
+    if let Some(report) = screen.report().filter(|_| screen.over_the_list()) {
+        parts.push(Part::new(screen.view.name()));
+        let picked = screen.picked();
         let said = |place: &Place| match is_agent(report, place) {
             true => format!("Agent {}", named(report, place, &screen.names)),
             false => named(report, place, &screen.names),
         };
         if let Place::Session(id) = &picked {
             let above = sum::above(report, id).into_iter();
-            parts.extend(above.map(|above| said(&Place::Session(above.id.clone()))));
+            parts.extend(above.map(|above| Part::new(said(&Place::Session(above.id.clone())))));
         }
-        parts.push(said(&picked));
+        parts.push(Part::long(said(&picked)));
     }
-    let used: usize = parts.iter().map(|part| cells(part) + 3).sum::<usize>() - 3;
-    if let Some(last) = parts.last_mut() {
-        let kept = cells(last).saturating_sub(used.saturating_sub(room));
-        *last = fit(last, kept.max(1));
-    }
-    trail(parts, palette)
+    trail::trail(parts, room, palette)
 }
 
 fn is_agent(report: &SpendingReport, place: &Place) -> bool {
@@ -340,11 +330,12 @@ fn place_row(
 fn details(
     screen: &Screen,
     report: &SpendingReport,
-    width: usize,
+    (is_named, width): (bool, usize),
     room: usize,
     palette: &Palette,
 ) -> (Vec<Drawn>, Option<String>) {
     let details = Details {
+        is_named,
         report,
         names: &screen.names,
         place: screen.picked(),
@@ -359,6 +350,8 @@ fn details(
 }
 
 struct Details<'a> {
+    /// Whether the edge has the name of the place already.
+    is_named: bool,
     report: &'a SpendingReport,
     names: &'a ModelNames,
     place: Place,
@@ -409,8 +402,16 @@ impl Details<'_> {
         let strong = bold(self.palette.style(Role::Prose));
         let figure = Span::styled(figure, bold(self.palette.style(role)));
         let mut names = names.into_iter().map(|name| Span::styled(name, strong));
-        let first = names.next().into_iter().collect();
-        let mut rows = vec![Drawn::plain(sides(first, vec![figure], self.width))];
+        let mut rows = match self.is_named {
+            true => {
+                names.by_ref().for_each(drop);
+                vec![Drawn::plain(vec![figure])]
+            }
+            false => {
+                let first = names.next().into_iter().collect();
+                vec![Drawn::plain(sides(first, vec![figure], self.width))]
+            }
+        };
         rows.extend(names.map(|name| Drawn::plain(vec![name])));
         if let Place::Session(id) = &self.place
             && let Some(agent) = sum::session(self.report, id).filter(|it| it.above.is_some())

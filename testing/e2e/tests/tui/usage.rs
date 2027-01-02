@@ -36,7 +36,6 @@ fn it_adds_up_this_session_and_every_other_and_leads_to_cost() {
     surface.wait_for("2 sessions, agents included");
     surface.wait_for("Usage \u{b7} $1.20");
     surface.type_at(TAB);
-    surface.wait_for("Usage \u{203a} All sessions");
     surface.wait_for("Usage \u{b7} $1.20");
     surface.wait_for("Last 30 days");
 
@@ -50,7 +49,8 @@ fn it_adds_up_this_session_and_every_other_and_leads_to_cost() {
     surface.wait_for("Usage \u{b7} $0.2000");
     surface.type_at(DOWN);
     surface.type_at(ENTER);
-    surface.wait_for("Cost \u{203a} By model \u{203a} mock/scenario");
+    surface.wait_for("\u{256d} Cost ");
+    surface.wait_for_mark("mock/scenario");
     surface.type_at(ESC);
     surface.wait_for(SETTLED);
 

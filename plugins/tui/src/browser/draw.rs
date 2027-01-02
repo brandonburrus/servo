@@ -1,5 +1,5 @@
-//! How the page is drawn: the path to where the person is, the views, the rows, and what
-//! is behind the one they are on.
+//! How the page is drawn: the path to where the person is on its edge, the views, the rows,
+//! and what is behind the one they are on.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -12,16 +12,14 @@ use servo_agent_plugin_sdk::{BrowserCell, BrowserRow, BrowserRowKind, Sheet};
 use super::lay::{self, Act, Changed, Ink, Layout, Strip, Way, pad};
 use super::{Browser, Raw, Sent, Shape, Spot, Zone};
 use crate::changed::draw::{Window, drawn_lines};
-use crate::list::{GAP, cells, fit, fit_spans, naming, seam};
+use crate::list::{GAP, cells, fit, fit_spans};
 use crate::markdown::Chrome;
 use crate::palette_style::PaletteStyle;
+use crate::trail::{self, Part, Trail};
 use crate::view::spinner;
 
-/// The fewest rows that leave room for a line between the path and the views.
+/// The fewest rows that leave room for a line between the views and the rows.
 const ROOMY: usize = 18;
-
-/// The least a message, and then a step, is cut down to in the path.
-const SHORT: usize = 12;
 
 /// The room that the text of a row keeps in a table.
 const NAMED: usize = 22;
@@ -44,10 +42,10 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, browser: &Browser, palette
     let left = area.x + 2;
 
     let rows = browser.visible();
-    let mut above: Vec<Vec<Span<'static>>> = vec![pen.path(inner, left, area.y + 1, &mut spots)];
-    if height >= ROOMY {
-        above.push(vec![pen.span("─".repeat(inner), Role::Faint)]);
-    }
+    let (trail, opened) = pen.path(area, &mut spots);
+    // What the edge says in full needs no heading over the details.
+    let is_named = browser.open && opened.is_some_and(|part| trail.says(part));
+    let mut above: Vec<Vec<Span<'static>>> = Vec::new();
     let bare = browser.page.rows.is_empty();
     let whole = browser.open || bare;
     // One view needs no name, and leaves its place to what is looked for.
@@ -92,7 +90,8 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, browser: &Browser, palette
     let sheet = match sheet_width {
         0 => Vec::new(),
         _ => {
-            let (lines, all) = pen.behind(sheet_width, body, (sheet_left, top), &mut spots);
+            let (lines, all) =
+                pen.behind((sheet_width, is_named), body, (sheet_left, top), &mut spots);
             shape.furthest = all.saturating_sub(body);
             if whole && all > body {
                 let first = browser.scroll.get().min(shape.furthest);
@@ -106,7 +105,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, browser: &Browser, palette
     let place = stops.iter().position(|row| *row == browser.at);
     let range = read.or_else(|| place.map(|place| format!("{} of {}", place + 1, stops.len())));
     let mut drawn = Vec::with_capacity(height);
-    drawn.push(pen.top(width));
+    drawn.push(pen.top(width, &trail));
     for line in above {
         drawn.push(pen.boxed(line, inner, false));
     }
@@ -171,15 +170,19 @@ impl Pen<'_> {
         line
     }
 
-    /// The top edge: what the page is, and what the level the person is at comes to.
-    fn top(&self, width: usize) -> Line<'static> {
+    /// The top edge: the path to where the person is, and what the level they are at comes to.
+    fn top(&self, width: usize, trail: &Trail) -> Line<'static> {
         let browser = self.browser;
+        // They are about the list, and so is the path then.
+        let listed = !self.is_deep();
         let whole = browser
             .page
             .rows
             .iter()
-            .find(|row| row.kind == BrowserRowKind::Whole && row.within == browser.within);
-        let mut room = width.saturating_sub(6 + cells(&browser.title));
+            .find(|row| row.kind == BrowserRowKind::Whole && row.within == browser.within)
+            .filter(|_| listed);
+        let taken: usize = trail.spans.iter().map(Span::width).sum();
+        let mut room = width.saturating_sub(trail::EDGES + 1 + taken);
         // What went wrong is said last, so the facts before it are what gives way.
         let mut kept = Vec::new();
         for fact in whole.into_iter().flat_map(|row| row.facts.iter().rev()) {
@@ -190,141 +193,112 @@ impl Pen<'_> {
             room -= taken;
             kept.push(fact);
         }
-        let mut ahead = vec![Span::raw(" ")];
-        let title = fit(&browser.title, width.saturating_sub(6));
-        ahead.extend(self.titled(&title, self.palette.style(Role::Prose)));
-        for fact in kept.into_iter().rev() {
-            ahead.push(self.span(" · ".to_owned(), Role::Faint));
-            ahead.push(self.span(fact.text.clone(), fact.tone));
-        }
-        ahead.push(Span::raw(" "));
-        let mut said = Vec::new();
-        let taken: usize = ahead.iter().map(Span::width).sum();
-        let facts = &browser.page.facts;
-        let wide: usize = facts.iter().map(|fact| cells(&fact.text) + 1).sum();
-        if !browser.open && !facts.is_empty() && taken + wide + 6 <= width {
-            said.extend(facts.iter().flat_map(|fact| {
+        let facts = kept.into_iter().rev().flat_map(|fact| {
+            [
+                self.span(" · ".to_owned(), Role::Faint),
+                self.span(fact.text.clone(), fact.tone),
+            ]
+        });
+        let mut behind = Vec::new();
+        if listed && !browser.page.facts.is_empty() {
+            behind.extend(browser.page.facts.iter().flat_map(|fact| {
                 let text = self.span(fact.text.clone(), fact.tone);
                 [Span::raw(" "), text]
             }));
-            said.push(Span::raw(" "));
+            behind.push(Span::raw(" "));
         }
-        seam('╭', '╮', ahead, said, width, self.palette)
+        trail::top(width, trail, facts.collect(), behind, self.palette)
     }
 
-    /// The title of the page, or what is left of it, with the workflow in it in its color.
-    fn titled(&self, title: &str, style: Style) -> Vec<Span<'static>> {
-        naming(
-            title,
-            self.browser.page.workflow.as_deref(),
-            style,
-            self.palette,
-        )
+    /// Whether the person is at one row, and no longer at the list that has it.
+    fn is_deep(&self) -> bool {
+        let browser = self.browser;
+        browser.open || browser.sent.is_some() || browser.raw != Raw::No
     }
 
-    /// The path from the top to where the person is.
+    /// The path from the top to where the person is, and which part of it is the row that they
+    /// opened.
     ///
     /// A message and a step are cut before anything else is, because they are long and
     /// the list has them in full. What the person went into is never cut.
-    fn path(&self, width: usize, x: u16, y: u16, spots: &mut Vec<Spot>) -> Vec<Span<'static>> {
+    fn path(&self, area: Rect, spots: &mut Vec<Spot>) -> (Trail, Option<usize>) {
         let browser = self.browser;
         let rows = &browser.page.rows;
         let whole = |level: Option<usize>| {
             rows.iter()
                 .position(|row| row.kind == BrowserRowKind::Whole && row.within == level)
         };
-        let named = |row: usize| called(&rows[row]).to_owned();
-        // The words, the row they lead to, and how short they may get.
+        let of_row = |part: Part, row: usize| Part {
+            tone: rows[row].tone,
+            ..part
+        };
+        // Each with the row that it leads to.
         let under = browser.trail.iter();
-        let mut path: Vec<(String, Option<usize>, usize)> =
-            under.map(|title| (title.clone(), None, SHORT)).collect();
-        let row = rows.get(browser.at);
-        let root = whole(None);
-        let above = browser.above(browser.at);
+        let mut path: Vec<(Part, Option<usize>)> =
+            under.map(|title| (Part::long(title), None)).collect();
         // With no row for the whole, the way back to the top is to what was gone into there.
-        path.push((
-            root.map_or_else(|| browser.title.clone(), named),
-            root.or(above.first().copied()),
-            usize::MAX,
-        ));
-        for level in above {
+        let levels = match self.is_deep() {
+            true => browser.above(browser.at),
+            false => browser.levels(),
+        };
+        let title = Part {
+            workflow: browser.page.workflow.clone(),
+            ..Part::new(&browser.title)
+        };
+        path.push((title, whole(None).or(levels.first().copied())));
+        for level in levels {
             let stands = whole(Some(level)).unwrap_or(level);
-            path.push((named(stands), Some(stands), usize::MAX));
+            path.push((
+                of_row(Part::new(called(&rows[stands])), stands),
+                Some(stands),
+            ));
         }
+        let row = rows.get(browser.at).filter(|_| self.is_deep());
         if let Some(head) = row.and_then(|row| browser.head(row)) {
-            path.push((rows[head].text.clone(), Some(head), SHORT));
+            path.push((of_row(Part::long(&rows[head].text), head), Some(head)));
         }
+        let opened = row.map(|_| path.len());
         if let Some(row) = row {
             // One that stands for a level is what that level is called one step before.
             let text = match row.kind {
                 BrowserRowKind::Whole => &row.text,
                 _ => called(row),
             };
-            path.push((text.trim_start().to_owned(), Some(browser.at), SHORT));
+            let part = of_row(Part::long(text.trim_start()), browser.at);
+            path.push((part, Some(browser.at)));
         }
-        if let Some(sent) = browser.sent {
-            let whom = match sent {
-                Sent::Model => "Sent to the model",
-                Sent::Reviewer => "Sent to the reviewer",
-            };
-            path.push((whom.to_owned(), None, usize::MAX));
-        }
-        match (browser.sent, browser.raw) {
-            (_, Raw::No) => {}
-            (Some(Sent::Reviewer), _) => path.push(("As kept".to_owned(), None, usize::MAX)),
-            (Some(Sent::Model), _) => path.push(("Exact body".to_owned(), None, usize::MAX)),
-            (_, Raw::Records) => path.push(("Records".to_owned(), None, usize::MAX)),
-            (_, Raw::Lines) => path.push(("Exact lines".to_owned(), None, usize::MAX)),
-        }
-
-        let total = |path: &[(String, Option<usize>, usize)]| -> usize {
-            path.iter().map(|(text, ..)| cells(text)).sum::<usize>() + 3 * (path.len() - 1)
+        let says = browser.sent.map(|sent| match sent {
+            Sent::Model => "Sent to the model",
+            Sent::Reviewer => "Sent to the reviewer",
+        });
+        let raw = match (browser.sent, browser.raw) {
+            (_, Raw::No) => None,
+            (Some(Sent::Reviewer), _) => Some("As kept"),
+            (Some(Sent::Model), _) => Some("Exact body"),
+            (_, Raw::Records) => Some("Records"),
+            (_, Raw::Lines) => Some("Exact lines"),
         };
-        for at in 0..path.len() {
-            let over = total(&path).saturating_sub(width);
-            let (text, _, least) = &path[at];
-            if over > 0 && *least != usize::MAX {
-                let cut = fit(text, cells(text).saturating_sub(over).max(*least));
-                path[at].0 = cut;
-            }
-        }
+        let says = says.into_iter().chain(raw);
+        path.extend(says.map(|says| (Part::new(says), None)));
 
-        let last = path.len() - 1;
-        let mut spans = Vec::new();
-        let mut used = 0;
-        for (at, (text, row, _)) in path.into_iter().enumerate() {
-            if at > 0 {
-                spans.push(self.span(" › ".to_owned(), Role::Faint));
-                used += 3;
-            }
-            let text = fit(&text, width.saturating_sub(used));
-            let taken = cells(&text);
-            if let Some(row) = row {
-                spots.push(Spot {
-                    y,
-                    from: x + used as u16,
-                    to: x + (used + taken) as u16,
-                    zone: Zone::Path(row),
-                });
-            }
-            used += taken;
-            let tone = row.and_then(|row| browser.page.rows[row].tone);
-            let style = match at == last {
-                true => self
-                    .palette
-                    .style(tone.unwrap_or(Role::Prose))
-                    .add_modifier(Modifier::BOLD),
-                false => self.palette.style(tone.unwrap_or(Role::Dim)),
+        let (parts, leads): (Vec<Part>, Vec<Option<usize>>) = path.into_iter().unzip();
+        let room = usize::from(area.width).saturating_sub(trail::EDGES);
+        let trail = trail::trail(parts, room, self.palette);
+        let title = browser.trail.len();
+        for (at, (place, row)) in trail.places(area).zip(leads).enumerate() {
+            let zone = match row {
+                Some(row) => Zone::Path(row),
+                None if at == title && self.is_deep() => Zone::List,
+                None => continue,
             };
-            match row {
-                Some(_) => spans.push(Span::styled(text, style)),
-                None => spans.extend(self.titled(&text, style)),
-            }
-            if used + 3 >= width {
-                break;
-            }
+            spots.push(Spot {
+                y: place.y,
+                from: place.x,
+                to: place.right(),
+                zone,
+            });
         }
-        spans
+        (trail, opened)
     }
 
     /// The views with how many rows each has, and what is looked for.
@@ -680,15 +654,18 @@ impl Pen<'_> {
     /// The lines in view of what is behind the row, and how many there are.
     fn behind(
         &self,
-        width: usize,
+        (width, is_named): (usize, bool),
         room: usize,
         (x, y): (u16, u16),
         spots: &mut Vec<Spot>,
     ) -> (Vec<Vec<Span<'static>>>, usize) {
         let browser = self.browser;
         let mut held = browser.laid.borrow_mut();
-        if held.as_ref().is_none_or(|(laid, _)| *laid != width) {
-            *held = Some((width, self.lay(width)));
+        if held
+            .as_ref()
+            .is_none_or(|(laid, _)| *laid != (width, is_named))
+        {
+            *held = Some(((width, is_named), self.lay(width, is_named)));
         }
         let Some((_, layout)) = &*held else {
             return (Vec::new(), 0);
@@ -784,8 +761,9 @@ impl Pen<'_> {
         ink.style(self.palette)
     }
 
-    /// What is behind the row the person is on, under what the row is called.
-    fn lay(&self, width: usize) -> Layout {
+    /// What is behind the row the person is on, under what the row is called unless that
+    /// `is_named` over it.
+    fn lay(&self, width: usize, is_named: bool) -> Layout {
         let browser = self.browser;
         let mut layout = Layout::default();
         let Some(row) = browser.row(browser.at) else {
@@ -801,17 +779,26 @@ impl Pen<'_> {
         };
         let faint = lay::ink(Role::Faint);
         let title = row.title.as_ref().unwrap_or(&row.text);
+        let says = match row.kind {
+            BrowserRowKind::Whole => &row.text,
+            _ => called(row),
+        };
+        let is_named = is_named && says.trim() == title.trim();
         let title = fit(title, width.saturating_sub(cells(&row.at) + GAP));
         let clock = match row.at.as_str() {
             "" => String::new(),
             at => format!(" {at}"),
         };
-        let line = lay::rule(cells(&title), width.saturating_sub(cells(&clock)));
-        layout.push(vec![
-            (title, lay::bold(row.tone.unwrap_or(lay::HEADED))),
-            line,
-            (clock, faint),
-        ]);
+        let title = if is_named { String::new() } else { title };
+        let has_head = !is_named || !clock.is_empty();
+        if has_head {
+            let line = lay::rule(cells(&title), width.saturating_sub(cells(&clock)));
+            layout.push(vec![
+                (title, lay::bold(row.tone.unwrap_or(lay::HEADED))),
+                line,
+                (clock, faint),
+            ]);
+        }
         if row.within != browser.within
             && let Some(level) = row.within
         {
@@ -820,7 +807,9 @@ impl Pen<'_> {
             let tone = lay::ink(whose_tone());
             layout.push(vec![(fit(&text, width), tone)]);
         }
-        layout.push(Vec::new());
+        if !layout.lines.is_empty() {
+            layout.push(Vec::new());
+        }
         let Some(read) = browser.read() else {
             return layout;
         };

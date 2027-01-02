@@ -1084,7 +1084,7 @@ async fn what_comes_over_a_page_gives_it_back() {
     let shared = writing("draft");
     let first = shared.open_page(changeable()).await.expect("it opens");
     let second = shared.open_page(changeable()).await.expect("it opens");
-    assert!(sees(&shared).contains("Rules › Rules › make"));
+    assert!(sees(&shared).contains("╭ Rules › Rules ─"));
     let picked = answered(
         &shared,
         &[KeyCode::Enter],
@@ -1092,7 +1092,7 @@ async fn what_comes_over_a_page_gives_it_back() {
     );
     assert_eq!(picked.await, Ok(Some(0)));
     drop(first);
-    assert!(sees(&shared).contains("Rules › Rules › make"));
+    assert!(sees(&shared).contains("╭ Rules › Rules ─"));
     press(&shared, KeyCode::Esc);
     assert_eq!(second.next().await, None);
     assert!(shared.app().shown().is_none());

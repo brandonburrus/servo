@@ -957,7 +957,7 @@ async fn help_writes_the_chosen_command_in_the_prompt_and_runs_nothing() {
     for ch in "/help".chars() {
         desk.press(KeyCode::Char(ch), KeyModifiers::NONE);
     }
-    desk.shows("Help › Other › /help").await;
+    desk.shows("/help  says nothing").await;
     // Its help first, where there is no room for that beside the list.
     desk.press(KeyCode::Enter, KeyModifiers::NONE);
     desk.press(KeyCode::Enter, KeyModifiers::NONE);

@@ -138,6 +138,8 @@ enum Zone {
     /// A step of the path to where the person is: the row it stands for, and whether that
     /// is a level to look from.
     Path(usize),
+    /// The title of the page, which leads back to its list.
+    List,
     Target(usize),
     /// What is behind the row, where nothing else is.
     Behind,
@@ -215,7 +217,7 @@ pub(crate) struct Browser {
     first: Cell<usize>,
     shape: Cell<Shape>,
     spots: RefCell<Vec<Spot>>,
-    laid: RefCell<Option<(usize, Layout)>>,
+    laid: RefCell<Option<((usize, bool), Layout)>>,
 }
 
 impl Browser {
@@ -480,6 +482,16 @@ impl Browser {
         }
         above.reverse();
         above
+    }
+
+    /// The levels that the person went into, the outermost first.
+    fn levels(&self) -> Vec<usize> {
+        let mut levels = match self.within {
+            Some(within) => self.above(within),
+            None => Vec::new(),
+        };
+        levels.extend(self.within);
+        levels
     }
 
     /// Whether `view` lists `row` from where the person is.
@@ -1122,6 +1134,12 @@ impl Browser {
                 self.open = self.open && self.at == row;
                 self.leave_to(level);
                 self.reveal(row);
+            }
+            Some(Zone::List) => {
+                self.sent = None;
+                self.raw = Raw::No;
+                self.open = false;
+                self.turned();
             }
             Some(Zone::Target(target)) => self.follow(target),
             Some(Zone::Behind) | None => {}

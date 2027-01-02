@@ -393,10 +393,7 @@ async fn tab_goes_round_the_views_and_keeps_the_file() {
     surface.press(KeyCode::Down).await;
     surface.press(KeyCode::Tab).await;
     let frame = surface.wide();
-    assert!(
-        frame.contains("Diff › Uncommitted › shop/totals.py"),
-        "{frame}"
-    );
+    assert!(frame.contains("│ shop/totals.py "), "{frame}");
     assert!(frame.contains("fix: cents"), "{frame}");
     assert!(frame.contains("4 files"), "{frame}");
     surface.press(KeyCode::Tab).await;
@@ -484,9 +481,10 @@ async fn left_and_right_go_from_file_to_file_in_the_order_of_the_list() {
     surface.press(KeyCode::Right).await;
     let frame = surface.wide();
     assert!(
-        frame.contains("tests/test_discount.py  +4  New file"),
+        frame.contains("Diff › Last turn › tests/test_discount.py › change 1 of 1 ─"),
         "{frame}"
     );
+    assert!(frame.contains("│ +4  New file "), "{frame}");
     assert!(
         frame.contains("Not changed by a command. You or another program did."),
         "{frame}"
@@ -547,9 +545,10 @@ async fn enter_goes_into_an_agents_own_copy_and_esc_back() {
     surface.press(KeyCode::Enter).await;
     let frame = surface.wide();
     assert!(
-        frame.contains("Diff › Agent csv-export › shop/export.py"),
+        frame.contains("Diff › Agent csv-export · 1 file"),
         "{frame}"
     );
+    assert!(frame.contains("│ shop/export.py "), "{frame}");
     assert!(
         frame.contains("None of this is in your folder yet."),
         "{frame}"
@@ -631,7 +630,7 @@ async fn it_says_when_the_files_changed_and_shows_them_when_asked() {
         .chord(KeyCode::Char('r'), KeyModifiers::CONTROL)
         .await;
     let frame = surface.wide();
-    assert!(frame.contains("Diff › Last turn › README.md"), "{frame}");
+    assert!(frame.contains("│ README.md  +1 -1"), "{frame}");
     assert!(frame.contains("Esc Close"), "{frame}");
 }
 
@@ -674,7 +673,7 @@ async fn without_the_last_turn_it_opens_on_what_there_is_and_says_why() {
         .retain(|(view, _)| is_of_git(view));
     let mut surface = Surface::over(&tree).await;
     let frame = surface.wide();
-    assert!(frame.contains("Diff › Uncommitted"), "{frame}");
+    assert_eq!(surface.screen().level.view, ChangeView::Uncommitted);
     assert!(
         frame.contains("needs a git checkout and the checkpoints plugin"),
         "{frame}"
@@ -916,7 +915,7 @@ async fn a_click_selects_a_file_then_opens_it_and_shows_a_view() {
     clicks(&mut surface, "Uncommitted");
     surface.settle().await;
     let frame = surface.wide();
-    assert!(frame.contains("Diff › Uncommitted"), "{frame}");
+    assert_eq!(surface.screen().level.view, ChangeView::Uncommitted);
 }
 
 /// What was asked for the list is answered while an agent's work is over it.
