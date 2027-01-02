@@ -122,7 +122,7 @@ page (tried on Ubuntu 24.04). A hole in WebKit that is known and not yet fixed t
 and the sandbox does not help against that.
 
 So the first version has no canvases: the app does not tell Servo that it can show them, and then a session
-[has no command for them](canvases.md). They follow once each has a web view and a process of its own with no way to the shell. Whether Tauri
+[has no command for them](canvases.md). For the same reason the views of MCP servers are a line with the tool's name, as in the terminal. They follow once each has a web view and a process of its own with no way to the shell. Whether Tauri
 can place such a view inside the window on Wayland has to be tried.
 
 ## Getting and updating it

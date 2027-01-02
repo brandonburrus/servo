@@ -9,6 +9,7 @@ import type { KeyRefusal } from "../model/shortcut";
 import { agents } from "./scene-agents";
 import { automate } from "./scene-automate";
 import { canvases } from "./scene-canvases";
+import { mcpViews } from "./scene-views";
 import { changes } from "./scene-changes";
 import { files } from "./scene-files";
 import { inspected } from "./scene-inspect";
@@ -25,6 +26,7 @@ import { SETTINGS } from "./scene-settings";
 import { shells } from "./scene-shells";
 import { voice } from "./scene-voice";
 import { widgets } from "./scene-widgets";
+import { viewAt } from "./view-at";
 
 interface Asked {
   id?: string;
@@ -53,6 +55,7 @@ export class SceneHost implements Host {
   readonly shells = shells;
 
   readonly frame = this.at.has("linux") ? undefined! : "/frame.html";
+  readonly view = this.at.has("linux") ? undefined! : viewAt("/view.html");
 
   readonly microphoneSettings = this.at.has("linux") ? undefined! : () => {};
   /** An update as `?attention=update` has it, which takes a moment to install. */
@@ -110,6 +113,8 @@ export class SceneHost implements Host {
     if (shown) return shown;
     const canvas = this.canvases.answer(method, (params as { params?: { name?: string } }).params ?? {});
     if (canvas) return canvas;
+    const view = this.mcpViews.answer(method, (params as { params?: object }).params ?? {});
+    if (view) return view;
     // The scenes have other providers than the window for the settings.
     if (this.at.has("settings") && Object.hasOwn(SETTINGS, method)) return SETTINGS[method];
     const own = this.at.has("settings") && owned(method, params as Record<string, unknown>);
@@ -187,6 +192,7 @@ export class SceneHost implements Host {
   /** `?attention=` names what waits for the owner: memories, suggestions, automations, reviewer, backup, and with `&linux` update, or update-failed. */
   private waitsFor = (what: string) => !!this.at.get("attention")?.split(",").includes(what);
   private widgets = widgets(this.at);
+  private mcpViews = mcpViews(this.at, (method, params) => this.tell(method, params));
   private voice = voice(this.at, (method, params) => this.say({ method, params }));
   private canvases = canvases(this.at, (method, params) => this.tell(method, params));
   private get blocks() {
@@ -252,7 +258,7 @@ export class SceneHost implements Host {
   async read(file: StoreFile) {
     if (file === "drafts") return JSON.stringify({ [this.scene.session]: this.at.get("text") ?? "" });
     if (this.scene.isFirst || file === "edits" || file === "tabs") return null;
-    return JSON.stringify({ roots: ROOTS, sessions: ROWS.map((it) => it.id), closed: [] });
+    return JSON.stringify({ roots: ROOTS, sessions: [...ROWS, ...(this.scene.own ? [this.scene.own] : [])].map((it) => it.id), closed: [] });
   }
   async write() {}
   async chooseFolder() {

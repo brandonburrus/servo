@@ -9,6 +9,7 @@ import type { SignedIn } from "../model/browsers";
 import { nameOfBrowser, pickOf } from "./browser";
 import { canHave, makes, offered, type Used } from "./passkey";
 import { Shared } from "./tabs";
+import { viewAt } from "./view-at";
 
 /** What Servo asks a browser for whose key is good. `away` says that it gave the same one before. */
 export interface Asks {
@@ -69,6 +70,7 @@ export class WebHost implements Host {
   readonly isAway = true;
   readonly frame = "/frame.html";
   readonly live = /^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname) ? (port: number) => `/live.html?port=${port}` : undefined;
+  readonly view = viewAt("/view.html");
   readonly triesAgain = true;
   /** How often it was tried since a connection held, and when the last one began. */
   private tried = 0;

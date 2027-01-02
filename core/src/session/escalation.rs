@@ -252,6 +252,7 @@ impl Session {
                             approved: approved.clone(),
                         },
                         answers,
+                        view: None,
                     },
                     watch.cancel,
                 )

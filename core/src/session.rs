@@ -6013,6 +6013,7 @@ impl Session {
                 around,
                 subject: Subject::Line,
                 answers,
+                view: None,
             },
             cancel,
         )

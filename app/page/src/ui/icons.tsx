@@ -49,6 +49,9 @@ export function Line({ d, size = 16, stroke = 1.5, color, low = 0 }: {
 /** The name of an icon: one of the app, or the one that a subject has in the docs and beside its command. */
 export type IconName = keyof typeof ui | keyof typeof guides;
 const drawnIn: Record<IconName, string> = { ...guides, ...ui };
+/** To take the whole window. */
+export const WIDE = "M10 2h4v4M14 2l-4.67 4.67M2 14l4.67 -4.67M6 14h-4v-4";
+
 export const Ui = ({ of, ...rest }: { of: IconName; size?: number; stroke?: number; color?: string }) => (
   <Line d={drawnIn[of]} {...rest} />
 );

@@ -427,6 +427,7 @@ fn permission_requested(id: &str, call_id: Option<&str>, rerun: bool) -> Committ
         rerun,
         agent: None,
         shell: None,
+        view: None,
     }
 }
 

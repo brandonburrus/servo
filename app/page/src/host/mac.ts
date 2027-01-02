@@ -5,6 +5,7 @@ import type { Notice, Standing } from "../model/host";
 import type { Brought, PanelHost, Shows } from "../model/quick";
 import type { KeyRefusal } from "../model/shortcut";
 import { TauriHost } from "./tauri";
+import { viewAt } from "./view-at";
 
 /** The shell on a Mac, which has a Chromium, canvases, the menu bar, and notices. */
 export class MacHost extends TauriHost {
@@ -12,6 +13,10 @@ export class MacHost extends TauriHost {
   live = (port: number) => `${convertFileSrc("live.html", "servo-canvas")}?port=${port}`;
   reaches(address: string) {
     return invoke<void>("reach_canvas", { address });
+  }
+  view = viewAt(convertFileSrc("view.html", "servo-canvas"));
+  reachesSites(sites: string[]) {
+    return invoke<void>("reach_sites", { sites });
   }
   drag(path: string) {
     void invoke("drag", { path }).catch(() => {});

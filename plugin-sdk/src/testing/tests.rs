@@ -1122,6 +1122,7 @@ fn asked(id: &str, items: Vec<crate::PermissionItem>) -> CommittedPayload {
         rerun: false,
         agent: None,
         shell: None,
+        view: None,
     }
 }
 

@@ -79,6 +79,10 @@ pub(crate) fn permission(asked: &PermissionBlock) -> Choosing {
     if let Some(agent) = &asked.agent {
         text.push(asks(agent));
     }
+    if let Some(view) = &asked.view {
+        let (title, server) = (plain(&view.title), code(&format!("mcp-{}", view.server)));
+        text.push(format!("The view {title} of {server} asks."));
+    }
     if asked.rerun {
         text.push(
             "It already ran once and was stopped at a guarded file. The whole of it runs again, \

@@ -8,6 +8,8 @@ const HEAD = 64;
 const PULL = 0.014;
 /** How long a row may take to open, in milliseconds. */
 const OPENS = 400;
+/** The same for a view of an MCP server, which says how high it is once its page is there. */
+export const VIEW_OPENS = 10_000;
 /** How long a conversation may take to find its height after its first rows, in milliseconds. */
 const SETTLES = 1000;
 /** How long after its last turn the wheel still has the scrolling, in milliseconds. A trackpad begins with a point or two. */
@@ -20,7 +22,7 @@ export interface Reader {
   /** Bring `it` into view, away from the edges, when it is not. The way there is one step. */
   see(it: { getBoundingClientRect(): DOMRect }): void;
   /** Hold `row` where it is while it opens or closes, also at the end. */
-  keep(row: Element): void;
+  keep(row: Element, ms?: number): void;
   readonly isAway: boolean;
   stop(): void;
 }
@@ -253,9 +255,9 @@ export function reader(
       hold();
       place();
     },
-    keep(row) {
+    keep(row, ms = OPENS) {
       follows = false;
-      kept = performance.now() + OPENS;
+      kept = performance.now() + ms;
       halt();
       anchor = { row, at: placeOf(row), scrolled: box.scrollTop };
     },

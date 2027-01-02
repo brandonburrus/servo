@@ -16,6 +16,12 @@ const CONFIG = new URL("../../shell/tauri.conf.json", import.meta.url);
 const ofScripts = () => readFileSync(new URL("../../shell/script-policy.txt", import.meta.url), "utf8").trim();
 /** The policy of the frame that canvases are shown in. */
 const ofFrames = () => readFileSync(new URL("../../shell/frame-policy.txt", import.meta.url), "utf8").trim();
+/** The policy of a view, for the sites that the query names. */
+const ofViews = (query: string) => {
+  const given = new URLSearchParams(query);
+  const sites = (name: string) => (given.get(name) ?? "").split(",").filter(Boolean).join(" ");
+  return readFileSync(new URL("../../shell/view-policy.txt", import.meta.url), "utf8").trim().replaceAll(" RESOURCES", ` ${sites("resources")}`).replace("CONNECT", sites("connect") || "'none'");
+};
 /** The policy around the page of a plugin's server, which the query names. */
 const ofLive = (query: string) =>
   readFileSync(new URL("../../shell/live-policy.txt", import.meta.url), "utf8").trim().replace("PORT", new URLSearchParams(query).get("port")!);
@@ -87,7 +93,7 @@ function give(folder: string, path: string, response: ServerResponse, query = ""
   const file = join(folder, normalize(path));
   if (!existsSync(file) || !statSync(file).isFile()) return void response.writeHead(404).end();
   response.setHeader("Content-Type", TYPES[extname(file)] ?? "application/octet-stream");
-  response.setHeader("Content-Security-Policy", path === "/frame.html" ? ofFrames() : path === "/live.html" ? ofLive(query) : ofScripts());
+  response.setHeader("Content-Security-Policy", path === "/frame.html" ? ofFrames() : path === "/live.html" ? ofLive(query) : path === "/view.html" ? ofViews(query) : ofScripts());
   createReadStream(file).pipe(response);
 }
 

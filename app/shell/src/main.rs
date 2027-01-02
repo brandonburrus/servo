@@ -54,6 +54,7 @@ fn main() {
             mac::files::drag,
             commands::open_link,
             commands::reach_canvas,
+            commands::reach_sites,
             commands::reveal,
             commands::edit,
             commands::look,
