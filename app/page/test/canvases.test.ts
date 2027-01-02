@@ -167,6 +167,22 @@ test("another icon is there at once, and goes again when Servo does not take it"
   expect(canvases.of("a")).toMatchObject({ icon: "star", has_own_icon: true });
 });
 
+test("what a page saved right before it is closed is kept at once, and once", async () => {
+  const to = around();
+  const canvases = canvasesIn(to);
+  canvases.changes({ canvases: [facts("a")] });
+  const page = plays((await canvases.reads("a"))!);
+  page.says({ saves: 7 });
+  page.says({ calls: { id: 1, action: "go", input: {} } });
+  await vi.waitFor(() => expect(page.heard.at(-1)).toMatchObject({ answer: { id: 1 } }));
+  const kept = () => to.ask.mock.calls.filter(([it]) => it === "canvas.keep");
+  expect(kept()).toEqual([]);
+  canvases.closes("a");
+  expect(kept()).toEqual([["canvas.keep", { name: "a", saved: 7 }]]);
+  vi.advanceTimersByTime(1000);
+  expect(kept()).toHaveLength(1);
+});
+
 test("the small page of a closed one keeps, opens, and does nothing", async () => {
   const to = around();
   const canvases = canvasesIn(to);

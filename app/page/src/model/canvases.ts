@@ -90,6 +90,8 @@ export class Leaf implements Markable {
   /** How many of its diagrams are not drawn yet. */
   private waiting = 0;
   private saves: ReturnType<typeof setTimeout> | undefined;
+  /** Keep what it saved last, which waits for more to come. */
+  keeps: (() => void) | null = null;
 
   /** Whether it answers what the owner points at. A plugin's server can have rules that keep Servo's script out. */
   canMark = true;
@@ -219,7 +221,12 @@ export class Leaf implements Markable {
     } else if ("saves" in it) {
       const { saves } = it;
       clearTimeout(this.saves);
-      this.saves = setTimeout(() => this.of.saves(this, saves), KEEPS);
+      this.keeps = () => {
+        clearTimeout(this.saves);
+        this.keeps = null;
+        this.of.saves(this, saves);
+      };
+      this.saves = setTimeout(this.keeps, KEEPS);
     } else if (it.calls) {
       const { id, action, input } = it.calls;
       void this.of.calls(this, String(action), input).then(
@@ -424,7 +431,11 @@ export class Canvases extends Store {
     this.changed();
   }
   private drops(name: string) {
-    for (const it of this.leavesOf(name)) it.ends();
+    for (const it of this.leavesOf(name)) {
+      // The app can be quit right after.
+      it.keeps?.();
+      it.ends();
+    }
     this.leaves.delete(name);
     this.news.delete(name);
   }
