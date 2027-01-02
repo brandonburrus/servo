@@ -3,9 +3,9 @@ import { Problem, type Server } from "../server";
 import { type Shot, covered } from "../pictures";
 import { Store } from "../store";
 import type { Wire } from "./cdp";
-import { type Mark, Marks, type Pin, type Tool } from "./marks";
+import type { Mark, Marks, Pin, Tool } from "./marks";
 import { siteOf } from "./reading";
-import { type Download, LARGEST, Writing, nameOf } from "./downloads";
+import { ASKED_FOR, type Download, LARGEST, Writing, nameOf } from "./downloads";
 import { Sites, addressOf } from "./sites";
 import { Misused, type Step, stepOf } from "./step";
 import { type Answer, Failed, type Question, type Rules, Tab } from "./tab";
@@ -32,8 +32,8 @@ export interface Around {
   readonly handle: string | null;
   /** What the next message says so far. */
   readonly draft: string;
-  /** What goes with it changed. */
-  marked(): void;
+  /** What goes with it, and what is said on the pages. */
+  readonly marks: Marks;
   /** The model opened its first page, or needs the owner. */
   shows(isUrgent: boolean): void;
 }
@@ -62,6 +62,12 @@ export class Leaf {
   /** The file that its page gave last. */
   download: Download | null = null;
   readonly writing = new Writing();
+  /** Says whether the owner wants the file that the page gave by itself. */
+  wantsFile: ((isWanted: boolean) => void) | null = null;
+  /** The owner's own files come one after the other. */
+  getting: Promise<void> = Promise.resolve();
+  /** The one that the owner stopped last. */
+  stopped = 0;
   /** How the proxy calls that profile. */
   folder = "";
   /** The sites that the page wanted to load from and may not. */
@@ -102,10 +108,12 @@ export class Browser extends Store {
   first: { leaf: Leaf; address: string; name: string; icon: Blob | null } | null = null;
   /** The tab that the model's steps go to. */
   private driven: Leaf | null = null;
-  readonly marks = new Marks(() => {
+  get marks() {
+    return this.at.marks;
+  }
+  hasMarked() {
     this.changed();
-    this.at.marked();
-  });
+  }
   /** What the owner marks things on the page with, while they do. */
   tool: Tool | null = null;
   private last = 0;
@@ -201,7 +209,9 @@ export class Browser extends Store {
       if (!tab) return;
       const isInUse = () => leaf.isInView || !!leaf.wish || leaf.hasCrashed || (!!this.now && leaf === this.driven)
         // The owner signs in, perhaps with something of another app.
-        || (leaf.isShared && tab.holder === "owner");
+        || (leaf.isShared && tab.holder === "owner")
+        // The file would stop with its page.
+        || leaf.download?.is === "asks" || leaf.download?.is === "loading";
       if (isInUse()) leaf.usedAt = now;
       const idle = now - leaf.usedAt;
       if (idle >= SLEEPS_AFTER && !(await tab.holdsWork())) {
@@ -256,10 +266,7 @@ export class Browser extends Store {
   async named(typed: string): Promise<Mark[]> {
     const { shown } = this;
     if (!shown?.tab || !this.canMark) return [];
-    const { address } = shown;
-    const marked = typed ? [] : this.marks.of(this.at.draft).filter((it) => it.kind === "element" && it.address === address);
-    const things = (await shown.tab.things(typed, 8)) ?? [];
-    return this.marks.offer([...marked.flatMap((it) => it.thing ?? []), ...things.filter((it) => !marked.some((one) => one.thing?.selector === it.selector))], address);
+    return this.marks.on(shown.tab, typed, this.at.draft);
   }
 
   // The session
@@ -463,11 +470,12 @@ export class Browser extends Store {
     return said.join("\n");
   }
 
-  /** A page wants to give a file. Only a step of the model can ask for one. */
+  /** A page wants to give a file. In the model's tab only a step of the model can ask for one. */
   private gives(leaf: Leaf, view: string, wanted: Wanted) {
     const run = this.now;
     const { tab } = leaf;
-    if (!run || run.isStopped || !tab || !leaf.isShared || leaf !== this.driven || tab.holder === "owner") {
+    if (tab && (!leaf.isShared || tab.holder === "owner")) return this.givesOwner(leaf, tab, view, wanted);
+    if (!run || run.isStopped || !tab || leaf !== this.driven) {
       this.views.take(view, wanted.id, false);
       if (tab?.holder === "servo") tab.say(`The page wanted to give the file ${JSON.stringify(nameOf(wanted))} by itself, and did not`);
       return;
@@ -530,10 +538,58 @@ export class Browser extends Store {
     }
   }
 
+  /** A page gives a file while the owner has it. One that comes by itself is asked about, and only one at a time. */
+  private givesOwner(leaf: Leaf, tab: Tab, view: string, wanted: Wanted) {
+    const isAskedFor = tab.wasTouched(ASKED_FOR);
+    const { is } = leaf.download ?? {};
+    if (!isAskedFor && (is === "asks" || is === "loading")) return this.views.take(view, wanted.id, false);
+    // What they want now goes before what nobody asked for.
+    if (isAskedFor) leaf.wantsFile?.(false);
+    leaf.getting = leaf.getting.then(() => this.gets(leaf, view, wanted, isAskedFor)).catch(() => {});
+  }
+
+  /** Have a file for the owner. The model is not told of it. */
+  private async gets(leaf: Leaf, view: string, wanted: Wanted, isAskedFor: boolean) {
+    const { id, size } = wanted;
+    const name = nameOf(wanted);
+    const shows = (it: Partial<Download> | null) => {
+      leaf.download = it && { id, name, size, got: 0, is: "loading", isOwners: true, ...leaf.download?.id === id ? leaf.download : {}, ...it };
+      this.changed();
+    };
+    if (!isAskedFor) {
+      if (leaf.view !== view) return;
+      const isWanted = await new Promise<boolean>((done) => {
+        leaf.wantsFile = done;
+        shows({ is: "asks" });
+      });
+      leaf.wantsFile = null;
+      if (!isWanted) {
+        this.views.take(view, id, false);
+        return shows(null);
+      }
+    }
+    if (leaf.view !== view) return;
+    shows({ is: "loading" });
+    const written = leaf.writing.follow(id, (it) => shows({ got: it.got, size: it.size ?? size }));
+    this.views.take(view, id, true);
+    const file = await written;
+    if (!file) return shows(leaf.stopped === id ? null : { is: "failed", why: "The download stopped" });
+    try {
+      const { path } = await this.server().ask("browser.take", { file, name });
+      shows({ is: "done", path, size: leaf.download?.got || size });
+    } catch (error) {
+      shows({ is: "failed", why: Problem.of(error).message });
+    }
+  }
+
   /** The owner stops what is loading, or has seen how it ended. */
   dropsDownload(leaf: Leaf) {
     const { download, view } = leaf;
-    if (download?.is === "loading" && view) return this.views.take(view, download.id, false);
+    if (download?.is === "asks") return leaf.wantsFile?.(false);
+    if (download?.is === "loading" && view) {
+      leaf.stopped = download.id;
+      return this.views.take(view, download.id, false);
+    }
     leaf.download = null;
     this.changed();
   }
@@ -698,6 +754,7 @@ export class Browser extends Store {
       this.views.close(view);
       throw new Failed("The tab was closed.");
     }
+    leaf.wantsFile?.(false);
     leaf.writing.end();
     if (leaf.view) this.views.close(leaf.view);
     leaf.view = view;
@@ -814,6 +871,7 @@ export class Browser extends Store {
   }
   private shuts(leaf: Leaf) {
     leaf.answers?.(false);
+    leaf.wantsFile?.(false);
     leaf.writing.end();
     leaf.tab?.end();
     if (leaf.view) this.views.close(leaf.view);

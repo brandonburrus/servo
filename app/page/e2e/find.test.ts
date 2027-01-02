@@ -107,9 +107,7 @@ test("⌘F opens the search of what is under the pointer", () =>
     await app.until("the search of the conversation has the keyboard", () => !!document.activeElement?.closest(".findt"));
     await app.hover(".side1 .sech");
     app.shell.menu("find");
-    await app.box('[aria-label="Search everything"]');
-    await app.page.press("Escape");
-    await app.gone('[aria-label="Search everything"]');
+    await has("Search the sidebar");
     await app.click(".hgo");
     await app.hover(".hall");
     app.shell.menu("find");
@@ -185,8 +183,8 @@ test("a file is found by its name at the bottom of the tree", () =>
     await app.page.type("ci.");
     await app.box(".ffr", "ci.yml");
     await app.page.press("Escape");
-    await app.page.type("made.");
-    await app.box(".nofi", "No file named “made.”");
+    await app.page.type("out made");
+    await app.box(".nofi", "No file named “out made”");
     await app.click(".fl .ch", "Show gitignored files");
     await app.box(".ffr", "made.ts");
     await app.click('button[aria-label="Clear"]');

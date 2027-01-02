@@ -26,13 +26,9 @@ with the owner on any site, the command, and that the web interface shows only w
 
 ## Not built yet
 
-Everything on this page but these is built:
+Everything on this page but this is built:
 
 - Updating the app from the mark for an old Chromium. The app cannot update itself yet (`S726`).
-- Offering to clear a project's browser when its last session is deleted.
-- A download in a tab that the owner opened or holds. It is refused, and only a step of the model can ask for one.
-- Opening a session as a preview when the model uses the browser. The command works while the app has the session open.
-- Measuring the [performance targets](#performance-targets) on a Mac.
 
 ## What the owner sees
 
@@ -70,7 +66,7 @@ Everything on this page but these is built:
   or `New` on its tab. Only `browser hand-over` opens the panel.
 - **A click of the model leaves a ring** at its place for about a second.
 - **A file that is loading has a row of its own**, over the one under the page: how far it is, with `Cancel`, and then `Show in
-  Finder`. It stays until it is closed or the next one comes.
+  Finder`. It stays until it is closed or the next one comes. What the owner gets in a tab of [their own](#files-for-the-owner) is there too.
 - **What a command took a picture of** is small under its step in the conversation, and large after a click.
 - **An out-of-date Chromium has a mark** with its age, which says what that means. The settings and the question about a site say it too.
 
@@ -121,13 +117,16 @@ browser hand-over <why>               let the owner do something, and wait
 
 ### Which sessions have it
 
-**A session has the command while the Mac app has it open.** One that is started or resumed there has it in its prompt.
+**A session has the command while the Mac app has it open, and a session of the app while the app runs.** One that is started or resumed there has it in its prompt.
 One that the app opens later has it from the next request on, without a reload: its prompt stays, with the provider's cache,
 and [a message after the owner's](agent-loop.md#a-command-that-comes-and-goes) tells the model. When the app goes, a
 message says so in the same way. In any other session the command does not exist, and the prompt does not name it.
 
-- **It works while the app runs.** When the app does not have the session open, it [opens
-  it](canvases.md#between-a-session-and-a-surface) as a preview. When the app does not run, the command fails at once:
+- **It works while the app runs, also in a session that the app closed**, such as one that a job or a timer wakes later. This
+  holds for a session that was started in the app, or that had the browser of one before. The app says with
+  [`browser.lend`](rpc.md#the-browser) that it has a browser. A command that finds no app in the session then waits up to 15
+  seconds, with `wants_browser` in the session's row of `sessions.watch`, and the app opens the session as a preview. That
+  does not count as the owner being there, until they look at it. When the app does not run, the command fails at once:
 
   ```
   $ browser open localhost:5173
@@ -202,11 +201,11 @@ One lets the model go there. The other lets a page send there what it holds, wit
 
 - **A page of the session's own server** reaches that server and the sites that it may load from.
   Everything else is blocked and listed under the page, with `Allow`, as for [a page the model
-  made](canvases.md#sites-planned). The model wrote that page or could have, so it is no better than one.
+  made](canvases.md#sites). The model wrote that page or could have, so it is no better than one.
   **A yes is for one server of the session**, its host and port, and not for its other servers. Pages
   of one server can read each other, so a yes for only one of them would hold nothing back.
-  It holds until the app quits. A site that the model may open is not on that list by itself. `canvas.sites` will settle
-  it in config, once there are [pages](canvases.md#sites-planned).
+  It holds until the app quits. A site that the model may open is not on that list by itself. No setting
+  settles it ahead: `canvas.sites` is for [canvases](canvases.md#sites) alone.
 - **When such a page goes to another site by itself**, without a click or a key in the 2 seconds
   before, it stays where it is, whoever has the tab, also for a site that may be opened, and the bottom line says so. A new
   tab that a page wants without a click is not opened either. The address could carry
@@ -226,7 +225,7 @@ everywhere but on the session's own servers:
 | Copying, cutting, and pasting with keys | Refused everywhere, as the clipboard is the owner's |
 | `eval` | Asked each time, with the whole script |
 | `upload` | Asked each time, with the files. Only files that the model could read itself, everywhere |
-| A download | Asked, with its name, size, and site. It goes to the session's `tmp/downloads`, marked as downloaded, at most 500 MB. One that a page begins by itself is refused |
+| A download | Asked, with its name, size, and site. It goes to the session's `tmp/downloads`, marked as downloaded, at most 500 MB. One that a page begins by itself is refused. In a tab that the owner opened or holds it is [theirs](#files-for-the-owner) |
 | Camera, microphone, location, notifications, the clipboard, USB, a certificate | Refused, also for the owner |
 | A dialog of the page | Shown to both. Whoever answers first |
 
@@ -253,12 +252,20 @@ The question about the site is where that is decided, so it says so.
 - **The model never moves the keyboard's focus** in the app. Its typing goes to the page, wherever the
   owner is typing.
 
+### Files for the owner
+
+- **A page in a tab that the owner opened or holds gives its files to the owner.** They go to `~/Downloads`, marked as
+  downloaded, in any size. The model is not told.
+- **What follows within 10 seconds of a click, a key, or an address of theirs** loads without a question. For any other the
+  row asks, `The page gives you this by itself`, with `No` and `Download`. While one asks or loads, others that nobody
+  asked for are refused.
+
 ### Tabs that rest
 
 - **A tab that nobody looked at or used for 5 minutes stops**, and after 30 its page is closed. It stays in the row with
   its name, and loads again when the owner looks at it or the model uses it.
 - **One that would lose something goes on**: where something was typed and not sent, where something plays, or which the
-  owner took over from the model.
+  owner took over from the model, or whose file asks or loads.
 - **After a restart of the app all tabs are there like that.** `servo rpc` keeps [their addresses](rpc.md#the-browser)
   below `~/.servo/browser`, which no command can read, since the model does not see a tab that was not shared with it.
   They go with the session.
@@ -304,6 +311,8 @@ its own.
 - **Clearing all of a project gives it a new profile**, because Chromium holds the old one until the app quits. The old folder
   is deleted at once, and what Chromium still wrote there before it starts again. Open pages begin again in the new one.
   One site is cleared by Chromium itself, in all of the profile.
+- **Deleting the last session of a project offers to clear it too**, with its size and how many sites have cookies. The switch
+  is off at first. An archived session counts as one that is left.
 - **Which sites have cookies** is read from Chromium's file with macOS's own `sqlite3`. Chromium writes it up to 30 seconds late.
 - **A session in a worktree** uses its project's.
 - **Nothing is taken over from the owner's browser**, and passkeys and extensions do not work in this
@@ -443,6 +452,7 @@ browser's own tests by hand (`S187`) repeat typing in Japanese and VoiceOver.
 | The Mac app is not running, or quits | The command fails and says so. The tabs [come back](#tabs-that-rest) with their addresses, and load when they are shown or used |
 | A page's process crashes | The tab says so with a button, and the step fails. Other tabs go on |
 | Chromium itself crashes | The app may go with it. Sessions go on in their hosts, and the app opens again where it was |
+| The app runs and does not open the session in 15 seconds | The command fails and says so |
 | A page never finishes loading | A step waits up to 10 seconds, then answers with what is there and says that it still loads |
 | The server is not up yet | `open` tries for 10 seconds on the session's own servers, then says that nothing listens |
 | A job ends and another program takes its port | The next connection asks, since it is not the session's any more |
@@ -451,18 +461,27 @@ browser's own tests by hand (`S187`) repeat typing in Japanese and VoiceOver.
 
 ## Performance targets
 
-Two were measured, on 2026-12-30 with an ordinary Chromium on a Linux machine with 4 processors in the cloud, where
-`SPEED=1 npx vitest run test/browser.test.ts -t "as quick"` in `app/page` does it again: a click to its answer takes 120 ms,
-and `read` of 2,000 buttons 331 ms, of which Chromium takes about 290 for its accessibility tree. That is over the target
-there. No Mac was measured yet.
+Measured on 2027-01-02 on GitHub's Mac (`macos-26`), which is slower than an owner's. Three are over their target there. No
+owner's Mac was measured yet.
+
+| What | On GitHub's Mac |
+|---|---|
+| The first tab after the app started | 6.1 s and 2.7 s the first two times Chromium ever started there, then about 1 s, in 5 starts |
+| A click to its answer | p95 284 ms |
+| `read` of 2,000 buttons | p95 367 ms, over the target. On a Linux machine it was 331 ms, about 290 of it Chromium's own accessibility tree |
+| Added by the proxy | p95 1.0 ms, and 74 ms for the first to a local port, half of them within 43 ms |
+| Memory | No process of Chromium without a tab. With one, 7 processes that count about 630 MB together, in which what they share counts more than once |
+
+`app/shell/test/browser_speed.py` and, for a click and `read`, `SPEED=1 npx vitest run test/browser.test.ts -t "as quick"` in
+`app/page` do it again, both in the workflow `mac-browser.yml`.
 
 | Metric | Target | Measured by |
 |---|---|---|
-| The first tab after the app started | p95 at most 2 s | Interface test |
-| A click to its answer, on a page that does nothing slow | p95 at most 400 ms | End-to-end test against Chromium |
+| The first tab after the app started | p95 at most 2 s | `browser_speed.py` |
+| A click to its answer, on a page that does nothing slow | p95 at most 400 ms | `app/page/test/browser.test.ts` |
 | `read` of a page with 2,000 elements | p95 at most 300 ms, at most 4,000 tokens | The same |
-| Added to a request by the proxy | p95 at most 5 ms, and 60 ms for the first to a local port | Criterion bench |
-| Memory with no tab open | None: Chromium is not started | Interface test |
+| Added to a request by the proxy | p95 at most 5 ms, and 60 ms for the first to a local port | `browser_speed.py` |
+| Memory with no tab open | None: Chromium is not started | `browser_speed.py` |
 | A tab that is not in view for 5 minutes | [Frozen, and unloaded after 30](#tabs-that-rest) | Interface test |
 
 At most 8 tabs are open for each session.

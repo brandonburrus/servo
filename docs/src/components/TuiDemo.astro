@@ -3,6 +3,7 @@ import PromptArrow from './PromptArrow.astro';
 import PromptLights from './PromptLights.astro';
 import ServoMark from './ServoMark.astro';
 import TuiDemoBlocks from './TuiDemoBlocks.astro';
+import TuiDots from './TuiDots.astro';
 import { tuiDemoTurns } from '../lib/tui-demo';
 
 interface Props {
@@ -31,7 +32,7 @@ const caption =
         <span class="tui-mock-light tui-mock-light--minimize"></span>
         <span class="tui-mock-light tui-mock-light--zoom"></span>
       </span>
-      <span class="tui-mock-topbar-title">Servo</span>
+      <span class="tui-mock-topbar-title">Terminal</span>
     </div>
 
     <div class="tui-mock-title">
@@ -70,11 +71,7 @@ const caption =
       data-demo-active="false"
       aria-hidden="true"
     >
-      <span
-        class="tui-mock-spinner tui-mock-accent"
-        data-demo-activity-spinner
-        aria-hidden="true">◜</span
-      >
+      <TuiDots />
       <span data-demo-activity-word></span>
       <span class="tui-mock-clock" data-demo-clock></span>
     </div>
@@ -119,7 +116,6 @@ const caption =
   import { markPaths, POSE_MS, SHORTEST, TALLEST } from '../lib/servo-mark';
   import { elapsed } from '../lib/tui-demo';
 
-  const SPINNER = ['◜', '◝', '◞', '◟'];
   // What an empty field asks in a new conversation, while a turn runs, and between turns.
   const OPENER = 'What do you want to build today?';
   const MEANWHILE = 'Anything to add?';
@@ -136,7 +132,6 @@ const caption =
   const TURN_HOLD_MS = 900;
   const FINAL_HOLD_MS = 3200;
   const RESET_FADE_MS = 240;
-  const SPINNER_MS = 132;
 
   class DemoAbort extends Error {}
 
@@ -223,7 +218,7 @@ const caption =
     const field = root.querySelector<HTMLElement>('[data-demo-field]');
     const activity = root.querySelector<HTMLElement>('[data-demo-activity]');
     const activityWord = root.querySelector<HTMLElement>('[data-demo-activity-word]');
-    const activitySpinner = root.querySelector<HTMLElement>('[data-demo-activity-spinner]');
+    const activitySpinner = root.querySelector<SVGElement>('.tui-dots');
     const activityClock = root.querySelector<HTMLElement>('[data-demo-clock]');
     const placeholder = root.querySelector<HTMLElement>('[data-demo-placeholder]');
     const lightsEl = root.querySelector<HTMLElement>('[data-prompt-lights]');
@@ -357,15 +352,7 @@ const caption =
       if (!(await wait(ms))) throw new DemoAbort();
     };
 
-    let spinnerFrame = 0;
-    const spinnerTimer = window.setInterval(() => {
-      spinnerFrame = (spinnerFrame + 1) % SPINNER.length;
-      for (const spinner of root.querySelectorAll<HTMLElement>(
-        '[data-demo-spinning="true"]',
-      )) {
-        spinner.textContent = SPINNER[spinnerFrame] ?? '◜';
-      }
-    }, SPINNER_MS);
+    const dots = (): Node => activitySpinner.cloneNode(true);
 
     const lights = moveLights(lightsEl);
 
@@ -400,7 +387,6 @@ const caption =
       activity.setAttribute('aria-hidden', 'true');
       activityWord.textContent = '';
       activityClock.textContent = '';
-      delete activitySpinner.dataset.demoSpinning;
       if (clockTimer !== undefined) {
         window.clearInterval(clockTimer);
         clockTimer = undefined;
@@ -411,8 +397,6 @@ const caption =
       activity.dataset.demoActive = 'true';
       activity.setAttribute('aria-hidden', 'false');
       activityWord.textContent = word;
-      activitySpinner.textContent = SPINNER[0] ?? '◜';
-      activitySpinner.dataset.demoSpinning = 'true';
       activityClock.textContent = elapsed(0);
       const started = performance.now();
       if (clockTimer !== undefined) window.clearInterval(clockTimer);
@@ -447,13 +431,11 @@ const caption =
         plan.el.classList.remove('tui-command--running');
         plan.el.classList.add('tui-command--ok');
         plan.outcome.textContent = '✓';
-        delete plan.outcome.dataset.demoSpinning;
         plan.outcomeLabel.textContent = 'completed';
         plan.durationEl.textContent = elapsed(plan.duration);
       }
       for (const plan of [reply1, reply2]) {
         plan.mark.textContent = '●';
-        delete plan.mark.dataset.demoSpinning;
         plan.body.replaceChildren(...plan.originalNodes.map((node) => node.cloneNode(true)));
       }
       typed.textContent = '';
@@ -481,8 +463,7 @@ const caption =
       plan.el.dataset.demoVisible = 'true';
       plan.el.classList.remove('tui-command--ok');
       plan.el.classList.add('tui-command--running');
-      plan.outcome.textContent = SPINNER[0] ?? '◜';
-      plan.outcome.dataset.demoSpinning = 'true';
+      plan.outcome.replaceChildren(dots());
       plan.outcomeLabel.textContent = 'running';
       plan.durationEl.textContent = '';
       const started = performance.now();
@@ -502,7 +483,6 @@ const caption =
       } finally {
         window.clearInterval(timer);
       }
-      delete plan.outcome.dataset.demoSpinning;
       plan.outcome.textContent = '✓';
       plan.outcomeLabel.textContent = 'completed';
       plan.durationEl.textContent = elapsed(plan.duration);
@@ -512,15 +492,13 @@ const caption =
 
     const streamReply = async (plan: ReplyPlan): Promise<void> => {
       plan.el.dataset.demoVisible = 'true';
-      plan.mark.textContent = SPINNER[0] ?? '◜';
-      plan.mark.dataset.demoSpinning = 'true';
+      plan.mark.replaceChildren(dots());
       plan.body.replaceChildren();
       for (const token of plan.tokens) {
         plan.body.append(faded(token.cloneNode(true)));
         await hold(REPLY_TOKEN_MS);
       }
       await hold(FADE_MS);
-      delete plan.mark.dataset.demoSpinning;
       plan.mark.textContent = '●';
       plan.body.replaceChildren(...plan.originalNodes.map((node) => node.cloneNode(true)));
     };
@@ -591,7 +569,6 @@ const caption =
 
     cleanup = () => {
       controller.abort();
-      window.clearInterval(spinnerTimer);
       window.clearInterval(logoTimer);
       lights.stop();
       if (clockTimer !== undefined) {

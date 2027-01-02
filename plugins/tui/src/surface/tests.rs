@@ -356,7 +356,7 @@ fn candidates_keep_the_kind_of_a_skill() {
 fn a_replaced_app_is_given_the_completion_list() {
     let commands = crate::commands::builtins();
     let mut bare = App::new("a/model".to_owned(), History::at(None));
-    bare.input.replace("/he");
+    bare.input.replace("/hel");
     assert!(
         bare.list().is_none_or(|menu| menu.rows.is_empty()),
         "a bare app has nothing to offer"
@@ -365,7 +365,7 @@ fn a_replaced_app_is_given_the_completion_list() {
     let ready = adopted(bare, &commands, CommandLevel::Command);
     let menu = ready.list().expect("the app the surface adopts completes");
     let names: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
-    assert_eq!(names, ["help"], "`/he` opens the one command it spells");
+    assert_eq!(names, ["help"], "`/hel` opens the one command it spells");
 }
 
 /// The level is the surface's too. An app the surface adopts shows what the
@@ -1084,7 +1084,7 @@ async fn what_comes_over_a_page_gives_it_back() {
     let shared = writing("draft");
     let first = shared.open_page(changeable()).await.expect("it opens");
     let second = shared.open_page(changeable()).await.expect("it opens");
-    assert!(sees(&shared).contains("Rules › Rules › make"));
+    assert!(sees(&shared).contains("╭ Rules › Rules ─"));
     let picked = answered(
         &shared,
         &[KeyCode::Enter],
@@ -1092,7 +1092,7 @@ async fn what_comes_over_a_page_gives_it_back() {
     );
     assert_eq!(picked.await, Ok(Some(0)));
     drop(first);
-    assert!(sees(&shared).contains("Rules › Rules › make"));
+    assert!(sees(&shared).contains("╭ Rules › Rules ─"));
     press(&shared, KeyCode::Esc);
     assert_eq!(second.next().await, None);
     assert!(shared.app().shown().is_none());

@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use http::{HeaderMap, Method, StatusCode};
 use rmcp::ServerHandler;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolRequestParams, ServerCapabilities, ServerConfig};
+use rmcp::model::{CallToolRequestParams, ProtocolVersion, ServerCapabilities, ServerConfig};
 use rmcp::schemars::{self, JsonSchema};
 use rmcp::transport::auth::{
     CredentialStore, InMemoryCredentialStore, OAuthTokenResponse, StoredCredentials,
@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::sse::fixture::{Behavior, Legacy};
+use crate::testing::{knows_only, used_to_the_full};
 
 #[derive(Deserialize, JsonSchema)]
 struct EchoArgs {
@@ -68,6 +69,8 @@ struct Observed {
     expire_session: AtomicBool,
     /// Answer every request with 401 and a challenge.
     demand_authorization: bool,
+    /// Answer every request from now on with this status and challenge.
+    refuse: Mutex<Option<(StatusCode, &'static str)>>,
     /// Answer `server/discover` with "method not found", as a server older than it does.
     reject_discover: bool,
 }
@@ -95,6 +98,9 @@ async fn observe(State(observed): State<Arc<Observed>>, request: Request, next: 
             .headers_mut()
             .insert("www-authenticate", "Bearer realm=\"mcp\"".parse().unwrap());
         return response;
+    }
+    if let Some((status, challenge)) = *observed.refuse.lock().unwrap() {
+        return (status, [("www-authenticate", challenge)]).into_response();
     }
     let has_session = request.headers().contains_key("mcp-session-id");
     if has_session
@@ -130,9 +136,13 @@ impl Drop for Server {
 }
 
 async fn serve_mcp(observed: Observed) -> Server {
+    serve_handler(observed, Echo).await
+}
+
+async fn serve_handler<H: ServerHandler + Clone>(observed: Observed, handler: H) -> Server {
     let stop = CancellationToken::new();
-    let service: StreamableHttpService<Echo, LocalSessionManager> = StreamableHttpService::new(
-        || Ok(Echo),
+    let service: StreamableHttpService<H, LocalSessionManager> = StreamableHttpService::new(
+        move || Ok(handler.clone()),
         Default::default(),
         StreamableHttpServerConfig::default().with_cancellation_token(stop.child_token()),
     );
@@ -243,6 +253,20 @@ async fn remote_http_connects_lists_the_tools_and_calls_one() {
         .unwrap();
     assert_eq!(tool_names(&client).await, ["blob", "echo"]);
     assert_eq!(echoed(&client, "hi").await, "echo: hi");
+}
+
+#[tokio::test]
+async fn remote_http_a_server_of_any_protocol_version_is_used_to_the_full() {
+    // Streamable HTTP came with the second version.
+    for version in &ProtocolVersion::KNOWN_VERSIONS[1..] {
+        let server = serve_handler(Observed::default(), Arc::new(knows_only(version))).await;
+        let secrets = SecretsHandle::new();
+        let request = request(&server.url, &secrets, &[]);
+        let stale = Arc::clone(&request.stale);
+        let client =
+            (start_http(request).await).unwrap_or_else(|error| panic!("{version}: {error:?}"));
+        used_to_the_full(&client, &stale, version).await;
+    }
 }
 
 #[tokio::test]
@@ -645,4 +669,34 @@ fn remote_a_login_error_from_the_oauth_setup_needs_authorization_and_any_other_i
         panic!("expected a retryable failure");
     };
     assert!(why.contains("no answer"), "{why}");
+}
+
+#[tokio::test]
+async fn remote_http_a_login_that_stops_being_enough_says_what_to_do() {
+    let fixture = serve_mcp(Observed::default()).await;
+    let url = fixture.url.as_str();
+    let entry = json!({"type": "http", "url": url, "insecure": true});
+    let mut configured = crate::testing::entry(
+        "fixture",
+        servo_agent_plugin_sdk::ConfigScope::User,
+        "/config.json",
+    );
+    configured.def = crate::config::parse_server("fixture", &entry, "/config.json").unwrap();
+    let transports = Arc::new(crate::connection::Transports);
+    let server = crate::connection::Server::new(configured, SecretsHandle::new(), transports);
+    server.tools().await.unwrap();
+    let call = || server.call("echo", serde_json::Map::new());
+
+    let challenge = "Bearer error=\"insufficient_scope\", scope=\"files:read files:write\"";
+    *fixture.observed.refuse.lock().unwrap() = Some((StatusCode::FORBIDDEN, challenge));
+    let error = call().await.unwrap_err();
+    assert_eq!(
+        error.problem(),
+        "mcp server fixture needs a login with more access: files:read files:write"
+    );
+    assert!(error.hint().contains("oauth.scopes"), "{}", error.hint());
+
+    *fixture.observed.refuse.lock().unwrap() = Some((StatusCode::UNAUTHORIZED, "Bearer"));
+    let error = call().await.unwrap_err();
+    assert_eq!(error.kind(), Kind::NeedsLogin, "{}", error.problem());
 }

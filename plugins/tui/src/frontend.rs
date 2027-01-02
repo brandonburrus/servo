@@ -68,9 +68,8 @@ use reaching::Reaching;
 /// draw: a fast reply sends hundreds of them and the eye sees none of them.
 ///
 /// 33 ms rather than 60 ms so the oldest undrawn delta waits at most about one
-/// tick, plus the frame, against the 50 ms p95 target. Marks and spinner wedges
-/// turn every fourth tick so the motion on screen still reads at about the same
-/// pace as before.
+/// tick, plus the frame, against the 50 ms p95 target. A spinner has
+/// a frame for each tick.
 pub(crate) const TICK: Duration = Duration::from_millis(33);
 
 /// How long a command or a switch runs before the surface says it is busy: long
@@ -550,6 +549,11 @@ impl Attended<'_> {
                 self.resized = false;
                 self.load_older();
             }
+            let selected = self.shared.app().copies_selection();
+            if let Some(copies) = selected {
+                self.act(copies).await?;
+                continue;
+            }
             if let Some(why) = self.quits().or_else(|| self.moves_on()) {
                 return Ok(why);
             }
@@ -593,16 +597,20 @@ impl Attended<'_> {
                 event = self.shared.next_key(), if !holds => match self.moving_on.sees(event) {
                     Some(Input::Key(key)) if self.hurried_by(&key).await => {}
                     Some(Input::Key(key)) => {
-                        let action = pressed(&self.shared, key);
+                        let copies = self.shared.app().key_on_selection(&key);
+                        let action = copies.unwrap_or_else(|| pressed(&self.shared, key));
                         self.act(action).await?;
                     }
                     Some(Input::Paste(text)) => {
-                        self.shared.app().paste(&text);
+                        let mut app = self.shared.app();
+                        app.unselects();
+                        app.paste(&text);
+                        drop(app);
                         self.dirty = true;
                     }
                     // One that changed nothing asks for no frame.
                     Some(Input::Mouse(mouse)) => {
-                        let done = self.shared.app().mouse(&mouse);
+                        let done = self.shared.app().mouse_selects(&mouse);
                         if let Some(action) = done {
                             self.act(action).await?;
                         }
@@ -613,6 +621,7 @@ impl Attended<'_> {
                     // become one frame.
                     Some(Input::Resize(_, height)) => {
                         let mut app = self.shared.app();
+                        app.unselects();
                         app.resize_modal(height);
                         app.screen_height = height;
                         drop(app);
@@ -1213,7 +1222,10 @@ impl Attended<'_> {
                 refresh_background(&self.shared, &**self.session);
             }
             Came::Permitted(taken) => self.permitted(taken),
-            Came::Copied(said) => self.shared.app().say(said),
+            Came::Copied(said, what) => {
+                let of_selection = what == crate::selecting::SELECTION;
+                self.shared.app().says_copied(said, of_selection);
+            }
             Came::Widget { widget, answer } => {
                 let mut app = self.shared.app();
                 match answer {
@@ -1312,7 +1324,7 @@ impl Attended<'_> {
             Action::Copy(copying) => {
                 let shared = Arc::clone(&self.shared);
                 self.call(Kind::Refresh, |_| async move {
-                    Came::Copied(shared.copy_words(&copying).await)
+                    Came::Copied(shared.copy_words(&copying).await, copying.what)
                 });
                 self.dirty = true;
             }
@@ -1372,6 +1384,7 @@ impl Attended<'_> {
                 });
                 self.dirty = true;
             }
+            Action::Suspend => self.shared.suspends(),
             Action::CyclePermissions => {
                 self.next_mode();
                 self.dirty = true;

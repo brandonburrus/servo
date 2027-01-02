@@ -2108,7 +2108,8 @@ impl SessionOps for Lineage {
                 self.emitter.clone(),
                 hosting.place().tree.clone(),
                 hosting.id.clone(),
-            ),
+            )
+            .keeping_in(hosting.session_dir()),
             request,
         )
         .await

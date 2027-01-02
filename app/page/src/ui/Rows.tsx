@@ -5,21 +5,22 @@ import { type Attached, FROM_GITHUB, type Remark, isTerminal } from "../model/at
 import type { Shown } from "../model/changes";
 import type { Conversation } from "../model/conversation";
 import { type Edited, editOf } from "../model/command-edits";
-import { beganBy, leadOf } from "../model/began";
+import { beganBy, leadOf, skillsSaid } from "../model/began";
 import { type Remedy, remedyName } from "../model/failed";
 import { type Mention, type Said, saidIn } from "../model/mention";
 import { type Pictures, urlOf } from "../model/pictures";
-import { FROM, readBeside, split, tagsIn } from "../model/browser/marks";
+import { isOfPage, readBeside, split, tagsIn } from "../model/browser/marks";
 import { type Row, kindOf, opens, tookOf, typedIn } from "../model/rows";
-import { endedAs, printed } from "../model/said";
+import { endedAs, printed, sandboxed } from "../model/said";
 import { output, spelled } from "../model/seen";
-import { clock, ended, type Kind, sentence, took } from "../model/words";
+import { clock, ended, hourOf, type Kind, took, whenFully } from "../model/words";
 import { BeganCard } from "./Began";
 import { TaskCard } from "./TaskCard";
 import { Picture, Shots, StoredPicture } from "./Attached";
 import { FullOutputDialog } from "./FullOutputDialog";
 import { FixCard } from "./FixCard";
 import { CanvasCard } from "./Canvas";
+import { McpViewCard } from "./McpView";
 import { PlanNote } from "./PlanCard";
 import { FlowNote } from "./FlowRun";
 import { PullOffer } from "./PullOffer";
@@ -29,9 +30,9 @@ import { Counts } from "./Changes";
 import { Lines } from "./Lines";
 import { filesOf } from "../model/undo";
 import { SaidText } from "./Mention";
-import { Grow, Pane, useCopy } from "./Parts";
+import { Grow, Pane, useCopy, useSought } from "./Parts";
 import { Rich } from "./Rich";
-import { Told } from "./Told";
+import { Coded, Told } from "./Told";
 
 type Blocked = Extract<Row, { kind: "block" }>;
 type Folded = Extract<Row, { kind: "fold" }>;
@@ -135,8 +136,8 @@ const Thought = ({ text, isLive }: { text: string; isLive: boolean }) => (
 );
 
 /** What a command printed, with a way to all of it where the middle was left out. */
-function Printed({ it, at, hasEnd = false }: { it: Servo.CommandBlock; at: Conversation; hasEnd?: boolean }) {
-  const { start, end } = printed(it);
+function Printed({ it, at, hasEnd = false, text = printed(it) }: { it: Servo.CommandBlock; at: Conversation; hasEnd?: boolean; text?: { start: string; end: string } }) {
+  const { start, end } = text;
   const last = hasEnd ? endedAs(it) : (it.problem?.message ?? "");
   const isCut = !!it.output?.more || !!start;
   return (
@@ -364,16 +365,18 @@ function Live({ row, at }: { row: Blocked; at: Conversation }) {
 export function Message({ text: whole, sent = [], block, order, pictures, undo, nameOf, open, at, known }: {
   /** The commands there are, which say where the one comes from that it begins with. */
   known: Servo.SlashState[] | null; at: Conversation;
-  text: string; open: (it: Mention) => void; nameOf?: ((tag: string) => string | undefined) | undefined; order?: number; sent?: Attached[]; block?: Servo.UserBlock & { beside?: ReadonlyMap<string, string> }; pictures?: Pictures; undo?: (() => void) | undefined;
+  text: string; open: (it: Mention) => void; nameOf?: ((tag: string) => string | undefined) | undefined; order?: number; sent?: Attached[]; block?: Servo.UserBlock & { at?: string | null; beside?: ReadonlyMap<string, string> }; pictures?: Pictures; undo?: (() => void) | undefined;
 }) {
   const { text: typed, notes } = useMemo(() => split(whole), [whole]);
   const began = beganBy(typed, block?.command);
-  const lead = began ? null : leadOf(typed, known, block?.skills);
+  const skills = skillsSaid(began ? began.words : typed, known, block?.skills);
+  const lead = began || skills[0]?.from === 0 ? null : leadOf(typed, known, block?.skills);
   const text = began ? began.words : typed;
   const files = block?.attachments ?? [];
   const images = files.filter((it) => it.media_type.startsWith("image/"));
   const names: Said[] = [
     ...saidIn(text, sent, block, pictures),
+    ...skills,
     ...tagsIn(text).filter((it) => nameOf?.(it.tag)).map((it) => ({ ...it, path: it.tag, isMark: true })),
   ].sort((a, b) => a.from - b.from);
   // The text says the others.
@@ -389,6 +392,7 @@ export function Message({ text: whole, sent = [], block, order, pictures, undo, 
   return (
     <div className="mew" data-b={order}>
       <span className="mact">
+        {block?.at && <time dateTime={block.at} title={whenFully(block.at)}>{hourOf(block.at)}</time>}
         {undo && (
           <button type="button" className="ib sm" data-tip="Undo from here" aria-label="Undo from here" title="Undo from here" onClick={undo}>
             <Icon of="UNDO" />
@@ -407,14 +411,17 @@ export function Message({ text: whole, sent = [], block, order, pictures, undo, 
   );
 }
 
-function End({ it, cost, reply }: { it: Servo.TurnEndBlock; cost: string | null; reply: () => string }) {
+function End({ it, cost, reply }: { it: Servo.TurnEndBlock & { at?: string | null }; cost: string | null; reply: () => string }) {
   const [isDone, copy] = useCopy(reply);
   const stopped = it.stopped_by;
+  // It only shows while the pointer is there, so it leaves no gap before what always does.
+  const when = it.at && <time dateTime={it.at} title={whenFully(it.at)}>{cost || stopped ? hourOf(it.at) : ` at ${hourOf(it.at)}`}</time>;
   return (
     <div className="fin">
       <span className="fi">{it.reason === "completed" ? <Icon of="CHECK" /> : it.reason === "error" ? <Icon of="CROSS" /> : <Icon of="STOP" />}</span>
-      <span>{ended(it)}{stopped ? `: ${spelled(stopped.reason)}` : ""}</span>
+      <span>{ended(it)}{!cost && !stopped && when}{stopped ? `: ${spelled(stopped.reason)}` : ""}</span>
       {cost && <span className="tx" style={{ display: "flex" }}>{cost}</span>}
+      {(cost || stopped) && when}
       <button type="button" className="ib sm cpy" data-tip="Copy" aria-label="Copy the reply" onClick={copy}>
         <Icon of={isDone ? "CHECK" : "COPY"} />
       </button>
@@ -430,15 +437,35 @@ const Note = ({ text, hint, order, icon, isWarning = false }: {
   <div data-b={order} style={{ display: "flex", gap: 9, fontSize: 13, lineHeight: "20px", color: isWarning ? "var(--ink)" : "var(--dim)" }}>
     {isWarning && <span style={{ display: "flex", height: 20, alignItems: "center" }}><Ui of="triangle-alert" size={15} color="var(--need)" /></span>}
     {icon && <span className="plm"><Line d={icon} size={15} /></span>}
-    {isWarning ? <Told text={text} hint={hint} /> : <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{spelled(sentence(text))}</span>}
+    {isWarning ? <Told text={text} hint={hint} /> : <span style={{ minWidth: 0, overflowWrap: "anywhere" }}><Coded text={text} /></span>}
   </div>
 );
+
+/** That the sandbox refused something, in one line that opens to all of it. */
+function Refusals({ says, note }: { says: string; note: string }) {
+  const own = useRef<HTMLDivElement>(null);
+  const [isOpen, setOpen] = useState(false);
+  const [isSought, setSought] = useState(false);
+  useSought(own, setSought);
+  const shows = isOpen || isSought;
+  return (
+    <div className="shfo" ref={own} data-seek>
+      {/* The search counts the words of the note and not these. */}
+      <button type="button" className="tx" aria-expanded={shows} onClick={() => setOpen(!shows)}><Ui of="shield" size={14} /><span>{says}</span><Arrow isOn={shows} /></button>
+      <Grow show={shows}><p>{spelled(note)}</p></Grow>
+    </div>
+  );
+}
 
 /** A command that the owner ran, with what it printed. */
 function Ran({ it, at, order, isLive, since }: { it: Servo.CommandBlock; at: Conversation; order: number; isLive: boolean; since: string | null | undefined }) {
   const said = it.output?.end || it.output?.start || it.output?.binary || it.problem;
   const [isDone, copy] = useCopy(() => output([it.output?.start, it.output?.end].filter(Boolean).join("\n\n…\n\n")));
   const failed = failedAs(it);
+  const whole = printed(it);
+  const { says, note, rest } = sandboxed(whole.start || whole.end);
+  const text = whole.start ? { start: rest, end: whole.end } : { start: "", end: rest };
+  const hasText = text.start || text.end || it.output?.more || it.problem;
   return (
     <section className="shl in" aria-label="A command you ran" data-b={order}>
       <header>
@@ -450,7 +477,8 @@ function Ran({ it, at, order, isLive, since }: { it: Servo.CommandBlock; at: Con
         {failed && !isLive && <span style={{ color: "var(--bad)" }}>{failed}</span>}
         {isLive ? <><Icon of="SPIN" /><Clock since={since} /></> : it.took_ms != null && <span className="t">{took(it.took_ms)}</span>}
       </header>
-      {said && <div style={{ position: "relative" }}><Pane most={240} isCommand followsEnd label="What it printed"><div className="shp"><Printed it={it} at={at} /></div></Pane></div>}
+      {says && <Refusals says={says} note={note} />}
+      {hasText && <div style={{ position: "relative" }}><Pane most={240} isCommand followsEnd label="What it printed"><div className="shp"><Printed it={it} at={at} text={text} /></div></Pane></div>}
     </section>
   );
 }
@@ -527,13 +555,14 @@ export const RowView = memo(
       case "question":
       case "outside": {
         // What a terminal showed, or a page says about its annotations, which the message before it names already.
-        if (block.kind === "outside" && at.isBeside(row.order) && (isTerminal(block.from) || (block.from === FROM && readBeside(block.message)))) return null;
+        if (block.kind === "outside" && at.isBeside(row.order) && (isTerminal(block.from) || (isOfPage(block.from) && readBeside(block.message)))) return null;
         if (isRemark(block) && at.isOfRequest(row.order)) return null;
         if (row.isNow || (isLive && !(block.kind === "command" && block.ran === "job"))) return <Live row={row} at={at} />;
         return isRemark(block) ? <StepRow row={row} at={at} text="From GitHub, with your message" isQuiet /> : <StepRow row={row} at={at} />;
       }
       case "note":
         if (block.workflow) return <FlowNote at={at} block={block} />;
+        if (block.mcp_view) return <McpViewCard at={at} block={block} />;
         if (block.pull) return <PullOffer at={at} block={block} />;
         if (block.canvas) return <CanvasCard at={at} block={block} />;
         if (block.plan) return <PlanNote at={at} block={block} isOpen={opens(block) ? row.isOpen : null} press={() => at.transcript.toggle(row.id)} />;

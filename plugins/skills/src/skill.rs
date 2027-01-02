@@ -19,7 +19,7 @@ const COMPATIBILITY_MAX: usize = 500;
 
 /// The longest `argument-hint` that is shown whole. It sits in `/help`'s usage
 /// column, which has room for a few words and not for a description.
-const HINT_MAX: usize = 80;
+pub(crate) const HINT_MAX: usize = 80;
 
 /// A valid skill file, split into the fields Servo reads and the instructions.
 #[derive(Debug, PartialEq, Eq)]
@@ -159,7 +159,7 @@ pub(crate) fn written(
 }
 
 /// `text` as a YAML value, in quotes only where it would be read as something else.
-fn scalar(text: &str) -> String {
+pub(crate) fn scalar(text: &str) -> String {
     let is_plain = front_matter::fields(&format!("value: {text}\n"))
         .is_ok_and(|front| front.get("value").and_then(Value::as_str) == Some(text));
     match is_plain && !text.contains(['\n', '#', '\'']) {
@@ -236,7 +236,7 @@ pub(crate) fn one_line(description: &str) -> String {
 }
 
 /// The frontmatter, which is what is between the first two `---` lines, and the text after it.
-fn split(text: &str) -> Result<FrontMatter<'_>, String> {
+pub(crate) fn split(text: &str) -> Result<FrontMatter<'_>, String> {
     front_matter::split(text)?
         .ok_or_else(|| "the file does not open with a --- frontmatter line".to_owned())
 }

@@ -135,6 +135,7 @@ mod tests {
             rerun: false,
             agent: None,
             shell: None,
+            view: None,
         }
     }
 

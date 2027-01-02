@@ -327,12 +327,16 @@ export function blockAt(diff: Diff, at: number, side: Picked["side"]): Picked {
 /** The language that a file's name says, for the colors. */
 export function languageOf(path: string): string | null {
   const name = path.split("/").at(-1)!.toLowerCase();
-  if (name === "dockerfile" || name === "makefile") return name;
+  if (Object.hasOwn(WHOLE, name)) return WHOLE[name]!;
+  if (/^\.env(?:\.|$)/.test(name)) return "dotenv";
   const at = name.lastIndexOf(".");
   const end = at < 0 ? "" : name.slice(at + 1);
   return LANGUAGES[end] ?? (end || null);
 }
+const WHOLE: Record<string, string> = {
+  dockerfile: "dockerfile", makefile: "makefile", crontab: "crontab", "nginx.conf": "nginx", ".dockerignore": "gitignore", ".npmignore": "gitignore", id_rsa: "pem", id_ed25519: "pem", id_ecdsa: "pem", credentials: "credentials",
+};
 // Only where the highlighter does not know the ending itself.
 const LANGUAGES: Record<string, string> = {
-  mts: "typescript", cts: "typescript", lock: "ini", cfg: "ini", conf: "ini", svg: "xml", vue: "xml", astro: "xml", mdx: "markdown", jsonl: "json",
+  mts: "typescript", cts: "typescript", lock: "ini", cfg: "ini", conf: "ini", svg: "xml", vue: "xml", astro: "xml", mdx: "markdown", adb: "ada", ads: "ada", cls: "apex", trigger: "apex", st: "smalltalk", bib: "bibtex", crt: "pem", cer: "pem", p8: "pem", key: "pem",
 };

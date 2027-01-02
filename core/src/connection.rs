@@ -17,6 +17,7 @@ mod commanding;
 mod completing;
 mod giving;
 mod link;
+mod mcp_views;
 mod permission;
 mod placing;
 mod raw;

@@ -29,6 +29,8 @@ files, below your [custom agents](/docs/use/agents/#name-an-agent-in-a-message).
 arrow keys, and press `Enter` to take a row. A directory opens its contents, and a file ends the
 mention. Press `Enter` again to send your message.
 
+Some letters of a name are enough, in their order: `@sesrow` finds `session_row.ts`.
+
 <Prompt>
   Explain how @src/main.rs starts up
 </Prompt>
@@ -171,9 +173,8 @@ line, and the second `Enter` runs it.
 ## Edit a long prompt
 
 Press `Shift+Enter` to start a new line in the prompt. Some terminals cannot
-tell it from `Enter` and send the prompt instead. There, use your editor, or
-give the new-line action another key with
-[`/keybinds`](/reference/configuration/keybinds/).
+tell it from `Enter`. There, type `\` and then `Enter`, use your editor, or give the
+new-line action another key with [`/keybinds`](/reference/configuration/keybinds/).
 
 Markdown you type, such as `**bold**` or a code fence, takes the colors it has in a
 reply. The colors only help you read: the model gets the line as you typed it.

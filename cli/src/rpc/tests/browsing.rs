@@ -213,3 +213,30 @@ async fn tabs_are_kept_for_as_long_as_their_session() {
     other.call("browser.keep", keep).await;
     assert_eq!(std::fs::read_dir(folder).expect("the folder").count(), 0);
 }
+
+#[tokio::test]
+async fn sessions_know_of_a_browser_only_while_an_app_lends_it() {
+    use servo_agent_core::host::BrowserLender;
+
+    let root = tempfile::tempdir().expect("a folder");
+    let app = app(root.path());
+    let mut other = Other::greeting(&app).await;
+    assert!(!BrowserLender::is_there(&app.home));
+    for on in [true, true, false, false, true] {
+        let done = other.call("browser.lend", json!({"on": on})).await;
+        assert_eq!(done["result"], json!({}), "{done}");
+        assert_eq!(BrowserLender::is_there(&app.home), on);
+    }
+}
+
+#[tokio::test]
+async fn a_browser_that_no_session_needs_says_so() {
+    let root = tempfile::tempdir().expect("a folder");
+    let app = app(root.path());
+    let mut other = Other::greeting(&app).await;
+    let project = root.path().join("empty");
+    std::fs::create_dir_all(&project).expect("a project");
+    let asked = json!({"projects": [project]});
+    let read = other.call("browser.projects", asked).await["result"].clone();
+    assert_eq!(read["projects"][0]["is_unused"], json!(true), "{read}");
+}

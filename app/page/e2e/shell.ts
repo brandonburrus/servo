@@ -14,8 +14,16 @@ const SCENES = new URL("../dist-scenes/", import.meta.url).pathname;
 const CONFIG = new URL("../../shell/tauri.conf.json", import.meta.url);
 /** The policy that the shell gives with each script of the page, for its workers. */
 const ofScripts = () => readFileSync(new URL("../../shell/script-policy.txt", import.meta.url), "utf8").trim();
+/** The policy of the worker that draws Graphviz. */
+const ofGraphs = () => readFileSync(new URL("../../shell/graph-policy.txt", import.meta.url), "utf8").trim();
 /** The policy of the frame that canvases are shown in. */
 const ofFrames = () => readFileSync(new URL("../../shell/frame-policy.txt", import.meta.url), "utf8").trim();
+/** The policy of a view, for the sites that the query names. */
+const ofViews = (query: string) => {
+  const given = new URLSearchParams(query);
+  const sites = (name: string) => (given.get(name) ?? "").split(",").filter(Boolean).join(" ");
+  return readFileSync(new URL("../../shell/view-policy.txt", import.meta.url), "utf8").trim().replaceAll(" RESOURCES", ` ${sites("resources")}`).replace("CONNECT", sites("connect") || "'none'");
+};
 /** The policy around the page of a plugin's server, which the query names. */
 const ofLive = (query: string) =>
   readFileSync(new URL("../../shell/live-policy.txt", import.meta.url), "utf8").trim().replace("PORT", new URLSearchParams(query).get("port")!);
@@ -35,7 +43,9 @@ function policy(): string {
  * What Tauri puts into the page before its own scripts, with a server in place of the shell. It runs in the
  * browser, so it can use nothing from here. What goes wrong in the page is kept for the test to read.
  */
-function inPage() {
+function inPage(platform: string, buttons: object | null) {
+  if (buttons) Object.assign(window, { servoButtons: buttons });
+  Object.defineProperty(navigator, "platform", { value: platform });
   const calls = new Map<number, (it: unknown) => void>();
   let last = 0;
   const problems: string[] = [];
@@ -85,7 +95,7 @@ function give(folder: string, path: string, response: ServerResponse, query = ""
   const file = join(folder, normalize(path));
   if (!existsSync(file) || !statSync(file).isFile()) return void response.writeHead(404).end();
   response.setHeader("Content-Type", TYPES[extname(file)] ?? "application/octet-stream");
-  response.setHeader("Content-Security-Policy", path === "/frame.html" ? ofFrames() : path === "/live.html" ? ofLive(query) : ofScripts());
+  response.setHeader("Content-Security-Policy", path === "/frame.html" && !query ? ofFrames() : path === "/live.html" ? ofLive(query) : path === "/view.html" || path === "/frame.html" ? ofViews(query) : path.startsWith("/assets/graph-worker-") ? ofGraphs() : ofScripts());
   createReadStream(file).pipe(response);
 }
 
@@ -96,6 +106,8 @@ async function listens(server: Server): Promise<string> {
 
 /** A browser without pages for the scenes, which says yes to all that its developer protocol is asked. It runs in the browser too. */
 function noPages() {
+  // `&linux` in the address shows a scene as the Linux app has it.
+  Object.defineProperty(navigator, "platform", { value: new URLSearchParams(location.search).has("linux") ? "Linux x86_64" : "MacIntel" });
   let heard: (told: object) => void = () => {};
   const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   const box = { x: 0, y: 0, width: 600, height: 700, clientWidth: 600, clientHeight: 700, pageX: 0, pageY: 0 };
@@ -113,7 +125,11 @@ function noPages() {
   Object.assign(window, {
     chromium: {
       start: async (_: object, hears: typeof heard) => void (heard = hears),
-      open: async ({ tab }: { tab: string }) => heard({ opened: { tab } }),
+      open: async ({ tab }: { tab: string }) => {
+        heard({ opened: { tab } });
+        // A file that the page gives by itself.
+        Object.assign(window, { gives: () => heard({ gives: { tab, id: 2, name: "price-list.pdf", address: "http://localhost:5173/price-list.pdf", size: 48e6 } }) });
+      },
       send: (tab: string, all: string[]) => {
         for (const one of all) {
           const { id, method, params } = JSON.parse(one) as { id: number; method: string; params?: { url?: string } };
@@ -137,7 +153,7 @@ function noPages() {
         const writes = (got: number, is: string) => heard({ writes: { tab, id, got, size: 48e6, is, file: "d1" } });
         if (!isTaken) return writes(0, "stopped");
         writes(12e6, "loading");
-        Object.assign(window, { comes: () => writes(48e6, "done") });
+        Object.assign(window, { comes: () => writes(48e6, "done"), breaks: () => writes(12e6, "stopped") });
       },
       /** Where the page is drawn, over the app. */
       place: (_: string, place: object) => Object.assign(window, { places: [...((window as never as { places?: object[] }).places ?? []), place] }), close: () => {},
@@ -163,6 +179,10 @@ export class Shell {
   /** What the page asked the system for, such as `open_link https://getservo.dev`. */
   readonly asked: string[] = [];
   look: Look = { lights: "monotone", theme: "system" };
+  /** The system that the page finds itself on. The tests run on Linux, and most are about the Mac app. */
+  platform = "MacIntel";
+  /** The window's buttons that the page has to draw, which makes it the one of Linux. */
+  buttons: { left: string[]; right: string[] } | null = null;
   /** The windows of the app, which all hear of a change of its look. */
   windows: Shell[] = [this];
   /** What the item in the menu bar shows. */
@@ -223,7 +243,7 @@ export class Shell {
       }
       if (pathname === "/shell.js") {
         response.setHeader("Content-Type", "text/javascript");
-        response.end(`(${inPage})();`);
+        response.end(`(${inPage})(${JSON.stringify(this.platform)}, ${JSON.stringify(this.buttons)});`);
         return;
       }
       if (pathname === "/worker.js") {
@@ -391,7 +411,7 @@ export class Shell {
       // The page is drawn, so the window can show itself.
       case "drawn": return void (this.isSeen = true);
       case "settings_opened": return this.settings;
-      case "open_link": case "reach_canvas": case "drag": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit": case "show": case "quick_hide":
+      case "open_link": case "reach_canvas": case "reach_sites": case "drag": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit": case "show": case "quick_hide": case "window_press": case "close_window":
         this.asked.push([name, ...Object.values(args ?? {})].join(" "));
         return;
       default: throw new Error(`The shell has no ${name}`);

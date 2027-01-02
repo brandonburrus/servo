@@ -19,6 +19,44 @@ use servo_agent_plugin_sdk::{
 use super::*;
 
 #[test]
+fn what_an_mcp_command_printed_is_counted_apart() {
+    let lines = [
+        ("mcp-linear --help", true),
+        ("cd /tmp && TEAM=a mcp-linear list_issues | head -5", true),
+        ("echo $(mcp-linear list_issues)", true),
+        ("grep -r mcp-linear .", false),
+        ("ls", false),
+    ];
+    for (line, is_mcp) in lines {
+        let arguments = serde_json::json!({ "command": line }).to_string();
+        let call = ToolCall::new(CallId::from("call_1"), "bash".to_owned(), arguments);
+        let asked = Message::Assistant {
+            blocks: vec![AssistantBlock::ToolCall(call)],
+            reasoning_details: None,
+            reasoning_field: None,
+            name: None,
+        };
+        let printed = Message::Tool {
+            tool_call_id: CallId::from("call_1"),
+            content: vec![ContentPart::Text {
+                text: "twelve bytes".to_owned(),
+            }],
+            is_error: false,
+            annotations: Vec::new(),
+        };
+        let id = MsgId::from("msg_1");
+        let messages = [(Some(&id), &asked), (None, &printed)];
+        let sizes = sized(messages, "chat_completions", ReasoningEcho::default());
+        let mcp = if is_mcp { 12 } else { 0 };
+        assert_eq!(
+            (sizes[0].output_bytes, sizes[0].mcp_bytes),
+            (12, mcp),
+            "{line}"
+        );
+    }
+}
+
+#[test]
 fn approvals_are_history_so_a_live_snapshot_keeps_them() {
     let asked = CommittedPayload::ApprovalRequested {
         approval_id: servo_agent_plugin_sdk::ApprovalId::from("apr_1"),

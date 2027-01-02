@@ -3,10 +3,8 @@ source: plugins/tui/src/diff/tests/comments.rs
 expression: surface.wide()
 ---
  ~/src/shop ⤷ fix/invoice-cents
- ╭ Diff · 3 files · +8 -1 ─────────────────────────────────────────────────────────────────────── 2 comments not sent ╮
- │ Diff › Last turn › shop/totals.py › change 2 of 2                                                                  │
- │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
- │ shop/totals.py  +4 -1                                                                                              │
+ ╭ Diff › Last turn › shop/totals.py › change 2 of 2 ──────────────────────────────────────────── 2 comments not sent ╮
+ │ +4 -1                                                                                                              │
  │ Changed by  Round discounts once, at the end  14:02                                                                │
  │                                                                                                                    │
  │    ⋯   def line_total(price, quantity, country):                                                                   │
@@ -22,6 +20,8 @@ expression: surface.wide()
  │   42 +     off = total * percent / 100                                                                             │
  │   43 +     return total - off                                                                                      │
  │        You on 3 lines  Say what it is a percentage of, and refuse one over 100.                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
  │                                                                                                                    │
  │                                                                                                                    │
  │                                                                                                                    │

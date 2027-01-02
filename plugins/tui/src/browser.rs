@@ -138,6 +138,8 @@ enum Zone {
     /// A step of the path to where the person is: the row it stands for, and whether that
     /// is a level to look from.
     Path(usize),
+    /// The title of the page, which leads back to its list.
+    List,
     Target(usize),
     /// What is behind the row, where nothing else is.
     Behind,
@@ -200,7 +202,7 @@ pub(crate) struct Browser {
     /// The rows the command changes now, by their IDs.
     changes: Vec<String>,
     /// How far the mark of those rows has turned, once the person has waited for a while.
-    turn: Option<u8>,
+    turn: bool,
 
     held: Vec<Held>,
     /// What is said while there are no rows.
@@ -215,7 +217,7 @@ pub(crate) struct Browser {
     first: Cell<usize>,
     shape: Cell<Shape>,
     spots: RefCell<Vec<Spot>>,
-    laid: RefCell<Option<(usize, Layout)>>,
+    laid: RefCell<Option<((usize, bool), Layout)>>,
 }
 
 impl Browser {
@@ -288,7 +290,7 @@ impl Browser {
             told: None,
             act: None,
             changes: Vec::new(),
-            turn: None,
+            turn: false,
             held: Vec::new(),
             tint: true,
             asked: HashSet::new(),
@@ -480,6 +482,16 @@ impl Browser {
         }
         above.reverse();
         above
+    }
+
+    /// The levels that the person went into, the outermost first.
+    fn levels(&self) -> Vec<usize> {
+        let mut levels = match self.within {
+            Some(within) => self.above(within),
+            None => Vec::new(),
+        };
+        levels.extend(self.within);
+        levels
     }
 
     /// Whether `view` lists `row` from where the person is.
@@ -813,17 +825,17 @@ impl Browser {
             act.rows.contains(&row.id) && row.actions.iter().any(|action| action.id == act.action)
         });
         self.changes = rows.map(|row| row.id.clone()).collect();
-        self.turn = None;
+        self.turn = false;
     }
 
-    /// Turn the mark of the rows that the command changes, or stop with `None`.
-    pub(crate) fn turn(&mut self, phase: Option<u8>) {
-        self.turn = phase;
+    /// Turn the mark of the rows that the command changes, or stop.
+    pub(crate) fn turn(&mut self, on: bool) {
+        self.turn = on;
     }
 
-    /// How far the mark of `row` has turned, while the command changes it.
-    fn turning(&self, row: &BrowserRow) -> Option<u8> {
-        self.turn.filter(|_| self.changes.contains(&row.id))
+    /// Whether the command is changing `row`.
+    fn turning(&self, row: &BrowserRow) -> bool {
+        self.turn && self.changes.contains(&row.id)
     }
 
     pub(crate) fn told(&self) -> Option<&str> {
@@ -1122,6 +1134,12 @@ impl Browser {
                 self.open = self.open && self.at == row;
                 self.leave_to(level);
                 self.reveal(row);
+            }
+            Some(Zone::List) => {
+                self.sent = None;
+                self.raw = Raw::No;
+                self.open = false;
+                self.turned();
             }
             Some(Zone::Target(target)) => self.follow(target),
             Some(Zone::Behind) | None => {}

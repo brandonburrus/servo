@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{
+    Event as Input, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use futures::StreamExt;
 use servo_agent_plugin_sdk::{
     CommittedPayload, Escalation, FrontendHost, FrontendStart, GrantRequest, Result,
@@ -285,7 +287,12 @@ impl Desk {
                 let screen = desk.screen();
                 let rows: Vec<String> = screen.lines().map(str::to_owned).collect();
                 let (column, row) = place(&rows, "Look again");
-                let _ = desk.typed.send(Ok(Input::Mouse(left(column, row))));
+                let press = left(column, row);
+                let kind = MouseEventKind::Up(MouseButton::Left);
+                let _ = desk.typed.send(Ok(Input::Mouse(press)));
+                let _ = desk
+                    .typed
+                    .send(Ok(Input::Mouse(MouseEvent { kind, ..press })));
             }
             Call::Command => desk.sends("/work"),
             Call::Completions => desk.writes("/work it is "),
@@ -300,7 +307,10 @@ impl Desk {
             Call::Handoff => desk.sends("/handoff"),
             Call::News => panic!("the clock makes this call, and nothing that is typed"),
             // Whoever leaves with nothing on screen going asks the session itself.
-            Call::Outcome => desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c')),
+            Call::Outcome => {
+                desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c'));
+                desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c'));
+            }
         }
         desk.until_stuck(call).await;
         desk
@@ -318,6 +328,7 @@ impl Desk {
             rerun: false,
             agent: None,
             shell: None,
+            view: None,
         });
         self.shows("git push origin main").await;
         settle(&mut self.shared.app());

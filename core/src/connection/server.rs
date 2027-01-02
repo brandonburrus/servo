@@ -15,19 +15,20 @@ use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_plugin_sdk::Widgets;
 use servo_agent_plugin_sdk::protocol::connection::{
-    ActOnPage, AgentClosed, AgentViewed, Answer, Apply, AskForBrowser, AskSession, Attach,
-    AttachmentId, Call, CallCanvas, CancelSlash, ChangeViews, CheckGlob, CheckPermissions,
-    ClientKind, CloseAside, CloseCanvas, CommandChanges, Complete, Data, DeliveryKind, Departed,
-    DropQueued, FindInPage, ForAgent, GiveServers, Hello, History, INVALID_PARAMS, INVALID_REQUEST,
-    Interrupt, KeepDrawing, KeepForCanvas, Leave, ListCanvases, MessageBody, NOT_GREETED,
-    OfferBrowser, OfferCanvases, OfferCommands, Open, OpenCanvas, PARSE_ERROR, PROTOCOL, Phase,
+    ActOnPage, AgentClosed, AgentViewed, AllowCanvasSite, AllowMcpViewSites, Answer, Apply,
+    AskForBrowser, AskSession, Attach, AttachmentId, Call, CallCanvas, CallFromMcpView,
+    CancelSlash, ChangeViews, CheckGlob, CheckPermissions, ClientKind, CloseAside, CloseCanvas,
+    CommandChanges, Complete, Data, DeliveryKind, Departed, DropQueued, FindInPage, ForAgent,
+    GiveServers, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, KeepDrawing,
+    KeepForCanvas, Leave, ListCanvases, ListMcpViews, MessageBody, NOT_GREETED, OfferBrowser,
+    OfferCanvases, OfferCommands, Open, OpenCanvas, PARSE_ERROR, PROTOCOL, Phase, PinMcpView,
     Place, Present, PreviewAnswer, ReadBlob, ReadCanvas, ReadChangeViews, ReadChanges,
-    ReadCommandChanges, ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadModels,
-    ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn, RunShell,
-    RunSlash, Running, SendInput, SendUnsent, Sent, Set, SetBudget, SetCanvasIcon, ShellStarted,
-    SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop,
-    StopHandoff, StoredRequest, SurfaceEnv, TakeQueued, Taken, TellSession, UNKNOWN_METHOD,
-    ViewClose, ViewOpen, WaitForSession, Welcome, WriteHandoff,
+    ReadCommandChanges, ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadForMcpView,
+    ReadMcpView, ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment,
+    Reload, RetryTurn, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, SetBudget,
+    SetCanvasIcon, ShellStarted, SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State,
+    SteerInput, Steered, Stop, StopHandoff, StoredRequest, SurfaceEnv, TakeQueued, Taken,
+    TellSession, UNKNOWN_METHOD, ViewClose, ViewOpen, WaitForSession, Welcome, WriteHandoff,
 };
 use servo_agent_plugin_sdk::protocol::connection::{
     BLOB_PART_MOST, BlobPart, PressWidget, ReadWidgetPage,
@@ -57,6 +58,7 @@ use super::commanding;
 use super::completing::complete;
 use super::giving::Giver;
 use super::link::Link;
+use super::mcp_views::Views;
 use super::permission;
 use super::placing::{self, Placing, Ready, Turn};
 use super::services::Services;
@@ -1326,6 +1328,10 @@ impl Served {
             SetCanvasIcon::METHOD => self.run(id, params, |asked: SetCanvasIcon| async move {
                 Kept::of(&shared.frontend, &session)?.set_icon(asked)
             }),
+            AllowCanvasSite::METHOD => self.run(id, params, |asked: AllowCanvasSite| async move {
+                let left = shared.ready().await.host;
+                Kept::of(&left.frontend, &left.session)?.allow(asked)
+            }),
             CallCanvas::METHOD => self.run(id, params, |call: CallCanvas| async move {
                 let left = shared.ready().await.host;
                 Kept::of(&left.frontend, &left.session)?.call(call).await
@@ -1335,6 +1341,34 @@ impl Served {
             }),
             CloseCanvas::METHOD => self.run(id, params, |asked: CloseCanvas| async move {
                 Kept::of(&shared.frontend, &session)?.close(&asked)
+            }),
+            ListMcpViews::METHOD => self.run(id, params, |_: ListMcpViews| async move {
+                Views::of(&shared.frontend, &session)?.list()
+            }),
+            ReadMcpView::METHOD => self.run(id, params, |asked: ReadMcpView| async move {
+                Views::of(&shared.frontend, &session)?.read(asked).await
+            }),
+            AllowMcpViewSites::METHOD => {
+                self.run(id, params, |said: AllowMcpViewSites| async move {
+                    let left = shared.ready().await.host;
+                    Views::of(&left.frontend, &left.session)?.allow_sites(&said)
+                })
+            }
+            // What a server was asked to change is in the log, also when the client has left.
+            CallFromMcpView::METHOD => match parsed::<CallFromMcpView>(params) {
+                Ok(call) => self.own::<CallFromMcpView, _>(id, async move {
+                    let left = shared.ready().await.host;
+                    let made = async { Views::of(&left.frontend, &left.session)?.call(call).await };
+                    made.await.map_err(|error| RpcError::failed(&error))
+                }),
+                Err(error) => Some(answered::<CallFromMcpView>(id, Err(error))),
+            },
+            ReadForMcpView::METHOD => self.run(id, params, |asked: ReadForMcpView| async move {
+                Views::of(&shared.frontend, &session)?.fetch(asked).await
+            }),
+            PinMcpView::METHOD => self.run(id, params, |asked: PinMcpView| async move {
+                let left = shared.ready().await.host;
+                Views::of(&left.frontend, &left.session)?.pin(&asked)
             }),
             OfferCommands::METHOD => {
                 let (commands, link) = (Arc::clone(&self.commands), Arc::clone(&self.link));

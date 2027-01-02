@@ -371,7 +371,9 @@ fn what_commands_printed_is_counted_while_it_is_held() {
         crate::protocol::ContextEntry::new(id, "assistant", 900).with_output_bytes(bytes)
     };
     let info = ContextInfo::default().with_entries(vec![printed("m1", 400), printed("m2", 80)]);
-    assert_eq!(output_tokens(&info), 120);
+    assert_eq!(output_tokens(&info), (0, 120));
     let dropped = ContextEdit::new(ContextOp::Drop, vec![MsgId::new("m1")], None);
-    assert_eq!(output_tokens(&info.with_edits(vec![dropped])), 20);
+    assert_eq!(output_tokens(&info.with_edits(vec![dropped])), (0, 20));
+    let of_mcp = ContextInfo::default().with_entries(vec![printed("m1", 400).with_mcp_bytes(300)]);
+    assert_eq!(output_tokens(&of_mcp), (75, 25));
 }

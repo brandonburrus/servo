@@ -193,12 +193,14 @@ impl Look {
                  You can also ask for it: remember that staging is on port 8443.",
             ),
         ];
-        let title = match self.count {
-            0 => "Memory".to_owned(),
-            1 => format!("Memory · 1 memory · {}", self.project),
-            many => format!("Memory · {many} memories · {}", self.project),
+        let count = match self.count {
+            0 => None,
+            1 => Some(format!("1 memory · {}", self.project)),
+            many => Some(format!("{many} memories · {}", self.project)),
         };
-        Page::browser(title, browser.with_empty(empty), source)
+        let facts = count.map(|count| BrowserCell::new(count, Role::Dim));
+        let browser = browser.with_facts(facts.into_iter().collect());
+        Page::browser("Memory", browser.with_empty(empty), source)
     }
 
     /// What there is to read of one row.

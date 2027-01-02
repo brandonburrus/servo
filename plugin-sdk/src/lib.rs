@@ -102,6 +102,7 @@ pub use library::*;
 mod lines;
 pub use lines::*;
 mod manager;
+mod mcp_views;
 pub use manager::*;
 mod manifest;
 pub use manifest::*;
@@ -126,6 +127,8 @@ mod others;
 pub use others::*;
 mod past;
 pub use past::*;
+mod passage;
+pub use passage::*;
 pub mod paths;
 pub use paths::*;
 mod permissions;
@@ -221,6 +224,7 @@ pub use canvases::{
 };
 #[cfg(all(test, not(feature = "host")))]
 pub use hooks::SessionState;
+pub use mcp_views::SessionMcpViews;
 #[cfg(feature = "palette")]
 pub use palette::Palette;
 pub use protocol::auto_merge::WhoMerges;

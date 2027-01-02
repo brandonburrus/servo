@@ -26,13 +26,11 @@ afterAll(async () => {
 });
 
 /**
- * How old a page is, in milliseconds, once the side panel has opened by itself or will not. The app looks for changes half a second after it has the
- * session. Settings have no panel. A test that goes on before that finds buttons and the field somewhere else when it clicks.
+ * Where the buttons and rows are, or null while nothing is drawn. With `hasPanel` it is also null until the side panel has opened by itself or will
+ * not, which the scene says. A test that goes on before that finds buttons and the field somewhere else when it clicks. Settings have no panel.
  */
-const DECIDED = 1000;
-/** Where the buttons and rows are, or null while nothing is drawn. */
-const places = (decided: number) => {
-  if (performance.now() < decided) return null;
+const places = (hasPanel: boolean) => {
+  if (hasPanel && (window as { unsettled?: number }).unsettled !== 0) return null;
   const all = [...document.querySelectorAll(".sv button, .sv .glide")].map((it) => it.getBoundingClientRect());
   return all.length ? all.map((it) => [it.x, it.y, it.width, it.height].map(Math.round).join()).join(" ") : null;
 };
@@ -42,7 +40,7 @@ export async function open(query: string) {
   await wait(400);
   const giveUp = Date.now() + 10_000;
   for (let was: string | null = null; ; ) {
-    const is = await page.run(places, query.includes("scene=") ? DECIDED : 0);
+    const is = await page.run(places, query.includes("scene="));
     if (is !== null && is === was) return;
     if (Date.now() > giveUp) throw new Error(`never: ${query} is drawn and stands still`);
     was = is;
@@ -67,6 +65,8 @@ export async function click(css: string, text: string | null = null, count = 1) 
     await wait(20);
   }
 }
+/** Pick something in the menus of the app, by its name in `App.tsx`. */
+export const pick = (name: string) => page.run((name: string) => (window as unknown as { pick: (name: string) => void }).pick(name), name);
 /** Not texts of Servo's: what somebody wrote into a memory, the names of who attached something, and those of Agent Plugins with their versions. */
 const OF_OTHERS = new Set(["mara reviews everything in src/webhook", "github-actions, 2m ago", "servo, 2m ago", "release-helper 1.4.0", "pdf-tools 0.9.2", "team-style 2.0.1", "release-notes, changelog, version-bump", "fill-form, join-pages"]);
 
@@ -93,6 +93,8 @@ export async function isLevel(name: string, isOpen = false) {
     await wait(50);
     found = await page.run(covered);
   }
+  // It can have come to rest between the two looks, so what was covered on its way is looked at once more where it stands.
+  if (found.length) found = await page.run(covered);
   expect(found, name).toEqual([]);
 }
 

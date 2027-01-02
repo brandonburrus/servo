@@ -2,13 +2,14 @@ import { Problem } from "../model/server";
 import * as Servo from "servo-protocol";
 import type { Given } from "../model/attach";
 import type { Chromium } from "../model/browser/views";
-import type { Host, Standing, StoreFile } from "../model/host";
+import { type Host, type OwnWindow, type Press, type Standing, type StoreFile, closes } from "../model/host";
 import type { Look, LookChange } from "../model/look";
 import type { Asked as Said, Known, PanelHost, Shows, Told } from "../model/quick";
 import type { KeyRefusal } from "../model/shortcut";
 import { agents } from "./scene-agents";
 import { automate } from "./scene-automate";
 import { canvases } from "./scene-canvases";
+import { mcpViews } from "./scene-views";
 import { changes } from "./scene-changes";
 import { files } from "./scene-files";
 import { inspected } from "./scene-inspect";
@@ -25,11 +26,18 @@ import { SETTINGS } from "./scene-settings";
 import { shells } from "./scene-shells";
 import { voice } from "./scene-voice";
 import { widgets } from "./scene-widgets";
+import { viewAt } from "./view-at";
 
 interface Asked {
   id?: string;
   name?: string;
   answer?: unknown;
+}
+
+function ownWindow(layout: string): OwnWindow {
+  const [left, right] = layout.split(":").map((it) => it.split(",").filter(Boolean) as Press[]);
+  const own: OwnWindow = { left: left!, right: right!, press: (it) => console.info(it), grows: () => {} };
+  return new URLSearchParams(location.search).has("settings") ? closes(own) : own;
 }
 
 /**
@@ -42,11 +50,25 @@ export class SceneHost implements Host {
   private readonly scene: Scene;
 
   /** Whoever draws the scene can lend a browser. */
-  readonly chromium = (window as { chromium?: Chromium }).chromium!;
+  readonly chromium = this.at.has("linux") ? undefined! : (window as { chromium?: Chromium }).chromium!;
 
   readonly shells = shells;
 
-  readonly frame = "/frame.html";
+  readonly frame = this.at.has("linux") ? undefined! : "/frame.html";
+  readonly view = this.at.has("linux") ? undefined! : viewAt("/view.html");
+
+  readonly microphoneSettings = this.at.has("linux") ? undefined! : () => {};
+  /** An update as `?attention=update` has it, which takes a moment to install. */
+  readonly updates = this.at.has("linux") ? {
+    found: async () => (this.waitsFor("update") || this.waitsFor("update-failed") ? "1.2.0" : null),
+    install: async () => {
+      await new Promise((done) => setTimeout(done, 1_500));
+      if (this.waitsFor("update-failed")) throw "apt did not install Servo 1.2.0";
+      return true;
+    },
+  } : undefined!;
+  /** `&linux` shows the window of Linux, and `&linux=close:` one whose desktop has only that button, and on the left. */
+  readonly window = this.at.has("linux") ? ownWindow(this.at.get("linux") || ":minimize,maximize,close") : undefined!;
 
   constructor() {
     // A test can say anything that `servo rpc` could.
@@ -54,7 +76,26 @@ export class SceneHost implements Host {
     this.scene = { ...SCENES, ...PLANS }[this.at.get("scene") ?? "thought"] ?? SCENES.thought!;
     localStorage.setItem("session", this.scene.session);
     call(this.at.get("calls") ?? "");
+    this.settles(1000);
   }
+  /**
+   * Tell tests, as `unsettled`, when nothing opens by itself any more: `after` this time in the page, or once what it returns is called. What is there
+   * then is drawn first.
+   */
+  private settles(after: number) {
+    const own = window as { unsettled?: number };
+    own.unsettled = (own.unsettled ?? 0) + 1;
+    let isOver = false;
+    const over = () => {
+      if (isOver) return;
+      isOver = true;
+      requestAnimationFrame(() => requestAnimationFrame(() => (own.unsettled! -= 1)));
+    };
+    setTimeout(over, after);
+    return over;
+  }
+  /** The app looked for changed files, for which it opens the side panel. */
+  private sought = () => {};
 
   async start(heard: (lines: string[]) => void) {
     this.heard = heard;
@@ -76,10 +117,15 @@ export class SceneHost implements Host {
         const result = this.answer(method, params);
         // What has to wait, such as a page that is open, is not answered.
         if (result !== undefined) this.say({ id, result });
+        if (method === "session.changes") this.sought();
       } catch (error) {
         this.say({ id, error: { code: -32000, message: (error as Error).message, data: { message: (error as Error).message, ...(error instanceof Problem ? { code: error.code } : {}) } } });
       }
-      if (method === "session.view.open" && !(params as { params: { agent?: string } }).params.agent) this.play();
+      if (method === "session.view.open" && !(params as { params: { agent?: string } }).params.agent) {
+        this.play();
+        // It looks half a second after it has drawn what a command did. In a session without commands it never does.
+        this.sought = this.settles(2000);
+      }
     });
   }
 
@@ -91,10 +137,12 @@ export class SceneHost implements Host {
     if (shown) return shown;
     const canvas = this.canvases.answer(method, (params as { params?: { name?: string } }).params ?? {});
     if (canvas) return canvas;
+    const view = this.mcpViews.answer(method, (params as { params?: object }).params ?? {});
+    if (view) return view;
     // The scenes have other providers than the window for the settings.
-    if (this.at.has("settings") && Object.hasOwn(SETTINGS, method)) return SETTINGS[method];
     const own = this.at.has("settings") && owned(method, params as Record<string, unknown>);
     if (own) return own;
+    if (this.at.has("settings") && Object.hasOwn(SETTINGS, method)) return SETTINGS[method];
     const inSession = (params as { params?: { agent?: string } }).params ?? {};
     const other = scene.hasOthers && this.others.answer(method.replace(/^session\./, ""), inSession);
     if (other) return other;
@@ -165,9 +213,10 @@ export class SceneHost implements Host {
       }
     }
   }
-  /** `?attention=` names what waits for the owner: memories, suggestions, automations, reviewer, backup. */
+  /** `?attention=` names what waits for the owner: memories, suggestions, automations, reviewer, backup, and with `&linux` update, or update-failed. */
   private waitsFor = (what: string) => !!this.at.get("attention")?.split(",").includes(what);
   private widgets = widgets(this.at);
+  private mcpViews = mcpViews(this.at, (method, params) => this.tell(method, params));
   private voice = voice(this.at, (method, params) => this.say({ method, params }));
   private canvases = canvases(this.at, (method, params) => this.tell(method, params));
   private get blocks() {
@@ -233,7 +282,7 @@ export class SceneHost implements Host {
   async read(file: StoreFile) {
     if (file === "drafts") return JSON.stringify({ [this.scene.session]: this.at.get("text") ?? "" });
     if (this.scene.isFirst || file === "edits" || file === "tabs") return null;
-    return JSON.stringify({ roots: ROOTS, sessions: ROWS.map((it) => it.id), closed: [] });
+    return JSON.stringify({ roots: ROOTS, sessions: [...ROWS, ...(this.scene.own ? [this.scene.own] : [])].map((it) => it.id), closed: [] });
   }
   async write() {}
   async chooseFolder() {
@@ -304,7 +353,7 @@ export class SceneHost implements Host {
   quit() {}
 
   /** `?quick=quick` and `?quick=menu` open the panel. `trust` refuses what is sent, and `calm` has no session. */
-  readonly panel: PanelHost = {
+  readonly panel: PanelHost = this.at.has("linux") ? undefined! : {
     tell: (said) => {
       const it = said as Said;
       const says = (told: Told) => setTimeout(() => this.toPanel(told), 0);

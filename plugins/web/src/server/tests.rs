@@ -28,6 +28,11 @@ const PAGE: &[File] = &[
         packed: b"script",
     },
     File {
+        path: "/assets/graph-worker-a.js",
+        media: "text/javascript",
+        packed: b"worker",
+    },
+    File {
         path: "/frame.html",
         media: "text/html; charset=utf-8",
         packed: b"frame",
@@ -428,6 +433,11 @@ async fn the_frame_of_canvases_is_no_part_of_this_address() {
         assert!(frame.contains(it), "{it} in {frame}");
     }
     assert!(!frame.contains("allow-same-origin"), "{frame}");
+    let graphs = running.get("/assets/graph-worker-a.js", &host).await;
+    assert!(
+        graphs.contains("default-src 'none'; script-src 'wasm-unsafe-eval'\r\n"),
+        "{graphs}"
+    );
     let index = running.get("/", &host).await;
     assert!(index.contains("frame-src 'self';"), "{index}");
     // The page of a plugin's server goes to that server alone.
@@ -443,6 +453,44 @@ async fn the_frame_of_canvases_is_no_part_of_this_address() {
     ] {
         let live = running.get(&format!("/live.html{odd}"), &host).await;
         assert!(!live.contains("frame-src"), "{odd}: {live}");
+    }
+}
+
+#[tokio::test]
+async fn the_frame_of_a_view_reaches_the_sites_in_its_address_alone() {
+    let running = Running::new().await;
+    let host = format!("localhost:{}", running.port);
+    let open = running
+        .get("/view.html?connect=https://a.example,wss://*.b.example:8443&resources=https://c.example", &host)
+        .await;
+    for it in [
+        "connect-src https://a.example wss://*.b.example:8443;",
+        "img-src data: blob: https://c.example;",
+        "sandbox allow-scripts;",
+        "frame-ancestors 'self'",
+    ] {
+        assert!(open.contains(it), "{it} in {open}");
+    }
+    // The frame of a page of the model has the same once it names sites, and is closed without.
+    let page = "/frame.html?connect=https://a.example&resources=https://a.example";
+    let page = running.get(page, &host).await;
+    let scripts = "script-src 'unsafe-inline' blob: https://a.example;";
+    assert!(page.contains(scripts), "{page}");
+    let closed = running.get("/view.html?connect=&resources=", &host).await;
+    assert!(closed.contains("connect-src 'none';"), "{closed}");
+    for odd in [
+        "",
+        "?connect=*&resources=",
+        "?connect=http://a.example&resources=",
+        "?connect=https://localhost&resources=",
+        "?connect=&resources=https://a.example;",
+    ] {
+        let view = running.get(&format!("/view.html{odd}"), &host).await;
+        assert!(
+            view.contains("script-src 'unsafe-inline' blob:;"),
+            "{odd}: {view}"
+        );
+        assert!(view.contains("connect-src 'none'"), "{odd}: {view}");
     }
 }
 

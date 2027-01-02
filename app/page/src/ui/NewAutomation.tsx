@@ -10,6 +10,7 @@ import { Dialog } from "./Dialog";
 import { Icon } from "./icons";
 import { Wrong, once } from "./OwnPages";
 import { Segments } from "./Segments";
+import { isCommand, MACHINE } from "../model/system";
 
 const BY: [Draft["by"], string][] = [["time", "At a time"], ["github", "On GitHub"], ["git", "New commits"], ["files", "Files change"]];
 const REPEATS: [Draft["repeats"], string][] = [["hour", "Every hour"], ["day", "Every day"], ["weekdays", "Weekdays"], ["monday", "Every Monday"], ["once", "Once"]];
@@ -69,7 +70,7 @@ function Form({ desk, place, form }: { desk: Desk; place: Place; form: Partial<D
             <span className="gl1">What should Servo do?</span>
             <textarea
               className="well garea" rows={3} data-first placeholder="Such as: tell me what changed overnight" value={it.task}
-              onChange={(event) => set({ task: event.target.value })} onKeyDown={(event) => event.key === "Enter" && event.metaKey && save(true)}
+              onChange={(event) => set({ task: event.target.value })} onKeyDown={(event) => event.key === "Enter" && isCommand(event) && save(true)}
             />
           </label>
           <section aria-label="When">
@@ -84,7 +85,7 @@ function Form({ desk, place, form }: { desk: Desk; place: Place; form: Partial<D
                 <>
                   <Row name="Repeats"><Choice label="Repeats" value={it.repeats} of={REPEATS} pick={(repeats) => set({ repeats })} /></Row>
                   {it.repeats !== "hour" && (
-                    <Row name="Time" help={next ? `It runs ${coming(next.toISOString())}` : "Your Mac’s time zone. If it slept, it runs once when it wakes"}>{text("Time", "time", { type: "time" })}</Row>
+                    <Row name="Time" help={next ? `It runs ${coming(next.toISOString())}` : `Your ${MACHINE}’s time zone. If it slept, it runs once when it wakes`}>{text("Time", "time", { type: "time" })}</Row>
                   )}
                 </>
               ) : it.by === "github" ? (

@@ -22,6 +22,10 @@ export interface Host {
    * another computer than Servo runs on, which has no way to its servers.
    */
   live?(port: number): string;
+  /** The address of `public/view.html`, whose policy lets the view of an MCP server reach these sites alone. */
+  view?(sites: { connect: string[]; resources: string[] }): string;
+  /** Let the views go to these sites, where something outside of the page has to know. */
+  reachesSites?(sites: string[]): Promise<void>;
   /** The browsers that are signed in, where this is one of them. */
   readonly browsers?: BrowsersHost;
   /** Whether `start` itself waits and tries until it gets through, so that no loss is the last one. */
@@ -50,6 +54,8 @@ export interface Host {
   /** The owner drags the file at `path` out of the window, so the shell goes on with that. A browser can't. */
   drag?(path: string): void;
   openLink(url: string): void;
+  /** Close the window that the page is in. A browser does that itself. */
+  closeWindow?(): void;
   reveal(path: string): void;
   /** Open a file in the app that the owner uses for text. It never runs it. */
   edit(path: string): void;
@@ -78,6 +84,8 @@ export interface Host {
   noticeSettings(): void;
   /** Open the place where macOS keeps which apps may use the microphone. */
   microphoneSettings?(): void;
+  /** Set where a notice shows the name of its session and never a question or a command, and can only refuse or open. */
+  readonly tellsLittle?: boolean;
   /** Show a notice, outside of the window. */
   notify(notice: Notice): void;
   withdraw(id: string): void;
@@ -99,9 +107,35 @@ export interface Host {
   readonly panel?: PanelHost;
   /** The shells of the owner, where the app runs on their computer. */
   readonly shells?: Shells;
-  /** The page is ready to leave. */
-  quit(): void;
+  /** The window's own buttons, where the page has to draw them. */
+  readonly window?: OwnWindow;
+  /** Newer versions of the app, where it can install one by itself. */
+  readonly updates?: OwnUpdates;
+  /** The page is ready to leave. `again` starts the app once more, which only one with `updates` can. */
+  quit(again?: boolean): void;
 }
+
+export type Press = "minimize" | "maximize" | "close";
+export interface OwnUpdates {
+  /** The newer version, if there is one. */
+  found(): Promise<string | null>;
+  /** Have it installed. It says whether the owner went on with it, and fails with a sentence. */
+  install(): Promise<boolean>;
+}
+
+export interface OwnWindow {
+  /** What stands at each end of the window, from left to right, as the desktop has it. */
+  readonly left: Press[];
+  readonly right: Press[];
+  press(press: Press): void;
+  /** Hear when the window begins and ends to fill the desktop. */
+  grows(heard: (isLarge: boolean) => void): void;
+}
+
+/** The settings can only be closed. */
+export const closes = <T extends Pick<OwnWindow, "left" | "right">>(it: T): T => ({
+  ...it, left: it.left.filter((one) => one === "close"), right: it.right.filter((one) => one === "close"),
+});
 
 /** `off` when the owner said no, or turned it off later. */
 export type Standing = "unasked" | "on" | "off";

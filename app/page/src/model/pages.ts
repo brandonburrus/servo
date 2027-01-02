@@ -7,8 +7,12 @@ import type { Browsers } from "./browsers";
 import type { IconName } from "../ui/icons";
 import { agentsPage, pluginsPage, serversPage, storagePage } from "./own-pages";
 import { short, spelled } from "./seen";
+import { gitPage, hooksPage, skillsPage, textsPage } from "./work-pages";
+import { themeRows } from "./theme-rows";
+import { ACTIONS, IN_FIELD, holderOf, keyFor, shownKey, withKey } from "./keys";
 import { PLACES } from "./widgets";
 import { MODES, ago, capital, cost, effortName, sentence, sized, told as inWords } from "./words";
+import { HERE, keyed } from "./system";
 
 export interface Choice extends Listing {
   provider?: string;
@@ -25,9 +29,11 @@ export type Control =
   | Listed
   | Numbered
   | { is: "key"; at: string | undefined }
-  | { is: "text"; at: string; hint?: string; isSecret?: boolean; set: (text: string) => void }
-  /** A text of several lines, which has the whole row. */
-  | { is: "area"; at: string; hint?: string; isCode?: boolean; set: (text: string) => void }
+  /** The shortcut of something in the menus. `usual` is what it has by itself. */
+  | { is: "shortcut"; at: string | null; usual: string | null; takenBy: (key: string) => { name: string; id: string | null } | null; set: (key: string | null) => void }
+  | { is: "text"; at: string; hint?: string; isSecret?: boolean; isCode?: boolean; keeps?: boolean; set: (text: string) => void }
+  /** A text of several lines, which has the whole row. With `keeps` it counts once the field is left. */
+  | { is: "area"; at: string; hint?: string; isCode?: boolean; isLow?: boolean; keeps?: boolean; set: (text: string) => void }
   /** A name with its value, such as a header. `null` takes it out. */
   | { is: "pair"; name: string; value: string; hint: string; isSecret: boolean; isKept: boolean; set: (to: { name?: string; value?: string; isSecret?: boolean } | null) => void };
 /** A number that is typed. */
@@ -56,6 +62,10 @@ export interface Row {
   warn?: string;
   provider?: string;
   isCode?: boolean;
+  /** What else a search finds it by. */
+  words?: string;
+  /** `text` is a key, drawn as one. */
+  isKey?: boolean;
   /** What it runs or connects to, in a line of its own. */
   code?: string | undefined;
   icon?: IconName;
@@ -106,9 +116,9 @@ export interface Page {
   /** The button beside its title. */
   act?: { name: string; run: () => void };
 }
-export type PageId = "general" | "look" | "notices" | "browser" | "browsers" | "widgets" | "models" | "providers" | "permissions" | "budgets" | "github" | "agents" | "plugins" | "mcp" | "storage";
+export type PageId = "general" | "look" | "keys" | "notices" | "browser" | "browsers" | "widgets" | "models" | "providers" | "permissions" | "budgets" | "git" | "github" | "agents" | "skills" | "hooks" | "texts" | "plugins" | "mcp" | "storage";
 /** What a page is asked for with, and the page it is. One provider's own page is `provider/<name>`. */
-export const PAGES: readonly PageId[] = ["general", "look", "notices", "browser", "browsers", "widgets", "models", "providers", "permissions", "budgets", "github", "agents", "plugins", "mcp", "storage"];
+export const PAGES: readonly PageId[] = ["general", "look", "keys", "notices", "browser", "browsers", "widgets", "models", "providers", "permissions", "budgets", "git", "github", "agents", "skills", "hooks", "texts", "plugins", "mcp", "storage"];
 
 const RULES: Choice[] = [
   { id: "allow", name: "Allow" }, { id: "ask", name: "Ask" }, { id: "deny", name: "Deny" },
@@ -254,7 +264,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
           is: "segments", at: look.opens ?? "last", choices: choices({ last: "Last session", new: "New session" }),
           set: (id) => prefer({ opens: id === "new" ? "new" : null }),
         },
-      }, ...(it.host.isAway ? [] : [{
+      }, ...(!it.host.panel ? [] : [{
         id: "bar", label: "Keep in the menu bar", help: "Sessions go on when the last window closes either way",
         control: { is: "switch", on: look.bar !== false, set: (on) => prefer({ bar: on ? null : false }) },
       } satisfies Row])],
@@ -267,7 +277,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     },
     {
       name: "Messages", rows: [{
-        ...kept("tui.submit_while_running", "Return while a turn runs", "⌘Return does the other one"),
+        ...kept("tui.submit_while_running", keyed("Return while a turn runs"), keyed("⌘Return does the other one")),
         control: pick("segments", "tui.submit_while_running", choices({ queue: "Queues", steer: "Steers" }), "steer"),
       }, {
         id: "tips", label: "Show a tip in a new session",
@@ -293,12 +303,6 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
         },
       ],
     },
-    ...(it.host.isAway ? [] : [{
-      name: "Quick window", rows: [{
-        id: "quick", label: "Shortcut that works in every app", help: "Opens a small window to start or message a session",
-        control: { is: "key", at: look.quick },
-      }],
-    } satisfies Group]),
     {
       name: "This app",
       rows: it.server.state.is === "ready"
@@ -321,7 +325,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
         is: "menu", at, set: (id) => prefer({ [name]: id === own ? null : id }),
         choices: [
           { id: own, name: own, group: "Comes with Servo", face: faceOf(own, kind) },
-          ...all.map((one) => ({ id: one, name: one, group: "On this Mac", face: faceOf(one, kind) })),
+          ...all.map((one) => ({ id: one, name: one, group: `On ${HERE}`, face: faceOf(one, kind) })),
         ],
       },
     };
@@ -334,6 +338,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     },
   });
   const appearance: Group[] = [
+    ...themeRows(it, look, prefer),
     {
       name: "Fonts", isSample: true, rows: [
         font("text", "font", "Text"), size("size", "Text size"),
@@ -372,6 +377,27 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     },
   ];
 
+  // Shortcuts
+
+  const keys: Group[] = !it.host.panel ? [] : [
+    {
+      name: "In every app", rows: [{
+        id: "quick", label: "Quick window", help: "A small window to start or message a session",
+        control: { is: "key", at: look.quick },
+      }],
+    },
+    ...ACTIONS.map((group): Group => ({
+      name: group.name, rows: group.actions.map((one): Row => ({
+        id: `key ${one.id}`, label: one.name, words: shownKey(look, one.id),
+        control: {
+          is: "shortcut", at: keyFor(look, one.id), usual: one.usual ?? null, takenBy: (key) => holderOf(look, key, one.id),
+          set: (key) => prefer({ keys: withKey(look, one.id, key) }),
+        },
+      })),
+    })),
+    { name: "Message field", rows: IN_FIELD.map(([label, text]) => ({ id: `field ${label}`, label, text, isKey: true })), note: "These can’t be changed." },
+  ];
+
   // Notifications
 
   const EVENTS = ["needs_you", "error", "finished"];
@@ -391,12 +417,21 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
         act: it.notices === "off" ? { name: "Open System Settings", run: () => it.host.noticeSettings() } : { name: "Turn on", run: () => void it.allowNotices() },
       }],
     }] : []),
+    ...(it.notices === null && it.host.tellsLittle ? [{
+      name: "", rows: [{ id: "notices", label: "Nothing shows notifications on this computer", help: "The desktop has no service for them" }],
+    }] : []),
     {
       name: "Tell me when", rows: [
         event("needs_you", "A session needs an answer"), event("finished", "A session finishes"), event("error", "A session fails"),
       ],
     },
-    ...(it.notices ? [{
+    ...(it.host.panel ? [{
+      name: "In the Dock", rows: [{
+        id: "badge", label: "Show how many sessions need an answer", help: "As a number on the icon of Servo",
+        control: { is: "switch", on: look.badge !== false, set: (on) => prefer({ badge: on ? null : false }) },
+      } satisfies Row],
+    }] : []),
+    ...(it.notices && !it.host.tellsLittle ? [{
       name: "In the notification", rows: [{
         id: "previews", label: "Show the question or command", help: "Off, it shows only the session’s name",
         control: { is: "switch", on: look.previews !== false, set: (on) => prefer({ previews: on ? null : false }) },
@@ -577,6 +612,10 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
   return [
     { id: "general", name: "General", icon: "settings", groups: general },
     { id: "look", name: "Appearance", icon: "palette", groups: appearance },
+    ...(keys.length ? [{
+      id: "keys", name: "Shortcuts", icon: "command", groups: keys,
+      ...(look.keys ? { act: { name: "Reset all", run: () => prefer({ keys: null }) } } : {}),
+    } satisfies Page] : []),
     { id: "notices", name: "Notifications", icon: "bell", groups: notices },
     ...(it.profiles ? [{ id: "browser", name: "Browser", icon: "globe", groups: browserPage(it, look, prefer) } satisfies Page] : []),
     ...(browsers ? [{ id: "browsers", name: "Browsers", icon: "globe", groups: browsers } satisfies Page] : []),
@@ -589,13 +628,17 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     { id: "providers", name: "Providers", icon: "route-arrow-right", groups: providers },
     { id: "permissions", name: "Permissions", icon: "check-check", groups: permissions },
     { id: "budgets", name: "Budgets", icon: "gauge", groups: budgets },
+    { id: "git", name: "Git", icon: "git-branch", groups: gitPage(it, as) },
     // The page itself is drawn by hand. This is what a search finds.
     {
       id: "github", name: "GitHub", icon: "settings", logo: "GitHub",
       groups: [{ name: "", rows: [{ id: "github", label: "Account", help: "Sign in, and which repositories Servo can see", act: { name: "Show", go: "github" } }] }],
     },
     { id: "agents", name: "Agents", icon: "bot", isApart: true, groups: agentsPage(it, as) },
-    { id: "plugins", name: "Plugins", icon: "cpu", groups: pluginsPage(it, as) },
+    { id: "skills", name: "Skills", icon: "scroll-text", groups: skillsPage(it) },
+    { id: "hooks", name: "Hooks", icon: "square-arrow-right-exit", groups: hooksPage(it) },
+    { id: "texts", name: "Instructions", icon: "files", groups: textsPage(it, as) },
+    { id: "plugins", name: "Plugins", icon: "toy-brick", groups: pluginsPage(it, as) },
     { id: "mcp", name: "MCP servers", icon: "cpu", logo: "MCP", groups: serversPage(it) },
     { id: "storage", name: "Storage", icon: "hard-drive", isApart: true, groups: storagePage(it, as) },
   ];
@@ -807,6 +850,6 @@ export function found(pages: Page[], text: string): Group[] {
   return pages.flatMap((page) =>
     page.groups.map((group) => ({
       name: group.name ? `${page.name}: ${group.name.toLowerCase()}` : page.name,
-      rows: group.rows.filter((row) => `${row.label} ${row.help ?? ""} ${group.name}`.toLowerCase().includes(wanted)),
+      rows: group.rows.filter((row) => `${row.label} ${row.help ?? ""} ${row.words ?? ""} ${group.name}`.toLowerCase().includes(wanted)),
     })).filter((group) => group.rows.length));
 }

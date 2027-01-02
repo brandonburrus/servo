@@ -27,7 +27,6 @@ use crate::keymap::{Context, KeyAction, Keymap, Scroll};
 use crate::models::{self, Models};
 use crate::pager::{Control, Pager};
 use crate::picker::Picker;
-use crate::view::WEDGE;
 
 pub(crate) struct Modal {
     pub(crate) shown: Shown,
@@ -331,7 +330,7 @@ impl App {
     }
 
     /// Whether a key read now was typed with the modal on screen, when one is up.
-    pub(super) fn modal_seen(&self) -> Option<bool> {
+    pub(crate) fn modal_seen(&self) -> Option<bool> {
         self.modal.as_ref().map(|up| {
             // A page that opened with a question was only ever on screen with it.
             let question = match &up.shown {
@@ -609,9 +608,8 @@ impl App {
 
     /// Turn the marks of the page on top, and say whether it has any that do.
     pub(crate) fn spin_page(&mut self) -> bool {
-        let phase = (self.adornment_ticks / WEDGE) as u8;
         match self.modal.as_mut().map(|up| &mut up.shown) {
-            Some(Shown::Page { pager, .. }) => pager.spin(phase),
+            Some(Shown::Page { pager, .. }) => pager.spin(),
             _ => false,
         }
     }

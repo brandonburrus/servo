@@ -69,6 +69,8 @@ TEST_INPUTS = {
     "docs/content/latest/": ("servo-agent",),
     "docs/content/latest/reference/harness-plugins.mdx": ("servo-agent-e2e",),
     "docs/content/latest/reference/programmatic-agents.mdx": ("servo-agent-e2e",),
+    "docs/content/latest/reference/programmatic-agents-python.mdx": ("servo-agent-e2e",),
+    "docs/content/latest/reference/programmatic-agents-typescript.mdx": ("servo-agent-e2e",),
     "docs/content/latest/reference/configuration/": ("servo-agent-core",),
     "docs/public/config.json": ("servo-agent",),
     "testing/docs-markdown/": ("servo-agent",),
@@ -101,6 +103,10 @@ APP_PATHS = (
     ".github/workflows/ci.yml",
     "Taskfile.yml",
     "plugins/checkpoints/",
+    # The Linux app's package, and what the app asks the `servo` in it.
+    "scripts/linux-package.py",
+    "cli/src/mac_app.rs",
+    "cli/src/update",
     # A test of the app holds the policy of its frame for canvases against the one here.
     "plugins/web/src/server.rs",
 )

@@ -8,7 +8,7 @@ expression: "drawn_at(&view, 80, 24)"
                              │ ────────────────────────────────────────────── │
  ● A mutex is a lock that one│ why is the sky blue?                           │
                              │                                                │
- ◆ and a semaphore           │ ◜ Thinking                                     │
+ ◆ and a semaphore           │ ∴ Thinking                                     │
                              │                                                │
                              │                                                │
                              │                                                │

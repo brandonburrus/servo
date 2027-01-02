@@ -166,3 +166,20 @@ test("a list has each row once and each group in one piece", () => {
   type("@");
   expect(finder.offers!.rows.map((it) => `${it.group} ${it.id}`)).toEqual(["Files a", "Files c", "Agents b"]);
 });
+
+test("while only the files of a project are known, its skills stand beside what the app knows itself", () => {
+  const found: Servo.SlashState[] = [{ name: "sync-main", summary: "Bring it up to date", kind: "Skill", cancellable: false, echoed: true }];
+  const names = (isAll: boolean) => commandOffers(found, () => {}, isAll).map((it) => it.name);
+  expect(names(true)).toEqual(["sync-main"]);
+  expect(names(false)).toEqual(expect.arrayContaining(["new", "model", "sync-main"]));
+});
+
+test("more that is found leaves the chosen row chosen", () => {
+  const rows = ["one", "two"];
+  const { finder, type } = field([commandsSource(() => rows.map((name) => ({ id: name, name, drawing: { path: "" } })))]);
+  type("/");
+  finder.move(1);
+  rows.unshift("none");
+  finder.more();
+  expect(finder.offers!.rows[finder.at]!.name).toBe("two");
+});

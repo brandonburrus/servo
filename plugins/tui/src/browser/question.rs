@@ -11,7 +11,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
-use ratatui::text::{Line, Span};
+use ratatui::text::Span;
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_plugin_sdk::palette::{Palette, Role};
 use servo_agent_plugin_sdk::{
@@ -32,6 +32,7 @@ use crate::list::{self, GAP, cells, fit};
 use crate::markdown::Chrome;
 use crate::pager::one_line;
 use crate::palette_style::PaletteStyle;
+use crate::trail::{self, EDGES, Part, Trail};
 
 /// The widest a box is. Lines longer than this are hard to read.
 const WIDEST: usize = 76;
@@ -143,7 +144,6 @@ pub(crate) struct Question {
     text: Read,
     code: Option<Code>,
     waits: Vec<PromptAdornmentSpan>,
-    phase: u8,
     /// The address that the person chose to open.
     opening: Option<String>,
     field: Option<Typed>,
@@ -233,7 +233,6 @@ impl Question {
             text: Read::of(question.text),
             code: question.code.map(Code::of),
             waits: question.waits,
-            phase: 0,
             opening: None,
             on: match field {
                 Some(_) => None,
@@ -299,8 +298,7 @@ impl Question {
     }
 
     /// Turn the sign of what it waits for. Says whether anything on it moves by itself.
-    pub(crate) fn turn(&mut self, phase: u8) -> bool {
-        self.phase = phase;
+    pub(crate) fn turn(&mut self) -> bool {
         let turning = self.waits.iter().any(|span| span.turning);
         // The last frame of a lit one is the one that puts it out.
         let code = self.code.as_mut();
@@ -604,7 +602,9 @@ impl Question {
             }
             lines
         };
-        if self.is_step() && !self.title.is_empty() {
+        // The last step of the path can have said it already.
+        let is_said = self.path.last() == Some(&self.title);
+        if self.is_step() && !self.title.is_empty() && !is_said {
             let bold = ink(Role::Prose).add_modifier(Modifier::BOLD);
             for line in crate::pager::wrap(&self.title, width) {
                 drawn.push(vec![Span::styled(line, bold)]);
@@ -693,14 +693,17 @@ impl Question {
         let mut room = width;
         let spans = self.waits.iter().map(|span| {
             let text = match span.turning {
-                true => crate::view::spinner(self.phase).to_string(),
+                true => crate::view::spinner().to_owned(),
                 false => fit(&one_line(&span.text), room),
             };
             room -= cells(&text).min(room);
-            let style = palette.style(span.role);
+            let role = if span.turning { Role::Dim } else { span.role };
+            let style = palette.style(role);
+            // A link would hide the mark from what draws the dots.
+            let link = span.link.as_deref().filter(|_| !span.turning);
             Span::styled(
                 text,
-                match span.link.as_deref().and_then(crate::links::tag) {
+                match link.and_then(crate::links::tag) {
                     Some(link) => style
                         .add_modifier(Modifier::UNDERLINED)
                         .underline_color(link),
@@ -747,13 +750,12 @@ impl Drawn {
     }
 }
 
-/// Draw `question` over the page that is in `area` and called `title`. A small list goes
+/// Draw `question` over the page that is in `area`. A small list goes
 /// beside the row at `near`.
 pub(crate) fn draw(
     frame: &mut Frame<'_>,
     area: Rect,
     question: &Question,
-    title: &str,
     near: Option<(u16, u16)>,
     palette: &Palette,
 ) {
@@ -782,11 +784,10 @@ pub(crate) fn draw(
         _ => inner,
     };
     let drawn = question.lines(inner.min(widest), palette);
-    let mut head = Vec::new();
+    let mut edge = None;
     if step {
         let count = question.form.as_ref().and_then(Form::count);
-        let count = count.unwrap_or_default();
-        let room = inner.saturating_sub(cells(&count) + 1);
+        let count = count.map(|count| format!(" {count} ")).unwrap_or_default();
         let mut path = question.path.clone();
         // Where the settings have the page to themselves, they are one step further.
         path.extend(
@@ -796,20 +797,15 @@ pub(crate) fn draw(
                 .filter(|form| form.covers_list(inner))
                 .map(|_| "Settings".to_owned()),
         );
-        let mut steps = way(&path, room, palette);
-        let used: usize = steps.iter().map(Span::width).sum();
-        steps.push(Span::raw(
-            " ".repeat(inner.saturating_sub(used + cells(&count))),
-        ));
-        steps.push(Span::styled(count, palette.style(Role::Dim)));
-        head.push(steps);
-        head.push(vec![Span::styled(
-            "─".repeat(inner),
-            palette.style(Role::Faint),
-        )]);
-        head.push(Vec::new());
+        let width = area.width as usize;
+        let steps = way(&path, width.saturating_sub(EDGES + cells(&count)), palette);
+        let count = match count.is_empty() {
+            true => Vec::new(),
+            false => vec![Span::styled(count, palette.style(Role::Dim))],
+        };
+        edge = Some(trail::top(width, &steps, Vec::new(), count, palette));
     }
-    let chrome = 2 + head.len();
+    let chrome = 2;
     let all = drawn.lines.len();
     let height = match step {
         true => area.height as usize,
@@ -831,15 +827,15 @@ pub(crate) fn draw(
     frame.render_widget(Clear, area);
     frame.buffer_mut().set_style(area, palette.page_style());
     let width = area.width as usize;
-    let top = if step { title } else { &question.title };
-    let mut lines = vec![match top.is_empty() {
-        true => list::edge('╭', '╮', width, palette.style(Role::Dim)),
-        false => list::top(width, top, "", palette),
+    let mut lines = vec![match edge {
+        Some(edge) => edge,
+        None if question.title.is_empty() => list::edge('╭', '╮', width, palette.style(Role::Dim)),
+        None => list::top(width, &question.title, "", palette),
     }];
-    let from = area.y + 1 + head.len() as u16;
+    let from = area.y + 1;
     let body = drawn.lines.into_iter().skip(first).take(room);
-    let on = (question.on).map(|_| head.len() + drawn.focus.saturating_sub(first));
-    for (at, line) in head.into_iter().chain(body).enumerate() {
+    let on = (question.on).map(|_| drawn.focus.saturating_sub(first));
+    for (at, line) in body.enumerate() {
         lines.push(list::row(width, line, Vec::new(), on == Some(at), palette));
     }
     while lines.len() + 1 < height {
@@ -873,26 +869,12 @@ pub(crate) fn draw(
 }
 
 /// The way to a step, the last of it standing out.
-pub(crate) fn way(path: &[String], width: usize, palette: &Palette) -> Vec<Span<'static>> {
-    let mut spans = Vec::new();
-    let mut room = width;
-    for (at, step) in path.iter().enumerate() {
-        if at > 0 {
-            spans.push(Span::styled(" › ", palette.style(Role::Faint)));
-            room = room.saturating_sub(3);
-        }
-        let style = match at + 1 == path.len() {
-            true => palette.style(Role::Prose).add_modifier(Modifier::BOLD),
-            false => palette.style(Role::Dim),
-        };
-        let step = fit(step, room);
-        room -= cells(&step);
-        spans.push(Span::styled(step, style));
-        if room < 6 {
-            break;
-        }
-    }
-    Line::from(spans).spans
+pub(crate) fn way(path: &[String], room: usize, palette: &Palette) -> Trail {
+    let (last, before) = path
+        .split_last()
+        .map_or((None, path), |(last, before)| (Some(last), before));
+    let parts = before.iter().map(Part::new).chain(last.map(Part::long));
+    trail::trail(parts.collect(), room, palette)
 }
 
 /// Where a box of this size goes in `area`: under the row at `near`, or over it where there

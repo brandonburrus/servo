@@ -65,14 +65,7 @@ impl Desk {
         terminal
             .draw(|frame| {
                 let (area, palette) = (frame.area(), palette());
-                draw(
-                    frame,
-                    area,
-                    &self.question,
-                    "Permissions",
-                    self.near,
-                    &palette,
-                );
+                draw(frame, area, &self.question, self.near, &palette);
             })
             .expect("the frame renders");
         let buffer = terminal.backend().buffer();
@@ -621,7 +614,7 @@ fn a_code_is_copied_as_it_is_shown_and_again_on_a_click() {
     assert_eq!(asks, [copy()]);
     desk.question.copied(Ok(Copied::Tool("pbcopy")));
     assert!(desk.question.code.as_ref().expect("a code").is_lit());
-    assert!(desk.question.turn(1), "its sign turns");
+    assert!(desk.question.turn(), "its sign turns");
     assert!(matches!(desk.question.click(x, y + 1), Said::Stay));
 
     desk.question.copied(Ok(Copied::Terminal));
@@ -651,9 +644,9 @@ fn a_choice_that_opens_a_page_does_not_answer() {
 #[test]
 fn what_a_question_waits_for_is_gone_with_its_answer() {
     let mut desk = Desk::of(with_a_code());
-    assert!(desk.question.turn(1));
+    assert!(desk.question.turn());
     desk.press(KeyCode::Esc);
-    assert!(!desk.question.turn(2));
+    assert!(!desk.question.turn());
     let mut still = Desk::of(PageQuestion::new("Sure?").with_choices(choices()));
-    assert!(!still.question.turn(1));
+    assert!(!still.question.turn());
 }

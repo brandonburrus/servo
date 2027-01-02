@@ -348,6 +348,8 @@ pub(crate) struct Shared {
     frames: Mutex<Frames>,
     /// Told when the process is to stop, which it does once the terminal was given back.
     stop_asked: Notify,
+    /// Whether that is for the key, which stops all that the shell started with the process.
+    stops_its_job: AtomicBool,
     /// Whether the person is at the terminal, by all that it has reported.
     presence: Mutex<Presence>,
     /// What the terminal was sent to tell the person something.
@@ -400,6 +402,7 @@ impl Shared {
             parked: Mutex::new(None),
             frames: Mutex::new(Frames::new()),
             stop_asked: Notify::new(),
+            stops_its_job: AtomicBool::new(false),
             presence: Mutex::new(Presence::new(Instant::now())),
             #[cfg(test)]
             told: Mutex::new(Vec::new()),
@@ -789,6 +792,8 @@ impl Shared {
         terminal
             .draw(|frame| {
                 app.bring_agents_forward();
+                #[cfg(not(test))]
+                crate::pictures::spinner::colored(app.palette.ground().is_some());
                 let mut view = View::from(&*app);
                 view.adornments = &adornments;
                 settled = view::draw(frame, &view);
@@ -804,7 +809,8 @@ impl Shared {
                 if !pictures.is_empty() {
                     screen.tell(&pictures);
                 }
-                let (frames, images) = crate::pictures::spinner::turn(frame.buffer_mut());
+                let (frames, images) =
+                    crate::pictures::spinner::turn(frame.buffer_mut(), app.palette.ground());
                 turning = images;
                 if !frames.is_empty() {
                     screen.tell(&frames);
@@ -825,7 +831,7 @@ impl Shared {
         // settled on and whether it stayed at the bottom come back here rather
         // than being guessed at from a keypress.
         app.settle(settled);
-        app.turning_images = turning;
+        app.turning_marks = turning;
         Ok(())
     }
 
@@ -995,6 +1001,10 @@ impl Shared {
         let (text, _) = clipboard::plain(&copying.text);
         match self.copy(&text).await {
             Ok(Copied::Tool(_)) => format!("Copied {what}"),
+            // Short, as the first one has to leave room for what it teaches.
+            Ok(Copied::Terminal) if what == crate::selecting::SELECTION => {
+                "Asked the terminal to copy it".to_owned()
+            }
             Ok(Copied::Terminal) => format!("Asked the terminal to copy {what}"),
             Err(error) => format!("Could not copy {what}: {error}"),
         }

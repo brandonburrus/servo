@@ -38,6 +38,8 @@ const SHELL: &str = "Shell:   ";
 
 /// What the agent that asks is announced as, as wide as [`LABEL`].
 pub(super) const AGENT: &str = "Agent:   ";
+/// What the view that asks is announced as, as wide as [`LABEL`].
+const VIEW: &str = "View:    ";
 
 /// The narrowest inside the box can be before the line is led by [`MARK`] alone.
 pub(super) const LABELLED: usize = 24;
@@ -345,6 +347,13 @@ fn lay_out(ask: &Ask, inner: usize, palette: &Palette) -> Vec<Row> {
         for (text, role) in super::asking_name(agent) {
             said.extend(toned(&text, palette.style(role)));
         }
+        hang(&mut rows, lead, said, inner, palette);
+    }
+    if let Some(view) = &ask.view {
+        let lead = if inner < LABELLED { "" } else { VIEW };
+        let mut said = toned(&view.title, palette.style(Role::Accent));
+        let server = format!(" mcp-{}", view.server);
+        said.extend(toned(&server, palette.style(Role::Dim)));
         hang(&mut rows, lead, said, inner, palette);
     }
     if let Some(start) = ask.starts().and_then(|starts| starts.workflow) {

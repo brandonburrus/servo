@@ -108,7 +108,7 @@ can be turned off with `tui.disabled`.
 
 - A plugin's live status takes the activity line above the prompt: the first
   non-empty status in plugin-priority then registration order is drawn as an
-  accent spinner and dim single-line label, ahead of `Waiting for your answer`
+  spinner and dim single-line label, ahead of `Waiting for your answer`
   and the turn's ordinary status.
 
   The turn and total duration timers are hidden while it is shown, the spinner
@@ -302,8 +302,10 @@ Only the file name is shown in any other terminal, inside tmux, screen, or Zelli
 
 ### The spinner
 
-In Ghostty and kitty the spinner is a turning arc, drawn as an image. Any other terminal shows
-`◜◝◞◟`, as do tmux, screen, Zellij, `NO_COLOR`, and a terminal without 24-bit color.
+The spinner is three gray dots. In Ghostty and kitty they are drawn as an image and bob one
+after the other. Any other terminal shows `•••`, which brighten one after the other, as do tmux,
+screen, Zellij, `NO_COLOR`, and a terminal without 24-bit color. They are wider, so the
+conversation starts one column further right there. In a list the spinner is a single `⋯`.
 
 ## Lines that wait
 

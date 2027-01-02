@@ -356,6 +356,7 @@ async fn what_waits_for_an_answer_is_asked() {
             rerun: false,
             agent: Some(servo_agent_plugin_sdk::AskingAgent::new("1", "reviewer")),
             shell: None,
+            view: None,
         });
     let asked_long_ago = log.events.last().expect("it was asked").clone();
     for turn in 0..300 {

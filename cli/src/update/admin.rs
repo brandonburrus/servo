@@ -62,6 +62,13 @@ fn cannot(by: &By) -> Option<Warning> {
                 by.update_command(None).unwrap_or_default()
             ),
         )),
+        By::Package => Some(Warning::new(
+            "this Servo is part of the Servo app, so it cannot update itself",
+            format!(
+                "update both with {}",
+                by.update_command(None).unwrap_or_default()
+            ),
+        )),
         By::Source => Some(Warning::new(
             "this Servo was built from source, so it cannot update itself",
             "build the new version, or install a release from https://getservo.dev/docs/install/",

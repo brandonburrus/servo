@@ -1,10 +1,12 @@
-import hljs from "highlighter";
+import hljs from "./grammars";
 import { type Kind, kindOf } from "./code-kinds";
 
 /** A stretch of code in one color, by the variable that has it. */
 export interface Colored {
   text: string;
   color: string | null;
+  /** The color that its text names. */
+  swatch?: string;
 }
 
 const COLORS: Record<Kind, string> = {
@@ -20,12 +22,14 @@ const ENTITIES: Record<string, string> = {
 };
 /** Longer code would hold up the page. */
 const MOST = 60_000;
+/** No code has this, and some languages take seconds for it. */
+const ENDLESS = /\s{500}|\w{3000}/;
 const MARKDOWN = new Set(["markdown", "md", "mkdown", "mkd"]);
 
 /** The lines of `code` in colors. The highlighter's markup is read here and never becomes HTML. */
 export function colored(code: string, language: string | null | undefined): Colored[][] {
   const name = language?.toLowerCase();
-  if (!name || code.length > MOST || !hljs.getLanguage(name)) return linesOf([{ text: code, color: null }]);
+  if (!name || code.length > MOST || ENDLESS.test(code) || !hljs.getLanguage(name)) return linesOf([{ text: code, color: null }]);
   // The highlighter takes the line under a file's settings for one that makes a heading of them.
   const settings = MARKDOWN.has(name) ? /^---[ \t]*\n([\s\S]*?\n)?---[ \t]*(?=\n|$)/u.exec(code)?.[0] : undefined;
   if (settings) return linesOf([...partsOf(settings, "yaml"), ...partsOf(code.slice(settings.length), name)]);

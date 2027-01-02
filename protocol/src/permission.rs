@@ -611,6 +611,26 @@ impl AskingShell {
     }
 }
 
+/// The view of an MCP server that asks for a line, and not the model. A page can press its own
+/// buttons, so nobody has to have pressed one.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AskingView {
+    pub title: String,
+    pub server: String,
+}
+
+impl AskingView {
+    #[must_use]
+    pub fn new(title: impl Into<String>, server: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            server: server.into(),
+        }
+    }
+}
+
 /// How a permission question was answered.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

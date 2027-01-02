@@ -1,5 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { frameAt } from "../host/view-at";
 import type { Canvases, Leaf } from "../model/canvases";
 import type { Conversation, Part } from "../model/conversation";
 import type { Host } from "../model/host";
@@ -130,7 +131,7 @@ function Page({ canvases, address, name }: { canvases: Canvases; address: string
   useEffect(() => leaf?.themed(theme), [leaf, theme]);
   return leaf && (
     <iframe
-      title="" aria-hidden src={address} sandbox="allow-scripts" allow="" referrerPolicy="no-referrer" tabIndex={-1} inert scrolling="no"
+      title="" aria-hidden src={frameAt(address, leaf.page.sites)} sandbox="allow-scripts" allow="" referrerPolicy="no-referrer" tabIndex={-1} inert scrolling="no"
       style={{ colorScheme: theme, opacity: isDrawn ? 1 : 0 }} onLoad={(event) => leaf.takes(event.currentTarget, theme)}
     />
   );

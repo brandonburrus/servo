@@ -18,6 +18,7 @@ async function listens() {
   await open("scene=thought");
   await click(MIC);
   // The note is there once.
+  await until("it listens or has its note", () => !!document.querySelector(".hearing,dialog.dict"));
   if (await page.run((css) => !!document.querySelector(css), DIALOG)) await click(`${DIALOG} .go`, "Start dictating");
   await until("it listens", () => !!document.querySelector(".hearing"));
 }
@@ -74,6 +75,7 @@ test("what was typed before the note stays in front of what is said", async () =
   await open("scene=thought&voice=new&quick-voice");
   await click(FIELD);
   await page.type("Look at ");
+  await until("what is typed is in the field", () => document.querySelector<HTMLElement>(".mdin.mkd")!.innerText.startsWith("Look at"));
   await click(MIC);
   await click(`${DIALOG} .go`);
   await until("it is ready", () => document.querySelector("dialog.dict .go")?.textContent === "Start dictating");

@@ -11,6 +11,10 @@ use servo_agent_plugin_sdk::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod unasked;
+
+pub(crate) use unasked::tells_of_refusal;
+
 use super::Session;
 use super::owner::{Nobody, Waiting};
 use super::permission::{Asked, Settled, Subject, file_access};
@@ -252,6 +256,7 @@ impl Session {
                             approved: approved.clone(),
                         },
                         answers,
+                        view: None,
                     },
                     watch.cancel,
                 )
@@ -306,7 +311,12 @@ impl Session {
         watch: Watch<'_>,
     ) -> Option<Escalated> {
         if outcome.status.success() {
-            return None;
+            let note = self.unasked_note(&refused.others, &outcome.output, watch.shell)?;
+            return Some(Escalated {
+                outcome: Ok(outcome),
+                note,
+                reran: false,
+            });
         }
         // The project is not up for a question while a plugin holds it.
         let held = self.held_note(&refused.others);
@@ -351,6 +361,28 @@ impl Session {
             escalated.note.push_str(&held);
         }
         Some(escalated)
+    }
+
+    /// What the model is told of `denials` on a line that ended without an error, where the
+    /// owner is never asked.
+    fn unasked_note(&self, denials: &[Denial], output: &str, shell: &Shell) -> Option<String> {
+        let met = unasked::worth_a_word(denials, output, shell.home());
+        if met.is_empty() {
+            return None;
+        }
+        if let Some(held) = self.held_note(&met) {
+            return Some(held);
+        }
+        let denied = named(&met);
+        // What `decide` goes by. With nobody to ask, running it again would only fail again.
+        if !self.approvals.asks_about_sandbox() || self.place().is_read_only() {
+            let refusal = refused_by(ApprovalBy::Policy);
+            return Some(format!("[sandbox denied: {denied}. Not rerun: {refusal}.]"));
+        }
+        Some(format!(
+            "[sandbox denied: {denied}. The user was not asked, because the line ended without \
+             an error. Run that command by itself to ask them.]"
+        ))
     }
 
     /// Whether `denial` is a write that is refused because a plugin holds the project.

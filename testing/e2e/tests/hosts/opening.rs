@@ -97,7 +97,7 @@ fn two_terminals_show_the_same_messages_waiting() {
     one.wait_until_ready();
     other.wait_until_ready();
     one.type_at("take your time\r");
-    let (docs, tests) = ("\u{25c6} write the docs", "\u{25c6} write the tests");
+    let (docs, tests) = ("\u{25c6}  write the docs", "\u{25c6}  write the tests");
     one.wait_for("Enter Queue");
     one.type_at("write the docs\u{1b}\r");
     one.wait_for(docs);

@@ -3,13 +3,13 @@
 <title>Canvas</title>
 <script>
 // The frame of a canvas. It takes one page from the app around it, and becomes that page. Its policy, which
-// comes with it as a header, lets it reach nothing, and it stays in force for what is written here.
+// comes with it as a header, lets it reach nothing but the sites that the owner allowed, and it stays in force for what is written here.
 addEventListener("message", (event) => {
   const [port] = event.ports;
   if (event.source !== parent || !port) return;
-  const { html, styles, drawings, saved, data, theme, isPlugin, measures, isStill } = event.data;
+  const { html, styles, drawings, saved, data, theme, sites = [], isPlugin, measures, isStill } = event.data;
   const errors = [], log = [], waits = new Map();
-  let calls = 0, isDrawn = false;
+  let calls = 0, isDrawn = false, finder = null;
   const cut = (text, most) => (text.length > most ? `${text.slice(0, most)}…` : text);
   /** Where a script stands in the page, in place of the address that it has here. */
   const placed = (text) => text.replace(/blob:[^\s():]+/g, "page");
@@ -26,6 +26,20 @@ addEventListener("message", (event) => {
   const fails = (text) => {
     if (errors.length < 50) errors.push(cut(text, 4000));
     if (isDrawn) port.postMessage({ failed: cut(text, 4000) });
+  };
+  // The owner can let it load from a site, so that is listed apart from what went wrong.
+  const KINDS = { script: "script", style: "style", link: "style", font: "font", img: "picture", image: "picture", media: "media", video: "media", audio: "media", source: "media" };
+  const asked = new Set();
+  /** Whether `address` is on a site that it may not load from. */
+  const wants = (address, what) => {
+    const site = /^https:\/\/([^/?#]+)/i.exec(String(address))?.[1].toLowerCase().replace(/:443$/, "");
+    if (!site || isPlugin || sites.includes(site)) return false;
+    const kind = KINDS[what] ?? "data";
+    if (!asked.has(`${site} ${kind}`) && asked.size < 100) {
+      asked.add(`${site} ${kind}`);
+      port.postMessage({ wants: { site, kind } });
+    }
+    return true;
   };
   const logs = (...all) => {
     log.push(cut(all.map(written).join(" "), 1000));
@@ -98,6 +112,11 @@ addEventListener("message", (event) => {
       wait?.(svg, problem);
     } else if (it.theme) {
       themed(it.theme);
+    } else if (it.asks) {
+      // What finds the things that the owner points at. It comes with the first ask, since few pages are ever marked.
+      const { id, what, args, source } = it.asks;
+      if (source) finder = import(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));
+      finder.then((it) => it.default[what](...args)).then((value) => port.postMessage({ said: { id, value } }), (error) => port.postMessage({ said: { id, problem: String(error) } }));
     } else if (it.look) {
       port.postMessage({ seen: { text: document.body?.innerText ?? "", errors, log } });
     }
@@ -147,15 +166,34 @@ addEventListener("message", (event) => {
     const all = document.querySelectorAll("pre.mermaid");
     if (all.length && getComputedStyle(document.documentElement).getPropertyValue("--servo").trim()) all.forEach(draws);
   };
+  // A table is as wide as its words need. One that has no room for that scrolls by itself, and not the page.
+  let fitting = 0;
+  const fits = () => {
+    const all = styles ? [...document.querySelectorAll("table")] : [];
+    for (const it of all) it.removeAttribute("data-wide");
+    const wide = all.filter((it) => {
+      const place = it.parentElement, { paddingLeft, paddingRight } = getComputedStyle(place);
+      return it.offsetWidth > Math.ceil(place.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight));
+    });
+    for (const it of wide) it.setAttribute("data-wide", "");
+  };
+  const fitsSoon = () => {
+    cancelAnimationFrame(fitting);
+    fitting = requestAnimationFrame(fits);
+  };
 
   document.open();
   // What listened before is gone with the document.
   addEventListener("error", (it) => {
-    if (it.target !== window) return fails(`${it.target.localName} could not be loaded`);
+    if (it.target !== window) {
+      const { localName, src, href, currentSrc } = it.target;
+      const address = currentSrc || src || (href?.baseVal ?? href) || "";
+      return wants(address, localName) || fails(`${localName} could not be loaded${/^https?:/.test(address) ? `: ${address}` : ""}`);
+    }
     fails(it.error ? written(it.error) : `${it.message}, line ${it.lineno}`);
   }, true);
   addEventListener("unhandledrejection", (it) => fails(written(it.reason)));
-  addEventListener("securitypolicyviolation", (it) => fails(`The page reaches nothing outside of it: ${it.blockedURI} (${it.effectiveDirective})`));
+  addEventListener("securitypolicyviolation", (it) => wants(it.blockedURI, it.effectiveDirective.split("-")[0]) || fails(`The page reaches nothing outside of it: ${it.blockedURI} (${it.effectiveDirective})`));
   addEventListener("click", (it) => {
     const link = it.composedPath().find((one) => one.localName === "a" && one.href);
     if (!link || it.defaultPrevented) return;
@@ -167,6 +205,7 @@ addEventListener("message", (event) => {
   addEventListener("load", () => {
     themed(theme);
     looks();
+    fits();
     // One in a reply is as high as what is in it, which it says once.
     if (measures) port.postMessage({ height: Math.ceil(document.documentElement.getBoundingClientRect().height) });
     setTimeout(async () => {
@@ -175,8 +214,12 @@ addEventListener("message", (event) => {
       port.postMessage({ drawn: errors });
     });
   });
+  addEventListener("resize", fitsSoon);
   clears(document);
-  new MutationObserver(looks).observe(document, { childList: true, characterData: true, subtree: true });
+  new MutationObserver(() => {
+    looks();
+    fitsSoon();
+  }).observe(document, { childList: true, characterData: true, subtree: true });
   // The page of a plugin can have things done, and shows text from anywhere. So only the scripts that came with it
   // run, which have addresses by now, and none that is part of such a text.
   // A page in a reply that nobody asked for runs none at all.

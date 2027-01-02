@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
 import type * as Servo from "servo-protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { Marks } from "../src/model/browser/marks";
 import { Canvases } from "../src/model/canvases";
 
 const facts = (name: string, version = 1, more: object = {}): Servo.CanvasFacts => ({ name, title: name, kind: "page", version, is_open: true, ...more });
 const around = () => ({
   ask: vi.fn(async (method: string): Promise<object> => (method === "canvas.get" ? { version: 1, html: "<p>" } : {})), isInView: vi.fn(() => true), shows: vi.fn(), isFront: vi.fn(() => false), goes: vi.fn(), has: () => true, fails: vi.fn(),
+  marks: new Marks(() => {}), draft: () => "",
 });
 /** A page that answers as the frame does. */
 function plays(leaf: { takes: (frame: never, theme: string) => void }) {
@@ -137,9 +139,9 @@ test("a diagram of a page is drawn by the app, kept, and comes with the page the
   const page = plays(leaf);
   expect(page.heard[0]).toMatchObject({ styles: null, drawings: {} });
   page.says({ draws: { id: 1, text: "pie", width: 5000 } });
-  await vi.waitFor(() => expect(page.heard.at(-1)).toEqual({ drawn: { id: 1, svg: '<svg width="10" height="5" role="img"></svg>' } }));
+  await vi.waitFor(() => expect(page.heard.at(-1)).toEqual({ drawn: { id: 1, svg: '<svg width="10" height="5" role="img" style="--w:10px"></svg>' } }));
   expect(diagrams.draw).toHaveBeenCalledWith("pie", false, 960);
-  expect(to.ask).toHaveBeenLastCalledWith("canvas.keep_drawing", { name: "a", text: "pie", svg: '<svg width="10" height="5" role="img"></svg>' });
+  expect(to.ask).toHaveBeenLastCalledWith("canvas.keep_drawing", { name: "a", text: "pie", svg: '<svg width="10" height="5" role="img" style="--w:10px"></svg>' });
   expect(Object.keys(leaf.page.drawings!)).toEqual(["pie"]);
   page.says({ draws: { id: 2, text: "nonsense" } });
   await vi.waitFor(() => expect(page.heard.at(-1)).toEqual({ drawn: { id: 2, problem: "Parse error on line 1" } }));
@@ -163,6 +165,22 @@ test("another icon is there at once, and goes again when Servo does not take it"
   expect(to.ask).toHaveBeenLastCalledWith("canvas.set_icon", { name: "a" });
   await vi.waitFor(() => expect(to.fails).toHaveBeenCalledTimes(1));
   expect(canvases.of("a")).toMatchObject({ icon: "star", has_own_icon: true });
+});
+
+test("what a page saved right before it is closed is kept at once, and once", async () => {
+  const to = around();
+  const canvases = canvasesIn(to);
+  canvases.changes({ canvases: [facts("a")] });
+  const page = plays((await canvases.reads("a"))!);
+  page.says({ saves: 7 });
+  page.says({ calls: { id: 1, action: "go", input: {} } });
+  await vi.waitFor(() => expect(page.heard.at(-1)).toMatchObject({ answer: { id: 1 } }));
+  const kept = () => to.ask.mock.calls.filter(([it]) => it === "canvas.keep");
+  expect(kept()).toEqual([]);
+  canvases.closes("a");
+  expect(kept()).toEqual([["canvas.keep", { name: "a", saved: 7 }]]);
+  vi.advanceTimersByTime(1000);
+  expect(kept()).toHaveLength(1);
 });
 
 test("the small page of a closed one keeps, opens, and does nothing", async () => {
@@ -245,4 +263,107 @@ test("a page from a server that is not there says so", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("the sites that a page was kept from are listed, and one that is allowed loads it again", async () => {
+  const to = { ...around(), reachesSites: vi.fn(async () => {}) };
+  let sites: string[] = [];
+  to.ask.mockImplementation(async (method: string) => (method === "canvas.get" ? { version: 1, html: "<p>", sites } : {}));
+  const canvases = canvasesIn(to);
+  canvases.changes({ canvases: [facts("a")] });
+  const first = (await canvases.reads("a"))!;
+  const page = plays(first);
+  page.says({ wants: { site: "cdn.example", kind: "script" } });
+  page.says({ wants: { site: "cdn.example", kind: "data" } });
+  // A page can say anything.
+  for (const site of ["CDN.example", "a.example/b", "*.example", "127.0.0.1", "a.example:81", 3]) page.says({ wants: { site, kind: "data" } });
+  page.says({ wants: { site: "b.example", kind: "<b>" } });
+  page.says({ drawn: [] });
+  await first.drawn;
+  expect(canvases.wantsOf("a")).toEqual([{ site: "cdn.example", kinds: ["script", "data"], isAllowed: false }]);
+  expect(canvases.errorsOf("a")).toEqual([]);
+
+  canvases.allows("a", "cdn.example");
+  canvases.allows("a", "cdn.example");
+  expect(to.ask.mock.calls.filter(([method]) => method === "canvas.allow")).toEqual([["canvas.allow", { name: "a", site: "cdn.example" }]]);
+  expect(canvases.wantsOf("a")[0]!.isAllowed).toBe(true);
+  sites = ["cdn.example"];
+  canvases.changes({ canvases: [{ ...facts("a"), sites }] });
+  await vi.waitFor(() => expect(canvases.leavesOf("a")).toHaveLength(2));
+  expect(to.reachesSites).toHaveBeenCalledWith(["cdn.example"]);
+  expect(canvases.hasNews("a")).toBe(false);
+  const again = plays(canvases.leavesOf("a")[1]!);
+  again.says({ drawn: [] });
+  await vi.waitFor(() => expect(canvases.leavesOf("a")).toHaveLength(1));
+  expect(canvases.wantsOf("a")).toEqual([]);
+});
+
+test("a page answers what the owner points at, and only what has the right form counts", async () => {
+  const to = around();
+  const canvases = canvasesIn(to);
+  canvases.changes({ canvases: [facts("a")] });
+  const leaf = (await canvases.reads("a"))!;
+  const page = plays(leaf);
+  expect(canvases.markable("a")).toBeNull();
+  page.says({ drawn: [] });
+  await leaf.drawn;
+  let last = 0;
+  const answers = (value: unknown) => vi.waitFor(() => {
+    const { asks } = page.heard.at(-1) as { asks: { id: number; what: string; source?: string } };
+    expect(asks.id).toBeGreaterThan(last);
+    last = asks.id;
+    page.says({ said: { id: asks.id, value } });
+    return asks;
+  });
+  const box = { x: 1, y: 2, width: 30, height: 40 };
+  const thing = { id: 1, what: "Row", name: `${"long ".repeat(50)}\n`, selector: "#a", text: 4, html: "<i>", box: { ...box, x: NaN } };
+  const at = leaf.thingAt(5, 6);
+  expect(await answers(thing)).toMatchObject({ what: "thingAt", args: [5, 6], source: expect.stringContaining("export default") });
+  expect(await at).toMatchObject({ what: "Row", text: "", box: { x: 0, width: 30 } });
+  expect((await at)!.name.length).toBeLessThanOrEqual(60);
+  const odd = leaf.thingAt(5, 6);
+  expect((await answers({ id: "1" })).source).toBeUndefined();
+  expect(await odd).toBeNull();
+
+  canvases.marksWith("a");
+  expect(canvases.toolOn("a")).toBe("element");
+  to.marks.add({ kind: "element", name: "Row", what: "Row", note: "Wider, please", address: leaf.address, box, thing: { ...thing, text: "", box } });
+  canvases.pins();
+  const pins = await answers(undefined);
+  expect(pins).toMatchObject({ what: "pins", args: [[{ tag: "row", n: 1, selector: "#a" }]] });
+  // What the owner writes is not for the page.
+  expect(JSON.stringify(page.heard)).not.toContain("Wider");
+});
+
+test("a page whose server keeps Servo's script out can't be marked", async () => {
+  const canvases = canvasesIn(around());
+  canvases.changes({ canvases: [facts("a")] });
+  const leaf = (await canvases.reads("a"))!;
+  const page = plays(leaf);
+  page.says({ drawn: [] });
+  await leaf.drawn;
+  canvases.marksWith("a");
+  const at = leaf.thingAt(1, 1);
+  await vi.waitFor(() => expect(page.heard.at(-1)).toHaveProperty("asks"));
+  page.says({ said: { id: 1, problem: "TypeError: blocked" } });
+  expect(await at).toBeNull();
+  expect(canvases.toolOn("a")).toBeNull();
+});
+
+test("what was open the last time has its tab at once, and its page when the session is open", async () => {
+  const to = around();
+  const canvases = canvasesIn(to);
+  expect(canvases.recalls([{ name: "a", title: "A" }, { name: "b", title: "B" }])).toBe(true);
+  expect(canvases.open.map((it) => it.name)).toEqual(["a", "b"]);
+  expect(canvases.areAwaited).toBe(true);
+  canvases.comes();
+  canvases.sees("a");
+  // Reading a page would open the session.
+  expect(to.ask).not.toHaveBeenCalled();
+  canvases.changes({ canvases: [facts("a")] });
+  expect(canvases.open.map((it) => it.name)).toEqual(["a"]);
+  expect(canvases.hasNews("a")).toBe(false);
+  expect(to.shows).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(canvases.leavesOf("a")).toHaveLength(1));
+  expect(canvases.recalls([{ name: "b", title: "B" }])).toBe(false);
 });

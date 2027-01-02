@@ -60,7 +60,7 @@ export function AttentionLine({ at, place, hasSide, offers, isHidden }: {
         <div key={first.key} className={`glass atl-l in ${isGoing ? "gone" : ""}`} role="status">
           <Mark of={first} />
           <span className="cut" title={first.text}>{first.text}</span>
-          <button type="button" className="atl-a" onClick={() => act(first)}>{first.act}</button>
+          {first.act && <button type="button" className="atl-a" onClick={() => act(first)}>{first.act}</button>}
           {others.length > 0 ? (
             <button type="button" className="atl-m" aria-expanded={shows} onClick={() => setOpen(!shows)}>
               {others.length} more<Icon of="DOWN" />
@@ -72,7 +72,7 @@ export function AttentionLine({ at, place, hasSide, offers, isHidden }: {
             <div key={it.key} className="atl-r">
               <Mark of={it} />
               <span>{it.text}</span>
-              <button type="button" className="ch sml" onClick={() => act(it)}>{it.act}</button>
+              {it.act && <button type="button" className="ch sml" onClick={() => act(it)}>{it.act}</button>}
               <PutAway it={it} />
             </div>
           ))}

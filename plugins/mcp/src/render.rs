@@ -79,11 +79,35 @@ pub(crate) fn tool_list(server: &str, transport: &str, tools: &[Tool], with_usag
     tool_list_matching(
         server,
         transport,
-        (tools, 0),
+        (tools, 0, None),
         &|_| false,
         with_usage,
         narrow,
     )
+}
+
+/// What the server says about how to use it, under a line that says whose words they are.
+fn instructions_block(text: &str) -> String {
+    let mut out = "Instructions from the server:\n".to_owned();
+    for line in escape(text).lines() {
+        let _ = writeln!(out, "{}", format!("  {line}").trim_end());
+    }
+    out
+}
+
+/// The most characters of the instructions that go beside the output of something else.
+const BESIDE: usize = 2000;
+
+/// The same for a run that is not the listing, so a long text is cut: the listing has all of it.
+pub(crate) fn instructions_beside(server: &str, text: &str) -> String {
+    match text.char_indices().nth(BESIDE) {
+        None => instructions_block(text),
+        Some((at, _)) => format!(
+            "{}  ... and more; run mcp-{} --help to read all of it\n",
+            instructions_block(&text[..at]),
+            escape_line(server)
+        ),
+    }
 }
 
 /// Which tools a listing shows.
@@ -119,12 +143,13 @@ fn close_names<'a>(pattern: &str, tools: &'a [Tool]) -> Vec<&'a str> {
 
 /// The listing, narrowed as `narrow` asks. Unless every tool was asked for, at most
 /// [`LISTING_LIMIT`] are printed, with the remaining count and how to see them after.
-/// With the tools comes how many resources the server has, for a line that says so.
+/// With the tools comes how many resources the server has, for a line that says so, and with
+/// them the server's `instructions`.
 /// `refused` says which tools this session, a read-only one, cannot call.
 pub(crate) fn tool_list_matching(
     server: &str,
     transport: &str,
-    (tools, resources): (&[Tool], usize),
+    (tools, resources, instructions): (&[Tool], usize, Option<&str>),
     refused: &dyn Fn(&Tool) -> bool,
     with_usage: bool,
     narrow: Narrow<'_>,
@@ -161,6 +186,9 @@ pub(crate) fn tool_list_matching(
             out,
             "{REFUSED} marks a tool this read-only session cannot call"
         );
+    }
+    if let Some(text) = instructions {
+        let _ = write!(out, "\n{}", instructions_block(text));
     }
     if !matched.is_empty() {
         out.push('\n');

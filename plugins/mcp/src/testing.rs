@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use rmcp::ServiceExt;
-use rmcp::model::ToolAnnotations;
+use rmcp::model::{CallToolRequestParams, ProtocolVersion, ToolAnnotations};
 use servo_agent_plugin_sdk::ConfigScope;
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio::time::Instant;
@@ -75,6 +75,9 @@ pub(crate) struct Fake {
     hang: Arc<AtomicBool>,
     tags: server::Tags,
     offers: bool,
+    ttl_ms: Option<u64>,
+    instructions: Mutex<Option<String>>,
+    views: bool,
 }
 
 impl Fake {
@@ -89,6 +92,28 @@ impl Fake {
             offers: true,
             ..Self::default()
         }
+    }
+
+    /// Every start serves, with tools that hold for `ttl_ms` and no word of a change to them.
+    pub(crate) fn holding(ttl_ms: u64) -> Self {
+        Self {
+            ttl_ms: Some(ttl_ms),
+            ..Self::default()
+        }
+    }
+
+    /// Every start serves, with tools that bring pages.
+    pub(crate) fn viewing() -> Self {
+        Self {
+            views: true,
+            offers: true,
+            ..Self::default()
+        }
+    }
+
+    /// The servers started from now on say this about how to use them.
+    pub(crate) fn instruct(&self, text: &str) {
+        *lock(&self.instructions) = Some(text.to_owned());
     }
 
     /// The starts do `steps` in order, then serve.
@@ -197,7 +222,10 @@ impl Fake {
         )
         .stalling(Arc::clone(&self.stall))
         .tagging(Arc::clone(&self.tags))
-        .offering(self.offers);
+        .offering(self.offers)
+        .viewing(self.views)
+        .holding(self.ttl_ms)
+        .instructing(lock(&self.instructions).clone());
         let open = Arc::clone(&self.open);
         open.fetch_add(1, Ordering::SeqCst);
         tokio::spawn(async move {
@@ -382,4 +410,45 @@ where
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("gave up waiting until {what}");
+}
+
+/// A server that is as old as `version`, and has instructions.
+pub(crate) fn knows_only(version: &ProtocolVersion) -> server::Fixture {
+    server::Fixture::new(Arc::new(|| {}))
+        .speaking(version.clone())
+        .instructing(Some("Call echo first.".to_owned()))
+}
+
+/// What holds for every protocol version on a connection to [`knows_only`]: the version and the
+/// instructions, the tools, a call, and the news of a change, which the last version tells of
+/// in another way than those before it.
+pub(crate) async fn used_to_the_full(
+    client: &Client,
+    stale: &Arc<Stale>,
+    version: &ProtocolVersion,
+) {
+    let peer = client.peer();
+    let info = peer.peer_info().expect("knows the server");
+    assert_eq!(info.protocol_version, *version);
+    assert_eq!(info.instructions.as_deref(), Some("Call echo first."));
+    assert!(!peer.list_all_tools().await.expect("lists").is_empty());
+
+    let listening = tokio::spawn(crate::client::listen(
+        peer.clone(),
+        Arc::clone(stale),
+        "fixture".to_owned(),
+    ));
+    eventually("the server tells of changes", || async {
+        stale.tells_of_tools.load(Ordering::SeqCst)
+    })
+    .await;
+    stale.tools.store(false, Ordering::SeqCst);
+    peer.call_tool(CallToolRequestParams::new("grow"))
+        .await
+        .expect("grows");
+    eventually("the client noted the change", || async {
+        stale.tools.load(Ordering::SeqCst)
+    })
+    .await;
+    listening.abort();
 }

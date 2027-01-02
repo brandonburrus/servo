@@ -82,6 +82,7 @@ fn a_manifest_declares_no_narrowing_unless_asked_to() {
         NarrowCheck::DefaultOn
     );
     assert_eq!(NarrowRule::user_only("guard").check, NarrowCheck::UserOnly);
+    assert_eq!(NarrowRule::deny_only("sites").check, NarrowCheck::DenyOnly);
     let named = NarrowRule::project_only("repo");
     assert_eq!(named.check, NarrowCheck::ProjectOnly);
     assert_eq!(

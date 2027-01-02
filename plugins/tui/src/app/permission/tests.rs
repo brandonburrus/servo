@@ -1,6 +1,6 @@
 use servo_agent_plugin_sdk::{
-    ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, CallId, Capabilities,
-    CommittedPayload, Denial, Escalation, Event, PermissionAccess, PermissionAnswer,
+    ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, AskingView, CallId,
+    Capabilities, CommittedPayload, Denial, Escalation, Event, PermissionAccess, PermissionAnswer,
     PermissionCause, PermissionDecision, PermissionId, PermissionItem, PermissionMode,
     PermissionPattern, PermissionReport, PermissionVerdict, ProjectMode, QuestionId, Row, RowEntry,
     RowTemplate, StreamItem, ToolCallDelta, TransientPayload, TurnId, TurnReason,
@@ -91,6 +91,7 @@ pub(crate) struct Asking {
     pub(crate) rerun: bool,
     pub(crate) agent: Option<AskingAgent>,
     pub(crate) shell: Option<AskingShell>,
+    pub(crate) view: Option<AskingView>,
 }
 
 impl Asking {
@@ -104,6 +105,7 @@ impl Asking {
             rerun: false,
             agent: None,
             shell: None,
+            view: None,
         }
     }
 
@@ -135,6 +137,7 @@ impl Asking {
             rerun: self.rerun,
             agent: self.agent,
             shell: self.shell,
+            view: self.view,
         })
     }
 }
@@ -1454,9 +1457,7 @@ fn the_waiting_mark_turns_while_the_session_is_idle() {
         }
         .event(),
     );
-    let before = app.ticks;
     assert!(app.spin());
-    assert!(app.ticks > before);
 }
 
 fn refused_by_the_sandbox(guarded: bool, grant: Option<Capabilities>) -> StreamItem {
@@ -1874,4 +1875,15 @@ fn each_question_is_kept_while_the_person_reads() {
     }));
     drawn(&mut app, 110, 24);
     assert_eq!(question_on_screen(&app), Some("q_2"));
+}
+
+#[test]
+fn the_question_names_the_view_that_asks() {
+    let mut asking = Asking::push();
+    asking.view = Some(AskingView::new("Errors\u{202e}", "errors"));
+    let mut app = standing(asking);
+    let screen = drawn(&mut app, 80, 24);
+    assert!(screen.contains("View:    Errors"), "{screen}");
+    assert!(screen.contains(" mcp-errors"), "{screen}");
+    assert!(!screen.contains('\u{202e}'), "{screen}");
 }

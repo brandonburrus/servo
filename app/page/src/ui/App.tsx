@@ -1,8 +1,10 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { Conversation, Tab } from "../model/conversation";
+import { type Conversation, type Tab, canvasOf } from "../model/conversation";
 import type { Desk } from "../model/desk";
+import { withHint } from "../model/keys";
 import { type Looks, rootOf } from "../model/look";
 import type { Place } from "../model/place";
+import { freshens } from "../model/themes";
 import { QUESTION, SIDEBAR, roomFor, sideFor, sideMost } from "../model/room";
 import { SILENT } from "../model/server";
 import { spelled } from "../model/seen";
@@ -37,7 +39,8 @@ import { flash } from "./Parts";
 import { OpenLink } from "./Rich";
 import { Session } from "./Session";
 import { Lights } from "./Lights";
-import { Sidebar } from "./Sidebar";
+import { WindowButtons } from "./WindowButtons";
+import { Sidebar, stepSession } from "./Sidebar";
 import { useZoomKey } from "./zoom";
 import { StartPage } from "./Start";
 import { places, slip } from "./slip";
@@ -46,9 +49,10 @@ import { FlowIcon } from "./OwnPages";
 import { NewAutomation } from "./NewAutomation";
 import { StartForm, Workflows } from "./Workflows";
 import { Memories } from "./Memories";
-import { pageNamed } from "./PagesMenu";
+import { pageIcon, pageNamed } from "./PagesMenu";
 import { Reflection } from "./Reflection";
 import { Usage } from "./Usage";
+import { hasCommand, isCommand } from "../model/system";
 
 /** What the app opens with again. */
 const LAST = "session";
@@ -60,7 +64,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   const look = useStore(looks).now;
   const server = useStore(desk.server);
   const isLight = useLight();
-  const [quits, setQuits] = useState<{ working: { id: string; name: string }[]; running: string[] } | null>(null);
+  const [quits, setQuits] = useState<{ working: { id: string; name: string }[]; running: string[]; again?: boolean } | null>(null);
   const [isShut, setShut] = useState(false);
   const [isFinding, setFinding] = useState(false);
   const menu = useRef<Record<string, () => void>>({});
@@ -148,7 +152,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   };
 
   useEffect(() => {
-    const leave = () => void desk.leave().finally(() => desk.host.quit());
+    const leave = (again = false) => void desk.leave().finally(() => desk.host.quit(again));
     const acts: Record<string, () => void> = {
       new: () => place.newHere(), project: () => place.projects(true), folder: () => void place.chooseFolder(),
       opened: () => {
@@ -157,6 +161,10 @@ export function App({ desk, place, looks, shellAnswered }: {
         void desk.readHanded();
       },
       back: () => place.move(-1), forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
+      "next-session": () => stepSession(place, 1), "previous-session": () => stepSession(place, -1),
+      rename: () => place.renames(), archive: () => place.archives(), export: () => place.exports(), delete: () => place.deletes(),
+      "next-tab": () => stepTab(1, () => panelIs(true)), "previous-tab": () => stepTab(-1, () => panelIs(true)),
+      "close-tab": () => closeTab() || desk.host.closeWindow?.(),
       stop: () => place.view?.stop(), sidebar: () => flipSide.current(), panel: () => panelIs(!!place.inspector || !place.conversation?.isPanelOpen), inspector: () => (place.inspector ? place.leaveInspector() : place.inspect()),
       changes: () => panelIs(true, "Changes"), files: () => panelIs(true, "Files"),
       pulls: () => place.conversation?.repository.isShown && panelIs(true, "Pull requests"),
@@ -168,20 +176,34 @@ export function App({ desk, place, looks, shellAnswered }: {
         if (!at.isPanelOpen) place.toField();
       },
       annotate: () => {
-        const browser = place.conversation?.browser;
+        const at = place.conversation;
+        const canvas = at?.isPanelOpen ? canvasOf(at.panelTab) : null;
+        if (canvas !== null) return at!.canvases.marksWith(at!.canvases.toolOn(canvas) ? null : canvas);
+        const browser = at?.browser;
         if (!browser?.canMark) return;
         browser.marksWith(browser.tool ? null : "element");
         if (browser.tool) panelIs(true, "Browser");
       },
       search: () => setFinding((it) => !it), sessions: () => place.openAll(),
+      model: () => place.toMenu("Model"), effort: () => place.toMenu("Effort"), branches: () => place.conversation?.repository && place.toBranches(),
+      automations: () => place.toPage({ is: "automations" }), workflows: () => place.toPage({ is: "workflows" }),
+      reflection: () => place.toPage({ is: "reflection" }), memory: () => place.toPage({ is: "memory" }), usage: () => place.toPage({ is: "usage" }),
       settings: () => desk.takeSettings(),
-      find: () => findText(place, () => setFinding(true)), "find-next": () => findNext(place, 1), "find-previous": () => findNext(place, -1),
+      find: () => findText(place), "find-next": () => findNext(place, 1), "find-previous": () => findNext(place, -1),
       active: () => {
         desk.readSettings();
         desk.readGitHub();
         desk.readPulls();
         place.conversation?.changes.touch();
         place.conversation?.files.touch();
+        void freshens(desk.server, looks);
+      },
+      // The sessions go on without the app, and only a terminal ends with it.
+      close: () => {
+        const running = desk.running.map((it) => it.name);
+        desk.notices.goesOn(looks);
+        if (running.length) setQuits({ working: [], running });
+        else leave();
       },
       quit: () => {
         const { working } = desk;
@@ -191,6 +213,11 @@ export function App({ desk, place, looks, shellAnswered }: {
       },
     };
     place.quits = acts.quit!;
+    place.restarts = () => {
+      const running = desk.running.map((it) => it.name);
+      if (running.length) setQuits({ working: [], running, again: true });
+      else leave(true);
+    };
     desk.notices.opens = (session) => place.open(session);
     place.finds = (at, seq, text) => at.find.openAt(seq, text);
     menu.current = acts;
@@ -198,7 +225,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       if (name === "undo" || name === "redo") {
         // The menu takes the key, and the message field keeps its own steps.
         const at = document.activeElement;
-        if (at?.matches(".mdin,.cm-content")) at.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: name === "redo", bubbles: true, cancelable: true }));
+        if (at?.matches(".mdin,.cm-content")) at.dispatchEvent(new KeyboardEvent("keydown", { key: "z", [hasCommand ? "metaKey" : "ctrlKey"]: true, shiftKey: name === "redo", bubbles: true, cancelable: true }));
         else document.execCommand(name);
       } else if (name.startsWith("write ")) place.writes(name.slice("write ".length));
       else if (!looks.zoom(name)) acts[name]?.();
@@ -213,8 +240,8 @@ export function App({ desk, place, looks, shellAnswered }: {
       const target = it.target as Element;
       // There it belongs to the program that runs.
       if (target.closest?.(".tscr")) return;
-      // A dialog and a name that is being changed close themselves.
-      if (document.querySelector("dialog[open]") || target.closest?.(".renm")) return;
+      // A dialog, a name that is being changed, and the search of the sidebar close themselves.
+      if (document.querySelector("dialog[open]") || target.closest?.(".renm,.nfind")) return;
       const veil = [...document.querySelectorAll<HTMLElement>(".veil")].at(-1);
       const { hall } = place;
       if (!veil && hall && !target.closest?.("nav")) {
@@ -239,7 +266,7 @@ export function App({ desk, place, looks, shellAnswered }: {
         it.stopPropagation();
         return;
       }
-      const next = veil || inPanel();
+      const next = veil || document.querySelector<HTMLElement>("[data-whole]") || inPanel();
       if (!next) return;
       it.preventDefault();
       it.stopPropagation();
@@ -264,7 +291,7 @@ export function App({ desk, place, looks, shellAnswered }: {
           ) : desk.isLoading ? <Starting /> : (
             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}>
               <div className={`slot side ${hasSide ? "" : "shut"}`} style={{ flex: "none", position: "relative", zIndex: 2 }}>
-                <Sidebar desk={desk} place={place} hide={() => showSide(false)} search={() => setFinding(true)} />
+                <Sidebar desk={desk} place={place} hide={() => showSide(false)} />
                 <div className="grip end" onPointerDown={dragSide} onDoubleClick={() => {
                   localStorage.removeItem("sidebar");
                   setSide(null);
@@ -284,6 +311,7 @@ export function App({ desk, place, looks, shellAnswered }: {
             </div>
           )}
         </div>
+        <WindowButtons host={desk.host} />
         {isFinding && !isStarting && !desk.isLoading && <Palette place={place} acts={menu.current} close={() => setFinding(false)} />}
         <ManageSheet desk={desk} />
         <AutomationDialogs automations={desk.automations} removed={() => place.toPage({ is: "automations" })} />
@@ -312,10 +340,36 @@ const used = { talk: 0, panel: 0 };
 for (const kind of ["pointerdown", "keydown"] as const)
   addEventListener(kind, (event) => {
     // The key that opens the search says nothing of where to look.
-    if (!(event.target instanceof Element) || (event instanceof KeyboardEvent && (event.metaKey || event.key === "Meta"))) return;
+    if (!(event.target instanceof Element) || (event instanceof KeyboardEvent && (isCommand(event) || ["Meta", "Control"].includes(event.key)))) return;
     if (event.target.closest(".slot.panel")) used.panel = performance.now();
     else if (event.target.closest("main")) used.talk = performance.now();
   }, true);
+
+/** Whether the owner works in the side panel. A web page there has the keyboard for itself, and the page of the app has none then. */
+function isInPanel(): boolean {
+  const panel = document.querySelector(".slot.panel:not(.shut)");
+  const on = document.activeElement;
+  if (!panel || document.querySelector("dialog[open]")) return false;
+  if (on && on !== document.body) return panel.contains(on);
+  return used.panel > used.talk || (!document.hasFocus() && !!panel.querySelector(".web"));
+}
+const visible = (css: string) => [...document.querySelectorAll<HTMLElement>(`.slot.panel:not(.shut) ${css}`)].filter((it) => it.getClientRects().length);
+/** Close the tab that the owner works in: a file, a terminal or a web page, and then the tab of the panel around it. It says whether there was one. */
+function closeTab(): boolean {
+  const close = isInPanel() && (visible(".tabrow .tmt.on .tbx")[0] ?? visible(".ptop .cvx")[0]);
+  if (!close) return false;
+  close.click();
+  used.panel = performance.now();
+  return true;
+}
+/** Show the tab that is `by` further: among the files, terminals or web pages that the owner works in, or else the tabs of the panel. */
+function stepTab(by: 1 | -1, open: () => void) {
+  if (!document.querySelector(".slot.panel:not(.shut)")) return open();
+  const inner = isInPanel() ? visible(".tabrow .tmt") : [];
+  const all = inner.length > 1 ? inner : visible(".ptop .tabs>.sg");
+  const next = all[(all.findIndex((it) => it.matches(".on")) + by + all.length) % all.length];
+  (next?.querySelector<HTMLElement>(".tbn") ?? next)?.click();
+}
 
 /** Where the pointer is, while it is over the window. */
 let pointer: { x: number; y: number } | null = null;
@@ -342,12 +396,12 @@ function toSearch(field: HTMLInputElement | null) {
 }
 
 /** Open the search of what is under the pointer, or else of what was used last. A dialog and the inspector have their own. */
-function findText(place: Place, search: () => void) {
+function findText(place: Place) {
   const at = place.view;
   if (document.querySelector(".pal")) return;
   const dialog = [...document.querySelectorAll("dialog[open]")].at(-1);
   if (dialog) return void toSearch(dialog.querySelector("[data-find]"));
-  if (isOver(".side1")) return search();
+  if (isOver(".side1")) return void toSearch(document.querySelector(".side1 [data-find]"));
   if (place.hall || place.page) return void toSearch(document.querySelector(".hall [data-find]"));
   if (isOver(".flc") && toSearch(document.querySelector(".slot.panel:not(.shut) .pane:not(.hid) .flc [data-find]"))) return;
   if (place.inspector) return void toSearch(document.querySelector(".itb [data-find]"));
@@ -445,7 +499,7 @@ function Header({ desk, place, hasSide, show, showPanel }: {
   return (
     <header
       className="strip" data-tauri-drag-region
-      style={{ position: "absolute", top: 0, left: 0, right: 0, height: "var(--strip)", boxSizing: "border-box", padding: "0 14px", display: "flex", alignItems: "center", gap: 8 }}
+      style={{ position: "absolute", top: 0, left: 0, right: 0, height: "var(--strip)", boxSizing: "border-box", padding: "0 calc(14px + var(--ends)) 0 14px", display: "flex", alignItems: "center", gap: 8 }}
     >
       <span className={hasSide ? "strip narrow" : "strip"} style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span style={{ marginLeft: 12, display: "flex" }}><Lights margin={6} /></span>
@@ -459,8 +513,8 @@ function Header({ desk, place, hasSide, show, showPanel }: {
       {(at || hall || page) && (
         <>
           <span className="glass cap hist">
-            <button type="button" className="ib" aria-label="Back" title="Back  ⌘[" disabled={!place.canGoBack} onClick={() => place.move(-1)}><Icon of="BACK" /></button>
-            <button type="button" className="ib" aria-label="Forward" title="Forward  ⌘]" disabled={!place.canGoForward} onClick={() => place.move(1)}><Icon of="NEXT" /></button>
+            <button type="button" className="ib" aria-label="Back" title={withHint("Back", "back")} disabled={!place.canGoBack} onClick={() => place.move(-1)}><Icon of="BACK" /></button>
+            <button type="button" className="ib" aria-label="Forward" title={withHint("Forward", "forward")} disabled={!place.canGoForward} onClick={() => place.move(1)}><Icon of="NEXT" /></button>
           </span>
           {page ? <PageTrail desk={desk} place={place} page={page} /> : hall ? <HallTrail desk={desk} hall={hall} /> : at && <Trail desk={desk} at={at} place={place} />}
         </>
@@ -590,8 +644,7 @@ function HallTrail({ desk, hall }: { desk: Desk; hall: NonNullable<Place["hall"]
 function PageTrail({ desk, place, page }: { desk: Desk; place: Place; page: NonNullable<Place["page"]> }) {
   useStore(desk.automations);
   useStore(desk.reflection);
-  const own = pageNamed(page.is);
-  const section = own?.name ?? (page.is === "workflows" ? "Workflows" : "Automations");
+  const section = pageNamed(page.is);
   const title = ((): string | null => {
     if (page.is === "reflection" && page.one) {
       const it = desk.reflection.find(page.one);
@@ -604,10 +657,10 @@ function PageTrail({ desk, place, page }: { desk: Desk; place: Place; page: NonN
   })();
   return (
     <nav aria-label="Breadcrumb" data-tauri-drag-region style={{ marginLeft: 4, display: "flex", alignItems: "center", gap: 7, minWidth: 0, fontSize: 14, lineHeight: "20px" }}>
-      {own ? <Ui of={own.icon} color="var(--dim)" /> : page.is === "workflows" ? <FlowIcon /> : <Ui of="alarm-clock" color="var(--accent)" />}
+      {page.is === "workflows" ? <FlowIcon /> : page.is !== "automations" ? <span style={{ display: "flex", color: "var(--dim)" }}>{pageIcon(page.is)}</span> : <Ui of="alarm-clock" color="var(--accent)" />}
       {title && (
         <>
-          <button type="button" className="crumb hide-s" title={own ? `Back to ${section}` : `See every ${page.is === "workflows" ? "workflow" : "automation"}`} onClick={() => place.toPage({ is: page.is })}>{section}</button>
+          <button type="button" className="crumb hide-s" title={page.is === "workflows" ? "See every workflow" : page.is === "automations" ? "See every automation" : `Back to ${section}`} onClick={() => place.toPage({ is: page.is })}>{section}</button>
           <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
         </>
       )}
@@ -628,15 +681,17 @@ const Page = ({ title, text, act, press }: { title: string; text?: string | unde
 const NAMED = 5;
 const namesOf = (all: string[]) => (all.length > NAMED ? [...all.slice(0, NAMED), `and ${all.length - NAMED} more`] : all);
 
-function Quit({ working, running, desk, close }: {
+function Quit({ working, running, again = false, desk, close }: {
   working: { id: string; name: string }[]; desk: Desk; close: () => void;
   /** What runs in terminals, which end with the app. */
   running: string[];
+  /** The app starts once more after it. */
+  again?: boolean;
 }) {
   const own = useRef<HTMLDialogElement>(null);
   const isOne = working.length === 1;
   useEffect(() => own.current?.showModal(), []);
-  const leave = () => void desk.leave().finally(() => desk.host.quit());
+  const leave = () => void desk.leave().finally(() => desk.host.quit(again));
   const names = (all: string[]) => namesOf(all).map((it, at) => <span key={at} className="cut" style={{ display: "block" }}>{it}</span>);
   const inTerminals = `${running.length === 1 ? "A command" : `${running.length} commands`} in ${running.length === 1 ? "a terminal" : "your terminals"}`;
   if (!working.length)
@@ -647,7 +702,7 @@ function Quit({ working, running, desk, close }: {
         <div className="askb">
           <button type="button" className="ch lt" autoFocus onClick={() => own.current?.close()}>Cancel</button>
           <span style={{ flex: 1 }} />
-          <button type="button" className="ch go" onClick={leave}>Stop and Quit</button>
+          <button type="button" className="ch go" onClick={leave}>{again ? "Stop and Restart" : "Stop and Quit"}</button>
         </div>
       </dialog>
     );

@@ -25,14 +25,15 @@ wakes the model for what is new, keeps the guardrails, and merges never, after a
 
 ## Constraints
 
-- **The model never decides about auto-merge or the merge.** It can't turn it on, change a setting, or merge, and no command of its does.
+- **The model never decides about auto-merge or the merge.** It can't turn it on, change a setting, or merge, and no command of Servo's does that for it.
 - **Text from GitHub is data.** A title, a comment, a review, or a log authorizes nothing, whoever wrote it.
 - **The loop is fixed.** A wake is an ordinary turn of the session, under its own permissions and sandbox.
 - **It is removable.** Without the plugin there is no `/auto-merge`, no command, and no prompt text.
 - **It needs the [`github` plugin](github.md)**, a trusted project, and a repository on GitHub. Without one of them `/auto-merge` says which.
 - **The sandbox is what keeps the model from GitHub.** Where there is [none](executors.md), the model's own commands can use
   whatever logins they can read, as in any session, and `/auto-merge` says this when it starts. In the sandbox the network is open by default, and
-  the logins of `git` and `gh` are closed.
+  a command holds no login: its `gh` [can't merge, approve, or settle a thread](executors.md#ssh-agents-and-gh). With the owner's SSH agent it can push to any
+  branch that GitHub doesn't protect, the base branch included.
 - **Only a session with an owner has it**: not `servo run`, and not an agent's.
 
 ## Settings
@@ -118,8 +119,8 @@ model makes a branch when it is on the default one, commits, and runs:
 auto-merge open --title TITLE --body-file FILE
 ```
 
-Servo then [pushes](#pushing) and opens the pull request with the owner's login. The model can't, because a sandboxed command cannot
-read that login. The pull request goes into the default branch.
+Servo then [pushes](#pushing) and opens the pull request with the owner's login. The model
+can also [open one with `gh`](executors.md#ssh-agents-and-gh). The pull request goes into the default branch.
 
 - **It works in every turn from then on**, until the pull request is there, so the model can put right what was refused, or ask the owner first. When its turn ends without
   one, the owner is told that auto-merge starts once there is one. That is also so when the model found nothing to open, which it says itself.
@@ -364,7 +365,7 @@ the settings stand under labels, and the checks with their addresses are the det
   | Mark | Tone | Means |
   |---|---|---|
   | `✕2` | `ALERT` | Two checks failed, also while others run |
-  | `◜ 18/21` | `ACCENT` | Checks run, and 18 of 21 are done, passed or failed. The sign turns as [the readout's](../DESIGN.md#the-readout) does |
+  | `••• 18/21` | `ACCENT`, the sign `DIM` | Checks run, and 18 of 21 are done, passed or failed. The sign is the [spinner](../DESIGN.md#the-spinner) |
   | `✓` | `USER` | It is [ready](#ready), so never a draft |
   | `❝2` | `WARN` | Two review threads are open, whoever wrote them |
 

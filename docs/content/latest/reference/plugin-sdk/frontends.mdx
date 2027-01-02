@@ -425,7 +425,7 @@ one of four slots from the live session state:
 | Type | Surface |
 |---|---|
 | `PromptAdornmentSlot` | `AboveLeft`, `AboveRight`, `BelowLeft`, or `BelowRight`; `ALL` lists all four, and `as_str()` spells them `above-left`, `above-right`, `below-left`, `below-right`. |
-| `PromptAdornmentSpan` | `new(text, role)` builds one span; `text` is a single line and `role` is the palette role it is drawn in. `with_link` makes it a link, `with_item` marks the start of one of several listed things, so that a narrow terminal can leave out the last ones and count them, and `with_turning` draws the turning wedge in place of the text. |
+| `PromptAdornmentSpan` | `new(text, role)` builds one span; `text` is a single line and `role` is the palette role it is drawn in. `with_link` makes it a link, `with_item` marks the start of one of several listed things, so that a narrow terminal can leave out the last ones and count them, and `with_turning` draws the gray spinner in place of the text. |
 | `PromptAdornmentEnv` | Per-frame state: `cwd`, `model`, `effort`, `busy`, `turn_ms`, `background_jobs`, `agents` (queued or working below the session), and `tick`. |
 | `PromptAdornment` | `Send + Sync`; `id()`, `slot()`, `order()` (default `0`), `render(&PromptAdornmentEnv) -> Option<Vec<PromptAdornmentSpan>>`, and `shown(&dyn SessionOps)`, which a surface calls every now and then while it shows the session. |
 
@@ -444,7 +444,7 @@ activity readout, `above-right` sits before the total session work clock so the
 clock is always visually last at the right edge, and the two below slots use the
 reserved blank row under the field, hidden while `/keybinds` is open.
 
-Its built-in `BackgroundJobs` adornment draws the accent wedge spinner and dim
+Its built-in `BackgroundJobs` adornment draws the spinner and dim
 `Background Jobs: N` in `above-right` while background jobs run, and `Agents: N` while
 agents are queued or working. With both it draws `Agents: 2 / Background Jobs: 1`. The
 terminal merges it before plugin adornments.
@@ -1203,7 +1203,7 @@ let reply = session
 [Other sessions and memories](/reference/plugin-sdk/sessions/).
 
 `ephemeral_fork` returns a handle on a copy of the session that lives only in
-memory, for a question that must leave nothing behind (`/btw` uses it). The copy
+memory, for a question that stays out of the conversation (`/btw` uses it). The copy
 is cut from what the session has committed, at the last point a message can
 follow: a call that is still running, and the reply that made it, are left out.
 
@@ -1307,6 +1307,10 @@ An `Inspection` also has the session as steps:
 - `sent.review(req_id)` reads what a permission review asked as a `SentReview`: its
   `instructions`, the `state` the reviewer saw, and its `questions`. `kept` is the file as
   it is stored. It reads a file too.
+- `sent.aside(req_id)` reads what one of Servo's own requests said as a `SentAside`, given the
+  `req_id` of its `model.side_request`: its `instructions`, its `input`, and its `answer`.
+  `instructions` is `None` when it was asked with the conversation, as for `/btw`. The result is
+  `None` when nothing was kept. It reads a file too.
 
 `PromptReport`,
 `PromptSize`, `Inspection`, `InspectedMessage`, `StoredRecord`, `Page`, `PageContent`, and

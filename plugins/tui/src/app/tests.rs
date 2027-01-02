@@ -1880,6 +1880,7 @@ fn a_failure_marks_the_turn_it_followed_as_stale() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     assert_eq!(app.dirty, app.blocks.len(), "nothing is left to build");
 
@@ -2030,6 +2031,7 @@ fn what_a_command_says_is_a_new_revision() {
             furthest: 0,
             force_stop_shown: false,
             answer_top: None,
+            selected: None,
         });
         let built = app.blocks.len();
         add(app);
@@ -2319,6 +2321,7 @@ fn a_thoughts_clock_tick_does_not_rebuild_the_reply() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     let settled = app.dirty;
     app.spin();
@@ -2361,7 +2364,7 @@ fn a_second_thought_after_the_answer_opens_its_own_window() {
 
 /// A call is the answer taking shape, so it ends the thought too: the row that
 /// said the model was thinking over the call it was writing was the surface
-/// disagreeing with the `◜` at the call's own mark.
+/// disagreeing with the spinner at the call's own mark.
 #[test]
 fn a_call_the_thought_led_to_ends_the_thought() {
     let mut app = app();
@@ -2378,11 +2381,11 @@ fn a_call_the_thought_led_to_ends_the_thought() {
 }
 
 #[test]
-fn a_spinner_that_is_an_image_is_drawn_again_at_each_tick() {
+fn a_spinner_is_drawn_again_at_each_tick() {
     let mut app = app();
     app.spin();
     assert!(!app.spin(), "nothing moves");
-    app.turning_images = true;
+    app.turning_marks = true;
     assert!(app.spin() && app.spin());
 }
 
@@ -3259,6 +3262,7 @@ fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     app.apply(delta(" and goes on"));
     assert_eq!(app.scroll, 30, "the reader is left where they were reading");
@@ -3285,6 +3289,7 @@ fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     app.apply(delta(" and on"));
     assert!(app.follow, "a reader at the bottom follows the reply");
@@ -3315,6 +3320,7 @@ fn the_vim_keys_page_the_transcript_by_the_steps_the_arrows_use() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     let key = |ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL);
     app.key(key('u'));
@@ -3360,6 +3366,7 @@ fn a_wheel_notch_moves_two_rows() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     let notch = |kind| MouseEvent {
         kind,
@@ -3416,6 +3423,7 @@ fn a_delta_marks_only_the_reply_it_streams_into() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     app.apply(delta("the new reply"));
     assert_eq!(
@@ -4262,6 +4270,7 @@ fn a_list_standing_open_does_not_take_the_shifted_arrows() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
     assert_eq!(app.list().map(|menu| menu.picked), Some(0));
@@ -5607,6 +5616,7 @@ fn the_page_keys_move_the_transcript_and_ctrl_home_gives_it_back() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     key(&mut app, KeyCode::PageUp);
     assert_eq!(app.scroll, 15, "a page is the rows the draw showed");
@@ -5665,6 +5675,7 @@ fn an_upward_scroll_after_a_fold_leaves_follow_from_the_live_bottom() {
 #[test]
 fn an_interrupt_stops_the_turn_throws_the_line_or_leaves() {
     let mut app = app();
+    assert_eq!(app.interrupt(), Action::None, "it asks for a second press");
     assert_eq!(
         app.interrupt(),
         Action::Quit,
@@ -5724,7 +5735,6 @@ fn a_command_is_opened_in_full_and_closed_again() {
         output_whole,
         binary: false,
         expanded: false,
-        phase: 0,
         started: None,
         person: false,
         questions: 0,
@@ -5851,7 +5861,6 @@ fn ctrl_o_opens_the_command_the_transcript_is_showing() {
         output_whole: false,
         binary: false,
         expanded: false,
-        phase: 0,
         started: None,
         person: false,
         questions: 0,
@@ -5902,7 +5911,6 @@ fn ctrl_o_stays_on_the_block_under_a_dropped_call() {
         output_whole: false,
         binary: false,
         expanded: false,
-        phase: 0,
         started: None,
         person: false,
         questions: 0,
@@ -5993,7 +6001,6 @@ fn several_items_are_open_at_once_until_escape_in_the_prompt() {
         output_whole: false,
         binary: false,
         expanded: false,
-        phase: 0,
         started: None,
         person: false,
         questions: 0,
@@ -6081,6 +6088,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
             furthest: 0,
             force_stop_shown: false,
             answer_top: None,
+            selected: None,
         };
         terminal
             .draw(|frame| {
@@ -6997,13 +7005,13 @@ fn an_action_with_no_key_cannot_be_run() {
 
 #[test]
 fn a_moved_scroll_key_moves_the_view_and_the_old_key_does_not() {
-    let mut app = keyed(r#"{ "transcript": { "page_up": "ctrl+k" } }"#);
+    let mut app = keyed(r#"{ "transcript": { "page_up": "ctrl+q" } }"#);
     app.viewport = 10;
     app.bottom = 40;
     app.scroll = 40;
     app.key(keyed_press(KeyCode::PageUp, KeyModifiers::NONE));
     assert!(app.follow, "PageUp was given up");
-    app.key(keyed_press(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(keyed_press(KeyCode::Char('q'), KeyModifiers::CONTROL));
     assert!(!app.follow, "the moved key pages");
     assert_eq!(app.scroll, 30);
 }
@@ -7481,20 +7489,17 @@ fn ctrl_c_stops_the_question_and_does_not_interrupt_the_turn() {
     assert!(app.aside.is_none() && app.reopen(), "an answer is kept");
 }
 
-/// The box has its own frame counter, advanced on the tick while the reply is
-/// pending, because the readout's only turns while a turn is running.
+/// The box is drawn again on each tick while the reply is pending, with no turn running.
 #[test]
 fn the_tick_turns_the_spinner_only_while_the_reply_is_pending() {
     let mut app = app();
     app.float("btw");
-    app.spin();
-    app.spin();
-    let pending = app.aside.as_ref().expect("a box").frame();
-    assert_eq!(pending, 2, "idle surface, pending box: it still turns");
+    assert!(app.spin() && app.spin(), "idle surface, pending box");
 
     app.landed(Ok("because".to_owned()));
+    drawn(&mut app, 80, 24);
     app.spin();
-    assert_eq!(app.aside.as_ref().expect("a box").frame(), pending);
+    assert!(!app.spin());
 }
 
 /// An idle session with background jobs still running opens a force-stop
@@ -7577,6 +7582,7 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     assert_eq!(
         pressed(&mut app, KeyCode::Enter),
@@ -7605,6 +7611,7 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         furthest: 0,
         force_stop_shown: true,
         answer_top: None,
+        selected: None,
     });
     app.read_the_box();
     assert_eq!(
@@ -7615,47 +7622,16 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
     assert!(!app.force_stop);
 }
 
-/// Prompt adornments advance on every tick, including while the session is
-/// idle with background jobs, while the transcript's spinner and clocks only
-/// turn during a turn.
+/// Prompt adornments advance on every tick, including while the session is idle.
 #[test]
-fn prompt_adornments_turn_while_idle_and_the_transcript_waits_for_a_turn() {
+fn prompt_adornments_turn_while_idle() {
     let mut app = app();
-    let resting = app.ticks;
-    let resting_adornments = app.adornment_ticks;
+    let resting = app.adornment_ticks;
     app.spin();
-    assert_eq!(app.ticks, resting, "an idle transcript rests");
-    assert_eq!(
-        app.adornment_ticks,
-        resting_adornments + 1,
-        "an idle surface still advances prompt adornments"
-    );
-
     app.set_background_jobs(1);
     app.spin();
-    assert_eq!(
-        app.ticks, resting,
-        "a running job does not turn the idle transcript"
-    );
-    assert_eq!(
-        app.adornment_ticks,
-        resting_adornments + 2,
-        "the job's adornment spinner keeps moving while idle"
-    );
-
-    app.set_background_jobs(0);
-    app.spin();
-    assert_eq!(app.ticks, resting);
-    assert_eq!(app.adornment_ticks, resting_adornments + 3);
-
-    app.apply(turn_started("t1"));
-    app.spin();
-    assert_eq!(app.ticks, resting + 1, "a busy transcript turns");
-    assert_eq!(app.adornment_ticks, resting_adornments + 4);
-    app.set_background_jobs(1);
-    app.spin();
-    assert_eq!(app.ticks, resting + 2, "both turn while busy with jobs");
-    assert_eq!(app.adornment_ticks, resting_adornments + 5);
+    assert_eq!(app.adornment_ticks, resting + 2);
+    assert!((0..PULSE).any(|_| app.spin()), "a job is drawn while idle");
 }
 
 /// When the last job settles while the question is up there is nothing left
@@ -7672,21 +7648,12 @@ fn the_force_stop_popup_closes_when_the_last_job_settles() {
 #[test]
 fn an_idle_spinner_turns_while_the_keychain_waits_only() {
     let mut app = app();
-    let before = app.ticks;
     app.spin();
-    assert_eq!(app.ticks, before, "an idle surface is still");
-
+    assert!(!app.spin(), "an idle surface is still");
     app.plugin_status = Some("Waiting for you to unlock the keychain".to_owned());
-    app.spin();
-    assert_eq!(
-        app.ticks,
-        before.wrapping_add(1),
-        "a plugin status turns the mark without a busy turn"
-    );
-
+    assert!(app.spin(), "a plugin status is drawn without a busy turn");
     app.plugin_status = None;
-    app.spin();
-    assert_eq!(app.ticks, before.wrapping_add(1), "it settles when done");
+    assert!(!app.spin(), "it settles when done");
 }
 
 /// What a frame drew of the answer reaches the box, so the keys scroll through
@@ -8992,7 +8959,7 @@ fn a_long_answer_folds_until_it_is_opened() {
 }
 
 /// Ctrl+C is one rule in every place: it closes what is on top, stops the turn, throws
-/// the line away, and on an idle empty prompt asks to leave.
+/// the line away, and on an idle empty prompt leaves with a second press.
 #[test]
 fn ctrl_c_asks_to_leave_only_from_an_idle_empty_prompt() {
     let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
@@ -9002,7 +8969,20 @@ fn ctrl_c_asks_to_leave_only_from_an_idle_empty_prompt() {
     assert_eq!(app.key(ctrl_c), Action::Interrupt);
     app.status = Status::Idle;
     app.input.insert("draft");
+    assert_eq!(app.key(ctrl_c), Action::None, "the line is thrown away");
+    assert_eq!(
+        app.key(ctrl_c),
+        Action::None,
+        "a hasty second one only asks"
+    );
+    assert!(drawn(&mut app, 80, 24).contains("Press Ctrl+C again to quit"));
+    // Another key in between means that the person stays.
+    app.key(KeyEvent::from(KeyCode::Left));
     assert_eq!(app.key(ctrl_c), Action::None);
+    // A terminal that reports the modifier itself does not take the press away.
+    app.key(KeyEvent::from(KeyCode::Modifier(
+        ModifierKeyCode::LeftControl,
+    )));
     assert_eq!(app.key(ctrl_c), Action::Quit);
 
     app.leaving = Some(Leaving::new(crate::leaving::Going {
@@ -9375,6 +9355,7 @@ fn answering(app: &mut App) {
         furthest: 0,
         force_stop_shown: false,
         answer_top: Some(15),
+        selected: None,
     });
 }
 
@@ -11071,30 +11052,21 @@ fn a_number_in_the_line_is_asked_about() {
 }
 
 /// While GitHub is asked the list says so in grey, on the row of the number that was typed or
-/// on its only one, and the wedge after it turns. It stops with the answer.
+/// on its only one, and has a spinner after it. It stops with the answer.
 #[test]
-fn a_wedge_turns_while_github_is_asked() {
+fn a_spinner_turns_while_github_is_asked() {
     use servo_agent_plugin_sdk::Completions;
     for typed in ["", "9"] {
         let mut app = with_agents();
         let reading = Completions::default().with_reading(true);
         app.numbers.offer(typed, reading);
         chars(&mut app, &format!("see #{typed}"));
-        let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..4 * WEDGE {
-            let before = app.list();
-            let changed = app.spin();
-            assert!(changed || app.list() == before, "a turn is drawn");
-            let screen = drawn(&mut app, 80, 14);
-            let (_, after) = screen
-                .split_once("Fetching from GitHub... ")
-                .expect("it says so");
-            seen.extend(after.chars().next());
-        }
-        assert_eq!(seen, ['◜', '◝', '◞', '◟'].into(), "{typed:?}");
+        assert!((0..PULSE).any(|_| app.spin()), "{typed:?}");
+        let says = format!("Fetching from GitHub... {}", crate::view::spinner());
+        assert!(drawn(&mut app, 80, 14).contains(&says), "{typed:?}");
         app.numbers.offer(typed, Completions::default());
         assert!(!drawn(&mut app, 80, 14).contains("Fetching"));
-        assert!((0..WEDGE).all(|_| !app.spin()));
+        assert!((0..PULSE).all(|_| !app.spin()));
     }
 }
 
@@ -11133,9 +11105,9 @@ fn a_page_that_opens_on_a_question_is_answered() {
     assert_eq!(filled.on, [true]);
 }
 
-/// The arc that kitty and Ghostty show needs a blank after its cell, and an exact colour.
+/// The image that kitty and Ghostty show needs a blank after its cell, and an exact colour.
 #[test]
-fn the_wedge_of_the_issue_list_can_be_an_arc() {
+fn the_spinner_of_the_issue_list_can_be_an_image() {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::style::Color;
@@ -11153,8 +11125,10 @@ fn the_wedge_of_the_issue_list_can_be_an_arc() {
             })
             .expect("draw");
         let cells = &frame.buffer.content;
-        let at = cells.iter().position(|cell| cell.symbol() == "◜");
-        let at = at.expect("a wedge");
+        let at = cells
+            .iter()
+            .position(|cell| cell.symbol() == crate::view::spinner());
+        let at = at.expect("a spinner");
         assert_eq!(cells[at + 1].symbol(), " ", "{typed:?}");
         assert!(matches!(cells[at].fg, Color::Rgb(..)), "{:?}", cells[at]);
     }
@@ -11361,21 +11335,18 @@ fn a_page_shows_that_its_command_is_at_work() {
 
     app.with_page(id, |pager| pager.waited(crate::frontend::NOTICE));
     // The row joins in with the next turn of the mark.
-    for _ in 0..WEDGE {
+    for _ in 0..PULSE {
         app.spin();
     }
-    let mut seen = std::collections::BTreeSet::new();
-    for _ in 0..4 * WEDGE {
-        app.spin();
+    {
         let screen = drawn(&mut app, 100, 24);
         let status = screen.trim_end().lines().last().expect("the status row");
         let (before, _) = status.split_once(" Turning off").expect("it says so");
-        let mark = before.chars().last().expect("a mark");
+        let mark = crate::view::spinner();
+        assert!(before.ends_with(mark), "{screen}");
         assert!(screen.contains("✓ btw"), "{screen}");
         assert!(screen.contains(&format!("{mark} jobs")), "{screen}");
-        seen.insert(mark);
     }
-    assert_eq!(seen, ['◜', '◝', '◞', '◟'].into());
 
     app.with_page(id, |pager| pager.done());
     let screen = drawn(&mut app, 100, 24);
@@ -11387,7 +11358,7 @@ fn a_page_shows_that_its_command_is_at_work() {
         pager.begin(PageAct::new("add", vec!["btw".to_owned()]));
         pager.waited(crate::frontend::NOTICE);
     });
-    for _ in 0..WEDGE {
+    for _ in 0..PULSE {
         app.spin();
     }
     let screen = drawn(&mut app, 100, 24);
@@ -11589,4 +11560,79 @@ fn every_text_of_an_event_is_cleaned() {
     app.apply(shell_finished("s1", "ls", 0, &noisy()));
     let output = tools(&app).last().map(|tool| tool.output.clone());
     assert_eq!(output.as_deref().map(str::trim), Some(clean));
+}
+
+#[test]
+fn alt_with_a_letter_that_has_no_action_types_nothing() {
+    let mut app = app();
+    type_in(&mut app, "one two");
+    let alt = |ch| keyed_press(KeyCode::Char(ch), KeyModifiers::ALT);
+    app.key(alt('z'));
+    assert_eq!(app.input.text(), "one two");
+    app.key(alt('b'));
+    assert_eq!(app.input.cursor(), 4);
+    app.key(alt('f'));
+    assert_eq!(app.input.cursor(), 7);
+    app.key(alt('@'));
+    assert_eq!(
+        app.input.text(),
+        "one two@",
+        "some keyboards write signs with it"
+    );
+}
+
+#[test]
+fn a_draft_that_ctrl_c_cleared_is_in_the_history() {
+    let mut app = app();
+    type_in(&mut app, "a long thought");
+    ctrl(&mut app, 'c');
+    assert!(app.input.is_empty());
+    app.key(KeyEvent::from(KeyCode::Up));
+    assert_eq!(app.input.text(), "a long thought");
+}
+
+#[test]
+fn ctrl_z_asks_for_the_shell_from_any_screen() {
+    let mut app = app();
+    assert_eq!(ctrl(&mut app, 'z'), Action::Suspend);
+    app.cost = Some(crate::cost::Screen::new(Default::default()));
+    assert_eq!(ctrl(&mut app, 'z'), Action::Suspend);
+}
+
+#[test]
+fn undo_and_delete_to_the_end_have_keys() {
+    let mut app = app();
+    type_in(&mut app, "one two");
+    app.key(KeyEvent::from(KeyCode::Home));
+    ctrl(&mut app, 'k');
+    assert_eq!(app.input.text(), "");
+    // As terminals send Ctrl+/ and Ctrl+_.
+    ctrl(&mut app, '7');
+    assert_eq!(app.input.text(), "one two");
+}
+
+fn type_in(app: &mut App, text: &str) {
+    for ch in text.chars() {
+        app.key(KeyEvent::from(KeyCode::Char(ch)));
+    }
+}
+
+#[test]
+fn q_leaves_a_page_of_a_command() {
+    use crate::app::modal::{PageId, Shown};
+    use crate::pager::Pager;
+    use servo_agent_plugin_sdk::Page;
+
+    let mut app = app();
+    let (heard, _read) = tokio::sync::mpsc::unbounded_channel();
+    let pager = Box::new(Pager::new(Page::text("Look", "text"), 24));
+    let id = PageId::next();
+    app.show_modal(Shown::Page { id, pager, heard });
+    app.modal.as_mut().expect("it is up").standing.stand();
+    app.key(KeyEvent::from(KeyCode::Char('?')));
+    assert!(app.keys_shown);
+    app.key(KeyEvent::from(KeyCode::Char('q')));
+    assert!(app.shown().is_some(), "the first key puts the list away");
+    app.key(KeyEvent::from(KeyCode::Char('q')));
+    assert!(app.shown().is_none());
 }

@@ -157,7 +157,12 @@ impl Track {
         let draft = plan::read(&home, plan.id, copy.number)?;
         // For a surface that shows no review.
         let question = format!("{}\n\n{}", copy.title, plan.with(&draft).list());
-        let page = QuestionPage::new(vec![title.to_owned()], copy.title.clone(), Vec::new())
+        // The first tab is called `Plan` already.
+        let mut path = vec![copy.title.clone()];
+        if plan.approved.is_some() {
+            path.insert(0, title.to_owned());
+        }
+        let page = QuestionPage::new(path, copy.title.clone(), Vec::new())
             .with_review(Some(Box::new(review)));
         let request = QuestionRequest::new(question)
             .with_title(title.to_owned())

@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use serde_json::json;
 use servo_agent_plugin_sdk::protocol::connection::{
-    CallCanvas, CanvasCalled, CanvasData, CanvasDrawn, CanvasPage, CanvasSeen, Canvases,
-    CloseCanvas, DrawCanvas, KeepDrawing, KeepForCanvas, LookAtCanvas, OfferCanvases, OpenCanvas,
-    ReadCanvas, SetCanvasIcon,
+    AllowCanvasSite, CallCanvas, CanvasCalled, CanvasData, CanvasDrawn, CanvasPage, CanvasSeen,
+    Canvases, CloseCanvas, DrawCanvas, KeepDrawing, KeepForCanvas, LookAtCanvas, McpViews,
+    OfferCanvases, OpenCanvas, ReadCanvas, SetCanvasIcon,
 };
 use servo_agent_plugin_sdk::{
     CanvasSurface, CanvasesAttached, EmptyResult, Error, FrontendHost, Result, SessionCanvases,
@@ -42,6 +42,10 @@ impl CanvasSurface for Link {
 
     fn data(&self, data: &CanvasData) {
         self.tell(data);
+    }
+
+    fn mcp_views(&self, views: &McpViews) {
+        self.tell(views);
     }
 }
 
@@ -106,6 +110,11 @@ impl Kept {
 
     pub(super) fn set_icon(&self, asked: SetCanvasIcon) -> Result<EmptyResult> {
         self.canvases.set_icon(&self.ctx, asked)?;
+        Ok(EmptyResult::default())
+    }
+
+    pub(super) fn allow(&self, asked: AllowCanvasSite) -> Result<EmptyResult> {
+        self.canvases.allow(&self.ctx, asked)?;
         Ok(EmptyResult::default())
     }
 

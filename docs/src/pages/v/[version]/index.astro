@@ -13,7 +13,6 @@ import {
   SECTION_ICONS,
   SECTION_LABELS,
   SECTION_ORDER,
-  toneForArea,
 } from '../../../lib/versioning';
 import { sectionNavGroups, slugsByVersion, validateVersionedContent, versionEntries, versionOptions } from '../../../lib/nav';
 
@@ -40,7 +39,6 @@ const sections = SECTION_ORDER.map((section) => ({
   icon: SECTION_ICONS[section],
   description: SECTION_DESCRIPTIONS[section],
   href: `/v/${version}/${section}/`,
-  tone: toneForArea(section),
   count: entries.filter((entry) => sectionNavGroups([entry], version, section).length > 0).length,
 })).filter((item) => item.count > 0);
 ---
@@ -52,20 +50,16 @@ const sections = SECTION_ORDER.map((section) => ({
   options={options}
   noindex={true}
 >
-  <div class="standalone glass-reading">
+  <div class="standalone">
     <ArchiveBanner release={release} latestHref="/docs/" />
     <h1>Servo {version} docs</h1>
     <p class="page-description">This release is archived. Pick a section to read the docs exactly as they shipped with {version}.</p>
-    <div class="index-grid section-overview">
+    <div class="index-grid">
       {sections.map((item) => (
-        <a class="index-card" href={item.href}>
-          <span class:list={['index-card-icon', 'icon-tile', `tone-${item.tone}`]}>
-            <Icon name={item.icon} size={18} />
-          </span>
-          <span class="index-card-copy">
-            <strong>{item.label}</strong>
-            <span>{item.description}</span>
-          </span>
+        <a class="area-card" href={item.href}>
+          <Icon name={item.icon} size={18} />
+          <strong>{item.label}</strong>
+          <span>{item.description}</span>
         </a>
       ))}
     </div>

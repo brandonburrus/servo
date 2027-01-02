@@ -1,12 +1,12 @@
 import { expect, test } from "vitest";
 import { ROOTS } from "../src/host/scene-data";
 import { look, wait } from "./app";
-import { click, isLevel, open, page, tab, until, showPanel } from "./screens";
+import { click, isLevel, open, pick, page, tab, until, showPanel } from "./screens";
 
 /** The settings, the dialogs, and what stands where something loads. */
 
 test("each page of the settings", async () => {
-  for (const name of ["general", "look", "models", "providers", "permissions", "budgets", "provider/", "provider/anthropic"]) {
+  for (const name of ["general", "look", "keys", "git", "skills", "hooks", "texts", "models", "providers", "permissions", "budgets", "provider/", "provider/anthropic"]) {
     await open(`settings=${name}`);
     await isLevel(name);
   }
@@ -34,7 +34,7 @@ test("what is the owner's own, in the settings", async () => {
   const api = encodeURIComponent(ROOTS.find((root) => root.endsWith("api"))!);
   for (const name of [
     "agents", "plugins", "mcp", "storage", "agent//", "agent//fixer", "server//github", "server//linear", "server-edit//", "server-edit//github", "server-edit//errors",
-    "plugin//release-helper", "plugin-review//", "plugin-review//pdf-tools", "plugin-review//team-style", `agent/${api}/test-writer`, `server/${api}/payments`,
+    "plugin//release-helper", "plugin-review//", "plugin-review//pdf-tools", "plugin-review//team-style", "skill//", "skill//release-notes", "hook//", "hook//0", `agent/${api}/test-writer`, `server/${api}/payments`,
   ]) {
     await open(`settings=${encodeURIComponent(name)}`);
     await isLevel(name);
@@ -115,6 +115,12 @@ test("each dialog", async () => {
     expect(await page.run(look, "dialog[open] .sbtns", null, false), name).toBeTruthy();
     await isLevel(name, true);
   }
+  // The last session of its project, which has a browser.
+  await open("scene=thought");
+  await menuOf(await page.run(() => [...document.querySelectorAll("nav [data-id]")].findIndex((it) => it.textContent!.includes("Docs cleanup"))));
+  await click("button", "Delete…");
+  await click('dialog button[role="switch"]');
+  await isLevel("Delete… with the browser", true);
   await open("scene=thought");
   await run("/goal");
   await wait(500);
@@ -155,7 +161,7 @@ const LOADS: [query: string, name: string, go?: () => Promise<void>][] = [
   ["scene=thought&wait=usage", "Counting", () => run("/usage")],
   ["scene=thought&wait=inspect.open", "Reading the session", () => run("/inspect")],
   ["scene=thought&wait=sessions.search", "Searching what was said", async () => {
-    await click('button[aria-label="Search"]');
+    await pick("search");
     await page.type("zebra");
   }],
   ["settings=models&wait=config.app", "Loading"],

@@ -25,6 +25,10 @@ pub struct ContextEntry {
     /// How many of [`bytes`](Self::bytes) are the results of its tool calls.
     #[serde(default)]
     pub output_bytes: usize,
+    /// How many of [`output_bytes`](Self::output_bytes) came from commands that use an MCP
+    /// server: its instructions, its tools, and what they answered.
+    #[serde(default)]
+    pub mcp_bytes: usize,
     /// A user message delivered into a turn that was already running. It sits
     /// inside that turn rather than opening one, so a caller that looks for where
     /// the last turn began must not stop at it.
@@ -44,6 +48,7 @@ impl ContextEntry {
             role: role.into(),
             bytes,
             output_bytes: 0,
+            mcp_bytes: 0,
             steered: false,
             tool_calls: false,
         }
@@ -51,6 +56,7 @@ impl ContextEntry {
 
     with_fields!(
         with_output_bytes => output_bytes: usize,
+        with_mcp_bytes => mcp_bytes: usize,
         with_steered => steered: bool,
         with_tool_calls => tool_calls: bool,
     );
@@ -133,7 +139,8 @@ pub struct ContextUse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<u64>,
     /// What the context is made of: what every request begins with, then `Conversation` and
-    /// `Command output` when [`used`](Self::used) is known. Empty when the prompt is not.
+    /// `Command output` when [`used`](Self::used) is known. What came from commands that use an
+    /// MCP server is in `MCP servers` and not in `Command output`. Empty when the prompt is not.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<ContextPart>,
 }
@@ -193,7 +200,7 @@ pub fn prompt_shares<'a>(
         let servers = servers.min(bytes);
         add(prompt_part(id), bytes - servers);
         if servers > 0 {
-            add("MCP servers".to_owned(), servers);
+            add(MCP_SERVERS.to_owned(), servers);
         }
     }
     shares.retain(|(_, bytes)| *bytes > 0);
@@ -202,6 +209,9 @@ pub fn prompt_shares<'a>(
 
 /// What a person calls the part of the prompt that Servo wrote, or an agent was started with.
 const SYSTEM_PROMPT: &str = "System prompt";
+
+/// What a person calls all that the model is sent of MCP servers.
+pub const MCP_SERVERS: &str = "MCP servers";
 
 /// The contribution that lists the commands, a line for each.
 const COMMAND_INDEX: &str = "core.index";

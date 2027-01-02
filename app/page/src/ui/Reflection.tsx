@@ -22,6 +22,7 @@ import { type Fact, Facts, FlowIcon, Numbered, Page, Used, Wrong, once } from ".
 import { useMenuKeys } from "./RowMenu";
 import { Segments } from "./Segments";
 import { Step } from "./Workflows";
+import { isCommand } from "../model/system";
 
 const ICONS: Record<string, React.ComponentProps<typeof Ui>["of"]> = {
   instructions: "file", old_instructions: "file", permission: "shield-check", hook: "webhook", agent: "bot", skill: "scroll-text", outside: "cable",
@@ -269,7 +270,7 @@ function One({ all, desk, place, of }: { all: Model; desk: Desk; place: Place; o
       <textarea
         className="well garea rf-ed" rows={draft.includes("\n") ? 18 : 3} aria-label="The new text" autoFocus value={draft} onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && event.metaKey) void keep();
+          if (event.key === "Enter" && isCommand(event)) void keep();
           if (event.key !== "Escape") return;
           event.stopPropagation();
           setDraft(null);

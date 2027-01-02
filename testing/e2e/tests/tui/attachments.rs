@@ -222,6 +222,7 @@ fn said(at: usize) -> String {
 
 fn leave(mut surface: Surface) {
     surface.type_at(CTRL_C);
+    surface.type_at(CTRL_C);
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -900,7 +901,7 @@ fn a_steered_and_a_queued_message_carry_their_files() {
     surface.wait_for("queue [Image: two.png]");
     surface.type_at("\u{1b}\r");
     surface.wait_until_gone("\u{2502} queue");
-    surface.wait_for("\u{25c6} queue [Image: two.png]");
+    surface.wait_for("\u{25c6}  queue [Image: two.png]");
 
     // It comes back to the prompt with its file, and goes back to its place.
     surface.type_at(OPEN_LAST);
@@ -909,7 +910,7 @@ fn a_steered_and_a_queued_message_carry_their_files() {
     surface.type_at("it");
     surface.type_at(ENTER);
     surface.wait_until_gone("Editing queued message");
-    surface.wait_for("\u{25c6} [Image: two.png] queue it");
+    surface.wait_for("\u{25c6}  [Image: two.png] queue it");
 
     desk.writes("work/built", b"");
     surface.wait_for("Seen.");
@@ -1124,17 +1125,17 @@ fn the_spinner_is_an_image_in_a_terminal_that_shows_them() {
     surface.master.resize(size).expect("the window has a size");
     surface.wait_until_ready();
     surface.type_at("ask something slow\r");
-    surface.wait_for("\u{25c6} ask something slow");
+    surface.wait_for("\u{25c6}  ask something slow");
     surface.settle(Duration::from_secs(1));
 
     let sent = surface.raw.clone();
-    // Two cells, the first frame's number, and every frame once.
+    // Three cells, the first frame's number, and every frame once.
     assert!(
-        sent.contains("\u{1b}_Gq=2,a=T,U=1,f=100,i=6160384,c=2,r=1,"),
+        sent.contains("\u{1b}_Gq=2,a=T,U=1,f=100,i=6160384,c=3,r=1,"),
         "no frame"
     );
-    assert_eq!(sent.matches(",c=2,r=1,").count(), 21);
-    assert!(sent.contains("\u{10eeee}\u{305}\u{30d}"), "its second cell");
+    assert_eq!(sent.matches(",c=3,r=1,").count(), 33);
+    assert!(sent.contains("\u{10eeee}\u{305}\u{30e}"), "its third cell");
     assert!(
         !sent.contains('\u{f5ee0}'),
         "the stand-in never reaches the terminal"

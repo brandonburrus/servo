@@ -5,6 +5,7 @@ import { placed } from "../model/mention";
 import { type Place, placeIn } from "../model/spoken";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
+import { HERE } from "../model/system";
 import { ago } from "../model/words";
 import { lookOf } from "../model/pulls";
 import { Ui } from "./icons";
@@ -154,7 +155,7 @@ function BranchCard({ it, name, branch, at }: { it: Element; name: string; branc
         <div><dt>From</dt><dd>{sinceOf(branch.at)}</dd></div>
         {pull && look && <div><dt>Pull</dt><dd><Ui of={look.icon} size={16} color={look.color} /><span className="cut">#{pull.number} {spelled(pull.title)}</span></dd></div>}
       </dl>
-      <small>{branch.current ? "This session works on it" : !branch.local ? "Not on this Mac yet" : branch.pushed ? "Here and on the remote" : "Only on this Mac"}</small>
+      <small>{branch.current ? "This session works on it" : !branch.local ? `Not on ${HERE} yet` : branch.pushed ? "Here and on the remote" : `Only on ${HERE}`}</small>
     </CardAt>
   );
 }

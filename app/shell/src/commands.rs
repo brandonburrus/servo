@@ -3,10 +3,8 @@
 use crate::{
     look::{self, Look},
     servo::{Said, Servo},
+    system,
 };
-use objc2::MainThreadMarker;
-use objc2_app_kit::{NSFontManager, NSFontTraitMask, NSPasteboard};
-use objc2_foundation::{NSArray, NSString};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::{
@@ -15,7 +13,6 @@ use std::{
     io::Write,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    process::Command,
     sync::{
         Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -190,65 +187,10 @@ pub async fn choose_files(app: AppHandle) -> Vec<String> {
     paths.map(|it| it.to_string_lossy().into_owned()).collect()
 }
 
-/// The files that the owner copied, such as in the Finder. Servo reads them, not the page.
+/// The files that the owner copied in another app. Servo reads them, not the page.
 #[tauri::command]
-pub async fn copied_files() -> Vec<String> {
-    files_on(&NSPasteboard::generalPasteboard())
-}
-
-pub fn files_on(pasteboard: &NSPasteboard) -> Vec<String> {
-    let items = pasteboard.pasteboardItems();
-    let items = items.iter().flat_map(|items| items.iter());
-    let urls = items.filter_map(|item| {
-        let kind = item
-            .types()
-            .iter()
-            .find(|kind| kind.to_string() == "public.file-url")?;
-        Some(item.stringForType(&kind)?.to_string())
-    });
-    let paths: Vec<String> = urls.filter_map(|url| path_of(&url)).collect();
-    if paths.is_empty() {
-        return named_on(pasteboard);
-    }
-    paths
-}
-
-/// The paths as the Finder gives them to a service, in the older way: one list for all.
-fn named_on(pasteboard: &NSPasteboard) -> Vec<String> {
-    let all = pasteboard.propertyListForType(&NSString::from_str("NSFilenamesPboardType"));
-    let all = all.and_then(|it| it.downcast::<NSArray>().ok());
-    let names = all.iter().flat_map(|it| it.iter());
-    names
-        .filter_map(|it| Some(it.downcast::<NSString>().ok()?.to_string()))
-        .collect()
-}
-
-/// The path in the address of a file. The Finder names files by a number, which leads to the same file.
-fn path_of(url: &str) -> Option<String> {
-    let path = tauri::Url::parse(url).ok()?.to_file_path().ok()?;
-    let path = match path.starts_with("/.file") {
-        true => fs::canonicalize(path).ok()?,
-        false => path,
-    };
-    path.into_os_string().into_string().ok()
-}
-
-/// The owner began to drag the file at `path`, which other apps then get.
-#[tauri::command]
-pub async fn drag(window: WebviewWindow, path: String) -> Answer<()> {
-    // A link can lead out of the project, and a command of Servo's could have made it.
-    let is_file = fs::symlink_metadata(&path).is_ok_and(|it| it.is_file());
-    if !Path::new(&path).is_absolute() || !is_file {
-        return Err("There is no such file".into());
-    }
-    let label = window.label().to_owned();
-    window
-        .run_on_main_thread(move || {
-            if let (Some(main), Some(window)) = (MainThreadMarker::new(), look::native(&label)) {
-                servo_agent_app_object::drag(main, &window, &path);
-            }
-        })
-        .map_err(|error| error.to_string())
+pub async fn copied_files(app: AppHandle) -> Vec<String> {
+    system::copied_files(&app).await
 }
 
 /// Open a link in the browser. The page checks it too, but what it shows is not trusted.
@@ -258,7 +200,7 @@ pub async fn open_link(url: String) -> Answer<()> {
     if !known.iter().any(|it| url.to_lowercase().starts_with(it)) {
         return Err("This link does not lead to a page".into());
     }
-    open(&[&url])
+    system::open_link(&url)
 }
 
 /// Let the frame of a canvas go to the server of its plugin.
@@ -267,12 +209,18 @@ pub async fn reach_canvas(address: String) -> Answer<()> {
     crate::canvases::reach(&address)
 }
 
+/// Let the views of MCP servers go to the sites that the owner allowed.
+#[tauri::command]
+pub async fn reach_sites(sites: Vec<String>) -> Answer<()> {
+    crate::canvases::reach_sites(&sites)
+}
+
 #[tauri::command]
 pub async fn reveal(path: String) -> Answer<()> {
     if !path.starts_with('/') {
         return Err("This is not a whole path".into());
     }
-    open(&["-R", &path])
+    system::show_file(&path)
 }
 
 /// Open a file in the owner's editor for text. Plain `open` would run some files.
@@ -281,15 +229,7 @@ pub async fn edit(path: String) -> Answer<()> {
     if !path.starts_with('/') || !std::path::Path::new(&path).is_file() {
         return Err("There is no such file".into());
     }
-    open(&["-t", &path])
-}
-
-fn open(arguments: &[&str]) -> Answer<()> {
-    Command::new("/usr/bin/open")
-        .args(arguments)
-        .status()
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+    system::edit_file(&path)
 }
 
 #[tauri::command]
@@ -303,48 +243,26 @@ pub async fn prefer(app: AppHandle, change: Map<String, Value>) -> Answer<()> {
     look::change(&app, change)
 }
 
-/// The font families of this Mac, for text and for code.
+/// The font families of this computer, for text and for code.
 #[tauri::command]
 pub async fn fonts(app: AppHandle) -> Answer<Fonts> {
     let (send, families) = mpsc::channel();
-    // AppKit only answers there.
+    // The system only answers there.
     app.run_on_main_thread(move || {
-        let _ = send.send(MainThreadMarker::new().map(Fonts::read));
+        let _ = send.send(system::fonts());
     })
     .map_err(|error| error.to_string())?;
     tauri::async_runtime::spawn_blocking(move || families.recv().ok().flatten())
         .await
         .ok()
         .flatten()
-        .ok_or_else(|| "macOS did not list its fonts".into())
+        .ok_or_else(|| "The system did not list its fonts".into())
 }
 
 #[derive(Serialize)]
 pub struct Fonts {
-    text: Vec<String>,
-    code: Vec<String>,
-}
-
-impl Fonts {
-    fn read(main: MainThreadMarker) -> Self {
-        let fonts = NSFontManager::sharedFontManager(main);
-        let (mut text, mut code) = (Vec::new(), Vec::new());
-        // One whose name begins with a dot is the system's own.
-        for family in fonts
-            .availableFontFamilies()
-            .iter()
-            .filter(|it| !it.to_string().starts_with('.'))
-        {
-            let is_fixed = fonts
-                .fontWithFamily_traits_weight_size(&family, NSFontTraitMask::empty(), 5, 12.0)
-                .is_some_and(|it| it.isFixedPitch());
-            if is_fixed {
-                code.push(family.to_string());
-            }
-            text.push(family.to_string());
-        }
-        Self { text, code }
-    }
+    pub text: Vec<String>,
+    pub code: Vec<String>,
 }
 
 /// Open the settings on `page`, or bring their window to the front.
@@ -389,7 +307,11 @@ const READY_AFTER: Duration = Duration::from_secs(1);
 /// The page has something to show, and later that it is painted, so its window can be seen.
 #[tauri::command]
 pub async fn drawn(window: WebviewWindow, is_painted: bool) -> Answer<()> {
-    let opens = if is_painted { look::reveal } else { look::open };
+    let opens = if is_painted {
+        system::reveal
+    } else {
+        look::open
+    };
     opens(&window).map_err(|error| error.to_string())?;
     if is_painted {
         std::thread::spawn(move || {
@@ -400,28 +322,16 @@ pub async fn drawn(window: WebviewWindow, is_painted: bool) -> Answer<()> {
     Ok(())
 }
 
-/// Open the place where macOS keeps whether the app may show notices.
-#[tauri::command]
-pub async fn notice_settings() -> Answer<()> {
-    open(&["x-apple.systempreferences:com.apple.Notifications-Settings.extension"])
-}
-
-/// Open the place where macOS keeps which apps may use the microphone.
-#[tauri::command]
-pub async fn microphone_settings() -> Answer<()> {
-    open(&["x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"])
-}
-
 #[tauri::command]
 pub async fn quit(app: AppHandle) {
     // Taking them away needs a moment, which the app would not have after this.
-    let _ = tauri::async_runtime::spawn_blocking(crate::notices::clear).await;
+    let _ = tauri::async_runtime::spawn_blocking(system::leaves).await;
     app.exit(0);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Saves, keep, path_of};
+    use super::{Saves, keep};
     use std::{fs, path::PathBuf, thread};
 
     fn folder(name: &str) -> PathBuf {
@@ -468,13 +378,5 @@ mod tests {
         assert!(texts.contains(&fs::read_to_string(&file).unwrap()));
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
         fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn a_copied_file_is_named_by_its_path() {
-        let path = path_of("file:///Users/sam/a%20shot%20%C3%BC.png");
-        assert_eq!(path.as_deref(), Some("/Users/sam/a shot ü.png"));
-        assert_eq!(path_of("https://example.com/a.png"), None);
-        assert_eq!(path_of("file:///.file/id=0.0"), None);
     }
 }

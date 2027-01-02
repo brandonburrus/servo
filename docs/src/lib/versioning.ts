@@ -18,6 +18,8 @@ export interface NavEntry {
   order: number;
   href: string;
   external?: boolean;
+  /** A word at the end of the row, such as a release's date. Such a row has no icon. */
+  note?: string;
   children?: NavEntry[];
 }
 
@@ -45,22 +47,14 @@ export const SECTION_ICONS: Record<Section, string> = {
 
 export const SECTION_DESCRIPTIONS: Record<Section, string> = {
   docs: 'Learn Servo from your first session through customization.',
-  reference: 'Complete reference guide to commands, config, and SDK.',
-};
-
-export type IconTone = 'accent' | 'steer' | 'queued' | 'user';
-
-export const SECTION_TONES: Record<Section, IconTone> = {
-  docs: 'accent',
-  reference: 'steer',
+  reference: 'Every command, setting, and the SDK.',
 };
 
 export const CHANGELOG_AREA = {
   key: 'changelog',
   label: 'Changelog',
-  icon: 'file-cog',
-  description: 'Release notes for every Servo version.',
-  tone: 'queued',
+  icon: 'history',
+  description: 'Release notes for every version.',
 } as const;
 
 export interface DocTabGroup {
@@ -73,7 +67,6 @@ export interface DocTab {
   label: string;
   icon: string;
   description: string;
-  tone: IconTone;
   groups: readonly DocTabGroup[];
   /** Tabs that the end of the sidebar leads on to. */
   onward?: readonly DocTabKey[];
@@ -91,8 +84,7 @@ export const DOC_TABS: Record<DocTabKey, DocTab> = {
   start: {
     label: 'Get Started',
     icon: 'rocket',
-    description: 'Install Servo, run your first session, and learn to work with it.',
-    tone: 'accent',
+    description: 'Install Servo and finish a first session.',
     groups: [
       {
         label: 'Getting Started',
@@ -114,8 +106,7 @@ export const DOC_TABS: Record<DocTabKey, DocTab> = {
   guides: {
     label: 'Guides',
     icon: 'book',
-    description: 'Get more done with Servo, from managing context to automation.',
-    tone: 'accent',
+    description: 'Get more done, from plans to automation.',
     groups: [
       {
         label: 'Working in a Session',
@@ -150,8 +141,7 @@ export const DOC_TABS: Record<DocTabKey, DocTab> = {
   customize: {
     label: 'Customize',
     icon: 'pencil-ruler',
-    description: 'Shape Servo with skills, agents, hooks, and themes.',
-    tone: 'accent',
+    description: 'Skills, agents, hooks, themes, and keys.',
     groups: [
       {
         label: 'Overview',
@@ -223,13 +213,6 @@ export const DOC_GROUP_LABELS: Record<DocGroup, string> = {
   understand: 'Understand Servo',
 };
 
-export const DOC_GROUP_TONES: Record<DocGroup, IconTone> = {
-  start: 'accent',
-  use: 'steer',
-  customize: 'queued',
-  understand: 'user',
-};
-
 export const LEGACY_DOC_GROUP_ORDER = ['concepts', 'architecture'] as const;
 
 export type LegacyDocGroup = (typeof LEGACY_DOC_GROUP_ORDER)[number];
@@ -240,18 +223,6 @@ export const LEGACY_DOC_GROUP_LABELS: Record<LegacyDocGroup, string> = {
   concepts: 'Concepts',
   architecture: 'Architecture',
 };
-
-export const LEGACY_DOC_GROUP_TONES: Record<LegacyDocGroup, IconTone> = {
-  concepts: 'steer',
-  architecture: 'queued',
-};
-
-export function toneForArea(area: string): IconTone {
-  if ((DOC_GROUP_ORDER as readonly string[]).includes(area)) return DOC_GROUP_TONES[area as DocGroup];
-  if ((LEGACY_DOC_GROUP_ORDER as readonly string[]).includes(area)) return LEGACY_DOC_GROUP_TONES[area as LegacyDocGroup];
-  if ((SECTION_ORDER as readonly string[]).includes(area)) return SECTION_TONES[area as Section];
-  return 'accent';
-}
 
 export interface DocLocation {
   section: Section;
@@ -308,7 +279,7 @@ export function sectionLandingHref(groups: NavGroup[]): string {
 
 /** Reference pages that have a heading of their own in the sidebar, below the others. */
 const REFERENCE_GROUPS: readonly DocTabGroup[] = [
-  { label: 'Programmatic Use', pages: ['reference/programmatic-agents', 'reference/harness-plugins', 'reference/plugin-sdk'] },
+  { label: 'Programmatic Use', pages: ['reference/programmatic-agents', 'reference/programmatic-agents-typescript', 'reference/programmatic-agents-python', 'reference/harness-plugins', 'reference/plugin-sdk'] },
 ];
 
 /** The current edition's sidebar of Reference, from its top-level entries. A group without a page here is left out. */
@@ -622,6 +593,30 @@ export function appendPluginSdkApiLink(items: NavEntry[], release: Release): Nav
 
 export function releaseLabel(manifest: Manifest, release: Release): string {
   return release.version === manifest.current ? `${release.version} (latest)` : release.version;
+}
+
+/** The releases of the changelog by month, newest first, as its sidebar lists them. */
+export function changelogNav(releases: { version: string; date: string }[]): NavGroup[] {
+  const format = (date: string, options: Intl.DateTimeFormatOptions) =>
+    new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', ...options });
+  const groups: NavGroup[] = [];
+  const sorted = releases
+    .filter(({ version }) => !isPrerelease(version))
+    .sort((a, b) => compareVersions(b.version, a.version));
+  for (const [order, { version, date }] of sorted.entries()) {
+    const label = format(date, { month: 'long', year: 'numeric' });
+    if (groups.at(-1)?.label !== label) groups.push({ area: CHANGELOG_AREA.key, label, items: [] });
+    groups.at(-1)?.items.push({
+      slug: version,
+      title: version,
+      description: '',
+      area: CHANGELOG_AREA.key,
+      order,
+      href: releaseNotesHref(version),
+      note: format(date, { month: 'short', day: 'numeric' }),
+    });
+  }
+  return groups;
 }
 
 export function formatDate(iso: string): string {

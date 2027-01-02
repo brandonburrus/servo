@@ -30,6 +30,7 @@ sessions/<ulid>/
   storage.json           # what was trimmed to free disk space, whether you keep it, and when it was archived
   blobs/<sha256>         # content-addressed prompts and attached files (older logs: replies too)
   reviews/<req_id>.json  # what the permission reviewer was asked, without secrets
+  requests/<req_id>.json # what Servo's own requests and /btw questions said, without secrets
   outputs/bash-<n>.txt   # bash output the log truncated, capped at max_output_bytes
   outputs/agent-<n>.txt  # an agent's answer too long to show whole
   tmp/                   # private temporary directory, TMPDIR for bash commands; emptied at the end

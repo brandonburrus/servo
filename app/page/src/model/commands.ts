@@ -1,8 +1,11 @@
 import type * as Servo from "servo-protocol";
 import guides from "../design/guides.json";
 import ui from "../design/ui.json";
+import { hint } from "./keys";
 import { type Asked, type Drawing, type Offer, type Source, fitting } from "./offers";
 import { effortName, sentence } from "./words";
+import { wordAt } from "./mentions";
+import { COMMAND, isShell } from "./typed";
 
 const ICONS: Record<string, string> = { ...ui, ...guides };
 const drawing = (icon: string): Extract<Drawing, { path: string }> => ({ path: ICONS[icon] ?? ui.slash, isSolid: icon === "brand-mcp" });
@@ -11,13 +14,14 @@ interface Known {
   name: string;
   icon: string;
   note: string;
-  keys?: string;
+  /** What of the menus does the same, whose shortcut stands beside it. */
+  action?: string;
 }
 
 /** The commands in the app's own words, with the icon of their guide in the docs. */
 const KNOWN: [group: string, commands: Known[]][] = [
   ["This session", [
-    { name: "new", icon: "plus", note: "Start a new session", keys: "⌘N" },
+    { name: "new", icon: "plus", note: "Start a new session", action: "new" },
     { name: "fork", icon: "git-fork", note: "Try another direction in a copy" },
     { name: "rename", icon: "pencil", note: "Give this session a name" },
     { name: "handoff", icon: "handoff", note: "Go on in a new session with a message you can edit" },
@@ -46,7 +50,7 @@ const KNOWN: [group: string, commands: Known[]][] = [
     { name: "jobs", icon: "monitor-cog", note: "Look through background jobs" },
     { name: "agents", icon: "bot", note: "Watch the agents at work" },
     { name: "workflows", icon: "workflow", note: "Look through workflows, or start one" },
-    { name: "inspect", icon: "list-tree", note: "Look through every step", keys: "⌥⌘I" },
+    { name: "inspect", icon: "list-tree", note: "Look through every step", action: "inspector" },
   ]],
   ["Set up", [
     { name: "memory", icon: "brain", note: "See what Servo remembers" },
@@ -105,17 +109,17 @@ const KINDS = [
 /** A kind without a heading, such as a plugin's command, stands with the skills. */
 const kindOf = (it: Servo.SlashState) => KINDS.find((one) => one.kind === it.kind) ?? SKILLS;
 
-/** Every command that can be run here, in the order that the list has them. */
-export function commandOffers(commands: Servo.SlashState[] | null, run: (name: string) => void): Offer[] {
+/** Every command that can be run here, in the order that the list has them. Unless `commands` `isAll`, those that the app knows are there too. */
+export function commandOffers(commands: Servo.SlashState[] | null, run: (name: string) => void, isAll = true): Offer[] {
   const offer = (name: string, group: string, more: Partial<Offer>, waits: boolean): Offer => ({
     id: name, name, group, drawing: drawing("slash"), put: `/${name} `, ...(waits ? {} : { act: () => run(name) }), ...more,
   });
-  const has = commands && new Set(commands.map((it) => it.name));
+  const has = commands && isAll && new Set(commands.map((it) => it.name));
   const known = KNOWN.flatMap(([group, all]) =>
     all.filter((it) => !has || has.has(it.name)).map((it) =>
       offer(
         it.name, group,
-        { drawing: drawing(it.icon), note: it.note, ...(it.keys ? { tags: [{ text: it.keys }] } : {}) },
+        { drawing: drawing(it.icon), note: it.note, ...(it.action && hint(it.action) ? { tags: [{ text: hint(it.action) }] } : {}) },
         NEEDS.has(it.name),
       ),
     ),
@@ -135,6 +139,13 @@ export function commandOffers(commands: Servo.SlashState[] | null, run: (name: s
   return [...known, ...own, ...added];
 }
 
+/** The command that is called `name`, in any case, as Servo finds it. */
+export function commandOf(all: Servo.SlashState[] | null | undefined, name: string): Servo.SlashState | undefined {
+  const own = name.toLowerCase();
+  return all?.find((it) => it.name.toLowerCase() === own || it.aliases?.some((one) => one.toLowerCase() === own));
+}
+export const ofKind = (all: Servo.SlashState[] | null | undefined, name: string) => commandOf(all, name)?.kind;
+
 /** The names of commands and skills, while a message begins with one. */
 export const commandsSource = (offers: () => Offer[], none = "No command is called that"): Source => ({
   label: "Commands and skills",
@@ -149,6 +160,26 @@ export const commandsSource = (offers: () => Offer[], none = "No command is call
     tell({
       rows: asked.typed ? rows.map(({ group: _, ...it }) => it) : rows, none,
     });
+  },
+});
+
+/** The skills after a `/` further on in a message, which takes any number of them. What follows a command belongs to that. */
+export const skillsSource = (commands: () => Servo.SlashState[] | null): Source => ({
+  label: "Skills",
+  nameWidth: 116,
+  asks(text, at) {
+    const first = COMMAND.exec(text)?.[0];
+    if (isShell(text) || (first && ofKind(commands(), first.slice(1)) !== "Skill")) return null;
+    const asked = wordAt(text, at, /(?<!\S)\/([\p{L}\p{N}\-_:]*)$/u);
+    return asked?.from ? asked : null;
+  },
+  find(asked, tell) {
+    const skills = (commands() ?? []).filter((it) => it.kind === "Skill");
+    const rows = fitting(skills, asked.typed, (it) => it.name).map((it): Offer => ({
+      id: it.name, name: it.name, note: it.summary, drawing: drawing("scroll-text"), put: `/${it.name} `,
+    }));
+    // It can be a path as well.
+    tell({ rows, none: "", isAbsent: !rows.length });
   },
 });
 

@@ -8,7 +8,7 @@ use servo_agent_plugin_sdk::{
     display_safe,
 };
 
-use crate::view::{WEDGE, spinner};
+use crate::view::spinner;
 
 /// Which workflow runs, and whether agents or background jobs are at work and how many of each.
 struct BackgroundJobs;
@@ -26,9 +26,8 @@ impl PromptAdornment for BackgroundJobs {
         if env.agents + env.background_jobs == 0 && env.workflow.is_none() {
             return None;
         }
-        let phase = (env.tick / WEDGE) as u8;
         let mut spans = vec![
-            PromptAdornmentSpan::new(spinner(phase).to_string(), Role::Accent),
+            PromptAdornmentSpan::new(spinner(), Role::Dim),
             PromptAdornmentSpan::new(" ", Role::Dim),
         ];
         if let Some(running) = env.workflow {

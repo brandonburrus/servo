@@ -237,7 +237,8 @@ export class Dictation extends Store {
         const { message, hint } = (params as Servo.VoiceWarned).warning;
         if (!this.hears) return;
         // macOS says nothing when it refuses the microphone, and gives silence.
-        this.hearer!.tells(new Problem(message, hint, "warning"), this.hasHeard ? undefined : () => this.host.microphoneSettings?.());
+        const { host } = this;
+        this.hearer!.tells(new Problem(message, hint, "warning"), this.hasHeard || !host.microphoneSettings ? undefined : () => host.microphoneSettings!());
         return;
       }
       case "voice.ended": {

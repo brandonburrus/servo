@@ -18,6 +18,7 @@ const HOOK_TIMEOUT: &str = ".hook_timeout_s";
 /// not here is listed after them under its own name.
 const SUBJECTS: &[(&str, &[&str])] = &[
     ("Agents", &["agents"]),
+    ("Automations", &["automations"]),
     ("Background jobs", &["jobs"]),
     ("Commands", &["bash"]),
     ("Compaction", &["compaction"]),
@@ -29,6 +30,7 @@ const SUBJECTS: &[(&str, &[&str])] = &[
     ("Model", &["model"]),
     ("Permissions", &["permissions"]),
     ("Providers", &["providers"]),
+    ("Pull requests", &["auto_merge"]),
     ("Restore points", &["checkpoints"]),
     ("Sandbox", &["sandbox"]),
     ("Sessions", &["session"]),

@@ -140,6 +140,31 @@ starts the rest, which runs on GitHub:
 - **It never holds up a release.** The crates and the GitHub release do not wait for it. When it fails, the comment on the release
   pull request says so, and running the failed jobs again skips a file that PyPI has.
 
+### The npm package
+
+[`servo-agent-sdk`](https://www.npmjs.com/package/servo-agent-sdk) on npm is the [SDK for TypeScript](agent-sdk.md#in-typescript). It brings `servo` with it, so that whoever builds
+an agent installs one thing.
+
+- **One name with a version for each platform.** `1.2.3` is the SDK, and `1.2.3-linux-x64` is a package with `servo` from the archive of that
+  platform. The SDK has those as optional dependencies under names of their own (`npm:servo-agent-sdk@1.2.3-linux-x64`), and npm
+  installs the one whose `os` and `cpu` fit. `@openai/codex` does the same.
+- **Each has a tag of its own**, such as `linux-x64`, so that only the SDK is ever `latest`. A candidate is `next`, and a patch of an older
+  version `stable-1.2`.
+- **It has the version of the workspace**, as the Python package has, and `scripts/npm-packages.py` packs and publishes it.
+- **A release installs the packed SDK** in an empty project, checks its types there, and runs an agent on the `servo` that came with it.
+- **npm trusts `release.yml` and the environment `release`**, so there is no token to keep. It never holds up a release, and run again it skips what npm
+  has.
+
+### The SDK on PyPI
+
+[`servo-agent-sdk`](https://pypi.org/project/servo-agent-sdk/) on PyPI is the [SDK for Python](agent-sdk.md#in-python), which brings `servo` too.
+
+- **A wheel for each platform.** `scripts/python-packages.py` builds the package once, and puts the `servo` of each archive in a copy with the tags of its platform. The
+  programs for Linux need no library, so one wheel is for both glibc and musl.
+- **There is no source distribution**, because `pip` would take it where no wheel fits, and it would have no program.
+- **A release installs the wheel** in an empty environment and runs an agent on the `servo` that came with it.
+- **It is trusted and published as `servo-workflow` is**, in a job of its own, so that one goes out when the other does not.
+
 ## The install script
 
 ```
@@ -182,7 +207,7 @@ their contents.
 | `servo update --check` | Reports the running and the newest version and changes nothing. Exits `0` when it is current and `7` when there is a newer one |
 | `servo update --version <v>` | Installs exactly that release, a release candidate included. An older one asks first |
 | `--yes` | Answers that question for a script |
-| `--json` | Prints one object: `current`, `latest`, `update_available`, `installed_by` (`release`, `cargo`, or `source`, and `app` once there is one), and `updated`. It never asks, so an older version needs `--yes` |
+| `--json` | Prints one object: `current`, `latest`, `update_available`, `installed_by` (`release`, `cargo`, `app`, or `source`), and `updated`. It never asks, so an older version needs `--yes` |
 
 `--check` with `--version` is a usage error.
 
@@ -214,7 +239,7 @@ their contents.
 |---|---|---|
 | Cargo | The folder above the binary's has a `.crates.toml` that lists `servo-agent` | `Servo was installed with cargo. Update it with: cargo install servo-agent --locked`. The command names `--version` when one was given, and `--root` when the folder is not Cargo's own. A second line says to repeat any feature options used before |
 | The [Mac app](mac-app.md#carrying-servo) (planned) | The file that the links lead to is inside the app. Changing it would break the app's signature | `This servo belongs to the Servo app. Update the app` |
-| The [Linux app](linux-app.md) (planned) | It is in the app's folder | `This servo belongs to the Servo app. Update the app` |
+| The [Linux app](linux-app.md)'s package | It is `bin/servo` beside the package's updater in `lib` | `This servo belongs to the Servo app, and is updated with it`. A second line has the command that does, `sudo /usr/lib/servo-agent-app/update` |
 | A build from source, or a copy of what Cargo installed | No release mark | `This servo was built from source, so there is nothing to update` |
 | Anything, in a folder Servo cannot write | The folder refuses a temporary file | `Servo cannot write to <folder>. Update it the way it was installed` |
 
@@ -368,6 +393,7 @@ never through a setting.
 | The binaries are built before the crates are published | A crates.io version cannot be taken back. A failed build then costs a version number and nothing else |
 | The release is a draft until its files are checked | `servo update` would otherwise find a version with nothing to download |
 | The workflow publishes the crates | The owner's choice. No crates.io token is stored anywhere, and a release does not depend on one machine |
+| The program for each platform is a version of the one npm package | One name to hold and to trust, where a package for each platform needs five, each set up by hand before its first release. A script that downloads `servo` after the install is refused by many package managers, and fails without a network |
 | The Python helper is on PyPI too, published by the release | The owner's choice. An editor cannot find the copy inside Servo, and one version for both says which belong together |
 | Checksums, and no signing key | The owner's choice. There is no key to keep or lose. [What this trusts](#what-this-trusts) says what it leaves open |
 | Each install is updated by what installed it | The owner's choice. Replacing Cargo's file would leave Cargo wrong about its version |

@@ -2612,6 +2612,17 @@
             "string",
             "null"
           ]
+        },
+        "view": {
+          "description": "The view of an MCP server that asks, when one does.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskingView"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3960,6 +3971,22 @@
         "dir"
       ]
     },
+    "AskingView": {
+      "description": "The view of an MCP server that asks for a line, and not the model. A page can press its own\nbuttons, so nobody has to have pressed one.",
+      "type": "object",
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "server"
+      ]
+    },
     "AssistantBlock": {
       "description": "One ordered piece of an assistant message.\n\nThe order is the provider's: a reasoning block may follow or precede text,\nand a tool call sits where the provider emitted it. Each block carries the\nprovider metadata its dialect needs to return it on a later request.",
       "oneOf": [
@@ -4830,6 +4857,29 @@
             "type",
             "site",
             "files"
+          ]
+        },
+        {
+          "description": "A page that the model made may load from this site, and send there what it holds.",
+          "type": "object",
+          "properties": {
+            "page": {
+              "description": "The title of the page.",
+              "type": "string"
+            },
+            "site": {
+              "description": "The host, which is reached with `https`.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "page_site"
+            }
+          },
+          "required": [
+            "type",
+            "page",
+            "site"
           ]
         },
         {

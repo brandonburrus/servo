@@ -113,7 +113,7 @@ The rule: **no command of the model makes a change that git would show.** The [s
 
 | Place | In plan mode |
 |---|---|
-| Files that git tracks, and new ones that it would list | Read-only |
+| Files that git tracks, and new ones that it would list | Read-only. The `bash` of macOS can make and remove a file `sh-thd-<number>` for each here-document, because it goes by no `TMPDIR` and falls back to the folder it runs in |
 | `.git`, so also commits, stashes, branches, and fetches | Read-only |
 | [A folder that git ignores as a whole](#ignored-folders), such as `target/` and `node_modules/` | Writable, so builds and tests run where the folder exists and no tracked file has to change |
 | A single ignored file, such as `.env` or `local.db` | Read-only |

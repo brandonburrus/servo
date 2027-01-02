@@ -404,13 +404,13 @@ fn an_override_takes_a_key_from_the_default_that_held_it_and_says_so() {
 
 #[test]
 fn a_default_that_loses_its_only_key_is_told_so() {
-    let (keymap, warnings) = from_text(r#"{ "prompt": { "newline": "ctrl+w" } }"#);
+    let (keymap, warnings) = from_text(r#"{ "prompt": { "newline": "ctrl+e" } }"#);
     let said = one_warning(&warnings);
     assert!(
-        said.contains("prompt.delete_word no longer has it and has no key left"),
+        said.contains("prompt.edit no longer has it and has no key left"),
         "{said}"
     );
-    assert!(keymap.keys(KeyAction::DeleteWord).is_empty());
+    assert!(keymap.keys(KeyAction::Edit).is_empty());
 }
 
 #[test]
@@ -740,24 +740,21 @@ fn links_that_go_round_are_refused_and_left_alone() {
 #[test]
 fn letting_go_of_a_key_that_took_a_default_gives_the_default_back() {
     let home = temporary();
-    fs::write(home.join(FILE), r#"{ "prompt": { "newline": "ctrl+w" } }"#).unwrap();
+    fs::write(home.join(FILE), r#"{ "prompt": { "newline": "ctrl+e" } }"#).unwrap();
     let (keymap, _) = load(Some(&home));
-    assert!(
-        keymap.keys(KeyAction::DeleteWord).is_empty(),
-        "it was taken"
-    );
+    assert!(keymap.keys(KeyAction::Edit).is_empty(), "it was taken");
 
     let defaults = Keymap::default_keys()[KeyAction::Newline as usize].clone();
     write(&home, &[(KeyAction::Newline, defaults)]).expect("a reset is written");
     let (keymap, warnings) = load(Some(&home));
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(written(&keymap, KeyAction::DeleteWord), ["ctrl+w"]);
+    assert_eq!(written(&keymap, KeyAction::Edit), ["ctrl+e"]);
     assert_eq!(written(&keymap, KeyAction::Newline), ["shift+enter"]);
 
-    fs::write(home.join(FILE), r#"{ "prompt": { "newline": "ctrl+w" } }"#).unwrap();
+    fs::write(home.join(FILE), r#"{ "prompt": { "newline": "ctrl+e" } }"#).unwrap();
     write(&home, &[(KeyAction::Newline, vec![key("alt+j")])]).expect("a free key is written");
     let (keymap, _) = load(Some(&home));
-    assert_eq!(written(&keymap, KeyAction::DeleteWord), ["ctrl+w"]);
+    assert_eq!(written(&keymap, KeyAction::Edit), ["ctrl+e"]);
     assert_eq!(written(&keymap, KeyAction::Newline), ["alt+j"]);
     let _ = fs::remove_dir_all(home);
 }

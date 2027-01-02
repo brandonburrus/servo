@@ -222,7 +222,7 @@ pub(super) fn called_details(calls: &[Called]) -> Vec<PagePart> {
             Some((code, took)) => {
                 format!("✗ {}  exit {code}, {}", call.line, time(took))
             }
-            None => format!("· {}  no result", call.line),
+            None => format!("$ {}  no result", call.line),
         })
     }));
     parts

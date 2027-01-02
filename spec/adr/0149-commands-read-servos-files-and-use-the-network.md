@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-29T00:00:00Z" }
 **Date**: 2026-12-29
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0015](0015-macos-containment-policy-and-egress.md), [ADR-0087](0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)
+**Amended by**: [ADR-0193](0193-commands-use-the-owners-logins-without-holding-them.md)
 
 ## Context
 

@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Instant;
 
 use nix::sys::signal::{Signal as Sent, kill};
 use nix::unistd::Pid;
@@ -34,6 +35,7 @@ use crate::broker::{Broker, Pass};
 use crate::denials::REFUSALS_DROPPED;
 use crate::grant::{Rules, narrow_grant};
 use crate::layout::{Layout, normalized, resolved_servo_home};
+use crate::passages::Passages;
 use crate::{broker, layout, validate_policy};
 use door::{Door, Ports};
 use heard::Heard;
@@ -373,6 +375,7 @@ impl Executor for LinuxExecutor {
         view.cover_sockets(&view::named_sockets());
         if !spec.offline {
             self.layout.caches.name_in(&mut spec.env);
+            self.layout.passages.name_in(&mut spec.env);
         }
         let filter = confine::handed_over(&self.filter)?;
         let mut shown = view.args(online);
@@ -439,6 +442,7 @@ impl Executor for LinuxExecutor {
             }
             None => None,
         };
+        let started = Instant::now();
         let child = confine::apart(|| self.inner.spawn(spec))?;
         if granted.is_some() {
             self.grants.fetch_add(1, Ordering::Relaxed);
@@ -447,6 +451,8 @@ impl Executor for LinuxExecutor {
             inner: child,
             door,
             credential,
+            passages: self.layout.passages.clone(),
+            started,
             told: heard,
             watched,
             notices: Arc::clone(&self.notices),
@@ -535,6 +541,8 @@ struct ConfinedChild {
     inner: Box<dyn ExecChild>,
     door: Option<Door>,
     credential: Option<Pass>,
+    passages: Passages,
+    started: Instant,
     /// `None` when nothing asks what was refused.
     told: Option<Told>,
     /// Names that the sandbox protects and that nothing had when the command started.
@@ -609,6 +617,7 @@ impl ExecChild for ConfinedChild {
             .as_ref()
             .map(Pass::refusals)
             .unwrap_or_default();
+        denials.extend(self.passages.refused_since(self.started));
         if let Some(told) = &self.told {
             denials.extend(told.denials());
         }

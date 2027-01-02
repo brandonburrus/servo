@@ -90,7 +90,7 @@ impl Mark {
     pub(crate) const fn sign(self) -> &'static str {
         match self {
             Self::Failed(_) => "✕",
-            Self::Runs(..) => "◜",
+            Self::Runs(..) => "⋯",
             Self::Ready => "✓",
             Self::Comments(_) => "❝",
         }

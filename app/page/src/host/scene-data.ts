@@ -1,5 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { LIMIT } from "./scene-files";
+import { FORMATS, GRAPHS, KEYS, LANGUAGES, PAPERS } from "./scene-formats";
 import { CALLS, DATA, MATH, PAGES, PATCH, TROUBLE } from "./scene-shown";
 
 /** The sessions and conversations that the design's boards show, as `servo rpc` would tell them. */
@@ -90,7 +91,7 @@ export const command = (description: string, line: string, more: Partial<Servo.C
     { folds: true, counts: { commands: 1 }, text: description, ...common },
   );
 const picture = (blob: string): Servo.AttachedFile => ({ blob, media_type: "image/svg+xml", name: `${blob}.png` });
-const end = (ms: number) => block("turn_end", { reason: "completed", took_ms: ms });
+const end = (ms: number, at?: string) => block("turn_end", { reason: "completed", took_ms: ms }, { at: at ?? null });
 
 const SLOW = `One slow address could hold up the others if they all wait in the same line, so first I need to know how the queue hands them out.
 
@@ -113,7 +114,7 @@ Then the test: one server that never answers and one that answers at once. With 
 I should also say what I did not change. The timeout stays at 30 seconds, because some owners do real work before they answer.`;
 
 const RATE = [
-  user("Where do we check API keys today? I want to add a limit per key."),
+  user("Where do we check API keys today? I want to add a limit per key.", { at: ago(DAY) } as object),
   thought(2800, "They want a limit for each key, so I need the place where a key is read, and whether there is more than one."),
   command("Find where keys are checked", "rg -n api_key src"),
   command("Read auth.rs", "sed -n 1,120p src/auth.rs", {
@@ -123,8 +124,8 @@ const RATE = [
   command("Count the workers", "rg -n workers config.toml"),
   block("skill", { name: "api-style" }, { folds: true, counts: { skills: 1 }, text: "Loaded the skill api-style" }),
   reply("In one place: `auth.rs` reads the key from the request before the router runs. Nothing limits it yet, so one client can take all the workers."),
-  end(21_000),
-  user("Limit each key to 100 requests a minute, and tell the caller when to try again."),
+  end(21_000, ago(DAY)),
+  user("Limit each key to 100 requests a minute, and tell the caller when to try again.", { at: ago(0.5) } as object),
   thought(4200, "The limiter has to know whose key it is, so it can only come after the check of the key."),
   command("Read the router", "sed -n 1,80p src/router.rs"),
   command("Look for an existing limiter", "rg -n -i limit src"),
@@ -293,7 +294,9 @@ const BEGAN: Servo.Block[] = [
     command: { kind: "goal", goal: "Every refund test passes, with a real database", check: "cargo test --test refunds", checked: true, state: "met", turns: 7, most_turns: 25, cost_micros: 1_180_000, most_cost_micros: 10_000_000 },
   }),
   user("/release-notes for everything since 2.40, in the tone of the last ones"),
+  user("/create-pr"),
   user("/linear:triage the new bugs of the web team"),
+  user("/deploy-docs for the next version"),
   user("/agents start @tester a test for two refunds at the same time", { agents: ["tester"], at: ago(5) } as object),
   user("/goal every refund test passes, with a real database", {
     command: { kind: "goal", goal: "Every refund test passes, with a real database", check: "cargo test --test refunds", state: "working", turns: 3, most_turns: 25, cost_micros: 420_000, most_cost_micros: 10_000_000 },
@@ -319,7 +322,47 @@ return Ok(left);
 ---
 Then ~~ship it~~ show me.`;
 
+/** What `servo doctor` printed for the owner, after the sandbox had refused some of it. */
+const DOCTOR = `[sandbox denied: ${["7XC8ZT0H78D7S1BY57Y82T", "74AW74QS5R2QB6KQ4MYG84", "74PQYT9BP600DTM8NE6DYD"].map((it) => `file-read-metadata /Users/sam/.servo/sessions/01MB${it}/turn.lock`).join(", ")}, and 60 more. This is the result of running the whole command a second time with no sandbox.]
+Servo doctor: fail
+version: 0.34.0 (aarch64-apple-darwin)
+
+install      PASS  servo 0.34.0 is readable at ~/.local/bin/servo
+config       PASS  ~/.servo/config.toml has no problems
+sessions     PASS  65 sessions, 212 MB
+git          PASS  git 2.50.1
+sandbox      PASS  commands run in the sandbox
+providers    PASS  anthropic, openai
+mcp          FAIL  linear does not answer
+    fix: sign in again with servo mcp login linear
+skills       PASS  14 skills
+updates      PASS  the newest release is 0.34.0
+
+1 of 9 checks failed`;
+const ran = (command: string, end: string, more: Partial<Servo.CommandBlock> = {}) =>
+  block("shell", { command, ran: more.exit_code ? "failed" : "ok", output: { end } as Servo.CommandOutput, ...more }, { text: command });
+
 export const SCENES: Record<string, Scene> = {
+  /** Commands that the owner ran with `!`. */
+  ran: {
+    session: "hooks", blocks: [
+      user("The Linear server stopped answering. Can you see why?"),
+      reply("I can't tell from here. `servo doctor` checks each server and says what to do."),
+      end(6_000),
+      ran("git switch -q main", "", { took_ms: 38 }),
+      ran("servo docto", "Error: docto is not a command\nHint: run servo --help to see the commands", { exit_code: 2, took_ms: 51 }),
+      ran("servo doctor", DOCTOR, { exit_code: 1, took_ms: 145 }),
+    ],
+  },
+  /** Messages that name several skills or agents. */
+  several: {
+    session: "hooks", blocks: [
+      user("/release-notes for everything since 2.40, in the tone of the last ones", { skills: ["release-notes"] } as object),
+      user("/create-pr /deploy-docs for the next version", { skills: ["create-pr", "deploy-docs"] } as object),
+      user("/create-pr and once it has merged, /deploy-docs for the next version", { skills: ["create-pr", "deploy-docs"] } as object),
+      user("@reviewer look for races in the refund code, and @tester write a test for each one", { agents: ["reviewer", "tester"] } as object),
+    ],
+  },
   began: {
     session: "hooks", blocks: BEGAN, isWorking: true, queue: [{ id: "q1", text: "/critic the refund page, once it works", turn_id: "t" }],
     handed: { ...row("support", "api", "Refund page for support", 0.1), created_at: ago(3), handed_off_from: "hooks" }, handedFor: "the refund page for support",
@@ -369,7 +412,7 @@ export const SCENES: Record<string, Scene> = {
       command("Take a token in one step", "git diff src/ratelimit.rs", { took_ms: 200 }),
       command("Run every test of the limits again", "cargo test -p api --test limits", { took_ms: 71_000 }),
       reply("All of them pass now. Both workers go through the same bucket, and the one that comes second waits for the next token."),
-      end(214_000),
+      end(214_000, ago(0.1)),
     ],
   },
   thought: {
@@ -575,6 +618,10 @@ export const SCENES: Record<string, Scene> = {
     session: "hooks", cost: 0.34e12, full: 11,
     blocks: [user("What does the gateway answer, and how is it deployed?"), reply(DATA), end(21_000), user("And how does the limiter decide?"), reply(MATH), end(12_000), user("Show me the change, and how to try it."), reply(PATCH), end(9_000), user("What went wrong last night?"), reply(TROUBLE), end(9_000), user("Draw the numbers."), reply(PAGES), end(9_000), user("And the calls?"), reply(CALLS), end(9_000)],
   },
+  formats: {
+    session: "hooks", cost: 0.34e12, full: 11,
+    blocks: [user("How does a call get to an invoice?"), reply(GRAPHS), end(21_000), user("What does the gateway need to start?"), reply(KEYS), end(12_000), user("Show me the files."), reply(FORMATS), end(9_000), user("And the paper?"), reply(PAPERS), end(9_000), user("And other languages?"), reply(LANGUAGES), end(9_000)],
+  },
   names: {
     session: "hooks", cost: 0.34e12, full: 11,
     blocks: [
@@ -728,6 +775,7 @@ export const COMMANDS: Servo.SlashState[] = [
     + "mcp memory model new permissions plan plugin provider reload rename sandbox storage undo usage widgets workflows worktree"
   ).split(" ").map((it) => slash(it)),
   slash("create-pr", "Skill", "Open a pull request with a short summary"),
+  slash("deploy-docs", "Skill", "Put the docs of a version online"),
   slash("release-notes", "Skill", "Write the notes from what was merged"),
   slash("experiment-loop", "Workflow", "Try changes one by one and keep what helps"),
   slash("improve", "Workflow", "Improve a file until its score is high enough"),

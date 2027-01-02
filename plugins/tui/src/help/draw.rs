@@ -14,7 +14,9 @@ use crate::clicks::Zone;
 use crate::list::{GAP, cells, fit};
 use crate::markdown::{self, Chrome};
 use crate::palette_style::PaletteStyle;
+use crate::panes;
 use crate::picker::seam;
+use crate::trail::{self, EDGES, Part, Trail};
 use crate::view::wrap_styled;
 
 /// The least the screen is drawn at: its edges, the path and the line under it, and three
@@ -65,10 +67,8 @@ pub(crate) fn draw(
         ..area
     };
     screen.clicks.clear();
-    let mut above = vec![
-        pen.path(zone(0, inner), narrow),
-        vec![pen.span("─".repeat(inner), Role::Faint)],
-    ];
+    let path = pen.path(width - EDGES, narrow);
+    let mut above = Vec::new();
     let mut caret = None;
     if let Some(find) = &screen.find {
         let typed = tail(find, inner.saturating_sub(3));
@@ -133,7 +133,14 @@ pub(crate) fn draw(
     let from = screen.scroll.get().min(shape.furthest);
     let (_, picked) = screen.rows();
 
-    let mut drawn = vec![seam('╭', '╮', Vec::new(), Vec::new(), width, palette)];
+    let mut drawn = vec![panes::top(
+        area,
+        &path,
+        Vec::new(),
+        Vec::new(),
+        &screen.clicks,
+        palette,
+    )];
     drawn.extend(above.into_iter().map(|line| pen.boxed(line, inner, false)));
     for at in 0..body {
         let mut line = Vec::new();
@@ -224,50 +231,23 @@ impl Pen<'_> {
         line
     }
 
-    /// Where the person is, from the whole of the help down, on the row under the edge of
-    /// `area`.
-    fn path(&self, area: Rect, narrow: bool) -> Spans {
-        let width = usize::from(area.width);
+    /// The path from the whole of the help to what the person went into.
+    fn path(&self, room: usize, narrow: bool) -> Trail {
         let screen = self.screen;
         let mut path = vec!["Help".to_owned()];
-        match (&screen.find, screen.place()) {
-            (Some(_), Some(place)) => self.extend(&mut path, &place),
-            (Some(_), None) => {}
-            (None, place) => match place.filter(|_| !narrow || screen.reading.get()) {
-                Some(place) => self.extend(&mut path, &place),
-                None if !narrow || screen.item.is_some() => {
-                    path.push(screen.topic().name.clone());
-                }
-                None => {}
-            },
-        }
-        let last = path.len() - 1;
-        let mut spans = Spans::new();
-        let mut room = width;
-        for (at, text) in path.into_iter().enumerate() {
-            if at > 0 {
-                if room <= 3 {
-                    break;
-                }
-                spans.push(self.span(" › ", Role::Faint));
-                room -= 3;
+        match screen.place() {
+            // What the list is on stands beside it.
+            Some(place) if narrow && screen.reading.get() => self.extend(&mut path, &place),
+            _ if screen.find.is_none() && screen.item.is_some() => {
+                path.push(screen.topic().name.clone());
             }
-            let text = fit(&text, room);
-            if at < last {
-                let part = Rect {
-                    x: area.x + (width - room) as u16,
-                    width: cells(&text) as u16,
-                    ..area
-                };
-                screen.clicks.add_row(part, 1, Zone::Path(at));
-            }
-            room -= cells(&text);
-            spans.push(match at == last {
-                true => self.bold(text, Role::Prose),
-                false => self.span(text, Role::Dim),
-            });
+            _ => {}
         }
-        spans
+        trail::trail(
+            path.into_iter().map(Part::new).collect(),
+            room,
+            self.palette,
+        )
     }
 
     fn extend(&self, path: &mut Vec<String>, place: &Place) {

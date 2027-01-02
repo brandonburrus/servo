@@ -4,6 +4,7 @@ import { type Command, EditorView, ViewPlugin, drawSelection, keymap } from "@co
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
 import type { Mention, Said } from "../model/mention";
 import type { How } from "../model/names";
+import { isCommand } from "../model/system";
 import { type Typed, apartFrom, nextLine } from "../model/typed";
 import { tips } from "./Mention";
 import { markdown, mentions, renamed } from "./markdown";
@@ -290,7 +291,9 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
   return [
     ViewPlugin.define((view) => (here = view, {})), history({ newGroupDelay: 700 }), drawSelection(), EditorView.lineWrapping, Spoken.spoken,
     EditorView.contentAttributes.of((view) => ({
-      class: "mdin mkd", "aria-label": "Message", "aria-multiline": "true", spellcheck: "false",
+      class: "mdin mkd", "aria-label": "Message", "aria-multiline": "true",
+      // Not in code and names, as `markdown` marks them.
+      spellcheck: "true",
       // macOS would show how a word could go on, and take it away again, in the text itself.
       writingsuggestions: "false", ...(view.state.doc.length || view.state.field(Spoken.spoken)?.pending ? {} : { "data-none": "" }),
     })),
@@ -306,7 +309,7 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
       keydown(event, view) {
         // The key that ends a composition is not one for the app.
         if (event.isComposing || event.keyCode === 229) return false;
-        if (event.metaKey && event.key.toLowerCase() === "z") {
+        if (isCommand(event) && event.key.toLowerCase() === "z") {
           (event.shiftKey ? redo : undo)(view);
           return true;
         }

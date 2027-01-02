@@ -62,6 +62,9 @@ pub struct HostRecord {
     /// The other sessions that it waits for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waits_for: Vec<SessionWait>,
+    /// Whether a command of it waits for an app with a browser to open it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wants_browser: bool,
     /// The last thing the owner should hear of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub news: Option<HostNews>,

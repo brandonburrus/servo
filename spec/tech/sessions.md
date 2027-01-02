@@ -100,6 +100,7 @@ How later features map onto the API (validation of "zero loop changes"):
   run/hosts/<ulid>.json           # what the process of a running session is and does,
                                   # locked while it lives (detached-sessions.md)
   run/teller.lock                 # held by each app that tells the owner in place of the hosts
+  run/browser.lock                # held by each app that has a browser for any session
   run/programs/<version>-<key>.lock  # held by whoever uses that copy of the program
   programs/<version>-<key>/       # the copies of the program that hosts run from,
                                   # removed once nothing uses them
@@ -125,6 +126,7 @@ How later features map onto the API (validation of "zero loop changes"):
                                   # session (visibility.md)
     blobs/<sha256>                # system prompts, persisted parsed replies, and the
                                   # files a person attached to a message
+    requests/<req_id>.json        # what Servo's own requests said (usage-records.md)
     outputs/bash-<n>.txt          # saved bash outputs (model-readable), counted from 1
                                   # and never overwritten
     run/<servo_pid>-<ordinal>.guard  # a running command's process group, so a later

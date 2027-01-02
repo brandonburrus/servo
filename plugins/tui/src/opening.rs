@@ -534,7 +534,14 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                     return Ok(Over::Left);
                 }
                 let done = match event {
-                    Input::Key(key) => Some(pressed(shared, key)),
+                    Input::Key(key) => {
+                        let action = pressed(shared, key);
+                        // Nothing is open yet that a press too many could lose.
+                        Some(match shared.app().is_about_to_leave() {
+                            true => Action::Quit,
+                            false => action,
+                        })
+                    }
                     Input::Mouse(mouse) => shared.app().mouse(&mouse),
                     Input::Paste(text) => {
                         shared.app().paste(&text);
@@ -582,6 +589,7 @@ async fn does(shared: &Shared, action: Action) -> bool {
     match action {
         Action::Quit => return true,
         Action::Edit => edit_line(shared).await,
+        Action::Suspend => shared.stops().await,
         // Not remembered for the session: the mode is not on screen yet,
         // so the press could loosen one the person has not seen.
         Action::CyclePermissions => shared.app().warning(

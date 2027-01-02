@@ -230,6 +230,17 @@ command cannot unlink or replace it.
 `open` mode also allows the macOS DNS socket (`/private/var/run/mDNSResponder`),
 so commands can resolve host names.
 
+It also allows these, which the [Linux executor](#the-linux-executor) shows to a command too:
+
+| Socket | Found through |
+|---|---|
+| Your SSH agents | `SSH_AUTH_SOCK` of the terminal that started the session, each `IdentityAgent` in `~/.ssh/config`, and 1Password's own place |
+| [`gh` through Servo](/reference/built-in-plugins/github/#gh-in-the-sandbox) | `GH_CONFIG_DIR`, which Servo sets for each command |
+
+An agent is left out when its socket is in a folder that commands can write, or under an entry of
+`sandbox.read_deny`. Plan mode and a read-only agent get no SSH agent. A config that `~/.ssh/config`
+includes is not read for more agents.
+
 ### File entries
 
 The profile also denies the files named by the `ask` and `deny` entries of
@@ -306,6 +317,10 @@ whole command once more with more access. In a session it asks you first, for a 
 you typed with `!` too. It asks only when the command exits unsuccessfully on its own,
 so not after a timeout or an interrupt, and not when the command succeeded despite a
 refusal.
+
+A line such as `git fetch | tail -3; git status` succeeds although `git fetch` failed. When a login, a
+socket, or `.git/config` was refused on such a line, Servo tells the model so, and that the command has
+to run by itself for you to be asked.
 
 The question lists what was refused and shows the whole sanitized command in a box
 that scrolls with `PageUp` and `PageDown`.
@@ -552,7 +567,7 @@ configuration, startup fails instead.
 | Processes | Its own only. It has no capabilities and no terminal. |
 | Network | All of it with `open`. With `off` or `allowlist`, a network of its own that leads only to the allowed hosts and the ports in `network.connect`. |
 | A job's `--port` | Reached from this computer only, on `127.0.0.1` and `::1`, also when the server listens on every address. |
-| Sockets of other programs | None with a path. From Linux 6.12 on, no abstract ones either. |
+| Sockets of other programs | None with a path, except [your SSH agents](#sockets). From Linux 6.12 on, no abstract ones either. |
 
 A file rule that matches more than 1,000 files is refused at startup.
 
