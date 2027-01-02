@@ -572,10 +572,11 @@ test("a page is pinned to the sidebar, and goes back into the menu", async () =>
   await page.press("Escape");
   await isLevel("pages that are pinned");
   // What needs the owner says so at its own row now.
-  expect(await page.run(() => document.querySelector(".rf-grid")!.textContent)).toBe("");
+  const calls = () => page.run(() => !!document.querySelector(".rf-grid .pgd"));
+  expect(await calls()).toBe(false);
   await pin("Automations", true);
   expect(await pages()).toEqual(["Workflows", "Settings"]);
-  expect(await page.run(() => document.querySelector(".rf-grid")!.textContent)).toBe("2");
+  expect(await calls()).toBe(true);
   await click(".rf-grid");
   for (const name of await others()) await pin(name.replace(/ \d+$/, ""));
   await until("without others there is no menu", () => !document.querySelector(".rf-grid") && !document.querySelector(".rf-pages.on"));

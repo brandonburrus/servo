@@ -143,7 +143,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   is open meanwhile. `Return` opens the first, `↓` goes to the list, and `Esc` or the `×` empties the field. It stays until then, but not for the next start. What was said, files, and commands are found with [`⌘K`](#search-everything).
 - **At the bottom is one button, `⋮`, by owner decision.** Its menu has `Automations`, `Workflows`, `Memory`, `Reflection`, `Usage`, and `Settings`. Under the pointer each has a pin, which gives it a row at the bottom of
   the sidebar and takes it out of the menu. The same place on that row puts it back. At first nothing is pinned. The order is always that of the menu, and once all are pinned there is no button.
-  What waits is a number at each, and the amber one of the automations is beside the `⋮` while they are in the menu. The app keeps what is pinned.
+  What waits is a quiet number at each, drawn alike for all. While automations that need the owner are in the menu, the `⋮` has a dot in the accent color, and no number. The app keeps what is pinned.
 - **The button for a new session opens a menu**: `New Session` (`⌘N`), `New Project…` (`⇧⌘N`), and `Open Folder…` (`⌘O`). It is the same while the sidebar is hidden.
   The `+` of a workspace starts a session there at once. A new session never opens the panel when it was closed.
 - **A double click on a session's name changes it in place**, here and in the toolbar, with `Return` and `Esc` as above. The first click opens the session at once.
@@ -339,7 +339,7 @@ own shortcuts. Each new session shows the next one, and a setting turns them off
 
 ### Automations
 
-The [menu at the bottom of the sidebar](#the-sidebar) opens the page, with an amber number when some [automations](automations.md) need the owner. The rows that are pinned there are as wide as those of the list and answer the pointer as they do.
+The [menu at the bottom of the sidebar](#the-sidebar) opens the page, with a number when some [automations](automations.md) need the owner. The rows that are pinned there are as wide as those of the list and answer the pointer as they do.
 
 - **The list** has what all of them cost today, and the automations in three groups: `Needs you`, `On`, and `Off`. A row says when it runs, in which workspace, and what it did last. It has a switch, or `Look at it` for one that is no longer what the owner approved.
 - **The page of one** has its task or workflow, its scripts, its last runs, and beside them the facts that `/automation` shows. `Run now` asks first when a limit of the day is reached. `Test it` says what its checks find, and starts nothing.

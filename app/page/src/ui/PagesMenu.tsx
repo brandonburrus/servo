@@ -20,12 +20,12 @@ export const pageIcon = (is: Page["is"]) => PAGES[is].icon();
 
 const open = (desk: Desk, place: Place, page: FootPage) => (page === "settings" ? desk.host.openSettings() : place.toPage({ is: page }));
 
-/** How much waits in `page`: amber where an automation needs the owner, and quiet where there is something to decide. */
+/** How much waits in `page`, drawn alike for all of them. What it waits for is in its hint. */
 function Count({ desk, page }: { desk: Desk; page: FootPage }) {
   const [{ needing }, memories, reflection] = [useStore(desk.automations), useStore(desk.memories), useStore(desk.reflection)];
-  if (page === "automations") return needing > 0 && <b className="num at-n" title="Needs you" aria-label={`${needing} ${needing === 1 ? "needs" : "need"} you`}>{needing}</b>;
+  if (page === "automations") return needing > 0 && <span className="pgn" role="img" title={needing === 1 ? "Needs you" : "Need you"} aria-label={`${needing} ${needing === 1 ? "needs" : "need"} you`}>{needing}</span>;
   const count = page === "memory" ? memories.count : page === "reflection" ? reflection.count : 0;
-  return count > 0 && <span className="num at-c" title="To decide">{count}</span>;
+  return count > 0 && <span className="pgn" title="To decide">{count}</span>;
 }
 
 /** The button that pins a page or puts it back. It takes the place of the count under the pointer. */
@@ -76,12 +76,12 @@ export function Foot({ desk, place, isOpen, open: openMenu }: { desk: Desk; plac
         <div className="pgl">
           {last ? row(last) : <span style={{ flex: 1 }} />}
           <button
-            ref={button} type="button" className={`ib rf-grid ${isOpen || others.some((it) => it === at) ? "on" : ""} ${calls ? "has" : ""}`}
-            aria-label={calls ? `More pages, ${calls} ${calls === 1 ? "automation needs" : "automations need"} you` : "More pages"} title={others.map((it) => PAGES[it].name).join(", ")}
+            ref={button} type="button" className={`ib rf-grid ${isOpen || others.some((it) => it === at) ? "on" : ""}`}
+            aria-label={calls ? `More pages, ${calls} ${calls === 1 ? "automation needs" : "automations need"} you` : "More pages"} title={calls ? `${calls} ${calls === 1 ? "automation needs" : "automations need"} you` : others.map((it) => PAGES[it].name).join(", ")}
             aria-haspopup="menu" aria-expanded={isOpen} onPointerEnter={count} onFocus={count} onClick={openMenu}
           >
-            {calls > 0 && <b className="num at-n" aria-hidden>{calls}</b>}
             <Ui of="ellipsis-vertical" />
+            {calls > 0 && <i className="pgd" aria-hidden />}
           </button>
         </div>
       )}
