@@ -914,7 +914,6 @@ async fn a_click_selects_a_file_then_opens_it_and_shows_a_view() {
     assert!(!frame.contains("Back to files"), "{frame}");
     clicks(&mut surface, "Uncommitted");
     surface.settle().await;
-    let frame = surface.wide();
     assert_eq!(surface.screen().level.view, ChangeView::Uncommitted);
 }
 

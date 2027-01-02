@@ -40,7 +40,7 @@ fn it_adds_up_this_session_and_every_other_and_leads_to_cost() {
     surface.wait_for("Last 30 days");
 
     // Into the model, which has the one day, and back.
-    surface.type_at(DOWN);
+    surface.mark(DOWN, "mock/scenario");
     surface.type_at(ENTER);
     surface.wait_for("All sessions \u{203a} mock/scenario");
     surface.type_at(ESC);

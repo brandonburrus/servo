@@ -2956,7 +2956,7 @@ fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
     surface.type_at("\x1b[F");
     surface.take_the_row("Demonstrates a skill.");
     let help = surface.screen.text();
-    surface.press_until_gone("\u{1b}", "Skills");
+    surface.press_until_gone("\u{1b}", "╭ Help ");
     surface.wait_for(SETTLED);
     assert_eq!(mock.received(), 0, "listing skills is not a turn");
     assert!(
@@ -3108,7 +3108,7 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
     }
     surface.type_at("/fix");
     surface.take_the_row("/fix [issue-number]");
-    surface.press_until_gone("\u{1b}", "Skills");
+    surface.press_until_gone("\u{1b}", "╭ Help ");
     surface.wait_for(SETTLED);
     surface.type_at("/quiet\r");
     surface.wait_for("there is no /quiet");
