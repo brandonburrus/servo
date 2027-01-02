@@ -22986,6 +22986,10 @@
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
+        },
+        "loading": {
+          "description": "Whether the model still loads. What is said is kept, and its words come after that.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -23012,6 +23016,16 @@
         "bytes",
         "total"
       ],
+      "type": "object"
+    },
+    "VoiceReady": {
+      "description": "How a recording is made.",
+      "properties": {
+        "holds": {
+          "description": "Whether one lasts for as long as its key or button is held, as `voice.record` says.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "VoiceState": {
@@ -23072,6 +23086,7 @@
           "type": "object"
         },
         {
+          "$ref": "#/$defs/VoiceReady",
           "description": "Another Servo on this machine listens, or did a moment ago.",
           "properties": {
             "state": {
@@ -23085,6 +23100,7 @@
           "type": "object"
         },
         {
+          "$ref": "#/$defs/VoiceReady",
           "properties": {
             "state": {
               "const": "ready",

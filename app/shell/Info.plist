@@ -5,6 +5,8 @@
 <dict>
 	<key>NSAppTransportSecurity</key>
 	<dict><key>NSAllowsLocalNetworking</key><true/></dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Servo turns what you say into text in the message field, on this Mac. Audio is never stored or sent.</string>
 	<key>NSServices</key>
 	<array>
 		<dict>

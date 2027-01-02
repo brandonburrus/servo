@@ -122,7 +122,8 @@ pub use settings::{
 };
 pub use voice::{
     CancelVoice, InstallVoice, ReadVoice, RemoveVoice, StartVoice, StopVoice, VoiceEnded,
-    VoiceFile, VoiceFiles, VoiceLevel, VoiceProgress, VoiceState, VoiceText, VoiceWarned,
+    VoiceFile, VoiceFiles, VoiceLevel, VoiceProgress, VoiceReady, VoiceState, VoiceText,
+    VoiceWarned,
 };
 pub use widgets::{
     ListWidgets, LookAtWidget, OwnWidget, OwnWidgetState, OwnWidgets, RemoveWidget, SetWidget,

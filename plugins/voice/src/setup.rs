@@ -61,6 +61,11 @@ impl Setup {
         self.loading.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether that takes long enough to be said.
+    pub(crate) fn is_loading(&self) -> bool {
+        self.loading().is_some_and(|at| at.elapsed() > UNNOTICED)
+    }
+
     /// Whether everything is here.
     pub(crate) fn is_ready(&self) -> bool {
         self.kit
@@ -123,7 +128,7 @@ impl StatusContribution for ModelStatus {
         if let Some(percent) = self.0.percent() {
             return Some(format!("Downloading the voice model, {percent}%"));
         }
-        if self.0.loading().is_some_and(|at| at.elapsed() > UNNOTICED) {
+        if self.0.is_loading() {
             return Some(
                 "Loading the voice model, keep talking. The first words take a few seconds"
                     .to_owned(),

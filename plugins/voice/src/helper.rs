@@ -21,6 +21,12 @@ use crate::wire::{Order, Report};
 /// The lock that a helper holds, for there is one microphone.
 pub(crate) const IN_USE: &str = ".in-use";
 
+/// Names the app that the system gives the microphone to, as terminals do.
+pub(crate) const HOLDER: &str = "TERM_PROGRAM";
+
+/// Servo's own app, by the name the system lists it under.
+pub(crate) const APP: &str = "Servo";
+
 /// How long it stays without a recording.
 const IDLE: Duration = Duration::from_mins(5);
 
@@ -549,9 +555,14 @@ fn deaf(why: Deaf) -> (String, String) {
     match why {
         Deaf::NoMicrophone => (
             "There is no microphone to listen to".to_owned(),
-            "connect one to the machine this terminal runs on; a terminal over SSH cannot use \
-             yours"
-                .to_owned(),
+            match std::env::var(HOLDER).as_deref() {
+                Ok(APP) => "connect one to this computer",
+                _ => {
+                    "connect one to the machine this terminal runs on; a terminal over SSH \
+                     cannot use yours"
+                }
+            }
+            .to_owned(),
         ),
         Deaf::Failed(why) => (
             format!("The microphone could not be opened: {why}"),
@@ -594,7 +605,7 @@ fn silent() -> (String, String) {
         true => format!(
             "allow {} to use the microphone in System Settings, under Privacy & Security, then \
              open it again",
-            terminal(std::env::var("TERM_PROGRAM").ok().as_deref())
+            terminal(std::env::var(HOLDER).ok().as_deref())
         ),
         false => "check that the microphone is not muted, and is the default input".to_owned(),
     };
@@ -609,7 +620,7 @@ pub(crate) fn terminal(program: Option<&str>) -> String {
         Some("ghostty") => "Ghostty".to_owned(),
         Some("vscode") => "Visual Studio Code".to_owned(),
         Some("WarpTerminal") => "Warp".to_owned(),
-        Some(other @ "WezTerm") => other.to_owned(),
+        Some(other @ ("WezTerm" | APP)) => other.to_owned(),
         _ => "your terminal app".to_owned(),
     }
 }
