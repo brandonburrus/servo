@@ -2,7 +2,7 @@ import type * as Servo from "servo-protocol";
 import { describe, expect, test } from "vitest";
 import { Find } from "../src/model/find";
 import { FullOutput } from "../src/model/output";
-import { finderOf, saidIn, termOf, wordsOf } from "../src/model/said";
+import { finderOf, saidIn, sandboxed, termOf, wordsOf } from "../src/model/said";
 import { Problem } from "../src/model/server";
 import { Transcript } from "../src/model/transcript";
 import { until } from "./world";
@@ -175,5 +175,22 @@ describe("all that a command printed", () => {
     const { all } = parts();
     await all.go();
     expect([all.problem?.message, all.isReading, all.next]).toEqual(["The output was removed", false, 0]);
+  });
+});
+
+describe("what Servo says of the sandbox before an output", () => {
+  const AGAIN = "This is the result of running the whole command a second time with";
+  test("one that ran again", () => {
+    const note = `[sandbox denied: file-read-metadata /a/b. c, file-read-data /d, and 60 more. ${AGAIN} no sandbox.]`;
+    expect(sandboxed(`${note}\nServo doctor: fail\n[sandbox]`)).toEqual({ says: "Ran again without the sandbox, which refused it 62 times", note, rest: "Servo doctor: fail\n[sandbox]" });
+    expect(sandboxed(`[sandbox denied: network-outbound *:443. ${AGAIN} network access to a.com.]\n`).says).toBe("Ran again with more access, after the sandbox refused it once");
+  });
+  test("one that did not, after others", () => {
+    const first = "[sandbox denied: file-write-create /a. The user allowed it, and this is the result of running the whole command again.]";
+    const last = "[sandbox denied: file-write-create /b. Not rerun: refused by the user.]";
+    expect(sandboxed(`${first}\n${last}`)).toEqual({ says: "The sandbox refused it 2 times", note: `${first}\n${last}`, rest: "" });
+  });
+  test("any other output stays as it is", () => {
+    for (const text of ["", "done", "a\n[sandbox denied: x. y.]", "[sandbox denied: cut of"]) expect(sandboxed(text)).toEqual({ says: null, note: "", rest: text });
   });
 });

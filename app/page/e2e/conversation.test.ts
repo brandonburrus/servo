@@ -462,3 +462,20 @@ test("a session that failed says so in the sidebar until it is put away", () =>
     await app.gone(card);
     await app.box('nav[aria-label="Sessions"] [data-id]', "The title");
   }));
+
+test("what the sandbox refused a command of the owner opens while the search is at it", () =>
+  inApp({ replies: [{ text: "Hello." }] }, async (app) => {
+    const isOpen = (is: boolean) => app.until(is ? "it is open" : "it is closed", (is: boolean) => document.querySelector<HTMLElement>(".shfo .grow")!.offsetHeight > 10 === is, is);
+    writeFileSync(join(app.world.project, "out.txt"), "[sandbox denied: file-read-data /a/needle. Not run again.]\nIt is done.\n");
+    await app.send("Hello");
+    await app.says("Hello.");
+    await app.send("!cat out.txt");
+    await app.box(".shfo button", "The sandbox refused it once");
+    await isOpen(false);
+    app.shell.menu("find");
+    await app.box(".findb");
+    await app.page.type("needle");
+    await isOpen(true);
+    await app.page.press("Escape");
+    await isOpen(false);
+  }));

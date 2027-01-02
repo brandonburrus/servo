@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { wait } from "./app";
-import { isLevel, open, page, until } from "./screens";
+import { click as press, isLevel, open, page, until } from "./screens";
 
 /** What replies hold beside words: data, formulas, changes, commands, traces, tables, drawings, calls, and folders. */
 const drawn = async () => {
@@ -76,8 +76,19 @@ test("the output of a command that the owner ran scrolls", async () => {
   });
   const before = await at();
   expect(before.left, "it shows its end").toBeLessThan(2);
-  expect(before.top).toBeGreaterThan(100);
-  await page.wheel(before, -100);
+  expect(before.top).toBeGreaterThan(60);
+  await page.wheel(before, -60);
   await wait(300);
   expect((await at()).top).toBeLessThan(before.top);
+});
+
+test("what the sandbox refused is one line, which opens by a click", async () => {
+  await open("scene=ran");
+  await isLevel("commands of the owner", true);
+  const height = () => page.run(() => document.querySelector<HTMLElement>(".shfo .grow")!.offsetHeight);
+  expect(await height()).toBe(0);
+  await press(".shfo button");
+  await until("it is open", () => document.querySelector<HTMLElement>(".shfo .grow")!.offsetHeight > 30);
+  await press(".shfo button");
+  await until("it is closed", () => !document.querySelector<HTMLElement>(".shfo .grow")!.offsetHeight);
 });

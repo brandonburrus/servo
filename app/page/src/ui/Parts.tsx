@@ -38,7 +38,7 @@ export function Pane({ most, isCommand = false, followsEnd = false, label, child
     lastTop.current = it.scrollTop;
     const isMore = isTall && it.scrollTop + it.clientHeight < it.scrollHeight - 4;
     isAtEnd.current = !isMore;
-    it.style.setProperty("--fu", `${!isCommand && it.scrollTop > 1 ? length : 0}px`);
+    it.style.setProperty("--fu", `${(!isCommand || followsEnd) && it.scrollTop > 1 ? length : 0}px`);
     it.style.setProperty("--fd", `${isMore ? length : 0}px`);
     it.parentElement!.toggleAttribute("data-more", isMore);
     if (!knob.current) return;
