@@ -95,6 +95,17 @@ describe("what a message has attached", () => {
     expect(it.own.loadOf(it.text).expand).toEqual([{ start: 14, end: 24 }]);
   });
 
+  it("says where its skills are, but for one that was pasted or is in the name of a file", () => {
+    const it = draft();
+    it.type('grün /a, @x.rs "/b" /b and @"y /a z"');
+    const skills = it.own.skillsIn(it.text, (name) => name === "a" || name === "b");
+    expect(it.own.loadOf(it.text, skills).expand).toEqual([{ start: 6, end: 8 }, { start: 10, end: 15 }, { start: 21, end: 23 }, { start: 28, end: 37 }]);
+    it.type("use ");
+    it.type("use /a ", "pasted");
+    it.type("use /a and /b");
+    expect(it.own.skillsIn(it.text, () => true).map((one) => one.name)).toEqual(["b"]);
+  });
+
   it("does not take what was pasted for a name, also after undoing", async () => {
     const it = draft();
     it.type("read ");

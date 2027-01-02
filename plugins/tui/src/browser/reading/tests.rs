@@ -135,10 +135,10 @@ fn the_page_moves_by_lines_and_pages_and_stops_at_its_ends() {
         (KeyCode::Down, 1),
         (KeyCode::Char('j'), 2),
         (KeyCode::Char('k'), 1),
-        (KeyCode::Char(' '), 10),
+        (KeyCode::Char(' '), 12),
         (KeyCode::Home, 0),
-        (KeyCode::PageDown, 9),
-        (KeyCode::Char('x'), 9),
+        (KeyCode::PageDown, 11),
+        (KeyCode::Char('x'), 11),
     ];
     for (code, place) in steps {
         press(&reading, code);
@@ -146,7 +146,7 @@ fn the_page_moves_by_lines_and_pages_and_stops_at_its_ends() {
     }
     let held = KeyEvent::new(KeyCode::Down, KeyModifiers::ALT);
     reading.key(&Keymap::default(), &held);
-    assert_eq!(at(), 9, "a key that is held with another is not a step");
+    assert_eq!(at(), 11, "a key that is held with another is not a step");
     press(&reading, KeyCode::End);
     assert_eq!(at(), reading.furthest.get());
     assert!(!reading.scroll_by(true, 1));
@@ -156,7 +156,7 @@ fn the_page_moves_by_lines_and_pages_and_stops_at_its_ends() {
 /// A window that shows nothing of it does not count as having shown it.
 #[test]
 fn a_window_too_small_for_it_reads_nothing() {
-    for (width, height) in [(WIDTH, 6), (11, 24)] {
+    for (width, height) in [(WIDTH, 4), (11, 24)] {
         let reading = page(1);
         let rows = screen(&reading, width, height).join("\n");
         assert!(rows.contains("Make the"), "{rows}");

@@ -65,14 +65,7 @@ impl Desk {
         terminal
             .draw(|frame| {
                 let (area, palette) = (frame.area(), palette());
-                draw(
-                    frame,
-                    area,
-                    &self.question,
-                    "Permissions",
-                    self.near,
-                    &palette,
-                );
+                draw(frame, area, &self.question, self.near, &palette);
             })
             .expect("the frame renders");
         let buffer = terminal.backend().buffer();

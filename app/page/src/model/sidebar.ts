@@ -18,6 +18,10 @@ export const STATES: Record<State, string> = {
 /** Where a session was started, or goes on. */
 export type From = "app" | "terminal" | "automation";
 
+/** The pages that the owner can pin to the bottom of the sidebar, in the order that they have there and in its menu. */
+export const FOOT = ["automations", "workflows", "memory", "reflection", "usage"] as const;
+export type FootPage = (typeof FOOT)[number];
+
 /** How the owner has the sidebar. It belongs to the app, not to Servo. */
 export interface View {
   group: "workspace" | "status" | "none";
@@ -137,16 +141,25 @@ export function listsOf(
   now: Known & {
     whole: Set<string>;
     view?: View;
+    /** What is typed into the search of the sidebar. */
+    sought?: string;
     /** The sessions that waited when the pointer came. No other row goes there or leaves. */
     held?: Set<string> | undefined;
   },
 ): Lists {
   const view = now.view ?? VIEW;
+  const words = wordsOf(now.sought ?? "");
+  const callOf = (root: string) => (root === CHATS ? CHATS_SPACE : workspaces.find((it) => it.root === root))?.name ?? nameOf(root);
+  const names = (...all: string[]) => {
+    const text = all.join(" ").toLowerCase();
+    return words.every((it) => text.includes(it));
+  };
   const byRoot = new Map<string, Item[]>([[CHATS, []]]);
   for (const it of workspaces) byRoot.set(it.root, []);
   for (const row of rows) {
     if (isAgent(row) || (row.archived && !view.archived)) continue;
     const item = itemOf(row, now);
+    if (words.length && !names(item.name, callOf(item.root))) continue;
     const all = byRoot.get(item.root);
     if (all) all.push(item);
     else byRoot.set(item.root, [item]);
@@ -175,10 +188,11 @@ export function listsOf(
     if (!isChats) others.push(...rest);
     const known: Servo.Workspace | undefined = isChats ? CHATS_SPACE : workspaces.find((it) => it.root === root);
     const group: Group = {
-      root, name: known?.name ?? nameOf(root), icon: known?.icon ?? null,
+      root, name: callOf(root), icon: known?.icon ?? null,
       color: known?.color ?? null, isMissing: known?.missing ?? false,
       ...(isChats || view.group === "workspace" ? cut(rest, root, SHOWN) : { items: [], more: 0 }),
-      waiting: all.filter((it) => waits(it) && it.mark === "needsYou").length, isOff: isFiltered(view) && !rest.length,
+      waiting: all.filter((it) => waits(it) && it.mark === "needsYou").length, 
+      isOff: !rest.length && (words.length ? isFiltered(view) || !names(callOf(root)) : isFiltered(view)),
     };
     return { group, used: all.reduce((latest, it) => Math.max(latest, it.used), -Infinity) };
   });
@@ -195,6 +209,9 @@ export function listsOf(
     : RANK.map((state) => section(state, STATES[state], others.filter((it) => it.state === state))).filter((it) => it.items.length);
   return { waiting, pinned: pinned.sort(order), chats, groups: groups.map((it) => it.group), sections };
 }
+
+/** The words that are looked for. Each has to be in the name of a session or of its project. */
+export const wordsOf = (text: string) => text.toLowerCase().split(/\s+/).filter(Boolean);
 
 /** An agent's session is part of the one that started it. */
 export const isAgent = (row: Servo.SessionRow) => row.parent_id != null || !!row.depth;
@@ -275,6 +292,8 @@ export interface Own {
   closed: string[];
   /** How the sidebar is grouped, ordered, and filtered. */
   view?: Partial<View>;
+  /** The pages that have a row at the bottom of the sidebar. The others are in the menu there. */
+  foot?: FootPage[];
   /** The folder that the last new project went into. */
   projects?: string;
   /** Whether the owner began a chat, so that there is something to show without any project. */

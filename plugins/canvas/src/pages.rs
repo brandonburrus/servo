@@ -298,6 +298,10 @@ leaves it out. Use JavaScript to make the page interactive. Read `canvas style -
 first page: it has the classes, icons, and colors, and how to get diagrams and charts from Mermaid.
 Plugins can have canvases too, which `canvas ls` lists, and you use them with `open` and `do`.
 
+The side panel is often as narrow as a phone, 320 to 400 pixels, and the user can widen it. Make
+every page work at both: one column that becomes more where there is room, no fixed widths, and
+what has to be wide scrolls inside its own block, never the page.
+
 ",
         exit_codes!()
     );
@@ -356,6 +360,10 @@ Mermaid: <pre class=\"mermaid\">flowchart LR ...</pre> is drawn for you, in the 
 without a script, and so are its charts (pie, xychart-beta, gantt, quadrantChart). It is drawn again
 when a script changes its text. Use it for diagrams and simple charts, and SVG of your own where the
 user should point at values.
+
+On a narrow page, pre, tables, pictures, and diagrams shrink or scroll by themselves, and grid and
+bar wrap. In a layout of your own, use grid-template-columns: repeat(auto-fit, minmax(min(200px,
+100%), 1fr)), or minmax(0, 1fr) for one column, so that it does not grow with what is in it.
 
 ",
         exit_codes!()

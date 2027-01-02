@@ -4,6 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::ahead::Followed;
 use crate::caches::Caches;
+use crate::passages::Passages;
 use servo_agent_plugin_sdk::{
     AUTOMATIONS_CHECKS, BIN_DIR, CACHE_DIR, CHATS_DIR, CONFIG_FILE, CURSOR_MCP_FILE, Error,
     ExecutorContext, GIT_STEERS, HOME_PROTECTED, HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX,
@@ -25,6 +26,11 @@ pub(crate) struct Layout {
     pub(crate) readable_locks: Vec<String>,
     /// The folder of `ssh`, unless the owner closed all of it.
     pub(crate) ssh: Option<PathBuf>,
+    /// The sockets outside that commands can connect to.
+    pub(crate) passages: Passages,
+    /// The project that is only read, where the shell of macOS still has to make a file for each
+    /// here-document.
+    pub(crate) here_documents: Option<PathBuf>,
     /// What package managers can write.
     pub(crate) caches: Caches,
     pub(crate) read_deny: Vec<PathBuf>,
@@ -756,6 +762,8 @@ impl Layout {
             (&workspace, own_session.as_ref(), servo_home.as_ref()),
             &writable,
         );
+        let here_documents = context.read_only.then(|| workspace.clone());
+        let passages = Passages::new(context, &writable, &read_deny);
         let mut write_denied_patterns = git_write_patterns(&workspace);
         write_denied_patterns.extend(project_file_pattern(&workspace));
         let own_locks: Vec<PathBuf> = own_session
@@ -779,6 +787,8 @@ impl Layout {
             readable,
             readable_locks,
             ssh,
+            passages,
+            here_documents,
             caches,
             read_deny,
             own_session,

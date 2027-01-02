@@ -1,6 +1,6 @@
 ---
 title: Btw
-description: "The btw built-in plugin: /btw, a side question that is answered from the conversation and leaves only its cost in the log."
+description: "The btw built-in plugin: /btw, a side question that is answered from the conversation and stays out of it."
 order: 27
 ---
 
@@ -31,7 +31,8 @@ so a surface that cannot show it apart from the conversation prints it under the
 instead.
 
 The terminal holds the last question and its answer in memory, which is how
-`/btw` opens it again. The plugin keeps nothing.
+`/btw` opens it again. The plugin keeps nothing itself. The session saves each question and answer
+for [`/inspect`](/reference/slash-commands/inspect/).
 
 ## Settings
 

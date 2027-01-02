@@ -32,7 +32,7 @@ npm run release    # node scripts/release.mjs (see Versioning)
 | `videos.json` | The commit of the `doc-videos` branch to take the videos from, and their checksums |
 | `versions.json` | Single release manifest: current version, archived releases, crate publication state |
 | `src/lib/versioning.ts` | Pure version-routing, manifest validation, and version-switcher helpers |
-| `DESIGN.md` | Docs design system: palette, glass material, type, motion, components |
+| `DESIGN.md` | Docs design system: palette, contour lines, type, motion, components |
 | `PROSE.md` | Docs prose profile: guide and reference registers, readability rules, checklists |
 | `src/pages/` | `/`, `/docs/`, `/reference/`, `/v/[version]/...`, `/changelog/`, 404 |
 | `scripts/` | Archive/release tooling, site verification, and Node tests |

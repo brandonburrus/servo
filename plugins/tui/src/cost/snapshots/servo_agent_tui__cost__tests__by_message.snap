@@ -4,8 +4,6 @@ expression: surface.wide()
 ---
  ~/src/shop
  ╭ Cost · $1.00 of $5.00 ─────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Cost › By message › Make every amount on the invoice cents                                                         │
- │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
  │ By agent  By message  By model                                                                                     │
  │                                                                                                                    │
  │ ≡ Whole session                        $1.00 │ Make every amount on the invoice cents                      $0.6000 │
@@ -25,6 +23,8 @@ expression: surface.wide()
  │                                              │ $0.4200    This session only  3 requests, 3 reviews                 │
  │                                              │ $0.1200    money types  3 requests                                  │
  │                                              │ $0.0600    rounding  3 requests                                     │
+ │                                              │                                                                     │
+ │                                              │                                                                     │
  │                                              │                                                                     │
  │                                              │                                                                     │
  │                                              │                                                                     │

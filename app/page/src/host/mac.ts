@@ -21,6 +21,9 @@ export class MacHost extends TauriHost {
   drag(path: string) {
     void invoke("drag", { path }).catch(() => {});
   }
+  closeWindow() {
+    void invoke("close_window");
+  }
   notifying() {
     return invoke<Standing | null>("notifying");
   }
@@ -63,7 +66,7 @@ export class MacHost extends TauriHost {
   readonly panel: PanelHost = {
     tell: (said) => invoke<void>("pass_on", { said }).catch(() => {}),
     told: (heard) => void getCurrentWebviewWindow().listen("told", (it) => heard(it.payload)),
-    bar: (needs, isWorking) => void invoke("menu_bar", { needs, isWorking }),
+    bar: (needs, isWorking, hasBadge) => void invoke("menu_bar", { needs, isWorking, hasBadge }),
     opens: async (heard) => void (await getCurrentWebviewWindow().listen<Shows | null>("opens", (it) => heard(it.payload))),
     brings: (heard) => void getCurrentWebviewWindow().listen("brought", () => heard()),
     brought: () => invoke<Brought | null>("brought"),

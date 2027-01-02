@@ -3,7 +3,7 @@ source: plugins/tui/src/view/tests.rs
 expression: "drawn_at(&reading(&blocks, &status, &open), 80, 24)"
 ---
  ~/src/servo ⤷ agents/tui-visual-design
- ╭ Session · 3 messages · msg_2  ↑↓ scroll   PgUp/PgDn page   Esc back ───────╮
+ ╭ Session · 3 messages › msg_2  ↑↓ scroll   PgUp/PgDn page   Esc back ───────╮
  │ seq 6 model.response                                                       │
  │ {"seq":6,"type":"model.response","text":"Running the tests"}               │
  │                                                                            │

@@ -297,7 +297,7 @@ fn a_row_opens_to_its_detail_and_esc_goes_back_before_it_closes() {
     press(&mut pager, KeyCode::Down);
     press(&mut pager, KeyCode::Enter);
     assert_eq!(pager.mode(), Mode::Detail);
-    assert_eq!(pager.heading(), "Messages · msg_2");
+    assert_eq!(pager.heading(), "Messages › msg_2");
     let drawn = frame(&pager, 80, 24);
     assert!(drawn[1].contains("record 2"), "{drawn:?}");
     assert_eq!(press(&mut pager, KeyCode::Esc), Control::Stay);
@@ -477,7 +477,7 @@ fn a_detail_that_is_still_read_can_be_left() {
         panic!("the row opens");
     };
     assert_eq!(pager.mode(), Mode::Detail);
-    assert_eq!(pager.heading(), "Messages · msg_1");
+    assert_eq!(pager.heading(), "Messages › msg_1");
     assert!(!frame(&pager, 80, 24).join("\n").contains("record"));
     assert_eq!(press(&mut pager, KeyCode::PageDown), Control::Stay);
     assert_eq!(press(&mut pager, KeyCode::Esc), Control::Stay);

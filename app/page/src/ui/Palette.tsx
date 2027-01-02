@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Palette as Model } from "../model/palette";
 import type { Place } from "../model/place";
@@ -40,7 +41,8 @@ function Field({ palette, close, place }: { palette: Model; close: () => void; p
   }, [at?.id]);
   const take = (hit = at) => {
     if (!hit) return;
-    close();
+    // What it does can look for what has the keyboard, which is not this any more.
+    flushSync(close);
     hit.go();
   };
   return (

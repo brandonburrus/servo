@@ -37,7 +37,8 @@ export function svgOf({ root, width, height }: Drawing, id: string): string {
     if (typeof it === "string") return escaped(it);
     const attributes: Record<string, string> = { ...it.attributes, ...(it === root ? { width: `${width}`, height: `${height}`, role: "img" } : {}) };
     const all = Object.entries(attributes).map(([name, value]) => ` ${name}="${name === "id" ? id + escaped(value) : own(value)}"`).join("");
-    const style = Object.entries(it.style).map(([name, value]) => `${name}:${own(value)}`).join(";");
+    // Its styles shrink it from there where its place is narrow.
+    const style = Object.entries({ ...it.style, ...(it === root ? { "--w": `${width}px` } : {}) }).map(([name, value]) => `${name}:${own(value)}`).join(";");
     return `<${it.name}${all}${style && ` style="${style}"`}>${it.inside.map(draw).join("")}</${it.name}>`;
   };
   return draw(root);

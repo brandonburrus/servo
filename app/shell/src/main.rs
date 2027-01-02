@@ -105,6 +105,8 @@ fn main() {
             mac::browser::browser_close,
             #[cfg(target_os = "macos")]
             mac::browser::browser_take,
+            #[cfg(target_os = "macos")]
+            mac::window::close_window,
             #[cfg(target_os = "linux")]
             linux::window::window_press,
             #[cfg(target_os = "linux")]

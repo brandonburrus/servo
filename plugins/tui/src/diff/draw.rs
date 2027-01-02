@@ -18,9 +18,10 @@ use crate::clicks::Zone;
 use crate::list::{self, cells, fit};
 use crate::palette_style::PaletteStyle;
 use crate::panes::{
-    Around, BESIDE, DOT, LIST, ROOMY, asked, cleared, counted, left_edge, news, row_of, trail,
+    self, Around, BESIDE, DOT, LIST, ROOMY, asked, cleared, counted, left_edge, news, row_of,
 };
 use crate::picker;
+use crate::trail::{self, EDGES, Part, Trail};
 
 /// The cells of a column of line counts.
 const COUNT: usize = 6;
@@ -41,8 +42,9 @@ pub(crate) fn draw(
     let width = area.width as usize;
     let inner = width - 2;
     let edge = palette.style(Role::Dim);
-    let mut drawn = vec![title(width, screen, around, palette)];
     screen.clicks.clear();
+    let (path, is_named) = path(screen, width - EDGES, palette);
+    let mut drawn = vec![title(area, &path, screen, around, palette)];
     // Where a row between the edges goes that starts `x` cells in and has `width`.
     let at = |row: usize, x: usize, width: usize| Rect {
         x: area.x + 1 + x as u16,
@@ -74,7 +76,7 @@ pub(crate) fn draw(
     let range = match screen.open {
         Some(line) => {
             screen.split.set(0);
-            let (rows, range) = opened(screen, line, inner, room, palette);
+            let (rows, range) = opened(screen, (line, is_named), inner, room, palette);
             for row in rows {
                 full(&mut drawn, row);
             }
@@ -117,36 +119,35 @@ pub(crate) fn draw(
     frame.render_widget(Paragraph::new(drawn), area);
 }
 
-/// The top edge: how much changed.
-fn title(width: usize, screen: &Screen, around: &Around<'_>, palette: &Palette) -> Line<'static> {
+/// The top edge: where the person is, and how much changed there.
+fn title(
+    area: Rect,
+    path: &Trail,
+    screen: &Screen,
+    around: &Around<'_>,
+    palette: &Palette,
+) -> Line<'static> {
     let dim = palette.style(Role::Dim);
-    let mut spans = vec![
-        Span::raw(" "),
-        Span::styled("Diff", palette.style(Role::Prose)),
-    ];
-    if let Some(set) = screen.level.files() {
+    let mut facts = Vec::new();
+    // An open file says what changed in it over its lines.
+    let listed = screen.open.is_none();
+    if let Some(set) = screen.level.files().filter(|_| listed) {
         let files = screen.files();
         let all = counted(set.files.len(), "file", "files");
         let said = match screen.find.is_empty() {
             true => all,
             false => format!("{} of {all}", files.len()),
         };
-        spans.push(Span::styled(format!("{DOT}{said}"), dim));
+        facts.push(Span::styled(format!("{DOT}{said}"), dim));
         let totals = totals(sum(files.iter().map(|(_, file)| *file)), palette);
         if !totals.is_empty() {
-            spans.push(Span::styled(DOT, dim));
-            spans.extend(totals);
+            facts.push(Span::styled(DOT, dim));
+            facts.extend(totals);
         }
     }
     if around.running && screen.outer.is_none() && screen.level.view == ChangeView::Turn {
-        spans.push(Span::styled(DOT, dim));
-        spans.push(Span::styled("still running", palette.style(Role::Accent)));
-    }
-    spans.push(Span::raw(" "));
-    let used: usize = spans.iter().map(Span::width).sum();
-    if used + 2 > width {
-        spans.truncate(2);
-        spans.push(Span::raw(" "));
+        facts.push(Span::styled(DOT, dim));
+        facts.push(Span::styled("still running", palette.style(Role::Accent)));
     }
     let unsent = match screen.comments.len() {
         0 => Vec::new(),
@@ -156,39 +157,35 @@ fn title(width: usize, screen: &Screen, around: &Around<'_>, palette: &Palette) 
             vec![Span::styled(said, palette.style(Role::Steer))]
         }
     };
-    let held: usize = spans.iter().chain(&unsent).map(Span::width).sum();
-    let unsent = match held + 4 > width {
-        true => Vec::new(),
-        false => unsent,
-    };
-    picker::seam('╭', '╮', spans, unsent, width, palette)
+    panes::top(area, path, facts, unsent, &screen.clicks, palette)
 }
 
-/// Where the person is, from the session down to the change under the cursor.
-fn crumbs(screen: &Screen, room: usize, palette: &Palette) -> Drawn {
-    let mut parts = vec!["Diff".to_owned()];
-    parts.push(match &screen.level.agent {
-        Some(agent) => format!("Agent {agent}"),
-        None => tab(&screen.level.view).to_owned(),
-    });
-    let mut path = None;
-    if let Some((_, file)) = screen.file() {
-        path = Some(parts.len());
-        parts.push(spelled(&file.path));
-        if let (Some(line), Some(lines)) = (screen.open, screen.lines()) {
+/// The path to where the person is, down to the change under the cursor of an open file. The
+/// views have a row of their own while the list is there. Says whether an open file is named
+/// in full.
+fn path(screen: &Screen, room: usize, palette: &Palette) -> (Trail, bool) {
+    let mut is_named = false;
+    let mut parts = vec![Part::new("Diff")];
+    let view = match &screen.level.agent {
+        Some(agent) => Some(format!("Agent {agent}")),
+        None => screen.open.map(|_| tab(&screen.level.view).to_owned()),
+    };
+    parts.extend(view.map(Part::new));
+    if let (Some(line), Some((_, file))) = (screen.open, screen.file()) {
+        let change = screen.lines().and_then(|lines| {
             let at = lines.changes.partition_point(|start| *start <= line);
-            if at > 0 {
-                parts.push(format!("change {at} of {}", lines.changes.len()));
-            }
-        }
+            (at > 0).then(|| format!("change {at} of {}", lines.changes.len()))
+        });
+        let others = parts.iter().map(|part| &part.text).chain(&change);
+        let used: usize = others.map(|part| cells(part) + 3).sum();
+        // The path is what can be long, and both its ends say something.
+        let path = spelled(&file.path);
+        let kept = list::mid(&path, room.saturating_sub(used).max(1));
+        is_named = kept == path;
+        parts.push(Part::new(kept));
+        parts.extend(change.map(Part::new));
     }
-    // The path is what can be long, and both its ends say something.
-    let used: usize = parts.iter().map(|part| cells(part) + 3).sum::<usize>() - 3;
-    if let Some(path) = path.filter(|_| used > room) {
-        let kept = cells(&parts[path]).saturating_sub(used - room);
-        parts[path] = list::mid(&parts[path], kept);
-    }
-    trail(parts, palette)
+    (trail::trail(parts, room, palette), is_named)
 }
 
 /// The rows over the files: where the person is, what they should know, and the views.
@@ -199,11 +196,8 @@ fn head(
     roomy: bool,
     palette: &Palette,
 ) -> Vec<Drawn> {
-    let (dim, faint) = (palette.style(Role::Dim), palette.style(Role::Faint));
-    let mut rows = vec![crumbs(screen, room, palette)];
-    if roomy {
-        rows.push(Drawn::plain(vec![Span::styled("─".repeat(room), faint)]));
-    }
+    let dim = palette.style(Role::Dim);
+    let mut rows = Vec::new();
     if let Some(asks) = around.asks {
         rows.push(asked(asks, room, palette));
     }
@@ -456,7 +450,7 @@ fn beside(screen: &Screen, width: usize, room: usize, palette: &Palette) -> Vec<
     let Some((index, file)) = screen.file() else {
         return Vec::new();
     };
-    let mut rows = file_head(file, &screen.zone, inner, palette);
+    let mut rows = file_head(file, false, &screen.zone, inner, palette);
     let left = room.saturating_sub(rows.len());
     screen.room_beside.set(left);
     match body(screen, index, file, inner, palette) {
@@ -541,8 +535,15 @@ fn ago(ms: u64) -> String {
     }
 }
 
-/// What a file is and what changed it, over its lines.
-fn file_head(file: &ChangedFile, zone: &TimeZone, width: usize, palette: &Palette) -> Vec<Drawn> {
+/// What a file is and what changed it, over its lines. Its path is left out where it `is_named`
+/// already.
+fn file_head(
+    file: &ChangedFile,
+    is_named: bool,
+    zone: &TimeZone,
+    width: usize,
+    palette: &Palette,
+) -> Vec<Drawn> {
     let (dim, faint) = (palette.style(Role::Dim), palette.style(Role::Faint));
     let mut facts = Vec::new();
     let totals = totals(file.counts.unwrap_or_default(), palette);
@@ -557,19 +558,29 @@ fn file_head(file: &ChangedFile, zone: &TimeZone, width: usize, palette: &Palett
         _ => None,
     };
     let held: usize = facts.iter().map(Span::width).sum();
-    let mut spans = vec![Span::styled(
-        list::mid(&spelled(&file.path), width.saturating_sub(held)),
-        bold(palette.style(Role::Prose)),
-    )];
-    spans.extend(facts);
+    let mut spans = Vec::new();
+    if !is_named {
+        spans.push(Span::styled(
+            list::mid(&spelled(&file.path), width.saturating_sub(held)),
+            bold(palette.style(Role::Prose)),
+        ));
+    }
+    // What comes first needs no space before it.
+    spans.extend(facts.into_iter().skip(usize::from(is_named)));
     let used: usize = spans.iter().map(Span::width).sum();
     if let Some(kind) = kind.filter(|_| used + 8 < width) {
         spans.push(Span::styled(
-            format!("  {}", list::mid(&kind, width - used - 2)),
+            match used {
+                0 => list::mid(&kind, width),
+                used => format!("  {}", list::mid(&kind, width - used - 2)),
+            },
             dim,
         ));
     }
-    let mut rows = vec![Drawn::plain(spans)];
+    let mut rows = Vec::new();
+    if !spans.is_empty() {
+        rows.push(Drawn::plain(spans));
+    }
     if let Some(causes) = &file.causes {
         rows.extend(changed_by(causes, zone, width, palette));
     }
@@ -663,7 +674,7 @@ fn body<'a>(
 /// The open file over the whole screen, with the cursor on `line`.
 fn opened(
     screen: &Screen,
-    line: usize,
+    (line, is_named): (usize, bool),
     width: usize,
     room: usize,
     palette: &Palette,
@@ -674,7 +685,7 @@ fn opened(
         rows.resize_with(room, Drawn::blank);
         return (rows, None);
     };
-    let mut rows = file_head(file, &screen.zone, inner, palette);
+    let mut rows = file_head(file, is_named, &screen.zone, inner, palette);
     rows.truncate(room);
     let left = room - rows.len();
     let mut range = None;

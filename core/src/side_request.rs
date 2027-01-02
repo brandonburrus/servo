@@ -14,7 +14,8 @@ use futures::stream::BoxStream;
 use serde_json::Value;
 use servo_agent_plugin_sdk::{
     CacheTtl, Error, FinishReason, Media, Message, ModelDelta, ModelRef, ModelRequest, Provider,
-    ReplyEnd, ReqId, Result, SummarizerReply, SummarizerRequest, Usage, estimate_tokens,
+    REVIEW_PURPOSE, ReplyEnd, ReqId, Result, SummarizerReply, SummarizerRequest, Usage,
+    estimate_tokens,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -22,6 +23,7 @@ use crate::aside::AsideSeed;
 use crate::backup::{NO_PRICE, no_backup_worked, too_small};
 use crate::config::ReasoningProfile;
 use crate::metering::{Answered, Meter, Sending, Try, side_id};
+use crate::own_text::OwnText;
 use crate::permissions::plain_error;
 use crate::plugins::RedactionBoundary;
 use crate::provider::bounded_reply;
@@ -45,6 +47,8 @@ pub(crate) struct Said {
     pub(crate) usage: Usage,
     /// How long the provider was asked to keep what the request wrote to its cache.
     pub(crate) cache_ttl: Option<CacheTtl>,
+    /// What was asked, when whoever records this keeps it.
+    pub(crate) asked: Option<OwnText>,
 }
 
 /// On whose account a request goes, and what for.
@@ -61,13 +65,19 @@ impl Account<'_> {
     }
 
     /// Follow a request of `bytes` that is about to go out.
-    pub(crate) fn follow(&self, bytes: usize, cache_ttl: Option<CacheTtl>) -> Try {
+    pub(crate) fn follow(
+        &self,
+        bytes: usize,
+        cache_ttl: Option<CacheTtl>,
+        text: Option<OwnText>,
+    ) -> Try {
         self.meter.follow(Sending {
             req_id: side_id(),
             purpose: Some(self.purpose.to_owned()),
             model: self.model(),
             cache_ttl,
             bytes,
+            text,
         })
     }
 
@@ -82,6 +92,10 @@ impl Account<'_> {
             usage: said.usage,
             cache_ttl: said.cache_ttl,
             latency_ms: started.elapsed().as_millis() as u64,
+            text: said
+                .asked
+                .clone()
+                .map(|asked| asked.answered(said.text.as_str())),
         });
         req_id
     }
@@ -113,12 +127,19 @@ pub(crate) async fn send(
     provider.prepare().await?;
     let wire = provider.encode(request)?;
     let cache_ttl = request.cache_ttl.filter(|_| request.cache_markers);
-    let sent = account.follow(wire.body.len(), cache_ttl);
+    // A review that was answered is kept by whoever asked it, with its questions apart.
+    let text = OwnText::of(request);
+    let asked = (account.purpose != REVIEW_PURPOSE).then(|| text.clone());
+    let sent = account.follow(wire.body.len(), cache_ttl, Some(text));
     let reply = read(provider.send(wire, cancel.clone()), &sent).await;
     match reply {
         Ok(said) => {
             sent.finished();
-            Ok(Said { cache_ttl, ..said })
+            Ok(Said {
+                cache_ttl,
+                asked,
+                ..said
+            })
         }
         Err(error) => {
             sent.failed(&error);

@@ -220,13 +220,13 @@ function DockedPage({ views, host, facts, isFront, isShown, isThere, fills }: {
 }
 
 /** What a view wants to load from elsewhere. Nothing of it is loaded until the owner says so. */
-export function SitesCard({ views }: { views: McpViews }) {
+export function SitesCard({ views, write }: { views: McpViews; write: () => void }) {
   const { asks } = useStore(views);
   if (!asks) return null;
   const { title, why, sites } = asks;
   return (
-    <section className="glass ask mva" aria-label="A view asks">
-      <h2>{title}</h2>
+    <section className="glass ask mva" aria-label="A view asks" tabIndex={-1}>
+      <div className="qtop"><h2>{title}</h2><span><button type="button" className="tx" title="Write a message first, and answer after it" onClick={write}>Write a message</button></span></div>
       <p>{why}</p>
       <div className="paper cva">{sites.map((it) => <div key={it}>{it}</div>)}</div>
       <div className="askb">

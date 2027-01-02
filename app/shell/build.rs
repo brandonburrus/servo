@@ -51,6 +51,7 @@ fn main() {
             "browser_close",
             "browser_take",
             "window_press",
+            "close_window",
             "update_found",
             "update_install",
             "start_again",

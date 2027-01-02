@@ -2840,8 +2840,17 @@ export interface DefinedAgent {
 export interface DefinedAgents {
   /** By name. Of two with one name, only the one that is used. */
   agents: DefinedAgent[];
+  /** The other programs that can be agents there. */
+  programs?: DefinedProgram[];
   /** The files that could not be read. */
   warnings?: Warning[];
+}
+
+/** A program of the owner that is started as an agent is, by its name. */
+export interface DefinedProgram {
+  /** What a list says of it. */
+  description: string;
+  name: AgentProgram;
 }
 
 /** What a `SKILL.md` says, but for its instructions. */

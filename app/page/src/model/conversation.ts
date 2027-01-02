@@ -5,7 +5,7 @@ import { type Mark, Marks, joined, isOfPage, loadFor, readBeside, split } from "
 import { type Attached, Attachments, FROM_GITHUB, type Given, type Remark } from "./attach";
 import { isSilent } from "./attention";
 import { Branches } from "./branches";
-import { type Ask, type Choice, type Question, type Rule, type Step, answerWith, askOf, widgetIn } from "./ask";
+import { type Ask, type Choice, type Question, type Rule, type Step, answerWith, askOf, refusedWith, widgetIn } from "./ask";
 import { toldIn } from "./told";
 import { type Steps, answered, begun, inWords, wordsIn } from "./steps";
 import { Canvases } from "./canvases";
@@ -21,8 +21,9 @@ import { ASKED, type Request, type ToFix, keyOf, readBack, written } from "./fix
 import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
 import { Jobs } from "./jobs";
-import { type Mention, type Said, saidIn } from "./mention";
-import type { How } from "./names";
+import { type Mention, type Said, calledAs, saidIn } from "./mention";
+import { ofKind } from "./commands";
+import { type How, type Skill, skillsOf } from "./names";
 import { type Named, namedOf } from "./mentions";
 import { fitting } from "./offers";
 import { FullOutput } from "./output";
@@ -76,6 +77,8 @@ interface Letter {
   own?: Attachments;
   way: Way;
   attached: Attachments;
+  /** The owner typed its text, so Servo loads the skills that it names. */
+  isTyped: boolean;
   /** What the owner marked on a page for it. The text says what they said about each. */
   marks: Mark[];
   /** What views of MCP servers want the model to know with it. */
@@ -110,6 +113,9 @@ export const canvasTab = (name: string): Tab => `${CANVAS}${name}`;
 export const canvasOf = (tab: Tab | null): string | null => (tab?.startsWith(CANVAS) ? tab.slice(CANVAS.length) : null);
 export const widgetOf = (tab: Tab | null): string | null => (tab?.startsWith(WIDGET) ? tab.slice(WIDGET.length) : null);
 
+/** What takes the place of the message field: a question or a permission by its order, what Servo needs before it opens the session, or a view that asks. */
+export type CardKey = number | "need" | "sites";
+
 /** One session as the app shows it, or one that has not begun. */
 export class Conversation extends Store {
   session: string | null = null;
@@ -130,13 +136,18 @@ export class Conversation extends Store {
   asks: Ask[] = [];
   /** The questions that the model goes on without, and that are closed. */
   waitsLater: Ask[] = [];
-  /** The one of those that is open, with the message that was in the field before it. */
-  private opened: { id: Servo.QuestionId; draft: string } | null = null;
+  /** The one of those that is open. */
+  private opened: Servo.QuestionId | null = null;
   /** Those that the owner closed, the last one last. They wait behind the others. */
   private closed: Servo.QuestionId[] = [];
-  /** How far the owner is in questions that have several steps, and what they typed to answer one that they closed. */
+  /** How far the owner is in questions that have several steps. */
   private steps = new Map<Servo.QuestionId, Steps>();
-  private typed = new Map<Servo.QuestionId, string>();
+  /** What the owner typed on the card of each, by its order. It is apart from the message in the field, which waits until the card is gone. */
+  private own = new Map<number, string>();
+  /** The card that is one line over the message field, and not in its place. */
+  private folded: CardKey | null = null;
+  /** Whether the owner is in the middle of a message, which a card that comes then does not take away. */
+  isWriting: (() => boolean) | null = null;
   /** The plan that is written, waits, or is worked on. */
   plan: Servo.PlanFacts | null = null;
   /** One that was completed while it was in view. It stays there until the owner closes it. */
@@ -507,10 +518,19 @@ export class Conversation extends Store {
   get isBusy() {
     return this.isWorking || this.asks.length > 0 || this.sending.length > 0 || this.jobs.count > 0;
   }
-  /** The question that the field answers. */
-  get answering(): Question | null {
-    const question = this.asks[0] && this.questionIn(this.asks[0]);
-    return question?.takesWords ? question : null;
+  /** Whether the card `key` is in the place of the message field. */
+  isInPlace(key: CardKey): boolean {
+    return this.folded !== key;
+  }
+  /** Make the card `key` one line, so that the owner can write a message, or open it again with `null`. */
+  folds(key: CardKey | null) {
+    if (this.folded === key) return;
+    this.folded = key;
+    this.changed();
+  }
+  /** The card `key` is new, and is one line while the owner writes. */
+  stacks(key: CardKey) {
+    this.folds(this.isWriting?.() ? key : null);
   }
   get isNew() {
     return this.stage.is === "new";
@@ -816,28 +836,17 @@ export class Conversation extends Store {
   private sorts(all: Ask[]) {
     const idOf = (it: Ask) => it.question?.id;
     const has = (id: Servo.QuestionId) => all.some((it) => idOf(it) === id);
-    for (const kept of [this.steps, this.typed]) for (const id of kept.keys()) if (!has(id)) kept.delete(id);
+    for (const id of this.steps.keys()) if (!has(id)) this.steps.delete(id);
+    for (const order of this.own.keys()) if (!all.some((it) => it.order === order)) this.own.delete(order);
     this.closed = this.closed.filter(has);
-    for (const it of all) {
-      // A message that was being typed as it came is no answer to it.
-      if (it.steps && !it.isLater && !this.steps.has(idOf(it)!)) this.steps.set(idOf(it)!, { ...begun(it.steps), aside: this.draft.trim() });
-    }
-    const { opened } = this;
-    if (opened && !has(opened.id)) this.takesBack();
+    if (this.opened && !has(this.opened)) this.opened = null;
     const rank = (it: Ask) => this.closed.indexOf(idOf(it)!);
-    const isOpen = (it: Ask) => idOf(it) === this.opened?.id;
+    const isOpen = (it: Ask) => !!this.opened && idOf(it) === this.opened;
     const asks = [...all.filter((it) => !it.isLater), ...all.filter((it) => it.isLater && isOpen(it))];
     const later = all.filter((it) => it.isLater && !isOpen(it)).sort((a, b) => rank(a) - rank(b));
+    if (asks[0] && !asks[0].isLater && asks[0].order !== this.asks[0]?.order) this.stacks(asks[0].order);
     if (JSON.stringify(asks) !== JSON.stringify(this.asks)) this.asks = asks;
     if (JSON.stringify(later) !== JSON.stringify(this.waitsLater)) this.waitsLater = later;
-  }
-
-  /** Put the message back that was in the field before a question was opened. */
-  private takesBack() {
-    const draft = this.opened?.draft;
-    this.opened = null;
-    // With what was typed since, which may be an answer that did not get there.
-    if (draft) this.write([draft, this.draft].filter(Boolean).join("\n\n"), "undone");
   }
 
   private putOlder(blocks: Servo.Block[], hasMore: boolean) {
@@ -1010,6 +1019,7 @@ export class Conversation extends Store {
       );
       if ("needs" in opening) {
         if (this.isQuiet) throw new Problem("Servo needs an answer first", undefined, "needs");
+        this.stacks("need");
         this.stands({ is: "needs", need: opening.needs });
         throw new Problem("Servo needs an answer first", undefined, "needs");
       }
@@ -1176,6 +1186,11 @@ export class Conversation extends Store {
   private get folder(): string | null {
     return this.cwd || null;
   }
+  /** What the files here have to offer in a message, once they were read. */
+  get listed() {
+    return this.desk.listed.of(this.folder);
+  }
+  reads = () => this.desk.listed.read(this.folder);
   /** It was a chat, and goes on in the project at `root`. */
   becomes(root: string, cwd: string) {
     this.root = root;
@@ -1214,7 +1229,7 @@ export class Conversation extends Store {
     this.asks = [];
     this.waitsLater = [];
     this.reviews(undefined);
-    this.takesBack();
+    this.opened = null;
     this.queue = [];
     this.slash.drop();
     this.jobs.drop();
@@ -1726,8 +1741,7 @@ export class Conversation extends Store {
     // An agent is told words and nothing else.
     if (this.inside) return [];
     const all = this.attachments.of(this.draft);
-    // An answer is only words, so the files that it names are not read.
-    return this.answering ? all.filter((it) => it.is !== "text") : all;
+    return all;
   }
   /** Whether it has something that is nowhere else. */
   get holdsFiles() {
@@ -1784,7 +1798,8 @@ export class Conversation extends Store {
     this.pageMarks.drop(it);
   }
   /** Show what a message names in `Files`: the file, its lines, or the folder. */
-  opens({ path, lines, isFolder, name, held }: Mention) {
+  opens({ path, lines, isFolder, name, held, called }: Mention) {
+    if (called) return;
     const home = this.inside?.of ?? this;
     // Without a side panel a file opens in the owner's editor.
     if (home.isChat) {
@@ -1805,7 +1820,11 @@ export class Conversation extends Store {
   namedIn = (text: string): Said[] => {
     const marks = this.pageMarks.named(text);
     const names = this.attachments.named(text);
-    if (!marks.length) return names;
+    if (!this.inside && !isShell(text)) {
+      const { agents = [] } = this.listed ?? {};
+      names.push(...this.attachments.agentsIn(text, (name) => agents.some((it) => it.name === name)).map((it) => calledAs("agent", it, it.path)));
+      names.push(...this.skillsIn(this.attachments, text).filter((it) => !names.some((one) => one.from < it.to && one.to > it.from)).map((it) => calledAs("skill", it, it.name)));
+    }
     return [...names, ...marks.map((it): Said => ({ ...it, path: text.slice(it.from + 1, it.to), isMark: true }))].sort((a, b) => a.from - b.from);
   };
   /** Files are being read for the draft. */
@@ -1815,7 +1834,7 @@ export class Conversation extends Store {
 
   /** Whether files can go with what is in the field. */
   get takesFiles() {
-    return !this.inside && !this.answering && !isShell(this.draft);
+    return !this.inside && !isShell(this.draft);
   }
 
   /** The path of `file` in the folder that the session works in. Servo takes no file from elsewhere. */
@@ -1827,7 +1846,6 @@ export class Conversation extends Store {
   attach(given: Given[]) {
     if (!given.length) return;
     if (this.inside) return this.refuse(new Problem("A message to an agent can't carry files", "Write where a file is, and the agent reads it.", "warning"));
-    if (this.answering) return this.refuse(new Problem("An answer can't carry files", "Answer first, then send them in a message.", "warning"));
     if (isShell(this.draft)) return this.refuse(new Problem("A shell command can't carry files", "Run it first, then send them in a message.", "warning"));
     this.toField?.();
     const mine = this.attachments;
@@ -1872,13 +1890,13 @@ export class Conversation extends Store {
   async findNames(typed: string): Promise<Named> {
     const open = await this.complete({ kind: "file", typed });
     if (open) return namedOf(open);
-    const agents = this.server.ask("agents.list", { cwd: this.folder }).then((it) => it.agents, () => []);
+    const listed = this.listed ? null : this.reads();
     // The folder of a chat is empty when it begins.
     const { paths } = this.isChat ? { paths: [] } : await this.server.ask("files.find", { root: this.root, text: typed });
     const under = this.cwd === this.root ? "" : `${this.cwd.slice(this.root.length + 1)}/`;
     return {
       files: paths.filter((it) => it.startsWith(under) && it !== under).map((it) => it.slice(under.length)),
-      agents: fitting(await agents, typed, (it) => it.name).map((it) => ({ name: it.name, note: it.description })),
+      agents: (await listed, fitting(this.listed?.agents ?? [], typed, (it) => it.name)),
       isReading: false,
     };
   }
@@ -2155,16 +2173,27 @@ export class Conversation extends Store {
     this.browser?.giveAllBack();
     if (isShell(text)) return void this.shell(text.slice(1).trim());
     const command = COMMAND.exec(text)?.[0];
-    if (command) {
+    if (!command) return this.says(text, way, own);
+    // A command gets all that follows it, but several skills are a message that names them.
+    const goes = () => {
+      if (this.skillsIn(own, text).length > 1 && ofKind(this.knownCommands, command.slice(1)) === "Skill") return this.says(text, way, own);
       this.ofCommand = own;
-      return this.run(command.slice(1), text.slice(command.length));
-    }
+      this.run(command.slice(1), text.slice(command.length));
+    };
+    // Only an open session says which skills there are.
+    if (this.desk.saysAllFor(this) || skillsOf(text).length < 2) goes();
+    else void this.open().then(goes, goes);
+  }
+  private skillsIn = (own: Attachments, text: string): Skill[] => own.skillsIn(text, (name) => ofKind(this.knownCommands, name) === "Skill");
+
+  /** Send `text` as the owner's own words, with what they marked. */
+  private says(text: string, way: Way, own: Attachments) {
     const marks = this.pageMarks.take(text);
     this.browser?.marksWith(null);
     this.canvases.marksWith(null);
     // What Servo did there before is not about these.
     if (marks.length) for (const { tab } of this.browser?.leaves ?? []) if (tab) tab.did = "";
-    this.post(joined(text, marks), way, own, undefined, marks);
+    this.post(joined(text, marks), way, own, undefined, marks, undefined, true);
   }
   private isSent(text: string) {
     this.recall = null;
@@ -2188,7 +2217,7 @@ export class Conversation extends Store {
   }
 
   /** Send `text`. The conversation shows `line` until Servo shows it. */
-  private post(text: string, way: Way, own: Attachments, line?: string, marks: Mark[] = [], id = `tauri-${crypto.randomUUID()}`) {
+  private post(text: string, way: Way, own: Attachments, line?: string, marks: Mark[] = [], id = `tauri-${crypto.randomUUID()}`, isTyped = false) {
     if (!this.slash.said?.isWorking) this.slash.hush();
     this.sentCount += 1;
     const { session } = this.inside?.of ?? this;
@@ -2197,7 +2226,7 @@ export class Conversation extends Store {
     // after a crash is not there twice.
     const attached = line === undefined ? own : own.asArguments(text, line.replace(COMMAND, "").trim());
     const views = this.inside || this.requests.has(id) ? [] : this.mcpViews.taken();
-    const letter: Letter = { id, text, way, attached, marks, views, ...(line === undefined ? {} : { line, own }) };
+    const letter: Letter = { id, text, way, attached, isTyped, marks, views, ...(line === undefined ? {} : { line, own }) };
     this.outbox.push(letter);
     this.desk.sends(this, true);
     const waits = this.isWorking ? (way === "steer" ? "Now" : "Next") : this.sending.length ? "Next" : null;
@@ -2295,12 +2324,12 @@ export class Conversation extends Store {
   readonly pictures = new Pictures((asked) => this.server.ask("sessions.blob", { id: this.session!, ...asked }));
 
   /** Give Servo the files of a message. It takes them once, so each time that it is sent they go again. */
-  private async upload(handle: string, { id, text, attached, marks, views }: Letter) {
+  private async upload(handle: string, { id, text, attached, isTyped, marks, views }: Letter) {
     const request = this.requests.get(id);
     if (request) return { beside: [{ from: FROM_GITHUB, text: written(request).beside }] };
     await attached.look(text);
     if (this.handle !== handle) return null;
-    const { files, excerpts, expand, beside: printed } = attached.loadOf(text);
+    const { files, excerpts, expand, beside: printed } = attached.loadOf(text, isTyped ? this.skillsIn(attached, text) : []);
     const attachments: string[] = [];
     for (const it of files) {
       if (it.data === undefined) {
@@ -2462,22 +2491,29 @@ export class Conversation extends Store {
     }
   }
 
-  /** Answer in the owner's own words, which come back when Servo does not take them. */
-  replyWith(question: Question, text: string) {
-    if (!this.handle) return;
-    if (this.attached.length) {
-      return this.refuse(new Problem("An answer can't carry files", "Take them out, and send them in a message after the answer.", "warning"));
-    }
-    this.settles();
-    this.write("");
-    const reply = inWords(question, text);
-    const ask = this.asks[0];
-    if (ask?.steps) return this.go(ask, answered(this.stepsOf(ask), reply));
-    this.server.callIn(this.handle, "answer", { question_id: question.id, reply }, (it) => {
-      if (!(it instanceof Problem)) return;
-      this.write([text, this.draft].filter(Boolean).join("\n\n"));
-      this.fail(it);
-    });
+  /** Answer with the words that the owner typed on the card. */
+  replyWith(ask: Ask) {
+    const question = this.questionIn(ask);
+    const text = this.ownFor(ask).trim();
+    if (!question || !text) return;
+    const steps = ask.steps && this.stepsOf(ask);
+    const reply = inWords(question, text, steps?.replies[steps.at])!;
+    if (ask.steps) return this.go(ask, answered(this.stepsOf(ask), reply));
+    // The words are on the card until it goes, so they are still there when Servo did not get them.
+    this.give({ question_id: question.id, reply });
+  }
+  /** What the owner typed on the card of `ask`. */
+  ownFor(ask: Ask): string {
+    return this.own.get(ask.order) ?? "";
+  }
+  writesOwn(ask: Ask, text: string) {
+    this.own.set(ask.order, text);
+    this.changed();
+  }
+  /** Refuse `ask`, and tell the model what the owner typed on its card. */
+  refuses(ask: Ask) {
+    const no = ask.choices[0];
+    if (no) this.give(refusedWith(no, this.ownFor(ask)));
   }
 
   /** The question of `ask` that can be answered now: one of its steps, or none while their summary is there. */
@@ -2489,25 +2525,18 @@ export class Conversation extends Store {
   }
   private go(ask: Ask, to: Steps) {
     this.steps.set(ask.question!.id, to);
-    if (!this.draft.trim()) this.write(wordsIn(to.replies[to.at] ?? null) ?? "");
-    this.changed();
+    this.writesOwn(ask, wordsIn(to.replies[to.at] ?? null) ?? "");
   }
-  /** What is in the field to answer the step of `ask` in view, which a message from before it is not. */
-  wordsFor(ask: Ask): string {
-    const text = this.draft.trim();
-    return text === this.stepsOf(ask).aside ? "" : text;
-  }
-  /** Show the step `at` of `ask`. What is in the field answers the one that is left, and comes back into it there. */
+  /** Show the step `at` of `ask`. What is typed on the card answers the one that is left, and comes back there. */
   goes(ask: Ask, at: number) {
     const steps = this.stepsOf(ask);
     const { at: from, replies } = steps;
     const question = this.questionIn(ask);
     if (!question?.takesWords) return this.go(ask, { ...steps, at });
-    const text = this.wordsFor(ask);
+    const text = this.ownFor(ask).trim();
     const last = replies[from] ?? null;
     // Words that the owner took out are no answer any more.
-    const reply = text ? inWords(question, text) : wordsIn(last) === null ? last : null;
-    if (text) this.write("");
+    const reply = text && text !== wordsIn(last) ? inWords(question, text, last) : text || wordsIn(last) === null ? last : inWords(question, "", last);
     this.go(ask, { ...steps, at, replies: replies.map((it, n) => (n === from ? reply : it)) });
   }
   /** Give the answers to all the questions of `ask`. */
@@ -2517,35 +2546,31 @@ export class Conversation extends Store {
 
   /** Open a question that the model goes on without. */
   opensLater(ask: Ask) {
-    const { id } = ask.question!;
-    this.opened = { id, draft: this.draft };
-    this.write(this.typed.get(id) ?? "");
+    this.opened = ask.question!.id;
+    this.folded = null;
     this.read();
   }
   /** Close it again. It goes on waiting, behind the others. */
   closesLater(ask: Ask) {
     const { id } = ask.question!;
-    if (this.opened?.id !== id) return;
-    this.typed.set(id, this.draft);
-    this.write("");
-    this.takesBack();
+    if (this.opened !== id) return;
+    this.opened = null;
     this.closed = [...this.closed.filter((it) => it !== id), id];
     this.read();
   }
 
-  /** `comment` is what the owner has to say beside their choice. */
-  choose(question: Question, choices: string[], comment = "") {
+  /** Answer with `choices`. What the owner typed on the card goes along. */
+  choose(question: Question, choices: string[]) {
     const several = this.asks.find((it) => it.steps?.includes(question as Step));
     if (several) {
-      const steps = this.stepsOf(several);
-      if (this.draft.trim() === wordsIn(steps.replies[steps.at] ?? null)) this.write("");
-      return this.go(several, answered(steps, { answered_choices: { choices, context: null } }));
+      const context = this.ownFor(several).trim() || null;
+      return this.go(several, answered(this.stepsOf(several), { answered_choices: { choices, context } }));
     }
     const ask = this.asks.find((it) => it.question === question);
     const widget = ask && widgetIn(ask);
     const isOn = !!widget && ask.bar!.yes.includes(choices[0]!);
     this.give({
-      question_id: question.id, reply: { answered_choices: { choices, context: comment.trim() || null } },
+      question_id: question.id, reply: { answered_choices: { choices, context: (ask && this.ownFor(ask).trim()) || null } },
     }, isOn ? () => {
       this.slash.sayOf("widgets", `The widget ${widget} is on. You can turn it off in Settings`);
       this.desk.readWidgets();

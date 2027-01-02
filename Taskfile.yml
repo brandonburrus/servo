@@ -397,6 +397,28 @@ tasks:
       - python3 scripts/app-types.py --samples {{.SAMPLES}}
       - npx --yes --package {{.TYPESCRIPT}} tsc --noEmit --strict --target es2022 --module esnext {{.SAMPLES}}/samples.ts
 
+  sdk:typescript:
+    desc: Check the types of the SDK for TypeScript and run its own tests (needs Node)
+    dir: sdk/typescript
+    cmds:
+      - npm ci --no-audit --no-fund
+      - npm run check
+      - npm run build
+      - npm test
+
+  sdk:python:
+    desc: Check the format and types of the SDK for Python and run its own tests (needs uv)
+    dir: sdk/python
+    vars:
+      # The oldest Python that it runs on, unless another is asked for.
+      PYTHON: '{{.PYTHON | default "3.10"}}'
+      RUN: uv run --no-project --python {{.PYTHON}} --with pydantic==2.12.5 --with typing_extensions==4.15.0
+    cmds:
+      - uv run --no-project --with {{.RUFF}} ruff check . ../../testing/e2e/agents
+      - uv run --no-project --with {{.RUFF}} ruff format --check . ../../testing/e2e/agents
+      - '{{.RUN}} --with mypy==1.19.0 mypy'
+      - PYTHONPATH=src {{.RUN}} python -X dev -m unittest discover -s tests
+
   mac:page:
     desc: Install the packages of the Mac app's page, check its types, and build it (needs Node)
     dir: app/page

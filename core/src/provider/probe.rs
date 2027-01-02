@@ -361,6 +361,7 @@ impl Probe {
             model: ModelRef::new(&self.named, &self.model),
             cache_ttl: None,
             bytes: wire.body.len(),
+            text: None,
         });
         let sent = async {
             let mut reply = self.provider.send(wire, CancellationToken::new()).await?;

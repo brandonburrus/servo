@@ -91,7 +91,7 @@ export const command = (description: string, line: string, more: Partial<Servo.C
     { folds: true, counts: { commands: 1 }, text: description, ...common },
   );
 const picture = (blob: string): Servo.AttachedFile => ({ blob, media_type: "image/svg+xml", name: `${blob}.png` });
-const end = (ms: number) => block("turn_end", { reason: "completed", took_ms: ms });
+const end = (ms: number, at?: string) => block("turn_end", { reason: "completed", took_ms: ms }, { at: at ?? null });
 
 const SLOW = `One slow address could hold up the others if they all wait in the same line, so first I need to know how the queue hands them out.
 
@@ -114,7 +114,7 @@ Then the test: one server that never answers and one that answers at once. With 
 I should also say what I did not change. The timeout stays at 30 seconds, because some owners do real work before they answer.`;
 
 const RATE = [
-  user("Where do we check API keys today? I want to add a limit per key."),
+  user("Where do we check API keys today? I want to add a limit per key.", { at: ago(DAY) } as object),
   thought(2800, "They want a limit for each key, so I need the place where a key is read, and whether there is more than one."),
   command("Find where keys are checked", "rg -n api_key src"),
   command("Read auth.rs", "sed -n 1,120p src/auth.rs", {
@@ -124,8 +124,8 @@ const RATE = [
   command("Count the workers", "rg -n workers config.toml"),
   block("skill", { name: "api-style" }, { folds: true, counts: { skills: 1 }, text: "Loaded the skill api-style" }),
   reply("In one place: `auth.rs` reads the key from the request before the router runs. Nothing limits it yet, so one client can take all the workers."),
-  end(21_000),
-  user("Limit each key to 100 requests a minute, and tell the caller when to try again."),
+  end(21_000, ago(DAY)),
+  user("Limit each key to 100 requests a minute, and tell the caller when to try again.", { at: ago(0.5) } as object),
   thought(4200, "The limiter has to know whose key it is, so it can only come after the check of the key."),
   command("Read the router", "sed -n 1,80p src/router.rs"),
   command("Look for an existing limiter", "rg -n -i limit src"),
@@ -294,7 +294,9 @@ const BEGAN: Servo.Block[] = [
     command: { kind: "goal", goal: "Every refund test passes, with a real database", check: "cargo test --test refunds", checked: true, state: "met", turns: 7, most_turns: 25, cost_micros: 1_180_000, most_cost_micros: 10_000_000 },
   }),
   user("/release-notes for everything since 2.40, in the tone of the last ones"),
+  user("/create-pr"),
   user("/linear:triage the new bugs of the web team"),
+  user("/deploy-docs for the next version"),
   user("/agents start @tester a test for two refunds at the same time", { agents: ["tester"], at: ago(5) } as object),
   user("/goal every refund test passes, with a real database", {
     command: { kind: "goal", goal: "Every refund test passes, with a real database", check: "cargo test --test refunds", state: "working", turns: 3, most_turns: 25, cost_micros: 420_000, most_cost_micros: 10_000_000 },
@@ -321,6 +323,15 @@ return Ok(left);
 Then ~~ship it~~ show me.`;
 
 export const SCENES: Record<string, Scene> = {
+  /** Messages that name several skills or agents. */
+  several: {
+    session: "hooks", blocks: [
+      user("/release-notes for everything since 2.40, in the tone of the last ones", { skills: ["release-notes"] } as object),
+      user("/create-pr /deploy-docs for the next version", { skills: ["create-pr", "deploy-docs"] } as object),
+      user("/create-pr and once it has merged, /deploy-docs for the next version", { skills: ["create-pr", "deploy-docs"] } as object),
+      user("@reviewer look for races in the refund code, and @tester write a test for each one", { agents: ["reviewer", "tester"] } as object),
+    ],
+  },
   began: {
     session: "hooks", blocks: BEGAN, isWorking: true, queue: [{ id: "q1", text: "/critic the refund page, once it works", turn_id: "t" }],
     handed: { ...row("support", "api", "Refund page for support", 0.1), created_at: ago(3), handed_off_from: "hooks" }, handedFor: "the refund page for support",
@@ -370,7 +381,7 @@ export const SCENES: Record<string, Scene> = {
       command("Take a token in one step", "git diff src/ratelimit.rs", { took_ms: 200 }),
       command("Run every test of the limits again", "cargo test -p api --test limits", { took_ms: 71_000 }),
       reply("All of them pass now. Both workers go through the same bucket, and the one that comes second waits for the next token."),
-      end(214_000),
+      end(214_000, ago(0.1)),
     ],
   },
   thought: {
@@ -733,6 +744,7 @@ export const COMMANDS: Servo.SlashState[] = [
     + "mcp memory model new permissions plan plugin provider reload rename sandbox storage undo usage widgets workflows worktree"
   ).split(" ").map((it) => slash(it)),
   slash("create-pr", "Skill", "Open a pull request with a short summary"),
+  slash("deploy-docs", "Skill", "Put the docs of a version online"),
   slash("release-notes", "Skill", "Write the notes from what was merged"),
   slash("experiment-loop", "Workflow", "Try changes one by one and keep what helps"),
   slash("improve", "Workflow", "Improve a file until its score is high enough"),

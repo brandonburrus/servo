@@ -97,7 +97,7 @@ export class Finder extends Store {
   }
 
   /** Ask once more, such as after there is more to offer. */
-  ask() {
+  ask(keepsRow = false) {
     const was = this.source;
     this.source = null;
     this.asked = null;
@@ -111,7 +111,7 @@ export class Finder extends Store {
       }
     }
     const mine = (this.question += 1);
-    this.hasMoved = false;
+    if (!keepsRow) this.hasMoved = false;
     if (!this.source || !this.asked) {
       if (!this.offers) return;
       this.offers = null;
@@ -130,6 +130,11 @@ export class Finder extends Store {
       this.changed();
     });
     this.changed();
+  }
+
+  /** The same, and the row that was chosen stays so. */
+  more() {
+    this.ask(true);
   }
 
   move(by: 1 | -1) {

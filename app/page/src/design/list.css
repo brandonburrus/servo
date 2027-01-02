@@ -2,9 +2,13 @@
    along the round corners of the field, so that nothing shows through. */
 .lsc{max-height:min(372px,46vh);overflow:auto;scrollbar-width:none;border-radius:15px}.lsc .mh{padding:10px 11px 5px}.lsc .mh:first-child{padding-top:5px}
 .sv .lrow{display:flex;align-items:center;gap:11px;width:100%;height:36px;padding:0 12px;box-sizing:border-box;border-radius:13px;font-size:14px;text-align:left}.lrow.on{background:var(--fill)}.lnm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto}.lnm b{font-weight:700;color:var(--accent)}.lds{flex:1;color:var(--dim);font-size:13px}.ltg{flex:none;color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums}.lno{margin:0;padding:12px;color:var(--dim)}
-.lst{position:absolute;left:10px;right:10px;bottom:calc(100% - 24px);visibility:hidden;filter:drop-shadow(0 -4px 14px rgba(0,0,0,.28));transition:visibility 0s calc(var(--t)*260ms)}.light .lst{filter:drop-shadow(0 -4px 14px rgba(90,62,16,.16))}.lst.open{visibility:visible;transition-delay:0s}
+.lst{position:absolute;left:10px;right:10px;bottom:calc(100% - 24px);visibility:hidden;--sh:rgba(0,0,0,.28);transition:visibility 0s calc(var(--t)*260ms)}.light .lst{--sh:rgba(90,62,16,.16)}.lst.open{visibility:visible;transition-delay:0s}
+/* A box of its own has the shadow, since WebKit can leave that of a filter standing where a longer list was. It comes once the panel is almost there. */
+.lst:before{content:"";position:absolute;inset:0;border-radius:20px 20px 0 0;box-shadow:0 -4px 28px var(--sh);opacity:0;transition:opacity calc(var(--t)*60ms)}.lst.open:before{opacity:1;transition:opacity calc(var(--t)*120ms) calc(var(--t)*130ms)}
 .lsk{overflow:hidden;-webkit-mask:linear-gradient(#000 0 0) 0 0/100% calc(100% - 24px) no-repeat,var(--cl),var(--cr);--cl:radial-gradient(circle 24px at 14px 100%,transparent 23.5px,#000 24px) 0 100%/14px 24px no-repeat;--cr:radial-gradient(circle 24px at 0 100%,transparent 23.5px,#000 24px) 100% 100%/14px 24px no-repeat;mask:linear-gradient(#000 0 0) 0 0/100% calc(100% - 24px) no-repeat,var(--cl),var(--cr)}
 .lsp{box-sizing:border-box;padding:7px 7px 32px;border-radius:20px 20px 0 0;background:linear-gradient(0deg,rgba(0,0,0,.34) 22px,transparent 46px),var(--g1);box-shadow:inset 0 0 0 1px var(--hair);transform:translateY(100%);transition:transform calc(var(--t)*260ms) var(--move)}.light .lsp{background:linear-gradient(0deg,rgba(90,62,16,.13) 22px,transparent 46px),var(--g1)}.lst.open .lsp{transform:none}
 .lrow svg.solid path{fill:currentColor;stroke:none}
 .lrow.two .lnm{flex:0 0 var(--nw)}
 .lst{z-index:0}.fbox>.field{z-index:1}
+/* A short list would leave the tips of these letters over it. */
+.begin{transition:opacity calc(var(--t)*120ms)}.begin:has(~ * .lst.open){opacity:0}

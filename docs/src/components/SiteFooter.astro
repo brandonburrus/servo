@@ -1,35 +1,3 @@
----
-import ServoMark from '../../brand/servo-mark-small.svg';
-import VersionSwitcher from './VersionSwitcher.astro';
-import ThemeToggle from './ThemeToggle.astro';
-import { manifest } from '../lib/site';
-import { versionOptions, type VersionOption } from '../lib/nav';
-
-interface Props {
-  version?: string;
-  options?: VersionOption[];
-}
-
-const { version = manifest.current, options } = Astro.props;
-const switcherOptions = options ?? versionOptions(manifest, version, 'home', new Map());
----
-
-<div class="liquid-root liquid-root--footer">
 <footer class="site-footer" data-pagefind-ignore="all">
-  <div class="footer-inner">
-    <div>
-      <p class="footer-brand">
-        <span class="footer-brand-mark" aria-hidden="true"><ServoMark width={20} height={20} /></span>
-        <span>Servo</span>
-      </p>
-      <p class="footer-credit">Built by <a href="https://brandonburrus.com/">Brandon Burrus</a></p>
-    </div>
-    <div class="footer-controls">
-      <div class="footer-version">
-        <VersionSwitcher options={switcherOptions} activeVersion={version} variant="footer" idPrefix="footer-version" />
-      </div>
-      <ThemeToggle variant="footer" />
-    </div>
-  </div>
+  Built by <a href="https://brandonburrus.com/">Brandon Burrus</a>
 </footer>
-</div>

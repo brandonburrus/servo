@@ -197,7 +197,12 @@ fn the_page_has_what_waits_first_and_what_was_removed_last() {
         .unwrap();
 
     let look = look(&memory);
-    assert_eq!(look.page().title, "Memory · 2 memories · shop");
+    let page = look.page();
+    assert_eq!(page.title, "Memory");
+    let PageContent::Browser { browser, .. } = page.content else {
+        panic!("it is no page to look through");
+    };
+    assert_eq!(browser.facts[0].text, "2 memories · shop");
     assert_eq!(
         rows(&look.page()),
         [

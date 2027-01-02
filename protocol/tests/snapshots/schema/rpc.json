@@ -4711,6 +4711,13 @@
           },
           "type": "array"
         },
+        "programs": {
+          "description": "The other programs that can be agents there.",
+          "items": {
+            "$ref": "#/$defs/DefinedProgram"
+          },
+          "type": "array"
+        },
         "warnings": {
           "description": "The files that could not be read.",
           "items": {
@@ -4721,6 +4728,23 @@
       },
       "required": [
         "agents"
+      ],
+      "type": "object"
+    },
+    "DefinedProgram": {
+      "description": "A program of the owner that is started as an agent is, by its name.",
+      "properties": {
+        "description": {
+          "description": "What a list says of it.",
+          "type": "string"
+        },
+        "name": {
+          "$ref": "#/$defs/AgentProgram"
+        }
+      },
+      "required": [
+        "name",
+        "description"
       ],
       "type": "object"
     },

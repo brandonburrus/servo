@@ -6,6 +6,7 @@ use servo_agent_plugin_sdk::{ModelRef, NoticeKind};
 use super::*;
 use crate::changed_messages::{self, logged_view};
 use crate::metering::{self, Try};
+use crate::own_text::OwnText;
 use crate::tree::{Bill, OpenRequest};
 
 struct BuiltRequest {
@@ -134,11 +135,13 @@ impl<'a> ModelRound<'a> {
             model: ModelRef::new(&settings.provider, &settings.model),
             cache_ttl: sending.built.request.cache_ttl,
             bytes,
+            text: None,
         };
         match &self.session.beside {
             Some((meter, purpose)) => meter.follow(metering::Sending {
                 req_id: metering::side_id(),
                 purpose: Some((*purpose).to_owned()),
+                text: Some(OwnText::beside(&sending.built.request)),
                 ..asked
             }),
             None => self.session.meter().follow(asked),
@@ -151,6 +154,18 @@ impl<'a> ModelRound<'a> {
             return;
         };
         let settings = &self.session.settings;
+        let mut said: String = reply
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                ReplyBlock::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        // Whole, since a secret can arrive in pieces.
+        if let Some(pass) = &sending.redaction {
+            pass.text(&mut said);
+        }
         meter.answered(metering::Answered {
             req_id: metering::side_id(),
             purpose: (*purpose).to_owned(),
@@ -159,6 +174,7 @@ impl<'a> ModelRound<'a> {
             usage: reply.usage,
             cache_ttl: sending.built.request.cache_ttl,
             latency_ms: reply.latency_ms,
+            text: Some(OwnText::beside(&sending.built.request).answered(said)),
         });
     }
 

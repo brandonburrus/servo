@@ -40,7 +40,7 @@ import { OpenLink } from "./Rich";
 import { Session } from "./Session";
 import { Lights } from "./Lights";
 import { WindowButtons } from "./WindowButtons";
-import { Sidebar } from "./Sidebar";
+import { Sidebar, stepSession } from "./Sidebar";
 import { useZoomKey } from "./zoom";
 import { StartPage } from "./Start";
 import { places, slip } from "./slip";
@@ -49,7 +49,7 @@ import { FlowIcon } from "./OwnPages";
 import { NewAutomation } from "./NewAutomation";
 import { StartForm, Workflows } from "./Workflows";
 import { Memories } from "./Memories";
-import { pageNamed } from "./PagesMenu";
+import { pageIcon, pageNamed } from "./PagesMenu";
 import { Reflection } from "./Reflection";
 import { Usage } from "./Usage";
 import { hasCommand, isCommand } from "../model/system";
@@ -161,6 +161,10 @@ export function App({ desk, place, looks, shellAnswered }: {
         void desk.readHanded();
       },
       back: () => place.move(-1), forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
+      "next-session": () => stepSession(place, 1), "previous-session": () => stepSession(place, -1),
+      rename: () => place.renames(), archive: () => place.archives(), export: () => place.exports(), delete: () => place.deletes(),
+      "next-tab": () => stepTab(1, () => panelIs(true)), "previous-tab": () => stepTab(-1, () => panelIs(true)),
+      "close-tab": () => closeTab() || desk.host.closeWindow?.(),
       stop: () => place.view?.stop(), sidebar: () => flipSide.current(), panel: () => panelIs(!!place.inspector || !place.conversation?.isPanelOpen), inspector: () => (place.inspector ? place.leaveInspector() : place.inspect()),
       changes: () => panelIs(true, "Changes"), files: () => panelIs(true, "Files"),
       pulls: () => place.conversation?.repository.isShown && panelIs(true, "Pull requests"),
@@ -185,7 +189,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       automations: () => place.toPage({ is: "automations" }), workflows: () => place.toPage({ is: "workflows" }),
       reflection: () => place.toPage({ is: "reflection" }), memory: () => place.toPage({ is: "memory" }), usage: () => place.toPage({ is: "usage" }),
       settings: () => desk.takeSettings(),
-      find: () => findText(place, () => setFinding(true)), "find-next": () => findNext(place, 1), "find-previous": () => findNext(place, -1),
+      find: () => findText(place), "find-next": () => findNext(place, 1), "find-previous": () => findNext(place, -1),
       active: () => {
         desk.readSettings();
         desk.readGitHub();
@@ -236,8 +240,8 @@ export function App({ desk, place, looks, shellAnswered }: {
       const target = it.target as Element;
       // There it belongs to the program that runs.
       if (target.closest?.(".tscr")) return;
-      // A dialog and a name that is being changed close themselves.
-      if (document.querySelector("dialog[open]") || target.closest?.(".renm")) return;
+      // A dialog, a name that is being changed, and the search of the sidebar close themselves.
+      if (document.querySelector("dialog[open]") || target.closest?.(".renm,.nfind")) return;
       const veil = [...document.querySelectorAll<HTMLElement>(".veil")].at(-1);
       const { hall } = place;
       if (!veil && hall && !target.closest?.("nav")) {
@@ -287,7 +291,7 @@ export function App({ desk, place, looks, shellAnswered }: {
           ) : desk.isLoading ? <Starting /> : (
             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}>
               <div className={`slot side ${hasSide ? "" : "shut"}`} style={{ flex: "none", position: "relative", zIndex: 2 }}>
-                <Sidebar desk={desk} place={place} hide={() => showSide(false)} search={() => setFinding(true)} />
+                <Sidebar desk={desk} place={place} hide={() => showSide(false)} />
                 <div className="grip end" onPointerDown={dragSide} onDoubleClick={() => {
                   localStorage.removeItem("sidebar");
                   setSide(null);
@@ -341,6 +345,32 @@ for (const kind of ["pointerdown", "keydown"] as const)
     else if (event.target.closest("main")) used.talk = performance.now();
   }, true);
 
+/** Whether the owner works in the side panel. A web page there has the keyboard for itself, and the page of the app has none then. */
+function isInPanel(): boolean {
+  const panel = document.querySelector(".slot.panel:not(.shut)");
+  const on = document.activeElement;
+  if (!panel || document.querySelector("dialog[open]")) return false;
+  if (on && on !== document.body) return panel.contains(on);
+  return used.panel > used.talk || (!document.hasFocus() && !!panel.querySelector(".web"));
+}
+const visible = (css: string) => [...document.querySelectorAll<HTMLElement>(`.slot.panel:not(.shut) ${css}`)].filter((it) => it.getClientRects().length);
+/** Close the tab that the owner works in: a file, a terminal or a web page, and then the tab of the panel around it. It says whether there was one. */
+function closeTab(): boolean {
+  const close = isInPanel() && (visible(".tabrow .tmt.on .tbx")[0] ?? visible(".ptop .cvx")[0]);
+  if (!close) return false;
+  close.click();
+  used.panel = performance.now();
+  return true;
+}
+/** Show the tab that is `by` further: among the files, terminals or web pages that the owner works in, or else the tabs of the panel. */
+function stepTab(by: 1 | -1, open: () => void) {
+  if (!document.querySelector(".slot.panel:not(.shut)")) return open();
+  const inner = isInPanel() ? visible(".tabrow .tmt") : [];
+  const all = inner.length > 1 ? inner : visible(".ptop .tabs>.sg");
+  const next = all[(all.findIndex((it) => it.matches(".on")) + by + all.length) % all.length];
+  (next?.querySelector<HTMLElement>(".tbn") ?? next)?.click();
+}
+
 /** Where the pointer is, while it is over the window. */
 let pointer: { x: number; y: number } | null = null;
 addEventListener("pointermove", (event) => { pointer = { x: event.clientX, y: event.clientY }; }, { capture: true, passive: true });
@@ -366,12 +396,12 @@ function toSearch(field: HTMLInputElement | null) {
 }
 
 /** Open the search of what is under the pointer, or else of what was used last. A dialog and the inspector have their own. */
-function findText(place: Place, search: () => void) {
+function findText(place: Place) {
   const at = place.view;
   if (document.querySelector(".pal")) return;
   const dialog = [...document.querySelectorAll("dialog[open]")].at(-1);
   if (dialog) return void toSearch(dialog.querySelector("[data-find]"));
-  if (isOver(".side1")) return search();
+  if (isOver(".side1")) return void toSearch(document.querySelector(".side1 [data-find]"));
   if (place.hall || place.page) return void toSearch(document.querySelector(".hall [data-find]"));
   if (isOver(".flc") && toSearch(document.querySelector(".slot.panel:not(.shut) .pane:not(.hid) .flc [data-find]"))) return;
   if (place.inspector) return void toSearch(document.querySelector(".itb [data-find]"));
@@ -614,8 +644,7 @@ function HallTrail({ desk, hall }: { desk: Desk; hall: NonNullable<Place["hall"]
 function PageTrail({ desk, place, page }: { desk: Desk; place: Place; page: NonNullable<Place["page"]> }) {
   useStore(desk.automations);
   useStore(desk.reflection);
-  const own = pageNamed(page.is);
-  const section = own?.name ?? (page.is === "workflows" ? "Workflows" : "Automations");
+  const section = pageNamed(page.is);
   const title = ((): string | null => {
     if (page.is === "reflection" && page.one) {
       const it = desk.reflection.find(page.one);
@@ -628,10 +657,10 @@ function PageTrail({ desk, place, page }: { desk: Desk; place: Place; page: NonN
   })();
   return (
     <nav aria-label="Breadcrumb" data-tauri-drag-region style={{ marginLeft: 4, display: "flex", alignItems: "center", gap: 7, minWidth: 0, fontSize: 14, lineHeight: "20px" }}>
-      {own ? <Ui of={own.icon} color="var(--dim)" /> : page.is === "workflows" ? <FlowIcon /> : <Ui of="alarm-clock" color="var(--accent)" />}
+      {page.is === "workflows" ? <FlowIcon /> : page.is !== "automations" ? <span style={{ display: "flex", color: "var(--dim)" }}>{pageIcon(page.is)}</span> : <Ui of="alarm-clock" color="var(--accent)" />}
       {title && (
         <>
-          <button type="button" className="crumb hide-s" title={own ? `Back to ${section}` : `See every ${page.is === "workflows" ? "workflow" : "automation"}`} onClick={() => place.toPage({ is: page.is })}>{section}</button>
+          <button type="button" className="crumb hide-s" title={page.is === "workflows" ? "See every workflow" : page.is === "automations" ? "See every automation" : `Back to ${section}`} onClick={() => place.toPage({ is: page.is })}>{section}</button>
           <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
         </>
       )}

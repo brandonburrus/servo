@@ -39,6 +39,7 @@ fn sending(req_id: &str, bytes: usize) -> Sending {
         model: model(),
         cache_ttl: None,
         bytes,
+        text: None,
     }
 }
 

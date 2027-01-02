@@ -191,9 +191,9 @@ pub(super) fn an_answer_for_the_session_outlives_the_process_until_it_is_forgott
     surface.wait_for("fifth done");
     surface.wait_until_idle();
     surface.type_at("/permissions\r");
-    surface.wait_for("Permissions › Mode");
+    surface.wait_for_mark("Mode");
     surface.type_at(DOWN);
-    surface.wait_for("Permissions › Rules");
+    surface.wait_for_mark("Rules");
     surface.type_at("\r");
     surface.wait_for("Allowed for this session");
     surface.wait_for("✓ touch");
@@ -649,11 +649,11 @@ fn what_is_changed_on_the_page_holds_from_the_next_command() {
     assert!(!world.has("refused"));
 
     surface.type_at("/permissions\r");
-    surface.wait_for("Permissions › Mode");
+    surface.wait_for_mark("Mode");
     surface.type_at(DOWN);
-    surface.wait_for("Permissions › Rules");
+    surface.wait_for_mark("Rules");
     surface.type_at("\r");
-    surface.wait_for("Permissions › Rules › touch");
+    surface.wait_for_mark("✗ touch");
     surface.type_at("\r");
     surface.wait_for("Enter Change");
     surface.type_at("\r");

@@ -1,113 +1,17 @@
 ---
-import { getCollection, render, type CollectionEntry } from 'astro:content';
-import BaseLayout from '../../layouts/BaseLayout.astro';
-import Icon from '../../components/Icon.astro';
-import ReleaseCandidates from '../../components/ReleaseCandidates.astro';
-import { archivesEnabled } from '../../lib/build-mode';
-import { mdxComponents } from '../../lib/mdx-components';
-import { manifest } from '../../lib/site';
-import {
-  candidatesOf,
-  compareVersions,
-  formatDate,
-  isPrerelease,
-  releaseNotesHref,
-  stableOf,
-  versionRoot,
-} from '../../lib/versioning';
+import { getCollection, type CollectionEntry } from 'astro:content';
+import ReleasePage from '../../components/ReleasePage.astro';
 
 interface Props {
   entry: CollectionEntry<'changelog'>;
-  newer?: string;
-  older?: string;
 }
 
 export async function getStaticPaths() {
-  const entries = (await getCollection('changelog')).sort((a, b) =>
-    compareVersions(b.data.version, a.data.version),
-  );
-  const stable = entries.map(({ data }) => data.version).filter((version) => !isPrerelease(version));
-  return entries.map((entry) => {
-    const at = stable.indexOf(entry.data.version);
-    return {
-      params: { version: entry.data.version },
-      props: { entry, ...(at >= 0 && { newer: stable[at - 1], older: stable[at + 1] }) },
-    };
-  });
+  const entries = await getCollection('changelog');
+  return entries.map((entry) => ({ params: { version: entry.data.version }, props: { entry } }));
 }
 
-const { entry, newer, older } = Astro.props;
-const { version, date, description } = entry.data;
-const { Content } = await render(entry);
-const candidate = isPrerelease(version);
-const latest = version === manifest.current;
-const release = manifest.releases.find((known) => known.version === version);
-const hasDocs = latest || (archivesEnabled && !candidate && Boolean(release?.archived));
-const final = manifest.releases.some((known) => known.version === stableOf(version));
-const candidates = candidate ? [] : candidatesOf(manifest, version);
+const { entry } = Astro.props;
 ---
 
-<BaseLayout
-  title={`Servo ${version} Release Notes`}
-  description={description}
-  version={manifest.current}
-  activeArea="changelog"
-  noindex={candidate}
-  pagefind={!candidate}
-  crumbs={[
-    { name: 'Changelog', href: '/changelog/' },
-    { name: `v${version}`, href: releaseNotesHref(version) },
-  ]}
->
-  <div class="standalone changelog-page">
-    <a class="changelog-back" href="/changelog/" data-pagefind-ignore>
-      <Icon name="arrow-left" size={14} />
-      All releases
-    </a>
-    <article class="changelog-entry">
-      <header class="changelog-release-head">
-        <h1 class="changelog-release-title">
-          v{version}
-          {latest && <span class="changelog-latest">Latest</span>}
-          {candidate && <span class="changelog-latest changelog-latest--candidate">Release candidate</span>}
-        </h1>
-        <div class="changelog-release-meta">
-          <p class="changelog-date">
-            <Icon name="history" size={15} />
-            {formatDate(date)}
-          </p>
-          {hasDocs && (
-            <a class="changelog-docs-link" href={versionRoot(manifest, version)}>
-              {latest ? 'Current docs' : `Docs for v${version}`}
-              <Icon name="arrow-right" size={14} />
-            </a>
-          )}
-        </div>
-      </header>
-      {candidate && (
-        <p class="changelog-note">
-          {final ? (
-            <>
-              This was a preview of v{stableOf(version)}, which is out.{' '}
-              <a href={releaseNotesHref(stableOf(version))}>Read its release notes</a>, which include these changes.
-            </>
-          ) : (
-            <>
-              A preview of v{stableOf(version)}, which is not out yet. It can still change. To try it, run{' '}
-              <code>servo update --version {version}</code>.
-            </>
-          )}
-        </p>
-      )}
-      {candidates.length > 0 && <ReleaseCandidates label="Release candidates" candidates={candidates} />}
-      <h2 class="sr-only">Release notes</h2>
-      <Content components={mdxComponents} />
-    </article>
-    {(newer || older) && (
-      <nav class="changelog-siblings" aria-label="Other releases" data-pagefind-ignore>
-        {older && <a class="changelog-docs-link" href={releaseNotesHref(older)}><Icon name="arrow-left" size={14} />v{older}</a>}
-        {newer && <a class="changelog-docs-link" href={releaseNotesHref(newer)}>v{newer}<Icon name="arrow-right" size={14} /></a>}
-      </nav>
-    )}
-  </div>
-</BaseLayout>
+<ReleasePage entry={entry} />
