@@ -6,8 +6,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::Client;
-use servo_agent_plugin_sdk::protocol::rpc::{VoiceFile, VoiceFiles, VoiceProgress, VoiceState};
-use servo_agent_plugin_sdk::{Dictation as _, PluginConfig, Recording, Result, Warning};
+use servo_agent_plugin_sdk::protocol::rpc::{
+    VoiceFile, VoiceFiles, VoiceProgress, VoiceReady, VoiceState,
+};
+use servo_agent_plugin_sdk::{
+    Dictation as _, PluginConfig, RecordMode, Recording, Result, Warning,
+};
 
 use crate::command::said;
 use crate::download::Progress;
@@ -44,6 +48,7 @@ impl AppVoice {
             return Ok(Arc::clone(before));
         }
         let (setup, launch) = crate::parts(settings, config, helper);
+        let launch = launch.map(|launch| launch.held_by(crate::helper::APP));
         Ok(Arc::new(Self {
             voice: Voice::new(Arc::clone(&setup), launch).with_levels(),
             setup,
@@ -59,10 +64,17 @@ impl AppVoice {
         if !self.setup.is_ready() {
             return VoiceState::NotInstalled(VoiceFiles::new(files(kit)));
         }
+        let ready = VoiceReady::new(self.setup.settings.record == RecordMode::Hold);
         match self.voice.has_helper() || !self.setup.store.is_held(crate::helper::IN_USE) {
-            true => VoiceState::Ready,
-            false => VoiceState::InUse,
+            true => VoiceState::Ready(ready),
+            false => VoiceState::InUse(ready),
         }
+    }
+
+    /// Whether a recording waits for the model to load.
+    #[must_use]
+    pub fn is_loading(&self) -> bool {
+        self.setup.is_loading()
     }
 
     /// Fetch what is missing, and tell how far it is. Dropped, it stops, and another goes on

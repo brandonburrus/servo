@@ -33,6 +33,7 @@ fn voice(home: &Path, script: &str) -> Voice {
         program: "/bin/sh".into(),
         args: vec!["-c".into(), script.into()],
         servo_home: home.to_owned(),
+        holder: None,
     };
     Voice::new(Arc::new(setup), Some(launch))
 }

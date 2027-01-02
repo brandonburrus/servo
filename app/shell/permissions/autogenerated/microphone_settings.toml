@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-microphone-settings"
+description = "Enables the microphone_settings command without any pre-configured scope."
+commands.allow = ["microphone_settings"]
+
+[[permission]]
+identifier = "deny-microphone-settings"
+description = "Denies the microphone_settings command without any pre-configured scope."
+commands.deny = ["microphone_settings"]

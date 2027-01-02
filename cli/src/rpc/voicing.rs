@@ -151,11 +151,11 @@ impl App {
     }
 
     /// Start listening, and give back what is said and how the app ends it.
-    fn listen(&self) -> Result<(Recording, UnboundedReceiver<End>)> {
+    fn listen(&self) -> Result<(Arc<AppVoice>, Recording, UnboundedReceiver<End>)> {
         let voice = self.voice_that_is_on()?;
         match voice.state() {
-            VoiceState::Ready => {}
-            VoiceState::InUse => {
+            VoiceState::Ready(_) => {}
+            VoiceState::InUse(_) => {
                 return Err(unavailable(
                     "voice input is in use in another Servo",
                     "stop recording there; it is free again when that one closes, or after 5 \
@@ -185,11 +185,17 @@ impl App {
         let recording = voice.start().map_err(refusal)?;
         let (end, ended) = unbounded_channel();
         now.recording = Some(end);
-        Ok((recording, ended))
+        drop(now);
+        Ok((voice, recording, ended))
     }
 
     /// Tell the app what is heard until the recording is over.
-    async fn hear(&self, mut recording: Recording, mut ended: UnboundedReceiver<End>) {
+    async fn hear(
+        &self,
+        voice: Arc<AppVoice>,
+        mut recording: Recording,
+        mut ended: UnboundedReceiver<End>,
+    ) {
         let mut problem = None;
         loop {
             tokio::select! {
@@ -201,7 +207,10 @@ impl App {
                 said = recording.next() => match said {
                     Some(DictationEvent::Partial(text)) => self.tell(&VoiceText::new("", text)),
                     Some(DictationEvent::Settled(text)) => self.tell(&VoiceText::new(text, "")),
-                    Some(DictationEvent::Level(level)) => self.tell(&VoiceLevel::new(level)),
+                    Some(DictationEvent::Level(level)) => {
+                        let level = VoiceLevel::new(level).with_loading(voice.is_loading());
+                        self.tell(&level);
+                    }
                     Some(DictationEvent::Warning(warning)) => {
                         self.tell(&VoiceWarned::new(warning));
                     }
@@ -276,9 +285,9 @@ pub(super) async fn remove(app: Arc<App>, _: RemoveVoice) -> Result<EmptyResult>
 
 pub(super) async fn start(app: Arc<App>, _: StartVoice) -> Result<EmptyResult> {
     let listening = Arc::clone(&app);
-    let (recording, ended) = beside(move || listening.listen()).await?;
+    let (voice, recording, ended) = beside(move || listening.listen()).await?;
     let hearing = Arc::clone(&app);
-    app.go_on_with(async move { hearing.hear(recording, ended).await });
+    app.go_on_with(async move { hearing.hear(voice, recording, ended).await });
     Ok(EmptyResult::new())
 }
 

@@ -87,6 +87,7 @@ function Shown({ at, terminals, it, look }: { at: Conversation; terminals: Termi
           )}
         </div>
         {it.problem && <p className="tbad" role="alert"><Icon of="CROSS" />{it.problem}</p>}
+        {it.cantTake && !it.problem && <p className="tbad" role="alert"><Ui of="triangle-alert" size={14} color="var(--need)" />This shell would run several lines at once, so they wait. Copy them instead.</p>}
       </div>
       {it.isAsked && (
         <div className="fkb" role="group" aria-label="Close the terminal">

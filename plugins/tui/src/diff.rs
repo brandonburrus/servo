@@ -212,6 +212,7 @@ fn tab(view: &ChangeView) -> &'static str {
         ChangeView::Uncommitted => "Uncommitted",
         ChangeView::Session => "Session",
         ChangeView::Branch => "Branch",
+        ChangeView::Commit { .. } => "Commit",
         _ => "Agent",
     }
 }

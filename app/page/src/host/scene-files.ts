@@ -67,3 +67,32 @@ export function files(method: string, params: Record<string, unknown>): object |
     default: return null;
   }
 }
+
+export const LIMIT = `//! Limits how often one key can call.
+
+use std::time::{Duration, Instant};
+
+use dashmap::DashMap;
+
+use crate::auth::ApiKey;
+use crate::rate::{Bucket, Rate};
+
+/// One bucket for each key. A bucket
+/// refills steadily, so a burst ends early.
+pub struct Limits {
+    buckets: DashMap<ApiKey, Bucket>,
+    rate: Rate,
+}
+
+impl Limits {
+    /// Takes one request, or says how long to wait.
+    pub fn take(&self, key: &ApiKey, now: Instant)
+        -> Result<(), Duration>
+    {
+        let mut b = self.buckets
+            .entry(key.clone())
+            .or_insert_with(|| self.rate.full(now));
+        b.refill(self.rate, now);
+        b.take_one()
+    }
+}`;

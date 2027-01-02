@@ -8,6 +8,7 @@ use crate::rpc::voicing::Voicing;
 /// Says a word, how loud it is, and that word settled once it is told to stop.
 const HELPER: &str = r#"#!/bin/sh
 echo '{"say":"alive"}'
+echo "held by $TERM_PROGRAM" >> "$SERVO_HOME/orders"
 while read -r order; do
   echo "$order" >> "$SERVO_HOME/orders"
   case "$order" in
@@ -131,6 +132,7 @@ fn an_app_on_this_machine_listens_to_one_recording_after_another() {
             let orders = std::fs::read_to_string(root.join("home/.servo/orders"));
             let orders = orders.expect("read");
             assert!(orders.contains(r#""levels":true"#), "{orders}");
+            assert!(orders.contains("held by Servo"), "{orders}");
         },
     );
 }
@@ -153,6 +155,12 @@ fn another_servo_that_listens_and_a_plugin_that_is_off_are_told_apart() {
             drop(held);
             let status = other.call("voice.status", json!({})).await;
             assert_eq!(status["result"]["state"], "ready", "{status}");
+
+            let hold = json!({"key": "voice.record", "value": "hold"});
+            other.call("config.set", hold).await;
+            let status = other.call("voice.status", json!({})).await;
+            let held = json!({"state": "ready", "holds": true});
+            assert_eq!(status["result"], held, "{status}");
 
             let off = json!({"key": "voice.disabled", "value": true});
             let off = other.call("config.set", off).await;

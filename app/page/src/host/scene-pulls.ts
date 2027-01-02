@@ -1,6 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { Problem } from "../model/server";
-import { LIMIT, ROUTER, TESTS } from "./scene-changes";
+import { ROUTER, TESTS } from "./scene-changes";
+import { LIMIT } from "./scene-files";
 
 /** The pull requests of the design, and the sign-in to GitHub. `?github=` says how that stands: `out`, `servo`, `gh`, or `old` for a GitHub that stopped answering. */
 

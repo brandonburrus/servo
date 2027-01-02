@@ -26,10 +26,12 @@ import { AskCard, LaterCard, NeedCard } from "./Cards";
 import { FlowButton } from "./FlowRun";
 import { FromAutomation } from "./FromAutomation";
 import { AttachedRow } from "./Attached";
+import { DictationDialog, Microphone, useDictation } from "./Dictate";
 import { HandoffCard } from "./Began";
 import { PlanButton } from "./PlanCard";
 import { PlanOver } from "./PlanReview";
-import { PullCard, PullsNear } from "./PullLinks";
+import { LinkCard } from "./LinkCard";
+import { PullsNear } from "./PullLinks";
 import { FixCard, FixWaits } from "./FixCard";
 import { Field, type FieldHandle } from "./Field";
 import { iconUrlOf } from "./FileIcon";
@@ -127,7 +129,7 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
           <NoticesOffer at={desk.notices} />
           {crash && <Notice problem={crash} act="Open again" press={() => home.again()} />}
           {home !== at && home.notice && <Notice problem={home.notice} act="Close" press={() => home.say(null)} />}
-          {at.notice && <Notice problem={at.notice} act="Close" press={() => at.say(null)} />}
+          {at.notice && <Notice problem={at.notice} act="Close" press={() => at.say(null)} settings={at.noticeSettings} />}
           {!at.inside && at.unsent.map((it) => <Waiting key={it.id} at={at} what="Not sent" text={it.text} request={at.requestOf(it.id)} act="Send" press={() => at.sendUnsent(it.id)} />)}
           {[
             ...at.queue.filter((it) => it.id !== at.joining?.id).map((it) => (
@@ -144,7 +146,7 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
             </div>
           )}
           <SaidLine at={home} />
-          <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || (ask && !ask.isLater))} hasPlan={waitsForPlan && !at.inside} />
+          <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || (ask && !ask.isLater))} hasPlan={waitsForPlan && !at.inside} isCovered={isRead || !!place.inspector} />
           {hasWidgets && <WidgetLines at={at} places={["below_field"]} side="dn1" isQuiet={isQuiet} />}
           <Under at={at} desk={desk} place={place} offers={offers} isReading={!offers && !hasAsked} load={load} />
           {hasWidgets && <WidgetLines at={at} places={["bottom"]} side="dn1" isQuiet={isQuiet} />}
@@ -154,11 +156,12 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
       {home.fixes && <FixKey at={home} server={desk.server} />}
       <Tip />
       <Sheets at={home} />
+      <DictationDialog dictation={desk.dictation} host={desk.host} />
     </>
   );
 }
 
-const Notice = ({ problem, act, press }: { problem: Problem; act: string; press: () => void }) => {
+const Notice = ({ problem, act, press, settings }: { problem: Problem; act: string; press: () => void; settings?: (() => void) | null }) => {
   const isDone = problem.code === "done";
   const isError = !isDone && problem.code !== "warning";
   return (
@@ -167,6 +170,7 @@ const Notice = ({ problem, act, press }: { problem: Problem; act: string; press:
       : <span style={{ display: "flex", height: 20, alignItems: "center" }}><Ui of="triangle-alert" size={15} color={isError ? "var(--bad)" : "var(--need)"} /></span>}
       {isDone ? <span style={{ flex: 1, minWidth: 0 }}>{spelled(problem.message)}{problem.hint && <span style={{ display: "block", color: "var(--dim)" }}>{spelled(problem.hint)}</span>}</span>
       : <Told isError={isError} text={problem.message} hint={problem.hint} />}
+      {settings && <button type="button" className="tx tink" onClick={settings}>Open System Settings</button>}
       <button type="button" className="tx" onClick={press}>{act}</button>
     </div>
   );
@@ -277,14 +281,16 @@ function Talk({ desk, place, at, above, dock, read, isAway, setAway, end }: {
   const near = useMemo(() => ({ at, desk }), [at, desk]);
   return (
     <PullsNear.Provider value={near}>
-      <PullCard me={at.me} />
+      <LinkCard />
       <div ref={box} className="scroll read" style={{ position: "absolute", inset: 0, overflow: "auto" }}>
         <div
           className="col" role="log" aria-label="Conversation"
           style={{ margin: "0 auto", paddingTop: 80 + above, display: "flex", flexDirection: "column", gap: 22 }}
           onClickCapture={(event) => {
             const button = (event.target as Element).closest("button[aria-expanded],summary");
-            if (button) read.current?.keep(button);
+            // Code opens above its button, and then its first lines are what stays.
+            const held = button?.matches(".cbm[aria-expanded=false]") ? button.parentElement : button;
+            if (held) read.current?.keep(held);
           }}
         >
           {isAutomatic && <FromAutomation desk={desk} place={place} id={at.session!} task={task?.kind === "user" ? task : null} />}
@@ -372,8 +378,8 @@ function useSince(at: Conversation): { newest: number; time: string } | null {
   return since;
 }
 
-function Box({ at, desk, place, offers, isAsking, hasPlan }: {
-  at: Conversation; desk: Desk; place: Place; offers: Servo.ModelOffers | null; isAsking: boolean; hasPlan: boolean;
+function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
+  at: Conversation; desk: Desk; place: Place; offers: Servo.ModelOffers | null; isAsking: boolean; hasPlan: boolean; isCovered: boolean;
 }) {
   const field = useRef<FieldHandle>(null);
   const lit = useRef<HTMLSpanElement>(null);
@@ -382,6 +388,8 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
   const [isOver, setOver] = useState(false);
   const [pick, setPick] = useState(() => Math.floor(Math.random() * 1000));
   const { isWorking, draft } = at;
+  const dictation = useStore(desk.dictation);
+  const { press: dictate, isSaying } = useDictation(at, dictation, field, isCovered);
   const home = at.inside?.of ?? at;
   const isBang = isShell(draft) && !at.inside;
   const answers = home.answering;
@@ -418,10 +426,12 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
   useEffect(() => {
     at.putsNames = (names) => field.current!.insert(names);
     at.toField = () => field.current?.focus();
+    at.dictates = dictate;
     const stop = desk.host.drops((files) => at.attach(files), setOver);
     return () => {
       at.putsNames = null;
       at.toField = null;
+      at.dictates = null;
       setOver(false);
       stop();
     };
@@ -443,10 +453,16 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
     };
   }, []);
   useEffect(() => lamp.current?.kick(), [mode, isEmpty]);
+  // The owner is asked something else than what they were saying.
+  useEffect(() => {
+    if (isAsking) dictation.stop();
+  }, [isAsking]);
 
   const hour = new Date();
   const hint =
-    answers ? (answers.choices.length ? "Or answer in your own words" : "Answer")
+    dictation.phase === "settles" ? "Finishing the last words"
+    : dictation.isOn ? (dictation.isLoading ? "Loading the model, keep talking" : "Listening")
+    : answers ? (answers.choices.length ? "Or answer in your own words" : "Answer")
     : at.inside ? `Message ${spelled(at.title ?? "the agent")}`
     : hasPlan ? "Ask about the plan"
     : at.isBlank && at.isChat ? Words.curious(pick)
@@ -454,6 +470,8 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
     : Words.nudge(isWorking, pick);
   const stops = isWorking && !isAsking && isEmpty;
   const send = (way?: "steer" | "queue") => {
+    // The last words can be read first.
+    if (dictation.isOn) return dictation.stop();
     if (isEmpty) return;
     if (answers) {
       home.replyWith(answers, draft);
@@ -494,6 +512,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
             list={finder.isOpen ? "offered" : undefined} moved={(caret) => finder.look(draft, caret)}
             named={at.namedIn} open={(it) => at.opens(it)} pasted={(data) => pastes(at, desk, data)}
             change={(text, caret, how) => {
+              if (!isSaying.current) dictation.stop();
               typedAt.current = performance.now();
               lamp.current?.kick();
               if (how === "pasted") finder.got(text);
@@ -503,6 +522,10 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
             press={(event) => {
               if (finder.press(event)) return true;
               if (event.key === "Escape") {
+                if (dictation.isOn) {
+                  dictation.cancel();
+                  return true;
+                }
                 if (at.notice) at.say(null);
                 else if (at.slash.said && !at.slash.said.isWorking) at.slash.hush();
                 else at.stop();
@@ -517,6 +540,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
               return true;
             }}
           />
+          <Microphone dictation={dictation} press={dictate} isEmpty={!draft} />
           <button
             type="button" className={`send ${stops ? "stop" : isEmpty ? "quiet" : (way ?? "")}`} aria-label={stops ? (at.inside ? "Stop this agent" : "Stop the turn") : "Send"}
             title={help} aria-disabled={isEmpty && !stops} onClick={(event) => (stops ? at.stop() : send(event.metaKey ? otherWay(at.usualWay) : undefined))}

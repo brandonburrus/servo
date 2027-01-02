@@ -1,7 +1,7 @@
 import { Problem } from "../model/server";
 import type * as Servo from "servo-protocol";
-import { CHART, CODE } from "./scene-files";
-import { LIMIT, TESTS } from "./scene-changes";
+import { CHART, CODE, LIMIT } from "./scene-files";
+import { TESTS } from "./scene-changes";
 
 const banner = (ground: string, ink: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 180"><rect width="800" height="180" rx="16" fill="${ground}"/><text x="400" y="112" text-anchor="middle" font-family="sans-serif" font-size="68" font-weight="700" fill="${ink}">api</text></svg>`;
@@ -55,7 +55,7 @@ const TEXTS: Record<string, string> = {
   "docs/banner-dark.svg": banner("#16324a", "#7fd6ff"), "docs/banner-light.svg": banner("#d8efff", "#0b4a73"),
   "docs/README.md": "# Guides\n",
   "docs/guides/limits.md": "# Limits\n\nEach key can make 100 requests a minute.\n",
-  "src/auth.rs": CODE, "src/limit.rs": LIMIT, "src/main.rs": CODE, "src/rate.rs": CODE,
+  "scripts/seed.py": CODE, "src/auth.rs": CODE, "src/limit.rs": LIMIT, "src/main.rs": CODE, "src/rate.rs": CODE,
   "src/router.rs": `use crate::auth::ApiKey;
 use crate::limit::Limits;
 use crate::reject::Reject;
@@ -87,6 +87,31 @@ impl<S: Service> Service for Guard<S> {
   "Cargo.toml": '[package]\nname = "api"\nversion = "1.4.0"\nedition = "2024"\n', "README.md": README, "requests.png": "",
 };
 
+const COMMITS = [
+  { id: "1c9c4a40ce9fa069b997f55db98b44e06572169e", title: "Read the key once", author: "Sam", at: hours(2), changed: { files: 1, added: 4, removed: 9 } },
+  { id: "e07b31d5a92f4c8eb6d3107f5a9c2e84d1b6f730", title: "Limit each key to 100 requests a minute", author: "Sam", at: hours(0.2), changed: { files: 4, added: 86, removed: 3 } },
+];
+function hours(ago: number) {
+  return new Date(Date.now() - ago * 3_600_000).toISOString();
+}
+
+/** What `name` is in the project of the scenes. */
+function named(name: string, current: string, branches: string[]): Servo.Named[] {
+  const thing = ((): Servo.NamedThing | null => {
+    const own = name.replace(/^\/Users\/sam\/api\//, "");
+    const found = Object.keys(TEXTS).filter((it) => it === own || it.endsWith(`/${own}`));
+    if (found.length === 1) return { is: "file", path: found[0]! };
+    const path = own.replace(/\/$/, "");
+    if (Object.keys(TEXTS).some((it) => it.startsWith(`${path}/`))) return { is: "folder", path };
+    const commit = COMMITS.find((it) => name.length >= 7 && it.id.startsWith(name));
+    if (commit) return { is: "commit", ...commit };
+    const isHere = name === current;
+    if (!isHere && !branches.includes(name)) return null;
+    return { is: "branch", title: isHere ? COMMITS[1]!.title : "Retry a webhook that failed", at: hours(isHere ? 0.2 : 70), current: isHere, local: name !== "webhook-retries", pushed: name !== "csv-export" };
+  })();
+  return thing ? [{ name, thing }] : [];
+}
+
 /** Answers for the calls about a project's files and branches. */
 export function tree(branch: string | null, isLinked: boolean, isMeanwhile = false) {
   let current = branch ?? "main";
@@ -96,7 +121,7 @@ export function tree(branch: string | null, isLinked: boolean, isMeanwhile = fal
     branches: [...branches].filter(([name]) => name !== current).map(([name, age]) => ({ name, age, remote: name === "webhook-retries" })),
     worktrees: [{ path: "/Users/sam/.servo/worktrees/rate-limit", branch: "rate-limit" }, { path: "/Users/sam/.servo/worktrees/api-7", branch: null }],
   });
-  return (method: string, params: { path?: string; branch?: string; text?: string; ignored?: boolean; sha256?: string }): object | null => {
+  return (method: string, params: { path?: string; branch?: string; text?: string; ignored?: boolean; sha256?: string; names?: string[] }): object | null => {
     switch (method) {
       case "workspaces.branches": return now();
       case "workspaces.switch":
@@ -105,6 +130,7 @@ export function tree(branch: string | null, isLinked: boolean, isMeanwhile = fal
         return now();
       case "sessions.move_to_worktree":
         return { root: "/Users/sam/.servo/worktrees/api-1", cwd: "/Users/sam/.servo/worktrees/api-1", branch: "servo/rate-limiter", notes: [] } satisfies Servo.MovedToWorktree;
+      case "workspaces.named": return { root: "/Users/sam/api", found: (params.names ?? []).flatMap((name) => named(name, current, [...branches.keys()])) } satisfies Servo.FoundNamed;
       case "files.watch": return {};
       case "files.list": {
         const top = params.path ? `${params.path}/` : "";

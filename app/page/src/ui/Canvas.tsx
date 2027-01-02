@@ -98,7 +98,7 @@ function Row({ it, isOpen, press }: { it: Failed; isOpen: boolean; press: () => 
       {isOpen && (
         <div className="paper cvm">
           <pre>{spelled(it.more || it.title)}</pre>
-          <button type="button" className="ib" aria-label={isCopied ? "Copied" : "Copy"} title="Copy" onClick={copy}><Icon of={isCopied ? "CHECK" : "COPY"} /></button>
+          <button type="button" className="ib sm" aria-label={isCopied ? "Copied" : "Copy"} title="Copy" onClick={copy}><Icon of={isCopied ? "CHECK" : "COPY"} /></button>
         </div>
       )}
     </div>
@@ -107,14 +107,16 @@ function Row({ it, isOpen, press }: { it: Failed; isOpen: boolean; press: () => 
 
 /** A page can press its own links, and an address can carry something away, so all of it is shown first. */
 function Link({ canvases, host, address }: { canvases: Canvases; host: Host; address: string }) {
-  const close = () => canvases.answered();
+  return <LinkAsked says="A canvas wants to open it in your browser." address={address} close={() => canvases.answered()} open={() => host.openLink(address)} />;
+}
+export function LinkAsked({ says, address, close, open }: { says: string; address: string; close: () => void; open: () => void }) {
   return (
     <Dialog title="Open this link?" width={460} close={close}>
-      <p className="wgp">A canvas wants to open it in your browser. The address can hold what the page knows.</p>
+      <p className="wgp">{says} The address can hold what the page knows.</p>
       <div className="paper cva">{spelled(address)}</div>
       <div className="sbtns">
         <button type="button" className="ch lt" data-first="" onClick={close}>Cancel</button>
-        <button type="button" className="ch go" onClick={() => { close(); host.openLink(address); }}>Open</button>
+        <button type="button" className="ch go" onClick={() => { close(); open(); }}>Open</button>
       </div>
     </Dialog>
   );
