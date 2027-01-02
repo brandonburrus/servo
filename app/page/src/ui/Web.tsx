@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Browser, Leaf } from "../model/browser/browser";
 import { CHROMIUM, daysOld, isOld } from "../model/browser/age";
+import { withHint } from "../model/keys";
 import { type Download, LARGEST } from "../model/browser/downloads";
 import type { Tool } from "../model/browser/marks";
 import type { Conversation } from "../model/conversation";
@@ -18,7 +19,7 @@ import { Tabs } from "./Tabs";
 import { zoomAt } from "./zoom";
 import { MenuItem, useMenuKeys } from "./RowMenu";
 import { isSetOff } from "./slip";
-import { keyed, SHOW_FILE } from "../model/system";
+import { SHOW_FILE } from "../model/system";
 
 /** So long after something happened the place of the page can still move, as when the panel slides. */
 const MOVES_FOR = 500;
@@ -205,7 +206,7 @@ function Foot({ at, browser, leaf, tool }: { at: Conversation; browser: Browser;
     <div className={`wbar ${it?.isNeed && !tool ? "need" : ""}`}>
       {leaf && isUnseen(leaf) && <button type="button" className="ch sml wshare" onClick={() => browser.share(leaf)}>Share with Servo</button>}
       {canMark && (
-        <button type="button" className={`ch sml wcm ${tool ? "on" : ""}`} aria-pressed={!!tool} title={keyed("Annotate the page  ⇧⌘M")} onClick={() => browser.marksWith(tool ? null : "element")}>
+        <button type="button" className={`ch sml wcm ${tool ? "on" : ""}`} aria-pressed={!!tool} title={withHint("Annotate the page", "annotate")} onClick={() => browser.marksWith(tool ? null : "element")}>
           <Ui of="mouse-pointer-2" size={15} />Annotate
         </button>
       )}

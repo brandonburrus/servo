@@ -668,3 +668,96 @@ fn a_bad_variable_does_not_stop_the_file_from_being_written() {
         "{\n  \"theme\": \"light\"\n}"
     );
 }
+
+#[test]
+fn an_app_gets_what_each_file_says_and_all_of_a_theme_with_high_contrast() {
+    let forest = r##"{
+        "extends": "dark", "page": "#101A15", "roles": { "accent": "#8fc26a" }, "code": { "type": "#7cc9b0" },
+        "app": {
+            "button": "#3f6b2f", "panel": "#1b211c",
+            "sidebar": { "background": "#1d3327", "text": "#dfe8df" }, "terminal": { "bright_red": "#ff0000" },
+        },
+    }"##;
+    let strong = r##"{ "extends": "light-high-contrast", "roles": { "accent": "#123456" } }"##;
+    let (dir, _) = home(&[
+        ("forest.json", forest),
+        ("strong.json", strong),
+        (
+            "broken.json",
+            r#"{ "extends": "dark", "app": { "window": "cream" } }"#,
+        ),
+        ("light.json", "{}"),
+    ]);
+    let listed = theme_files(&sources(&dir, None));
+    assert_eq!(listed.folder, Some(dir.path().join("themes")));
+    let names: Vec<&str> = listed.themes.iter().map(|it| it.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "dark-high-contrast",
+            "light-high-contrast",
+            "broken",
+            "forest",
+            "strong"
+        ]
+    );
+    let [dark, _, broken, forest, strong] = &listed.themes[..] else {
+        panic!("{listed:?}");
+    };
+    assert_eq!((dark.page.as_deref(), dark.light), (Some("#000000"), false));
+    assert_eq!((dark.roles.len(), dark.code.len()), (23, 14));
+    assert_eq!(
+        broken.error.as_deref(),
+        Some("sets app.window to \"cream\", which is not a colour")
+    );
+    assert_eq!(forest.page.as_deref(), Some("#101a15"));
+    assert_eq!((forest.roles.len(), forest.code.len()), (1, 1));
+    let app: Vec<(&str, &str)> = forest
+        .app
+        .iter()
+        .map(|(name, color)| (name.as_str(), color.as_str()))
+        .collect();
+    assert_eq!(
+        app,
+        [
+            ("button", "#3f6b2f"),
+            ("panel.background", "#1b211c"),
+            ("sidebar.background", "#1d3327"),
+            ("sidebar.text", "#dfe8df"),
+            ("terminal.bright_red", "#ff0000"),
+        ]
+    );
+    assert!(strong.light);
+    assert_eq!(
+        (strong.roles.len(), strong.roles["accent"].as_str()),
+        (23, "#123456")
+    );
+}
+
+#[test]
+fn a_mistake_in_the_colors_of_the_app_names_its_place() {
+    for (app, problem) in [
+        (r#"[]"#, "sets app to [], which is not an object"),
+        (
+            r##"{ "side": "#000000" }"##,
+            "sets app.side, which this build does not read",
+        ),
+        (
+            r##"{ "sidebar": { "font": "#000000" } }"##,
+            "sets app.sidebar.font, which this build does not read",
+        ),
+        (
+            r##"{ "terminal": "#000000" }"##,
+            "sets app.terminal to \"#000000\", which is not an object",
+        ),
+        (
+            r#"{ "panel": 3 }"#,
+            "sets app.panel to 3, which is not a colour",
+        ),
+    ] {
+        let text = format!(r#"{{ "extends": "dark", "app": {app} }}"#);
+        let (dir, _) = home(&[("mine.json", &text)]);
+        let error = load_theme(&sources(&dir, None), "mine").expect_err("it is refused");
+        assert_eq!(error.problem(), problem);
+    }
+}

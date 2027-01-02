@@ -772,7 +772,8 @@ strikethrough, and `#123` as a link in a project on GitHub.
 
 A microphone in the field turns speech into text there, with the plugin, the models, and the rules of
 [voice input](voice.md). A click starts, a second one stops, and holding the button, or its shortcut,
-records for as long as it is held when `voice.record` is `hold`. The shortcut is `⌃T`, as in the terminal, and
+records for as long as it is held when `voice.record` is `hold`. The shortcut is `⌃T`, as in the terminal, until
+the owner changes it under Shortcuts. The page hears it itself, because a menu can't tell when a key is let go, and
 `/voice` does the same as a click. The field shows words as they are
 recognized, a level, and the time. Nothing is sent by it: `Return` and the send button only stop a recording.
 
@@ -943,7 +944,7 @@ A click into a text file in `Files` puts the caret there. The editor is [CodeMir
 - **A command's output is known as one piece** when the shell marks where a command starts and ends (`OSC 133`). The app turns that on for zsh, bash, and
   fish, for its own shells only and without changing a file of the owner's. Without the marks, lines can still be selected.
 - **`⌃` with the backtick key** shows the terminal and puts the keyboard there, or closes the panel when it has it already. While a
-  terminal has the keyboard, only shortcuts with `⌘` belong to the app, and `Esc` goes to the shell.
+  terminal has the keyboard, only shortcuts with `⌘`, and those with `⌃` that something in the menus has, belong to the app, and `Esc` goes to the shell.
 - **Text that a program prints cannot act on the app**: it cannot read or write the clipboard, set the window's title, or open a
   link by itself. A link opens with a `⌘` click, and asks as in the conversation.
 - **It scrolls back 10,000 lines**, in memory only. Nothing of a terminal is stored, and after a restart there are none.
@@ -1072,18 +1073,22 @@ The pages:
 
 | Page | Holds | For one workspace |
 |---|---|---|
-| General | What opens at the start, whether the terminal's sessions are listed, login, the menu bar, what `Return` does during a turn, whether work is folded, tips, the shortcut of the quick window, the version with [what is new](#what-is-new) in it, updates, and the `servo` link | No |
-| Appearance | Theme, fonts and their sizes, the lights of the message field, where the file tree is, workspace icons and colors, color behind changed lines, and how Markdown files open | No |
+| General | What opens at the start, whether the terminal's sessions are listed, login, the menu bar, what `Return` does during a turn, whether work is folded, tips, the version with [what is new](#what-is-new) in it, updates, and the `servo` link | No |
+| Appearance | Light, dark, or as the system is, [the colors of each](#themes), fonts and their sizes, the lights of the message field, where the file tree is, workspace icons and colors, color behind changed lines, and how Markdown files open | No |
+| [Shortcuts](#shortcuts) | The keys of everything in the menus, the one that opens the quick window, and what the message field has | No |
 | Notifications | Which events tell the owner, what a notification shows, and approving from one | No |
 | Widgets | The owner's [widgets](widgets.md#in-the-mac-app): on or off, where their lines stand, looking at one, removing one, and making one | No |
 | Voice | On or off, toggle or hold, language, and the installed model | No |
 | Models | The model and effort of new sessions, the backup, the one for titles and summaries, and compaction | On its page, without the backup |
 | Providers | Each provider with its state, address, key, and models, and adding one | No |
+| [Git](#git-hooks-and-instructions) | Worktrees and the names of branches, what Auto-Merge may do and when it stops, and how far back a session can be undone | Only whether sessions get a worktree |
 | [GitHub](#github) | Signing in and out, and which workspaces' repositories Servo can see | No |
 | Permissions | The mode, what `Auto` checks with and whether it skips commands that only read, the rules for commands and files, the sandbox, and the network | On its page, only stricter, without the mode's reviewer |
 | Budgets | What was spent, and the limits on cost, tokens, requests, and turns | On its page, only lower |
 | Agents | [What holds for all agents, and the owner's own](#agents) | On its page |
-| Skills | The owner's skills, and those of plugins with their name | On its page |
+| [Skills](#skills) | The owner's skills, and those of plugins with their name | On its page |
+| [Hooks](#git-hooks-and-instructions) | The owner's [hooks](extensions.md#hooks), and how many each plugin brings | No |
+| [Instructions](#git-hooks-and-instructions) | How Servo writes its replies, which files with instructions it reads, and where a long one is cut | No |
 | Plugins | [Agent Plugins](#agent-plugins), and the built-in plugins with whether each is on | No |
 | MCP servers | [The owner's servers](#mcp-servers), each with its state, tools, and sign-in | On its page |
 | Storage | [What sessions take](#storage), the limits, and trimming | No |
@@ -1109,21 +1114,38 @@ have nothing for a single one.
 - **A value that a flag, a variable, or a project's file decides** says so and cannot be changed here.
 - **A key is typed into a secure field**, goes to the keychain, and is never shown again.
 
+### Shortcuts
+
+- **Every item of the menus that only the app has** can have another shortcut, or none. Those that open a page or a menu and have none by themselves are in the list too.
+- **A click on the keys listens for new ones**, `Delete` takes them off, and `Esc` leaves them. While a window listens, the menus do nothing, except for quitting and for opening the settings.
+- **A shortcut has one owner.** One that something else in the app has can be moved, which the page asks first, and that one then has none. What every app has, such as `⌘C` and `⌘W`, is refused with its name, and so is a key that
+  text is written with.
+- **The menus, the hints, and the tips show what the owner chose**, and one with `⌃` leaves a terminal that has the keyboard. Only what differs from the app's own is kept, with the app's preferences.
+- **Only the Mac app has this page.** A browser keeps most shortcuts for itself, and the Linux app has those of its page as they are.
+
+### Themes
+
+- **Light and dark each have a theme of their own**: the app's, the terminal's one with high contrast, or a [theme file](config.md#themes) that extends one of that side. The choice is the app's, apart
+  from the terminal's `theme` key ([ADR-0191](../adr/0191-a-theme-file-colors-the-app-too.md)).
+- **A file works as it is.** The app takes its page, its text, its accent, and its colors for code, and makes the steps between them, such as the sides and what is selected.
+- **Its entry `app` has what only the app shows.** The left sidebar, the side panel, the message field, code, and the terminal can each have colors of their own, and what such a part leaves out is that of the window.
+- **A changed file shows** when the owner comes back to the app. One that can't be used is listed with the reason, and a theme that was chosen keeps its last good colors.
+
 ### A workspace
 
 One page has all that can be set for a workspace, so nothing about it has to be looked for elsewhere:
 
 1. **Its name, icon, color, and folder.** The icons to choose from are folded away behind `Change…`.
-2. **New sessions**: the model, the effort, the model for titles and summaries, compaction, and whether they get a worktree.
-3. **Permissions**: the mode, the rules, the sandbox, and the network.
-4. **Limits** on cost, tokens, requests, and turns.
+2. **New sessions**: the model, the model for titles and summaries, compaction, and whether they get a worktree.
+3. **Permissions**: the mode and the network.
+4. **Limits** on cost, tokens, and turns.
 5. **The project's own agents, skills, and MCP servers.**
-6. **Trust**, and `Remove from Servo`, which hides the workspace with its sessions until one is started there. It deletes nothing.
+`Remove from Servo` is in the menu of the workspace in the sidebar. Planned here are the effort, the rules, a limit on requests, and trust.
 
 - **What is under 2 to 5 is the project's `.servo.json`**, and the files beside it. The page says that it is for everyone who works on the project. The name, icon,
   and color are the owner's alone.
-- **A value that the project does not set shows the owner's**, as `Same as everywhere: Opus 5.6`. One that it sets is marked, with `Use my default`, which removes it from the file.
-- **Permissions and limits can only be stricter here**, never looser. The looser choices are shown and cannot be pressed, and a line says why.
+- **A value that the project does not set shows the owner's**, as `Same as everywhere: Opus 5.6`, which is also the choice that removes it from the file.
+- **Permissions and limits can only be stricter here**, never looser. The looser choices are left out, and a line says why.
 
 ### GitHub
 
@@ -1148,6 +1170,19 @@ The page has [the owner's config for agents](subagents.md) first, and then the o
   workspace's page the same file under the project's `.servo/agents/`.
 - **Agents can be changed and deleted here**, but not renamed. One in a folder of another tool has `Show in Finder` instead, and [fields that the page does not show](rpc.md#about-agents) stay in the
   file. A project's can be only while the project is trusted.
+
+### Skills
+
+- **`New skill` asks for** a name, when to use it, what to type after its name, who may start it (`You and Servo`, `Only you`, `Only Servo`, or `Nobody`), and its instructions. It becomes `~/.servo/skills/<name>/SKILL.md`, or from a
+  workspace's page the same under the project's `.servo/skills/`.
+- **They are changed and deleted like [agents](#agents)**, and [fields that the page does not show](rpc.md#about-skills) stay in the file. One in a folder of another tool has `Show in Finder` instead.
+
+### Git, hooks, and instructions
+
+- **Git** has the keys of `worktree`, `auto_merge`, and `checkpoints` that the owner may set, with what each does in words.
+- **A hook is when, what, and how long.** The form lists every [event](extensions.md#hooks) in words, with what a hook may do then, and what its filter is held against. A program is typed in one line and split into its words, with quotes and without a shell. It needs its full
+  path, and an address needs `https` unless it is on this Mac. Headers that the form does not show stay.
+- **Instructions** holds `session.output_instructions` and what `context_files` reads.
 
 ### Agent Plugins
 
@@ -1357,7 +1392,7 @@ reporting. A crash leaves a report on the Mac, and a menu item shows it.
 | Shortcuts, Spotlight, Siri (`S728`) | Start a session, send a message, ask what is running, and stop one, as actions for Shortcuts. Titles in Spotlight, never what was said. Speaking to Siri is offered where macOS supports it |
 | The Share menu (`S1120`) | Text, links, and pictures of other apps in the quick window. It is an extension, so it needs an app that is signed by its team |
 | [Canvases](canvases.md) (`F68`, `F164`, `F165`) | Pages that the model makes and those of plugins, as tabs of the panel, are there. A [browser](browser.md) too. So are the [views of MCP servers](canvases.md#views-of-mcp-servers) in the conversation, which can be pinned above the message field. Planned are sites and notes |
-| Later | The terminal's themes, changing shortcuts, and vim editing. macOS can already reassign any menu command |
+| Later | Vim editing |
 
 A widget and a share extension run in Apple's sandbox. They read a small file that the app keeps up
 to date in a folder the two share, with titles, states, and times and nothing from a conversation,

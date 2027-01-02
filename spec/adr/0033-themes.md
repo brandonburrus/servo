@@ -12,6 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-18T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
+**Amended by**: [ADR-0191](0191-a-theme-file-colors-the-app-too.md)
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md) (the dedicated-files section) and the Two Fill Rule in [DESIGN](../DESIGN.md)
 
 ## Context

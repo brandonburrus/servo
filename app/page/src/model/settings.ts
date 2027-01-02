@@ -9,8 +9,11 @@ import { type Own, ownSpaces } from "./sidebar";
 import { Store } from "./store";
 import { OwnAgents } from "./own-agents";
 import { OwnPackages } from "./own-packages";
+import { ProjectConfigs } from "./project-config";
+import { OwnSkills } from "./own-skills";
 import { OwnServers } from "./own-servers";
 import { OwnWidgets } from "./own-widgets";
+import { OwnThemes } from "./themes";
 import { Stored } from "./stored";
 
 export type Json = Servo.JsonValue;
@@ -28,6 +31,9 @@ export class Settings extends Store implements Listener {
   readonly widgets: OwnWidgets;
   readonly agents: OwnAgents;
   readonly packages: OwnPackages;
+  readonly skills: OwnSkills;
+  readonly projects: ProjectConfigs;
+  readonly themes: OwnThemes;
   readonly servers: OwnServers;
   readonly stored: Stored;
   /** Why Servo can't say what its settings are. */
@@ -68,6 +74,9 @@ export class Settings extends Store implements Listener {
     this.widgets = new OwnWidgets(this.server, isOther, changed);
     this.agents = new OwnAgents(this.server, isOther, changed);
     this.packages = new OwnPackages(this.server, isOther, changed);
+    this.skills = new OwnSkills(this.server, isOther, changed);
+    this.projects = new ProjectConfigs(this.server, isOther, changed);
+    this.themes = new OwnThemes(this.server, changed);
     this.servers = new OwnServers(this.server, (url) => host.openLink(url), isOther, changed);
     this.stored = new Stored(this.server, isOther, changed);
     this.profiles = host.chromium && host.panel ? new Profiles(this.server, host.panel, () => this.changed()) : null;
@@ -166,6 +175,8 @@ export class Settings extends Store implements Listener {
     void this.widgets.read();
     void this.agents.read();
     void this.packages.read();
+    void this.skills.read();
+    void this.themes.read();
     void this.servers.read();
     void this.browsers?.read();
   }

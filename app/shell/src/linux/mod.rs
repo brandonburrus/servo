@@ -120,7 +120,7 @@ pub fn after_window(app: &AppHandle, _: &Look) -> tauri::Result<()> {
     Ok(())
 }
 
-pub fn follow(_: &AppHandle, _: &Look) {}
+pub fn follow(_: &AppHandle, _: &Look, _: &Look) {}
 
 pub fn starts_again(_: &str) {}
 

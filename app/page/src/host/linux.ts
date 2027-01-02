@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { type Notice, type OwnWindow, type Press, type Standing, closes } from "../model/host";
-import { isOfApp } from "../model/terminals";
+import { isOfApp } from "../model/keys";
 import { APP_KEYS, pickOf } from "./browser";
 import { TauriHost } from "./tauri";
 

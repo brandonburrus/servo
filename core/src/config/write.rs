@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use jsonc_parser::cst::{
-    CstContainerNode, CstInputValue, CstNode, CstObject, CstObjectProp, CstRootNode,
+    CstArray, CstContainerNode, CstInputValue, CstNode, CstObject, CstObjectProp, CstRootNode,
 };
 use serde_json::{Map, Value};
 
@@ -208,7 +208,13 @@ pub(crate) fn edit_text(
                 };
             }
             match last_property(&object, last) {
-                Some(prop) => prop.set_value(input(value)),
+                Some(prop) => match (prop.value(), value) {
+                    (
+                        Some(CstNode::Container(CstContainerNode::Array(list))),
+                        Value::Array(items),
+                    ) if !items.is_empty() => set_list(&list, items),
+                    _ => prop.set_value(input(value)),
+                },
                 None => {
                     object.append(last, input(value));
                 }
@@ -266,6 +272,38 @@ pub(crate) fn add_to_list(
     list.ensure_multiline();
     list.append(input(value));
     Ok(format!("{bom}{root}"))
+}
+
+/// Make `list` hold `items`. What stands before and after the change stays as it is written, with
+/// the comments beside it.
+fn set_list(list: &CstArray, items: &[Value]) {
+    let held = list.elements();
+    let is = |(one, item): &(&CstNode, &Value)| {
+        files::parse_jsonc(&one.to_string()).is_ok_and(|one| one.as_ref() == Some(*item))
+    };
+    let first = held.iter().zip(items).take_while(is).count();
+    let (held, items) = (&held[first..], &items[first..]);
+    let (ends, last) = (held.iter().rev(), items.iter().rev());
+    let after = ends.zip(last).take_while(is).count();
+    let (held, items) = (&held[..held.len() - after], &items[..items.len() - after]);
+    let both = held.len().min(items.len());
+    for (at, item) in items.iter().enumerate().skip(both) {
+        list.insert(first + at, input(item));
+    }
+    for one in &held[both..] {
+        one.clone().remove();
+    }
+    for (at, (one, item)) in held.iter().zip(items).enumerate() {
+        match one.clone() {
+            CstNode::Container(CstContainerNode::Object(one)) => {
+                one.replace_with(input(item));
+            }
+            one => {
+                one.remove();
+                list.insert(first + at, input(item));
+            }
+        }
+    }
 }
 
 /// Whether every segment of `key` is already a property under `root`.
