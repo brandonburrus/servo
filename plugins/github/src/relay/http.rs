@@ -6,8 +6,8 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 /// The longest that a request is before its body, in bytes.
 const HEAD_MAX: usize = 64 * 1024;
-/// The largest body, which is a file that is added to a release.
-const BODY_MAX: usize = 64 * 1024 * 1024;
+/// The largest body, which is the text of an issue and what belongs to it.
+const BODY_MAX: usize = 2 * 1024 * 1024;
 /// The longest line that says how long the next piece of a body is.
 const SIZE_MAX: usize = 1024;
 

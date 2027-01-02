@@ -1,8 +1,7 @@
 //! What a command in the sandbox may do on GitHub with the owner's login.
 //!
 //! It may read what the login can. It may change only the repositories that the project has as
-//! remotes, and there only what a change goes through from a branch to a release: no settings,
-//! no people, and no secrets.
+//! remotes, and there only issues, pull requests, and what is said about them.
 
 use reqwest::{Method, Url};
 use serde_json::{Map, Value};
@@ -11,7 +10,6 @@ use super::graphql::{self, Asks};
 use crate::repository::Repository;
 
 pub(super) const API: &str = "api.github.com";
-pub(super) const UPLOADS: &str = "uploads.github.com";
 /// The path that takes GraphQL.
 pub(super) const GRAPHQL: &str = "/graphql";
 
@@ -46,29 +44,51 @@ const READ: [&str; 20] = [
     "versions",
 ];
 
-/// What of a repository is changed through REST, as the parts of the path after its name.
-const CHANGED: [&[&str]; 17] = [
-    &["actions", "jobs"],
-    &["actions", "runs"],
-    &["actions", "workflows"],
-    &["check-runs"],
-    &["check-suites"],
-    &["comments"],
-    &["commits"],
-    &["contents"],
-    &["git"],
-    &["issues"],
-    &["labels"],
-    &["merges"],
-    &["milestones"],
-    &["pulls"],
-    &["releases"],
-    &["statuses"],
-    &["assignees"],
+/// What of a repository is changed through REST, as the method and the parts of the path after its
+/// name. A `*` is any one part.
+///
+/// Nothing here or among the mutations merges, approves, or moves a branch that there is, and
+/// nothing says that a check passed or that a thread is settled: [auto-merge] leaves those to the
+/// owner. Nothing publishes either, or deletes what somebody wrote.
+///
+/// [auto-merge]: https://getservo.dev/reference/built-in-plugins/auto-merge/
+const CHANGED: [(&str, &str); 32] = [
+    ("DELETE", "issues/*/assignees"),
+    ("DELETE", "issues/*/labels"),
+    ("DELETE", "issues/*/labels/*"),
+    ("DELETE", "issues/*/lock"),
+    ("DELETE", "pulls/*/requested_reviewers"),
+    ("PATCH", "issues/*"),
+    ("PATCH", "issues/comments/*"),
+    ("PATCH", "labels/*"),
+    ("PATCH", "milestones/*"),
+    ("PATCH", "pulls/*"),
+    ("PATCH", "pulls/comments/*"),
+    ("POST", "actions/jobs/*/rerun"),
+    ("POST", "actions/runs/*/cancel"),
+    ("POST", "actions/runs/*/rerun"),
+    ("POST", "actions/runs/*/rerun-failed-jobs"),
+    ("POST", "commits/*/comments"),
+    ("POST", "issues"),
+    ("POST", "issues/*/assignees"),
+    ("POST", "issues/*/comments"),
+    ("POST", "issues/*/labels"),
+    ("POST", "issues/*/reactions"),
+    ("POST", "issues/comments/*/reactions"),
+    ("POST", "labels"),
+    ("POST", "milestones"),
+    ("POST", "pulls"),
+    ("POST", "pulls/*/comments"),
+    ("POST", "pulls/*/comments/*/replies"),
+    ("POST", "pulls/*/requested_reviewers"),
+    ("POST", "pulls/comments/*/reactions"),
+    ("PUT", "issues/*/labels"),
+    ("PUT", "issues/*/lock"),
+    ("PUT", "pulls/*/update-branch"),
 ];
 
 /// The mutations, each with what of its input names the thing that it changes.
-const MUTATIONS: [(&str, &str); 38] = [
+const MUTATIONS: [(&str, &str); 32] = [
     ("addAssigneesToAssignable", "assignableId"),
     ("addComment", "subjectId"),
     ("addLabelsToLabelable", "labelableId"),
@@ -86,12 +106,8 @@ const MUTATIONS: [(&str, &str); 38] = [
     ("createIssue", "repositoryId"),
     ("createLinkedBranch", "issueId"),
     ("createPullRequest", "repositoryId"),
-    ("deleteIssueComment", "id"),
-    ("disablePullRequestAutoMerge", "pullRequestId"),
-    ("enablePullRequestAutoMerge", "pullRequestId"),
     ("lockLockable", "lockableId"),
     ("markPullRequestReadyForReview", "pullRequestId"),
-    ("mergePullRequest", "pullRequestId"),
     ("pinIssue", "issueId"),
     ("removeAssigneesFromAssignable", "assignableId"),
     ("removeLabelsFromLabelable", "labelableId"),
@@ -101,12 +117,10 @@ const MUTATIONS: [(&str, &str); 38] = [
     ("replaceActorsForAssignable", "assignableId"),
     ("requestReviews", "pullRequestId"),
     ("requestReviewsByLogin", "pullRequestId"),
-    ("resolveReviewThread", "threadId"),
     ("revertPullRequest", "pullRequestId"),
     ("submitPullRequestReview", "pullRequestReviewId"),
     ("unlockLockable", "lockableId"),
     ("unpinIssue", "issueId"),
-    ("unresolveReviewThread", "threadId"),
     ("updateIssue", "id"),
     ("updateIssueComment", "id"),
     ("updatePullRequest", "pullRequestId"),
@@ -185,8 +199,7 @@ pub(super) fn way(
         return Err(Refusal::Unclear);
     }
     let reads = matches!(*method, Method::GET | Method::HEAD);
-    let is_api = [API, UPLOADS].contains(&host);
-    if !is_api {
+    if host != API {
         let is_download = DOWNLOADS
             .iter()
             .any(|known| host == *known || known.starts_with('.') && host.ends_with(known));
@@ -207,12 +220,12 @@ pub(super) fn way(
         to,
         is_signed: true,
     };
-    if path == GRAPHQL && *method == Method::POST && target == GRAPHQL && host == API {
+    if path == GRAPHQL && *method == Method::POST && target == GRAPHQL {
         return Ok(way);
     }
     let parts: Vec<&str> = path[1..].split('/').collect();
     if reads {
-        return match READ.contains(&parts[0]) && host == API {
+        return match READ.contains(&parts[0]) {
             true => Ok(way),
             false => Err(Refusal::Nowhere),
         };
@@ -226,7 +239,14 @@ pub(super) fn way(
     if !ours.has(owner, name) {
         return Err(Refusal::Elsewhere(format!("{owner}/{name}")));
     }
-    match CHANGED.iter().any(|known| what.starts_with(known)) {
+    let is_known = |(known, pattern): &(&str, &str)| {
+        let pattern: Vec<&str> = pattern.split('/').collect();
+        let mut both = pattern.iter().zip(what);
+        *known == method.as_str()
+            && pattern.len() == what.len()
+            && both.all(|(pattern, part)| pattern == part || *pattern == "*" && !part.is_empty())
+    };
+    match CHANGED.iter().any(is_known) {
         true => Ok(way),
         false => Err(Refusal::Kind(format!("{method} {path}"))),
     }
@@ -249,6 +269,9 @@ pub(super) fn query(
     let Some((_, target)) = known else {
         return Err(Refusal::Kind(change.name));
     };
+    if change.input.get("event") == Some(&Value::String("APPROVE".to_owned())) {
+        return Err(Refusal::Kind("an approval".to_owned()));
+    }
     // Without it GitHub would refuse the change, or make it to something that another one names.
     let Some(Value::String(target)) = change.input.get(*target) else {
         return Err(Refusal::Kind(change.name));

@@ -335,24 +335,26 @@ async fn a_command_reaches_the_agent_of_the_owner_while_it_has_the_network() {
         let socket = home.at("agents").join(name);
         (UnixListener::bind(&socket).expect("socket"), socket)
     };
-    let (_named, named) = bound("named.sock");
+    // Where `ssh-agent` has it, and where a command sees none of what others keep.
+    let tmp = tempfile::tempdir_in("/tmp").expect("a folder");
+    let named = tmp.path().join("named.sock");
+    let _named = UnixListener::bind(&named).expect("socket");
     let (_of_config, of_config) = bound("config.sock");
     let (_other, _) = bound("other.sock");
     home.write(
         ".ssh/config",
         &format!("Host *\n  IdentityAgent \"{}\"\n", of_config.display()),
     );
-    let to = |name: &str| {
-        format!("python3 -c 'import socket; socket.socket(1).connect(\"agents/{name}\")'")
-    };
-    let from_home = |line: &str| format!("cd ~ && {line}");
-    let [to_named, to_config, to_other] =
-        ["named.sock", "config.sock", "other.sock"].map(|name| from_home(&to(name)));
+    let to =
+        |name: &str| format!("python3 -c 'import socket; socket.socket(1).connect(\"{name}\")'");
+    let to_named = to(&named.to_string_lossy());
+    let [to_config, to_other] =
+        ["config.sock", "other.sock"].map(|name| format!("cd ~/agents && {}", to(name)));
     let context = home.context().with_ssh_agent(Some(named.clone()));
     let open = created(&context);
     let told = format!("test \"$SSH_AUTH_SOCK\" = {}", named.display());
     assert_each(&home, &open, true, &[&to_named, &to_config, &told]).await;
-    assert_each(&home, &open, false, &[&to_other, "rm ~/agents/named.sock"]).await;
+    assert_each(&home, &open, false, &[&to_other, "rm ~/agents/config.sock"]).await;
     let (offline, _) = run(&open, home.spec(&to_named).with_offline(true)).await;
     assert!(!offline);
     let held = created(&context.with_read_only(true));

@@ -80,18 +80,14 @@ fn a_change_stays_in_the_repositories_of_the_project() {
     for (method, target) in [
         (Method::POST, "/repos/you/shop/pulls"),
         (Method::PATCH, "/repos/YOU/Shop/issues/1"),
-        (Method::DELETE, "/repos/you/shop/git/refs/heads/a"),
         (Method::DELETE, "/repos/you/shop/issues/1/labels/a%20b"),
         (
             Method::POST,
-            "/repos/you/shop/actions/workflows/ci.yml/dispatches",
+            "/repos/you/shop/actions/runs/7/rerun-failed-jobs",
         ),
     ] {
         assert_eq!(to(method, "api.github.com", target), Ok(true), "{target}");
     }
-    let asset = "/repos/you/shop/releases/1/assets?name=a.zip";
-    assert_eq!(to(Method::POST, "uploads.github.com", asset), Ok(true));
-
     let theirs = to(Method::POST, "api.github.com", "/repos/them/shop/issues");
     assert_eq!(theirs, Err(Refusal::Elsewhere("them/shop".to_owned())));
     for target in [
@@ -100,6 +96,14 @@ fn a_change_stays_in_the_repositories_of_the_project() {
         "/repos/you/shop/keys",
         "/repos/you/shop/actions/secrets/A",
         "/repos/you/shop/actions/permissions",
+        "/repos/you/shop/actions/runs/7/approve",
+        "/repos/you/shop/pulls/1/merge",
+        "/repos/you/shop/pulls/1/reviews",
+        "/repos/you/shop/merges",
+        "/repos/you/shop/contents/a",
+        "/repos/you/shop/git/refs/heads/main",
+        "/repos/you/shop/statuses/abc",
+        "/repos/you/shop/releases",
         "/repos/you/shop/collaborators/them",
         "/user/repos",
         "/gists",
@@ -178,9 +182,22 @@ fn a_mutation_needs_each_id_that_it_names() {
         ("deleteRepository", json!({"repositoryId": "R_1"})),
         ("createPullRequest", json!({"headRepositoryId": "R_1"})),
         ("closeIssue", json!({"issueId": null})),
+        ("mergePullRequest", json!({"pullRequestId": "PR_1"})),
+        (
+            "enablePullRequestAutoMerge",
+            json!({"pullRequestId": "PR_1"}),
+        ),
+        ("resolveReviewThread", json!({"threadId": "PRRT_1"})),
     ] {
         assert_eq!(asked(name, input), Err(Refusal::Kind(name.to_owned())));
     }
+    let review = |event: &str| {
+        let input = json!({"pullRequestId": "PR_1", "event": event});
+        asked("addPullRequestReview", input)
+    };
+    assert!(review("COMMENT").is_ok());
+    let approval = Err(Refusal::Kind("an approval".to_owned()));
+    assert_eq!(review("APPROVE"), approval);
     for input in [
         json!({"issueId": "I_1", "duplicateIssueId": 7}),
         json!({"issueId": "I_1", "otherIds": [["I_2"]]}),
