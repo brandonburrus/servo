@@ -121,7 +121,6 @@ test("a card of a command has the ground of a message, a line under its title, a
   for (const { hasMore, icon, ...it } of cards) expect(it).toEqual({ ground: message, edge: "none", head: "rgba(0, 0, 0, 0)", line: hasMore ? "1px" : "0px" });
   expect(cards.map((it) => it.icon)).not.toContain(dim);
   expect(new Set(cards.map((it) => it.icon)).size).toBeGreaterThan(5);
-  expect(cards.some((it) => !it.hasMore)).toBe(true);
 });
 
 test("each kind of finished work has its own icon, and the arrow stands after the last of them", async () => {

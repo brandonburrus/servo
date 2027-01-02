@@ -17,7 +17,7 @@ const Drawn = ({ it, size }: { it: Lead["drawing"]; size: number }) => (it.isSol
 export const LeadText = ({ lead, text, size }: { lead: Lead; text: string; size: number }) => (
   <span className={`stk${lead.tone ? ` sy-${lead.tone}` : ""}`}>
     <Drawn it={lead.drawing} size={size} />
-    {spelled(text.slice(0, lead.length))}
+    {lead.says ? <span className="mfd sycn" data-says={lead.says}><span className="hid">{spelled(text.slice(0, lead.length))}</span></span> : spelled(text.slice(0, lead.length))}
   </span>
 );
 

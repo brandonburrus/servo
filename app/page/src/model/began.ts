@@ -2,7 +2,8 @@ import type * as Servo from "servo-protocol";
 import guides from "../design/guides.json";
 import ui from "../design/ui.json";
 import { commandOf, iconOf, ofKind } from "./commands";
-import { type Skill, skillsOf } from "./names";
+import type { Said } from "./mention";
+import { skillsOf } from "./names";
 import type { Drawing } from "./offers";
 import { typedIn } from "./rows";
 import { capital, cost, titled } from "./words";
@@ -92,51 +93,25 @@ const MERGES: Record<string, string> = {
   owner: "Leaves the merge to you", asks: "Asks you before it merges", servo: "Merges once it is ready",
 };
 
-/** What is known of the commands there are, and the skills that a message began with. */
-interface Known { commands: Servo.SlashState[] | null; skills?: string[] | undefined }
+/** What comes after the plugin or server that a command is from. */
+const ownName = (name: string) => titled(name.split(":").at(-1)!);
 
 /** The skills that `text` names, of a message that Servo has when `skills` says what it loaded. */
-export const skillsSaid = (text: string, { commands, skills }: Known): Skill[] => skillsOf(text).filter(({ name }) => (
-  skills ? skills.includes(name) || skills.includes(commandOf(commands, name)?.name ?? "") : ofKind(commands, name) === "Skill"));
+export const skillsSaid = (text: string, commands: Servo.SlashState[] | null, skills?: string[]): Said[] => skillsOf(text)
+  .filter(({ name }) => (skills ? skills.includes(name) || skills.includes(commandOf(commands, name)?.name ?? "") : ofKind(commands, name) === "Skill"))
+  .map(({ from, to, name }) => ({ from, to, path: name, called: { is: "skill", name: ownName(name) } }));
 
 /** What `command` began with the line `typed`, or `null` for a message like any other. */
-export function beganBy(typed: string, command?: Servo.CommandFacts | null, known?: Known): Began | null {
-  const it = readOf(typed, command) ?? (known ? namedBy(typed, known) : null);
+export function beganBy(typed: string, command?: Servo.CommandFacts | null): Began | null {
+  const it = readOf(typed, command) ?? startedBy(typed);
   return it && { ...it, words: apart(it.words) };
 }
 
-/** A skill, a prompt of an MCP server, or an agent, which the line `typed` begins with. */
-function namedBy(typed: string, known: Known): Began | null {
-  const { commands, skills = [] } = known;
-  const [, name = "", rest = ""] = /^\/([\p{L}\p{N}\-_:]+)(?:\s+([\s\S]*))?$/u.exec(typed) ?? [];
-  const words = rest.trim();
-  const kind = ofKind(commands, name);
-  if (name === "agents" && kind == null) {
-    const [, agent, task] = /^start\s+(?:@([\p{L}\p{N}\-_:]+)\s+)?(\S[\s\S]*)$/u.exec(words) ?? [];
-    return task ? { icon: ui.bot, title: agent ? `Agent: ${titled(agent)}` : "Agent", command: agent ? `/agents start @${agent}` : "/agents start", words: task } : null;
-  }
-  const isSkill = kind === "Skill" || skills.includes(name);
-  if (!isSkill && kind !== "MCP prompt") return null;
-  // Skills that are named right after it are in the title too. One further on is part of a sentence.
-  const all = [name];
-  let left = words;
-  for (const it of isSkill ? skillsSaid(words, known) : []) {
-    const before = words.length - left.length;
-    if (it.from !== before || /^\S/.test(words.slice(it.to))) break;
-    all.push(it.name);
-    left = words.slice(it.to).trimStart();
-  }
-  if (all.length > 1) {
-    return {
-      icon: guides["scroll-text"], title: `Skills: ${all.map((it) => titled(it.split(":").at(-1)!)).join(", ")}`, command: all.map((it) => `/${it}`).join(" "), words: left,
-    };
-  }
-  // The plugin or server that it comes from stands before it.
-  const [own, ...from] = name.split(":").reverse();
-  return {
-    ...(isSkill ? { icon: guides["scroll-text"] } : { icon: guides["brand-mcp"], isSolid: true }),
-    title: `${isSkill ? "Skill" : "Prompt"}: ${titled(own!)}`, command: `/${name}`, words, ...(from.length ? { side: titled(from.reverse().join(" ")) } : {}),
-  };
+/** An agent that the line `typed` starts. */
+function startedBy(typed: string): Began | null {
+  const [, agent, task] = /^\/agents\s+start\s+(?:@([\p{L}\p{N}\-_:]+)\s+)?(\S[\s\S]*)$/u.exec(typed) ?? [];
+  if (!task) return null;
+  return { icon: ui.bot, title: agent ? `Agent: ${titled(agent)}` : "Agent", command: agent ? `/agents start @${agent}` : "/agents start", words: task };
 }
 
 function readOf(typed: string, command?: Servo.CommandFacts | null): Began | null {
@@ -185,6 +160,8 @@ type Path = Extract<Drawing, { path: string }>;
 /** The command that a message begins with, with the icon that stands before it. */
 export interface Lead {
   length: number;
+  /** A name that can be read, of a prompt. */
+  says?: string;
   drawing: Path;
   tone: Tone | null;
 }
@@ -200,7 +177,7 @@ export function leadOf(typed: string, known: Servo.SlashState[] | null, skills: 
   const own: Look | null = kind === "Workflow" ? LOOKS.workflow : kind == null && Object.hasOwn(LOOKS, name) ? LOOKS[name as keyof typeof LOOKS] : null;
   const isPrompt = kind === "MCP prompt" || (kind == null && name.includes(":") && !skills.includes(name));
   return {
-    length: whole.length, tone: own?.tone ?? null,
+    length: whole.length, tone: own?.tone ?? null, ...(isPrompt ? { says: ownName(name) } : {}),
     drawing: own ? line(own.icon) : isPrompt ? MCP : (kind == null && !skills.includes(name) && iconOf(name)) || line(guides["scroll-text"]),
   };
 }

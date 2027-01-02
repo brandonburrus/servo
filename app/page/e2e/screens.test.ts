@@ -90,7 +90,7 @@ test("a question in Markdown has its diagram and what it asks in view, also wher
 
 test("what a command began is a card, also where there is little room", async () => {
   await open("scene=began&widgets=line");
-  await until("the widget is in its card", () => !!document.querySelector(".sym .syo.on .syw") && document.querySelectorAll(".sym").length === 12);
+  await until("the widget is in its card", () => !!document.querySelector(".sym .syo.on .syw") && document.querySelectorAll(".sym").length === 9);
   // What it leads to waits for the list of the sessions.
   await until("the handoff says what it was for", () => !!document.querySelector<HTMLElement>(".sym.sy-c1 .syt")?.innerText.startsWith("The refund page"));
   await isLevel("cards of commands");
@@ -104,13 +104,13 @@ test("what a command began is a card, also where there is little room", async ()
 
 test("skills and agents that a message names stand in its sentence", async () => {
   await open("scene=several");
-  await until("each is marked", () => document.querySelectorAll(".stk .sycn").length === 3);
-  await isLevel("messages with several skills or agents");
+  await until("each is marked", () => document.querySelectorAll(".stk .sycn").length === 7);
+  await isLevel("messages with skills and agents");
   const marks = await page.run(() => [...document.querySelectorAll(".stk")].map((it) => {
     const [icon, name] = [it.querySelector("svg")!.getBoundingClientRect(), it.querySelector(".sycn")!.getBoundingClientRect()];
     return { isOnLine: Math.abs(icon.top + icon.height / 2 - name.top - name.height / 2) < 4, isSame: getComputedStyle(it.querySelector(".sycn")!).color === getComputedStyle(it).color };
   }));
-  expect(marks).toEqual(Array(3).fill({ isOnLine: true, isSame: true }));
+  expect(marks).toEqual(Array(7).fill({ isOnLine: true, isSame: true }));
 });
 
 test("each menu, the search, and the page with all sessions", async () => {

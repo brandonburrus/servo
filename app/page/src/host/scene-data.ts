@@ -325,6 +325,7 @@ export const SCENES: Record<string, Scene> = {
   /** Messages that name several skills or agents. */
   several: {
     session: "hooks", blocks: [
+      user("/release-notes for everything since 2.40, in the tone of the last ones", { skills: ["release-notes"] } as object),
       user("/create-pr /deploy-docs for the next version", { skills: ["create-pr", "deploy-docs"] } as object),
       user("/create-pr and once it has merged, /deploy-docs for the next version", { skills: ["create-pr", "deploy-docs"] } as object),
       user("@reviewer look for races in the refund code, and @tester write a test for each one", { agents: ["reviewer", "tester"] } as object),
@@ -738,6 +739,7 @@ export const COMMANDS: Servo.SlashState[] = [
     + "mcp memory model new permissions plan plugin provider reload rename sandbox storage undo usage widgets workflows worktree"
   ).split(" ").map((it) => slash(it)),
   slash("create-pr", "Skill", "Open a pull request with a short summary"),
+  slash("deploy-docs", "Skill", "Put the docs of a version online"),
   slash("release-notes", "Skill", "Write the notes from what was merged"),
   slash("experiment-loop", "Workflow", "Try changes one by one and keep what helps"),
   slash("improve", "Workflow", "Improve a file until its score is high enough"),

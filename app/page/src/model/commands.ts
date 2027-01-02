@@ -3,7 +3,9 @@ import guides from "../design/guides.json";
 import ui from "../design/ui.json";
 import { type Asked, type Drawing, type Offer, type Source, fitting } from "./offers";
 import { effortName, sentence } from "./words";
+import { wordAt } from "./mentions";
 import { keyed } from "./system";
+import { COMMAND, isShell } from "./typed";
 
 const ICONS: Record<string, string> = { ...ui, ...guides };
 const drawing = (icon: string): Extract<Drawing, { path: string }> => ({ path: ICONS[icon] ?? ui.slash, isSolid: icon === "brand-mcp" });
@@ -157,6 +159,26 @@ export const commandsSource = (offers: () => Offer[], none = "No command is call
     tell({
       rows: asked.typed ? rows.map(({ group: _, ...it }) => it) : rows, none,
     });
+  },
+});
+
+/** The skills after a `/` further on in a message, which takes any number of them. What follows a command belongs to that. */
+export const skillsSource = (commands: () => Servo.SlashState[] | null): Source => ({
+  label: "Skills",
+  nameWidth: 116,
+  asks(text, at) {
+    const first = COMMAND.exec(text)?.[0];
+    if (isShell(text) || (first && ofKind(commands(), first.slice(1)) !== "Skill")) return null;
+    const asked = wordAt(text, at, /(?<!\S)\/([\p{L}\p{N}\-_:]*)$/u);
+    return asked?.from ? asked : null;
+  },
+  find(asked, tell) {
+    const skills = (commands() ?? []).filter((it) => it.kind === "Skill");
+    const rows = fitting(skills, asked.typed, (it) => it.name).map((it): Offer => ({
+      id: it.name, name: it.name, note: it.summary, drawing: drawing("scroll-text"), put: `/${it.name} `,
+    }));
+    // It can be a path as well.
+    tell({ rows, none: "", isAbsent: !rows.length });
   },
 });
 

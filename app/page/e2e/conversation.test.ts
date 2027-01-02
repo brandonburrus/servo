@@ -19,14 +19,14 @@ test("a message is sent, answered, and listed", () =>
     expect((await app.field()).text).toBe("");
   }));
 
-test("a goal is a card that says how it stands, and so is a skill", () =>
+test("a goal is a card that says how it stands, and a skill is marked in its message", () =>
   inApp({ replies: [{ text: "Hello." }, { run: ["sleep 60"] }] }, async (app) => {
     const folder = join(app.world.home, ".servo/skills/greet");
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "SKILL.md"), "---\nname: greet\ndescription: Greets\n---\nSay hello.");
     await app.send("/greet the team");
     await app.says("Hello.");
-    await app.box(".sym header", "Skill: Greet");
+    await app.until("the skill is marked", () => document.querySelector(".me .stk .sycn")?.getAttribute("data-says") === "Greet");
     await app.send("/goal the tests pass");
     await app.box(".sym .sys", "Working");
     await app.box(".sym .syb", "The tests pass");
@@ -46,14 +46,18 @@ test("each skill that a message names is loaded, wherever it stands", () =>
     // Before the app knows which skills there are.
     await app.send("/greet /wave the team");
     await app.says("Both.");
-    await app.box(".sym header", "Skills: Greet, Wave");
-    await app.box(".sym .syt", "The team");
+    await app.until("both are marked", () => [...document.querySelectorAll(".me .sycn")].map((it) => it.getAttribute("data-says")).join() === "Greet,Wave");
     await app.send("/greet and then /wave.");
     await app.says("Again.");
-    await app.until("the second skill is marked", () => document.querySelector(".sym .syt .stk .sycn")?.getAttribute("data-says") === "Wave");
-    await app.send("Now /wave at them");
+    // The list offers them there too.
+    await app.page.type("Now /wa");
+    await app.box('#offered [role="option"]', "wave");
+    await app.page.press("Enter");
+    await app.until("it is in the sentence", () => document.querySelector(".fbox [contenteditable]")?.textContent === "Now /wave ");
+    await app.page.type("at them");
+    await app.click("button", "Send");
     await app.says("One.");
-    await app.until("the only skill is marked", () => document.querySelector(".me .stk .sycn")?.getAttribute("data-says") === "Wave");
+    await app.until("all are marked", () => document.querySelectorAll(".me .sycn").length === 5);
     // The model got both with the message that names them.
     expect(app.world.requests()[0]).toMatch(/<skill name=\\"greet\\">.*<skill name=\\"wave\\">/s);
   }));

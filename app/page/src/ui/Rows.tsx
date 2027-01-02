@@ -13,7 +13,7 @@ import { isOfPage, readBeside, split, tagsIn } from "../model/browser/marks";
 import { type Row, kindOf, opens, tookOf, typedIn } from "../model/rows";
 import { endedAs, printed } from "../model/said";
 import { output, spelled } from "../model/seen";
-import { clock, ended, type Kind, sentence, titled, took } from "../model/words";
+import { clock, ended, type Kind, sentence, took } from "../model/words";
 import { BeganCard } from "./Began";
 import { TaskCard } from "./TaskCard";
 import { Picture, Shots, StoredPicture } from "./Attached";
@@ -368,16 +368,15 @@ export function Message({ text: whole, sent = [], block, order, pictures, undo, 
   text: string; open: (it: Mention) => void; nameOf?: ((tag: string) => string | undefined) | undefined; order?: number; sent?: Attached[]; block?: Servo.UserBlock & { beside?: ReadonlyMap<string, string> }; pictures?: Pictures; undo?: (() => void) | undefined;
 }) {
   const { text: typed, notes } = useMemo(() => split(whole), [whole]);
-  const began = beganBy(typed, block?.command, { commands: known, skills: block?.skills });
-  const lead = began ? null : leadOf(typed, known, block?.skills);
+  const began = beganBy(typed, block?.command);
+  const skills = skillsSaid(began ? began.words : typed, known, block?.skills);
+  const lead = began || skills[0]?.from === 0 ? null : leadOf(typed, known, block?.skills);
   const text = began ? began.words : typed;
   const files = block?.attachments ?? [];
   const images = files.filter((it) => it.media_type.startsWith("image/"));
   const names: Said[] = [
     ...saidIn(text, sent, block, pictures),
-    ...skillsSaid(text.slice(lead?.length ?? 0), { commands: known, skills: block?.skills }).map(({ from, to, name }) => ({
-      from: from + (lead?.length ?? 0), to: to + (lead?.length ?? 0), path: name, called: { is: "skill", name: titled(name.split(":").at(-1)!) } as const,
-    })),
+    ...skills,
     ...tagsIn(text).filter((it) => nameOf?.(it.tag)).map((it) => ({ ...it, path: it.tag, isMark: true })),
   ].sort((a, b) => a.from - b.from);
   // The text says the others.

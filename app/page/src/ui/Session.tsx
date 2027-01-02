@@ -4,7 +4,7 @@ import { isNaming } from "./NameField";
 import type * as Servo from "servo-protocol";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { commandOffers, commandsSource, drawingOf, valuesSource } from "../model/commands";
+import { commandOffers, commandsSource, skillsSource, drawingOf, valuesSource } from "../model/commands";
 import { type Conversation, otherWay } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import { type Said, saidIn } from "../model/mention";
@@ -12,7 +12,7 @@ import { filesSource, numbersSource } from "../model/mentions";
 import { Finder } from "../model/offers";
 import type { Notices } from "../model/notices";
 import type { Place } from "../model/place";
-import { leadOf } from "../model/began";
+import { leadOf, skillsSaid } from "../model/began";
 import { firstNewer } from "../model/rows";
 import { spelled } from "../model/seen";
 import { Problem } from "../model/server";
@@ -218,13 +218,15 @@ function SaidLine({ at }: { at: Conversation }) {
   );
 }
 
-const Waiting = ({ at, what, text, names = [], request, act, press }: { at: Conversation; what: string; text: string; names?: Said[]; request?: Request | null; act?: string; press?: () => void }) => (
-  <div className="waits" style={{ display: "flex", alignItems: "center", gap: 9, margin: "0 0 8px", padding: "4px 8px 4px 14px", borderRadius: 14, fontSize: 13, lineHeight: "26px" }}>
+const Waiting = ({ at, what, text, names: others = [], request, act, press }: { at: Conversation; what: string; text: string; names?: Said[]; request?: Request | null; act?: string; press?: () => void }) => {
+  const skills = skillsSaid(text, at.knownCommands);
+  const names = [...others, ...skills].sort((a, b) => a.from - b.from);
+  return <div className="waits" style={{ display: "flex", alignItems: "center", gap: 9, margin: "0 0 8px", padding: "4px 8px 4px 14px", borderRadius: 14, fontSize: 13, lineHeight: "26px" }}>
     <span style={{ color: `var(${{ Now: "--steer", Next: "--queue" }[what] ?? "--need"})`, fontWeight: 600 }}>{what}</span>
-    {request ? <FixWaits request={request} /> : <span className="cut" style={{ flex: 1 }} title={text}><SaidText text={text} names={names} open={(it) => at.opens(it)} lead={leadOf(text, at.knownCommands)} size={14} isLine /></span>}
+    {request ? <FixWaits request={request} /> : <span className="cut" style={{ flex: 1 }} title={text}><SaidText text={text} names={names} open={(it) => at.opens(it)} lead={skills[0]?.from === 0 ? null : leadOf(text, at.knownCommands)} size={14} isLine /></span>}
     {act && <button type="button" className="tx" onClick={press}>{act}</button>}
-  </div>
-);
+  </div>;
+};
 
 /** What was said, with its own scrolling. */
 function Talk({ desk, place, at, above, dock, read, isAway, setAway, end }: {
@@ -409,7 +411,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
   const [finder] = useState(() => new Finder([
     // An agent is only told words, so no command runs from here.
     commandsSource(() => (at.inside ? [] : commandOffers(desk.commandsFor(at), (name) => at.run(name))), at.inside ? "Commands run in the session, not in an agent" : undefined),
-    filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers(), (typed) => at.onPage(typed)),
+    skillsSource(() => (at.inside ? null : desk.commandsFor(at))), filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers(), (typed) => at.onPage(typed)),
     valuesSource({
       efforts: () => at.efforts(now.current.offers), setEffort: (effort) => void at.set({ effort }),
       complete: (command, typed) => at.complete({ kind: "arguments", command, typed }),

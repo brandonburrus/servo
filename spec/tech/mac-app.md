@@ -599,7 +599,7 @@ How these pages work:
 A slash command that asks the model something or starts work stays in the owner's message as it was typed, and copying the message gives that line. The model reads what the command made of it.
 A command that opens a menu or a page, or sets something, leaves no message, and neither does `/btw`.
 
-**What starts something is a card** on the ground of every other message, with what it began as its title, over a line. Its icon has the color of its kind, and a skill, a prompt, and an agent have the accent color. Nothing else has one but the green and red of what passed, was met, or changed. The title is for reading: `/goal` is `Goal`, and `/review-the-pr` is `Workflow: Review the PR`, with the capitals that short forms such as PR and E2E have. The command itself shows when the pointer rests on the title, and copying the message copies it as it was typed. What was typed after the command stands in it apart, so it begins with a capital unless it begins with a name such as `src/limit.rs`.
+**What starts something is a card** on the ground of every other message, with what it began as its title, over a line. Its icon has the color of its kind, and that of an agent the accent color. Nothing else has one but the green and red of what passed, was met, or changed. The title is for reading: `/goal` is `Goal`, and `/review-the-pr` is `Workflow: Review the PR`, with the capitals that short forms such as PR and E2E have. The command itself shows when the pointer rests on the title, and copying the message copies it as it was typed. What was typed after the command stands in it apart, so it begins with a capital unless it begins with a name such as `src/limit.rs`.
 
 | Command | Icon | What the card has |
 |---|---|---|
@@ -609,10 +609,9 @@ A command that opens a menu or a page, or sets something, leaves no message, and
 | `/goal` | The goal | The goal, the check, and how it stands: the turns, the cost, and a bar for the limit that is nearer. It changes as the work goes on, up to `Met` |
 | `/auto-merge` | A merge | The pull request, which it opens, what is looked after, and who merges |
 | A workflow | The workflow | How many steps it has, and its inputs |
-| A skill, a prompt of an MCP server | A scroll, the logo of MCP | `Skill: Release Notes` or `Prompt: Triage`, the plugin or server that it comes from, and what was typed |
 | `/agents start` | A robot | `Agent: Tester`, and what it is to do |
 
-**A message can name several skills**, and [Servo loads each](sessions.md#names-in-a-message). Those that it begins with are in one title, `Skills: Create PR, Deploy Docs`. One further on stands in the sentence by its readable name, with its icon and in the accent color, and so does an agent after an `@`. What was pasted names no skill. A message whose first command is no skill gives that command all that follows.
+**A skill is marked where it stands**, by a name for reading such as `Deploy Docs`, with its icon and in the accent color, and so are an agent after an `@` and a prompt of an MCP server at the start. The name as it was typed shows when the pointer rests on it, and is what is copied. [Servo loads every skill that a message names](sessions.md#names-in-a-message), and a later `/` that begins a word offers them. What was pasted names no skill, and what follows another command belongs to that command.
 
 **Any other command is a normal message that begins with it**, in the accent color and with an icon, such as what a plugin adds. A message that waits as `Next` begins with its command too.
 

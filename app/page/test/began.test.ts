@@ -50,47 +50,33 @@ test("other messages are no cards", () => {
   expect(beganBy("/later x", { kind: "later" } as unknown as Servo.CommandFacts)).toBeNull();
 });
 
-test("a skill, a prompt, and an agent have a card with a name that can be read", () => {
-  const commands = [{ name: "release-notes", kind: "Skill" }, { name: "linear:triage", kind: "MCP prompt" }, { name: "team:notes", kind: "Command" }, { name: "agents" }] as Servo.SlashState[];
-  const card = (text: string, skills?: string[]) => {
-    const it = beganBy(text, null, { commands, skills });
-    return it && [it.title, it.side, it.words, it.command];
-  };
-  expect(card("/release-notes for 2.40")).toEqual(["Skill: Release Notes", undefined, "For 2.40", "/release-notes"]);
-  expect(card("/release-notes")).toEqual(["Skill: Release Notes", undefined, "", "/release-notes"]);
-  expect(card("/team-tools:e2e-tests src/a.rs", ["team-tools:e2e-tests"])).toEqual(["Skill: E2E Tests", "Team Tools", "src/a.rs", "/team-tools:e2e-tests"]);
-  expect(card("/linear:triage the bugs")).toEqual(["Prompt: Triage", "Linear", "The bugs", "/linear:triage"]);
-  expect(card("/agents start @code-reviewer a test")).toEqual(["Agent: Code Reviewer", undefined, "A test", "/agents start @code-reviewer"]);
-  expect(card("/agents start a test")).toEqual(["Agent", undefined, "A test", "/agents start"]);
-  for (const it of ["/team:notes x", "/unknown x", "/agents", "/agents start", "Hello /release-notes", "/release-notes.md is old"]) expect(card(it), it).toBeNull();
-});
-
-test("skills that are named together are in one title, and one further on is part of the sentence", () => {
-  const commands = [{ name: "create-pr", kind: "Skill" }, { name: "deploy-docs", kind: "Skill", aliases: ["docs"] }, { name: "critic" }] as Servo.SlashState[];
-  const card = (text: string, skills?: string[]) => {
-    const it = beganBy(text, null, { commands, skills });
+test("an agent that is started has a card with a name that can be read", () => {
+  const card = (text: string) => {
+    const it = beganBy(text);
     return it && [it.title, it.words, it.command];
   };
-  expect(card("/create-pr /deploy-docs for 2.40")).toEqual(["Skills: Create PR, Deploy Docs", "For 2.40", "/create-pr /deploy-docs"]);
-  expect(card("/create-pr  /docs", ["create-pr", "deploy-docs"])).toEqual(["Skills: Create PR, Docs", "", "/create-pr /docs"]);
-  expect(card("/create-pr and then /deploy-docs")).toEqual(["Skill: Create PR", "And then /deploy-docs", "/create-pr"]);
-  expect(card("/create-pr /deploy-docs, both")).toEqual(["Skill: Create PR", "/deploy-docs, both", "/create-pr"]);
-  // Servo loaded only the first one.
-  expect(card("/create-pr /deploy-docs", ["create-pr"])).toEqual(["Skill: Create PR", "/deploy-docs", "/create-pr"]);
-  const said = (text: string, skills?: string[]) => skillsSaid(text, { commands, skills }).map((it) => text.slice(it.from, it.to));
-  expect(said("Run /create-pr, then /DOCS. Not /critic, src/create-pr or /create-pr/a")).toEqual(["/create-pr", "/DOCS"]);
-  expect(said("Run /create-pr and /deploy-docs", ["deploy-docs"])).toEqual(["/deploy-docs"]);
+  expect(card("/agents start @code-reviewer a test")).toEqual(["Agent: Code Reviewer", "A test", "/agents start @code-reviewer"]);
+  expect(card("/agents start a test")).toEqual(["Agent", "A test", "/agents start"]);
+  for (const it of ["/agents", "/agents start", "/agents started x"]) expect(card(it), it).toBeNull();
+});
+
+test("the skills of a message are marked wherever they stand", () => {
+  const commands = [{ name: "create-pr", kind: "Skill" }, { name: "deploy-docs", kind: "Skill", aliases: ["docs"] }, { name: "critic" }] as Servo.SlashState[];
+  const said = (text: string, skills?: string[]) => skillsSaid(text, commands, skills).map((it) => [text.slice(it.from, it.to), it.called?.name]);
+  expect(said("/create-pr, then /Docs. Not /critic, src/create-pr or /create-pr/a")).toEqual([["/create-pr", "Create PR"], ["/Docs", "Docs"]]);
+  // What Servo says that it loaded counts, also when the skill is gone since.
+  expect(said("Run /create-pr and /team-tools:e2e-tests", ["team-tools:e2e-tests"])).toEqual([["/team-tools:e2e-tests", "E2E Tests"]]);
 });
 
 test("a message shows the command that it begins with", () => {
   const known = [{ name: "linear:triage", kind: "MCP prompt" }, { name: "team:notes", kind: "Command" }, { name: "convert", kind: "Workflow" }, { name: "agents" }] as Servo.SlashState[];
   const said = (text: string, skills?: string[]) => {
     const it = leadOf(text, known, skills);
-    return it && [text.slice(0, it.length), it.tone, it.drawing.isSolid];
+    return it && [text.slice(0, it.length), it.tone, it.drawing.isSolid, ...(it.says ? [it.says] : [])];
   };
   expect(said("/release-notes for 2.40")).toEqual(["/release-notes", null, false]);
-  expect(said("/linear:triage the bugs")).toEqual(["/linear:triage", null, true]);
-  expect(said("/other:prompt x")).toEqual(["/other:prompt", null, true]);
+  expect(said("/linear:triage the bugs")).toEqual(["/linear:triage", null, true, "Triage"]);
+  expect(said("/other:prompt x")).toEqual(["/other:prompt", null, true, "Prompt"]);
   expect(said("/other:skill x", ["other:skill"])).toEqual(["/other:skill", null, false]);
   expect(said("/team:notes x")).toEqual(["/team:notes", null, false]);
   expect(said("/agents start @tester a test")).toEqual(["/agents start", null, false]);
