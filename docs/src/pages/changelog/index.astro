@@ -1,141 +1,33 @@
 ---
-import { getCollection, render } from 'astro:content';
-import BaseLayout from '../../layouts/BaseLayout.astro';
-import Icon from '../../components/Icon.astro';
-import ReleaseCandidates from '../../components/ReleaseCandidates.astro';
-import { archivesEnabled } from '../../lib/build-mode';
-import { mdxComponents } from '../../lib/mdx-components';
+import { getCollection } from 'astro:content';
+import ReleasePage from '../../components/ReleasePage.astro';
 import { manifest } from '../../lib/site';
-import {
-  candidatesOf,
-  changelogAnchor,
-  compareVersions,
-  formatDate,
-  isPrerelease,
-  releaseNotesHref,
-  stableOf,
-  upcomingCandidates,
-  versionRoot,
-} from '../../lib/versioning';
+import { changelogAnchor, compareVersions, releaseNotesHref } from '../../lib/versioning';
 
-/** Releases shown in full; the rest are listed with a link to their notes. */
-const RECENT = 5;
-
-const releases = (await getCollection('changelog'))
-  .filter((entry) => !isPrerelease(entry.data.version))
-  .sort((a, b) => compareVersions(b.data.version, a.data.version))
-  .map((entry) => {
-    const latest = entry.data.version === manifest.current;
-    return {
-      entry,
-      anchor: changelogAnchor(entry.data.version),
-      latest,
-      label: `v${entry.data.version}${latest ? ' (latest)' : ''}`,
-    };
-  });
-const recent = await Promise.all(
-  releases.slice(0, RECENT).map(async (release) => ({ ...release, ...(await render(release.entry)) })),
-);
-const older = releases.slice(RECENT);
-const upcoming = upcomingCandidates(manifest);
-const currentReleaseLabel = releases.find(({ latest }) => latest)?.label ?? `v${manifest.current} (latest)`;
+const entries = await getCollection('changelog');
+const entry = entries.find(({ data }) => data.version === manifest.current);
+if (!entry) throw new Error(`no release notes for the current version ${manifest.current}`);
+// The whole changelog was once on this page, and links still name a release by its anchor.
+const anchors = entries
+  .map(({ data }) => data.version)
+  .filter((version) => version !== manifest.current)
+  .sort(compareVersions)
+  .reverse()
+  .map((version) => [changelogAnchor(version), releaseNotesHref(version)]);
 ---
 
-<BaseLayout
-  title="Changelog"
-  description="Release notes for every Servo version, newest first: what was added, changed, and fixed in each one."
-  version={manifest.current}
-  activeArea="changelog"
-  pagefind={false}
-  crumbs={[{ name: 'Changelog', href: '/changelog/' }]}
->
-  <div class="standalone changelog-page">
-    <div class="standalone-head changelog-head">
-      <div>
-        <h1>Changelog</h1>
-        <p>What changed in each Servo release, newest first.</p>
-      </div>
-      <nav class="changelog-jump" aria-label="Releases">
-        <span class="changelog-picker-label" id="changelog-picker-label">Jump to release</span>
-        <details class="changelog-picker">
-          <summary
-            aria-labelledby="changelog-picker-label changelog-picker-current"
-            aria-controls="changelog-release-menu"
-          >
-            <Icon name="history" size={15} />
-            <span class="changelog-picker-current" id="changelog-picker-current">{currentReleaseLabel}</span>
-            <Icon name="chevron-down" size={15} class="chev" />
-          </summary>
-          <div class="version-menu changelog-picker-menu" id="changelog-release-menu">
-            <ul class="version-options">
-              {releases.map(({ entry, anchor, latest, label }, index) => (
-                <li>
-                  <a
-                    href={index < RECENT ? `#${anchor}` : releaseNotesHref(entry.data.version)}
-                    data-release={anchor}
-                    data-release-label={label}
-                    aria-current={latest ? 'true' : undefined}
-                  >
-                    <span>{label}</span>
-                    <Icon name="check" size={15} class="changelog-picker-check" />
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </details>
-      </nav>
-    </div>
-    {upcoming.length > 0 && (
-      <aside class="changelog-upcoming" aria-label="Upcoming release">
-        <ReleaseCandidates label={`Upcoming: v${stableOf(upcoming[0].version)}`} candidates={upcoming} anchors />
-        <p>Release candidates preview the next release. The latest stable release is v{manifest.current}.</p>
-      </aside>
-    )}
-    {recent.map(({ entry, anchor, latest, Content }) => {
-      const { version, date } = entry.data;
-      const candidates = candidatesOf(manifest, version);
-      return (
-        <article class="changelog-entry" id={anchor}>
-          <header class="changelog-release-head">
-            <h2 class="changelog-release-title">
-              <a href={releaseNotesHref(version)}>v{version}</a>
-              {latest && <span class="changelog-latest">Latest</span>}
-            </h2>
-            <div class="changelog-release-meta">
-              <p class="changelog-date">
-                <Icon name="history" size={15} />
-                {formatDate(date)}
-              </p>
-              {/* A build without the archives has no page to link an older release to. */}
-              {(latest || archivesEnabled) && (
-                <a class="changelog-docs-link" href={versionRoot(manifest, version)}>
-                  {latest ? 'Current docs' : `Docs for v${version}`}
-                  <Icon name="arrow-right" size={14} />
-                </a>
-              )}
-            </div>
-          </header>
-          {candidates.length > 0 && <ReleaseCandidates label="Release candidates" candidates={candidates} anchors />}
-          <Content components={mdxComponents} />
-        </article>
-      );
-    })}
-    {older.length > 0 && (
-      <section class="changelog-older">
-        <h2>Older releases</h2>
-        <ul>
-          {older.map(({ entry, anchor }) => (
-            <li id={anchor}>
-              <a href={releaseNotesHref(entry.data.version)}>
-                <span class="changelog-older-version">v{entry.data.version}</span>
-                <span class="changelog-older-date">{formatDate(entry.data.date)}</span>
-                <span class="changelog-older-summary">{entry.data.description}</span>
-              </a>
-            </li>
-          ))}
-        </ul>
-      </section>
-    )}
-  </div>
-</BaseLayout>
+<ReleasePage entry={entry} front>
+  <script is:inline define:vars={{ anchors }}>
+    // `v0-1-0` also begins `v0-1-0-rc-1`, so the longest anchor that fits is the one meant.
+    const follow = () => {
+      const wanted = window.location.hash.slice(1);
+      const match = anchors
+        .filter(([anchor]) => wanted === anchor || wanted.startsWith(`${anchor}-`))
+        .sort((a, b) => b[0].length - a[0].length)[0];
+      if (match) window.location.replace(match[1] + (wanted === match[0] ? '' : `#${wanted}`));
+    };
+    follow();
+    window.addEventListener('hashchange', follow);
+    document.addEventListener('astro:before-swap', () => window.removeEventListener('hashchange', follow), { once: true });
+  </script>
+</ReleasePage>

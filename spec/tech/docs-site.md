@@ -28,7 +28,7 @@ Content is Markdown/MDX in three collections, defined in `docs/src/content.confi
 |---|---|---|
 | `latest` | `docs/content/latest/` | `/docs/<slug>/` for `start/`, `/docs/<group>/<slug>/` for `use/`, `customize/`, `understand/`, and archived `concepts/` and `architecture/`, and `/reference/<slug>/`; `/docs/` and `/reference/` redirect to the first page |
 | `versioned` | `docs/content/versions/<version>/` | `/v/<version>/<section>/...` mirroring the current routes, with section roots redirecting to the first archived page and the edition overview at `/v/<version>/` |
-| `changelog` | `docs/content/changelog/` | `/changelog/`, `/changelog/#<anchor>`, and `/changelog/<version>/` |
+| `changelog` | `docs/content/changelog/` | `/changelog/` and `/changelog/<version>/`, with each release also as Markdown at `/changelog/<version>.md` |
 
 The topbar has five tabs: Get Started, Guides, Customize, Reference, and Changelog. The
 first three split the documentation pages, and each shows only its own sidebar:
@@ -54,8 +54,8 @@ first three split the documentation pages, and each shows only its own sidebar:
   `reference/architecture`. `REFERENCE_GROUPS` gives pages a heading of their own
   below the others in the current edition: Programmatic Use has
   `reference/programmatic-agents` and `reference/plugin-sdk`.
-- **Changelog** (`/changelog/`): release notes. The landing page has cards for
-  Guides, Reference, and Changelog, and its button opens Get Started.
+- **Changelog** (`/changelog/`): release notes. The landing page has a card for
+  each of the five tabs, and its button opens Get Started.
 
 Every entry carries `title` and `description` frontmatter and may set `order`
 (default `100`) and `hidden` (default `false`). In `latest`, `order` sets the
@@ -77,11 +77,12 @@ crates.io readers; each changelog entry here uses the same categories behind
 its frontmatter. An entry begins with a short headline in bold, which
 [`/changelog`](surfaces.md) lists it by; entries before headlines have none.
 
-`/changelog/` shows the five latest stable releases in full and lists the older ones
-with their date and description. Every release has a page of its own, and
-`#v0-9-0` still leads to the release on `/changelog/`. The build lists the
-entries of a release whose headline begins with `Breaking:` above its first
-category, under "Before you upgrade", each linked to its entry.
+Every release has a page of its own, and `/changelog/` shows the newest one. The
+sidebar lists the stable releases by month with their dates. Links into the older
+single-page changelog, such as `/changelog/#v0-9-0`, lead to the release's page by a
+small script. The build lists the entries of a release whose headline begins with
+`Breaking:` above its first category, under "Before you upgrade", each linked to its
+entry.
 
 The reference pages (`architecture`, `configuration`, `built-in-plugins`,
 `commands`, `slash-commands`, `plugin-sdk`, `help`, `session-files`,
@@ -95,7 +96,7 @@ defaults, limits, and fields.
 `.servo/skills/docs-prose/` packages it as a skill with a copy of the
 `humanize` reference. Moving a page keeps old routes working through the
 redirects in `docs/astro.config.mjs`. The site has no backend: search, the
-footer version menu, and the theme toggle are static client scripts.
+version menu, and the theme toggle are static client scripts.
 
 Internal links are root-relative and point at `/docs/...` or `/reference/...`. A remark plugin in `docs/src/lib/markdown.ts` rewrites those
 prefixes to `/v/<version>/...` inside a frozen archive, so an archived page
@@ -179,14 +180,14 @@ Release assets were the alternative: publishing a release starts a docs deployme
   their matching release (`compareVersions`).
 - `current` must appear in `releases`, versions must be unique, and `current` is
   never a release candidate.
-- A release candidate is upcoming until its release is out: `/changelog/` shows it
-  as a chip above the releases. After that the chip sits on the release it led to.
+- A release candidate is upcoming until its release is out: `/changelog/` links to it above
+  the newest release's notes. After that the link is on the release it led to. The sidebar leaves it out.
   Its notes are `noindex`, and version menus and the search filter leave it out.
 - The root for a version is `/docs/` when it is current (a redirect to the first
   documentation page), or `/v/<version>/` for an archived older release (the
   edition overview); an unknown or unarchived non-current version is a build
   error.
-- The footer version menu maps the current page's doc key into the target
+- The version menu maps the current page's doc key into the target
   edition when that page exists there and otherwise lands on the target's home.
   Archived pages whose target is current point at the current section path.
 - Section roots are static redirect pages, so `/docs/`, `/reference/`, and
@@ -242,30 +243,23 @@ release, and verification tools under Node's test runner.
 
 Pagefind indexes the built HTML after `astro build` and emits `dist/pagefind/`.
 Templates mark the main content with `data-pagefind-body` and tag each page with
-its version as a filter and meta value, so results stay within the site and
-show which release a hit belongs to.
+its version as a filter and meta value and with its area, so results stay within the
+site and show where a hit belongs.
 
-The visual direction is recorded in `.impeccable/surfaces/docs.md` and
-`docs/DESIGN.md`: minimal elegant glassmorphism with Geist for headings, body,
-and controls and Geist Mono for code and metadata, and glass strengths for
-chrome, reading, and floating layers. Glass covers the header, sidebar rail,
-footer, reading pane, and floating panels. Lucide outline icons are used
-throughout, with icon tiles using the cyan accent on an accent-soft wash. Area
-cards take a fixed cyan accent outline and a cyan title on hover.
-The site icon and favicon are the Servo mark, a cog with three spokes and nine
-teeth whose master SVGs are in `docs/brand/`. The dark accent is `#31b6a7` so it
-reads deeper on dark glass. The header nav is flat across Get Started,
-Guides, Customize, Reference, and Changelog, each with its icon. Compact viewports hide the
-sidebar and the header row, leaving one hamburger menu in the navbar that
-contains the area links and the current section's page index. Secrets pages use
-the Lucide `key-round` icon. The landing page is a clean
-full-height cover without a header or footer, with a quiet flat `--dim`
-topographic contour backdrop drawn from a fresh random height map on each page
-load, three area cards with cyan accent icon tiles, and a quiet `v<version>`
-label under the cards. The footer carries a `Servo` wordmark with a credit line below it and, on the
-right, a theme toggle and a bottom-anchored version menu with an in-menu search
-field, defaulting to the latest release. Hover changes alter fill, border, and
-wash only; nothing shifts, glows, or gains an inset edge.
+The visual system is [`docs/DESIGN.md`](../../docs/DESIGN.md), approved by the owner from
+page mocks on 2027-01-02. Text, the sidebar, and the table of contents lie on one ground
+without panels, over contour lines drawn from a fresh random height map on each page load.
+There is one teal accent, and icons have no color of their own. Geist sets text, and
+JetBrains Mono sets code and the drawn terminal, which has Servo's own `dark` and `light`
+themes. The site icon and favicon are the Servo mark, a cog with three spokes and nine
+teeth whose master SVGs are in `docs/brand/`.
+
+The header nav is flat across Get Started, Guides, Customize, Reference, and Changelog.
+Compact viewports hide the sidebar and the header row, leaving one menu with the area
+links and the current section's page index. Sidebar groups fold, and are open at first
+everywhere but on Reference. Each page has a button that copies it as Markdown. The
+landing page has no header or footer.
+
 Light and dark themes follow system preference with a persistent override. The
 site is plain static HTML, CSS, and small scripts; there is no client framework.
 
