@@ -77,6 +77,8 @@ test("a question in Markdown has its diagram and what it asks in view, also wher
   await click('button[aria-label="Show the whole diagram"]');
   await until("the whole diagram is as large as the window lets it be", () => document.querySelector("dialog .diaw")!.getBoundingClientRect().height > innerHeight * 0.7);
   expect(await page.run(() => getComputedStyle(document.querySelector("dialog")!).backgroundColor), "it has a ground").not.toBe("rgba(0, 0, 0, 0)");
+  // It is measured once the dialog has its size, so the first picture can be smaller.
+  for (let n = 0; n < 40 && (await page.run(() => document.querySelector("dialog svg[role=img]")!.getBoundingClientRect().width)) <= drawn; n += 1) await new Promise((done) => setTimeout(done, 50));
   expect(await page.run(() => document.querySelector("dialog svg[role=img]")!.getBoundingClientRect().width)).toBeGreaterThan(drawn);
   await isLevel("the whole diagram", true);
   await click('dialog button[aria-label="Close"]');
