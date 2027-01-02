@@ -27,6 +27,7 @@ use tokio::sync::oneshot;
 use crate::attached_env::AttachedEnv;
 use crate::attention::Attention;
 use crate::child::ChildHost;
+use crate::sealed::Sealed;
 use crate::storage::Room;
 use accounts::Accounts;
 pub(crate) use accounts::{Bill, History};
@@ -36,7 +37,7 @@ const DEFAULT_SLOTS: usize = 8;
 
 /// The scheduler one top session and the agents below it share.
 #[derive(Clone, Default)]
-pub struct Tree(Arc<Mutex<State>>);
+pub struct Tree(Sealed<Mutex<State>>);
 
 struct State {
     slots: usize,

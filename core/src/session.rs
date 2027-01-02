@@ -126,6 +126,7 @@ use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
 use crate::provider::{signs_text, takes_cache_key, thinking_rule};
 use crate::queue::Left;
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
+use crate::sealed::Sealed;
 use crate::shell::{
     CallClocks, Handover, Kept, NamedShells, Outcome, OutputTap, Shell, ShellCall, ShellError,
     ShellState, Stop, applied_timeout,
@@ -787,7 +788,7 @@ impl Default for Ids {
 /// is a log no fold can read.
 #[derive(Clone, Debug)]
 pub struct Identity {
-    state: Arc<IdentityState>,
+    state: Sealed<IdentityState>,
 }
 
 #[derive(Debug)]
@@ -827,7 +828,7 @@ impl Identity {
     #[must_use]
     pub fn pending() -> Self {
         Self {
-            state: Arc::new(IdentityState {
+            state: Sealed::new(IdentityState {
                 record: Mutex::new(Vec::new()),
                 written: AtomicBool::new(false),
                 settling: Mutex::new(()),
@@ -843,7 +844,7 @@ impl Identity {
     #[must_use]
     pub fn created() -> Self {
         Self {
-            state: Arc::new(IdentityState {
+            state: Sealed::new(IdentityState {
                 record: Mutex::new(Vec::new()),
                 written: AtomicBool::new(true),
                 settling: Mutex::new(()),
@@ -854,7 +855,7 @@ impl Identity {
 
     fn of(records: Vec<CommittedPayload>, written: bool) -> Self {
         Self {
-            state: Arc::new(IdentityState {
+            state: Sealed::new(IdentityState {
                 record: Mutex::new(records),
                 written: AtomicBool::new(written),
                 settling: Mutex::new(()),

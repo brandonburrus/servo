@@ -45,6 +45,7 @@ use crate::own_model::Own;
 use crate::past::Past;
 use crate::permissions::{Permissions, Surroundings, files_to_give};
 use crate::plugins::RedactionBoundary;
+use crate::sealed::Sealed;
 use crate::session::{Identity, LineHost, OffersAsked, Session};
 use crate::side_request::{Summarizer, ask_summarizer};
 use crate::store::SessionStore;
@@ -692,7 +693,7 @@ impl ReasoningSelector {
 /// the way it does for the model and the reasoning effort. The edits are not
 /// here. The log holds them, and a handle reads them from its emitter.
 #[derive(Clone, Debug, Default)]
-pub struct SharedContext(Arc<Published>);
+pub struct SharedContext(Sealed<Published>);
 
 /// The commands a session hosts. They can hold the session, which would then never end
 /// if what it publishes held them.
