@@ -184,6 +184,26 @@ test("the projects' own icons in the sidebar and those in the conversation have 
   }
 });
 
+test("a button that is only an icon is a square with round corners, but round over a conversation, in the message field, and after the tabs of the panel", async () => {
+  // How much of half its height each corner takes: 1 is a circle.
+  const round = (css: string) => page.run((css) => [...document.querySelectorAll<HTMLElement>(css)].filter((it) => it.offsetHeight > 0).map((it) => {
+    const { borderTopLeftRadius: corner } = getComputedStyle(it);
+    return { name: it.ariaLabel ?? it.className, part: corner.endsWith("%") ? parseFloat(corner) / 50 : parseFloat(corner) / (it.offsetHeight / 2) };
+  }), css);
+  for (const scene of ["scene=reading&github=servo&panel", "scene=page", "scene=files", "settings=models"]) {
+    await open(scene);
+    for (const { name, part } of await round(".ib:not(header>.cap .ib,.rd,.tbp,.njob),.cvx,.toend")) {
+      expect(part, `${scene}: ${name}`).toBeGreaterThan(0.55);
+      expect(part, `${scene}: ${name}`).toBeLessThan(0.8);
+    }
+  }
+  await open("scene=thought&canvas=page");
+  const circles = await round("header>.cap .ib,.tbp,.ib.rd,.send");
+  expect(circles.length).toBeGreaterThan(3);
+  expect(circles.map((it) => it.name)).toContain("Open a tab");
+  for (const { name, part } of circles) expect(part, name).toBe(1);
+});
+
 test("the send button is flat, and says by its color whether a message steers or queues", async () => {
   const send = () => page.run(() => {
     const it = [...document.querySelectorAll(".fbox .send")].at(-1)!;

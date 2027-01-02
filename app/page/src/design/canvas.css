@@ -3,7 +3,7 @@
 .cv.on{position:relative;inset:auto;flex:1;min-height:0;visibility:visible;pointer-events:auto;border-top:1px solid var(--hair)}
 .cv iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent}
 .cv .soon{position:absolute;inset:0}.cvc{display:flex;flex-direction:column;gap:14px;padding:26px 24px}
-.sv .cvx{align-self:center;position:relative;display:flex;align-items:center;justify-content:center;flex:none;width:18px;height:18px;margin:0 6px 0 -24px;padding:0;border-radius:9px;color:var(--dim)}.sv .cvx:hover{background:var(--fill2);color:var(--ink)}
+.sv .cvx{align-self:center;position:relative;display:flex;align-items:center;justify-content:center;flex:none;width:18px;height:18px;margin:0 6px 0 -24px;padding:0;border-radius:6px;color:var(--dim)}.sv .cvx:hover{background:var(--fill2);color:var(--ink)}
 .sv .sg.hasx,.sv .ptop[data-fit="2"] .tabs .sg.hasx{padding-right:28px!important}
 .cve{flex:none;border-top:1px solid var(--hair);background:var(--pane)}.cvb{display:flex;align-items:center;height:44px;padding:0 10px 0 12px;font-size:13px}.cvb .tx{display:flex;align-items:center;gap:7px}
 .cvn{max-height:min(320px,40vh);overflow:auto;padding:6px;border-bottom:1px solid var(--hair)}

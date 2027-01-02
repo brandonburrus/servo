@@ -414,6 +414,8 @@ opens the session there, with the field of `⌘F` open on the longest word that 
 - **One row of a menu is lit**, the one that the mouse or the keyboard came to last.
 - **Nested corners have one center.** The outer radius is the inner one and the gap between them. macOS rounds a window with a toolbar by 26, so Servo's
   windows have an empty one, and the sidebar and the panel, 8 inside them, have 18. In full screen it is gone. A menu has 16, and its rows, 6 inside it, have 10.
+- **A button that is only an icon has corners of about a third of its height**: 10 at 32 points, 9 at 26, 8 at 22, and 7 at 20. Round are the buttons
+  in the header over a conversation, those in the message field, and the `+` after the tabs of the panel, which is 26 wide.
 - **Shortcuts use Apple's symbols** — `⌘`, `⇧`, `⌥`, and `⌃` — in Apple's order
   (`⌃⌥⇧⌘`) and without `+`: `⌘K`, `⇧⌘Z`, `⌥⌘Esc`. Menus, hints, settings, and the
   quick window draw them that way, never `Cmd+K` or `Shift+Command+K`.
