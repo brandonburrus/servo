@@ -14,6 +14,8 @@ const SCENES = new URL("../dist-scenes/", import.meta.url).pathname;
 const CONFIG = new URL("../../shell/tauri.conf.json", import.meta.url);
 /** The policy that the shell gives with each script of the page, for its workers. */
 const ofScripts = () => readFileSync(new URL("../../shell/script-policy.txt", import.meta.url), "utf8").trim();
+/** The policy of the worker that draws Graphviz. */
+const ofGraphs = () => readFileSync(new URL("../../shell/graph-policy.txt", import.meta.url), "utf8").trim();
 /** The policy of the frame that canvases are shown in. */
 const ofFrames = () => readFileSync(new URL("../../shell/frame-policy.txt", import.meta.url), "utf8").trim();
 /** The policy around the page of a plugin's server, which the query names. */
@@ -85,7 +87,7 @@ function give(folder: string, path: string, response: ServerResponse, query = ""
   const file = join(folder, normalize(path));
   if (!existsSync(file) || !statSync(file).isFile()) return void response.writeHead(404).end();
   response.setHeader("Content-Type", TYPES[extname(file)] ?? "application/octet-stream");
-  response.setHeader("Content-Security-Policy", path === "/frame.html" ? ofFrames() : path === "/live.html" ? ofLive(query) : ofScripts());
+  response.setHeader("Content-Security-Policy", path === "/frame.html" ? ofFrames() : path === "/live.html" ? ofLive(query) : path.startsWith("/assets/graph-worker-") ? ofGraphs() : ofScripts());
   createReadStream(file).pipe(response);
 }
 

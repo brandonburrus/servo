@@ -16,7 +16,7 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
   `shell/tauri.conf.json` enforces the second. A picture in a reply is a link.
 - **A reply is untrusted text.** `page/src/model/html.ts` lists the HTML tags that are drawn, and only the attributes in
   `Tag` go on. Never set HTML from a string.
-  A page or a drawing that a reply shows goes into `page/src/ui/Preview.tsx` and nowhere else, and a formula through `page/src/model/math.ts`, where KaTeX may not link or load.
+  A page or a drawing that a reply shows goes into `page/src/ui/Preview.tsx` and nowhere else, and a formula through `page/src/model/math.ts`, where KaTeX may not link or load. A value that somebody could use goes through `page/src/model/secrets.ts`.
   The SVG of a diagram goes through `page/src/model/drawing.ts`, which lists the elements, attributes, and styles that are drawn.
 - **What a terminal shows is untrusted too.** `page/src/ui/screen.ts` is the only file that knows `ghostty-web`. A new version needs a look at the internals
   that it reaches into (`hidesAnchors` and `sharpens`), and a run of `page/e2e/terminal.test.ts`.

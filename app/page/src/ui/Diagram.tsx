@@ -1,5 +1,5 @@
 import { type ReactNode, createElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { diagrams } from "../model/diagram";
+import type { Diagrams } from "../model/diagram";
 import type { Drawing, Shape } from "../model/drawing";
 import { Dialog } from "./Dialog";
 import { Icon, Line } from "./icons";
@@ -63,8 +63,8 @@ function Whole({ it, id, close }: { it: Drawing; id: string; close: () => void }
   );
 }
 
-/** A `mermaid` fence: its picture, or its text while there is none and when the owner asks for it. */
-export function Diagram({ code, isOpen, children }: { code: string; isOpen: boolean; children: ReactNode }) {
+/** A fence with a diagram in it: its picture, or its text while there is none and when the owner asks for it. */
+export function Diagram({ code, by, title, isOpen, children }: { code: string; by: Diagrams; title: ReactNode; isOpen: boolean; children: ReactNode }) {
   const isLight = useIsLight();
   const id = useId().replace(/\W/g, "");
   const [, came] = useState(0);
@@ -77,15 +77,15 @@ export function Diagram({ code, isOpen, children }: { code: string; isOpen: bool
   const place = useRef<HTMLDivElement>(null);
   const last = useRef<{ code: string; it: Drawing } | null>(null);
 
-  const now = isOpen ? null : diagrams.drawn(code, isLight);
+  const now = isOpen ? null : by.drawn(code, isLight);
   useEffect(() => {
     if (isOpen || now !== undefined) return;
     let isOver = false;
-    void diagrams.draw(code, isLight).then(() => !isOver && came((n) => n + 1));
+    void by.draw(code, isLight).then(() => !isOver && came((n) => n + 1));
     return () => {
       isOver = true;
     };
-  }, [code, isLight, isOpen]);
+  }, [code, by, isLight, isOpen]);
   if (now) last.current = { code, it: now };
   // In the other look it stays as it is until the new one is drawn.
   const drawing = now ?? (now === undefined && last.current?.code === code ? last.current.it : null);
@@ -110,8 +110,8 @@ export function Diagram({ code, isOpen, children }: { code: string; isOpen: bool
   }, [drawing, shows]);
 
   return (
-    <fieldset className="cb" ref={own} data-seek data-dia={shows ? "drawn" : "text"}>
-      <legend>Diagram</legend>
+    <fieldset className={`cb ${picture || isOpen ? "" : "nop"}`} ref={own} data-seek data-dia={shows ? "drawn" : "text"}>
+      <legend>{title}</legend>
       <div className="cbh">
         {picture && <button type="button" className="tx" aria-pressed={!shows} onClick={() => (setSource(shows), setSought(false))}>{shows ? "Show source" : "Show diagram"}</button>}
         {shows && fits < 1 && <button type="button" className="ib sm" aria-label="Show the whole diagram" title="Show the whole diagram" onClick={() => setWhole(true)}><Line d={GROW} size={14} /></button>}

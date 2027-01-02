@@ -28,6 +28,11 @@ const PAGE: &[File] = &[
         packed: b"script",
     },
     File {
+        path: "/assets/graph-worker-a.js",
+        media: "text/javascript",
+        packed: b"worker",
+    },
+    File {
         path: "/frame.html",
         media: "text/html; charset=utf-8",
         packed: b"frame",
@@ -428,6 +433,11 @@ async fn the_frame_of_canvases_is_no_part_of_this_address() {
         assert!(frame.contains(it), "{it} in {frame}");
     }
     assert!(!frame.contains("allow-same-origin"), "{frame}");
+    let graphs = running.get("/assets/graph-worker-a.js", &host).await;
+    assert!(
+        graphs.contains("default-src 'none'; script-src 'wasm-unsafe-eval'\r\n"),
+        "{graphs}"
+    );
     let index = running.get("/", &host).await;
     assert!(index.contains("frame-src 'self';"), "{index}");
     // The page of a plugin's server goes to that server alone.
