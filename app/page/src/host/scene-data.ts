@@ -1,5 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { LIMIT } from "./scene-files";
+import { CALLS, DATA, MATH, PAGES, PATCH, TROUBLE } from "./scene-shown";
 
 /** The sessions and conversations that the design's boards show, as `servo rpc` would tell them. */
 export interface Scene {
@@ -570,6 +571,10 @@ export const SCENES: Record<string, Scene> = {
     blocks: [user("Show me everything."), reply(GFM), end(3000)],
   },
   /** What a reply can name, and long code, tables, and colors. */
+  data: {
+    session: "hooks", cost: 0.34e12, full: 11,
+    blocks: [user("What does the gateway answer, and how is it deployed?"), reply(DATA), end(21_000), user("And how does the limiter decide?"), reply(MATH), end(12_000), user("Show me the change, and how to try it."), reply(PATCH), end(9_000), user("What went wrong last night?"), reply(TROUBLE), end(9_000), user("Draw the numbers."), reply(PAGES), end(9_000), user("And the calls?"), reply(CALLS), end(9_000)],
+  },
   names: {
     session: "hooks", cost: 0.34e12, full: 11,
     blocks: [

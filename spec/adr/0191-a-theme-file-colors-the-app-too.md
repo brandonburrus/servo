@@ -41,4 +41,4 @@ another color for each sidebar.
 
 ## Related
 
-[The theme file](../tech/config.md#themes) · [Themes in the app](../tech/mac-app.md#themes) · `S1169`
+[The theme file](../tech/config.md#themes) · [Themes in the app](../tech/mac-app.md#themes) · `S1173`

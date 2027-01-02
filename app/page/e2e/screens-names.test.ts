@@ -83,7 +83,7 @@ test("a table sorts by a click on a title, and is copied in two forms", async ()
 test("copy buttons are as far from the top as from the side", async () => {
   await drawn();
   const gaps = await page.run(() => [...document.querySelectorAll(".cbb,.tbw")].map((it) => {
-    const button = it.querySelector(".cbc,.tbc>.ib")!.getBoundingClientRect();
+    const button = it.querySelector(".cbs>.ib,.tbc>.ib")!.getBoundingClientRect();
     const line = it.querySelector("pre>div,th")!.getBoundingClientRect();
     const box = it.getBoundingClientRect();
     // The line around code with a name goes through the middle of the name.

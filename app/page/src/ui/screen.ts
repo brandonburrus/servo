@@ -186,11 +186,15 @@ export class Screen extends Store implements Drawn {
     const parts: Uint8Array[] = [];
     let from = 0;
     for (const { at, is } of found) {
+      if (is === "+" || is === "-") {
+        this.of.pastes(is === "+");
+        continue;
+      }
       parts.push(bytes.subarray(from, at));
       from = at;
       if (is === "A") this.prompts += 1;
       parts.push(this.text.encode(is === "A" || is === "B" ? anchor(this.prompts) : NO_ANCHOR));
-      this.of.marks(is === "C");
+      this.of.marks(is);
     }
     parts.push(bytes.subarray(from));
     const all = new Uint8Array(parts.reduce((size, it) => size + it.length, 0));

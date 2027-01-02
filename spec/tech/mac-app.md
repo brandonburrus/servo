@@ -414,6 +414,8 @@ opens the session there, with the field of `⌘F` open on the longest word that 
 - **One row of a menu is lit**, the one that the mouse or the keyboard came to last.
 - **Nested corners have one center.** The outer radius is the inner one and the gap between them. macOS rounds a window with a toolbar by 26, so Servo's
   windows have an empty one, and the sidebar and the panel, 8 inside them, have 18. In full screen it is gone. A menu has 16, and its rows, 6 inside it, have 10.
+- **A button that is only an icon has corners of about a third of its height**: 10 at 32 points, 9 at 26, 8 at 22, and 7 at 20. Round are the buttons
+  in the header over a conversation, those in the message field, and the `+` after the tabs of the panel, which is 26 wide.
 - **Shortcuts use Apple's symbols** — `⌘`, `⇧`, `⌥`, and `⌃` — in Apple's order
   (`⌃⌥⇧⌘`) and without `+`: `⌘K`, `⇧⌘Z`, `⌥⌘Esc`. Menus, hints, settings, and the
   quick window draw them that way, never `Cmd+K` or `Shift+Command+K`.
@@ -721,6 +723,23 @@ strikethrough, and `#123` as a link in a project on GitHub.
 - **A table sorts by a click on a title**: up, down, and as it was written. Numbers are sorted as such, with their units. A button in its header copies it as Markdown or as CSV, in the order that it has. Nothing is asked of Servo for either.
 - **A copy button is as far from the top as from the side**, level with the first line of the code or the header.
 - **A search looks in folded code too**, which is open while the search is at a place in it. A name that it finds is shown as it was written.
+- **Some blocks of code in a conversation show as what they are**, by the language of their fence. Traces, logs, and folders are also known by their lines when the fence names none. Each keeps its text for the copy button and the search, and is cut
+  after 20 lines like other code.
+  - **JSON and YAML** open and close, with an arrow right before each key. What is deeper than three levels begins closed and says what is in it, such as `3 items`. A click with `⌥` does the same to all that is inside. JSON in one long line gets a line for each name, unless a value
+    would change by that.
+  - **Changes** (`diff`) have a part for each file, with its icon, its counts, and its lines as in `Changes`. Without the names of files they are lines of code.
+  - **Commands** are copied without the `$` before them and without what they printed. One can go on over lines, such as a loop or a quote. A button puts them [at a prompt in `Terminal`](#terminals).
+  - **Stack traces** of Python, JavaScript, Java, Rust, and Go have what went wrong in red, and open the files of the project at their line. Two or more calls in libraries after each other are one row until it is pressed.
+  - **Logs** have the level of each line in its color, and lines with an error or a warning on a ground of it.
+  - **CSV and TSV** are a table, which sorts and copies like any other.
+  - **HTTP** has the method and the status in color, and a body of JSON folds.
+  - **Folders** drawn with `├──` are a tree with the icons of the files. Those that are in the project are links. More than three levels begin closed.
+  - **SVG and HTML** have a preview, and `Show code` switches to the text. A drawing is a picture, so it runs nothing and loads nothing. In a dark window one with dark colors stands on white. A page is in [the frame of canvases](canvases.md), up to 480 high, and reaches nothing. Only a whole page without
+    scripts shows at once, with a policy that lets none run. Any other begins as code and waits for a click, since a script that never ends would hold up the app each time the conversation opens. A link in a page asks first. A drawing with more than 20,000 parts stays code.
+  - While a reply is written, a block keeps the first kind that its whole lines have. Changes show as such only when none of their lines would be left out. Code over 60,000 characters and tables over 10,000 cells stay lines.
+- **LaTeX is drawn as a formula** wherever Markdown is: `$x$`, `\(x\)`, `$$x$$`, `\[x\]`, and a fence with `math` or `latex`. One that stands alone is in the middle and has a button that copies it. Amounts of money, names of variables in a shell, and words in escaped brackets stay text
+  (`model/formula.ts` has the rules), and so does a formula that can't be read. While a reply is written, one shows once it is whole. The search does not look in them.
+  - The library is [KaTeX](https://katex.org) (MIT), which the owner approved. It is part of the app with its fonts, comes with the first formula, and may not link, load, or name anything.
 - **Bold, italic, and inline code have the color of the text around them**, unlike in the terminal. Inline code has a fixed-width font on a quiet ground.
   Links and code blocks have colors.
 - **Replies are 16 points on lines of 26**, in the text's color, as bright as the user's messages. An opened thought is quieter. The user's messages are 16
@@ -918,6 +937,9 @@ A click into a text file in `Files` puts the caret there. The editor is [CodeMir
 - **Servo sees nothing of it.** No session can read a terminal, write to one, or learn that it is there. The only way is the
   owner's: they attach a command's output, or lines that they selected, to the message, where it stands as `@terminal`, like a file, and can be taken out
   again. What is attached goes [through the redactor](protocols.md) like any other message.
+- **Commands from a reply come to a prompt only when the owner presses the button for it**, and wait there until they press Return, also when they have several lines. They go to the terminal in front, or to another one where nothing runs, or to a new one. They go in as pasted
+  text, once the shell said at this prompt that it takes that (`?2004h` after its mark), because a line break that comes any earlier runs the line before it. What a command left behind doesn't count. A shell that doesn't take it, such as the bash of macOS, gets one line, and for more the terminal says to copy them.
+  Keys among them, such as Escape, and lines with only a comment are left out.
 - **The pointer over a command's output** lights it with its command, and a button there attaches both. Of more than 64 KB, both ends go along. Lines that are selected have the bar of [`Files`](#the-panel) beside them, and `⌘C` copies them.
 - **A command's output is known as one piece** when the shell marks where a command starts and ends (`OSC 133`). The app turns that on for zsh, bash, and
   fish, for its own shells only and without changing a file of the owner's. Without the marks, lines can still be selected.
