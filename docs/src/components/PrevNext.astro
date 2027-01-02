@@ -14,15 +14,14 @@ const { previous, next } = Astro.props;
   <nav class="docs-footer" aria-label="Previous and next pages">
     {previous && (
       <a class="pager-link" href={previous.href}>
-        <span class="dir"><Icon name="arrow-left" size={15} /> Previous</span>
-        <span class="title">{previous.title}</span>
+        <Icon name="chevron-left" size={16} />
+        <span><span class="dir">Previous</span>{previous.title}</span>
       </a>
     )}
     {next && (
       <a class="pager-link pager-link--next" href={next.href}>
-        <span class="dir">Next</span>
-        <span class="title">{next.title}</span>
-        <Icon name="arrow-right" size={15} />
+        <span><span class="dir">Next</span>{next.title}</span>
+        <Icon name="chevron-right" size={16} />
       </a>
     )}
   </nav>

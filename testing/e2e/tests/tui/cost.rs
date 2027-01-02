@@ -79,9 +79,9 @@ fn it_adds_up_the_session_and_its_agents_and_leads_to_their_steps() {
     surface.wait_for("By agent");
     surface.type_at(DOWN);
     surface.type_at(DOWN);
-    surface.wait_for("Agent digger");
+    surface.wait_for_mark("\u{25c7} digger");
     surface.type_at(ENTER);
-    surface.wait_for("Session \u{203a} Agent digger");
+    surface.wait_for("Inspect \u{203a} Agent digger");
     surface.wait_for_row("\u{25cf} a bone", &["50.0k", "$0.50"]);
     surface.type_at(ESC);
     surface.wait_for("Enter opens everything it did");

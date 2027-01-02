@@ -354,7 +354,7 @@ The [definitions](subagents.md#definition-files) of the owner and of a project, 
 
 | Method | Params | Answer |
 |---|---|---|
-| `agents.list` | `cwd?` | Each definition that would be found there: `name`, `description`, `model`, `effort`, `read_only`, `worktree`, `limits`, `path`, `scope`, and whether it is `editable` over this connection. `warnings` names the files that could not be read |
+| `agents.list` | `cwd?` | Each definition that would be found there: `name`, `description`, `model`, `effort`, `read_only`, `worktree`, `limits`, `path`, `scope`, and whether it is `editable` over this connection. `programs` names Claude Code and Codex where they can be agents, each with its `description`. `warnings` names the files that could not be read |
 | `agents.read` | `path` from the list, `cwd?` | The same as `agent`, with its `instructions` and a `hash` |
 | `agents.write` | `name`, the fields above, `instructions`, `scope` as in [`config.set`](#about-servo), and the `hash` read, or none for a new one | Its `path` and new `hash` |
 | `agents.delete` | `path`, `hash`, `cwd?` | `{}` |

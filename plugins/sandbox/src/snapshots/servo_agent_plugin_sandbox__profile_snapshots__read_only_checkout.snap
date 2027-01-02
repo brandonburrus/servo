@@ -185,6 +185,8 @@ expression: tree.portable(&profile)
 (allow file-write* file-link (subpath "<root>/home/.servo/sessions/s/scratch"))
 (allow file-write* file-link (subpath "<root>/home/.servo/sessions/s/tmp"))
 (allow file-write* file-link (subpath "/zz-servo-snapshot/tmp"))
+(allow file-write-create file-write-data file-write-unlink
+  (require-all (regex "^<root>/work/(.*/)?sh-thd-[0-9]+$") (require-not (regex "^<root>/work/(.*/)?\\.[gG][iI][tT]/"))))
 (deny file-write* (regex "^<root>/work/(.*/)?[^/]*\\.[Gg][Ii][Tt]$") (with message "servo-t-0"))
 (deny file-write* (regex "^<root>/work/(.*/)?[^/]*\\.[Gg][Ii][Tt]/([Cc][Oo][Nn][Ff][Ii][Gg]\\.[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee]|[Cc][Oo][Nn][Ff][Ii][Gg]|[Hh][Oo][Oo][Kk][Ss]|[Cc][Oo][Mm][Mm][Oo][Nn][Dd][Ii][Rr])(/.*)?$") (with message "servo-t-0"))
 (deny file-write* (regex "^<root>/work/(.*/)?[^/]*\\.[Gg][Ii][Tt]/[Mm][Oo][Dd][Uu][Ll][Ee][Ss]/(.*/)?([Cc][Oo][Nn][Ff][Ii][Gg]\\.[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee]|[Cc][Oo][Nn][Ff][Ii][Gg]|[Hh][Oo][Oo][Kk][Ss]|[Cc][Oo][Mm][Mm][Oo][Nn][Dd][Ii][Rr])(/.*)?$") (with message "servo-t-0"))

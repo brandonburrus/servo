@@ -111,9 +111,30 @@ holds your keys. Servo asks whether to run a blocked command again. For the refu
 the question offers only `Deny` or a run without the sandbox. Choose `Deny` to keep the
 limits and see what was blocked.
 
-Git over SSH meets the same limit, because it needs a key: `git push` to a
-`git@github.com` address is refused, and Servo asks. An `https` address works where git
-needs no login, such as for a public repository.
+## Git and GitHub
+
+Commands can sign commits, fetch, push, and use `gh` without a question, and still can't
+read your keys or your login.
+
+- **SSH and signing** go through your SSH agent, such as the one of macOS, 1Password, or
+  `ssh-agent`. It uses a key for a command and never hands the key out. Add yours with
+  `ssh-add` if `git push` is refused, because Servo's commands can't open a key file.
+- **`gh`** goes through Servo, which adds your login to each request. It can read what your
+  account can. It can open and change issues and pull requests in the repositories on GitHub
+  that this project has as remotes. Servo asks before anything else, such as a merge or a
+  release.
+
+Both need an open network and a project that you [trust](/docs/customize/configuration-and-trust/)
+for `gh`. In plan mode, and for a read-only agent, signing and pushing stay closed and `gh`
+only reads.
+
+Git over `https` with a login still asks, because the login would have to be given to the
+command.
+
+<Callout type="warning" label="What an agent can open">
+While a command runs, it can use every key of your SSH agent, also for other servers and
+repositories, and push to a main branch that GitHub does not protect. To close an agent, add the path of its socket to `sandbox.read_deny`.
+</Callout>
 
 ## Limit network access
 
@@ -329,6 +350,7 @@ is not on.
   session you are in.
 - `allowlist` limits the network to the hosts you name, with a port for HTTPS, and `off`
   closes it.
+- Git over SSH, signing, and `gh` work without giving a command your keys or your login.
 - A blocked command can run once more if you approve. An approval never covers a later
   command.
 - `servo run` reruns nothing unless you list folders and hosts in advance.

@@ -147,11 +147,11 @@ fn a_flagged_command_is_refused_then_asked_about_and_the_answer_stands() {
 
     // A session's rule settles the command before any review.
     surface.type_at("/permissions\r");
-    surface.wait_for("Permissions › Mode");
+    surface.wait_for_mark("Mode");
     surface.type_at("\r");
-    surface.wait_for("Permissions › Mode › All");
+    surface.wait_for("╭ Permissions › Mode ─");
     surface.type_at("\u{1b}[B");
-    surface.wait_for("Permissions › Mode › Auto");
+    surface.wait_for_mark("● Auto");
     surface.type_at("\r");
     surface.wait_for("jev/jev-1.13, from model.permissions");
     surface.type_at("\u{3}\u{3}");
@@ -319,18 +319,18 @@ fn another_reviewer_is_chosen_on_the_permissions_page() {
 
     let mut surface = world.open();
     surface.type_at("/permissions\r");
-    surface.wait_for("Permissions › Mode");
+    surface.wait_for_mark("Mode");
     surface.type_at("\r");
-    surface.wait_for("Permissions › Mode › All");
+    surface.wait_for("╭ Permissions › Mode ─");
     surface.type_at(DOWN);
-    surface.wait_for("Permissions › Mode › Auto");
+    surface.wait_for_mark("● Auto");
     surface.type_at("\r");
     surface.wait_for("r chooses another reviewer");
     surface.type_at("r");
-    surface.wait_for("Reviewer › The model you start with");
+    surface.wait_for_mark("● The model you start with");
     // Any other model is behind the list that `/model` shows.
     surface.type_at(DOWN);
-    surface.wait_for("Reviewer › All models");
+    surface.wait_for_mark("All models");
     surface.type_at("\r");
     surface.wait_for("Opens the list that /model shows");
     surface.type_at("\r");
@@ -340,11 +340,11 @@ fn another_reviewer_is_chosen_on_the_permissions_page() {
     surface.type_at(ESC);
     surface.wait_until_gone("Opens the list that /model shows");
     surface.type_at(UP);
-    surface.wait_for("Reviewer › The model you start with");
+    surface.wait_for_mark("● The model you start with");
     surface.type_at(UP);
-    surface.wait_for("Reviewer › Jev 1.13");
+    surface.wait_for_mark("Jev 1.13");
     surface.type_at(UP);
-    surface.wait_for("Reviewer › Jev 1.16");
+    surface.wait_for_mark("Jev 1.16");
     surface.type_at("\r");
     surface.wait_for("TypeSafe doesn't get them today");
     surface.type_at("\r");
@@ -356,7 +356,7 @@ fn another_reviewer_is_chosen_on_the_permissions_page() {
     surface.type_at(ESC);
     surface.wait_until_gone("TypeSafe doesn't get them today");
     surface.type_at(DOWN);
-    surface.wait_for("Reviewer › Jev 1.13");
+    surface.wait_for_mark("Jev 1.13");
     surface.type_at("\r");
     surface.wait_for("They stay on this computer");
     surface.type_at("\r");

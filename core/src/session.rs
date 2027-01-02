@@ -44,6 +44,7 @@ mod before_tool;
 mod cache_lifetime;
 mod elicit;
 mod escalation;
+pub(crate) use escalation::tells_of_refusal;
 mod lines;
 mod model_round;
 mod opening;

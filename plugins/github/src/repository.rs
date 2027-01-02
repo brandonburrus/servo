@@ -74,6 +74,11 @@ fn is_segment(part: &str) -> bool {
     !part.is_empty() && !matches!(part, "." | "..") && part.bytes().all(plain)
 }
 
+/// The address of the remote that the project in `folder` follows, when its files say it plainly.
+pub(crate) fn remote_of(folder: &Path) -> Result<Option<String>, files::Unclear> {
+    files::remote(folder)
+}
+
 /// Finds the repository of a project, once.
 #[derive(Debug)]
 pub(crate) struct Finder {

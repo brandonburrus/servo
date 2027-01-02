@@ -167,6 +167,8 @@ gotcha there unless it spans files.
   that is lent to an ask or to a message that is open gets the hands with `App::edit_with`.
 - **A recording writes in the field it began in** (`dictation.rs`), and ends when that field is
   traded for another: call `Input::accept_dictation` first, so the words stay as they are shown.
+- **A page says its title once**, and the path to what is open is on the edge of its box, drawn by
+  `trail.rs` for every full page. No row repeats either.
 - **What scrolls answers `Keymap::scroll`**, so the transcript's scroll keys work in it.
   A new list or page does too, naming its own context, whose keys come first.
 - **SDK only.** Depend on `servo-agent-plugin-sdk` and no other workspace crate

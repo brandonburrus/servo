@@ -16,11 +16,12 @@ use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_plugin_sdk::palette::{Palette, Role};
 
 use crate::clicks::{Clicked, Clicks, Zone};
-use crate::keybinds::{fit_spans, tail_fit};
+use crate::keybinds::tail_fit;
 use crate::keymap::{Context, Keymap, Scroll};
 use crate::list;
 use crate::palette_style::PaletteStyle;
 use crate::picker;
+use crate::trail::{self, Part};
 
 /// How a step was answered.
 #[derive(Clone, PartialEq, Eq)]
@@ -651,17 +652,9 @@ pub(crate) fn draw(
     let prose = palette.style(Role::Prose);
     let blank = || list::row(width, Vec::new(), Vec::new(), false, palette);
 
-    let mut title = vec![Span::raw(" ")];
-    for (index, part) in form.path.iter().enumerate() {
-        if index > 0 {
-            title.push(Span::styled(" › ", faint));
-        }
-        let last = index + 1 == form.path.len();
-        title.push(Span::styled(part.clone(), if last { prose } else { dim }));
-    }
-    let mut title = fit_spans(title, width.saturating_sub(5), dim);
-    title.push(Span::raw(" "));
-    let mut lines = vec![picker::seam('╭', '╮', title, Vec::new(), width, palette)];
+    let path = form.path.iter().map(Part::new).collect();
+    let path = trail::trail(path, width.saturating_sub(trail::EDGES), palette);
+    let mut lines = vec![trail::top(width, &path, Vec::new(), Vec::new(), palette)];
 
     for (text, role) in &form.said {
         lines.extend(wrap(text, inner).into_iter().map(|line| {

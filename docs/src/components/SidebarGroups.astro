@@ -1,7 +1,7 @@
 ---
 import Icon from './Icon.astro';
-import type { NavGroup } from '../lib/versioning';
-import { DOC_TABS, type DocTabKey } from '../lib/versioning';
+import type { NavEntry, NavGroup } from '../lib/versioning';
+import { CHANGELOG_AREA, DOC_TABS, type DocTabKey } from '../lib/versioning';
 import { isCommandPage, pageIcons } from '../lib/page-icons';
 
 interface Props {
@@ -11,41 +11,42 @@ interface Props {
 }
 
 const { groups, activeSlug, idPrefix = 'sidebar' } = Astro.props;
-const isActiveTrail = (item: NavGroup['items'][number]) => item.slug === activeSlug || (item.children ?? []).some((child) => child.slug === activeSlug);
-const panelId = (slug: string) => `${idPrefix}-${slug.replaceAll('/', '-')}`;
+const isActiveTrail = (item: NavEntry) => item.slug === activeSlug || (item.children ?? []).some((child) => child.slug === activeSlug);
+const panelId = (slug: string) => `${idPrefix}-${slug.replaceAll(/[^\w-]+/g, '-')}`;
 const isMonoTitle = (title: string) =>
   title.startsWith('servo ') || title.startsWith('/') || /\.[a-z0-9]+$/i.test(title);
+// Reference has its own tree to fold, and the changelog is one list cut by months.
+const foldable = groups.length > 1 && !['reference', CHANGELOG_AREA.key].includes(groups[0].area);
 ---
 
-{groups.map((group) => (
-  <div class:list={['sidebar-group', { 'sidebar-group--onward': group.onward }]}>
-    {groups.length > 1 && (
-      <p class="sidebar-group-label">{group.label}</p>
-    )}
+{groups.map((group) => {
+  const folds = foldable && !group.onward && groups.some((other) => other !== group && !other.onward);
+  const groupKey = `${group.area}:${group.label}`;
+  const pages = (
     <ul>
       {group.items.map((item) => {
         const children = item.children ?? [];
-        const expanded = isActiveTrail(item);
+        const active = isActiveTrail(item);
+        const icon = group.onward ? DOC_TABS[item.slug as DocTabKey].icon : pageIcons[item.slug] ?? 'file-text';
         return (
           <li
-            class:list={['sidebar-item', { 'has-children': children.length > 0, 'is-active-trail': isActiveTrail(item) }]}
-            data-sidebar-item
-            data-sidebar-slug={children.length > 0 ? item.slug : undefined}
-            data-sidebar-trail={children.length > 0 ? String(isActiveTrail(item)) : undefined}
+            class:list={['sidebar-item', { 'is-active-trail': active }]}
+            data-sidebar-trail={active && children.length > 0 ? item.slug : undefined}
           >
             <div class="sidebar-row">
               <a href={item.href} aria-current={activeSlug === item.slug ? 'page' : undefined}>
-                <Icon name={group.onward ? DOC_TABS[item.slug as DocTabKey].icon : pageIcons[item.slug] ?? 'file-text'} size={14} class="sidebar-page-icon" />
-                <span class:list={['sidebar-label', { 'is-mono': isMonoTitle(item.title) }]}>{item.title}</span>
+                {item.note === undefined && <Icon name={icon} size={15} class="sidebar-page-icon" />}
+                <span class:list={['sidebar-label', { 'is-mono': item.note === undefined && isMonoTitle(item.title) }]}>{item.title}</span>
+                {item.note && <span class="sidebar-note">{item.note}</span>}
                 {group.onward && (
-                  <span class="sidebar-onward-indicator" aria-hidden="true"><Icon name="arrow-right" size={13} /></span>
+                  <span class="sidebar-onward-indicator" aria-hidden="true"><Icon name="arrow-right" size={14} /></span>
                 )}
               </a>
               {children.length > 0 && (
                 <button
                   type="button"
                   class="sidebar-disclosure"
-                  aria-expanded={expanded ? 'true' : 'false'}
+                  aria-expanded={active ? 'true' : 'false'}
                   aria-controls={panelId(item.slug)}
                   aria-label={`Toggle ${item.title} pages`}
                   data-sidebar-slug={item.slug}
@@ -58,9 +59,9 @@ const isMonoTitle = (title: string) =>
               <div
                 class="sidebar-children"
                 id={panelId(item.slug)}
-                data-collapsed={expanded ? 'false' : 'true'}
+                data-collapsed={active ? 'false' : 'true'}
                 data-sidebar-panel={item.slug}
-                inert={!expanded}
+                inert={!active}
               >
                 <ul>
                   {children.map((child) => (
@@ -70,12 +71,11 @@ const isMonoTitle = (title: string) =>
                         aria-current={activeSlug === child.slug ? 'page' : undefined}
                         target={child.external ? '_blank' : undefined}
                         rel={child.external ? 'noopener noreferrer' : undefined}
-                        class:list={{ 'is-external': child.external }}
                       >
                         {!isCommandPage(child.slug) && (
                           <Icon
                             name={child.external ? 'file-code-corner' : pageIcons[child.slug] ?? 'file-text'}
-                            size={14}
+                            size={15}
                             class="sidebar-page-icon"
                           />
                         )}
@@ -96,5 +96,31 @@ const isMonoTitle = (title: string) =>
         );
       })}
     </ul>
-  </div>
-))}
+  );
+  return (
+    <div
+      class:list={['sidebar-group', { 'sidebar-group--onward': group.onward }]}
+      data-sidebar-trail={folds && group.items.some(isActiveTrail) ? groupKey : undefined}
+    >
+      <p class="sidebar-group-label">
+        {folds ? (
+          <button
+            type="button"
+            class="sidebar-disclosure sidebar-group-toggle"
+            aria-expanded="true"
+            aria-controls={panelId(groupKey)}
+            data-sidebar-slug={groupKey}
+          >
+            {group.label}
+            <Icon name="chevron-down" size={14} class="sidebar-chevron" />
+          </button>
+        ) : group.label}
+      </p>
+      {folds ? (
+        <div class="sidebar-children" id={panelId(groupKey)} data-collapsed="false" data-sidebar-panel={groupKey}>
+          {pages}
+        </div>
+      ) : pages}
+    </div>
+  );
+})}

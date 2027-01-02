@@ -7,7 +7,9 @@ import { Conversation } from "./conversation";
 import { Dictation } from "./dictation";
 import { Edits } from "./edits";
 import type { KeptPanel, KeptTabs } from "./files";
+import { commandOf } from "./commands";
 import { Flows } from "./flows";
+import { Listed } from "./listed";
 import { Memories } from "./memories";
 import { Reflection } from "./reflection";
 import type { Host, StoreFile } from "./host";
@@ -17,7 +19,7 @@ import { Pulls } from "./pulls";
 import type { Detail } from "./rows";
 import { setHome } from "./seen";
 import { type Listener, Problem, Server, within } from "./server";
-import { CHATS, CHATS_SPACE, type Item, type Lists, NO_CHATS, VIEW, type Own, type View, byUse, heldAs, isAgent, itemOf, listsOf, nameOf, ownLists, ownSpaces, rootOf } from "./sidebar";
+import { CHATS, CHATS_SPACE, type Item, type Lists, FOOT, type FootPage, NO_CHATS, VIEW, type Own, type View, byUse, heldAs, isAgent, itemOf, listsOf, nameOf, ownLists, ownSpaces, rootOf, wordsOf } from "./sidebar";
 import { Manage } from "./manage";
 import { Start } from "./start";
 import { Store } from "./store";
@@ -105,6 +107,8 @@ export class Desk extends Store implements Listener {
     return new Set([...this.conversations.values(), ...this.fresh.values(), ...this.recent, ...this.unsent]);
   }
 
+  readonly listed: Listed;
+
   constructor(readonly host: Host) {
     super();
     this.server = new Server(host);
@@ -119,6 +123,7 @@ export class Desk extends Store implements Listener {
     this.flows = new Flows(this.server, () => this.own.roots);
     this.reflection = new Reflection(this.server, () => this.own.roots, () => this.manage, () => this.takeSettings());
     this.memories = new Memories(this.server, () => this.own.roots, () => this.manage);
+    this.listed = new Listed(this.server, () => this.changed());
     this.views = host.chromium ? new Views(host.chromium, () => this.server) : null;
   }
 
@@ -550,7 +555,7 @@ export class Desk extends Store implements Listener {
       [...this.rows.values()].filter(this.isOwn),
       ownSpaces(this.own, this.workspaces),
       {
-        ...this.known, view: this.view, whole: this.whole,
+        ...this.known, view: this.view, whole: this.whole, sought: this.sought,
         held: this.holds ? new Set(this.lists.waiting.map((it) => it.id)) : undefined,
       },
     );
@@ -571,6 +576,27 @@ export class Desk extends Store implements Listener {
   arrange(change: Partial<View>) {
     this.owns({ view: { ...this.own.view, ...change } });
     if (change.archived) void this.listArchived();
+  }
+
+  /** What is typed into the search of the sidebar, which then has only what fits. */
+  sought = "";
+  get isSought() {
+    return wordsOf(this.sought).length > 0;
+  }
+  seek(text: string) {
+    this.sought = text;
+    // The owner asked for another list, so it doesn't wait for the pointer to leave.
+    const { holds } = this;
+    this.holds = false;
+    this.regroup();
+    this.holds = holds;
+  }
+
+  /** Whether `page` has a row at the bottom of the sidebar. */
+  isInFoot = (page: FootPage) => this.own.foot?.includes(page) ?? false;
+  /** Give it one, or put it back into the menu. */
+  toggleFoot(page: FootPage) {
+    this.owns({ foot: FOOT.filter((it) => this.isInFoot(it) !== (it === page)) });
   }
 
   /** Every session that the app shows, the latest first, whatever the sidebar is filtered by. */
@@ -960,8 +986,17 @@ export class Desk extends Store implements Listener {
     if (from && this.own.sessions.includes(from)) this.takes(to);
   }
 
-  /** What can be run in it. Before it is open, that is what its project had last. */
-  commandsFor = (it: Conversation) => it.commands ?? this.commands.get(it.root) ?? null;
+  /** What can be run in it, as its session says, or the last one of its project. */
+  private saidFor = (it: Conversation) => it.commands ?? this.commands.get(it.root) ?? null;
+  /** The same, and before it is open also what the files of its folder have by now. */
+  commandsFor(it: Conversation): Servo.SlashState[] | null {
+    const said = this.saidFor(it);
+    const found = it.commands ? null : it.listed?.commands;
+    if (!found) return said;
+    return [...said ?? [], ...found.filter((one) => !commandOf(said, one.name))];
+  }
+  /** Whether that is all there is. */
+  saysAllFor = (it: Conversation) => this.saidFor(it) !== null;
   learns(root: string, commands: Servo.SlashState[]) {
     this.commands.set(root, commands);
   }

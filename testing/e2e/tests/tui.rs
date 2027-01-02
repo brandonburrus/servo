@@ -492,6 +492,19 @@ impl Surface {
         }
     }
 
+    /// Wait until the row that starts with `row` is the marked one.
+    fn wait_for_mark(&mut self, row: &str) {
+        let deadline = Instant::now() + PATIENCE;
+        while !self.screen.selects(row) {
+            assert!(
+                Instant::now() < deadline,
+                "`{row}` was never marked; the surface showed:\n{}",
+                self.screen.text()
+            );
+            self.settle(Duration::from_millis(20));
+        }
+    }
+
     /// Mark `Trust`, the first choice of the question asked before a session.
     fn mark_trust(&mut self) {
         self.mark("\u{1b}[B", "Trust");
@@ -2944,7 +2957,7 @@ fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
     surface.type_at("\x1b[F");
     surface.take_the_row("Demonstrates a skill.");
     let help = surface.screen.text();
-    surface.press_until_gone("\u{1b}", "Skills");
+    surface.press_until_gone("\u{1b}", "╭ Help ");
     surface.wait_for(SETTLED);
     assert_eq!(mock.received(), 0, "listing skills is not a turn");
     assert!(
@@ -3096,7 +3109,7 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
     }
     surface.type_at("/fix");
     surface.take_the_row("/fix [issue-number]");
-    surface.press_until_gone("\u{1b}", "Skills");
+    surface.press_until_gone("\u{1b}", "╭ Help ");
     surface.wait_for(SETTLED);
     surface.type_at("/quiet\r");
     surface.wait_for("there is no /quiet");
@@ -3204,7 +3217,7 @@ fn a_new_session_does_not_repeat_the_warnings_the_surface_opened_with() {
     // first has finished replacing the session.
     surface.type_at("/new\r");
     surface.type_at("/permissions\r");
-    surface.wait_for("Permissions › Mode");
+    surface.wait_for_mark("Mode");
     assert!(
         !surface.screen.text().contains("share a name"),
         "the new session said it again:\n{}",
@@ -3328,7 +3341,7 @@ fn list_is_ls_on_the_slash_commands_that_list() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/permissions list\r");
-    surface.wait_for("Permissions › Mode");
+    surface.wait_for_mark("Mode");
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
 
@@ -4084,13 +4097,13 @@ fn the_wheel_moves_a_page_and_a_picker() {
     surface.wait_until_ready();
 
     surface.type_at("/changelog\r");
-    surface.wait_for(&format!("Changelog › {}", env!("CARGO_PKG_VERSION")));
+    surface.wait_for_mark(&format!("● {}", env!("CARGO_PKG_VERSION")));
     // Enough to reach the oldest release, in fewer than the 1024 bytes crossterm
     // reads at once: what is left over a read waits for the next byte to arrive.
     surface.type_at(&NOTCH_DOWN.repeat(60));
-    surface.wait_for("Changelog › 0.1.0");
+    surface.wait_for_mark("0.1.0");
     surface.type_at("\u{1b}");
-    surface.wait_until_gone("Changelog › 0.1.0");
+    surface.wait_until_gone("╭ Changelog ");
 
     // The list opens on the theme in use, `auto`, and one notch is one row.
     surface.type_at("/theme\r");
@@ -4236,17 +4249,15 @@ fn changelog_has_every_release_and_finds_a_change_in_any() {
     surface.wait_until_ready();
 
     surface.type_at("/changelog\r");
-    surface.wait_for(&format!("Changelog › {}", env!("CARGO_PKG_VERSION")));
+    surface.wait_for_mark(&format!("● {}", env!("CARGO_PKG_VERSION")));
     surface.wait_for("Esc Close");
     // The oldest release is there too, however many no longer fit on the screen.
     surface.type_at("\u{1b}[F");
-    surface.wait_for("Changelog › 0.1.0");
+    surface.wait_for_mark("0.1.0");
     surface.type_at("\u{1b}[H");
-    surface.wait_for(&format!("Changelog › {}", env!("CARGO_PKG_VERSION")));
+    surface.wait_for_mark(&format!("● {}", env!("CARGO_PKG_VERSION")));
     surface.type_at("\r");
-    // Which sections the newest release has depends on the release, so look for its first
-    // change in the trail rather than for a section by name.
-    surface.wait_for(&format!("Changelog › {} › ", env!("CARGO_PKG_VERSION")));
+    surface.wait_for(&format!("╭ Changelog › {} ─", env!("CARGO_PKG_VERSION")));
     surface.wait_for("Esc Back");
     surface.type_at("\u{1b}");
     surface.wait_for("Esc Close");
@@ -4255,11 +4266,11 @@ fn changelog_has_every_release_and_finds_a_change_in_any() {
     surface.wait_for("0.1.0: Added");
     surface.type_at("\u{1b}");
     surface.wait_until_gone("0.1.0: Added");
-    surface.wait_for("Changelog › 0.1.0");
+    surface.wait_for_mark("0.1.0");
     surface.wait_for("Esc Close");
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
-    surface.wait_until_gone("Changelog ›");
+    surface.wait_until_gone("╭ Changelog ");
     assert_eq!(mock.received(), 0, "a page spends no turn");
 
     surface.type_at("\u{3}\u{3}");
@@ -4355,14 +4366,14 @@ fn help_lists_the_commands_this_build_has_and_writes_the_one_chosen() {
     // A search finds what a plugin of this build added, which names no topic.
     surface.type_at("/fixture-thing");
     surface.wait_for(one);
-    surface.wait_for("Other › /fixture-thing");
+    surface.wait_for_mark("/fixture-thing");
     surface.type_at("\u{1b}");
     surface.wait_until_gone(one);
 
     // A workflow is a command of its own and one that `/workflows` lists, and is there once.
     surface.type_at("/tidy-cart");
     surface.wait_for(one);
-    surface.wait_for("Workflows › /tidy-cart");
+    surface.wait_for_mark("/tidy-cart");
     surface.type_at("\u{1b}");
     surface.wait_until_gone(one);
 
@@ -5939,6 +5950,7 @@ fn inspect_says_why_a_turn_ended_early() {
     surface.wait_for("the model failed");
     surface.type_at("/inspect\r");
     surface.wait_for("✗ A failed request ended it here");
+    surface.wait_for("1 ended early");
     surface.type_at("\r");
     surface.wait_for("How to go on");
     let shown = surface.screen.text();
@@ -5946,7 +5958,6 @@ fn inspect_says_why_a_turn_ended_early() {
         shown.contains("Try 1") && shown.contains("gave up"),
         "{shown}"
     );
-    assert!(shown.contains("1 ended early"), "{shown}");
     surface.type_at("\u{1b}");
     surface.wait_for("✗ A failed request ended it here");
     assert!(!surface.screen.text().contains("▲"), "one row says it");
@@ -6581,12 +6592,12 @@ fn a_refused_command_is_answered_at_the_surface() {
     surface.wait_until_idle();
 
     surface.type_at("/sandbox\r");
-    surface.wait_for("Permissions › Sandbox");
+    surface.wait_for_mark("Sandbox");
     surface.type_at("\r");
     surface.wait_for("Given this session");
     surface.type_at("\u{1b}[F");
     surface.type_at("\u{1b}[A");
-    surface.wait_for("› Given this session");
+    surface.wait_for_mark("Given this session");
     surface.type_at("\r");
     surface.wait_for("run without the sandbox, allowed by you");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
@@ -6860,7 +6871,7 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
     surface.type_at("/worktree\r");
     surface.wait_for("You are here");
     surface.wait_for("\u{25cf} second");
-    surface.press_until_gone("\u{1b}", "Worktrees \u{203a}");
+    surface.press_until_gone("\u{1b}", "\u{256d} Worktrees ");
     surface.wait_for(SETTLED);
 
     // `/branch main` is refused: `main` is checked out in the repository's main
@@ -8186,7 +8197,7 @@ fn a_worktree_an_unsaved_run_works_in_is_not_removed_and_not_left() {
     // Both are in it: this session, and the run by what it was asked.
     surface.wait_for_row("this one", &["Session"]);
     surface.wait_for_row("make it", &["Session"]);
-    surface.press_until_gone("\u{1b}", "Worktrees \u{203a}");
+    surface.press_until_gone("\u{1b}", "\u{256d} Worktrees ");
     surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     run.kill();

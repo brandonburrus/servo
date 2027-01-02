@@ -3,9 +3,7 @@ source: plugins/tui/src/usage/tests.rs
 expression: surface.wide()
 ---
  ~/src/shop
- ╭ Usage · $6.50 ─────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Usage › All sessions › Sun Dec 27                                                                                  │
- │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ ╭ Usage › All sessions › Sun Dec 27 · $6.50 ─────────────────────────────────────────────────────────────────────────╮
  │ 12 sessions, agents included                                                                                       │
  │                                                                                                                    │
  │ Model                                                    Requests      Input     Output    From cache         Cost │
@@ -13,6 +11,8 @@ expression: surface.wide()
  │                                                                                                                    │
  │   Sonnet 5                                                     10       400k       7.0k           77%        $3.50 │
  │   Haiku 5                                                   1,200     48.00M       840k           77%        $3.00 │
+ │                                                                                                                    │
+ │                                                                                                                    │
  │                                                                                                                    │
  │                                                                                                                    │
  │                                                                                                                    │

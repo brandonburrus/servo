@@ -29,7 +29,7 @@ const PAGE_MOST = 4;
 const WAITS = [40, 80, 160, 320, 640, 1000, 1000, 2000, 2000, 4000, 4000];
 
 /** The word after `sign` that the caret is in, but not in a line for the shell. */
-function wordAt(text: string, at: number, word: RegExp): Asked | null {
+export function wordAt(text: string, at: number, word: RegExp): Asked | null {
   if (at < 0 || text.startsWith("!")) return null;
   const found = word.exec(text.slice(0, at));
   if (!found) return null;
@@ -54,7 +54,7 @@ export function filesSource(named: (typed: string) => Promise<Named>, src: (path
   let last = 0;
   const icon = (of: "folder" | "bot"): Drawing => ({ path: ui[of] });
   return {
-    label: "Files and agents",
+    label: "Agents and files",
     nameWidth: 148,
     asks: (text, at) => wordAt(text, at, /(?<!\S)@(?:"([^"\n]*)|([^\s"]*))$/),
     find({ typed }, tell) {
@@ -74,7 +74,7 @@ export function filesSource(named: (typed: string) => Promise<Named>, src: (path
         const agents = found.agents.map((it): Offer => ({
           id: `agent:${it.name}`, name: it.name, note: it.note, group: "Agents", drawing: icon("bot"), put: `@${it.name} `,
         }));
-        const rows = [...files, ...agents];
+        const rows = [...agents, ...files];
         if (!rows.length && found.isReading && !isLate) return;
         tell({ rows, none: found.isReading ? "Looking through the files" : "No file or agent is called that", ...(found.isReading ? { isComing: true } : {}) });
       };

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { look, wait } from "./app";
-import { click, isLevel, isUnder, open, page, texts, until, tab } from "./screens";
+import { click, isLevel, isUnder, open, pick, page, texts, until, tab } from "./screens";
 
 /** The screens that no other `screens-*.test.ts` has. A new screen, menu, or dialog gets a line in one of them. */
 
@@ -97,7 +97,7 @@ test("a question in Markdown has its diagram and what it asks in view, also wher
 
 test("what a command began is a card, also where there is little room", async () => {
   await open("scene=began&widgets=line");
-  await until("the widget is in its card", () => !!document.querySelector(".sym .syo.on .syw") && document.querySelectorAll(".sym").length === 8);
+  await until("the widget is in its card", () => !!document.querySelector(".sym .syo.on .syw") && document.querySelectorAll(".sym").length === 9);
   // What it leads to waits for the list of the sessions.
   await until("the handoff says what it was for", () => !!document.querySelector<HTMLElement>(".sym.sy-c1 .syt")?.innerText.startsWith("The refund page"));
   await isLevel("cards of commands");
@@ -109,14 +109,29 @@ test("what a command began is a card, also where there is little room", async ()
   await until("the other session is there", () => !document.querySelector(".sym.sy-c1"));
 });
 
+test("skills and agents that a message names stand in its sentence", async () => {
+  await open("scene=several");
+  await until("each is marked", () => document.querySelectorAll(".stk .sycn").length === 7);
+  await isLevel("messages with skills and agents");
+  const marks = await page.run(() => [...document.querySelectorAll(".stk")].map((it) => {
+    const [icon, name] = [it.querySelector("svg")!.getBoundingClientRect(), it.querySelector(".sycn")!.getBoundingClientRect()];
+    return { isOnLine: Math.abs(icon.top + icon.height / 2 - name.top - name.height / 2) < 4, isSame: getComputedStyle(it.querySelector(".sycn")!).color === getComputedStyle(it).color };
+  }));
+  expect(marks).toEqual(Array(7).fill({ isOnLine: true, isSame: true }));
+});
+
 test("each menu, the search, and the page with all sessions", async () => {
   await open("scene=thought");
-  for (const name of ["New", "Group, sort and filter", "Model", "Effort", "Permission mode", "Add to the message", "Search"]) {
+  for (const name of ["New", "Group, sort and filter", "Model", "Effort", "Permission mode", "Add to the message", "More pages, 2 automations need you"]) {
     await click(`button[aria-label="${name}"]`);
     await isLevel(name, true);
     await page.press("Escape");
     await wait(250);
   }
+  await pick("search");
+  await isLevel("search everything", true);
+  await page.press("Escape");
+  await wait(250);
   await click('header button[aria-label="More"]');
   await isLevel("what can be done with the session in view", true);
   await page.press("Escape");
@@ -211,7 +226,10 @@ test("projects fold: one alone, and all of them with their heading", async () =>
   await click('button[aria-label="Show the projects"]');
   await isLevel("projects shown again");
   expect(await tops()).toEqual(folded);
-  // The three rows at the bottom are as wide as those of the list, the last with the button for more pages.
+  // The rows at the bottom are as wide as those of the list, the last with the button for more pages.
+  await click(".rf-grid");
+  for (const name of ["Automations", "Usage"]) await pin(name);
+  await page.press("Escape");
   const widths = await page.run(() => [...document.querySelectorAll(".at-foot > *, .wsh:not(.off)")].map((it) => it.getBoundingClientRect().width));
   expect(new Set(widths).size).toBe(1);
 });
@@ -454,7 +472,7 @@ test("what a session calls the owner for has one icon in every place", async () 
   const icons = (within: string) => page.run((within: string) => [...document.querySelectorAll(`${within} .calls`)].map((it) => it.getAttribute("aria-label")).join(), within);
   await page.size(1440, 900);
   await open(query);
-  await click(".nfind");
+  await pick("search");
   await until("the search is open", () => !!document.querySelector(".pal .hit"));
   expect(await icons(".pal")).toBe("Question,Plan,Permission");
   await isLevel("the search", true);
@@ -522,7 +540,10 @@ test("in full screen the sidebar's button is over the icon of the search, also w
       (window as unknown as { fill: (isFull: boolean) => void }).fill(true);
     }, zoom);
     await wait(300);
-    const search = await middle("Search");
+    const search = await page.run(() => {
+      const it = document.querySelector(".nfind svg")!.getBoundingClientRect();
+      return it.left + it.width / 2;
+    });
     expect(Math.abs((await middle("Hide the sidebar")) - search), zoom).toBeLessThan(1);
     await click('button[aria-label="Hide the sidebar"]');
     await wait(600);
@@ -530,4 +551,74 @@ test("in full screen the sidebar's button is over the icon of the search, also w
     await click('button[aria-label="Show the sidebar"]');
     await wait(600);
   }
+});
+
+/** Click on the pin of a page, which shows under the pointer, in the menu or with `isOut` in the sidebar. */
+const pin = async (name: string, isOut = false) => {
+  await expect.poll(async () => {
+    const at = await page.run(look, isOut ? ".at-foot .at-nav" : ".rf-pages .opt", name, false);
+    if (at) await page.move(at);
+    return !!at;
+  }).toBe(true);
+  await click(`[aria-label="${isOut ? "Unpin" : "Pin"} ${name}"]`);
+};
+
+test("a page is pinned to the sidebar, and goes back into the menu", async () => {
+  await open("scene=thought");
+  const pages = () => texts(".at-foot .at-nav");
+  const others = () => texts(".rf-pages .opt");
+  expect(await pages()).toEqual(["Settings"]);
+  await isLevel("no page is pinned");
+  await click(".rf-grid");
+  await pin("Usage");
+  await pin("Automations");
+  // The menu stays open for the next one.
+  expect(await others()).toEqual(["Workflows", "Memory 1", "Reflection 4"]);
+  expect(await pages()).toEqual(["Automations 2", "Usage", "Settings"]);
+  await page.press("Down");
+  await page.press("Right");
+  await page.press("Enter");
+  await until("the keys pin one too", () => document.querySelectorAll(".at-foot .at-nav").length === 4);
+  await isLevel("the menu beside what is pinned", true);
+  await page.press("Escape");
+  await isLevel("pages that are pinned");
+  // What needs the owner says so at its own row now.
+  const calls = () => page.run(() => !!document.querySelector(".rf-grid .pgn"));
+  expect(await calls()).toBe(false);
+  await pin("Automations", true);
+  expect(await pages()).toEqual(["Workflows", "Usage", "Settings"]);
+  expect(await calls()).toBe(true);
+  await click(".rf-grid");
+  for (const name of await others()) await pin(name.replace(/ \d+$/, ""));
+  await until("without others there is no menu", () => !document.querySelector(".rf-grid") && !document.querySelector(".rf-pages.on"));
+  await isLevel("every page is pinned");
+});
+
+test("the search of the sidebar leaves what fits, and opens the first", async () => {
+  await open("scene=thought");
+  const shown = () => page.run(() => [...document.querySelectorAll<HTMLElement>(".side1 .wsh:not(.off) .wsn, .side1 :is(.row,.nm)[data-id], .side1 .sech")]
+    .filter((it) => it.checkVisibility({ opacityProperty: true })).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((it) => it.dataset.id ?? it.textContent));
+  const before = await shown();
+  await click('button[aria-label="Show the projects"]');
+  await click(".nfind input");
+  await page.type("rate LIM");
+  await wait(400);
+  expect(await shown()).toEqual(["Projects", "Public API", "rate"]);
+  await isLevel("the search of the sidebar");
+  await page.press("Enter");
+  await until("the first is open", () => document.querySelector('.side1 [data-id="rate"]')?.closest("[aria-current=true]") !== null);
+  await click(".nfind input");
+  await page.press("Escape");
+  await wait(400);
+  expect((await shown()).length).toBeLessThan(before.length);
+  await click('button[aria-label="Show the projects"]');
+  await wait(400);
+  expect(await shown()).toEqual(before);
+  await click(".nfind input");
+  await page.type("nothing has this");
+  await until("it says so", () => document.querySelector(".side1")!.textContent!.includes("No session matches"));
+  await isLevel("a search of the sidebar that finds nothing");
+  await click('[aria-label="Clear the search"]');
+  expect(await shown()).toEqual(before);
+  expect(await page.run(() => document.activeElement?.getAttribute("aria-label"))).toBe("Search the sidebar");
 });
