@@ -1,0 +1,119 @@
+---
+title: servo update
+description: "Replace the installed servo with the newest release, or with the release you name, and see whether there is a newer one."
+order: 52
+---
+
+`servo update` installs the newest release of Servo in place of the one you run.
+It replaces only a `servo` that came from a release: the
+[install script](/docs/install/) puts one there. For any other it names what to
+run.
+
+## Synopsis
+
+```text
+servo update [--check] [--version <v>] [--yes] [--json]
+```
+
+## Options
+
+| Option | What it does |
+|---|---|
+| `--check` | Say which version is the newest, and change nothing. It cannot be used with `--version`. |
+| `-V`, `--version <v>` | Install this release, such as `0.21.0`. It can be a release candidate, such as `0.22.0-rc.1`. |
+| `-y`, `--yes` | Install an older version without asking. |
+| `-j`, `--json` | Print [one object](#json) instead of the text. |
+
+## What an update does
+
+```text
+$ servo update
+Downloading servo 0.21.0
+Updated servo 0.20.0 to 0.21.0.
+2 open sessions move to 0.21.0 the next time they are idle.
+```
+
+1. It asks GitHub for the newest release. A release candidate is never that one.
+2. It downloads the file for your system and checks it against the checksum in the
+   release.
+3. It starts the new `servo` once, to see that it runs here and is the right
+   version.
+4. It puts the new one in the place of the old one, with the same permissions.
+
+When a step fails, the old `servo` stays as it was. If the `servo` on your `PATH`
+is a link, the file it leads to is replaced. An open session
+[moves to the new version](/docs/use/detach/#when-you-update-servo) the next time it has
+nothing to do. After an update to an older version, it goes on with the one it has.
+
+An older version asks first. An older Servo cannot open a session that a newer one
+wrote in a newer format, and does not start with a config key it does not know.
+
+## What it does not replace
+
+| How `servo` got there | What to do |
+|---|---|
+| Cargo installed it | Run the `cargo install` command it prints. Repeat any feature options you used, such as `--no-default-features`. |
+| You built it from source, or copied what Cargo installed | Build the new version, or [install a release](/docs/install/). |
+| It is in a folder you cannot write to | Update it the way it was installed. |
+
+`--check` works for all of them.
+
+It does not work inside a session, from the model or from a `!` command. There, type
+[`/update`](/reference/slash-commands/update/), or run it in another terminal.
+
+## The daily check
+
+The terminal interface looks for a newer version when it starts, at most once a
+day, and says so in one line:
+
+```text
+Servo 0.21.0 is available. Update with servo update
+```
+
+It is one request to GitHub, which sends nothing about you, your version, or your
+session. `servo run` never makes it, and neither does a Servo built from source.
+[`servo doctor`](/reference/commands/doctor/) shows what the last look found. To
+turn it off, set
+[`update.check`](/reference/configuration/config-json/#update):
+
+```sh
+servo config set update.check false
+```
+
+## Automatic updates
+
+Servo can install the new version it finds instead of telling you about it. This
+is off by default. Turn it on in the terminal interface with
+[`/update auto on`](/reference/slash-commands/update/#automatic-updates).
+
+## JSON
+
+```json
+{"current":"0.20.0","installed_by":"release","latest":"0.21.0","update_available":true,"updated":false}
+```
+
+| Key | Meaning |
+|---|---|
+| `current` | The version that ran the command. |
+| `latest` | The newest release, also with `--version`. |
+| `update_available` | Whether `latest` is newer than `current`. |
+| `installed_by` | `release`, `cargo`, or `source`. |
+| `updated` | Whether this command installed another version. |
+
+Nobody is asked with `--json`, so an older version needs `--yes`.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Servo was updated, or is the newest version already. |
+| `1` | The update did not work, or you declined it. Nothing was changed. |
+| `2` | This `servo` is not replaced by the command, the release does not exist, or an older version had nobody to ask. |
+| `7` | With `--check`: there is a newer version. |
+| `130` | You stopped it with `Ctrl+C`. Nothing was changed. |
+
+## Related
+
+- [Installing Servo](/docs/install/)
+- [`/update`](/reference/slash-commands/update/)
+- [`servo uninstall`](/reference/commands/uninstall/)

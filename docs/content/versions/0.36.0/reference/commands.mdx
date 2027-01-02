@@ -1,0 +1,261 @@
+---
+title: CLI Commands
+description: "The servo command line: its default interactive session, global options, and the top-level command list."
+order: 40
+---
+
+Running `servo` starts Servo from a terminal. Run it without a command and it
+opens an interactive session in the current working directory.
+
+The [Interactive Sessions](/docs/use/steering-and-questions/) guide walks
+through the interactive terminal session surface.
+
+## Options
+
+| Option | Meaning |
+|---|---|
+| `-c <key>=<value>` | Set a config key for this invocation only; repeatable, and placed before the command. Never written to a file. See [one-run overrides](/reference/commands/config/#one-run-overrides-with--c). |
+| `--cwd <dir>` | Run as if Servo had been started in `<dir>`. See [Run in another folder](#run-in-another-folder). |
+| `--on <machine>` | With no command, open the list of sessions on another machine over SSH, or one of them with `-r` or `--cwd`. See [Open a session on another machine](#open-a-session-on-another-machine). |
+| `-r`, `--resume [<session>]` | With no command, open a session that is running or saved in the terminal instead of a new one. The same operation as [`servo session resume`](/reference/commands/session/#servo-session-resume-session). See [Which session --resume opens](#which-session---resume-opens). |
+| `-s`, `--sessions` | With no command, open the list of sessions instead of a new one. Only `--cwd` and `-c` go with it. See [Open the list of sessions](#open-the-list-of-sessions). |
+| `-p`, `--prompt <text>` | With no command, open the terminal and send `<text>` as if you had typed it there. See [Open with a first message](#open-with-a-first-message). |
+| `-P`, `--permissions <mode>` | With no command, start the interactive session in permission mode `all`, `auto`, or `manual`. See [permission modes](/docs/use/permissions/#choose-what-happens-to-everything-else). |
+| `-m`, `--model <model>` | With no command, work on this model instead of the default one, or the session's own with `-r`. |
+| `-e`, `--effort <level>` | With no command, work at this reasoning level. `--thinking` is an alias. A level the model is known not to take exits `2`. |
+| `-w`, `--worktree[=<name>]` | With no command, open the session in a new git worktree. The same [naming and refusals](/reference/commands/run/#worktrees) as on `servo run`, and refused with `-r`. |
+| `-W`, `--no-worktree` | With no command, work in this directory even when `worktree.auto` is on. |
+| `-b`, `--base <ref>` | With `--worktree`, start the branch at this branch, tag, or commit instead of `HEAD`. See [Worktrees](/reference/commands/run/#worktrees). |
+| `-f`, `--fork` | With `-r`, open a copy of the session, up to its latest finished turn, in a worktree of its own, and leave the original as it is. |
+| `-A`, `--agent <name>` | With no command, work as an [agent definition](/reference/commands/run/#run-as-an-agent). |
+| `-i`, `--attach <path>` | With no command, put a file in the prompt field. Repeatable. See [Open with files attached](#open-with-files-attached). |
+| `-n`, `--name <title>` | With no command, name the new session. Refused with `-r`; use [`servo session rename`](/reference/commands/session/). |
+| `-R`, `--read-only` | With no command, let no command write to the project. The session [stays read-only](/reference/commands/run/#keep-a-run-from-writing), and Servo warns where the sandbox cannot enforce it. |
+| `-S`, `--simple` | With no command, [start without your setup](#start-without-your-setup). |
+| `--plugin <folder>` | With no command, add the plugin in this folder. See [Harness Plugins](/reference/harness-plugins/). Repeatable. |
+| `-h`, `--help` | Print the root help, or the help for the command it follows. |
+| `-V`, `--version` | Print the package version and the target triple (`SERVO_TARGET`, set by the build script and compiled in). |
+
+`--permissions` and the options from `-m` to `--read-only` are about the session that
+opens, and `/new` goes back to the config. `--simple` holds until you leave Servo.
+Before a command they are a usage error, exit `2`; for a headless run, write them
+after `run`. `--name` is for the terminal only.
+
+### Which session --resume opens
+
+`<session>` is an id or words from a title, after a space or `=`. Without it, Servo opens a
+session running in this checkout or
+[another worktree](/reference/commands/session/#which-sessions-are-here) of the repository,
+else the latest one you started.
+## Short flags
+
+A short flag means the same in every command that has it: `-j` is always `--json`, and `-y`
+is always `--yes`. The exception is [`servo mcp`](/reference/commands/mcp/), whose letters
+follow `claude mcp add`. Flags without a value can share one dash, and the last flag in the
+group can take a value:
+
+```sh
+servo session ls -al 5
+```
+
+`-w` takes its name attached, as in `-wlogin` or `-w=login`.
+
+A flag that loosens what a run may do, such as `--allow` or `--trust`, has no short form.
+
+## Tables in a narrow terminal
+
+A table keeps to the width of your terminal:
+
+- Long titles, branches, and folders are cut with `…`.
+- A session id is shortened to its first 12 characters, which every command accepts in
+  place of the whole id.
+- A description takes at most two lines.
+- Columns that do not fit are left out, and a line below the table names them.
+- In a very narrow window, each row becomes a block with one line for each column.
+
+Piped output is never cut. Use `--json` for a script.
+
+## Other running sessions
+
+Each session you open in a terminal runs in a process of its own, which
+[goes on when you leave](/docs/use/detach/). When other sessions are running, `servo` says
+so as it opens, and how many of them need you:
+
+```text
+2 other sessions are running, 1 needs you: /sessions
+```
+
+A session nobody has written in yet is not counted.
+
+## Open the list of sessions
+
+```sh
+servo -s
+servo --cwd ../api -s
+```
+
+This opens the [`/sessions`](/reference/slash-commands/sessions/) screen with no session behind
+it. Nothing is started until you pick a session, and `Esc` goes back to the shell. With `--cwd`,
+the saved sessions are those of that folder's project.
+
+`servo session` with nothing after it does the same in a terminal. Without a terminal, `-s` exits
+`2`, and `servo session` prints the list.
+
+## Open with a first message
+
+```sh
+servo -p "fix the failing test"
+servo -r -p "now run the whole suite"
+servo -p "/model openai/gpt-6.2-sol"
+```
+
+The terminal opens and takes the text as a line typed in the prompt field: a
+[slash command](/reference/slash-commands/) or a `!` command runs, and `@` files and
+skills are read. If the project needs your trust, Servo asks that first. If you
+decline and go on without its config, the text is put back in the prompt field,
+unsent.
+
+It combines with every other option that opens the terminal, `-r` included. Empty
+text, a second `--prompt`, or a command after it exits `2`. For a run without the
+terminal, use [`servo run`](/reference/commands/run/).
+
+## Open with files attached
+
+```sh
+servo --attach shot.png --attach spec.pdf
+```
+
+Each file appears at the start of the prompt field as a placeholder, such as
+`[Image: shot.png]`, and nothing is sent. Write your message and press `Enter` to send
+them with it. `Backspace` over a placeholder removes the file. The
+[kinds and sizes](/reference/commands/run/#attach-files) are those of `servo run`, and
+all the files together can be at most 128 MiB.
+
+A slash command or a `!` command cannot carry a file: Servo says so and leaves the line
+in the field. With `--prompt`, the files go with that message.
+
+## Start without your setup
+
+```sh
+servo --simple
+servo run --simple "explain the failing test"
+servo -r --simple
+```
+
+`--simple` turns off what you or the project added to Servo, to show whether that causes
+a problem. Skills, hooks, MCP servers, instruction files, and agents are off, as is
+every other plugin that Servo can do without.
+
+- Still on, with their settings: `core`, `tui`, `secrets`, `sandbox`, `budgeting`,
+  `compaction`, `context`, `reviewer`, and the plugins that provide a model API. The
+  sandbox, permission entries, command review in `auto`, redaction, and spending limits
+  hold.
+- Hooks are off even when one of them blocks commands.
+- A plugin that another option needs stays on, such as `worktree` with `--worktree`
+  or `--fork`, and `workflows` with `--workflow`.
+
+The terminal shows a line about it below the prompt field until you leave, and
+`servo run` prints the line once on stderr. Nothing is saved, so the next start is
+back to normal. From a `bash` call in a session it is refused.
+
+## Open a session on another machine
+
+```sh
+servo --on mini                         # the list of sessions there
+servo --on mini -r                      # the latest session there
+servo --on mini -r "login test"         # one by its id or title
+servo --on mini --cwd ~/code/app        # a new one in that folder
+```
+
+`<machine>` is what `ssh` takes, such as `mini` or `me@mini.local`. Servo has to be installed on both
+machines. See [Working on Another Machine](/docs/use/ssh/) for what happens where.
+
+- `--cwd <dir>` is a folder there. A relative path starts at the home folder there, and a path below
+  your home folder means the same path below that one. It is refused with a session you name.
+- `--model`, `--effort`, `--permissions`, `--prompt`, `--attach`, `--name`, `--worktree`, and `--base` work
+  as they do without `--on`. `--attach` takes files of this machine.
+- `-c` takes only `theme` and `tui` keys, since every other setting is the other machine's.
+
+It exits `2` with `--fork`, `--agent`, `--read-only`, `--simple`, `--plugin`, or a command after it, and
+`1` when the machine cannot be reached, has no Servo, has one that this one cannot attach to, or
+has no session to resume.
+
+## Run in another folder
+
+```sh
+servo --cwd ../api                      # an interactive session there
+servo --cwd ../api -r                   # the running or latest session there
+servo --cwd ../api session ls
+servo run --cwd ../api "run the tests"
+```
+
+`--cwd <dir>` goes before any command, and `servo run` also takes it after. The
+configuration layers, trust, skills, sandbox, worktrees, and session lookup are
+those of `<dir>`, as after `cd <dir>`. Every other path stays relative to the
+folder you are in: those given to `--attach` and `--output-schema`, and a
+`SERVO_HOME` or `SERVO_CONFIG` that is a relative path.
+
+It exits `2` when:
+
+- `<dir>` does not exist, is not a folder, or cannot be entered;
+- it is given twice, before and after `run` included;
+- the command names a session to resume, by id or title, because a session runs
+  in its own folder.
+
+From a `bash` call in a session it is refused with exit `2`, before a command and
+after `run`: config, trust, and the sandbox follow the folder, and only you choose
+those.
+
+## Commands
+
+| Command | Action |
+|---|---|
+| [`servo run`](/reference/commands/run/) | Run one task headlessly and exit |
+| [`servo session`](/reference/commands/session/) | List, search, resume, stop, message, wait for, fork, move, rename, keep, or inspect sessions |
+| [`servo storage`](/reference/commands/storage/) | Show the disk space stored sessions take, or remove files they can do without |
+| [`servo automation`](/reference/commands/automation/) | List, write, turn on, run, and delete the tasks that Servo starts by itself |
+| [`servo skill`](/reference/commands/skill/) | List the skills a session here could load, or print one |
+| [`servo workflow`](/reference/commands/workflow/) | List the workflows a session here could start, show one, or check one |
+| [`servo memory`](/reference/commands/memory/) | List, read, search, or remove what Servo remembers |
+| [`servo github`](/reference/commands/github/) | Sign in to GitHub, see who is signed in, or sign out |
+| [`servo mcp`](/reference/commands/mcp/) | List, add, or remove MCP servers, see their tools, or log in and out |
+| [`servo usage`](/reference/commands/usage/) | Report the turns, requests, tokens, and cost that stored sessions used |
+| [`servo plugin`](/reference/commands/plugin/) | List the plugins, enable or disable one, or install, update, and remove an Agent Plugin |
+| [`servo provider`](/reference/commands/provider/) | Add, list, remove, and test model providers |
+| [`servo permissions`](/reference/commands/permissions/) | Say what would decide a command here, without running it |
+| [`servo worktree`](/reference/commands/worktree/) | List this repository's worktrees, or remove one Servo created |
+| [`servo sandbox`](/reference/commands/sandbox/) | Show how commands would be confined in this directory |
+| [`servo trust`](/reference/commands/trust/) | Show, grant, or revoke trust in a project directory |
+| [`servo secret`](/reference/commands/secret/) | Store, list, show, and remove secrets from the OS keychain |
+| [`servo config`](/reference/commands/config/) | List, read, set, unset, or edit keys in the user config file, or show the values in force and what sets them |
+| [`servo voice`](/reference/commands/voice/) | Remove the model that voice input downloaded |
+| [`servo doctor`](/reference/commands/doctor/) | Check the installation, configuration, plugins, credentials, trust, permissions, terminal, Git, storage, and diagnostic log without changing anything |
+| [`servo update`](/reference/commands/update/) | Install the newest release in place of this one, or say whether there is one |
+| [`servo uninstall`](/reference/commands/uninstall/) | Remove Servo, and with `--data` also its config, sessions, and secrets |
+| [`servo docs`](/reference/commands/docs/) | Read or search the manual built into servo |
+| [`servo rpc`](/reference/commands/rpc/) | Serve one of Servo's own apps over standard input and output |
+| [`servo acp`](/reference/commands/acp/) | Run Servo as an agent inside an editor |
+| [`servo completions`](/reference/commands/completions/) | Print a script that completes `servo` in zsh, bash, or fish |
+| [`servo help`](/reference/help/) | Show root help, or the help for one command |
+
+## Aliases
+
+Two sets of commands have other spellings:
+
+| Alias | Works for |
+|---|---|
+| `list`, for `ls` | `servo session list`, `servo skill list`, `servo workflow list`, `servo memory list`, `servo mcp list`, `servo plugin list`, `servo secret list`, `servo config list` |
+| `remove` and `delete`, for `rm` | `servo secret rm`, `servo mcp rm`, `servo memory rm` |
+
+Each command's help names its aliases, and `servo help <command> <alias>` opens the page of
+the spelling it stands for.
+
+The slash commands that list take `list` too. `/jobs` does not take `ls`: use
+`/jobs list`, or `/jobs` on its own.
+
+## Related
+
+- [Leave a Session Running](/docs/use/detach/)
+- [Installation](/docs/install/)
+- [Set Up a Model Provider](/docs/setup-provider/)
+- [Configuration reference](/reference/configuration/)

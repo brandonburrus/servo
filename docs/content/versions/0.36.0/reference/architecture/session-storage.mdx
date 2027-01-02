@@ -1,0 +1,196 @@
+---
+title: Session Storage
+description: "How Servo keeps a session on disk: the log and its cache, the process that writes it, and what a resume repairs."
+order: 20
+---
+
+Servo keeps each session in a folder of its own, `$SERVO_HOME/sessions/<ulid>/`. One file in it,
+the event log, says what happened. Servo rebuilds the conversation from that log each time the
+session opens, so a session survives a crash, an update, and a move to another terminal.
+
+This page explains how those files work together. [Session Files](/reference/session-files/)
+lists every file and field, and [Session Events](/reference/architecture/session-events/)
+explains the log's records.
+
+## The parts of a session
+
+```text
+~/.servo/sessions/<ulid>/
+  events.jsonl       # the log: what happened, in order
+  blobs/  outputs/   # content the log points at
+  meta.json          # a cache for lists of sessions
+  lock               # held by the one process that may write
+  run/               # the commands that are running now
+```
+
+The parts differ in what you lose without them:
+
+| Part | Without it |
+|---|---|
+| `events.jsonl` | The session is gone. |
+| `blobs/` | The system prompts and attached files are gone. The log has only their hashes. |
+| `outputs/` | The full text of long command output is gone. The log keeps the shortened text that the model read. |
+| `meta.json` | Nothing is lost. The next open rebuilds it from the log. |
+| `run/` | A resume cannot find commands that a crash left running. |
+
+`$SERVO_HOME` has to be on a local disk. A network mount that does not coordinate file locks
+cannot keep two processes from writing one session.
+
+## The log and its cache
+
+`events.jsonl` has one record per line, and Servo only ever adds to it. It writes each record
+before any terminal sees the event. Text that is still streaming is the exception: it is shown as
+it arrives, and the log gets the whole reply when it is complete.
+
+`meta.json` holds what a list of sessions shows: the folder, title, times, model, and status.
+It is a copy made from the log so that a list does not have to read every log. When the two
+disagree, the log is right, and opening the session rewrites the cache.
+
+### When data reaches the disk
+
+| Data | Synced to disk |
+|---|---|
+| Blobs and saved output | Before the record that points at them is written, so a record never names a file that is missing. |
+| The log and `meta.json` | At the end of each turn, before the terminal is told that it ended, and when the session ends. |
+
+This covers a crash of Servo and `kill -9`. Servo does not promise that the records of a turn
+in progress survive a power failure.
+
+### Content kept outside the log
+
+Two kinds of content are too large to repeat in the log:
+
+- **Blobs** are system prompts and attached files. The file name is the SHA-256 of the content.
+  Servo checks the content against the name each time it reads one, and writes a damaged one
+  again when it has the content.
+- **Saved output** is the full text of a command whose result was shortened, up to
+  [`bash.max_output_bytes`](/reference/configuration/sandbox-and-permissions/#bash). The numbers
+  in `outputs/bash-<n>.txt` go on after a resume, so no file is written over.
+
+No record names a file that could not be written. When a save of command output fails halfway,
+Servo removes the partial file.
+
+## The process of a session
+
+A session in a terminal runs in a process of its own, called its host. The host holds the lock,
+runs the turns, agents, and jobs, and writes the files. Every terminal that shows the session is
+a client of the host and writes nothing itself. You can close the terminal and the work goes on.
+
+Opening a session works like this:
+
+<Steps>
+
+1. The terminal looks for the session's
+   [host file](/reference/session-files/#host-files) in `$SERVO_HOME/run/hosts/`. A running host
+   keeps that file locked.
+2. If a host is running, the terminal connects to its socket.
+3. If not, the terminal starts a host, which takes the session's lock.
+
+</Steps>
+
+Two terminals that open one session at the same moment reach the same host. The
+[Servo Protocol](/reference/servo-protocol/#session-connection) describes what a terminal and a
+host say to each other.
+
+A host ends when you stop the session, when the computer shuts down, or when the session has had
+nothing to do and no terminal for 15 minutes. Opening the session later starts another one.
+`servo run` without `--detach` has no host: it holds the lock itself.
+
+## One writer, many readers
+
+The process that writes a session holds an exclusive `flock` on `lock`, and the file has its
+process ID. Servo takes the lock before it reads or repairs anything. A second process that wants
+to write gets an error with that ID and changes nothing.
+
+| Action | Needs the lock |
+|---|---|
+| Create or resume a session | Yes |
+| Rename one that no process has open | Yes. Its host renames an open one. |
+| [Trim](/reference/commands/storage/) or delete it | Yes, so neither touches a session that is open. A session and its agents are trimmed together. |
+| `servo session ls` | No. It reads `meta.json`. |
+| `servo session inspect` | No. It reads the records written so far, also while the session runs. |
+
+A command that reads without the lock never repairs or rewrites a file.
+
+## Resume after a crash
+
+A process that dies can leave three things behind: commands that still run, a last line that was
+cut off, and a turn with no end. A resume deals with them in this order:
+
+<Steps>
+
+1. **Take the lock.** Nothing is read before that.
+2. **Stop commands that were left running.** Each file in `run/` names a process group. Servo
+   stops a group only when it can confirm that it is the one recorded, and otherwise leaves it
+   alone and reports it as `unverified`. This comes first, so a damaged log cannot leave a
+   command running unnoticed.
+3. **Do the same for the session's agents,** at every level below it. Forks are sessions of
+   their own and are left out, and so is an agent's session that another process has open.
+4. **Repair the end of the log.** A last line without a newline is cut off, and its size is kept
+   for the report.
+5. **Close the open turn.** Unanswered questions and permission requests are closed, commands
+   with no result get one that says they were interrupted, and the turn ends as `interrupted`.
+   See [how recovery closes a turn](/reference/architecture/session-events/#recovery-closes-an-open-turn).
+6. **Record the resume.** Servo builds the system prompt again and writes `session.resumed`,
+   then a `command.reaped` for each group that it stopped or could not confirm.
+7. **Close the open turns of the agents' sessions** in the same way.
+
+</Steps>
+
+A resume can crash too. Before it removes any evidence, Servo writes what it found to `dropped`
+(the cut-off line) and `reaped` (the commands). It deletes them only once the log has the same
+facts, so the next resume goes on where this one stopped.
+
+Background jobs have records of their own in `jobs/run/`, which are
+[checked in the same way](/reference/session-files/#resume-and-recovery).
+
+### What a resumed session keeps
+
+| Setting | After a resume |
+|---|---|
+| Folder | The one the session was in, wherever you type the command. Its config and terminal settings come from there. |
+| Model | The last one the session used, unless you pass `-m`. |
+| Reasoning effort | The last one, while the model supports it. `--effort` replaces it. Another model gets the level you last used with it, or else its configured default. |
+
+## When a session cannot be read
+
+| What Servo finds | What happens |
+|---|---|
+| A last line with no newline | Repaired by the next resume. |
+| A complete line that is not a valid record | The session does not open, and the file is not changed. |
+| A log from a newer version of Servo | The session does not open, and the error asks you to update Servo. Lists leave it out with a warning. |
+| A log with no `session.created` | It is not a session. Lists leave it out, and it cannot be resumed. |
+| A log that cannot be read | Lists show the session from `meta.json` when that is valid, and otherwise leave it out with a warning. |
+
+One damaged session never hides the others from a list.
+
+## Which session a folder resumes
+
+A session belongs to the folder it was started in, or the last one that `servo session move` gave
+it. Servo resolves symlinks before it compares folders, so two paths to one folder find the same
+sessions. A session whose folder was deleted is still found under its old path.
+
+The latest session is the one with the newest record in its log. The cache does not decide it,
+because a new title would then move an old session to the top.
+
+## Deleting a session
+
+Servo writes the session's token counts to `$SERVO_HOME/usage/kept.jsonl` first, so that
+[`servo usage`](/reference/commands/usage/#deleted-sessions) still counts them. The line holds
+nothing that was said. While the session's log exists, reports read the log and skip the line,
+so a crash in between counts nothing twice.
+
+The folder then moves to `$SERVO_HOME/deleted/`, where no list looks, and its files are removed.
+The next start finishes a deletion that a crash cut short.
+
+A run with [`--no-session`](/reference/commands/run/#run-without-keeping-a-session) is deleted in
+this way when it ends. Its sessions hold a file `unsaved` from the start, so that the next start
+can find and delete them after a crash. The run counts as over when nobody holds the lock of its
+first session.
+
+## Related
+
+- [Session Files](/reference/session-files/): every file and field
+- [Session Events](/reference/architecture/session-events/): the log's records and the conversation built from them
+- [Servo Protocol](/reference/servo-protocol/)
+- [How Sessions Remember](/docs/understand/sessions-and-memory/)
