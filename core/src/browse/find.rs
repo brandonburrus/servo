@@ -14,6 +14,8 @@ pub(super) struct Names {
     own: Index,
     /// What git ignores, once somebody asked for it.
     ignored: Option<Index>,
+    /// Whether some of the own ones were left out, because there are too many.
+    is_cut: bool,
 }
 
 /// The paths that a text finds, each folder with a `/` at its end.
@@ -48,6 +50,21 @@ impl Browse {
         }
     }
 
+    /// The one file whose path ends with each of `ends`, such as `ui/page.ts`. Nothing where
+    /// several do, or could, since the folder has more files than are looked at. What git ignores
+    /// is not looked at.
+    pub fn ending(&self, ends: &[&str]) -> Vec<Option<String>> {
+        if ends.is_empty() {
+            return Vec::new();
+        }
+        let names = self.names(true, false);
+        if names.is_cut {
+            return vec![None; ends.len()];
+        }
+        let only = |end: &&str| names.own.only_file(end).map(str::to_owned);
+        ends.iter().map(only).collect()
+    }
+
     fn names(&self, by_name: bool, ignored: bool) -> Arc<Names> {
         let held = || self.names.lock().unwrap_or_else(PoisonError::into_inner);
         let known = held().as_ref().and_then(|(at, names)| {
@@ -69,10 +86,12 @@ impl Browse {
         let real = |path: &std::path::PathBuf| path.canonicalize().unwrap_or_else(|_| path.clone());
         let denied: Vec<_> = self.denied.iter().map(real).collect();
         let (mut own, mut others) = (Vec::new(), Vec::new());
+        let mut is_cut = false;
         // Each folder with a `/` at its end, and the rules in it unless it is ignored itself.
         let mut folders = VecDeque::from([(String::new(), Some(Ignored::at_root(self)))]);
         while let Some((above, mut rules)) = folders.pop_front() {
             if own.len() >= SCAN_LIMIT && (!ignored || others.len() >= SCAN_LIMIT) {
+                is_cut = true;
                 break;
             }
             let folder = self.root.join(&above);
@@ -113,6 +132,7 @@ impl Browse {
                     false => &mut own,
                 };
                 if list.len() >= SCAN_LIMIT {
+                    is_cut |= !covered;
                     continue;
                 }
                 let path = format!("{above}{name}{}", if kind.is_dir() { "/" } else { "" });
@@ -125,6 +145,7 @@ impl Browse {
         }
         Names {
             by_name,
+            is_cut,
             own: match by_name {
                 true => Index::of(own),
                 false => Index::new(own),

@@ -42,6 +42,10 @@ fn about(from: &From, agent: &str) -> String {
             Some(branch) => format!("Since {branch} left {default}."),
             None => format!("Since this checkout left {default}."),
         },
+        From::Parent { commit, subject } => {
+            let short = commit.get(..7).unwrap_or(commit);
+            format!("What commit {short}, \u{201c}{subject}\u{201d}, changed.")
+        }
         From::Agent { there: true } => {
             format!("Agent {agent} works in its own copy. None of this is in your folder yet.")
         }
@@ -102,7 +106,10 @@ impl ChangeSource for Commits {
     async fn has(&self, session: &dyn SessionOps, view: &ChangeView) -> bool {
         matches!(
             view,
-            ChangeView::Uncommitted | ChangeView::Branch | ChangeView::Agent { .. }
+            ChangeView::Uncommitted
+                | ChangeView::Branch
+                | ChangeView::Commit { .. }
+                | ChangeView::Agent { .. }
         ) && compared(session).is_some()
     }
 
@@ -120,6 +127,10 @@ impl ChangeSource for Commits {
                     compared.branch(&default)
                 })
                 .await?
+            }
+            ChangeView::Commit { id } => {
+                let id = id.clone();
+                blocking(move || compared.commit(&id)).await?
             }
             ChangeView::Agent { id } => {
                 let info = match session.agent(id).await? {

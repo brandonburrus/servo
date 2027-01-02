@@ -710,6 +710,17 @@ strikethrough, and `#123` as a link in a project on GitHub.
   skeleton in a row that has its size already. Where Servo can't see the repository, or without a sign-in, the icon is grey and the link stays small.
 - **A card opens under it** after 250 ms of hover, with its state and age, its checks, what its reviewers said, its branch, and its address. A click shows it in `Pull requests`, or at GitHub when it is of another repository.
 - **Servo reads one when it is in view**, and a row that can still change again each minute. While a reply is written, an address at GitHub shows once it is whole.
+- **A file that a reply names is its icon and its name**, in inline code, in words when it has a folder (`src/main.rs`), or as the target of a link, which keeps its words. `:42`, `:42-50`, and `#L42-L50` after it are its lines. A click opens it
+  in `Files` at them, and the tip has the whole path. Files with one name in a reply have as much of their folders in front as tells them apart. A folder opens in the tree.
+- **A commit is its short hash and a branch is its name**, each with its icon. The card of a commit has its title, author, age, and what it changed, and a click shows that in `Changes`. The card of a branch has its last commit, its pull request, and where it is.
+  A click goes to its pull request, or else to the branch at GitHub.
+- **Servo says what a name is** ([`workspaces.named`](rpc.md#about-workspaces)), all names that are drawn at once in one call. Until it did, and when it knows nothing of the name, it stays the code or the words that it was. Chats, files, and notes have none of this.
+- **Code that is a color has a chip of it in front**: `#46a3e3`, `rgb()`, `hsl()`, and the like. `#123` has none, since it is more often a number.
+- **Code of more than 24 lines shows its first 20** in a conversation, and a button for the others. Opening it keeps its first lines in place, and closing it keeps the button there. Code that is still written folds from 21 lines on. A fence that names its file (`rust src/main.rs`,
+  `rust:src/main.rs`, or `title="src/main.rs"`) has that over it in place of the language, and a click opens it.
+- **A table sorts by a click on a title**: up, down, and as it was written. Numbers are sorted as such, with their units. A button in its header copies it as Markdown or as CSV, in the order that it has. Nothing is asked of Servo for either.
+- **A copy button is as far from the top as from the side**, level with the first line of the code or the header.
+- **A search looks in folded code too**, which is open while the search is at a place in it. A name that it finds is shown as it was written.
 - **Bold, italic, and inline code have the color of the text around them**, unlike in the terminal. Inline code has a fixed-width font on a quiet ground.
   Links and code blocks have colors.
 - **Replies are 16 points on lines of 26**, in the text's color, as bright as the user's messages. An opened thought is quieter. The user's messages are 16
