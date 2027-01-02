@@ -61,6 +61,20 @@ test("the eye hides what was shown by a click on the value itself", async () => 
   await until("all of them show", () => document.querySelector('.cb button[aria-label$="the values"]')!.ariaLabel === "Hide the values");
 });
 
+test("an open record of JSON Lines has one arrow, which closes it again", async () => {
+  await drawn();
+  await click('button[aria-label="Open record 1"]');
+  await until("the record is open", () => !!document.querySelector(".rco"));
+  const arrows = () => page.run(() => {
+    const row = document.querySelector(".rco")!.closest("pre > .dln")!;
+    const all = [...row.querySelectorAll(".dar")].filter((it) => it.checkVisibility()).map((it) => Math.round(it.getBoundingClientRect().top));
+    return [all.length > 0, all.length === new Set(all).size];
+  });
+  expect(await arrows()).toEqual([true, true]);
+  await click('button[aria-label="Close record 1"]');
+  await until("the record is closed", () => !document.querySelector(".rco"));
+});
+
 test("one button opens all of a block, and one closes it", async () => {
   await drawn();
   const rows = () => page.run(() => [...document.querySelector(".dat")!.querySelectorAll<HTMLElement>(".dln")].filter((it) => it.offsetHeight).length);

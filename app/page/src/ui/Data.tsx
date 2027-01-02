@@ -34,11 +34,12 @@ const Row = memo(function Row({ at, line, isOut, fold, isShut, last, flip }: {
   );
 });
 
-/** The lines of JSON or YAML, whose parts open and close. What is deep in it begins closed, unless `isAll`. */
-export function useData(code: string, language: string, own: RefObject<Element | null>, isAll = false) {
+/** The lines of JSON or YAML, whose parts open and close. What is deep in it begins closed, unless `isAll`. In a record, the record's own arrow is the one of the outermost part. */
+export function useData(code: string, language: string, own: RefObject<Element | null>, { isAll = false, isRecord = false } = {}) {
   const text = useMemo(() => spread(code, language), [code, language]);
   const { lines, folds, begins } = useMemo(() => {
     const folds = new Map(foldsOf(text, language).map((it) => [it.from, it]));
+    if (isRecord) folds.delete(0);
     // What shows at first decides what is cut, so that a part that opens takes no other away.
     const begins: number[] = [];
     const count = text.split("\n").length;
@@ -48,7 +49,7 @@ export function useData(code: string, language: string, own: RefObject<Element |
       if (it && it.depth >= LEVELS) at = it.to;
     }
     return { lines: colored(spelledCode(text), language), folds, begins };
-  }, [text, language]);
+  }, [text, language, isRecord]);
   const [pressed, setPressed] = useState<ReadonlyMap<number, boolean>>(new Map());
   const cut = useCut(begins.length, own, { isAll });
   const isOpen = (at: number) => pressed.get(at) ?? (isAll || folds.get(at)!.depth < LEVELS);
@@ -124,6 +125,6 @@ export function Records({ code, title }: { code: string; title: ReactNode }) {
 }
 function Opened({ code, isAll }: { code: string; isAll: boolean }) {
   const own = useRef<HTMLDivElement>(null);
-  const { rows, cut } = useData(code, "json", own, isAll);
+  const { rows, cut } = useData(code, "json", own, { isAll, isRecord: true });
   return <div ref={own} data-seek className="rco">{rows}{cut.button}</div>;
 }
