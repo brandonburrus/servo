@@ -5207,8 +5207,8 @@ Exits 2 when the editor sends something that is not JSON-RPC.
 pub(crate) const APP_HELP: &str = "\
 Usage: servo app
 
-Open the Servo app for macOS on the current folder, with a new session there. When
-the app runs already, its window comes to the front.
+Open the Servo app on the current folder, with a new session there. When the app
+runs already, its window comes to the front.
 
 Exits 2 when the app is not on this computer.
 ";

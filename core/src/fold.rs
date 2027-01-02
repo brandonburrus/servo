@@ -29,6 +29,8 @@ pub(crate) struct Sized {
     pub(crate) bytes: usize,
     /// How many of them are results of its tool calls.
     pub(crate) output_bytes: usize,
+    /// How many of those came from commands that use an MCP server.
+    pub(crate) mcp_bytes: usize,
     /// Whether it is an assistant message that called tools.
     pub(crate) tool_calls: bool,
 }
@@ -111,6 +113,25 @@ fn strings_len(value: &serde_json::Value) -> usize {
     }
 }
 
+/// Whether the line in the arguments of a `bash` call runs a command of an MCP server. It is for
+/// a size that is an estimate and is asked for after every message, so the line is not read as
+/// bash would.
+fn uses_mcp(arguments: &str) -> bool {
+    if !arguments.contains("mcp-") {
+        return false;
+    }
+    let Ok(arguments) = serde_json::from_str::<serde_json::Value>(arguments) else {
+        return false;
+    };
+    let line = arguments["command"].as_str().unwrap_or_default();
+    let commands = line.split(['|', ';', '&', '(', '`', '\n']);
+    commands.into_iter().any(|command| {
+        let mut words = command.split_whitespace();
+        let first = words.find(|word| !word.contains('='));
+        first.is_some_and(|name| name.starts_with("mcp-"))
+    })
+}
+
 /// The messages an edit can name, in transcript order, and what each adds.
 ///
 /// `messages` pairs each message with the id the log addresses it by. A tool result
@@ -127,13 +148,16 @@ pub(crate) fn sized<'a>(
     echo: ReasoningEcho,
 ) -> Vec<Sized> {
     let mut sizes: Vec<Sized> = Vec::new();
-    let mut owners: BTreeMap<&CallId, usize> = BTreeMap::new();
+    let mut owners: BTreeMap<&CallId, (usize, bool)> = BTreeMap::new();
     for (id, message) in messages {
         if let Message::Tool { tool_call_id, .. } = message {
-            if let Some(owner) = owners.get(tool_call_id) {
+            if let Some((owner, uses_mcp)) = owners.get(tool_call_id) {
                 let bytes = text_len(message);
                 sizes[*owner].bytes += bytes;
                 sizes[*owner].output_bytes += bytes;
+                if *uses_mcp {
+                    sizes[*owner].mcp_bytes += bytes;
+                }
             }
             continue;
         }
@@ -150,7 +174,8 @@ pub(crate) fn sized<'a>(
                 let mut arguments = 0;
                 for block in blocks {
                     if let AssistantBlock::ToolCall(call) = block {
-                        owners.insert(&call.call_id, sizes.len());
+                        let owner = (sizes.len(), uses_mcp(&call.arguments_raw));
+                        owners.insert(&call.call_id, owner);
                         arguments += call.arguments_raw.len();
                         tool_calls = true;
                     }
@@ -168,6 +193,7 @@ pub(crate) fn sized<'a>(
             role,
             bytes,
             output_bytes: 0,
+            mcp_bytes: 0,
             tool_calls,
         });
     }

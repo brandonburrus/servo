@@ -28,5 +28,5 @@ export default defineConfig({
   },
   server: { port: 5199, strictPort: true },
   build: { target: "safari26", assetsInlineLimit: 0, chunkSizeWarningLimit: 2000 },
-  test: { include: ["test/*.test.ts"], globalSetup: "test/program.ts" },
+  test: { include: ["test/*.test.ts"], globalSetup: "test/program.ts", setupFiles: "test/mac.ts" },
 } as never);

@@ -286,6 +286,12 @@ pattern, ignoring case, and its first line counts them, for example
 `fixture: stdio server, 3 of 120 tools`. When nothing matches, the listing names
 up to five tools whose names are close to the pattern.
 
+**Instructions.** Many servers say how to use them as a whole. The listing and `--help` show
+that text in full, between the first line and the tools, under `Instructions from the server:`.
+When the first run of a session is something else, such as a call, the text goes to stderr
+after the output, once, and is cut at 2,000 characters. Until the server is used, its
+instructions cost nothing.
+
 **Tool help.** The tool's name, its title when it has one, its full description,
 and a `Flags:` section with one line per generated flag (its type or choices,
 `(required)` when the schema requires it, and its description). When a property
@@ -339,10 +345,10 @@ escaped before it prints. Control characters other than newline and tab, and the
 bidirectional formatting characters U+202A to U+202E and U+2066 to U+2069, show
 as `\u{...}`.
 
-**Requests for input.** When a tool call asks only for
-[elicitations](#elicitation), Servo asks you, sends the answers, and continues
-the call, for up to 10 rounds. A call that asks for sampling or roots, alone or
-mixed with elicitations, or asks again after the tenth round, fails naming the
+**Requests for input.** A server can ask for something before it finishes a call, a prompt, or
+a resource. Servo asks you about [elicitations](#elicitation), answers a request for the
+[roots](#connections) itself, and continues, for up to 10 rounds. A server that asks for
+sampling, or asks again after the tenth round, gets no answer, and the call fails naming the
 requested kinds.
 
 Asynchronous tasks are not supported: a call that returns a task fails naming
@@ -375,6 +381,9 @@ fails like this:
 error: mcp server linear needs authorization
 hint: run servo mcp login linear in a terminal, or /mcp login linear
 ```
+
+A login that does not cover what a tool needs fails with the missing scopes. Add them to
+`oauth.scopes` in the server's entry and log in again.
 
 The model cannot log in: login is interactive, `servo mcp login` is refused
 under `SERVO_BASH`, and `/mcp` is a slash command for a person. See
@@ -453,6 +462,8 @@ The plugin keeps one connection per effective server for a session.
 - **Negotiation.** The client first tries `server/discover` (protocol
   `2026-07-28`) and falls back to `initialize` (`2025-11-25` down to
   `2024-11-05`), so it reaches servers on any revision in that range.
+- **List changes.** Servo hears when a server's tools, prompts, or resources change. For a
+  server on `2026-07-28` it keeps a `subscriptions/listen` stream open for this.
 - **Roots.** The client advertises MCP roots and answers a server's `roots/list`
   request with one `file://` URI: the project root, which is the nearest
   directory holding `.git`, or the working directory when there is none. User and
@@ -532,8 +543,8 @@ The plugin keeps one connection per effective server for a session.
   to stderr.
 
 - **Tool list.** Fetched once per connection, every page up to 64, within 60
-  seconds, and fetched again after the server sends
-  `notifications/tools/list_changed`.
+  seconds, and fetched again when the server says that it changed. If the server does
+  not tell of changes and says how long the list holds (`ttlMs`), Servo fetches it again after that time.
 - **Stop.** When a session ends, its connections close. A stdio server's stdin
   is closed first and it is given three seconds to exit. A server still running
   then gets `SIGTERM` sent to its whole process group, and `SIGKILL` if it
@@ -692,9 +703,8 @@ ended session, a failed log write, or a fork cancels a pending request.
   system certificate store, so a certificate authority installed only there is
   not trusted.
 - The client declares no sampling capability, so a server cannot ask Servo for
-  sampling. A tool call that asks for input other than an
-  elicitation fails, and Servo does not poll tasks, so a task may still be
-  running.
+  sampling. A tool call that asks for it fails, and Servo does not poll tasks, so a
+  task may still be running.
 - A tool call that fails because the connection closed is never repeated
   automatically.
 - Servo cannot update or remove a dynamically registered OAuth client: changing

@@ -1,6 +1,7 @@
 //! Chromium's other processes: a page, the graphics, the network. Each locks itself in the sandbox before
 //! it loads anything of Chromium.
 
+#[cfg(target_os = "macos")]
 fn main() {
     let args = cef::args::Args::new();
     let mut sandbox = cef::sandbox::Sandbox::new();
@@ -16,3 +17,6 @@ fn main() {
     );
     std::process::exit(code.max(0));
 }
+
+#[cfg(not(target_os = "macos"))]
+fn main() {}

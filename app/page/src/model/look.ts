@@ -23,6 +23,8 @@ export interface Look {
   previews?: boolean;
   /** Set to `false` once the owner said no when the app offered to tell them. */
   tells?: boolean;
+  /** Set once the app said that sessions go on without its window. */
+  toldGoesOn?: boolean;
   /** What the app opens with. */
   opens?: "last" | "new";
   /** Whether sessions of a terminal are listed too, in the workspaces of the app. */

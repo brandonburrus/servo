@@ -6,6 +6,7 @@ import { Search } from "./search";
 import { CHATS, type Item, calls, itemOf } from "./sidebar";
 import { Store } from "./store";
 import { ago } from "./words";
+import { keyed } from "./system";
 
 export type HitKind = "Sessions" | "In conversations" | "Files" | "Commands" | "Settings";
 export interface Hit {
@@ -138,17 +139,17 @@ export class Palette extends Store {
     const id = own?.session ?? "";
     const item = own && desk.item(id);
     return [
-      does("new", "New session", "", "⌘N"),
-      does("sessions", "All sessions", "Everything that runs or ran", "⇧⌘A"),
-      does("project", "New project…", "Makes an empty folder", "⇧⌘N"),
+      does("new", "New session", "", keyed("⌘N")),
+      does("sessions", "All sessions", "Everything that runs or ran", keyed("⇧⌘A")),
+      does("project", "New project…", "Makes an empty folder", keyed("⇧⌘N")),
       does("automations", "Automations", "What starts by itself", "", () => place.toPage({ is: "automations" })),
       does("workflows", "Workflows", "Plans that several agents carry out", "", () => place.toPage({ is: "workflows" })),
-      does("folder", "Open folder…", "Adds a project", "⌘O"),
+      does("folder", "Open folder…", "Adds a project", keyed("⌘O")),
       ...(own ? [
         ...(place.canMakeProject ? [{ ...does("make", "Make this chat a project", "Its own folder, with git", "", () => place.makesProject(true)), icon: "folder" } as const] : []),
-        ...(own.isChat ? [] : [does("changes", "Show changes", "", "⌘1")]),
-        ...(own.terminals ? [does("terminal", "Show the terminal", "Your own shell, in this session’s folder", "⌃`")] : []),
-        ...(own.repository.isShown ? [does("pulls", "Show pull requests", "", "⌘5")] : []),
+        ...(own.isChat ? [] : [does("changes", "Show changes", "", keyed("⌘1"))]),
+        ...(own.terminals ? [does("terminal", "Show the terminal", "Your own shell, in this session’s folder", keyed("⌃`"))] : []),
+        ...(own.repository.isShown ? [does("pulls", "Show pull requests", "", keyed("⌘5"))] : []),
         ...(own.isChat ? [] : [does("undo-files", "Undo changes to files…", "Shows what would change first", "", () => own.openUndo())]),
         does("cost", "See what this session cost", "By agent, message or model", "", () => desk.runs(own, "cost", "")),
         does("side", "Ask a side question", "Not part of the conversation", "", () => own.slash.showSide()),

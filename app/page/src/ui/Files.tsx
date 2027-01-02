@@ -26,6 +26,7 @@ import { useLight } from "./light";
 import { Doc, Pictures } from "./Rich";
 import { ComingFiles, IN_IT, type Mark, Tree, layAt, useSide, useTree } from "./Tree";
 import { Segments } from "./Segments";
+import { keyed } from "../model/system";
 
 const CHANGED: Mark = { letter: "M", title: "Changed", color: "var(--need)" };
 const ADDED: Mark = { letter: "A", title: "Added", color: "var(--ok)" };
@@ -158,7 +159,7 @@ export function More({ find, ignored = null, close, button }: { button: () => El
           <button type="button" className="opt" role="menuitem" onClick={() => { close(); find(); }}>
             <span style={{ display: "flex", justifyContent: "center", width: 15, flex: "none", color: "var(--dim)" }}><Icon of="FIND" /></span>
             <span className="cut" style={{ flex: 1, textAlign: "left" }}>Find in this file</span>
-            <span className="v" aria-hidden>⌘F</span>
+            <span className="v" aria-hidden>{keyed("⌘F")}</span>
           </button>
         )}
         {ignored && (

@@ -1,7 +1,8 @@
 //! What the owner brings from another app, through its right-click menu: a folder of the Finder, or text that
 //! is selected. The main window's page takes it, and opens the quick window with it.
 
-use crate::{commands::files_on, look};
+use super::files::files_on;
+use crate::look;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSPasteboard, NSRunningApplication,

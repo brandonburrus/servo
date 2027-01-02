@@ -60,12 +60,13 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S728** — Offer actions to Shortcuts and Siri, and session titles to Spotlight. macOS lists an action of an app without its team's signature and refuses to run it (tried on macOS 26), so the actions come after signing. The titles need no signature.
   - [x] **S729** — Start a session from the Finder or with text that is selected in any app, and drag files out of `Changes` ([how it works](../../tech/mac-app.md#from-other-apps), [ADR-0178](../../adr/0178-two-more-classes-in-the-crate-with-unsafe-code.md)).
   - [ ] **S1120** — Take text, links, and pictures from the Share menu of other apps.
-- [ ] **F160 — Linux app** (M18) (P3) (after `F71`, `F163`, `F165`, `F76`) ([ADR-0088](../../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [spec](../../tech/linux-app.md))
-  - [ ] **S730** — Run the web interface's page in an Electron window that starts `servo rpc` by itself, with no port and no sign-in.
-  - [ ] **S752** — Notify through the desktop, where a permission can be refused and a session opened.
-  - [ ] **S753** — Release a `.deb` for both processors with each version, with Chromium's sandbox working on current Ubuntu.
-  - [ ] **S754** — Update the app after the administrator's password, through a small program that takes nothing from the owner's side, and refuse a release whose Electron is no longer maintained.
-  - [ ] **S755** — Give each page and panel a view with its own proxy, and prove it with the frame's test.
+- [ ] **F160 — Linux app** (M18) (P1) (after `F71`) ([ADR-0189](../../adr/0189-the-linux-app-is-the-mac-app-s-shell.md), [ADR-0088](../../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [spec](../../tech/linux-app.md))
+  - [x] **S1159** — Name keys and places in the page by its system, also in `servo web`, and put all that calls macOS in the shell behind one border, with nothing changed on the Mac. ([tests](../../../app/page/test/system.test.ts))
+  - [x] **S730** — Run the Mac app's shell and page on Linux, with WebKit's sandbox on, and try the real app in CI. ([app](../../../app/shell/test/linux.py), [page](../../../app/page/e2e/linux.test.ts))
+  - [x] **S752** — Notify through the desktop, where a permission can be refused and a session opened. ([code](../../../app/shell/src/linux/notices.rs), [E2E](../../../app/shell/test/linux.py), `a notification says what a session wants, and refuses it`)
+  - [ ] **S753** — Build a `.deb` for both processors, with WebKit's sandbox working on current Ubuntu, and open it with `servo app`.
+  - [ ] **S754** — Attach the packages to releases once the apps are public, and update the app after the administrator's password, through a small program that takes nothing from the owner's side.
+  - [ ] **S755** — Show canvases on Linux, each in a web view and a process of its own with its own proxy, and prove it with the frame's test.
   - [x] **S814** — Keep a session working after its owner logs out of a system that ends their programs (`KillUserProcesses`), by moving its host to their service manager, and have `servo doctor` say when `loginctl enable-linger` is missing ([spec](../../tech/detached-sessions.md#platform-notes)).
 - [ ] **F161 — Windows app** (M21) (P5) (after `F160`, `F41`)
   - [ ] **S731** — Offer the same app on Windows, once Servo runs there.

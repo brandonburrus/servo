@@ -12,6 +12,7 @@ import { effortName, sentence, told } from "../model/words";
 import { Bar, Coming } from "./Coming";
 import { Wrong } from "./ProviderForm";
 import { Groups } from "./SettingRows";
+import { HERE } from "../model/system";
 
 /** What each page here is given. */
 interface Shown {
@@ -246,7 +247,7 @@ function Server(shown: Shown) {
         ...(!signs ? [] : [isSigningIn ? {
           id: "sign", label: "Waiting for your browser", help: "Sign in there, and come back", act: { name: "Cancel", run: () => servers.cancel(root, name) },
         } : one.signed_in && !wantsIn ? {
-          id: "sign", label: "Signed in", help: "In your browser, kept on this Mac", act: { name: "Sign out", run: () => void servers.signOut(root, name) },
+          id: "sign", label: "Signed in", help: `In your browser, kept on ${HERE}`, act: { name: "Sign out", run: () => void servers.signOut(root, name) },
         } : { id: "sign", label: one.signed_in ? "The sign-in ran out" : "Not signed in", act: { name: "Sign in…", run: () => void servers.signIn(root, name) } }]),
         isWeb ? {
           id: "place", label: spelled(placeOf(definition)), help: isFixed ? `Defined in ${spelled(short(one.file ?? ""))}` : "Address, headers, start and more", server: logoOf(definition),
@@ -332,7 +333,7 @@ function ServerForm(shown: Shown) {
           ...text("name", "Name", draft.name, (to) => set({ name: to }), "errors"),
           ...(id && !isNamed ? { warn: id.length > 28 ? "At most 28 letters" : SPELLED } : isTaken ? { warn: "There is one with this name" } : {}),
         }]),
-        { id: "kind", label: "Where it runs", control: { is: "segments", at: draft.kind, choices: choices({ web: "On the web", mac: "On this Mac" }), set: (to) => set({ kind: to as ServerDraft["kind"] }) } },
+        { id: "kind", label: "Where it runs", control: { is: "segments", at: draft.kind, choices: choices({ web: "On the web", mac: `On ${HERE}` }), set: (to) => set({ kind: to as ServerDraft["kind"] }) } },
         ...(name ? [] : [
           { id: "json", label: "Fill this in from its JSON", help: "Most servers show it in their instructions", act: { name: json === null ? "Paste" : "Cancel", run: () => setJson(json === null ? "" : null) } },
           ...(json === null ? [] : [{ id: "json text", label: "JSON", control: { is: "area", isCode: true, at: json, hint: '{ "mcpServers": { … } }', set: fill } } satisfies Row]),
@@ -395,7 +396,7 @@ function ServerForm(shown: Shown) {
     : checked?.state === "ready" ? "It answers. This is what it offers."
     : checked?.state === "needs_sign_in" ? "It answers, and wants you to sign in once it is added."
     : checked ? "You can add it anyway, and check it later."
-    : `Servo ${isWeb ? "connects" : "starts it"} first, and shows what the server offers before anything is saved. ${root === null ? "Secrets stay out of the settings file." : "It is saved in the project, for everyone who works on it. Secrets stay on this Mac."}`;
+    : `Servo ${isWeb ? "connects" : "starts it"} first, and shows what the server offers before anything is saved. ${root === null ? "Secrets stay out of the settings file." : `It is saved in the project, for everyone who works on it. Secrets stay on ${HERE}.`}`;
   return (
     <>
       <Groups groups={groups} go={go} />

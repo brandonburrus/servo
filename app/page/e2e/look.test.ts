@@ -78,6 +78,31 @@ test("the dots of what works move as far above the middle of the text beside the
   }
 });
 
+test("the chosen session stands out more than one under the pointer, and less than what is chosen elsewhere", async () => {
+  await open("scene=thought");
+  for (const isLight of [false, true]) {
+    await page.run((isLight) => document.querySelector(".sv")!.classList.toggle("light", isLight), isLight);
+    await until("no color fades", () => !document.getAnimations().some((it) => it instanceof CSSTransition));
+    // How far each ground is from that of the sidebar, in its red.
+    const [hover, chosen, most] = await page.run(() => {
+      const app = document.querySelector(".sv")!;
+      const probe = app.appendChild(document.createElement("i"));
+      const of = (color: string) => {
+        probe.style.backgroundColor = color;
+        return Number(/[\d.]+/.exec(getComputedStyle(probe).backgroundColor)![0]);
+      };
+      const red = (it: Element) => Number(/[\d.]+/.exec(getComputedStyle(it).backgroundColor)![0]);
+      const side = of("var(--side)");
+      const [, over, , , part] = /rgba\((\d+), (\d+), (\d+), ([\d.]+)\)/.exec(getComputedStyle(Object.assign(probe, { style: "background:var(--hov)" })).backgroundColor)!;
+      const far = [(Number(over) - side) * Number(part), red(document.querySelector(".side1 .row[aria-current=true]")!) - side, of("var(--on1)") - side];
+      probe.remove();
+      return far.map(Math.abs);
+    });
+    expect(chosen, `light ${isLight}`).toBeGreaterThan(hover! * 1.4);
+    expect(chosen, `light ${isLight}`).toBeLessThan(most!);
+  }
+});
+
 test("each kind of finished work has its own icon, and the arrow stands after the last of them", async () => {
   await open("scene=thought");
   const work = await page.run(() => [...document.querySelectorAll<HTMLElement>(".fold:not(.in1)")].map((it) => {
@@ -185,6 +210,8 @@ test("a command that changed files says by how many lines, and opens to the diff
   expect(box).toBeGreaterThan(100);
   expect(box).toBeLessThanOrEqual(420);
   await click("button.in1", "Edit the router");
+  // The next line moves up while the diff closes, and a click that it leaves halfway is none.
+  await until("the diff is closed", () => document.querySelector(".grow:has(.dfb):not(.on)")?.getBoundingClientRect().height === 0);
   await click("button.in1", "Rename it");
   await until("each file has a row", () => document.querySelectorAll(".eds .fr").length === 3);
   await click(".eds button.in1", "tests/limits.rs");

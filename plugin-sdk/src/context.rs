@@ -248,11 +248,17 @@ pub fn removed_ids(edits: &[ContextEdit]) -> BTreeSet<MsgId> {
     fates(edits).into_keys().cloned().collect()
 }
 
-/// The estimated tokens of what commands printed, without what the edits took out.
-pub(crate) fn output_tokens(info: &ContextInfo) -> u64 {
+/// The estimated tokens of what commands that use an MCP server printed, and of what the
+/// others did, without what the edits took out.
+pub(crate) fn output_tokens(info: &ContextInfo) -> (u64, u64) {
     let removed = removed_ids(&info.edits);
     let held = info.entries.iter().filter(|it| !removed.contains(&it.id));
-    crate::estimate_tokens(held.map(|it| it.output_bytes).sum())
+    let (mut mcp, mut others) = (0, 0);
+    for entry in held {
+        mcp += entry.mcp_bytes;
+        others += entry.output_bytes.saturating_sub(entry.mcp_bytes);
+    }
+    (crate::estimate_tokens(mcp), crate::estimate_tokens(others))
 }
 
 /// The messages the edits leave pinned.

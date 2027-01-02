@@ -236,6 +236,7 @@ impl Plan {
         match &self.installed.by {
             By::Release => {}
             By::Cargo { .. } => lines.push(format!("{program}, which Cargo installed")),
+            By::Package => lines.push(format!("{program}, which is part of the Servo app")),
             By::Source => lines.push(format!("{program}, which was built from source")),
         }
         let Some(data) = &self.data else {
@@ -281,9 +282,11 @@ impl Plan {
             said.push_str(&line);
         };
         if let Some(command) = self.installed.by.uninstall_command() {
-            add(format!(
-                "Cargo installed the program. Remove it with: {command}"
-            ));
+            let whose = match self.installed.by {
+                By::Package => "The program is part of the Servo app. Remove both with",
+                _ => "Cargo installed the program. Remove it with",
+            };
+            add(format!("{whose}: {command}"));
         }
         if self.installed.by == By::Source {
             let program = self.shown(&self.installed.program);

@@ -9,6 +9,7 @@ import { price, room } from "./ModelCard";
 import { Told } from "./Told";
 import { Icon, Logo, NoLogo } from "./icons";
 import { Grow } from "./Parts";
+import { HERE } from "../model/system";
 
 /** What is wrong, under the field or list that it is about. */
 export const Wrong = ({ problem }: { problem: Problem }) => (
@@ -37,7 +38,7 @@ export const Radio = ({ isOn, pick, className, children }: { isOn: boolean; pick
 /** What is there to say of a provider before it is chosen. */
 function noteOf(it: Servo.ProviderChoice): string {
   if (it.untested) return "From models.dev, not tried with Servo";
-  if (it.running) return "Runs on this Mac";
+  if (it.running) return `Runs on ${HERE}`;
   if (it.local) return "Not running";
   if (it.signs_in) return "Uses its own sign-in";
   return it.key_env_set?.length ? "Key found in your shell" : "";
@@ -64,7 +65,7 @@ export function Providers({ setup, picked = () => {} }: { setup: Setup; picked?:
       </>
     );
   if (!choices) return (
-    <ComingRows label="Looking at what is set up, and for servers on this Mac" as="pick1" icon={20} style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }} rows={[84, 62, 96, 70, 58, 88, 74, 66]} />
+    <ComingRows label={`Looking at what is set up, and for servers on ${HERE}`} as="pick1" icon={20} style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }} rows={[84, 62, 96, 70, 58, 88, 74, 66]} />
   );
   if (isOther) return <Other taken={setup.taken} back={() => setOther(false)} go={(url, api, name) => {
     setup.other(url, api, name);
@@ -237,7 +238,7 @@ function Checked({ setup, children }: { setup: Setup; children?: string }) {
     case "none": return value || key.way !== "paste" ? null : say(null, "Servo checks the key as soon as it is there. That costs nothing");
     case "asking": return says(setup.needsKey && key.way !== "none" ? "Checking the key. That costs nothing" : `Asking ${title} for its models`);
     case "good": {
-      const works = check.note ? spelled(check.note) : setup.needsKey && key.way !== "none" ? "The key works" : setup.at!.local ? `${title} answers on this Mac` : `${title} answers`;
+      const works = check.note ? spelled(check.note) : setup.needsKey && key.way !== "none" ? "The key works" : setup.at!.local ? `${title} answers on ${HERE}` : `${title} answers`;
       return say(<Icon of="CHECK" />, `${works.replace(/\.$/, "")}${children ? `. ${children}` : ""}`);
     }
     case "skipped": return say(<i className="dot" />, "The key was not checked");

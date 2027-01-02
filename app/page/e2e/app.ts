@@ -29,6 +29,10 @@ export interface Setup {
   plugin?: string;
   /** Without it, the app opens as for somebody who never used it. */
   hasProject?: boolean;
+  /** The system whose keys the page has, when a test is about those that WebKit has here. */
+  platform?: string;
+  /** The buttons that the page draws for the window, which makes the app the one of Linux. */
+  buttons?: { left: string[]; right: string[] };
   size?: [width: number, height: number];
 }
 
@@ -57,14 +61,19 @@ export async function inApp(setup: Setup, test: (app: App) => Promise<void>) {
   }
 }
 
+/** The same with the keys that WebKit has here, such as `Ctrl+A`, for a test that types. */
+export const inAppWithKeys: typeof inApp = (setup, test) => inApp({ platform: "Linux x86_64", ...setup }, test);
+
 /** The app in a window, for a test to use as an owner does: it looks for what is there, clicks on it, and types. */
 export class App {
   private constructor(readonly world: World, readonly shell: Shell, readonly page: Browser, private readonly host: NodeHost, private readonly url: string) {}
 
-  static async open(world: World, { hasProject = true, size = [1280, 860], plugin }: Setup): Promise<App> {
+  static async open(world: World, { hasProject = true, size = [1280, 860], plugin, buttons, platform }: Setup): Promise<App> {
     const host = new NodeHost(SERVO!, world.env, join(world.home, "app"), plugin ? ["--plugin", join(world.project, plugin)] : []);
     if (hasProject) await addProject(world, host);
     const shell = new Shell(host);
+    if (platform) shell.platform = platform;
+    if (buttons) Object.assign(shell, { platform: "Linux x86_64", buttons });
     const url = await shell.open();
     const page = await (await (driver ??= Driver.start())).browser();
     const app = new App(world, shell, page, host, url);

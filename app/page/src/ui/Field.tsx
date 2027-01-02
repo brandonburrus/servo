@@ -4,6 +4,7 @@ import { type Command, EditorView, ViewPlugin, drawSelection, keymap } from "@co
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
 import type { Mention, Said } from "../model/mention";
 import type { How } from "../model/names";
+import { isCommand } from "../model/system";
 import { type Typed, apartFrom, nextLine } from "../model/typed";
 import { tips } from "./Mention";
 import { markdown, mentions, renamed } from "./markdown";
@@ -306,7 +307,7 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
       keydown(event, view) {
         // The key that ends a composition is not one for the app.
         if (event.isComposing || event.keyCode === 229) return false;
-        if (event.metaKey && event.key.toLowerCase() === "z") {
+        if (isCommand(event) && event.key.toLowerCase() === "z") {
           (event.shiftKey ? redo : undo)(view);
           return true;
         }

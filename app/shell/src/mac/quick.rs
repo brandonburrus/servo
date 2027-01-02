@@ -5,10 +5,8 @@
 //! Tauri makes plain windows, and one of those doesn't come over an app that fills the screen, and brings
 //! Servo's other windows along. So the page moves from a window of Tauri, which nobody sees, into a panel.
 
-use crate::{
-    keys::{self, Refusal},
-    look::{self, Look, MAIN, SETTINGS},
-};
+use super::keys::{self, Refusal};
+use crate::look::{self, Look, MAIN, SETTINGS};
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
     NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSEvent, NSPanel,
