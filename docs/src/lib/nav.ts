@@ -20,12 +20,10 @@ import {
   SECTION_DESCRIPTIONS,
   SECTION_ICONS,
   SECTION_LABELS,
-  SECTION_TONES,
   sectionLandingHref,
   sectionOfKey,
   versionOptions as allVersionOptions,
   type DocTabKey,
-  type IconTone,
   type Manifest,
   type NavEntry,
   type NavGroup,
@@ -175,15 +173,14 @@ export interface AreaLink {
   icon: string;
   description: string;
   href: string;
-  tone: IconTone;
 }
 
 /** The topbar's links, which always lead to the current edition. */
 export async function docsAreaLinks(): Promise<AreaLink[]> {
   const entries = await latestEntries();
   const tabs = DOC_TAB_ORDER.map((key) => {
-    const { label, icon, description, tone } = DOC_TABS[key];
-    return { key, label, icon, description, tone, href: sectionLandingHref(docTabNavigation(entries, key).sidebar) };
+    const { label, icon, description } = DOC_TABS[key];
+    return { key, label, icon, description, href: sectionLandingHref(docTabNavigation(entries, key).sidebar) };
   });
   const reference: AreaLink = {
     key: 'reference',
@@ -191,7 +188,6 @@ export async function docsAreaLinks(): Promise<AreaLink[]> {
     icon: SECTION_ICONS.reference,
     description: SECTION_DESCRIPTIONS.reference,
     href: sectionLandingHref(sectionNavGroups(entries, manifest.current, 'reference')),
-    tone: SECTION_TONES.reference,
   };
   return [...tabs, reference, { ...CHANGELOG_AREA, href: '/changelog/' }];
 }

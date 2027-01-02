@@ -1,14 +1,12 @@
 ---
-import ServoMark from '../../brand/servo-mark-small.svg';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Icon from '../components/Icon.astro';
+import ThemeToggle from '../components/ThemeToggle.astro';
 import TuiDemo from '../components/TuiDemo.astro';
 import { docsAreaLinks } from '../lib/nav';
 
 const areas = await docsAreaLinks();
 const docsHref = areas.find((area) => area.key === 'start')?.href ?? '/docs/';
-// The button above the cards already leads to Get Started, and Customize is a tab away.
-const cards = areas.filter((area) => ['guides', 'reference', 'changelog'].includes(area.key));
 const installUrl = 'https://getservo.dev/install.sh';
 const installCommand = `curl -fsSL ${installUrl} | sh`;
 ---
@@ -17,23 +15,24 @@ const installCommand = `curl -fsSL ${installUrl} | sh`;
   title="Servo"
   description="Servo is a personal AI coding agent harness: one bash tool, durable sessions, and a fixed loop you can read."
   pagefind={true}
-  backdrop={true}
   landingEntrance={true}
   chrome={false}
 >
-  <div class="landing-page landing-page--solo">
+  <div class="landing-page">
+    <div class="landing-tools" data-pagefind-ignore="all">
+      <ThemeToggle />
+      <a class="icon-button" href="https://github.com/brandonburrus/servo" aria-label="Servo on GitHub">
+        <Icon name="brand-github" size={17} />
+      </a>
+    </div>
     <section class="landing-hero" aria-labelledby="landing-title">
       <div class="landing-copy">
-        <div class="landing-front">
-          <h1 id="landing-title" class="landing-title">
-            Ser<span class="landing-title-gap">vo</span>
-          </h1>
-          <p class="landing-tagline">
-            Agentic AI harness designed for{' '}
-            <span class="landing-tagline-end">simplicity, transparency, and extensibility.</span>
-          </p>
-        </div>
-
+        <h1 id="landing-title" class="landing-title">
+          Ser<span class="landing-title-gap">vo</span>
+        </h1>
+        <p class="landing-tagline">
+          Agentic AI harness designed for simplicity, transparency, and extensibility.
+        </p>
         <p class="landing-intro">
           Servo is an AI coding agent that runs in your terminal. Ask it to explain
           code, fix a failing test, or make a change; it works in your repository,
@@ -45,18 +44,15 @@ const installCommand = `curl -fsSL ${installUrl} | sh`;
             <code><span class="install-prompt" aria-hidden="true">$</span> curl -fsSL{' '}<span class="install-source">{installUrl} <span class="install-pipe">| sh</span></span></code>
             <button
               type="button"
-              class="copy-button copy-button--inline copy-button--icon"
+              class="copy-button copy-button--icon"
               data-copy-text={installCommand}
               aria-label="Copy install command"
             >
-              <Icon name="copy" size={15} class="copy-icon" />
-              <Icon name="check" size={15} class="check-icon" />
+              <Icon name="copy" size={16} class="copy-icon" />
+              <Icon name="check" size={16} class="check-icon" />
             </button>
           </div>
-          <a class="button button--primary" href={docsHref}>
-            <ServoMark width={20} height={20} class="button-cog" aria-hidden="true" />
-            Get Started
-          </a>
+          <a class="button" href={docsHref}>Get Started</a>
         </div>
       </div>
 
@@ -65,20 +61,12 @@ const installCommand = `curl -fsSL ${installUrl} | sh`;
       </div>
     </section>
 
-    <section class="landing-areas liquid-root liquid-root--cards" aria-label="Documentation">
-      {cards.map((area, index) => (
-        <a
-          class:list={['area-card', `tone-${area.tone}`]}
-          href={area.href}
-          style={`--card-index: ${index}`}
-        >
-          <span class="area-card-icon icon-tile">
-            <Icon name={area.icon} size={20} />
-          </span>
-          <span class="area-card-copy">
-            <strong>{area.label}</strong>
-            <span>{area.description}</span>
-          </span>
+    <section class="landing-areas" aria-label="Documentation">
+      {areas.map((area, index) => (
+        <a class="area-card" href={area.href} style={`--card-index: ${index}`}>
+          <Icon name={area.icon} size={18} />
+          <strong>{area.label}</strong>
+          <span>{area.description}</span>
         </a>
       ))}
     </section>

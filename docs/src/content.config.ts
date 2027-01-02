@@ -50,7 +50,7 @@ const versioned = defineCollection({
 });
 
 const changelog = defineCollection({
-  loader: glob({ pattern: '**/*.{md,mdx}', base: './content/changelog', retainBody: false }),
+  loader: glob({ pattern: '**/*.{md,mdx}', base: './content/changelog' }),
   schema: z.object({
     title: z.string(),
     description: z.string(),

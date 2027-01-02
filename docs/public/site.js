@@ -22,58 +22,8 @@ function initPage() {
   function reflectTheme(theme) {
     const next = theme === 'dark' ? 'light' : 'dark';
     for (const button of themeButtons) {
-      const label = button.querySelector('.theme-label');
-      if (label) label.textContent = next === 'dark' ? 'Dark' : 'Light';
       button.setAttribute('aria-label', `Switch to ${next} theme`);
     }
-  }
-
-  /* ---------- Footer docking ---------- */
-  const footer = document.querySelector('.liquid-root--footer');
-  if (footer) {
-    let footerTicking = false;
-    let footerObserver = null;
-    const updateFooter = () => {
-      footerTicking = false;
-      const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-      const atBottom = window.scrollY >= maxScroll - 1;
-      const gap = parseFloat(getComputedStyle(root).getPropertyValue('--footer-gap')) || 0;
-      if (atBottom) {
-        const height = Math.ceil(footer.getBoundingClientRect().height);
-        document.body.style.setProperty('--footer-dock-space', `${height + gap}px`);
-        document.body.classList.add('has-footer-docked');
-        footer.dataset.docked = 'true';
-      } else if (footer.dataset.docked === 'true') {
-        document.body.classList.remove('has-footer-docked');
-        document.body.style.removeProperty('--footer-dock-space');
-        delete footer.dataset.docked;
-      }
-      /* The sidebar gives up the part of the screen that the footer takes. */
-      const visible = Math.max(0, window.innerHeight - footer.getBoundingClientRect().top + gap);
-      document.body.style.setProperty('--footer-visible', `${visible}px`);
-    };
-    const onFooterScroll = () => {
-      if (!footerTicking) {
-        footerTicking = true;
-        requestAnimationFrame(updateFooter);
-      }
-    };
-    updateFooter();
-    footerObserver = new ResizeObserver(onFooterScroll);
-    footerObserver.observe(footer);
-    const main = document.querySelector('main');
-    if (main) footerObserver.observe(main);
-    window.addEventListener('scroll', onFooterScroll, { passive: true, signal });
-    window.addEventListener('resize', onFooterScroll, { passive: true, signal });
-    signal.addEventListener(
-      'abort',
-      () => {
-        footerObserver?.disconnect();
-        document.body.classList.remove('has-footer-docked');
-        document.body.style.removeProperty('--footer-dock-space');
-      },
-      { once: true },
-    );
   }
 
   /* ---------- Videos ---------- */
@@ -205,7 +155,6 @@ function initPage() {
   /* ---------- Mobile nav ---------- */
   const menuToggle = document.getElementById('menu-toggle');
   const mobileNav = document.getElementById('mobile-nav');
-  const mobileBackdrop = document.querySelector('.mobile-nav-backdrop');
   const reduceMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   function revealInContainer(element, container, behavior) {
@@ -223,7 +172,6 @@ function initPage() {
   function setMenu(open, returnFocus = false) {
     if (!menuToggle || !mobileNav) return;
     mobileNav.dataset.open = open ? 'true' : 'false';
-    if (mobileBackdrop) mobileBackdrop.dataset.open = open ? 'true' : 'false';
     menuToggle.setAttribute('aria-expanded', String(open));
     menuToggle.setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
     root.classList.toggle('menu-open', open);
@@ -236,7 +184,6 @@ function initPage() {
   }
 
   menuToggle?.addEventListener('click', () => setMenu(mobileNav?.dataset.open !== 'true'), { signal });
-  mobileBackdrop?.addEventListener('click', () => setMenu(false, true), { signal });
   mobileNav?.addEventListener(
     'click',
     (event) => {
@@ -269,7 +216,8 @@ function initPage() {
   window.addEventListener(
     'resize',
     () => {
-      if (mobileNav?.dataset.open === 'true' && window.innerWidth > 980) setMenu(false);
+      /* A window wide enough for the tabs has no button to close the menu with. */
+      if (mobileNav?.dataset.open === 'true' && menuToggle?.offsetParent === null) setMenu(false);
     },
     { signal },
   );
@@ -304,8 +252,8 @@ function initPage() {
     Array.from(document.querySelectorAll('.sidebar-disclosure'), (button) => button.dataset.sidebarSlug).filter(Boolean),
   );
   for (const slug of sidebarSlugs) {
-    const trail = Array.from(document.querySelectorAll('.sidebar-item')).some(
-      (item) => item.dataset.sidebarSlug === slug && item.dataset.sidebarTrail === 'true',
+    const trail = Array.from(document.querySelectorAll('[data-sidebar-trail]')).some(
+      (item) => item.dataset.sidebarTrail === slug,
     );
     const fallback = Array.from(document.querySelectorAll('.sidebar-disclosure')).some(
       (button) => button.dataset.sidebarSlug === slug && button.getAttribute('aria-expanded') === 'true',
@@ -394,62 +342,6 @@ function initPage() {
     { signal },
   );
 
-  /* ---------- Changelog release picker ---------- */
-  const releasePicker = document.querySelector('details.changelog-picker');
-  if (releasePicker) {
-    const releaseLabel = releasePicker.querySelector('.changelog-picker-current');
-    const releaseLinks = Array.from(releasePicker.querySelectorAll('.version-options a[data-release]'));
-
-    const selectRelease = (anchor) => {
-      const target = releaseLinks.find((link) => link.dataset.release === anchor);
-      if (!target) return;
-      for (const link of releaseLinks) {
-        if (link === target) link.setAttribute('aria-current', 'true');
-        else link.removeAttribute('aria-current');
-      }
-      if (releaseLabel && target.dataset.releaseLabel) {
-        releaseLabel.textContent = target.dataset.releaseLabel;
-      }
-    };
-
-    const syncReleaseFromHash = () => {
-      let anchor = window.location.hash.slice(1);
-      try {
-        anchor = decodeURIComponent(anchor);
-      } catch (error) {}
-      if (anchor) selectRelease(anchor);
-    };
-
-    syncReleaseFromHash();
-    for (const link of releaseLinks) {
-      link.addEventListener(
-        'click',
-        () => {
-          selectRelease(link.dataset.release ?? '');
-          releasePicker.open = false;
-        },
-        { signal },
-      );
-    }
-    window.addEventListener('hashchange', syncReleaseFromHash, { signal });
-    document.addEventListener(
-      'click',
-      (event) => {
-        if (releasePicker.open && !releasePicker.contains(event.target)) releasePicker.open = false;
-      },
-      { signal },
-    );
-    document.addEventListener(
-      'keydown',
-      (event) => {
-        if (event.key !== 'Escape' || !releasePicker.open) return;
-        releasePicker.open = false;
-        releasePicker.querySelector('summary')?.focus();
-      },
-      { signal },
-    );
-  }
-
   /* ---------- Copy buttons ---------- */
 
   async function writeClipboard(text) {
@@ -470,7 +362,7 @@ function initPage() {
     button._copyTimer = setTimeout(() => {
       copyTimers.delete(button._copyTimer);
       button.dataset.copied = 'false';
-      if (label) label.textContent = 'Copy';
+      if (label) label.textContent = label.dataset.label ?? 'Copy';
     }, 1600);
     copyTimers.add(button._copyTimer);
   }
@@ -481,6 +373,32 @@ function initPage() {
       async () => {
         const copied = await writeClipboard(button.dataset.copyText ?? '');
         if (copied) flashCopied(button);
+      },
+      { signal },
+    );
+  }
+
+  /* The page as Markdown. Safari lets a click copy only what it is handed at once, so the
+     clipboard gets the promise of the text and not the text. */
+  async function copyPage(address) {
+    const text = fetch(address).then((response) => {
+      if (!response.ok) throw new Error(`${address}: ${response.status}`);
+      return response.text();
+    });
+    try {
+      const blob = text.then((value) => new Blob([value], { type: 'text/plain' }));
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+      return true;
+    } catch (error) {
+      return text.then(writeClipboard).catch(() => false);
+    }
+  }
+
+  for (const button of document.querySelectorAll('[data-copy-page]')) {
+    button.addEventListener(
+      'click',
+      async () => {
+        if (await copyPage(button.dataset.copyPage)) flashCopied(button);
       },
       { signal },
     );
@@ -543,7 +461,7 @@ function initPage() {
   /* Keep the current page visible in the section index. */
   const currentPageLink = document.querySelector('.docs-sidebar [aria-current="page"]');
   if (currentPageLink) {
-    revealInContainer(currentPageLink, currentPageLink.closest('.sidebar-body'), 'auto');
+    revealInContainer(currentPageLink, currentPageLink.closest('.docs-sidebar'), 'auto');
   }
 
   /* ---------- Search ---------- */
@@ -632,7 +550,26 @@ function initPage() {
     }
     if (moreButton) {
       moreButton.hidden = renderedCount >= total || total === 0;
-      moreButton.textContent = `Load ${Math.min(20, total - renderedCount)} more`;
+      moreButton.textContent = `Show ${Math.min(20, total - renderedCount)} more results`;
+    }
+  }
+
+  /* Pagefind marks the words it found in the excerpt, but not in the title. */
+  function markMatches(element, text) {
+    const words = (input?.value ?? '').trim().split(/\s+/).filter((word) => word.length > 1);
+    if (words.length === 0) {
+      element.textContent = text;
+      return;
+    }
+    const pattern = new RegExp(`(${words.map((word) => RegExp.escape?.(word) ?? word.replace(/[^\w\s]/g, '\\$&')).join('|')})`, 'gi');
+    for (const [index, part] of text.split(pattern).entries()) {
+      if (index % 2 === 0) {
+        element.append(part);
+        continue;
+      }
+      const mark = document.createElement('mark');
+      mark.textContent = part;
+      element.append(mark);
     }
   }
 
@@ -644,26 +581,23 @@ function initPage() {
     link.setAttribute('role', 'option');
     link.setAttribute('aria-selected', 'false');
 
-    const head = document.createElement('span');
-    head.className = 'search-result-head';
+    const copy = document.createElement('span');
+    copy.className = 'search-result-copy';
 
     const title = document.createElement('span');
     title.className = 'search-result-title';
-    title.textContent = (data.meta?.title ?? 'Untitled').replace(/\s+\|\s+Servo AI coding agent$/, '');
-
-    const versionValue = data.meta?.version ?? '';
-    head.append(title);
-    if (versionValue && activeVersion === 'all') {
-      const version = document.createElement('span');
-      version.className = 'search-result-version';
-      version.textContent = /^\d/.test(versionValue) ? `v${versionValue}` : versionValue;
-      head.append(version);
-    }
+    markMatches(title, (data.meta?.title ?? 'Untitled').replace(/\s+\|\s+Servo AI coding agent$/, ''));
 
     const excerpt = document.createElement('span');
     excerpt.className = 'search-result-excerpt';
     excerpt.innerHTML = data.excerpt ?? '';
-    link.append(head, excerpt);
+    copy.append(title, excerpt);
+
+    const area = document.createElement('span');
+    area.className = 'search-result-area';
+    const version = activeVersion === 'all' ? data.meta?.version : undefined;
+    area.textContent = [data.meta?.area, version].filter(Boolean).join(' ');
+    link.append(copy, area);
     link.addEventListener('pointerenter', () => {
       if (selectedIndex !== index) setSelected(index);
     });
@@ -727,7 +661,7 @@ function initPage() {
     const query = input?.value.trim() ?? '';
     const token = ++searchToken;
     if (!query) {
-      setStatus('Type to search documentation, reference, and release notes.');
+      setStatus('Type to search the docs, the reference, and the release notes.');
       return;
     }
     setStatus('Searching...');

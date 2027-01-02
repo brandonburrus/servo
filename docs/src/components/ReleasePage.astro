@@ -1,0 +1,107 @@
+---
+import { getCollection, render, type CollectionEntry } from 'astro:content';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import PageCrumbs from './PageCrumbs.astro';
+import PrevNext from './PrevNext.astro';
+import ReleaseCandidates from './ReleaseCandidates.astro';
+import Sidebar from './Sidebar.astro';
+import Toc from './Toc.astro';
+import { archivesEnabled } from '../lib/build-mode';
+import { mdxComponents } from '../lib/mdx-components';
+import { neighbours } from '../lib/nav';
+import { manifest } from '../lib/site';
+import {
+  candidatesOf,
+  CHANGELOG_AREA,
+  changelogNav,
+  formatDate,
+  isPrerelease,
+  releaseNotesHref,
+  stableOf,
+  upcomingCandidates,
+  versionRoot,
+} from '../lib/versioning';
+
+interface Props {
+  entry: CollectionEntry<'changelog'>;
+  /** The front page of the changelog, which shows the newest release. */
+  front?: boolean;
+}
+
+const { entry, front = false } = Astro.props;
+const { version, date, description } = entry.data;
+const { Content, headings } = await render(entry);
+const groups = changelogNav((await getCollection('changelog')).map(({ data }) => data));
+// The list has the newest release first, so the one before it in the list came after it.
+const { previous: newer, next: older } = neighbours(groups, version);
+const candidate = isPrerelease(version);
+const latest = version === manifest.current;
+const release = manifest.releases.find((known) => known.version === version);
+const hasDocs = !latest && archivesEnabled && !candidate && Boolean(release?.archived);
+const final = manifest.releases.some((known) => known.version === stableOf(version));
+const candidates = candidate ? [] : candidatesOf(manifest, version);
+const upcoming = latest ? upcomingCandidates(manifest) : [];
+---
+
+<BaseLayout
+  title={front ? CHANGELOG_AREA.label : `Servo ${version} Release Notes`}
+  description={front ? 'Release notes for every Servo version: what was added, changed, and fixed in each one.' : description}
+  version={manifest.current}
+  activeArea={CHANGELOG_AREA.key}
+  area={CHANGELOG_AREA.label}
+  titleLines={true}
+  navGroups={groups}
+  activeSlug={version}
+  noindex={candidate}
+  pagefind={!candidate && !front}
+  crumbs={[
+    { name: CHANGELOG_AREA.label, href: '/changelog/' },
+    ...(front ? [] : [{ name: version, href: releaseNotesHref(version) }]),
+  ]}
+>
+  <slot />
+  <div class="docs-shell">
+    <Sidebar groups={groups} activeSlug={version} section={CHANGELOG_AREA.key} />
+    <div class="docs-main">
+      <article class="prose">
+        <PageCrumbs
+          trail={[{ name: CHANGELOG_AREA.label, href: '/changelog/' }]}
+          markdown={releaseNotesHref(version).replace(/\/$/, '.md')}
+        />
+        <header class="article-head">
+          <div class="release-head">
+            <h1>Servo {version}</h1>
+            {latest && <span class="release-tag">Latest</span>}
+            {candidate && <span class="release-tag release-tag--candidate">Release candidate</span>}
+          </div>
+          <p class="page-description">{formatDate(date)}</p>
+        </header>
+        <Toc headings={headings.map((heading) => ({ ...heading, depth: heading.depth - 1 }))} variant="inline" />
+        {candidate && (
+          <p>
+            {final ? (
+              <>
+                This was a preview of {stableOf(version)}, which is out.{' '}
+                <a href={releaseNotesHref(stableOf(version))}>Read its release notes</a>, which include these changes.
+              </>
+            ) : (
+              <>
+                A preview of {stableOf(version)}, which is not out yet. It can still change. To try it, run{' '}
+                <code>servo update --version {version}</code>.
+              </>
+            )}
+          </p>
+        )}
+        {upcoming.length > 0 && <ReleaseCandidates label={`Try ${stableOf(upcoming[0].version)} early:`} candidates={upcoming} />}
+        {candidates.length > 0 && <ReleaseCandidates label="Its release candidates:" candidates={candidates} />}
+        <h2 class="sr-only">Release notes</h2>
+        <div class="changelog-notes">
+          <Content components={mdxComponents} />
+        </div>
+        {hasDocs && <p><a href={versionRoot(manifest, version)}>Read the docs of {version}</a></p>}
+        <PrevNext previous={older} next={newer} />
+      </article>
+    </div>
+    <Toc headings={headings.map((heading) => ({ ...heading, depth: heading.depth - 1 }))} />
+  </div>
+</BaseLayout>
