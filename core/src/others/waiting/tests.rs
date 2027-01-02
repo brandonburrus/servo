@@ -24,6 +24,7 @@ fn host(id: &str, waits: &[(&str, &str)]) -> HostRecord {
         automation: false,
         no_messages: false,
         waits_for: waits.collect(),
+        wants_browser: false,
         news: None,
     }
 }

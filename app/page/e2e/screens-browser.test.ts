@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { expect, test } from "vitest";
 import { look, wait } from "./app";
-import { QUESTION, ask, click, isLevel, isUnder, open, page, tab, showPanel } from "./screens";
+import { QUESTION, ask, click, isLevel, isUnder, open, page, tab, showPanel, until } from "./screens";
 
 /** The browser in the side panel. */
 
@@ -90,6 +90,42 @@ test.skipIf(!HAS_BROWSER)("the model's first page, its pictures, and a file that
 
   await open("scene=gives");
   await isLevel("a file to allow");
+});
+
+test.skipIf(!HAS_BROWSER)("a file in a tab of the owner", async () => {
+  const says = (text: string) => expect.poll(() => page.run(() => document.querySelector(".wdl")?.textContent)).toContain(text);
+  const does = (what: "comes" | "breaks" | "gives") => page.run((what) => (window as never as Record<string, () => void>)[what]!(), what);
+  await open("scene=page");
+  await showPanel();
+  await tab("Browser");
+  await click(".wnew .lrow", "localhost");
+  await wait(300);
+  await does("gives");
+  await says("price-list.pdf");
+  await isLevel("a file of the owner that loads");
+  await does("breaks");
+  await says("The download stopped");
+  await isLevel("a file of the owner that stopped");
+  await click('.wdl button[aria-label="Close"]');
+  await does("gives");
+  await until("it loads", () => [...document.querySelectorAll(".wdl button")].some((it) => it.textContent === "Cancel"));
+  await does("comes");
+  await says("in your Downloads folder");
+  await isLevel("a file of the owner that is there");
+  await click('.wdl button[aria-label="Close"]');
+  // Long after they did something in the page.
+  await page.run(() => {
+    const now = Date.now;
+    Date.now = () => now() + 60_000;
+  });
+  await does("gives");
+  await says("The page gives you this by itself");
+  await isLevel("a file that the page gives by itself");
+  await click(".wdl button", "No");
+  await until("the row is gone", () => !document.querySelector(".wdl"));
+  await does("gives");
+  await click(".wdl button", "Download");
+  await until("it loads", () => [...document.querySelectorAll(".wdl button")].some((it) => it.textContent === "Cancel"));
 });
 
 test.skipIf(!HAS_BROWSER)("the page of the browser never lies over a side question", async () => {

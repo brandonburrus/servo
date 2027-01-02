@@ -115,6 +115,12 @@ test("each dialog", async () => {
     expect(await page.run(look, "dialog[open] .sbtns", null, false), name).toBeTruthy();
     await isLevel(name, true);
   }
+  // The last session of its project, which has a browser.
+  await open("scene=thought");
+  await menuOf(await page.run(() => [...document.querySelectorAll("nav [data-id]")].findIndex((it) => it.textContent!.includes("Docs cleanup"))));
+  await click("button", "Delete…");
+  await click('dialog button[role="switch"]');
+  await isLevel("Delete… with the browser", true);
   await open("scene=thought");
   await run("/goal");
   await wait(500);

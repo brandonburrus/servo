@@ -3,7 +3,10 @@ import type { Progress, Wanted } from "./views";
 /** A larger one is stopped. */
 export const LARGEST = 500_000_000;
 
-/** A file that a page gives to the session, as the row under the page shows it. */
+/** So long after the owner clicked in a page, or sent it somewhere, a file that comes is what they asked for. */
+export const ASKED_FOR = 10_000;
+
+/** A file that a page gives, as the row under the page shows it. */
 export interface Download {
   id: number;
   name: string;
@@ -11,9 +14,14 @@ export interface Download {
   got: number;
   /** How many there will be, when the site says so. */
   size: number | null;
-  is: "loading" | "done" | "large";
+  /** `asks` is one that the page gives by itself, before the owner said whether they want it. */
+  is: "asks" | "loading" | "done" | "large" | "failed";
+  /** It is for the owner, and goes where their downloads are. Any other is for the session. */
+  isOwners?: boolean;
   /** Where it is, once all of it is there. */
   path?: string;
+  /** Why it is not there. */
+  why?: string;
 }
 
 /** A name that a site chose, on one line. */

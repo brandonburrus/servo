@@ -36,6 +36,12 @@ export function manage(method: string, params: Record<string, unknown>): object 
         id, agents: id === "docs" ? 0 : 2, bytes: 12_400_000, kept: false, last_used: row?.updated_at ?? "", messages: 36, only_copy: false, title: row?.title ?? null,
         stays: row?.branch && row.branch !== "main" ? [{ what: `The branch ${row.branch}` }] : [],
       } satisfies Servo.Deletion;
+    // The docs have one session.
+    case "browser.projects": return {
+      projects: (params.projects as string[]).map((project): Servo.BrowserProject =>
+        ({ project, profile: "scene", bytes: 84e6, cache_bytes: 61e6, cookies: ["github.com", "docs.northwind.example"], is_unused: project.endsWith("docs") })),
+    } satisfies Servo.BrowserProjects;
+    case "browser.clear": return {};
     case "sessions.delete": return { kept: [], left: [] } satisfies Servo.Deleted;
     case "sessions.export": return { path: String(params.out), bytes: 40_000 } satisfies Servo.SessionExported;
     case "sessions.rename": return { title: String(params.name) } satisfies Servo.SessionRenamed;

@@ -1383,6 +1383,8 @@ export interface BrowserProject {
   config?: BrowserConfigSite[];
   /** The hosts that have cookies in it. */
   cookies?: string[];
+  /** Whether the project has no session, archived ones included, so that nobody needs it. */
+  is_unused?: boolean;
   /** The profile of its pages, as `browser.proxy` names it. */
   profile: string;
   /** As it was asked for. */
@@ -6145,6 +6147,15 @@ export interface LearnedMemory {
   session: SessionId;
 }
 
+/**
+ * Say whether this app has a browser for the sessions that it does not have open. While any app
+ * does, a session that had one before keeps its command, and
+ * `wants_browser` when it needs to be opened for it.
+ */
+export interface LendBrowser {
+  on: boolean;
+}
+
 /** How many lines a file gained and lost. */
 export interface LineCounts {
   added: number;
@@ -7226,6 +7237,8 @@ export interface Now {
   state: RunState;
   /** How many surfaces show it. */
   surfaces: number;
+  /** Whether a command of it waits for an app with a browser to open it. */
+  wants_browser?: boolean;
 }
 
 /**
@@ -10017,6 +10030,11 @@ export interface ReadBlocks {
 /** Ask what the browser holds of some projects. */
 export interface ReadBrowserProjects {
   projects: string[];
+  /**
+   * Sessions that are about to be deleted, which count as gone in
+   * `is_unused`.
+   */
+  without?: SessionId[];
 }
 
 /** Read the tabs that a session had, for when the app was started again. */
@@ -12877,7 +12895,11 @@ export type SystemRole =
 export interface TakeDownload {
   /** Its name in the folder that the browser downloads into. */
   file: string;
-  id: SessionId;
+  /**
+   * The session whose folder it goes to. Without one it is the owner's own, and goes to their
+   * downloads.
+   */
+  id?: SessionId | null;
   /** What the site calls it. */
   name: string;
 }
@@ -14214,6 +14236,7 @@ export interface AppCalls {
   "browser.clear": { params: ClearBrowser; reply: EmptyResult };
   "browser.forget": { params: ForgetBrowserSite; reply: EmptyResult };
   "browser.keep": { params: KeepBrowserTabs; reply: EmptyResult };
+  "browser.lend": { params: LendBrowser; reply: EmptyResult };
   "browser.projects": { params: ReadBrowserProjects; reply: BrowserProjects };
   "browser.proxy": { params: AdmitBrowser; reply: BrowserAdmitted };
   "browser.tabs": { params: ReadBrowserTabs; reply: BrowserTabs };
