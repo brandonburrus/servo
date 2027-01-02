@@ -85,8 +85,12 @@ test("the skills and agents of a project are offered before its first message, a
         [...document.querySelectorAll(".lst.open .lrow .lnm")].map((it) => it.textContent).join().startsWith("reviewer,reviewed.ts"));
       await app.page.press("Enter");
       expect(await drawn()).toEqual(["Sync Main", "Reviewer"]);
+      // An agent has the purple of the terminal, and a skill does not.
+      const colors = (where: string) => app.page.run((css) => [...document.querySelectorAll(`${css} .stk`)].slice(-2).map((it) => it.classList.contains("sy-c3")), where);
+      expect(await colors(".cm-content")).toEqual([false, true]);
       await app.page.press("Enter");
       await app.says(answer);
+      expect(await colors(".me")).toEqual([false, true]);
     }
     const [sent] = app.world.requests();
     expect(sent).toContain("Do the sync-main.");

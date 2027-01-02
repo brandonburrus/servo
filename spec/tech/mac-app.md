@@ -551,7 +551,8 @@ How these pages work:
   description for each command. `Tab` completes, `Return` runs what is chosen, and `Esc` closes the list. A command that Servo has under another name, or that a plugin adds, is there too.
   Skills, workflows, and MCP prompts come after the commands, each under a heading of their own and with the icon that the docs give them.
   Before its first session is open, a folder offers what its files and the owner's have: skills, workflows, and agents, with Claude Code and Codex. MCP prompts and what Agent Plugins add come
-  with the session. Agents stand above files. The field marks an agent and a skill with their icon and a name for reading, as the sent message does.
+  with the session. Agents stand above files. The field marks an agent and a skill with their icon and a name for reading, as the sent message does, an agent in the
+  purple that it has in the terminal.
 - **Every slash command works**, one at a time in a session. One that asks the model something or starts work is [in the message](#commands-in-the-conversation). What one shows is a dialog over the window: a list with search and buttons, a form, or text. An answer of one
   short line stands above the field instead, until it is closed or the next message. A command that can't run gives its line back to the field. `/help`, `/copy`, `/new`, `/sessions`,
   `/detach`, `/quit`, and `/changelog` act on the app. `/model`, `/effort`, `/branch`, and
