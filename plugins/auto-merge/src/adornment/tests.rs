@@ -40,7 +40,7 @@ async fn each_pull_request_has_its_number_and_its_marks() {
     track.look().await.expect("GitHub answers");
     assert_eq!(
         text(&world),
-        "PRs: #320 ◜ 0/1, #309 ✕2 ◜ 3/4 ❝1, #312 ✓, #300"
+        "PRs: #320 ⋯ 0/1, #309 ✕2 ⋯ 3/4 ❝1, #312 ✓, #300"
     );
 
     let state = track.state();
@@ -53,7 +53,7 @@ async fn each_pull_request_has_its_number_and_its_marks() {
         .filter(|span| span.turning)
         .map(|span| &*span.text)
         .collect();
-    assert_eq!(turning, ["◜", "◜"]);
+    assert_eq!(turning, ["⋯", "⋯"]);
     assert_eq!(
         spans.iter().filter(|span| span.item).count(),
         4,

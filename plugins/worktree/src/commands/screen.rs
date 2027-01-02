@@ -236,7 +236,7 @@ fn row(tree: &Tree, prefix: &str) -> BrowserRow {
         .unwrap_or(&name);
     let mark = match (tree.here, tree.held.is_empty()) {
         (true, _) => BrowserCell::new("●", Role::User),
-        (false, false) => BrowserCell::new("◜", Role::Steer),
+        (false, false) => BrowserCell::new("⋯", Role::Steer),
         (false, true) => BrowserCell::default(),
     };
     let mut actions = Vec::new();

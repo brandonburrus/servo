@@ -25,24 +25,20 @@ fn env(background_jobs: usize, tick: u64) -> PromptAdornmentEnv<'static> {
 }
 
 #[test]
-fn background_jobs_are_hidden_without_jobs_and_spin_with_ticks() {
+fn background_jobs_are_hidden_without_jobs_and_lead_with_a_spinner() {
     let background = &builtin_slice()[0];
     assert_eq!(background.id(), "background-jobs");
     assert_eq!(background.slot(), PromptAdornmentSlot::AboveRight);
     assert_eq!(background.order(), 0);
     assert!(background.render(&env(0, 0)).is_none());
     let spans = background.render(&env(2, 0)).expect("running jobs show");
-    assert_eq!(spans[0].text, spinner(0).to_string());
-    assert_eq!(spans[0].role, Role::Accent);
+    assert_eq!(spans[0].text, spinner());
+    assert_eq!(spans[0].role, Role::Dim);
     assert_eq!(spans[1].text, " ");
     assert_eq!(spans[2].text, "Background Jobs: ");
     assert_eq!(spans[2].role, Role::Dim);
     assert_eq!(spans[3].text, "2");
     assert_eq!(spans[3].role, Role::Accent);
-    let turned = background
-        .render(&env(2, WEDGE))
-        .expect("running jobs show");
-    assert_eq!(turned[0].text, spinner(1).to_string());
 }
 
 /// Agents are counted on the same piece as the jobs, before them and behind the one

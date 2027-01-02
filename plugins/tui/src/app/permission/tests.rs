@@ -1457,9 +1457,7 @@ fn the_waiting_mark_turns_while_the_session_is_idle() {
         }
         .event(),
     );
-    let before = app.ticks;
     assert!(app.spin());
-    assert!(app.ticks > before);
 }
 
 fn refused_by_the_sandbox(guarded: bool, grant: Option<Capabilities>) -> StreamItem {

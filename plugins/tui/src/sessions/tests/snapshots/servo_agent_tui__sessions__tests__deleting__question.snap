@@ -11,8 +11,8 @@ expression: "surface.frame(100, 28)"
  │ ? Billing exp╭ Delete "Theme colors"?  ↑↓ choose   Enter select   Esc cancel ───╮           4m │
  │              │                                                                  │              │
  │ Running      │ You are keeping this one.                                        │              │
- │ ◜ Rate limite│ The only copy of some uncommitted work may go with it.           │           1h │
- │ ◜ Sessions sc│ 41 messages, 3 agents, 12 MiB, last used 2 days ago. Its cost    │           1h │
+ │ ∴ Rate limite│ The only copy of some uncommitted work may go with it.           │           1h │
+ │ ∴ Sessions sc│ 41 messages, 3 agents, 12 MiB, last used 2 days ago. Its cost    │           1h │
  │   Release not│ stays in servo usage.                                            │          30m │
  │              │                                                                  │              │
  │ Finished     │ These stay:                                                      │              │

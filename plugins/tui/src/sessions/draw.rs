@@ -17,7 +17,7 @@ use crate::keymap::{KeyAction, Keymap};
 use crate::list;
 use crate::palette_style::PaletteStyle;
 use crate::picker;
-use crate::view::{prompt_cursor, prompt_lines, spinner, wrap_guarded};
+use crate::view::{prompt_cursor, prompt_lines, small_spinner, wrap_guarded};
 use crate::words::Words;
 
 const MIN_WIDTH: u16 = 12;
@@ -588,11 +588,11 @@ impl Columns {
         palette: &Palette,
     ) -> Line<'static> {
         let (mark, role) = match row.mark {
-            Mark::Asks => ('?', Role::Warn),
-            Mark::Works => (spinner(screen.ticks / 4), Role::Accent),
-            Mark::Done => ('✓', Role::Accent),
-            Mark::Failed => ('✗', Role::Alert),
-            Mark::None => (' ', Role::Dim),
+            Mark::Asks => ("?", Role::Warn),
+            Mark::Works => (small_spinner(), Role::Dim),
+            Mark::Done => ("✓", Role::Accent),
+            Mark::Failed => ("✗", Role::Alert),
+            Mark::None => (" ", Role::Dim),
         };
         let mut left = vec![Span::styled(format!("{mark} "), palette.style(role))];
         // A title with nothing beside it has the room of both.

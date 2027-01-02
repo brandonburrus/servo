@@ -116,12 +116,17 @@ pub(crate) fn is_in(known: Known, variable: impl Fn(&str) -> Option<String>) {
     CAPABLE.store(shows && !between, Ordering::Relaxed);
 }
 
-/// The size of the terminal's cells, in one that shows pictures and says so.
+/// Whether the terminal shows pictures and says so.
 ///
 /// A terminal that goes by a capable one's name and does not answer how it reports keys
 /// is another one in between, such as mosh: both capable ones answer.
+fn capable() -> bool {
+    CAPABLE.load(Ordering::Relaxed) && crate::terminal::enhanced_keys()
+}
+
+/// The size of the terminal's cells, in one that shows pictures.
 pub(crate) fn cell() -> Option<Cell> {
-    if !CAPABLE.load(Ordering::Relaxed) || !crate::terminal::enhanced_keys() {
+    if !capable() {
         return None;
     }
     let size = crossterm::terminal::window_size().ok()?;

@@ -25,7 +25,7 @@ use crate::palette_style::PaletteStyle;
 use servo_agent_plugin_sdk::palette::{Palette, Role};
 use servo_agent_plugin_sdk::{GithubState, NameSign, nearest};
 
-/// What the list of issues says while GitHub is asked, with a wedge that turns after it.
+/// What the list of issues says while GitHub is asked, with a spinner after it.
 const FETCHING: &str = "Fetching from GitHub...";
 
 /// The row that lists the sessions of all projects.
@@ -194,7 +194,7 @@ pub(crate) struct Menu {
     pub(crate) scanning: bool,
     /// Why there are no rows, when that is not that nothing matches.
     pub(crate) problem: Option<String>,
-    /// What the row of an empty list says while GitHub is asked, with its wedge.
+    /// What the row of an empty list says while GitHub is asked, with its spinner.
     fetching: Option<String>,
     /// The command that the line was likely meant to name, when it names none.
     meant: Option<String>,
@@ -672,12 +672,12 @@ impl Menu {
             && first.is_none_or(|row| row.summary.starts_with(FETCHING))
     }
 
-    /// Put the wedge of `phase` after that.
-    pub(crate) fn turn(&mut self, phase: u8) {
+    /// Put the spinner after that.
+    pub(crate) fn turn(&mut self) {
         if !self.fetches() {
             return;
         }
-        let said = format!("{FETCHING} {}", crate::view::spinner(phase));
+        let said = format!("{FETCHING} {}", crate::view::spinner());
         match self.rows.first_mut() {
             Some(row) => row.summary = said,
             None => self.fetching = Some(said),

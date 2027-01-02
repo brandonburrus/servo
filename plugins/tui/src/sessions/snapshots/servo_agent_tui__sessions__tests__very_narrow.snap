@@ -11,8 +11,8 @@ expression: "surface.frame(26, 24)"
  │ ? Billing export     │
  │                      │
  │ Running              │
- │ ◜ Rate limiter       │
- │ ◜ Sessions screen    │
+ │ ∴ Rate limiter       │
+ │ ∴ Sessions screen    │
  │   Release notes      │
  │                      │
  │ Finished             │

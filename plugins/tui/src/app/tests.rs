@@ -2361,7 +2361,7 @@ fn a_second_thought_after_the_answer_opens_its_own_window() {
 
 /// A call is the answer taking shape, so it ends the thought too: the row that
 /// said the model was thinking over the call it was writing was the surface
-/// disagreeing with the `◜` at the call's own mark.
+/// disagreeing with the spinner at the call's own mark.
 #[test]
 fn a_call_the_thought_led_to_ends_the_thought() {
     let mut app = app();
@@ -2378,11 +2378,11 @@ fn a_call_the_thought_led_to_ends_the_thought() {
 }
 
 #[test]
-fn a_spinner_that_is_an_image_is_drawn_again_at_each_tick() {
+fn a_spinner_is_drawn_again_at_each_tick() {
     let mut app = app();
     app.spin();
     assert!(!app.spin(), "nothing moves");
-    app.turning_images = true;
+    app.turning_marks = true;
     assert!(app.spin() && app.spin());
 }
 
@@ -5724,7 +5724,6 @@ fn a_command_is_opened_in_full_and_closed_again() {
         output_whole,
         binary: false,
         expanded: false,
-        phase: 0,
         started: None,
         person: false,
         questions: 0,
@@ -5851,7 +5850,6 @@ fn ctrl_o_opens_the_command_the_transcript_is_showing() {
         output_whole: false,
         binary: false,
         expanded: false,
-        phase: 0,
         started: None,
         person: false,
         questions: 0,
@@ -5902,7 +5900,6 @@ fn ctrl_o_stays_on_the_block_under_a_dropped_call() {
         output_whole: false,
         binary: false,
         expanded: false,
-        phase: 0,
         started: None,
         person: false,
         questions: 0,
@@ -5993,7 +5990,6 @@ fn several_items_are_open_at_once_until_escape_in_the_prompt() {
         output_whole: false,
         binary: false,
         expanded: false,
-        phase: 0,
         started: None,
         person: false,
         questions: 0,
@@ -7481,20 +7477,17 @@ fn ctrl_c_stops_the_question_and_does_not_interrupt_the_turn() {
     assert!(app.aside.is_none() && app.reopen(), "an answer is kept");
 }
 
-/// The box has its own frame counter, advanced on the tick while the reply is
-/// pending, because the readout's only turns while a turn is running.
+/// The box is drawn again on each tick while the reply is pending, with no turn running.
 #[test]
 fn the_tick_turns_the_spinner_only_while_the_reply_is_pending() {
     let mut app = app();
     app.float("btw");
-    app.spin();
-    app.spin();
-    let pending = app.aside.as_ref().expect("a box").frame();
-    assert_eq!(pending, 2, "idle surface, pending box: it still turns");
+    assert!(app.spin() && app.spin(), "idle surface, pending box");
 
     app.landed(Ok("because".to_owned()));
+    drawn(&mut app, 80, 24);
     app.spin();
-    assert_eq!(app.aside.as_ref().expect("a box").frame(), pending);
+    assert!(!app.spin());
 }
 
 /// An idle session with background jobs still running opens a force-stop
@@ -7615,47 +7608,16 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
     assert!(!app.force_stop);
 }
 
-/// Prompt adornments advance on every tick, including while the session is
-/// idle with background jobs, while the transcript's spinner and clocks only
-/// turn during a turn.
+/// Prompt adornments advance on every tick, including while the session is idle.
 #[test]
-fn prompt_adornments_turn_while_idle_and_the_transcript_waits_for_a_turn() {
+fn prompt_adornments_turn_while_idle() {
     let mut app = app();
-    let resting = app.ticks;
-    let resting_adornments = app.adornment_ticks;
+    let resting = app.adornment_ticks;
     app.spin();
-    assert_eq!(app.ticks, resting, "an idle transcript rests");
-    assert_eq!(
-        app.adornment_ticks,
-        resting_adornments + 1,
-        "an idle surface still advances prompt adornments"
-    );
-
     app.set_background_jobs(1);
     app.spin();
-    assert_eq!(
-        app.ticks, resting,
-        "a running job does not turn the idle transcript"
-    );
-    assert_eq!(
-        app.adornment_ticks,
-        resting_adornments + 2,
-        "the job's adornment spinner keeps moving while idle"
-    );
-
-    app.set_background_jobs(0);
-    app.spin();
-    assert_eq!(app.ticks, resting);
-    assert_eq!(app.adornment_ticks, resting_adornments + 3);
-
-    app.apply(turn_started("t1"));
-    app.spin();
-    assert_eq!(app.ticks, resting + 1, "a busy transcript turns");
-    assert_eq!(app.adornment_ticks, resting_adornments + 4);
-    app.set_background_jobs(1);
-    app.spin();
-    assert_eq!(app.ticks, resting + 2, "both turn while busy with jobs");
-    assert_eq!(app.adornment_ticks, resting_adornments + 5);
+    assert_eq!(app.adornment_ticks, resting + 2);
+    assert!((0..PULSE).any(|_| app.spin()), "a job is drawn while idle");
 }
 
 /// When the last job settles while the question is up there is nothing left
@@ -7672,21 +7634,12 @@ fn the_force_stop_popup_closes_when_the_last_job_settles() {
 #[test]
 fn an_idle_spinner_turns_while_the_keychain_waits_only() {
     let mut app = app();
-    let before = app.ticks;
     app.spin();
-    assert_eq!(app.ticks, before, "an idle surface is still");
-
+    assert!(!app.spin(), "an idle surface is still");
     app.plugin_status = Some("Waiting for you to unlock the keychain".to_owned());
-    app.spin();
-    assert_eq!(
-        app.ticks,
-        before.wrapping_add(1),
-        "a plugin status turns the mark without a busy turn"
-    );
-
+    assert!(app.spin(), "a plugin status is drawn without a busy turn");
     app.plugin_status = None;
-    app.spin();
-    assert_eq!(app.ticks, before.wrapping_add(1), "it settles when done");
+    assert!(!app.spin(), "it settles when done");
 }
 
 /// What a frame drew of the answer reaches the box, so the keys scroll through
@@ -11071,30 +11024,21 @@ fn a_number_in_the_line_is_asked_about() {
 }
 
 /// While GitHub is asked the list says so in grey, on the row of the number that was typed or
-/// on its only one, and the wedge after it turns. It stops with the answer.
+/// on its only one, and has a spinner after it. It stops with the answer.
 #[test]
-fn a_wedge_turns_while_github_is_asked() {
+fn a_spinner_turns_while_github_is_asked() {
     use servo_agent_plugin_sdk::Completions;
     for typed in ["", "9"] {
         let mut app = with_agents();
         let reading = Completions::default().with_reading(true);
         app.numbers.offer(typed, reading);
         chars(&mut app, &format!("see #{typed}"));
-        let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..4 * WEDGE {
-            let before = app.list();
-            let changed = app.spin();
-            assert!(changed || app.list() == before, "a turn is drawn");
-            let screen = drawn(&mut app, 80, 14);
-            let (_, after) = screen
-                .split_once("Fetching from GitHub... ")
-                .expect("it says so");
-            seen.extend(after.chars().next());
-        }
-        assert_eq!(seen, ['◜', '◝', '◞', '◟'].into(), "{typed:?}");
+        assert!((0..PULSE).any(|_| app.spin()), "{typed:?}");
+        let says = format!("Fetching from GitHub... {}", crate::view::spinner());
+        assert!(drawn(&mut app, 80, 14).contains(&says), "{typed:?}");
         app.numbers.offer(typed, Completions::default());
         assert!(!drawn(&mut app, 80, 14).contains("Fetching"));
-        assert!((0..WEDGE).all(|_| !app.spin()));
+        assert!((0..PULSE).all(|_| !app.spin()));
     }
 }
 
@@ -11133,9 +11077,9 @@ fn a_page_that_opens_on_a_question_is_answered() {
     assert_eq!(filled.on, [true]);
 }
 
-/// The arc that kitty and Ghostty show needs a blank after its cell, and an exact colour.
+/// The image that kitty and Ghostty show needs a blank after its cell, and an exact colour.
 #[test]
-fn the_wedge_of_the_issue_list_can_be_an_arc() {
+fn the_spinner_of_the_issue_list_can_be_an_image() {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::style::Color;
@@ -11153,8 +11097,10 @@ fn the_wedge_of_the_issue_list_can_be_an_arc() {
             })
             .expect("draw");
         let cells = &frame.buffer.content;
-        let at = cells.iter().position(|cell| cell.symbol() == "◜");
-        let at = at.expect("a wedge");
+        let at = cells
+            .iter()
+            .position(|cell| cell.symbol() == crate::view::spinner());
+        let at = at.expect("a spinner");
         assert_eq!(cells[at + 1].symbol(), " ", "{typed:?}");
         assert!(matches!(cells[at].fg, Color::Rgb(..)), "{:?}", cells[at]);
     }
@@ -11361,21 +11307,18 @@ fn a_page_shows_that_its_command_is_at_work() {
 
     app.with_page(id, |pager| pager.waited(crate::frontend::NOTICE));
     // The row joins in with the next turn of the mark.
-    for _ in 0..WEDGE {
+    for _ in 0..PULSE {
         app.spin();
     }
-    let mut seen = std::collections::BTreeSet::new();
-    for _ in 0..4 * WEDGE {
-        app.spin();
+    {
         let screen = drawn(&mut app, 100, 24);
         let status = screen.trim_end().lines().last().expect("the status row");
         let (before, _) = status.split_once(" Turning off").expect("it says so");
-        let mark = before.chars().last().expect("a mark");
+        let mark = crate::view::spinner();
+        assert!(before.ends_with(mark), "{screen}");
         assert!(screen.contains("✓ btw"), "{screen}");
         assert!(screen.contains(&format!("{mark} jobs")), "{screen}");
-        seen.insert(mark);
     }
-    assert_eq!(seen, ['◜', '◝', '◞', '◟'].into());
 
     app.with_page(id, |pager| pager.done());
     let screen = drawn(&mut app, 100, 24);
@@ -11387,7 +11330,7 @@ fn a_page_shows_that_its_command_is_at_work() {
         pager.begin(PageAct::new("add", vec!["btw".to_owned()]));
         pager.waited(crate::frontend::NOTICE);
     });
-    for _ in 0..WEDGE {
+    for _ in 0..PULSE {
         app.spin();
     }
     let screen = drawn(&mut app, 100, 24);

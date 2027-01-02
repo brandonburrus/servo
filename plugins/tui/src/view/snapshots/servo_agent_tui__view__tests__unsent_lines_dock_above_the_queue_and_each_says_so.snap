@@ -20,7 +20,7 @@ expression: "drawn_at(&view, 80, 24)"
  ◆ use the v2 api
  Queued Messages
  ◆ update the lockfile
-  ◜ Executing
+  ∴ Executing
  ╭────────────────────────────────────────────────────────────────────────────╮
  │ run the tests                                                      Steer → │
  ╰────────────────────────────────────────────────────────────────────────────╯

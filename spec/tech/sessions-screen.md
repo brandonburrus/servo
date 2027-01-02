@@ -32,8 +32,8 @@ The owner approved the commands, flags, keys, and config keys below.
 │ ? Billing export           Run `git push origin main`?                4m │
 │                                                                          │
 │ Running                                                                  │
-│ ◜ Rate limiter             Running the integration tests             12m │
-│ ◜ Dependency update        Thinking                                   1m │
+│ ⋯ Rate limiter             Running the integration tests             12m │
+│ ⋯ Dependency update        Thinking                                   1m │
 │   Header spacing           Open in this terminal                     20m │
 │                                                                          │
 │ Finished                                                                 │
@@ -130,7 +130,7 @@ the end of the text.
 │ I've finished the export and all 41 tests pass. The branch is ready to   │
 │ push.                                                                    │
 │                                                                          │
-│ ◜ Waiting for you to allow a command                                              │
+│ ⋯ Waiting for you to allow a command                                              │
 ├─ Run this command? ──────────────────────────────────────────────────────┤
 │ Command: git push origin main                                            │
 │                                                                          │
