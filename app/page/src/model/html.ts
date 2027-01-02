@@ -52,7 +52,7 @@ const TOKEN =
 const ATTRIBUTE = /([^\s"'<>=/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 
 const PHRASES = new Set([
-  "break", "delete", "emphasis", "footnoteReference", "image", "imageReference", "inlineCode", "link", "linkReference",
+  "break", "delete", "emphasis", "footnoteReference", "formula", "image", "imageReference", "inlineCode", "link", "linkReference",
   "strong", "text",
 ]);
 export const isPhrase = (it: Any): it is PhrasingContent =>

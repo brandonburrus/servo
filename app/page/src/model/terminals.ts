@@ -22,11 +22,15 @@ export interface Shells {
 export interface Drawn {
   /** Whether the keyboard is in it. */
   readonly hasFocus: boolean;
+  /** Whether the shell takes text as pasted, which runs none of it. */
+  readonly takesPaste: boolean;
   end(): void;
 }
 
 /** A shell that ends so soon after it began has something to say about that. */
 const TOO_SOON = 2_000;
+/** So long after its prompt, a shell that says nothing of pasted text reads keys. */
+const READS = 250;
 /** So much of what a command printed goes with a message at most, half from its start and half from its end. */
 export const TEXT_MOST = 64 * 1024;
 
@@ -95,6 +99,31 @@ export class Terminal extends Store {
   /** A command began or ended. */
   marks(isBusy: boolean) {
     this.isBusy = isBusy;
+    this.prompted = isBusy ? null : Date.now();
+  }
+  /** When it showed its last prompt, while that waits for a command. */
+  private prompted: number | null = null;
+  /** What goes to the prompt once there is one. */
+  private waiting: string | null = null;
+  private waits: ReturnType<typeof setTimeout> | undefined;
+  /** Whether nothing runs in it, as far as it says. */
+  get isIdle() {
+    return this.runs === null && !this.isBusy && !this.isOver && !this.problem;
+  }
+  /** Put `text` at the prompt, where the owner can read and change it. None of it runs before they press Return. */
+  puts(text: string) {
+    this.waiting = text;
+    this.gives();
+  }
+  /** Give what waits to the shell, when it can take it. What draws it calls this after each thing that the shell showed. */
+  gives() {
+    clearTimeout(this.waits);
+    if (this.waiting === null || !this.pty || this.prompted === null) return;
+    const isPaste = !!this.drawn?.takesPaste;
+    const left = this.prompted + READS - Date.now();
+    if (!isPaste && left > 0) return void (this.waits = setTimeout(() => this.gives(), left));
+    this.pty.write(asTyped(this.waiting, isPaste));
+    this.waiting = null;
   }
   write(text: string) {
     this.pty?.write(text);
@@ -116,6 +145,7 @@ export class Terminal extends Store {
   }
   end() {
     this.isEnded = true;
+    clearTimeout(this.waits);
     this.pty?.close();
     this.drawn?.end();
     this.drawn = null;
@@ -143,6 +173,13 @@ export class Terminals extends Store {
     const it = new Terminal((this.last += 1), this.folder(), this.shells, this.hears);
     this.all = [...this.all, it];
     this.pick(it);
+  }
+  /** Put `text` at a prompt: in the one that is shown, or else in one where nothing runs, or in a new one. */
+  puts(text: string) {
+    const free = [this.shown, ...this.all].find((it) => it?.isIdle);
+    if (free) this.pick(free);
+    else this.plus();
+    this.shown!.puts(text);
   }
   /** Show one, and begin the first. */
   opened() {
@@ -197,6 +234,16 @@ export class Terminals extends Store {
     if (it.isOver && !it.problem) this.drop(it, it.drawn?.hasFocus ?? false);
     else this.changed();
   };
+}
+
+/**
+ * `text` as a shell gets it so that no line of it runs. One that takes pasted text is told where that begins and ends. Any
+ * other gets each line break after Control-V, with which a shell takes the next key for what it is. What the model wrote can
+ * have keys in it that do something, which are left out.
+ */
+export function asTyped(text: string, isPaste: boolean): string {
+  const own = text.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "").replace(/\n+$/, "");
+  return isPaste ? `\x1b[200~${own.replace(/\n/g, "\r")}\x1b[201~` : own.replace(/\t/g, "  ").replace(/\n/g, "\x16\n");
 }
 
 /** Which part of what a shell shows a mark (OSC 133) begins: the prompt, what is typed, the output, or nothing. */

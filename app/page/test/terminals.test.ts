@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { type Heard, Marks, type Shells, Terminals, isOfApp, shortened, typedBy } from "../src/model/terminals";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type Heard, Marks, asTyped, type Shells, Terminals, isOfApp, shortened, typedBy } from "../src/model/terminals";
 
 /** Shells that only write down what they are told. */
 function shells() {
@@ -149,4 +149,52 @@ it("leaves shortcuts with ⌘ to the app, and types what Option makes on a Mac",
   expect(isOfApp(key("k", { metaKey: true }))).toBe(true);
   expect(isOfApp(key("`", { ctrlKey: true, code: "Backquote" }))).toBe(true);
   expect(isOfApp(key("c", { ctrlKey: true }))).toBe(false);
+});
+
+describe("commands that are put at a prompt", () => {
+  afterEach(() => void vi.useRealTimers());
+  const drawn = (takesPaste: boolean) => ({ hasFocus: false, takesPaste, end: () => {} });
+
+  it("never run by themselves", () => {
+    expect(asTyped("a\nb\n", true)).toBe("\x1b[200~a\rb\x1b[201~");
+    expect(asTyped("a\r\nb\n\n", false)).toBe("a\x16\nb");
+    // Keys in them would end what is pasted, or press Return.
+    expect(asTyped("a\x1b[201~\x03\x9bb", true)).toBe("\x1b[200~a[201~b\x1b[201~");
+    expect(asTyped("a\rb", false)).toBe("a\x16\nb");
+  });
+
+  it("wait for the prompt, and for a shell that says that it takes them as pasted", async () => {
+    const { all, calls } = await begun(1);
+    const it = all.shown!;
+    it.drawn = drawn(false);
+    it.puts("ls");
+    expect(calls).not.toContainEqual(expect.stringContaining("gets"));
+    it.marks(false);
+    it.drawn = drawn(true);
+    it.gives();
+    it.gives();
+    expect(calls.filter((one) => one.includes("gets"))).toEqual(["1 gets \x1b[200~ls\x1b[201~"]);
+  });
+
+  it("come a moment after the prompt of a shell that does not", async () => {
+    const { all, calls } = await begun(1);
+    vi.useFakeTimers();
+    all.shown!.drawn = drawn(false);
+    all.shown!.marks(false);
+    all.puts("a\nb");
+    expect(calls).not.toContain("1 gets a\x16\nb");
+    vi.advanceTimersByTime(1000);
+    expect(calls).toContain("1 gets a\x16\nb");
+  });
+
+  it("go where nothing runs, or to a new one", async () => {
+    const { all, says } = await begun(2);
+    const [first, second] = all.all;
+    says[1]!({ runs: "sleep" });
+    all.puts("ls");
+    expect(all.shown).toBe(first);
+    says[0]!({ runs: "sleep" });
+    all.puts("ls");
+    expect([all.all.length, all.shown === first, all.shown === second]).toEqual([3, false, false]);
+  });
 });

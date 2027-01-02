@@ -153,7 +153,7 @@ test("code in a message has an outline with its language in it, and is copied fr
     const it = document.querySelector<HTMLElement>(".cb")!;
     const [own, name] = [it.getBoundingClientRect(), it.querySelector("legend")!.getBoundingClientRect()];
     const { borderLeftWidth, backgroundColor } = getComputedStyle(it);
-    return { border: borderLeftWidth, ground: backgroundColor, name: it.querySelector("legend")!.textContent, isAtTop: Math.abs(name.top - own.top) < 1, copies: getComputedStyle(it.querySelector(".cbc")!).opacity };
+    return { border: borderLeftWidth, ground: backgroundColor, name: it.querySelector("legend")!.textContent, isAtTop: Math.abs(name.top - own.top) < 1, copies: getComputedStyle(it.querySelector(".cbs")!).opacity };
   });
   expect(block).toEqual({ border: "1px", ground: "rgba(0, 0, 0, 0)", name: "SQL", isAtTop: true, copies: "0" });
 });

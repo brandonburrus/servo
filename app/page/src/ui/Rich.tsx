@@ -1,21 +1,26 @@
 import type { List, ListItem, Nodes, Paragraph, PhrasingContent, RootContent, Table } from "mdast";
 import { Fragment, type ReactNode, createContext, createElement, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { kindOf } from "../model/blocks";
 import { type Colored, colored, inked } from "../model/colors";
 import { isClosed } from "../model/diagram";
 import { apart as foldersOf } from "../model/files";
+import { isFormulaFence } from "../model/formula";
 import { Growing } from "../model/growing";
 import { type Named, type Tag, isPhrase, namedIn, paragraphs } from "../model/html";
 import { type PullLink, apart, joined, pullOf, spansOf } from "../model/pull-links";
 import { alertOf, destination, isTitle, parse, plain, settled } from "../model/rich";
 import { spelled } from "../model/seen";
-import { LINES_MOST, type Sort, askedFor, colorOf, commitAt, csvOf, fenceOf, isLong, nextSort, orderOf, piecesOf, placeIn, tableSource } from "../model/spoken";
+import { type Sort, askedFor, colorOf, commitAt, csvOf, fenceOf, nextSort, orderOf, piecesOf, placeIn, tableSource } from "../model/spoken";
 import { capital, language } from "../model/words";
 import { Diagram } from "./Diagram";
 import { FileIcon } from "./FileIcon";
 import { Icon, Ui } from "./icons";
 import { Beside } from "./PickedBar";
 import { PullBox, PullRef, PullsNear } from "./PullLinks";
-import { useCopy, useSought } from "./Parts";
+import { Special } from "./Blocks";
+import { CopyButton, useCut } from "./Box";
+import { Formula } from "./Formula";
+import { useCopy } from "./Parts";
 import { MenuItem, useMenuKeys } from "./RowMenu";
 import { SpokenRef, Twins, opens, useSpoken } from "./SpokenLinks";
 
@@ -25,11 +30,11 @@ export const OpenLink = createContext<(url: string) => void>(() => {});
 const NONE: number[] = [];
 const NO_TWINS: ReadonlyMap<string, string> = new Map();
 const Names = createContext<Named & { id: string }>({ links: new Map(), notes: [], id: "" });
-const InLink = createContext(false);
+export const InLink = createContext(false);
 /** What a link inside of what is shown does, such as one to another part of a plan. */
 export const Inward = createContext<(link: string) => (() => void) | null>(() => null);
 /** Whether a fence can still be open: that of the last part of a text that is still written. */
-const Unended = createContext(false);
+export const Unended = createContext(false);
 /** The text that the parts are read from. */
 const Source = createContext<{ readonly current: string }>({ current: "" });
 /** Where the pictures of a file of the project come from. A reply has none. */
@@ -273,6 +278,7 @@ const Block = memo(
         const isFenced = !!start && end!.line - start.line > it.value.split("\n").length - 1;
         return <Code code={it.value} {...fenceOf(it)} first={start && start.line + (isFenced ? 1 : 0)} />;
       }
+      case "formulaBlock": return <Formula code={it.value} isBlock />;
       case "thematicBreak":
         return <hr style={{ width: "100%", height: 1, border: 0, marginBottom: 0, background: "var(--hair)" }} />;
       case "blockquote": {
@@ -373,8 +379,12 @@ function Items({ list }: { list: List }) {
   );
 }
 
-/** A table. In a conversation, a press on a title sorts by it, and the whole can be copied. */
-function Grid({ table }: { table: Table }) {
+/** A table. In a conversation, a press on a title sorts by it, and the whole can be copied. With `most`, a long one is cut. */
+export function Grid({ table, most = false, copies }: {
+  table: Table; most?: boolean;
+  /** What is copied with the rows in an order, for a table that was not written as Markdown. */
+  copies?: { markdown: (order: number[]) => string; csv: (order: number[]) => string };
+}) {
   const [head, ...rows] = table.children;
   const isNear = useContext(PullsNear) !== null;
   const source = useContext(Source);
@@ -388,6 +398,8 @@ function Grid({ table }: { table: Table }) {
     [table, sort],
   );
   const canSort = isNear && rows.length > 1;
+  const own = useRef<HTMLDivElement>(null);
+  const cut = useCut(most ? rows.length : 0, own, { what: "row" });
   const drawn = (
     <div className="tb">
       <table>
@@ -407,8 +419,8 @@ function Grid({ table }: { table: Table }) {
           })}</tr>
         </thead>
         <tbody>
-          {order.map((y) => (
-            <tr key={y} {...written(rows[y]!)}>{rows[y]!.children.map((it, at) => <td key={at} className={side(at)}><Spans of={it.children} /></td>)}</tr>
+          {order.map((y, at) => (
+            <tr key={y} hidden={cut.isOut(at)} {...written(rows[y]!)}>{rows[y]!.children.map((it, at) => <td key={at} className={side(at)}><Spans of={it.children} /></td>)}</tr>
           ))}
         </tbody>
       </table>
@@ -416,9 +428,13 @@ function Grid({ table }: { table: Table }) {
   );
   if (!isNear || !head) return drawn;
   return (
-    <div className="tbw">
+    <div className="tbw" ref={own} data-seek={cut.button ? true : undefined}>
       {drawn}
-      <CopyTable markdown={() => tableSource(table, order, source.current)} csv={() => csvOf([head, ...order.map((y) => rows[y]!)].map((row) => row.children.map(plain)))} />
+      {cut.button}
+      <CopyTable
+        markdown={() => copies?.markdown(order) ?? tableSource(table, order, source.current)}
+        csv={() => copies?.csv(order) ?? csvOf([head, ...order.map((y) => rows[y]!)].map((row) => row.children.map(plain)))}
+      />
     </div>
   );
 }
@@ -463,38 +479,34 @@ const CodeLine = memo(
     && one.line.every((it, at) => it.text === other.line[at]!.text && it.color === other.line[at]!.color),
 );
 
-/** A block of code. In a conversation, a long one shows its first lines until it is opened. */
+/** A block of code. In a conversation, one that is more than its lines shows as what it is. */
 export function Code({ code, language: name, file = null, first }: { code: string; language: string | null; file?: string | null; first?: number | undefined }) {
+  const isNear = useContext(PullsNear) !== null;
+  const isOpen = useContext(Unended);
+  const title = (file || name) && (file ? <FileTitle file={file} /> : language(name!));
+  if (!isOpen && !file && isFormulaFence({ lang: name, value: code })) return <Formula code={code} isBlock />;
+  const kind = isNear ? kindOf(code, name) : null;
+  if (kind) return <Special kind={kind} code={code} language={name} title={title} isNamed={!!file} />;
+  return <Lines code={code} language={name} title={title} first={first} />;
+}
+
+/** A block of code as its lines. In a conversation, a long one shows its first ones until it is opened. */
+function Lines({ code, language: name, title, first }: { code: string; language: string | null; title: ReactNode; first: number | undefined }) {
   const lines = useMemo(() => colored(spelled(code), name), [code, name]);
-  const [isDone, copy] = useCopy(() => code);
   const isOpen = useContext(Unended);
   const isNear = useContext(PullsNear) !== null;
-  const [isWhole, setWhole] = useState(false);
-  const isMermaid = name?.toLowerCase() === "mermaid";
-  const [isSought, setSought] = useState(false);
-  const canFold = isNear && !isMermaid && isLong(lines.length, isOpen);
-  const isFolded = canFold && !isWhole && !isSought;
   const own = useRef<HTMLFieldSetElement>(null);
-  useSought(own, setSought);
+  const isMermaid = name?.toLowerCase() === "mermaid";
+  const cut = useCut(isNear && !isMermaid ? lines.length : 0, own);
   // A search counts the words of the lines that are folded away too.
-  const written = lines.map((line, at) => (
-    <CodeLine key={at} line={line} isOut={isFolded && at >= LINES_MOST} {...(first ? { number: first + at } : {})} />
-  ));
+  const written = lines.map((line, at) => <CodeLine key={at} line={line} isOut={cut.isOut(at)} {...(first ? { number: first + at } : {})} />);
   if (isMermaid) return <Diagram code={code} isOpen={isOpen}>{written}</Diagram>;
-  const more = lines.length - LINES_MOST;
   return (
-    <fieldset className={`cb ${isFolded ? "cut1" : ""}`} ref={own} data-seek={canFold || undefined}>
-      {(file || name) && <legend>{file ? <FileTitle file={file} /> : language(name!)}</legend>}
+    <fieldset className={`cb ${cut.isCut ? "cut1" : ""}`} ref={own} data-seek={cut.button ? true : undefined}>
+      {title && <legend>{title}</legend>}
       {/* The corner of a box with a name on its edge is not at one height in every browser, so the button has a box of its own to stand in. */}
-      <div className="cbb">
-        <button type="button" className={`ib sm cbc ${isDone ? "on" : ""}`} aria-label="Copy the code" title="Copy the code" onClick={copy}><Icon of={isDone ? "CHECK" : "COPY"} /></button>
-        <pre>{written}</pre>
-      </div>
-      {canFold && (
-        <button type="button" className="cbm" aria-expanded={!isFolded} onClick={() => (setWhole(isFolded), setSought(false))}>
-          <Ui of={isFolded ? "chevron-down" : "chevron-up"} size={14} />{!isFolded ? "Show less" : `Show ${more.toLocaleString()} more line${more === 1 ? "" : "s"}`}
-        </button>
-      )}
+      <div className="cbb"><span className="cbs"><CopyButton text={() => code} name="Copy the code" /></span><pre>{written}</pre></div>
+      {cut.button}
     </fieldset>
   );
 }
@@ -551,6 +563,7 @@ function Span({ it }: { it: PhrasingContent }): ReactNode {
     case "emphasis": return <span className="i"><Spans of={it.children} /></span>;
     case "delete": return <span className="s"><Spans of={it.children} /></span>;
     case "inlineCode": return <Inline value={it.value} />;
+    case "formula": return <Formula code={it.value} />;
     case "break": return <br />;
     case "link": return <Link to={it.url} text={plain(it)}><Spans of={it.children} /></Link>;
     case "linkReference": {

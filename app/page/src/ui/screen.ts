@@ -93,7 +93,10 @@ export class Screen extends Store implements Drawn {
       this.soon();
     });
     it.onScroll(() => this.look());
-    it.onWriteParsed(() => this.soon());
+    it.onWriteParsed(() => {
+      this.soon();
+      own.gives();
+    });
     it.onSelectionChange(() => this.picks());
     const { signal } = this.gone;
     element.addEventListener("pointerdown", () => (this.isHeld = true), { capture: true, signal });
@@ -140,6 +143,9 @@ export class Screen extends Store implements Drawn {
       it.remeasureFont();
       this.fits?.fit();
     });
+  }
+  get takesPaste() {
+    return this.it?.wasmTerm?.hasBracketedPaste() ?? false;
   }
   get hasFocus() {
     return this.element.contains(document.activeElement);

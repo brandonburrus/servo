@@ -7,7 +7,7 @@
 addEventListener("message", (event) => {
   const [port] = event.ports;
   if (event.source !== parent || !port) return;
-  const { html, styles, drawings, saved, data, theme, isPlugin } = event.data;
+  const { html, styles, drawings, saved, data, theme, isPlugin, measures } = event.data;
   const errors = [], log = [], waits = new Map();
   let calls = 0, isDrawn = false;
   const cut = (text, most) => (text.length > most ? `${text.slice(0, most)}…` : text);
@@ -167,6 +167,8 @@ addEventListener("message", (event) => {
   addEventListener("load", () => {
     themed(theme);
     looks();
+    // One in a reply is as high as what is in it, which it says once.
+    if (measures) port.postMessage({ height: Math.ceil(document.documentElement.getBoundingClientRect().height) });
     setTimeout(async () => {
       while (drawing.size) await Promise.all(drawing);
       isDrawn = true;
