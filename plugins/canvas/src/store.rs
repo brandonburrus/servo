@@ -20,6 +20,16 @@ const PAGES_MOST: u64 = 100 * 1024 * 1024;
 /// The most that one page keeps for itself.
 const SAVED_MOST: usize = 1024 * 1024;
 
+/// The most that one diagram is, with its text.
+const DRAWING_MOST: usize = 1024 * 1024;
+
+/// How many diagrams are kept for a canvas, and how much they are together. The oldest go first.
+const DRAWINGS_MOST: usize = 100;
+const DRAWN_MOST: usize = 4 * 1024 * 1024;
+
+/// What the styles of a canvas are at most.
+const STYLES_MOST: u64 = 1024 * 1024;
+
 /// What the list is at most, with what the pages keep.
 const LIST_MOST: u64 = 64 * 1024 * 1024;
 
@@ -34,8 +44,17 @@ pub(crate) struct Kept {
     /// The versions of a page that are still here with their sizes, oldest first.
     #[serde(default)]
     pub(crate) versions: Vec<(u64, u64)>,
+    /// Those of them that have the styles that are kept for it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    styled: Vec<u64>,
     #[serde(default)]
     pub(crate) is_open: bool,
+    /// The icon that the model gave it, or its plugin when it was opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) icon: Option<String>,
+    /// The one that the owner chose, which stays whatever the others say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) own_icon: Option<String>,
     /// What its page keeps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) saved: Option<Value>,
@@ -51,11 +70,20 @@ pub(crate) struct Kept {
 }
 
 impl Kept {
+    /// Take its oldest version away, and answer which that was and how large.
+    fn oldest_goes(&mut self) -> (u64, u64) {
+        let gone = self.versions.remove(0);
+        self.styled.retain(|it| *it != gone.0);
+        gone
+    }
+
     pub(crate) fn facts(&self) -> CanvasFacts {
         let mut facts = CanvasFacts::default();
         facts.name.clone_from(&self.name);
         facts.title.clone_from(&self.title);
         facts.kind = self.kind;
+        facts.has_own_icon = self.own_icon.is_some();
+        facts.icon = self.own_icon.clone().or_else(|| self.icon.clone());
         facts.version = self.version;
         facts.versions = self.versions.iter().map(|(version, _)| *version).collect();
         facts.is_open = self.is_open;
@@ -118,8 +146,15 @@ impl Store {
         Ok(())
     }
 
-    /// Keep `html` as the next version of the page `name`, and answer which that is.
-    pub(crate) fn add(&mut self, name: &str, title: &str, html: &str) -> Result<u64> {
+    /// Keep `html` as the next version of the page `name`, and answer which that is. It has the
+    /// styles of the versions before it, or else `styles`, or none when those are not given.
+    pub(crate) fn add(
+        &mut self,
+        name: &str,
+        title: &str,
+        html: &str,
+        styles: Option<&str>,
+    ) -> Result<u64> {
         let version = self.get(name).map_or(0, |it| it.version) + 1;
         let file = self.page(name, version);
         let not_kept = "the page cannot be kept";
@@ -127,6 +162,12 @@ impl Store {
             files::private_dir(folder.expect("it is in a folder")).map_err(cannot(not_kept))?;
         }
         files::replace(&file, html.as_bytes()).map_err(cannot(not_kept))?;
+        if let Some(styles) = styles
+            && self.styles(name)?.is_none()
+        {
+            files::replace(&self.beside(name, "servo.css"), styles.as_bytes())
+                .map_err(cannot(not_kept))?;
+        }
         let before: u64 = self
             .all
             .iter()
@@ -141,8 +182,9 @@ impl Store {
             it.version = version;
             it.is_open = true;
             it.versions.push((version, html.len() as u64));
+            it.styled.extend(styles.map(|_| version));
             while it.versions.len() > VERSIONS_MOST {
-                let (version, size) = it.versions.remove(0);
+                let (version, size) = it.oldest_goes();
                 over = over.saturating_sub(size);
                 gone.push((name.to_owned(), version));
             }
@@ -152,7 +194,7 @@ impl Store {
             while over > 0 && self.all[at].versions.len() > 1 {
                 let name = self.all[at].name.clone();
                 self.change(&name, |it| {
-                    let (version, size) = it.versions.remove(0);
+                    let (version, size) = it.oldest_goes();
                     over = over.saturating_sub(size);
                     gone.push((name.clone(), version));
                 })?;
@@ -170,6 +212,56 @@ impl Store {
         let html = files::read_text(&self.page(name, version), most)
             .map_err(cannot("the page cannot be read"))?;
         html.ok_or_else(|| Error::Invalid(format!("{name} has no version {version} any more")))
+    }
+
+    fn beside(&self, name: &str, file: &str) -> PathBuf {
+        self.folder.join(name).join(file)
+    }
+
+    /// The styles that are kept for the canvas `name`.
+    pub(crate) fn styles(&self, name: &str) -> Result<Option<String>> {
+        files::read_text(&self.beside(name, "servo.css"), STYLES_MOST)
+            .map_err(cannot("the styles of the canvas cannot be read"))
+    }
+
+    /// Those that the page `name` has in `version`.
+    pub(crate) fn styles_of(&self, name: &str, version: u64) -> Result<Option<String>> {
+        match self
+            .get(name)
+            .is_some_and(|it| it.styled.contains(&version))
+        {
+            true => self.styles(name),
+            false => Ok(None),
+        }
+    }
+
+    /// The diagrams that were drawn for `name`, each with its text, the oldest first.
+    pub(crate) fn drawings(&self, name: &str) -> Result<Vec<(String, String)>> {
+        let all = files::read_json(&self.beside(name, "drawings.json"), LIST_MOST)
+            .map_err(cannot("the diagrams of the canvas cannot be read"))?;
+        Ok(all.unwrap_or_default())
+    }
+
+    /// Keep `svg` as what `text` is drawn as for `name`.
+    pub(crate) fn keep_drawing(&self, name: &str, text: String, svg: String) -> Result<()> {
+        if text.len() + svg.len() > DRAWING_MOST {
+            return Err(Error::Invalid("a diagram is at most 1 MB".to_owned()));
+        }
+        let mut all = self.drawings(name)?;
+        all.retain(|(it, _)| *it != text);
+        all.push((text, svg));
+        let size = |all: &[(String, String)]| -> usize {
+            all.iter().map(|(text, svg)| text.len() + svg.len()).sum()
+        };
+        while all.len() > DRAWINGS_MOST || size(&all) > DRAWN_MOST {
+            all.remove(0);
+        }
+        let not_kept = "the diagram cannot be kept";
+        for folder in [self.folder.clone(), self.folder.join(name)] {
+            files::private_dir(&folder).map_err(cannot(not_kept))?;
+        }
+        let all = serde_json::to_vec(&all).map_err(|error| Error::Other(error.to_string()))?;
+        files::replace(&self.beside(name, "drawings.json"), &all).map_err(cannot(not_kept))
     }
 
     pub(crate) fn keep(&mut self, name: &str, saved: Option<Value>) -> Result<()> {
@@ -225,7 +317,7 @@ mod tests {
         let mut store = Store::open(temp.path().join("canvas")).unwrap();
         for number in 1..=12 {
             let version = store
-                .add("costs", "Costs", &format!("page {number}"))
+                .add("costs", "Costs", &format!("page {number}"), None)
                 .unwrap();
             assert_eq!(version, number);
         }
@@ -247,7 +339,7 @@ mod tests {
         let large = "a".repeat(9 * 1024 * 1024);
         for name in ["a", "b"] {
             for _ in 0..7 {
-                store.add(name, name, &large).unwrap();
+                store.add(name, name, &large, None).unwrap();
             }
         }
         assert_eq!(store.get("a").unwrap().versions.len(), 4);
@@ -258,9 +350,47 @@ mod tests {
     fn what_a_page_keeps_has_a_limit() {
         let temp = tempfile::tempdir().unwrap();
         let mut store = Store::open(temp.path().to_owned()).unwrap();
-        store.add("a", "A", "").unwrap();
+        store.add("a", "A", "", None).unwrap();
         let refused = store.keep("a", Some(json!("a".repeat(SAVED_MOST))));
         assert!(refused.unwrap_err().message().contains("at most 1 MB"));
+    }
+
+    #[test]
+    fn a_canvas_keeps_the_styles_that_it_began_with() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = Store::open(temp.path().to_owned()).unwrap();
+        store.add("a", "A", "before", None).unwrap();
+        assert_eq!(store.styles("a").unwrap(), None);
+        store.add("a", "A", "one", Some("old")).unwrap();
+        store.add("a", "A", "plain", None).unwrap();
+        store.add("a", "A", "two", Some("new")).unwrap();
+        let store = Store::open(temp.path().to_owned()).unwrap();
+        let styles = |version| store.styles_of("a", version).unwrap();
+        let old = Some("old".to_owned());
+        assert_eq!([1, 2, 3, 4].map(styles), [None, old.clone(), None, old]);
+        assert_eq!(store.html("a", 4).unwrap(), "two");
+    }
+
+    #[test]
+    fn diagrams_are_kept_and_the_oldest_go() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::open(temp.path().join("canvas")).unwrap();
+        let keep = |text: &str, svg: &str| store.keep_drawing("a", text.into(), svg.into());
+        for number in 0..=DRAWINGS_MOST {
+            keep(&number.to_string(), "<svg/>").unwrap();
+        }
+        keep("1", "<svg>new</svg>").unwrap();
+        let all = store.drawings("a").unwrap();
+        assert_eq!(all.len(), DRAWINGS_MOST);
+        assert_eq!(all[0].0, "2");
+        assert_eq!(all.last().unwrap().1, "<svg>new</svg>");
+        for number in 0..5 {
+            keep(&format!("large {number}"), &"a".repeat(DRAWING_MOST - 10)).unwrap();
+        }
+        let all = store.drawings("a").unwrap();
+        assert_eq!(all.len(), 4, "the small ones went, and the first large one");
+        let refused = keep("b", &"a".repeat(DRAWING_MOST)).unwrap_err();
+        assert!(refused.message().contains("at most 1 MB"), "{refused}");
     }
 
     #[test]

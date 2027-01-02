@@ -127,10 +127,58 @@ test("a canvas, what went wrong in one, the ones that were closed, and the quest
   await isLevel("the errors of a canvas");
   await click(".cvr", null, 1);
   await isLevel("one error of a canvas");
+  await click("aside .cvt");
+  await until("the icon that it has is in view", () => !!document.querySelector(".cvp .ic.on"));
+  await isLevel("the icons of a canvas", true);
+  await click('.cvp .ic[aria-label="Activity"]');
+  await until("they are gone", () => !document.querySelector(".cvp"));
+  await click("aside .cvt");
+  await click(".cvp button", "Use the usual icon");
+  await until("they are gone again", () => !document.querySelector(".cvp"));
   await click('aside button[aria-label="Open a tab"]');
   await isLevel("the canvases that were closed", true);
   await click('aside .pop [role="menuitem"]', "Release board");
   await isLevel("the canvas of a plugin");
   await click('aside button[aria-label="Close Release board"]');
   await isLevel("without the canvas of the plugin");
+});
+
+test("a panel without tabs shows the canvases, ideas for more, and the parts, and writes the start of a message", async () => {
+  await open("scene=thought&canvas=page");
+  for (const name of ["Slow requests", "Files", "Changes"]) {
+    await until(`${name} has a tab`, () => !!document.querySelector("aside .tabs"));
+    await click("aside .tabs .sg", name);
+    await click(`aside button[aria-label="Close ${name}"]`);
+  }
+  await until("the pages are drawn small", () => [...document.querySelectorAll<HTMLElement>(".emc iframe")].filter((it) => it.style.opacity === "1").length === 2);
+  expect(await page.run(() => document.querySelectorAll("aside .ptop :is(.tabs,[aria-label='Open a tab'])").length)).toBe(0);
+  await isLevel("a panel without tabs");
+  const middle = await page.run(look, 'aside button[aria-label="What is a canvas?"]', null, false);
+  await page.move(middle!);
+  await wait(500);
+  expect(await page.run(() => document.querySelector("#what-is-a-canvas")!.checkVisibility({ visibilityProperty: true }))).toBe(true);
+  await isLevel("what a canvas is", true);
+
+  const draft = () => page.run(() => document.querySelector<HTMLElement>(".fbox .mdin")!.innerText.trim());
+  await click(".emi button", "Chart");
+  await expect.poll(draft).toBe("Show this as a chart on a canvas");
+  await click(".emi button", "Diagram");
+  await expect.poll(draft).toBe("Show how this works as a diagram on a canvas");
+
+  await click(".emb button", "Files");
+  await until("the files are there", () => document.querySelector("aside .sg.on")?.textContent === "Files");
+  await click('aside button[aria-label="Close Files"]');
+  await click('.emc button[aria-label="Slow requests"]');
+  await until("it is open again", () => document.querySelector("aside .sg.on")?.textContent === "Slow requests" && !document.querySelector(".em"));
+});
+
+test("a chat has the panel too, with the terminal and the browser", async () => {
+  await open("scene=chat");
+  await click('button[aria-label="Show the side panel"]');
+  await until("it says what there is", () => [...document.querySelectorAll(".emb button")].map((it) => it.textContent).join() === "Terminal,Browser");
+  await isLevel("the panel of a chat");
+  await click(".emb button", "Terminal");
+  await until("the terminal is there", () => document.querySelector("aside .sg.on")?.textContent === "Terminal");
+  await click('aside button[aria-label="Close Terminal"]');
+  await until("nothing is open again", () => !!document.querySelector(".em"));
 });

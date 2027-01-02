@@ -155,7 +155,7 @@ test("the chats have a section of their own, and one can become a project", asyn
     return Math.round(range.getBoundingClientRect().left);
   }));
   expect(new Set(lefts).size).toBe(1);
-  expect(await page.run(() => !!document.querySelector('[aria-label="Show the side panel"], header [aria-label^="Branch"]'))).toBe(false);
+  expect(await page.run(() => !!document.querySelector('header [aria-label^="Branch"]'))).toBe(false);
   const button = 'header button[aria-haspopup="dialog"]';
   await isUnder(button, "left");
   await click(button);
@@ -224,7 +224,8 @@ test("the card beside a session has two lines of its latest reply", async () => 
 
 test("the list after an @ has files and agents, one heading for each, and one lit row", async () => {
   await open("scene=thought");
-  await click(".mdin");
+  // A click can miss the field, since the side panel opens by itself and makes it narrower.
+  await until("the field has the focus", () => !!document.activeElement?.matches(".mdin"));
   // Rows come and go, and none may stay behind.
   for (const typed of ["@", "s", "", "r", "e", ""]) {
     await (typed ? page.type(typed) : page.press("Backspace"));
@@ -432,6 +433,31 @@ test("the sessions that call the owner: three cards, and how many more there are
   await click("nav button", "Show fewer");
   await until("three are left", () => document.querySelectorAll(".needs").length === 3);
   await page.size(1440, 900);
+});
+
+test("what a session calls the owner for has one icon in every place", async () => {
+  const query = "scene=thought&github=servo&calls=question,plan,warning,error";
+  const icons = (within: string) => page.run((within: string) => [...document.querySelectorAll(`${within} .calls`)].map((it) => it.getAttribute("aria-label")).join(), within);
+  await page.size(1440, 900);
+  await open(query);
+  await click(".nfind");
+  await until("the search is open", () => !!document.querySelector(".pal .hit"));
+  expect(await icons(".pal")).toBe("Question,Plan,Permission");
+  await isLevel("the search", true);
+  await page.type("billing");
+  await until("the project's name finds them too", () => document.querySelectorAll(".pal .calls").length === 2);
+  await page.press("Escape");
+  await click('button[aria-label="Hide the sidebar"]');
+  await until("the line is there", () => !!document.querySelector(".atl-m"));
+  await click(".atl-m");
+  await until("the others are open", () => !!document.querySelector(".atl-p.on"));
+  expect(await icons(".atl-l")).toBe("Question");
+  expect(await icons(".atl-p")).toBe("Plan,Permission,Error,Error,Warning");
+  await isLevel("all that call, without the sidebar", true);
+  for (const what of ["menu", "quick"]) {
+    await open(`quick=${what}`);
+    expect(await icons(what === "menu" ? ".bmenu" : ".qlist")).toBe("Permission,Question,Plan,Warning,Error");
+  }
 });
 
 test("the conversation slides with the sidebar and the side panel, in line with the message field", async () => {

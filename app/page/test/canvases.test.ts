@@ -126,6 +126,61 @@ test("what a page keeps, asks, and opens", async () => {
   expect(canvases.link).toBeNull();
 });
 
+test("a diagram of a page is drawn by the app, kept, and comes with the page the next time", async () => {
+  const to = around();
+  const drawing = { width: 10, height: 5, root: { name: "svg", attributes: {}, style: {}, inside: [] } };
+  const diagrams = { draw: vi.fn(async (text: string) => (text === "pie" ? drawing : null)), problemOf: () => "Parse error on line 1" };
+  const canvases = new Canvases(to as never, diagrams as never);
+  made.push(canvases);
+  canvases.changes({ canvases: [facts("a")] });
+  const leaf = (await canvases.reads("a"))!;
+  const page = plays(leaf);
+  expect(page.heard[0]).toMatchObject({ styles: null, drawings: {} });
+  page.says({ draws: { id: 1, text: "pie", width: 5000 } });
+  await vi.waitFor(() => expect(page.heard.at(-1)).toEqual({ drawn: { id: 1, svg: '<svg width="10" height="5" role="img"></svg>' } }));
+  expect(diagrams.draw).toHaveBeenCalledWith("pie", false, 960);
+  expect(to.ask).toHaveBeenLastCalledWith("canvas.keep_drawing", { name: "a", text: "pie", svg: '<svg width="10" height="5" role="img"></svg>' });
+  expect(Object.keys(leaf.page.drawings!)).toEqual(["pie"]);
+  page.says({ draws: { id: 2, text: "nonsense" } });
+  await vi.waitFor(() => expect(page.heard.at(-1)).toEqual({ drawn: { id: 2, problem: "Parse error on line 1" } }));
+
+  // A page can ask for any number, and is not listened to beyond some.
+  diagrams.draw.mockImplementation(() => new Promise(() => {}));
+  for (let id = 10; id < 61; id += 1) page.says({ draws: { id, text: `pie ${id}` } });
+  await vi.waitFor(() => expect(page.heard.at(-1)).toMatchObject({ drawn: { id: 60, problem: expect.stringContaining("too many") } }));
+  expect(diagrams.draw).toHaveBeenCalledTimes(52);
+});
+
+test("another icon is there at once, and goes again when Servo does not take it", async () => {
+  const to = around();
+  const canvases = canvasesIn(to);
+  canvases.changes({ canvases: [facts("a", 1, { icon: "table" })] });
+  canvases.setIcon("a", "star");
+  expect(canvases.of("a")).toMatchObject({ icon: "star", has_own_icon: true });
+  expect(to.ask).toHaveBeenLastCalledWith("canvas.set_icon", { name: "a", icon: "star" });
+  to.ask.mockRejectedValueOnce(new Error("no"));
+  canvases.setIcon("a", null);
+  expect(to.ask).toHaveBeenLastCalledWith("canvas.set_icon", { name: "a" });
+  await vi.waitFor(() => expect(to.fails).toHaveBeenCalledTimes(1));
+  expect(canvases.of("a")).toMatchObject({ icon: "star", has_own_icon: true });
+});
+
+test("the small page of a closed one keeps, opens, and does nothing", async () => {
+  const to = around();
+  const canvases = canvasesIn(to);
+  canvases.changes({ canvases: [facts("a", 1, { is_open: false })] });
+  const leaf = (await canvases.previews("a"))!;
+  const { says } = plays(leaf);
+  says({ saves: 1 });
+  says({ opens: "https://example.com" });
+  says({ calls: { id: 1, action: "go", input: {} } });
+  says({ drawn: [] });
+  await leaf.drawn;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect([to.ask.mock.calls.filter(([it]) => it !== "canvas.get"), canvases.link, canvases.leavesOf("a")]).toEqual([[], null, []]);
+  leaf.ends();
+});
+
 test("one that the owner opens or closes is so at once, also when Servo says something older", async () => {
   const to = around();
   const canvases = canvasesIn(to);

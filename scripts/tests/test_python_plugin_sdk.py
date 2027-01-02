@@ -78,14 +78,26 @@ async def slowly(request, at):
 async def signed(at):
     return ProviderAt(headers={"x-team": "blue"})
 
+def opens(at):
+    def close():
+        with open(at.temp, "a") as closed:
+            closed.write("closed\\n")
+    def stop(run, signal):
+        raise PluginError(f"{run} {signal}")
+    if at.network == "off":
+        raise PluginError("no such thing")
+    return OpenSandbox(["docker", "exec", "box"], without=["HOME"], stop=stop, close=close)
+
 async def main():
     session = await join_session(
         tools=[everything, waits, sleeps, told, several], hooks=Hooks(tool_before=guard),
         canvases=[Canvas(name="live", about="Live", open=opened, actions=[double]),
-                  Canvas(name="page", about="Page", page="page", open=lambda: {"a": 1})],
+                  Canvas(name="page", about="Page", page="page", icon="star",
+                         open=lambda: {"a": 1})],
         providers=[Provider("acme", ask=answers, models=lambda at: ["a", ProviderModel("b")]),
                    Provider("slow", ask=slowly),
                    Provider("corp", speaks="messages", connect=signed)],
+        sandboxes=[Sandbox("box", "A box", opens)],
     )
     session.on("turn.ended", lambda it: 1 / 0)
     await session.closed()
@@ -239,6 +251,37 @@ class PythonPluginSdk(unittest.TestCase):
         there = self.answer(self.plugin.ask("provider.connect", {**at, "api": "corp"}))
         self.assertEqual(there["headers"], {"x-team": "blue"})
         self.assertEqual(self.answer(self.plugin.ask("provider.connect", at)), {})
+
+    def test_a_sandbox_is_opened_stops_commands_and_is_taken_down(self) -> None:
+        offered = self.join["params"]["sandboxes"]
+        self.assertEqual(offered, [{"mode": "box", "about": "A box"}])
+        with tempfile.TemporaryDirectory() as folder:
+            closed = Path(folder) / "closed"
+
+            def opened(number: int, network: str) -> int:
+                at = {"workspace": "/w", "temp": str(closed), "paths": [], "closed": []}
+                at.update(network=network, hosts=[])
+                params = {"call": number, "sandbox": number, "mode": "box", "at": at}
+                return self.plugin.ask("sandbox.open", params)
+
+            said = self.answer(opened(21, "open"))
+            self.assertEqual(said["command"], ["docker", "exec", "box"])
+            self.assertEqual((said["without"], said["stops"]), (["HOME"], True))
+            self.answer(opened(22, "open"))
+            self.assertEqual(self.answer(opened(23, "off"))["message"], "no such thing")
+
+            stop = {"sandbox": 21, "run": "7", "signal": "TERM"}
+            self.plugin.say({"method": "sandbox.stop", "params": stop})
+            self.assertEqual(self.plugin.hear()["params"]["message"], "sandbox.stop: 7 TERM")
+            self.plugin.say({"method": "sandbox.close", "params": {"sandbox": 21}})
+            for _ in range(200):
+                if closed.exists():
+                    break
+                time.sleep(0.05)
+            self.assertEqual(closed.read_text(), "closed\n")
+            # The other goes with the session.
+            self.plugin.end()
+            self.assertEqual(closed.read_text(), "closed\nclosed\n")
 
     def test_a_guard_that_answers_something_else_lets_nothing_through(self) -> None:
         for line, answer in (("fine", {"answer": "continue"}), ("odd", None)):

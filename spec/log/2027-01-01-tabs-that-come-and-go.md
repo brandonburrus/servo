@@ -8,3 +8,4 @@ type: Log Entry
 - [The model, the effort, and the permission mode](../tech/mac-app.md#the-window) under the message field have a skeleton until they are known.
 - The conversation [slides](../tech/mac-app.md#the-sidebar) with the sidebar and the side panel again, which it no longer did since it stands in a box of its own.
 - In full screen [the sidebar's](../tech/mac-app.md#the-sidebar) button stands over the icon of the search.
+- The side panel stays open [without a tab](../tech/mac-app.md#the-panel), also in a chat, and shows the session's canvases, ideas for more, and the parts that can be opened. `Files` can be closed. A [chat](../tech/mac-app.md#chats) has the terminal and the browser.

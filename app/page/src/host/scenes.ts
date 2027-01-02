@@ -192,7 +192,11 @@ export class SceneHost implements Host {
     return name === "send" ? {} : { ...queue.find((it) => it.id === queue_id) };
   }
   private get tree() {
-    return (this.madeTree ??= tree(ROWS.find((it) => it.id === this.scene.session)?.branch ?? null, this.at.has("linked"), this.at.has("meanwhile")));
+    return (this.madeTree ??= tree(this.branch, this.at.has("linked"), this.at.has("meanwhile")));
+  }
+  /** The branch of every session that is opened. `?branch=` is another one. */
+  private get branch() {
+    return this.at.get("branch") ?? ROWS.find((it) => it.id === this.scene.session)?.branch ?? null;
   }
   private madeTree: ReturnType<typeof tree> | null = null;
   private asked = 0;
@@ -209,7 +213,6 @@ export class SceneHost implements Host {
 
   private play() {
     const { scene } = this;
-    const row = ROWS.find((it) => it.id === scene.session);
     this.tell("state", {
       activity: { phase: scene.isWorking ? "working" : "idle", ...(this.automated.activity ? { workflow: this.automated.activity } : {}) },
       commands: COMMANDS,
@@ -220,7 +223,7 @@ export class SceneHost implements Host {
       permissions: { files_enforced: false, mode: "auto", mode_source: "default", ...(this.waitsFor("reviewer") ? { reviewer: SILENT } : {}), ...(scene.sites ? { sites: scene.sites } : {}) },
       ...(scene.ports ? { ports: scene.ports } : {}),
       ...(this.widgets.shown ? { widgets: this.widgets.shown } : {}),
-      session: { id: scene.session, branch: row?.branch ?? null },
+      session: { id: scene.session, branch: this.branch },
       ...(scene.hasOthers ? this.others.state() : {}),
     } satisfies Servo.State);
     const { later } = scene;
@@ -351,12 +354,15 @@ const [API, BILLING, WEB, DOTS] = [
 const MINUTE = 60_000;
 const QUICK: Known = {
   needs: [
-    { ...BILLING, session: "bill", name: "Export invoices as CSV", state: "needsYou", line: "Push to main?", since: Date.now() - 4.5 * MINUTE },
-    { ...API, session: "rate", name: "Rate limiter", state: "needsYou", line: "Which limit should admins get?", since: Date.now() - 12.5 * MINUTE },
+    { ...BILLING, session: "bill", name: "Export invoices as CSV", call: "permission", line: "Push to main?", since: Date.now() - 4.5 * MINUTE },
+    { ...API, session: "rate", name: "Rate limiter", call: "question", line: "Which limit should admins get?", since: Date.now() - 12.5 * MINUTE },
+    { ...WEB, session: "landing", name: "Landing page", call: "plan", line: "Rebuild the landing page", since: Date.now() - 21.5 * MINUTE },
+    { ...API, session: "merge", name: "Webhook retries", call: "warning", line: "Auto-Merge is paused", since: Date.now() - 34.5 * MINUTE },
+    { ...DOTS, session: "night", name: "Nightly cleanup", call: "error", line: "The provider is not answering", since: Date.now() - 48.5 * MINUTE },
   ],
   works: [
-    { ...WEB, session: "deps", name: "Dependency update", state: "working", line: null, since: Date.now() - 1.5 * MINUTE },
-    { ...API, session: "imp", name: "Nightly import", state: "working", line: null, since: Date.now() - 26.5 * MINUTE },
+    { ...WEB, session: "deps", name: "Dependency update", call: null, line: null, since: Date.now() - 1.5 * MINUTE },
+    { ...API, session: "imp", name: "Nightly import", call: null, line: null, since: Date.now() - 26.5 * MINUTE },
   ],
   fresh: [API, BILLING, WEB, DOTS],
 };

@@ -188,6 +188,13 @@ pub(super) fn details(package: &PackageListing) -> Vec<PagePart> {
     if !providers.is_empty() {
         parts.push(PagePart::field("Providers of models", providers.join("\n")));
     }
+    let sandboxes: Vec<String> = harness
+        .clone()
+        .flat_map(|it| it.sandboxes.clone())
+        .collect();
+    if !sandboxes.is_empty() {
+        parts.push(PagePart::field("Sandboxes", sandboxes.join("\n")));
+    }
     let tools = harness.flat_map(|it| &it.tools);
     let mut model: Vec<String> = tools.map(|name| format!("the {name} command")).collect();
     for (parts, one) in [(&about.skills, "skill"), (&about.agents, "agent")] {
@@ -308,6 +315,7 @@ pub(super) fn inside(about: &PackageAbout) -> Vec<PagePart> {
         told("Slash commands", "/", &bare(&own.commands)),
         told("Canvases", "", &bare(&own.canvases)),
         told("Providers of models", "", &bare(&own.providers)),
+        told("Sandboxes", "", &bare(&own.sandboxes)),
         told("Commands", "/", &about.commands),
         told("Skills", "/", &about.skills),
         told("Agents", "", &about.agents),
@@ -404,7 +412,15 @@ pub(super) fn says(about: &PackageAbout, text: &str) -> bool {
     let runs = about.runs.iter().filter_map(|run| run.command.as_ref());
     let own = about.harness.iter();
     let own = own
-        .flat_map(|it| [&it.tools, &it.commands, &it.canvases, &it.providers])
+        .flat_map(|it| {
+            [
+                &it.tools,
+                &it.commands,
+                &it.canvases,
+                &it.providers,
+                &it.sandboxes,
+            ]
+        })
         .flatten();
     [&about.name]
         .into_iter()

@@ -29,6 +29,7 @@ import { AttachedRow } from "./Attached";
 import { HandoffCard } from "./Began";
 import { PlanButton } from "./PlanCard";
 import { PlanOver } from "./PlanReview";
+import { PullCard, PullsNear } from "./PullLinks";
 import { FixCard, FixWaits } from "./FixCard";
 import { Field, type FieldHandle } from "./Field";
 import { iconUrlOf } from "./FileIcon";
@@ -274,8 +275,10 @@ function Talk({ desk, place, at, above, dock, read, isAway, setAway, end }: {
   const began = at.browserSince === null ? -1 : all.findIndex(({ row }) => (row.kind === "fold" ? row.last : row.order) >= at.browserSince!);
   const lastWork = all.findLastIndex((it) => "inside" in it || it.row.block.kind === "command" || it.row.block.kind === "shell" || it.row.block.kind === "agent");
   const firstNew = since ? firstNewer(all.map((it) => it.row), since.newest) : -1;
+  const near = useMemo(() => ({ at, desk }), [at, desk]);
   return (
-    <>
+    <PullsNear.Provider value={near}>
+      <PullCard me={at.me} />
       <div ref={box} className="scroll read" style={{ position: "absolute", inset: 0, overflow: "auto" }}>
         <div
           className="col" role="log" aria-label="Conversation"
@@ -315,7 +318,7 @@ function Talk({ desk, place, at, above, dock, read, isAway, setAway, end }: {
       </div>
       <FindInTalk at={at} box={box} read={read} rows={transcript.rows} />
       <div ref={knob} className="knob" aria-hidden data-away={isAway} />
-    </>
+    </PullsNear.Provider>
   );
 }
 

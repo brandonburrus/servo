@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 **Date**: 2026-12-30
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0144](0144-servos-sign-in-can-write.md)
+**Amended by**: [ADR-0188](0188-the-app-closes-and-reopens-pull-requests.md)
 
 ## Context
 

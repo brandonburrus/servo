@@ -5,6 +5,7 @@ import type { Conversation } from "../model/conversation";
 import type { Place } from "../model/place";
 import { isPending } from "../model/pulls";
 import { useStore } from "../model/store";
+import { CallIcon } from "./CallIcon";
 import { Icon, Ui } from "./icons";
 
 /** How long news stands there before it goes by itself, and how long that takes. attention.css has the second too. */
@@ -81,7 +82,7 @@ export function AttentionLine({ at, place, hasSide, offers, isHidden }: {
   );
 }
 
-const Mark = ({ of }: { of: Waiting }) => <Ui of={of.icon} size={15} color={of.isUrgent ? "var(--need)" : "var(--dim)"} />;
+const Mark = ({ of }: { of: Waiting }) => of.call ? <CallIcon of={of.call} size={15} /> : <Ui of={of.icon} size={15} color={of.isUrgent ? "var(--need)" : "var(--dim)"} />;
 const PutAway = ({ it }: { it: Waiting }) => (
   <button type="button" className="ib xs atl-x" aria-label="Put it away" title="Put it away" onClick={it.drop}><Icon of="X" /></button>
 );

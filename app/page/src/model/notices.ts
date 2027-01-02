@@ -1,5 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { type Ask, askOf, hasMore } from "./ask";
+import { kindOf } from "./calls";
 import type { Desk } from "./desk";
 import type { Host, Notice, NoticeAct, Standing } from "./host";
 import { waits } from "./rows";
@@ -35,6 +36,8 @@ type Deed =
 export interface Said {
   title: string;
   body: string;
+  /** What its picture shows, and none when the work is done. */
+  kind?: Notice["kind"];
   acts: (NoticeAct & { deed: Deed })[];
   /** The question that it belongs to. */
   ask: number | null;
@@ -69,14 +72,15 @@ export function saidOf(row: { title?: string | null; running: Servo.Now }, event
       !showsText || !line ? event.line
       : event.kind === "error" ? `Stopped: ${sentence(line)}`
       : `${sentence(event.line)} ${sentence(line)}`;
-    return { title, body, acts: [reply, open], ask: null };
+    return { title, body, ...(event.kind === "error" ? { kind: "error" } : {}), acts: [reply, open], ask: null };
   }
-  if (!ask) return { title, body: event.line, acts: [open], ask: null };
+  const kind = kindOf(event.line, ask);
+  if (!ask) return { title, kind, body: event.line, acts: [open], ask: null };
   const { question } = ask;
   const no = ask.choices.find((it) => it.kind === "no");
   const body = !showsText ? event.line : cut(question ? ask.title : bodyOf(ask), MOST_TEXT);
   if (!question) {
-    return { title, body, ask: ask.order, acts: [...(no ? [{ id: "no", name: "No", deed: { does: "answer" as const, answer: no.answer } }] : []), open] };
+    return { title, kind, body, ask: ask.order, acts: [...(no ? [{ id: "no", name: "No", deed: { does: "answer" as const, answer: no.answer } }] : []), open] };
   }
   const { id, choices } = question;
   const words = (name: string) => ({
@@ -86,13 +90,13 @@ export function saidOf(row: { title?: string | null; running: Servo.Now }, event
   const isWhole = !ask.steps && !question.previews.length && !ask.warning && !ask.page && !ask.sheet && !ask.lines && !hasMore(ask) && !question.takesSeveral && choices.length <= MOST_CHOICES && !question.notes.some(Boolean) && ask.title.length <= MOST_TEXT &&
     choices.every((it) => [...oneLine(it)].length <= MOST_NAME);
   const own = question.takesWords ? [words(choices.length ? "Something else…" : "Answer…")] : [];
-  if (!isWhole) return { title, body, acts: [open], ask: ask.order };
-  if (!showsText) return { title, body, acts: [...own.map((it) => ({ ...it, name: "Answer…" })), open], ask: ask.order };
+  if (!isWhole) return { title, kind, body, acts: [open], ask: ask.order };
+  if (!showsText) return { title, kind, body, acts: [...own.map((it) => ({ ...it, name: "Answer…" })), open], ask: ask.order };
   const picks = choices.map((it, n) => ({
     id: `choice-${n}`, name: oneLine(it),
     deed: { does: "answer" as const, answer: { question_id: id, reply: { answered_choices: { choices: [it], context: null } } } },
   }));
-  return { title, body, acts: picks.length || own.length ? [...picks, ...own] : [open], ask: ask.order };
+  return { title, kind, body, acts: picks.length || own.length ? [...picks, ...own] : [open], ask: ask.order };
 }
 
 function bodyOf(ask: Ask): string {
@@ -271,7 +275,7 @@ export class Notices extends Store {
 
   private post(session: string, { said, at }: Given, isLoud: boolean) {
     const notice: Notice = {
-      id: nameOf(session, at), title: said.title, body: said.body, isLoud, acts: said.acts.map(({ deed: _, ...it }) => it),
+      id: nameOf(session, at), title: said.title, body: said.body, ...(said.kind ? { kind: said.kind } : {}), isLoud, acts: said.acts.map(({ deed: _, ...it }) => it),
     };
     this.host.notify(notice);
   }

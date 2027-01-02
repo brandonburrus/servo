@@ -94,8 +94,6 @@ interface Chosen {
 /** The parts of the side panel, in their order. The pages of widgets come after them. */
 export const TABS = ["Files", "Changes", "Terminal", "Browser", "Agents", "Workflow", "Plan", "Pull requests"] as const;
 export type Part = (typeof TABS)[number];
-/** The one that is always there. */
-export const LASTING: Part = "Files";
 const isPart = (tab: Tab): tab is Part => (TABS as readonly string[]).includes(tab);
 const WIDGET = "widget:";
 const CANVAS = "canvas:";
@@ -104,8 +102,8 @@ export type Tab = Part | `${typeof WIDGET | typeof CANVAS}${string}`;
 export const tabOf = (name: string): Tab => `${WIDGET}${name}`;
 /** The tab of the canvas `name`, and the canvas of a tab that is one. */
 export const canvasTab = (name: string): Tab => `${CANVAS}${name}`;
-export const canvasOf = (tab: Tab): string | null => (tab.startsWith(CANVAS) ? tab.slice(CANVAS.length) : null);
-export const widgetOf = (tab: Tab): string | null => (tab.startsWith(WIDGET) ? tab.slice(WIDGET.length) : null);
+export const canvasOf = (tab: Tab | null): string | null => (tab?.startsWith(CANVAS) ? tab.slice(CANVAS.length) : null);
+export const widgetOf = (tab: Tab | null): string | null => (tab?.startsWith(WIDGET) ? tab.slice(WIDGET.length) : null);
 
 /** One session as the app shows it, or one that has not begun. */
 export class Conversation extends Store {
@@ -201,12 +199,12 @@ export class Conversation extends Store {
   }
   readonly branches = new Branches((method, params) => this.server.ask(method, params as Servo.ListBranches & Servo.SwitchBranch), () => (this.isChat ? null : this.cwd));
   readonly files: Files;
-  /** What the model and the owner browse beside it, in an app that can. A chat has none. */
+  /** What the model and the owner browse beside it, in an app that can. */
   browser: Browser | null = null;
   private readonly shells: Terminals | null;
-  /** The shells of the owner beside it, in an app that can have them. A chat has none. */
+  /** The shells of the owner beside it, in an app that can have them. A chat has no folder before its first message. */
   get terminals(): Terminals | null {
-    return this.isChat ? null : this.shells;
+    return this.folder === null ? null : this.shells;
   }
   agents: Servo.AgentInfo[] = [];
   /** Whether the open session has said which agents it has, which it does a moment after it opened. */
@@ -1351,13 +1349,9 @@ export class Conversation extends Store {
   // What it changed
 
   get isPanelOpen() {
-    return this.hasPanel && (this.panel ?? this.hasChanged);
+    return this.panel ?? this.hasChanged;
   }
-  /** Whether there is anything to show beside it. A chat has no files, but it can have agents, a workflow, a canvas, or the page of a widget. */
-  get hasPanel() {
-    return !this.isChat || this.hasTab("Agents") || this.hasTab("Workflow") || this.hasTab("Plan") || this.widgets.tabs.length > 0 || this.canvases.open.length > 0;
-  }
-  /** Whether the side panel can show `tab` here. */
+  /** Whether the side panel can show `tab` here. A chat has no files, changes, or pull requests. */
   hasTab(tab: Tab): boolean {
     const widget = widgetOf(tab);
     if (widget !== null) return !!this.widgets.pageOf(widget);
@@ -1389,7 +1383,7 @@ export class Conversation extends Store {
   }
   /** The parts that have a tab now. The one in front always does. */
   get openTabs(): Part[] {
-    return TABS.filter((it) => this.hasTab(it) && (it === this.panelTab || (this.chosenTabs.get(it) ?? this.comesItself(it))));
+    return TABS.filter((it) => this.hasTab(it) && (it === this.tab || (this.chosenTabs.get(it) ?? this.comesItself(it))));
   }
   /** Those that the `+` offers. */
   get closedTabs(): Part[] {
@@ -1398,7 +1392,6 @@ export class Conversation extends Store {
   }
   /** Take the tab away, and nothing that is in it. The one before it comes to the front in its place. */
   closeTab(tab: Part) {
-    if (tab === LASTING) return;
     if (tab === "Plan") return this.closesPlan();
     this.closesTab(tab);
     this.changed();
@@ -1414,18 +1407,17 @@ export class Conversation extends Store {
     this.files.ahead();
     this.repository.ahead(this.pulls.at(this.pull));
   }
-  /** What the panel shows: what was chosen here last, and the files before that. */
-  get panelTab(): Tab {
+  /** What the panel shows: what was chosen here last, and the first tab before that. Null while none is open. */
+  get panelTab(): Tab | null {
     // Nothing is said about them once Servo can't see them, and the browser can be turned off.
     if (this.tab && this.hasTab(this.tab)) return this.tab;
-    if (!this.isChat) return "Files";
-    const [page] = this.widgets.tabs;
+    const [part] = this.openTabs;
     const [canvas] = this.canvases.open;
-    if (canvas && !this.hasTab("Agents") && !this.hasTab("Workflow")) return canvasTab(canvas.name);
-    return !this.hasTab("Agents") && this.hasTab("Workflow") ? "Workflow" : !this.hasTab("Agents") && page ? tabOf(page.name) : "Agents";
+    const [page] = this.widgets.tabs;
+    return part ?? (canvas ? canvasTab(canvas.name) : page ? tabOf(page.name) : null);
   }
   showPanel(is: boolean, tab: Tab | null = null) {
-    if (is && !this.hasTab(tab ?? this.panelTab) && this.isChat) return;
+    if (is && tab && !this.hasTab(tab) && this.isChat) return;
     this.panel = is;
     this.tab = tab ?? this.tab;
     if (is && tab && isPart(tab)) this.chosenTabs.set(tab, true);
@@ -1456,9 +1448,8 @@ export class Conversation extends Store {
   /** Have a browser, or none while the owner has turned it off. */
   hasBrowser(is: boolean) {
     const { views } = this.desk;
-    const has = is && !this.isChat;
-    if (!views || has === !!this.browser) return;
-    if (has) {
+    if (!views || is === !!this.browser) return;
+    if (is) {
       this.browser = new Browser(around(this, (isUrgent) => this.showsBrowser(isUrgent)), views, () => this.server);
       if (this.handle && this.stage.is === "open") this.browser.offer(this.handle);
       void this.browser.recalls();
@@ -1822,6 +1813,16 @@ export class Conversation extends Store {
   merge: Servo.AutoMergeStatus | null = null;
   get repository(): Pulls {
     return this.desk.pullsOf(this.root);
+  }
+  /** Those of the repository `name`, its own first. */
+  pullsIn(name: string): Pulls | null {
+    const own = this.repository;
+    return own.isShown && own.name?.toLowerCase() === name.toLowerCase() ? own : this.desk.pullsIn(name);
+  }
+  /** Show one of its repository in the panel. */
+  showsPull(number: number) {
+    this.pulls.show(number);
+    this.showPanel(true, "Pull requests");
   }
   /** The name that GitHub knows the owner by. */
   get me() {

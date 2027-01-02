@@ -1427,7 +1427,6 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `reflection` | servo-agent-plugin-reflection | Reads finished sessions again in the background and changes memories by them, `/reflect`, `/reflect here`, and `/reflect setup` ([reflection](reflection.md)) |
 | `workflows` | servo-agent-plugin-workflows | `workflow` command, `/workflows`, `servo workflow`, and the runs of a `WORKFLOW.md` ([workflows](workflows.md)) |
 | `github` | servo-agent-plugin-github | A [name source](#other-contribution-traits) for `#` ([GitHub references](github.md)) |
-| `external` (deferred, `F53`) | servo-agent-plugin-external | Loads subprocess plugins and adapts them to the traits above |
 
 ### `job` command
 
@@ -1651,10 +1650,14 @@ resume take it too, and so do `servo web` and `servo rpc` for the sessions that 
   of Servo's is encoded and sent by Servo, and the program only says where to and with which headers. Servo hands the program the key and the
   address of that entry and of no other. An entry with such an `api` needs neither. A `keep` on a piece of an answer goes back to the program with that piece.
 - **A config can name the `api` of an installed plugin that did not start.** Only a request to that provider fails then. An `api` that nothing installed and nothing loaded has stays an error.
+- **A sandbox from outside** is a `sandbox.mode`, which cannot be one of Servo's. The program opens one before the first command of a session or an agent, and answers
+  with a command line that leads into it. Servo starts that for each command, in a process group of its own, so neither the output nor the exit code goes through the
+  plugin. Sessions and agents that ask for the same share one, and it is closed once no executor and no command uses it.
+  - It counts as no sandbox: its posture is not `sandboxed`, so permissions, read-only sessions, and what an unattended run may do are as with `none`. Nobody checks what the plugin keeps from a command.
+  - The program that leads into it runs outside. Servo looks for it where no command can write, and gives it the variables as Servo has them: another value, which a command can have set for the next, goes on its command line.
+  - Nothing runs when it cannot be opened. A config can name the mode of an installed plugin that did not start, so that it can be read and changed, and no session opens with it then.
 
 `servo plugin new` makes the folder of one, and `servo plugin check` starts one and compares what it adds with what its `package.json` says.
-
-Not there yet: sandboxes from outside (`F53`).
 
 ## Crate features
 

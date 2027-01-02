@@ -4,8 +4,8 @@ use std::sync::Mutex;
 use serde_json::json;
 use servo_agent_plugin_sdk::protocol::SessionId;
 use servo_agent_plugin_sdk::protocol::connection::{
-    CallCanvas, CanvasData, CanvasDrawn, Canvases, DrawCanvas, KeepForCanvas, LookAtCanvas,
-    ReadCanvas,
+    CallCanvas, CanvasData, CanvasDrawn, Canvases, DrawCanvas, KeepDrawing, KeepForCanvas,
+    LookAtCanvas, ReadCanvas, SetCanvasIcon,
 };
 use servo_agent_plugin_sdk::{
     Canvas, CanvasAction, CanvasLink, CanvasOpened, CanvasSurface, ChildSpec, FileHost, SessionOps,
@@ -117,6 +117,7 @@ impl Canvas for Board {
     fn spec(&self) -> CanvasSpec {
         CanvasSpec::new("board", "Board")
             .with_about("Counts".to_owned())
+            .with_icon(Some("rocket".to_owned()))
             .with_actions(vec![
                 CanvasAction::new("add", "Add to it").with_input(number()),
                 CanvasAction::new("get", "Read it").with_reads(true),
@@ -278,6 +279,84 @@ async fn a_page_is_saved_and_then_shown_with_what_it_says() {
     let out = it.done("show out/Costs.html --title=Again").await;
     assert!(out.starts_with("Saved as \"costs\"."), "{out}");
     assert_eq!(it.done("ls").await, "costs  open  Again, version 2\n");
+}
+
+#[tokio::test]
+async fn a_page_has_a_copy_of_the_styles_unless_it_is_plain() {
+    let it = Setup::new();
+    it.file("a.html", "<p>a");
+    let page = async |name: &str| {
+        let asked = ReadCanvas::new(name);
+        it.command.0.read(&it.session.ctx, asked).await.unwrap()
+    };
+    it.done("show a.html").await;
+    assert_eq!(page("a").await.styles.as_deref(), Some(styles()));
+    assert_eq!(page("a").await.html, "<p>a");
+    assert_eq!(it.done("style a").await, it.done("style").await);
+    // Later ones change nothing for it.
+    let kept = it.temp.path().join("session/plugins/canvas/a/servo.css");
+    std::fs::write(&kept, "old").unwrap();
+    it.done("show a.html").await;
+    assert_eq!(page("a").await.styles.as_deref(), Some("old"));
+    it.done("show a.html --plain").await;
+    assert_eq!(page("a").await.styles, None);
+    it.done("show a.html --plain --name b").await;
+    assert!(it.refused("style b").await.contains("no styles"));
+    assert!(it.refused("style c").await.contains("no canvas c"));
+    // The model does not read them as part of the page.
+    assert!(it.done("read a").await.ends_with("last:\n<p>a\n"));
+}
+
+#[tokio::test]
+async fn an_icon_is_the_models_until_the_owner_chooses_one() {
+    let it = Setup::new();
+    it.link.offer("board", vec![Arc::new(Board)]);
+    it.file("a.html", "<p>a");
+    let icon = |name: &str| {
+        let all = it.command.0.list(&it.session.ctx).unwrap().canvases;
+        let found = all.into_iter().find(|it| it.name == name).unwrap();
+        (found.icon, found.has_own_icon)
+    };
+    let sets = |name: &str, icon: Option<&str>| {
+        let asked = SetCanvasIcon::new(name, icon.map(str::to_owned));
+        it.command.0.set_icon(&it.session.ctx, asked)
+    };
+    let some = |icon: &str, is_own| (Some(icon.to_owned()), is_own);
+    it.done("show a.html").await;
+    assert_eq!(icon("a"), (None, false));
+    it.done("show a.html --icon chart-line").await;
+    it.done("show a.html").await;
+    assert_eq!(icon("a"), some("chart-line", false));
+    sets("a", Some("star")).unwrap();
+    it.done("show a.html --icon table").await;
+    assert_eq!(icon("a"), some("star", true));
+    sets("a", None).unwrap();
+    assert_eq!(icon("a"), some("table", false));
+    assert_eq!(icon("board"), some("rocket", false));
+    it.done("open board").await;
+    assert_eq!(icon("board"), some("rocket", false));
+    for (name, icon) in [("none", Some("star")), ("a", Some("../x"))] {
+        sets(name, icon).unwrap_err();
+    }
+    let (code, _, err) = it.run("show a.html --icon No!").await;
+    assert_eq!((code, err.contains("chart-line")), (2, true), "{err}");
+}
+
+#[tokio::test]
+async fn diagrams_come_back_with_the_page() {
+    let it = Setup::new();
+    it.file("a.html", "<p>a");
+    it.done("show a.html").await;
+    let hub = &it.command.0;
+    let keep = |name: &str| {
+        let kept = KeepDrawing::new(name, "pie", "<svg/>");
+        hub.keep_drawing(&it.session.ctx, kept)
+    };
+    keep("a").unwrap();
+    assert!(keep("b").unwrap_err().message().contains("no canvas b"));
+    it.done("show a.html").await;
+    let page = hub.read(&it.session.ctx, ReadCanvas::new("a")).await;
+    assert_eq!(page.unwrap().drawings["pie"], "<svg/>");
 }
 
 #[tokio::test]

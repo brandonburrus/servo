@@ -22,7 +22,7 @@ import { Icon, Ui } from "./icons";
 import { Lines } from "./Lines";
 import { Grow } from "./Parts";
 import { PickedBar } from "./PickedBar";
-import { Description, Labels, MergeRow, PullButton, Reviewers, WhyFailed } from "./PullEdit";
+import { Description, Labels, MergeRow, PullButton, Reviewers, StateChip, WhyFailed } from "./PullEdit";
 import { Face, FacesOf, Notes, PullIcon, Said, Stands, ThreadCard, When, AskToFix, askAbout, checkCount, nameOf } from "./PullParts";
 import { OpenLink } from "./Rich";
 import { IN_IT, type Mark, Tree, layAt, useSide, useTree } from "./Tree";
@@ -196,7 +196,7 @@ function One({ at, place, host, all, own, number, isWide }: { at: Conversation; 
       </div>
       <Stale problem={page.problem} readAt={page.readAt} again={() => all.read(number, true)} />
       <div key={part} className={`scroll prd ${isFiles ? "slim" : ""}`}>
-        {known && <Head known={known} summary={summary} pull={pull} me={me} isMerging={!!at.mergeOf(number)?.on} />}
+        {known && <Head all={all} known={known} summary={summary} pull={pull} me={me} isMerging={!!at.mergeOf(number)?.on} />}
         {shown && <Parts {...shown} part={part} />}
         {shown && part === "overview" && <Overview {...shown} />}
         {shown && part === "artifacts" && <Artifacts {...shown} />}
@@ -210,8 +210,7 @@ function One({ at, place, host, all, own, number, isWide }: { at: Conversation; 
   );
 }
 
-function Head({ known, summary, pull, me, isMerging }: { known: PullMark; summary: Servo.OpenPull | null; pull: Servo.Pull | null; me: string | null; isMerging: boolean }) {
-  const { icon, color, name } = lookOf(known.state, isMerging);
+function Head({ all, known, summary, pull, me, isMerging }: { all: Repository; known: PullMark; summary: Servo.OpenPull | null; pull: Servo.Pull | null; me: string | null; isMerging: boolean }) {
   const who = summary?.author ? named(summary.author, me) : null;
   const commits = pull ? plural(pull.commits.length + pull.left_out.commits, "commit") : null;
   const wants = known.state === "merged" ? "merged" : known.state === "closed" ? "wanted to merge" : who === "you" ? "want to merge" : "wants to merge";
@@ -220,7 +219,7 @@ function Head({ known, summary, pull, me, isMerging }: { known: PullMark; summar
     <header>
       <h2 className="prt">{spelled(known.title)} <span style={{ color: "var(--dim)", fontWeight: 400 }}>#{known.number}</span></h2>
       <div className="prm">
-        <span className="pst" style={{ "--c": color } as React.CSSProperties}><Ui of={icon} size={14} />{name.split(",")[0]}</span>
+        <StateChip all={all} number={known.number} state={known.state} isMerging={isMerging} />
         {summary && (
           <span className="pmw">
             <b>{by === "you" ? "You" : (by ?? "Somebody")}</b> {wants} {commits ?? "its commits"} into <code className="brn">{spelled(summary.base)}</code> from <code className="brn">{spelled(summary.fork ? `${summary.fork}:${summary.branch}` : summary.branch)}</code>

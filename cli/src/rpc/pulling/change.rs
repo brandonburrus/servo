@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use servo_agent_core::RedactionBoundary;
 use servo_agent_plugin_sdk::protocol::rpc::{
-    ChangePull, CheckLog, NewPullText, NoPulls, PullChoices, ReadCheckLog, RerunCheck,
+    ChangePull, CheckLog, NewPullText, NoPulls, PullChoices, PullState, ReadCheckLog, RerunCheck,
 };
 use servo_agent_plugin_sdk::{
     ErrorCode, GitHubMethod, GitHubProblem, GitHubReader, GitHubRefusal, GitHubRepository,
@@ -30,9 +30,13 @@ const LOG_MOST: usize = 256 * 1024;
 const REASON_MOST: usize = 300;
 
 #[derive(Deserialize)]
-struct Body {
+struct There {
     node_id: String,
     body: Option<String>,
+    state: String,
+    draft: Option<bool>,
+    #[serde(default)]
+    merged: bool,
 }
 
 #[derive(Deserialize)]
@@ -212,6 +216,57 @@ async fn change(
     }
 }
 
+/// Make a pull request a draft, open, or closed. What it is already takes no request, so that
+/// the same can be asked again after a part of it was refused.
+async fn change_state(
+    writer: &dyn GitHubWriter,
+    hide: &RedactionBoundary,
+    number: u64,
+    there: &There,
+    to: PullState,
+    done: &mut Done,
+) -> Result<()> {
+    let refused = |refusal: GitHubRefusal| refused(&refusal, hide);
+    let invalid = |says: &str, hint: &str| Err(RpcError::of(ErrorCode::Invalid, says, hint));
+    if there.merged {
+        return invalid("It is merged already", "look at it again");
+    }
+    let opens = match to {
+        PullState::Draft | PullState::Open => true,
+        PullState::Closed => false,
+        _ => return invalid("No such state", "use draft, open, or closed"),
+    };
+    if opens != (there.state == "open") {
+        let (state, what) = match opens {
+            true => ("open", "it is open again"),
+            false => ("closed", "it is closed"),
+        };
+        let path = format!("pulls/{number}");
+        let sent = writer.send(GitHubMethod::Patch, &path, json!({ "state": state }));
+        sent.await.map_err(refused)?;
+        done.note(what);
+    }
+    let is_draft = to == PullState::Draft;
+    if opens && is_draft != (there.draft == Some(true)) {
+        let (mutation, what) = match is_draft {
+            true => (
+                "mutation($id: ID!) { convertPullRequestToDraft(input: \
+                 { pullRequestId: $id }) { pullRequest { id } } }",
+                "it is a draft",
+            ),
+            false => (
+                "mutation($id: ID!) { markPullRequestReadyForReview(input: \
+                 { pullRequestId: $id }) { pullRequest { id } } }",
+                "it is ready for review",
+            ),
+        };
+        let sent = writer.mutate(mutation, json!({ "id": there.node_id }));
+        sent.await.map_err(refused)?;
+        done.note(what);
+    }
+    Ok(())
+}
+
 /// Make each change with a request of its own, and note in `done` those that are made.
 async fn change_each(
     reader: &dyn GitHubReader,
@@ -222,10 +277,10 @@ async fn change_each(
 ) -> Result<()> {
     let number = asked.number;
     let refused = |refusal: GitHubRefusal| refused(&refusal, hide);
-    if asked.text.is_some() || asked.ready {
+    if asked.text.is_some() || asked.state.is_some() {
         let there = reader.get(&format!("pulls/{number}")).await;
         let there = there.and_then(|there| {
-            serde_json::from_value::<Body>(there).map_err(|_| GitHubProblem::Unreadable)
+            serde_json::from_value::<There>(there).map_err(|_| GitHubProblem::Unreadable)
         });
         let there = there.map_err(|problem| failed(&problem))?;
         let body = there.body.as_deref().unwrap_or_default();
@@ -238,12 +293,8 @@ async fn change_each(
             sent.await.map_err(refused)?;
             done.note("the description is saved");
         }
-        if asked.ready {
-            let ready = "mutation($id: ID!) { markPullRequestReadyForReview(input: \
-                         { pullRequestId: $id }) { pullRequest { id } } }";
-            let sent = writer.mutate(ready, json!({ "id": there.node_id }));
-            sent.await.map_err(refused)?;
-            done.note("it is ready for review");
+        if let Some(state) = asked.state {
+            change_state(writer, hide, number, &there, state, done).await?;
         }
     }
     let labels = format!("issues/{number}/labels");

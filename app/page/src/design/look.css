@@ -32,9 +32,10 @@
 .sv :is(svg[viewBox$=" 16 16"][width="16"],svg[viewBox$=" 16 16"][width="16"] *):not(.fbox *,.tabs *){stroke-width:1.5}
 .sv :is(svg[viewBox$=" 16 16"][width="17"],svg[viewBox$=" 16 16"][width="17"] *):not(.fbox *,.tabs *){stroke-width:1.41}
 .sv :is(svg[viewBox$=" 16 16"][width="18"],svg[viewBox$=" 16 16"][width="18"] *):not(.fbox *,.tabs *){stroke-width:1.33}
-.sv .sig>svg{width:16px;height:16px;stroke-width:1.5}
 /* Those of the projects in the sidebar have color and many details, so their line is thinner. */
 .sv .wsh:not(.chh) .wfo .a :is(svg,svg *){stroke-width:1.25}
+/* So is that of the icons in the conversation, for work and for what Servo says of it. They are 14 points wide and stand in the middle of their room. */
+.sv :is(.sig,.plm) :is(svg[width],svg[width] *):not(.chev *){stroke-width:1.43}.plm>svg{width:14px;height:14px;margin:0 .5px}
 
 /* Corners: what is a row has 10. */
 .sv :is(.wsh,.row,.nd,.opt,.at-nav,.pg,.stp){border-radius:10px!important}
@@ -46,7 +47,7 @@
 .step{display:flex;flex-direction:column}.fold{display:flex;align-items:flex-start;gap:8px;width:100%;text-align:left;font-size:13px!important;line-height:20px!important;color:var(--dim)!important}
 .wk{min-width:0;overflow-wrap:anywhere}.wks{display:flex;flex-wrap:wrap;gap:4px 16px;flex:0 1 auto;min-width:0}.wp{display:flex;gap:8px;min-width:0}.wks:has(+.cmd){flex:none;max-width:100%}.fold>.cmd,.now .cmd{flex:0 1000 auto;min-width:0;line-height:20px;opacity:.86}.fold.bad .wp{color:var(--bad)}
 .fold .chev{display:inline-flex;height:20px;align-items:center;vertical-align:top}.wk>.chev{margin-left:6px}.fold>.chev{margin-left:-2px}.fold .t{margin-left:auto;padding-left:16px}
-.sig{position:relative;flex:none;width:16px;height:20px}.sig>svg{position:absolute;top:2px;left:0;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
+.sig{position:relative;flex:none;width:16px;height:20px}.sig>svg{position:absolute;top:3px;left:1px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
 /* Finished work that is open: a line comes down from its icon, and each step has a row whose icon turns into its arrow. */
 .sin{position:relative;padding:6px 0 2px 24px}.sin::before{content:"";position:absolute;left:7.5px;top:4px;bottom:0;width:1px;background:color-mix(in srgb,var(--ink) 15%,transparent)}.sin.kids{padding-block:4px 0}.in1+.grow .sin{padding-block:2px 0;margin-bottom:8px}
 .in1{padding-block:5px!important}.in1[aria-expanded]:is(:hover,[aria-expanded=true]):not(.bad) .wk{color:var(--ink)}

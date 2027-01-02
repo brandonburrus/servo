@@ -3,6 +3,7 @@ import { Palette as Model } from "../model/palette";
 import type { Place } from "../model/place";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
+import { CallIcon } from "./CallIcon";
 import { ComingRows } from "./Coming";
 import { FileIcon } from "./FileIcon";
 import { Icon, SpaceIcon, Ui } from "./icons";
@@ -13,6 +14,7 @@ const LABEL = "Search sessions, files, commands and settings";
 export function Palette({ place, acts, close }: { place: Place; acts: Record<string, () => void>; close: () => void }) {
   const { desk } = place;
   useStore(desk);
+  useStore(desk.manage);
   const [palette, setPalette] = useState<Model | null>(null);
   useEffect(() => {
     const it = new Model(place, acts);
@@ -77,6 +79,7 @@ function Field({ palette, close, place }: { palette: Model; close: () => void; p
                 <span className="cut" style={{ flex: "0 1 auto", maxWidth: "60%" }}>{spelled(it.name)}</span>
                 <span className="cut" style={{ flex: 1, textAlign: "left", color: "var(--dim)" }}>{spelled(it.note)}</span>
                 <span style={{ color: "var(--dim)", fontSize: 12 }}>{it.end}</span>
+                {it.call && <CallIcon of={it.call} />}
               </button>
             </div>
           ))}

@@ -2,17 +2,17 @@ import type * as Servo from "servo-protocol";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import type { MergeOptions as Options } from "../model/merging";
-import { type Person, type PullMark, type Pulls, isPending, lookOf } from "../model/pulls";
+import { type Person, type PullMark, type Pulls, TURNS, type Turned, isPending, lookOf } from "../model/pulls";
 import { spelled } from "../model/seen";
 import { Problem } from "../model/server";
 import { useStore } from "../model/store";
 import { useBelow } from "./below";
-import { Bar, ComingRows, ComingText } from "./Coming";
+import { Awaited, Bar, Coming, ComingRows, ComingText } from "./Coming";
 import { Dialog } from "./Dialog";
 import type icons from "../design/ui.json";
 import { Icon, Ui } from "./icons";
 import { Grow } from "./Parts";
-import { Face, Said, Stands, nameOf } from "./PullParts";
+import { Face, PullIcon, Said, Stands, nameOf } from "./PullParts";
 import { Segments } from "./Segments";
 import { isCommand, keyed } from "../model/system";
 
@@ -393,7 +393,7 @@ export function PullOptions({ at, pull, close, style, under }: { at: Conversatio
         {pull ? (
           isDraft && (
             <>
-              <button type="button" className="opt" disabled={ready.isBusy} onClick={() => void ready.run(() => at.repository.change(number, { ready: true }))}><Ui of="eye" size={15} color="var(--dim)" />Mark as ready for review</button>
+              <button type="button" className="opt" disabled={ready.isBusy} onClick={() => void ready.run(() => at.repository.turn(number, "open"))}><Ui of="eye" size={15} color="var(--dim)" />Mark as ready for review</button>
               <Why of={ready.problem} />
             </>
           )
@@ -420,6 +420,94 @@ export function PullOptions({ at, pull, close, style, under }: { at: Conversatio
   );
 }
 
+const TURNING: Record<Turned, string> = { draft: "Making it a draft", open: "Opening", closed: "Closing" };
+
+/** The state of a pull request. Until it is merged, its menu makes it a draft, open, or closed. */
+export function StateChip({ all, number, state, isMerging }: { all: Pulls; number: number; state: Servo.PullState; isMerging: boolean }) {
+  const [isOpen, setOpen] = useState(false);
+  const [to, setTo] = useState<Turned | null>(null);
+  const turning = useDoing();
+  const { icon, color, name } = lookOf(state, isMerging);
+  const style = { "--c": color } as React.CSSProperties;
+  const own = <><Ui of={icon} size={14} />{name.split(",")[0]}</>;
+  if (!TURNS.some((it) => it === state)) return <span className="pst" style={style}>{own}</span>;
+  const turn = (it: Turned) => {
+    setOpen(false);
+    if (it === state) return;
+    setTo(it);
+    void turning.run(() => all.turn(number, it)).finally(() => setTo(null));
+  };
+  return (
+    <>
+      <span className="psh">
+        <button type="button" className="pst" style={style} aria-label={`${name.split(",")[0]}, change the state`} title="Change the state" aria-expanded={isOpen} disabled={!!to} onClick={() => setOpen(!isOpen)}>
+          {to ? <><Ui of={icon} size={14} /><Awaited>{TURNING[to]}</Awaited></> : <>{own}<Icon of="DOWN" /></>}
+        </button>
+        {isOpen && (
+          <Pop name="State of the pull request" close={() => setOpen(false)} className="tr" style={{ top: "calc(100% + 6px)", left: 0, width: 168 }}>
+            {TURNS.map((it) => {
+              const look = lookOf(it);
+              return (
+                <button key={it} type="button" className="opt" aria-pressed={it === state} onClick={() => turn(it)}>
+                  <Ui of={look.icon} size={14} color={look.color} /><span style={{ flex: 1 }}>{look.name}</span>{it === state && <Icon of="TICK" />}
+                </button>
+              );
+            })}
+          </Pop>
+        )}
+      </span>
+      <Why of={turning.problem} />
+    </>
+  );
+}
+
+/** In the menu of the branch: the session's pull request with its Auto-Merge, or creating one, with Auto-Merge or without. */
+export function PullRows({ at, here, isSeeking, close }: { at: Conversation; here: PullMark | null; isSeeking: boolean; close: () => void }) {
+  const own = usePullHere(at);
+  const it = useStore(at.merging);
+  const pull = own?.pull ?? here;
+  // Of a branch that has an open one, whoever made it, nobody can create another.
+  const offer = own && !own.pull && !(here && isPending(here.state)) ? own : null;
+  const number = pull && isPending(pull.state) && (own?.pull || at.mergeOf(pull.number)) ? pull.number : undefined;
+  const shows = (one: PullMark) => () => {
+    close();
+    at.showsPull(one.number);
+  };
+  const makes = (isOn: boolean) => () => {
+    close();
+    it.put((one) => (one.isOnAtOnce = isOn));
+    void it.make();
+  };
+  const isOn = number !== undefined && it.isOn(number);
+  return (
+    <>
+      {pull && (
+        <button type="button" className="opt" title={spelled(pull.title)} onClick={shows(pull)}>
+          <PullIcon of={pull} isMerging={!!at.mergeOf(pull.number)?.on} size={14} />
+          <span className="cut" style={{ flex: 1 }}>Pull request {pull.number}, {lookOf(pull.state).name.toLowerCase()}</span>
+        </button>
+      )}
+      {number !== undefined && at.merge && (
+        <>
+          <div className="opt pmr">
+            <Ui of="auto-merge" size={14} color={isOn ? "var(--ok)" : "var(--dim)"} />
+            <span style={{ flex: 1 }}>Auto-Merge</span>
+            <Switch name="Auto-Merge" isOn={isOn} isBusy={it.isTurning(number)} flip={() => void it.turn(number, !isOn)} />
+          </div>
+          <Agree at={at} number={number} />
+        </>
+      )}
+      {!pull && !own && isSeeking && <Coming label="Looking for changes">{[72, 150].map((w) => <div key={w} className="opt"><Bar w={14} h={14} r={5} /><Bar w={w} /></div>)}</Coming>}
+      {offer && (offer.isMaking ? <div className="opt" role="status"><Wheel />Creating PR</div> : (
+        <>
+          <button type="button" className="opt" onClick={makes(false)}><Ui of={offer.icon} size={14} color="var(--dim)" />{offer.name}</button>
+          <button type="button" className="opt" onClick={makes(true)}><Ui of="auto-merge" size={14} color="var(--dim)" />{offer.name} with Auto-Merge</button>
+        </>
+      ))}
+    </>
+  );
+}
+
 /** What the menu above the conversation has for the session's pull request: how to create it, or to show the one that is there. */
 export function usePullHere(at: Conversation): { pull: PullMark | null; isMaking: boolean; name: string; icon: keyof typeof icons; go: () => void } | null {
   useStore(at);
@@ -429,10 +517,7 @@ export function usePullHere(at: Conversation): { pull: PullMark | null; isMaking
   if (!at.repository.isShown || at.isNew || at.inside || (!pull && !(at.branch && (it.hasWork || it.isMaking)))) return null;
   return pull ? {
     pull, isMaking: false, name: `Show pull request #${pull.number}`, icon: lookOf(pull.state).icon,
-    go: () => {
-      at.pulls.show(pull.number);
-      at.showPanel(true, "Pull requests");
-    },
+    go: () => at.showsPull(pull.number),
   } : { pull, isMaking: it.isMaking, name: nameFor(it.isDraft), icon: iconFor(it.isDraft), go: () => void it.make() };
 }
 

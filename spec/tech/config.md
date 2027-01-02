@@ -431,9 +431,9 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
 - **Plugins and built-ins are top-level entries.** Each entry is keyed by plugin id
   directly at the root: `jobs`, `secrets`, `mcp`, `budgeting`, `context`, `compaction`, `worktree`, `checkpoints`, `hooks`,
   or `context_files`. There is no `plugin`/`plugins` wrapper and
-  no `external` marker; `command` and `args` are kept for
-  external plugins (`F53`, deferred), and an
-  entry setting either field is rejected with a hint to remove it. Core
+  no `external` marker. An entry with `command` or `args` is rejected with a hint
+  to remove it, since a
+  [plugin that is a program](plugin-system.md#plugins-that-are-programs) is installed and not written here. Core
   validates and strips `disabled` and `hook_timeout_s` before the plugin reads its
   settings; the plugin validates the rest. A plugin id that collides with a current,
   planned, or legacy core root is rejected (the documented `tui` and `sandbox`
@@ -1010,8 +1010,7 @@ Future domains, owned by existing roadmap slices, are:
   both are loaded, `AGENTS.md` first and the workspace root's files after them,
   the project's files win where they differ,
   neither replaced by `context_files.files`, and no context file read outside the
-  workspace but these two. External plugins declared directly with `command` and
-  `args` (`F53`, deferred; both are rejected).
+  workspace but these two.
 - **Agent Plugins** (`F183`): the user-only `packages.auto_update` (default `false`), `packages.min_age_days` (default 7, at most 365), and
   `packages.overrides.<package>`, with both of these, `disabled`, and `env`
   ([Agent Plugins](agent-plugins.md#updates)).
