@@ -42,6 +42,8 @@ pub(crate) const HOOK_RUNS: &str = "The command runs once when the model is done
      turn is not changed by it.";
 pub(crate) const HOOK_MAY_CHANGE: &str = "The project decides what the command does. A later change \
      to the project can change that, and Servo does not ask again.";
+pub(crate) const LINE_STAYS: &str = "A model can forget a line, and a hook runs each time. The \
+     line stays where it is.";
 pub(crate) const FIRST_RULE: &str = "This is the first rule for commands here. Servo then also asks \
      about a command line that it cannot read.";
 
@@ -750,20 +752,29 @@ impl Look {
         if let Does::Hook { .. } = &suggestion.does {
             parts.push(PagePart::text(HOOK_RUNS));
             parts.push(PagePart::note(HOOK_MAY_CHANGE));
+            if waits && matches!(&suggestion.does, Does::Hook { from: Some(_), .. }) {
+                parts.push(PagePart::note(LINE_STAYS));
+            }
         }
         if let Some(before) = &suggestion.before {
             parts.push(PagePart::note("Written by the model in a review."));
             parts.push(PagePart::heading("It said before"));
             parts.push(PagePart::text(self.says(&suggest::said_before(before))));
         }
-        if let Does::Remove { because, .. } = &suggestion.does {
-            let (why, other) = because.in_words();
+        if let Some((why, other)) = suggestion.does.why() {
             parts.push(PagePart::heading("Why"));
             parts.push(PagePart::text(self.says(&why)));
             if let Some(other) = other {
                 parts.push(PagePart::text(self.says(&format!("\"{other}\""))));
             }
-            if waits && matches!(because, Because::Against(_)) {
+            let against = matches!(
+                &suggestion.does,
+                Does::Remove {
+                    because: Because::Against(_),
+                    ..
+                }
+            );
+            if waits && against {
                 parts.push(PagePart::note(
                     "Only one of the two can hold. If it is this one, decline.",
                 ));

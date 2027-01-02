@@ -485,6 +485,7 @@ async fn the_command_of_a_hook_is_the_users_to_say() {
     kept.change_suggestions("/work/shop", |there| {
         there[0].does = Does::Hook {
             command: "task fmt".to_owned(),
+            from: None,
         };
     })
     .await

@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use servo_agent_plugin_sdk::{Error, PluginConfig, Result};
 
-use crate::suggest::Suggestion;
+use crate::suggest::{Does, Suggestion};
 
 /// The most minutes between two looks, which is a day.
 const MOST_MINUTES: u64 = 24 * 60;
@@ -129,6 +129,9 @@ impl Settings {
             Change::Outside => has.servers,
             _ => true,
         };
+        // A rule of the instructions led to it.
+        let from_files = matches!(one.does, Does::Hook { from: Some(_), .. });
+        let can = can && (!from_files || self.changes.contains(&Change::ContextFiles));
         can && self.changes.contains(&kind) && !one.is_old()
     }
 

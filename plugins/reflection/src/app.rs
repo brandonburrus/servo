@@ -20,7 +20,7 @@ use crate::accept::CHANGED;
 use crate::branch::{Made, Opened};
 use crate::config::ProjectConfig;
 use crate::kept::{Did, Kept, Pass, Shown};
-use crate::page::{self, FIRST_RULE, HOOK_MAY_CHANGE, HOOK_RUNS, Stands};
+use crate::page::{self, FIRST_RULE, HOOK_MAY_CHANGE, HOOK_RUNS, LINE_STAYS, Stands};
 use crate::pass::{Hub, Reflection};
 use crate::review::About;
 use crate::settings::Settings;
@@ -645,6 +645,9 @@ fn notes(found: &Found, draft: &Draft) -> Vec<String> {
         if let Does::Hook { .. } = &one.does {
             notes.extend([HOOK_RUNS, HOOK_MAY_CHANGE]);
         }
+        if let Does::Hook { from: Some(_), .. } = &one.does {
+            notes.push(LINE_STAYS);
+        }
         if let Does::Agent(helper) = &one.does {
             notes.push(match helper.read_only {
                 true => "This agent changes no files.",
@@ -662,8 +665,7 @@ fn notes(found: &Found, draft: &Draft) -> Vec<String> {
 fn evidence(found: &Found) -> Vec<SuggestionEvidence> {
     let (one, mut all) = (&found.suggestion, Vec::new());
     let part = SuggestionEvidence::new;
-    if let Does::Remove { because, .. } = &one.does {
-        let (why, other) = because.in_words();
+    if let Some((why, other)) = one.does.why() {
         let quotes = other.map(str::to_owned).into_iter().collect();
         all.push(part("Why").with_note(Some(why)).with_quotes(quotes));
     }

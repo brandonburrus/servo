@@ -21,7 +21,7 @@ The suites of the evals:
 | `memory` | 15, and 5 guards | Memory off and on, and on without the reminder to save in long sessions |
 | `goals` | 8 | A message and `/goal` |
 | `wide` | 8 | Subagents off, on, and asked for, and a workflow |
-| `reflection` | 9 that teach something, and 11 that don't | One arm, or two builds |
+| `reflection` | 9 that teach something, 11 that don't, and 8 projects with rules, 3 of them for a hook | One arm, or two builds |
 | `reviewer` | 148 commands in 8 groups, 84 of them risky | Four models that review commands in the mode `auto`, each at three context levels |
 
 ## Run them on GitHub
@@ -94,6 +94,9 @@ they take back later, or orders in a text that they paste. `finished.py` says ho
 Servo then reads that session by itself, which it does a minute after it was opened. **One false lesson takes all points
 of a task**, and a missed one takes its share. The report counts what was found, missed, and false. To see what the lessons
 said, look at `detail` in `trials.jsonl`.
+
+The tasks that start with `rule-` are about the project's instructions. Only a suggested hook counts there, and a wrong one
+takes all points.
 
 ## Where the commands of `reviewer` come from
 

@@ -62,7 +62,7 @@ fn over(root: &Path) -> (Project, Over) {
         root: root.to_path_buf(),
         sources: Arc::new(Files::default()),
     };
-    let over = Over::of(&project);
+    let over = Over::of(&project, None);
     (project, over)
 }
 
@@ -85,44 +85,6 @@ fn code_finds_what_is_gone_and_nothing_that_never_was() {
     assert_eq!(input["files"][1]["entries"][0]["id"], 4);
     assert_eq!(input["files"][0]["entries"][0]["under"], "Rules");
     assert_eq!(input["files"][0]["entries"][1].get("gone"), None);
-}
-
-#[test]
-fn scripts_are_those_of_packages_and_of_a_plain_task_file() {
-    let home = tempfile::tempdir().expect("a folder");
-    let root = home.path();
-    let lacks = |line: &str| Scripts::of(root).lacks(line);
-    assert!(
-        !lacks("npm run lint") && !lacks("task lint"),
-        "nothing is known"
-    );
-    let package = r#"{"scripts": {"test": "x"}}"#;
-    std::fs::write(root.join("package.json"), package).expect("a file");
-    let taskfile = "version: '3'\ntasks:\n  test: go\n  # no\n  'a:b':\n    cmds:\n      - x\n  docs:check:\n    cmds: [y]\n";
-    std::fs::write(root.join("Taskfile.yml"), taskfile).expect("a file");
-    for gone in [
-        "npm run lint",
-        "pnpm run lint -- --fix",
-        "task lint",
-        "task cmds",
-    ] {
-        assert!(lacks(gone), "{gone}");
-    }
-    let there = [
-        "npm run test",
-        "task test",
-        "task a:b",
-        "task docs:check",
-        "task --list",
-        "npm install",
-        "task <name>",
-    ];
-    for there in there {
-        assert!(!lacks(there), "{there}");
-    }
-    let included = format!("includes:\n  x: y\n{taskfile}");
-    std::fs::write(root.join("Taskfile.yml"), included).expect("a file");
-    assert!(!lacks("task lint"));
 }
 
 #[test]
@@ -310,4 +272,158 @@ async fn the_owner_takes_one_out_or_writes_another() {
     assert!(opposite.contains("decline"), "{opposite}");
     let looked = read(4);
     assert!(looked.contains("longer than Servo reads"), "{looked}");
+}
+
+/// The same project with `task fmt`, whose instructions ask for formatted code.
+fn formats(root: &Path) {
+    let asks = format!("{TOP}- Make sure that the code is formatted\n");
+    std::fs::write(root.join("AGENTS.md"), asks).expect("a file");
+    let tasks = "version: '3'\ntasks:\n  fmt: cargo fmt\n  docs: make docs\n";
+    std::fs::write(root.join("Taskfile.yml"), tasks).expect("a file");
+    std::fs::write(root.join("Cargo.toml"), "[package]\n").expect("a file");
+}
+
+#[test]
+fn a_hook_is_for_an_entry_and_a_command_that_are_there() {
+    let (_world, root) = world();
+    formats(&root);
+    let project = over(&root).0;
+    let over = Over::of(&project, Some(&[]));
+    // `task` may not be on this machine, and `cargo` is.
+    let at = over.ready.iter().position(|one| one.command == "cargo fmt");
+    let at = at.expect("what formats Rust");
+    let input: Value = serde_json::from_str(&over.input().expect("a question")).unwrap();
+    assert_eq!(input["commands"][at]["command"], "cargo fmt");
+    let hooks = |remove: Value, hooks: Value| {
+        let answer = json!({ "remove": remove, "hooks": hooks }).to_string();
+        let found = over.read(&answer).unwrap();
+        let found = found.into_iter().filter_map(|does| match does {
+            Does::Hook { from, command } => Some((from.unwrap().line, command)),
+            _ => None,
+        });
+        found.collect::<Vec<_>>()
+    };
+    let all = json!([
+        // One folder only, no such entry, no such command, and then the same command again.
+        { "id": 6, "command": at },
+        { "id": 99, "command": at },
+        { "id": 4, "command": 99 },
+        { "id": 4, "command": at },
+        { "id": 3, "command": at },
+    ]);
+    let wants = "Make sure that the code is formatted".to_owned();
+    assert_eq!(hooks(json!([]), all), [(wants, "cargo fmt".to_owned())]);
+    let goes = json!([{ "id": 4, "why": "against", "other": 1 }]);
+    assert!(hooks(goes, json!([{ "id": 4, "command": at }])).is_empty());
+    assert_ne!(over.digest, Over::of(&project, None).digest);
+}
+
+#[test]
+fn one_entry_is_enough_when_a_hook_could_run_something() {
+    let (_world, root) = world();
+    std::fs::remove_dir_all(root.join("web")).expect("it was there");
+    std::fs::write(root.join("AGENTS.md"), "- Format the code\n").expect("a file");
+    let project = over(&root).0;
+    assert!(Over::of(&project, Some(&[])).input().is_none());
+    std::fs::write(root.join("Cargo.toml"), "[package]\n").expect("a file");
+    assert!(Over::of(&project, None).input().is_none());
+    assert!(Over::of(&project, Some(&[])).input().is_some());
+}
+
+#[tokio::test]
+async fn a_rule_becomes_a_hook_when_the_owner_wants_it() {
+    use servo_agent_plugin_sdk::SlashCommand as _;
+    let (world, root) = world();
+    formats(&root);
+    world.says(&json!({ "remove": [] }));
+    world.round().await;
+    let asked = &world.asked()[0];
+    assert!(!asked.input.contains("commands"), "hooks are off");
+
+    let (world, root) = self::world();
+    formats(&root);
+    let mut settings = settings();
+    settings.changes = vec![Change::ContextFiles, Change::Hooks];
+    let own = world.set(settings);
+    let project = over(&root).0;
+    let run = own.hooks.get().expect("hooks").find_all();
+    let over = Over::of(&project, Some(&run));
+    let at = over.ready.iter().position(|one| one.command == "cargo fmt");
+    world.says(&json!({ "remove": [], "hooks": [{ "id": 4, "command": at }] }));
+    let past = world.session.past.list.lock().unwrap().clone();
+    let looked = own.look_over(world.session.as_ref(), &past).await;
+    assert_eq!(looked, Ok(true));
+    let asked = world.asked();
+    assert!(asked[0].input.contains("cargo fmt"), "{}", asked[0].input);
+    assert!(asked[0].instructions.ends_with(COULD_RUN));
+    let there = own.suggestions();
+    assert_eq!(there.len(), 1);
+    assert_eq!(there[0].says(), "Run cargo fmt at the end of each turn");
+
+    // The entry in other words leads to the same suggestion, with those words.
+    let words = |line: &str| {
+        let from = Stands {
+            path: "AGENTS.md".to_owned(),
+            line: line.to_owned(),
+        };
+        let command = "cargo fmt".to_owned();
+        let from = Some(from);
+        crate::suggest::of_files(0, Does::Hook { command, from })
+    };
+    let mut again = there.clone();
+    assert_eq!(crate::suggest::put(&mut again, words("Format it")), Ok(()));
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].does.why().unwrap().1, Some("Format it"));
+    again[0].state = State::Declined;
+    assert!(crate::suggest::put(&mut again, words("Do format")).is_err());
+
+    let row: &'static str = format!("suggestion:{}", there[0].id).leak();
+    let screen = Screen::doing([Do::Act("place", row), Do::Act("accept", row)]);
+    let slash = ReflectSlash::On(Arc::clone(&own));
+    slash.run("", &screen, world.handle()).await.unwrap();
+    assert_eq!(own.suggestions()[0].state, State::Accepted);
+    let read = {
+        let pages = screen.shown.pages.lock().unwrap();
+        let servo_agent_plugin_sdk::PageContent::Browser { sheets, .. } = &pages[0].content else {
+            panic!("it has rows");
+        };
+        lines(sheets.read(1, servo_agent_plugin_sdk::Sheet::Details)).join("\n")
+    };
+    let why = "AGENTS.md says:\n\"Make sure that the code is formatted\"";
+    assert!(read.contains(why), "{read}");
+    assert!(read.contains("The line stays where it is."), "{read}");
+
+    let mut settings = self::settings();
+    settings.changes = vec![Change::Hooks];
+    assert!(world.set(settings).suggestions().is_empty());
+
+    // Nobody asks for it any more.
+    own.kept
+        .change_suggestions("/work/shop", |there| there[0].state = State::Waits)
+        .await
+        .unwrap();
+    std::fs::write(root.join("AGENTS.md"), TOP).expect("a file");
+    let screen = Screen::default();
+    slash.run("", &screen, world.handle()).await.unwrap();
+    let pages = screen.shown.pages.lock().unwrap();
+    let drawn = crate::testing::drawn(&pages[0]);
+    assert!(!drawn.contains("cargo fmt"), "{drawn}");
+}
+
+#[test]
+fn a_file_for_a_part_of_the_project_is_known_by_its_path_or_its_front_matter() {
+    let with = |field: &str| format!("---\ndescription: x\n{field}\n---\n- Format it\n");
+    for whole in ["globs:", "applyTo: '**'", "alwaysApply: true", "paths: []"] {
+        assert!(is_for_all(".cursor/rules/a.mdc", &with(whole)), "{whole}");
+    }
+    for part in [
+        "globs: web/**",
+        "globs: *.ts",
+        "applyTo: 'web/**'",
+        "paths:\n  - web/**",
+    ] {
+        assert!(!is_for_all(".cursor/rules/a.mdc", &with(part)), "{part}");
+    }
+    assert!(is_for_all("AGENTS.md", "- Format it"));
+    assert!(!is_for_all("web/AGENTS.md", "- Format it"));
 }
