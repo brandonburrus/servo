@@ -1463,7 +1463,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
         let text = error.to_string();
         assert!(text.contains("newer Servo"), "{text}");
         assert!(text.contains("9.9.9"), "{text}");
-        assert!(text.contains("version 18"), "{text}");
+        assert!(text.contains("version 19"), "{text}");
     };
     check(&store.committed(&id).expect_err("committed refuses newer"));
     check(&store.open(&id).expect_err("open refuses newer"));

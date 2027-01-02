@@ -481,19 +481,34 @@ fn a_picture_that_was_dropped_is_not_told_of_after_a_resume() {
     assert_eq!(mock.failures(), Vec::<String>::new());
 }
 
-/// A model that is declared not to take pictures reads why, and nothing is stored.
+/// A model that is declared not to take pictures reads why, and nothing is stored. It hears
+/// that it can show the user one, and can.
 #[test]
 fn a_model_that_cannot_see_reads_why_a_commands_picture_is_not_shown() {
     let scratch = scratch();
     declare(scratch.path(), &json!(["text"]));
-    let mock = Mock::start(vec![runs("hello --picture shot.png"), reply("a pity")]);
+    let mock = Mock::start(vec![
+        runs("hello --picture shot.png"),
+        runs("image view shot.png; image show shot.png"),
+        reply("a pity"),
+    ]);
     let said = fixture(scratch.path(), &mock, &["run", "look at it"]);
     assert!(said.contains("a pity"), "{said}");
     let sent = &mock.requests()[1]["messages"];
     let result = sent[3]["content"].as_str().expect("text");
     assert!(result.contains("image"), "{result}");
     assert!(!result.contains("here it is"), "{result}");
-    assert_eq!(sent.as_array().map(Vec::len), Some(4), "{sent}");
+    assert_eq!(sent.as_array().map(Vec::len), Some(5), "{sent}");
+    let note = sent[4]["content"].as_str().expect("text");
+    assert!(note.contains("`image show <path>`"), "{note}");
+    assert!(!note.contains("image view"), "{note}");
+    let last = mock.requests()[2].to_string();
+    assert!(last.contains("image view: "), "{last}");
+    assert!(
+        last.contains("shot.png: shown to the user, 1 x 1"),
+        "{last}"
+    );
+    assert!(!last.contains("image_url"), "{last}");
 }
 
 /// A file that cannot be sent ends the run before a session exists for it: a
