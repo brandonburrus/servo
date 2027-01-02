@@ -463,13 +463,13 @@ browser's own tests by hand (`S187`) repeat typing in Japanese and VoiceOver.
 
 ## Performance targets
 
-Measured on 2027-01-02 on GitHub's Mac (`macos-26`), which is slower than an owner's. Two are over their target there. No
+Measured on 2027-01-02 on GitHub's Mac (`macos-26`), which is slower than an owner's, and not always equally slow. Three are over their target there. No
 owner's Mac was measured yet.
 
 | What | On GitHub's Mac |
 |---|---|
-| The first tab after the app started | About 1 s |
-| The same when the Mac has read nothing of Chromium yet | 1.6 to 2.0 s. Without reading ahead it was 3.7 to 14.9 s, in 3 starts each |
+| The first tab after the app started | About 1 s in a quick run, 1.3 to 2.3 s in the slowest |
+| The same when the Mac has read nothing of Chromium yet | 1.6 to 2.1 s in a quick run, and 1.5 to 2.4 s in the slowest. Without reading ahead it was 3.7 to 14.9 s in the quick one |
 | A click to its answer | p95 284 ms |
 | `read` of 2,000 buttons | p95 367 ms, over the target. On a Linux machine it was 331 ms, about 290 of it Chromium's own accessibility tree |
 | Added by the proxy | p95 1.0 ms, and 74 ms for the first to a local port, half of them within 43 ms |
