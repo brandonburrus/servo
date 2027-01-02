@@ -320,6 +320,27 @@ test("the large message field, with its menu and its lists", async () => {
   await until("it is small again", () => !document.querySelector(".ppage"));
 });
 
+test("a card under each name in a message", async () => {
+  await open("scene=named&github=servo");
+  const over = async (name: string, says: string, has = "b") => {
+    await page.move({ x: 700, y: 880 });
+    await until("no card is open", () => !document.querySelector(".lkc"));
+    await page.move(await page.run((name) => {
+      const it = [...document.querySelectorAll<HTMLElement>(".me .fm, .me .stk")].find((it) => `${it.innerText} ${it.dataset.says ?? ""} ${it.querySelector<HTMLElement>("[data-says]")?.dataset.says ?? ""}`.includes(name))!;
+      const box = it.getClientRects()[0]!;
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    }, name));
+    await expect.poll(async () => (await texts(`.lkc:has(${has})`))[0] ?? "", { timeout: 5000 }).toContain(says);
+    await isLevel(`the card of ${name}`, true);
+  };
+  await over("ratelimit.rs", "src/ratelimit.rs", ".lkcode");
+  await over("requests.png", "48 KB", "img");
+  await over("398", "One client can take all the workers #398 Open issue");
+  await over("Export invoices", "git push origin csv-export:main Project Billing Branch csv-export", ".cmd");
+  await over("Add Endpoint", "Adds an endpoint with its tests and docs.", "dl");
+  await over("Test Writer", "Writes tests for one module. Use before a refactor.", "dl");
+});
+
 test("the tabs of open files, and the list of all", async () => {
   await open("scene=thought");
   await tab("Files");

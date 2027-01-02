@@ -18,6 +18,8 @@ export interface Ref {
   link: PullLink | null;
   /** The ID of the session. */
   session?: string;
+  /** The issue, as far as it is known. */
+  issue?: { title: string; state: string };
 }
 
 const ADDRESSES = new RegExp(String.raw`(?<![\w(<])${ADDRESS}(?![\w/]|[?#&=-]\w)`, "g");
@@ -39,7 +41,8 @@ function numbered(at: Conversation, label: string, number: number, known: Known 
   const state = mark?.state ?? known?.state;
   const { path, color } = drawingOf(isPull, state, !state);
   const says = !isPull ? "Issue" : state ? lookOf(state as Servo.PullState).name : "Pull request";
-  return mentionOf({ label, path, color, link }, [mark?.title ?? known?.title, says].filter(Boolean).join(", "));
+  const issue = isPull ? {} : { issue: { title: known?.title ?? "", state: state ?? "" } };
+  return mentionOf({ label, path, color, link, ...issue }, [mark?.title ?? known?.title, says].filter(Boolean).join(", "));
 }
 
 /** The session that `it` names, if there is one. */

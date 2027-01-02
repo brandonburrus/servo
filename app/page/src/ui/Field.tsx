@@ -92,6 +92,7 @@ export function Field({ handle, ...props }: FieldProps) {
     return () => {
       view.current = null;
       tips.hide();
+      cards.hide();
       it.destroy();
     };
   }, []);
@@ -122,7 +123,7 @@ export function Field({ handle, ...props }: FieldProps) {
     else it.removeAttribute("aria-controls");
     it.ariaExpanded = list ? "true" : null;
   }, [list]);
-  useEffect(() => () => tips.hide(), []);
+  useEffect(() => () => { tips.hide(); cards.hide(); }, []);
 
   useImperativeHandle(handle, () => ({
     kept: () => ({ state: view.current!.state.toJSON(KEPT) }),
@@ -180,7 +181,7 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
   const begins = (view: EditorView, at: number) => view.plugin(styled)!.begins.find((it) => it.from <= at && it.to >= at);
   const partAt = (view: EditorView, kind: Typed["kind"], at: number) => view.plugin(styled)!.parts.find((it) => it.kind === kind && it.from <= at && it.to >= at);
   const mentionAt = (target: EventTarget | null) => {
-    const node = target instanceof Element ? target.closest(".fm") : null;
+    const node = target instanceof Element ? target.closest(".fm,.stk") : null;
     const said = node && mentions.get(node);
     return said ? { node, mention: said.mention! } : null;
   };
@@ -447,7 +448,10 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
     ]),
     EditorView.updateListener.of((it) => {
       const as = it.transactions.find((one) => one.docChanged)?.annotation(how);
-      if (it.docChanged) tips.hide();
+      if (it.docChanged) {
+        tips.hide();
+        cards.hide();
+      }
       if (as === "told") return;
       const isUndone = it.transactions.some((one) => one.isUserEvent("undo") || one.isUserEvent("redo"));
       if (it.docChanged) {

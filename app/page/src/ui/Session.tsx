@@ -34,7 +34,8 @@ import { HandoffCard } from "./Began";
 import { PlanButton } from "./PlanCard";
 import { PlanOver } from "./PlanReview";
 import { LinkCard } from "./LinkCard";
-import { PullsNear, showsCard } from "./PullLinks";
+import { PullsNear } from "./PullLinks";
+import { showsMention } from "./MentionCards";
 import { Refs, sentRefs } from "../model/refs";
 import { sessionsSource } from "../model/session-names";
 import { FixCard, FixWaits } from "./FixCard";
@@ -92,6 +93,7 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
   const ask = need ? null : (home.asks[0] ?? homeWidgets.held);
   const crash = home.stage.is === "crashed" ? (home.stage.problem ?? new Problem("This session stopped without a word")) : null;
 
+  const near = useMemo(() => ({ at, desk }), [at, desk]);
   const widgets = useStore(at.widgets);
   const hasWidgets = !at.inside && !at.isBlank;
   // What a view asks for comes after what the session does.
@@ -166,13 +168,13 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
           {home !== at && home.notice && <Notice problem={home.notice} act="Close" press={() => home.say(null)} />}
           {at.notice && <Notice problem={at.notice} act="Close" press={() => at.say(null)} settings={at.noticeSettings} />}
           {!at.inside && at.unsent.map((it) => <Waiting key={it.id} at={at} what="Not sent" text={it.text} request={at.requestOf(it.id)} act="Send" press={() => at.sendUnsent(it.id)} />)}
-          {[
+          <PullsNear.Provider value={near}>{[
             ...at.queue.filter((it) => it.id !== at.joining?.id).map((it) => (
               <Waiting key={it.id} at={at} what={it.steering ? "Now" : "Next"} text={at.typedForWaiting(it)} names={sentRefs(at, at.typedForWaiting(it), at.namedByWaiting(it))} request={at.requestOf(it.id)} {...(at.inside ? {} : { act: "Take back", press: () => at.takeBack(it.id) })} />
             )),
             ...at.sending.flatMap((it) => (it.waits ? [<Waiting key={it.id} at={at} what={it.waits} text={it.text} names={sentRefs(at, it.text, saidIn(it.text, it.files))} request={at.requestOf(it.id)} />] : [])),
             ...(at.joining ? [<Waiting key="joining" at={at} what="Next" text="" request={at.joining.request} />] : []),
-          ]}
+          ]}</PullsNear.Provider>
           {at.isBlank && (
             <div className="begin" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16, paddingBottom: 26 }}>
               <h2 style={{ margin: 0, fontSize: 24, lineHeight: "32px", fontWeight: 650, textAlign: "center", textWrap: "balance" }}>
@@ -191,6 +193,7 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
       </div>
       {home.fixes && <FixKey at={home} server={desk.server} />}
       <Tip />
+      <PullsNear.Provider value={near}><LinkCard /></PullsNear.Provider>
       <Sheets at={home} />
       <McpLink at={home} />
       <DictationDialog dictation={desk.dictation} host={desk.host} />
@@ -333,7 +336,6 @@ function Talk({ desk, place, at, above, dock, read, isAway, setAway, end }: {
   const beginsDay = begins.length > 0 && day !== null && !Words.isSameDay(day, now);
   return (
     <PullsNear.Provider value={near}>
-      <LinkCard />
       <div ref={box} className="scroll read" style={{ position: "absolute", inset: 0, overflow: "auto" }}>
         <div
           className="col" role="log" aria-label="Conversation"
@@ -754,7 +756,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered, isAway, to
           from={box} field={field} before={before.current} hint={dictation.isOn || dictation.phase === "settles" ? hint : "Write your message"} close={closes} offered={<Offered finder={finder} />} attached={<AttachedRow at={at} />}
           attach={() => void at.chooseFiles()} send={() => { send(); closes(); }} isEmpty={isEmpty} way={way ?? ""}
           mic={<Microphone dictation={dictation} press={dictate} isEmpty={!draft} />}
-          text={draft} named={refs.named} shows={(it, one) => !!one.ref?.link && showsCard(it, one.ref.link, at)} open={opens} pasted={(data) => pastes(at, desk, data)}
+          text={draft} named={refs.named} shows={(it, one) => showsMention(it, one, at)} open={opens} pasted={(data) => pastes(at, desk, data)}
           list={finder.isOpen ? "offered" : undefined} moved={(caret) => finder.look(draft, caret)} pressed={(event) => {
             if (finder.press(event)) return true;
             if (event.key !== "Escape" || !dictation.isOn) return false;
@@ -768,7 +770,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered, isAway, to
           <Field
             handle={both} text={draft} hint={hint}
             list={finder.isOpen ? "offered" : undefined} moved={(caret) => finder.look(draft, caret)}
-            named={refs.named} shows={(it, one) => !!one.ref?.link && showsCard(it, one.ref.link, at)} open={opens} pasted={(data) => pastes(at, desk, data)}
+            named={refs.named} shows={(it, one) => showsMention(it, one, at)} open={opens} pasted={(data) => pastes(at, desk, data)}
             change={changes}
             press={(event) => {
               if (finder.press(event)) return true;

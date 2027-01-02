@@ -429,10 +429,11 @@ export const SCENES: Record<string, Scene> = {
   named: {
     session: "hooks", cost: 0.12e12, full: 9,
     blocks: [
-      user("Do it as &\"Rate limiter\" does, for #214 and #398, and <u>keep the header</u>.\n\n| Option | Good | Bad |\n|---|---|---|\n| Bucket | **Smooth**, as in @src/ratelimit.rs | One more map |\n| Window | Simple | Bursts at the edge |\n\nThen tell &\"Export invoices as CSV\".", {
+      user("Do it as &\"Rate limiter\" does, for #214 and #398, and <u>keep the header</u>.\n\n| Option | Good | Bad |\n|---|---|---|\n| Bucket | **Smooth**, as in @src/ratelimit.rs | One more map |\n| Window | Simple | Bursts at the edge |\n\nThen tell &\"Export invoices as CSV\". Begin with /add-endpoint, and let @test-writer look at @requests.png.", {
+        skills: ["add-endpoint"], agents: ["test-writer"],
         files: [
           { path: "#214", kind: "pull_request", state: "open", title: "Limit requests for each API key" }, { path: "#398", kind: "issue", state: "open", title: "One client can take all the workers" },
-          { path: "src/ratelimit.rs", lines: 19 },
+          { path: "src/ratelimit.rs", lines: 19 }, { path: "requests.png" },
         ],
       }),
       reply("The bucket it is. I asked the other session what it does with the header."),

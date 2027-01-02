@@ -24,7 +24,14 @@ export interface Mention {
   /** What the message has of something without a path. */
   held?: { id: object | string; read: () => Promise<Content> };
   /** It is a skill or an agent and no file. */
-  called?: "skill" | "agent";
+  called?: Called;
+}
+
+/** A skill or an agent, by a name that can be read and the one that it has. */
+export interface Called {
+  is: "skill" | "agent";
+  name: string;
+  of: string;
 }
 
 export interface Said extends Pick<Name, "from" | "to" | "path" | "isMark" | "isQuoted"> {
@@ -32,8 +39,7 @@ export interface Said extends Pick<Name, "from" | "to" | "path" | "isMark" | "is
   /** Up to the next space, where the text is still typed. */
   end?: number;
   mention?: Mention | undefined;
-  /** A skill or an agent, by a name that can be read and the one that it has. */
-  called?: { is: "skill" | "agent"; name: string; of: string };
+  called?: Called;
 }
 
 const baseOf = (path: string) => path.slice(path.replace(/\/$/, "").lastIndexOf("/") + 1).replace(/\/$/, "");
@@ -66,7 +72,8 @@ const shownBy = (name: string, id: object | string, text: string): Mention =>
 export function calledAs(is: "skill" | "agent", { from, to, end }: { from: number; to: number; end?: number }, of: string): Said {
   // Without the Agent Plugin that it is from.
   const name = titled(of.split(":").at(-1)!);
-  return { from, to, path: `${is} ${of}`, ...(end === undefined ? {} : { end }), called: { is, name, of }, mention: { isFolder: false, path: null, lines: null, name, tip: "", called: is } };
+  const called = { is, name, of };
+  return { from, to, path: `${is} ${of}`, ...(end === undefined ? {} : { end }), called, mention: { isFolder: false, path: null, lines: null, name, tip: "", called } };
 }
 
 /** What Servo keeps of a message. */

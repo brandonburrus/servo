@@ -45,6 +45,21 @@ const SESSIONS = [
 ] as const;
 
 /** What a stand-in for Servo says of the files, agents, and issues that a message can name. */
+const LIMITS = `# Limits
+
+Each key can make **100 requests** a minute.
+
+## Over the limit
+
+The answer is \`429\`, with \`Retry-After\` in seconds.
+
+- Wait that long, then try again.
+- A new key doesn't help.
+
+## More
+
+Ask for a higher limit in Settings.
+`;
 export function files(method: string, params: Record<string, unknown>): object | null {
   const typed = String(params.typed ?? params.text ?? "").toLowerCase();
   switch (method) {
@@ -52,8 +67,8 @@ export function files(method: string, params: Record<string, unknown>): object |
       const path = String(params.path);
       if (PATHS.includes(path) && path.endsWith("/")) throw new Problem(`${path} is a folder`, undefined, "invalid");
       if (!PATHS.includes(path)) throw new Error(`there is no ${path}`);
-      const picture = { bytes: CHART.length, kind: "picture", media_type: "image/svg+xml", data_b64: btoa(CHART) } as const;
-      const content: Servo.FileContent = path.endsWith(".png") ? picture : { bytes: CODE.length, kind: "text", text: CODE };
+      const picture = { bytes: 48_213, kind: "picture", media_type: "image/svg+xml", data_b64: btoa(CHART) } as const;
+      const content: Servo.FileContent = path.endsWith(".png") ? picture : path.endsWith(".md") ? { bytes: LIMITS.length, kind: "text", text: LIMITS } : { bytes: CODE.length, kind: "text", text: CODE };
       return { name: path.split("/").at(-1)!, path, content } satisfies Servo.FileToAttach;
     }
     case "sessions.blob": return { data_b64: btoa(CHART), bytes: CHART.length } satisfies Servo.BlobPart;
