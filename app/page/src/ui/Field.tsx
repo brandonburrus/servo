@@ -303,7 +303,9 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
   return [
     ViewPlugin.define((view) => (here = view, {})), history({ newGroupDelay: 700 }), drawSelection(), EditorView.lineWrapping, Spoken.spoken,
     EditorView.contentAttributes.of((view) => ({
-      class: "mdin mkd", "aria-label": "Message", "aria-multiline": "true", spellcheck: "false",
+      class: "mdin mkd", "aria-label": "Message", "aria-multiline": "true",
+      // Not in code and names, as `markdown` marks them.
+      spellcheck: "true",
       // macOS would show how a word could go on, and take it away again, in the text itself.
       writingsuggestions: "false", ...(view.state.doc.length || view.state.field(Spoken.spoken)?.pending ? {} : { "data-none": "" }),
     })),

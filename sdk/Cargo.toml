@@ -9,6 +9,8 @@ repository.workspace = true
 homepage.workspace = true
 publish = true
 license = "MIT"
+# The SDKs for TypeScript and Python are packages of their own.
+exclude = ["/python", "/typescript"]
 keywords = ["servo", "agent", "sdk", "llm", "ai"]
 categories = ["api-bindings", "development-tools"]
 

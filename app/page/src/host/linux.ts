@@ -39,6 +39,10 @@ export class LinuxHost extends TauriHost {
     void getCurrentWebviewWindow().listen<{ id: string; act: string | null }>("acted", ({ payload: it }) => heard(it.id, it.act));
   }
 
+  closeWindow() {
+    this.press("close");
+  }
+
   readonly updates = {
     found: () => invoke<string | null>("update_found"),
     install: () => invoke<boolean>("update_install"),
@@ -67,7 +71,7 @@ export class LinuxHost extends TauriHost {
       if ((it.target as Element).closest?.(".tscr") && !isOfApp(it, false)) return;
       const name = pickOf(it, false, APP_KEYS);
       if (!name) return;
-      const own: Record<string, () => void> = { close: () => this.press("close"), quit: () => this.press("quit"), settings: () => this.openSettings() };
+      const own: Record<string, () => void> = { "close-window": () => this.press("close"), ...(this.isSettings ? { "close-tab": () => this.press("close") } : {}), quit: () => this.press("quit"), settings: () => this.openSettings() };
       // The settings have little that a key does, and what is for a conversation must not reach it from there.
       const does = own[name] ?? (this.isSettings && !name.startsWith("zoom-") ? undefined : () => heard(name));
       if (!does) return;

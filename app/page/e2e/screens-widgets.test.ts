@@ -41,6 +41,11 @@ test("the question before a widget is on, with its program, and once more after 
     await until("the question is there", () => !!document.querySelector(".askb"));
     await isLevel(`widgets=${name}`);
   }
+  // The side panel leaves less room, and the card grows with what wraps in it.
+  for (const isOpen of [true, false]) {
+    await click('[aria-label*="the side panel"]');
+    await isLevel(`widgets=again with the panel ${isOpen ? "open" : "shut"}`);
+  }
   // Where there is little room, the button of its kind stays at the right end.
   await page.size(780, 900);
   await isLevel("widgets=again in a narrow window");

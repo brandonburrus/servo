@@ -182,6 +182,53 @@ test("a page looks like the app and has its diagrams drawn, unless it is plain, 
     expect(heard(app)).not.toContain("could not be drawn");
   }));
 
+const WIDE = `<!doctype html><title>Wide</title><h1>AWS VPC example</h1><p>Two zones, and a private side for the app.</p>
+<div class="stack"><div class="card"><pre class="mermaid">flowchart TB
+  U([Users on the internet]) --> G[Internet Gateway] --> L[Load balancer, both zones]
+  subgraph VPC["VPC 10.0.0.0/16"]
+    subgraph B["Zone b"]
+      P2["App server in the private subnet"]
+      N2["Room for a second NAT"]
+    end
+    subgraph A["Zone a"]
+      P1["App server in the private subnet"]
+      N1["NAT gateway"]
+      D[("Database, the main one")]
+    end
+  end
+  L --> P1 & P2
+  P1 & P2 --> D
+  P1 --> N1 --> G</pre></div></div>
+<div class="grid"><div class="card stat"><b>1,240</b>requests each second</div><div class="card stat"><b>2</b>zones</div></div>
+<div style="display:grid;gap:16px;margin:16px 0"><pre>aws ec2 create-route --route-table-id rtb-0123456789abcdef0 --destination-cidr-block 0.0.0.0/0 --gateway-id igw-0123456789abcdef0</pre></div>
+<table id="wide"><tr><th>Name</th><th>CIDR</th><th>Zone</th><th>Route</th><th class="num">Addresses</th></tr><tr><td>public-subnet-a</td><td class="num">10.0.1.0/24</td><td class="num">eu-central-1a</td><td class="num">igw-0123456789</td><td class="num">251</td></tr></table>
+<table id="small"><tr><th>Zone</th><th class="num">Cost</th></tr><tr><td>a</td><td class="num">$12</td></tr></table>
+<div class="bar"><h2>Routes</h2><div class="segs"><label><input type="radio" name="a" checked>Every route</label><label><input type="radio" name="a">Only the public ones</label><label><input type="radio" name="a">Only the private ones</label></div><button>Copy the whole command to create it</button></div>
+<svg width="900" height="120" viewBox="0 0 900 120" id="own"><rect width="900" height="120" fill="var(--c2)"/></svg>
+<p id="said"></p><script>
+setInterval(() => {
+  const end = document.documentElement.clientWidth, root = document.documentElement;
+  const box = (it) => document.querySelector(it)?.getBoundingClientRect() ?? {};
+  const scrolls = (it) => { const at = document.querySelector(it); return at.scrollWidth > at.clientWidth + 1; };
+  document.getElementById("said").textContent = ["at " + end, "page " + (root.scrollWidth > end ? "runs out" : "fits"), "card " + (box(".card").right <= end ? "fits" : "runs out"), "wide table " + (scrolls("#wide") ? "scrolls" : "fits"), "small table " + Math.round(box("#small").width), "own " + Math.round(box("#own").width / box("#own").height * 10), "diagram " + (document.querySelector(".mermaid svg") ? Math.round(box(".mermaid svg").width) + " of " + document.querySelector(".mermaid svg").getAttribute("width") : "none")].join(", ");
+}, 50);</script>`;
+test("nothing on a page with Servo's styles runs out of a panel as narrow as a phone", { timeout: 60_000 }, () =>
+  inApp({
+    files: { "wide.html": WIDE },
+    replies: [{ run: ["canvas show wide.html"] }, { text: "One." }, { run: ["canvas read wide"] }, { text: "Two." }, { run: ["canvas read wide"] }, { text: "Three." }],
+  }, async (app) => {
+    await app.send("Show it");
+    await app.says("One.");
+    for (const [width, text] of [[320, "Two."], [620, "Three."]] as const) {
+      await app.page.run((width) => document.querySelector<HTMLElement>('[style*="--pw"]')!.style.setProperty("--pw", `${width + 8}px`), width);
+      await new Promise((done) => setTimeout(done, 700));
+      await app.send("Read it");
+      await app.says(text);
+      // A wide table and a wide diagram scroll by themselves, and the diagram is smaller first. A small table fills its place.
+      expect(heard(app)).toContain(width === 320 ? "at 320, page fits, card fits, wide table scrolls, small table 288, own 75, diagram 413 of 590" : "at 620, page fits, card fits, wide table fits, small table 572, own 75, diagram 540 of 590");
+    }
+  }));
+
 test("a chat whose last canvas was closed keeps the panel, and has it there to open again", () =>
   inApp({ replies: [{ run: ["echo '<title>Costs</title><h1>Costs</h1>' > costs.html && canvas show costs.html"] }, { text: "Here it is." }] }, async (app) => {
     await app.hover(".wsh.chh");

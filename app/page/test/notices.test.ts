@@ -157,7 +157,8 @@ describe.skipIf(!SERVO)("a notice", { timeout: 30_000 }, () => {
       host.comes(false);
       const asked = await only(host, "it asks");
       await reads();
-      it.replyWith(it.asks[0]!.question!, "No limit");
+      it.writesOwn(it.asks[0]!, "No limit");
+      it.replyWith(it.asks[0]!);
       await until("it goes away", () => !host.notices.has(asked.id));
       host.answers(asked.id, "choice-0");
       await until("it says so", () => host.said.includes("This was answered already, so your answer changed nothing."));
@@ -187,7 +188,8 @@ describe.skipIf(!SERVO)("a notice", { timeout: 30_000 }, () => {
       await until("the list knows", () => desk.row(it.session!)?.running?.state === "needs_you");
       await new Promise((done) => setTimeout(done, 1500));
       expect(host.said).toEqual([]);
-      it.replyWith(it.asks[0]!.question!, "No limit");
+      it.writesOwn(it.asks[0]!, "No limit");
+      it.replyWith(it.asks[0]!);
       host.comes(false);
       const done = await only(host, "it tells the end");
       expect(done.isLoud).toBe(false);

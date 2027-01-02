@@ -1,0 +1,6 @@
+{
+  "name": "servo-agent-sdk",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./index.mts" }
+}
