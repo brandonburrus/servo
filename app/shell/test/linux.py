@@ -70,7 +70,9 @@ def xdotool(*args):
 
 
 def in_front():
-    return xdotool("getactivewindow", "getwindowname")
+    """The name of the window that has the keyboard. The window manager calls one active a moment before it has."""
+    active = xdotool("getactivewindow")
+    return xdotool("getwindowname", active) if active and xdotool("getwindowfocus") == active else ""
 
 
 def press(key, window, other):
