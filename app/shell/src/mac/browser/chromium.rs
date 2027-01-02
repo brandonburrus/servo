@@ -324,6 +324,7 @@ fn browser(tab: &str) -> Option<Browser> {
 }
 
 pub fn send(tab: &str, message: &str) {
+    lap(&format!("> {}", message.chars().take(90).collect::<String>()));
     if let Some(host) = browser(tab).and_then(|it| it.host()) {
         host.send_dev_tools_message(Some(message.as_bytes()));
     }
@@ -391,6 +392,7 @@ wrap_dev_tools_message_observer! {
         fn on_dev_tools_message(&self, _browser: Option<&mut Browser>, message: Option<&[u8]>) -> c_int {
             if let Some(message) = message {
                 let message = String::from_utf8_lossy(message).into_owned();
+                lap(&format!("< {}", message.chars().take(70).collect::<String>()));
                 tell(Told::Said { tab: self.tab.clone(), message });
             }
             1

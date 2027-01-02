@@ -74,15 +74,19 @@ def first_tab(app: App, address: str, is_first: bool) -> float | None:
     _, top, right, bottom = box(app.window)
     spot = (right - 160, (top + bottom) / 2, right - 150, (top + bottom) / 2 + 10)
     began = time.monotonic()
+    ends = threading.Event()
+    threading.Thread(target=watches, args=(app.process.pid, began, ends), daemon=True).start()
     press(RETURN)
-    while time.monotonic() - began < 30:
+    while time.monotonic() - began < 60:
         at = time.monotonic()
         if is_page(picture(spot)):
+            ends.set()
             if is_first:
                 time.sleep(3)
                 after = processes(app.process.pid)
                 print(f"memory with a tab: {own(app.process.pid)} MB in the app, and {after}", flush=True)
             return (at - began) * 1000
+    ends.set()
     check("the page is there", False)
     Screen().show("first-tab")
     return None
@@ -153,6 +157,25 @@ def proxied(servo: Path, port: int) -> None:
         says("added to the first request to a port of a job", firsts, 60)
 
 
+def watches(pid: int, began: float, ends: threading.Event) -> None:
+    """Which process comes when, and who else uses the processor."""
+    seen: set[str] = set()
+    at = 0.0
+    while not ends.is_set():
+        now = (time.monotonic() - began) * 1000
+        for line in subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout.splitlines():
+            one, parent, command = line.split(None, 2)
+            if int(parent) == pid and one not in seen:
+                seen.add(one)
+                kind = [it for it in command.split() if it.startswith(("--type", "--utility-sub"))]
+                print(f"PROC {now:.0f} ms {kind or command[-40:]}", flush=True)
+        if now - at > 1000:
+            at = now
+            busy = subprocess.run(["ps", "-Aro", "%cpu=,comm="], capture_output=True, text=True).stdout.splitlines()[:5]
+            print(f"BUSY {now:.0f} ms load {os.getloadavg()[0]:.1f}: " + "; ".join(f"{it.split(None, 1)[0]} {it.rsplit('/', 1)[-1]}" for it in busy), flush=True)
+        time.sleep(0.05)
+
+
 def fresh(app: Path, built: Path, number: int) -> None:
     """Have macOS know none of its programs."""
     import plistlib
@@ -164,20 +187,31 @@ def fresh(app: Path, built: Path, number: int) -> None:
     subprocess.run([sys.executable, Path(__file__).parents[3] / "scripts/app-chromium.py", app, built], check=True, capture_output=True)
 
 
+def without_shaders() -> None:
+    where = Path(subprocess.run(["getconf", "DARWIN_USER_CACHE_DIR"], capture_output=True, text=True).stdout.strip())
+    for it in sorted(where.iterdir()):
+        if "servo" in it.name.lower() or "metal" in it.name.lower():
+            print(f"CACHE {it.name}: {[str(one.relative_to(it)) for one in it.rglob('*')][:8]}", flush=True)
+            subprocess.run(["sudo", "rm", "-rf", it])
+
+
 def main() -> None:
     app, built = (Path(it).resolve() for it in sys.argv[1:3])
     site = Server(("127.0.0.1", 0), Site)
     threading.Thread(target=site.serve_forever, daemon=True).start()
-    at = 0
-    for _ in range(2):
-        for kind in ("none", "one", "three"):
-            at += 1
-            fresh(app, built, at)
-            for turn in (1, 2):
-                os.environ["SERVO_TRY"] = kind
-                print(f"=== {kind}, start {turn} of a fresh copy", flush=True)
-                with runs(app, {"theme": "dark"}, [{"text": "Hi there"}]) as (running, _):
-                    print(f"=== {kind} {turn}: first tab {first_tab(running, f'localhost:{site.server_port}/', turn == 1)} ms", flush=True)
+    steps = {
+        "again": lambda: None,
+        "fresh": lambda: fresh(app, built, int(time.time()) % 1000),
+        "purge": lambda: subprocess.run(["sudo", "purge"]),
+        "shaders": without_shaders,
+    }
+    print(subprocess.run(["sh", "-c", "uptime; sysctl hw.model hw.ncpu hw.memsize"], capture_output=True, text=True).stdout)
+    for at, step in enumerate(["again", "again", "again", "fresh", "purge", "shaders", "fresh+purge+shaders", "again", "fresh", "purge", "shaders", "fresh+purge+shaders"]):
+        for one in step.split("+"):
+            steps[one]()
+        print(f"=== {at} {step}", flush=True)
+        with runs(app, {"theme": "dark"}, [{"text": "Hi there"}]) as (running, _):
+            print(f"=== {at} {step}: first tab {first_tab(running, f'localhost:{site.server_port}/', at == 0)} ms", flush=True)
 
 
 if __name__ == "__main__":
