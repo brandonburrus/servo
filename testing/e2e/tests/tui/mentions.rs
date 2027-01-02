@@ -264,7 +264,7 @@ fn a_line_with_two_mentions_starts_two_agents() {
 
         surface.type_at("/inspect\r");
         surface.wait_for("Whole session");
-        surface.wait_for("\u{25c6}  @reviewer read the parser");
+        surface.wait_for("\u{25c6} @reviewer read the parser");
         assert!(!surface.screen.text().contains("The owner's message"));
     }
 }
