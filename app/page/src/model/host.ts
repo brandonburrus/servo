@@ -101,11 +101,20 @@ export interface Host {
   readonly shells?: Shells;
   /** The window's own buttons, where the page has to draw them. */
   readonly window?: OwnWindow;
-  /** The page is ready to leave. */
-  quit(): void;
+  /** Newer versions of the app, where it can install one by itself. */
+  readonly updates?: OwnUpdates;
+  /** The page is ready to leave. `again` starts the app once more, which only one with `updates` can. */
+  quit(again?: boolean): void;
 }
 
 export type Press = "minimize" | "maximize" | "close";
+export interface OwnUpdates {
+  /** The newer version, if there is one. */
+  found(): Promise<string | null>;
+  /** Have it installed. It says whether the owner went on with it, and fails with a sentence. */
+  install(): Promise<boolean>;
+}
+
 export interface OwnWindow {
   /** What stands at each end of the window, from left to right, as the desktop has it. */
   readonly left: Press[];

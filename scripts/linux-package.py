@@ -3,8 +3,9 @@
 
 linux-package.py <servo-agent-app> <servo> <folder>
 
-It holds the app and the `servo` of the same version, which gives the package its version. Tauri's own packer
-is not used, because it names the package and its desktop file after the product, which is "Servo".
+It holds the app and the `servo` of the same version, which gives the package its version. Tauri's
+own packer is not used, because it names the package and its desktop file after the product, which
+is "Servo".
 """
 
 from __future__ import annotations
@@ -22,6 +23,16 @@ NAME = "servo-agent-app"
 # The app's identifier, by which a desktop finds the icon of a window and of a notification.
 ID = "dev.getservo.app"
 
+NEEDS = (
+    "libwebkit2gtk-4.1-0",
+    "libgtk-3-0",
+    "bubblewrap",
+    "xdg-dbus-proxy",
+    "util-linux",
+    "curl",
+    "ca-certificates",
+)
+
 DESKTOP = f"""\
 [Desktop Entry]
 Type=Application
@@ -34,8 +45,9 @@ Categories=Development;
 StartupWMClass=servo-app
 """
 
-# The same rule as Ubuntu has for other browsers of WebKit: nothing is refused, and the program may make the
-# namespace of users that WebKit's sandbox needs, which Ubuntu refuses to programs without a rule.
+# The same rule as Ubuntu has for other browsers of WebKit: nothing is refused, and the program may
+# make the namespace of users that WebKit's sandbox needs, which Ubuntu refuses to programs without
+# a rule.
 APPARMOR = """\
 abi <abi/4.0>,
 include <tunables/global>
@@ -47,7 +59,7 @@ profile servo-app /usr/bin/servo-app flags=(unconfined) {
 }
 """
 
-# Who sits at the computer may start the updater as root, with the administrator's password each time.
+# Who sits at the computer may start the updater as root, with an administrator's password.
 POLKIT = f"""\
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
@@ -99,7 +111,7 @@ def debian_version(version: str) -> str:
 
 
 def newest_glibc(program: bytes) -> str:
-    """The version of the C library that the program needs: that of the system it was built on, or older."""
+    """The version of the C library that the program needs, at most that of where it was built."""
     found = {tuple(map(int, it.split(b"."))) for it in re.findall(rb"\0GLIBC_(2\.\d+)", program)}
     if not found:
         raise SystemExit("the app names no version of glibc")
@@ -107,13 +119,14 @@ def newest_glibc(program: bytes) -> str:
 
 
 def control(version: str, architecture: str, size: int, glibc: str) -> str:
+    needs = ", ".join((f"libc6 (>= {glibc})", *NEEDS))
     return f"""\
 Package: {NAME}
 Version: {version}
 Architecture: {architecture}
 Maintainer: Servo (https://getservo.dev)
 Installed-Size: {size}
-Depends: libc6 (>= {glibc}), libwebkit2gtk-4.1-0, libgtk-3-0, bubblewrap, xdg-dbus-proxy, util-linux, curl, ca-certificates
+Depends: {needs}
 Recommends: pkexec | policykit-1
 Section: devel
 Priority: optional
@@ -146,7 +159,10 @@ def stage(app: Path, servo: Path, root: Path, version: str, architecture: str) -
     copy(ROOT / "LICENSE.md", root / f"usr/share/doc/{NAME}/copyright")
     write(root / "etc/apparmor.d/servo-app", APPARMOR)
     files = sorted(it for it in root.rglob("*") if it.is_file())
-    sums = (f"{hashlib.md5(it.read_bytes(), usedforsecurity=False).hexdigest()}  {it.relative_to(root)}\n" for it in files)
+    sums = []
+    for it in files:
+        found = hashlib.md5(it.read_bytes(), usedforsecurity=False).hexdigest()
+        sums.append(f"{found}  {it.relative_to(root)}\n")
     about = root / "DEBIAN"
     write(about / "md5sums", "".join(sums))
     size = sum(it.stat().st_size for it in files) // 1024

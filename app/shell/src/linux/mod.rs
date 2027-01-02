@@ -3,6 +3,7 @@
 pub mod files;
 pub mod notices;
 mod sandbox;
+pub mod updates;
 pub mod window;
 
 pub use files::{copied_files, edit_file, fonts, open_link, own_servo, show_file};
@@ -144,6 +145,7 @@ pub fn leaves() {
 
 pub fn end() {
     notices::clear();
+    updates::end();
 }
 
 #[cfg(test)]

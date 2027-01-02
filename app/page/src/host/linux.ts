@@ -39,6 +39,15 @@ export class LinuxHost extends TauriHost {
     void getCurrentWebviewWindow().listen<{ id: string; act: string | null }>("acted", ({ payload: it }) => heard(it.id, it.act));
   }
 
+  readonly updates = {
+    found: () => invoke<string | null>("update_found"),
+    install: () => invoke<boolean>("update_install"),
+  };
+  override quit(again = false) {
+    if (again) void invoke("start_again").finally(() => super.quit());
+    else super.quit();
+  }
+
   private press(press: Press | "fill" | "quit" | "heard") {
     void invoke("window_press", { press });
   }

@@ -53,6 +53,15 @@ export class SceneHost implements Host {
 
   readonly frame = this.at.has("linux") ? undefined! : "/frame.html";
 
+  /** An update as `?attention=update` has it, which takes a moment to install. */
+  readonly updates = this.at.has("linux") ? {
+    found: async () => (this.waitsFor("update") || this.waitsFor("update-failed") ? "1.2.0" : null),
+    install: async () => {
+      await new Promise((done) => setTimeout(done, 1_500));
+      if (this.waitsFor("update-failed")) throw "apt did not install Servo 1.2.0";
+      return true;
+    },
+  } : undefined!;
   /** `&linux` shows the window of Linux, and `&linux=close:` one whose desktop has only that button, and on the left. */
   readonly window = this.at.has("linux") ? ownWindow(this.at.get("linux") || ":minimize,maximize,close") : undefined!;
 
@@ -171,7 +180,7 @@ export class SceneHost implements Host {
       }
     }
   }
-  /** `?attention=` names what waits for the owner: memories, suggestions, automations, reviewer, backup. */
+  /** `?attention=` names what waits for the owner: memories, suggestions, automations, reviewer, backup, and with `&linux` update, or update-failed. */
   private waitsFor = (what: string) => !!this.at.get("attention")?.split(",").includes(what);
   private widgets = widgets(this.at);
   private canvases = canvases(this.at, (method, params) => this.tell(method, params));

@@ -62,7 +62,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   const look = useStore(looks).now;
   const server = useStore(desk.server);
   const isLight = useLight();
-  const [quits, setQuits] = useState<{ working: { id: string; name: string }[]; running: string[] } | null>(null);
+  const [quits, setQuits] = useState<{ working: { id: string; name: string }[]; running: string[]; again?: boolean } | null>(null);
   const [isShut, setShut] = useState(false);
   const [isFinding, setFinding] = useState(false);
   const menu = useRef<Record<string, () => void>>({});
@@ -150,7 +150,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   };
 
   useEffect(() => {
-    const leave = () => void desk.leave().finally(() => desk.host.quit());
+    const leave = (again = false) => void desk.leave().finally(() => desk.host.quit(again));
     const acts: Record<string, () => void> = {
       new: () => place.newHere(), project: () => place.projects(true), folder: () => void place.chooseFolder(),
       opened: () => {
@@ -200,6 +200,11 @@ export function App({ desk, place, looks, shellAnswered }: {
       },
     };
     place.quits = acts.quit!;
+    place.restarts = () => {
+      const running = desk.running.map((it) => it.name);
+      if (running.length) setQuits({ working: [], running, again: true });
+      else leave(true);
+    };
     desk.notices.opens = (session) => place.open(session);
     place.finds = (at, seq, text) => at.find.openAt(seq, text);
     menu.current = acts;
@@ -638,15 +643,17 @@ const Page = ({ title, text, act, press }: { title: string; text?: string | unde
 const NAMED = 5;
 const namesOf = (all: string[]) => (all.length > NAMED ? [...all.slice(0, NAMED), `and ${all.length - NAMED} more`] : all);
 
-function Quit({ working, running, desk, close }: {
+function Quit({ working, running, again = false, desk, close }: {
   working: { id: string; name: string }[]; desk: Desk; close: () => void;
   /** What runs in terminals, which end with the app. */
   running: string[];
+  /** The app starts once more after it. */
+  again?: boolean;
 }) {
   const own = useRef<HTMLDialogElement>(null);
   const isOne = working.length === 1;
   useEffect(() => own.current?.showModal(), []);
-  const leave = () => void desk.leave().finally(() => desk.host.quit());
+  const leave = () => void desk.leave().finally(() => desk.host.quit(again));
   const names = (all: string[]) => namesOf(all).map((it, at) => <span key={at} className="cut" style={{ display: "block" }}>{it}</span>);
   const inTerminals = `${running.length === 1 ? "A command" : `${running.length} commands`} in ${running.length === 1 ? "a terminal" : "your terminals"}`;
   if (!working.length)
@@ -657,7 +664,7 @@ function Quit({ working, running, desk, close }: {
         <div className="askb">
           <button type="button" className="ch lt" autoFocus onClick={() => own.current?.close()}>Cancel</button>
           <span style={{ flex: 1 }} />
-          <button type="button" className="ch go" onClick={leave}>Stop and Quit</button>
+          <button type="button" className="ch go" onClick={leave}>{again ? "Stop and Restart" : "Stop and Quit"}</button>
         </div>
       </dialog>
     );

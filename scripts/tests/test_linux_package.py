@@ -23,7 +23,10 @@ class LinuxPackage(unittest.TestCase):
             linux_package.debian_version("latest")
 
     def test_it_asks_for_the_c_library_that_the_app_was_built_with(self) -> None:
-        self.assertEqual(linux_package.newest_glibc(b"\0GLIBC_2.9\0GLIBC_2.39\0GLIBC_2.4\0GLIBC_PRIVATE\0"), "2.39")
+        self.assertEqual(
+            linux_package.newest_glibc(b"\0GLIBC_2.9\0GLIBC_2.39\0GLIBC_2.4\0GLIBC_PRIVATE\0"),
+            "2.39",
+        )
 
     def test_what_it_holds(self) -> None:
         with tempfile.TemporaryDirectory() as at:
@@ -31,7 +34,11 @@ class LinuxPackage(unittest.TestCase):
             app.write_bytes(b"app\0GLIBC_2.39\0")
             servo.write_bytes(b"servo")
             linux_package.stage(app, servo, root, "0.15.0", "arm64")
-            files = {str(it.relative_to(root)): it.stat().st_mode & 0o777 for it in root.rglob("*") if it.is_file()}
+            files = {
+                str(it.relative_to(root)): it.stat().st_mode & 0o777
+                for it in root.rglob("*")
+                if it.is_file()
+            }
             self.assertEqual(
                 files,
                 {

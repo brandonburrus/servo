@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Linux app
 
-**Status**: Approved by the owner on 2027-01-01, being built. The owner approved how the window looks. The window, its notifications, and the package are built. Updates and the release files are still to come · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2027-01-01, being built. The owner approved how the window looks. The window, its notifications, the package, and its updates are built. The release files are still to come · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F160`) · **Decisions**: [ADR-0189](../adr/0189-the-linux-app-is-the-mac-app-s-shell.md), [ADR-0088](../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [ADR-0150](../adr/0150-the-mac-app-is-a-tauri-app.md)
 
 The [Mac app](mac-app.md) built for Linux: the same page in `app/page`, and the same [Tauri](https://tauri.app) shell in
@@ -147,12 +147,13 @@ can place such a view inside the window on Wayland has to be tried.
 **Updating:**
 
 1. The app looks once a day with `servo update --check --json` of its own `servo`, by the rules of the
-   [daily check](distribution.md#the-daily-check), and shows a line with `Install`.
+   [daily check](distribution.md#the-daily-check), and shows a line over the message field with `Install`, among the others
+   [that wait for the owner](mac-app.md).
 2. `Install` asks for the administrator's password through the system's own window (`pkexec`).
 3. A small program that does only this, `/usr/lib/servo-agent-app/update`, then runs as `root`. It
-   takes no argument. It finds the newest stable release by itself, downloads the package and
+   takes no argument. It is a short script, so that it can be read whole. It finds the newest stable release by itself, downloads the package and
    `SHA256SUMS` into a folder that only `root` can write, checks them, and gives the file to `apt`.
-4. The app says that it has to start again. Until then it works on. Sessions go on, as with the
+4. The line then has `Restart`. Until then the app works on. Sessions go on, as with the
    [Mac app](mac-app.md#getting-and-updating-it).
 
 - **It installs only this package, for this processor, and newer than the one that is there.** Nothing

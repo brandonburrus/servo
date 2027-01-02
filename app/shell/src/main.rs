@@ -108,6 +108,12 @@ fn main() {
             linux::notices::notify,
             #[cfg(target_os = "linux")]
             linux::notices::withdraw,
+            #[cfg(target_os = "linux")]
+            linux::updates::update_found,
+            #[cfg(target_os = "linux")]
+            linux::updates::update_install,
+            #[cfg(target_os = "linux")]
+            linux::updates::start_again,
             terminals::terminal_shell,
             terminals::terminal_open,
             terminals::terminal_write,
