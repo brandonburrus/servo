@@ -222,6 +222,7 @@ fn said(at: usize) -> String {
 
 fn leave(mut surface: Surface) {
     surface.type_at(CTRL_C);
+    surface.type_at(CTRL_C);
     assert_eq!(surface.wait_for_exit(), 0);
 }
 

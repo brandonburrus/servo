@@ -1,10 +1,12 @@
 import type * as Servo from "servo-protocol";
 import guides from "../design/guides.json";
 import ui from "../design/ui.json";
-import { iconOf } from "./commands";
+import { commandOf, iconOf, ofKind } from "./commands";
+import type { Said } from "./mention";
+import { skillsOf } from "./names";
 import type { Drawing } from "./offers";
 import { typedIn } from "./rows";
-import { capital, cost } from "./words";
+import { capital, cost, titled } from "./words";
 
 /** The colors of the commands that begin something, by the names that the design has for them. */
 type Tone = "c1" | "c3" | "c4" | "c7" | "c8" | "flow";
@@ -26,11 +28,18 @@ export interface Line {
 }
 
 /** A command that began something, as a card in the conversation: what it began, and how that stands. */
-export interface Began extends Look {
-  /** The command, as its title. */
+export interface Began {
+  icon: string;
+  /** The color of its icon. Without one it has the project's. */
+  tone?: Tone;
+  /** What it began, in words: `Goal`, or `Skill: Release Notes`. */
   title: string;
+  /** The command as it was typed. */
+  command: string;
   /** What was typed after it. */
   words: string;
+  /** Its icon is a shape, not lines. */
+  isSolid?: boolean;
   /** The model that reads for the critic. */
   model?: string;
   /** What stands at the right of its title. */
@@ -84,10 +93,25 @@ const MERGES: Record<string, string> = {
   owner: "Leaves the merge to you", asks: "Asks you before it merges", servo: "Merges once it is ready",
 };
 
+/** What comes after the plugin or server that a command is from. */
+const ownName = (name: string) => titled(name.split(":").at(-1)!);
+
+/** The skills that `text` names, of a message that Servo has when `skills` says what it loaded. */
+export const skillsSaid = (text: string, commands: Servo.SlashState[] | null, skills?: string[]): Said[] => skillsOf(text)
+  .filter(({ name }) => (skills ? skills.includes(name) || skills.includes(commandOf(commands, name)?.name ?? "") : ofKind(commands, name) === "Skill"))
+  .map(({ from, to, name }) => ({ from, to, path: name, called: { is: "skill", name: ownName(name), of: name } }));
+
 /** What `command` began with the line `typed`, or `null` for a message like any other. */
 export function beganBy(typed: string, command?: Servo.CommandFacts | null): Began | null {
-  const it = readOf(typed, command);
+  const it = readOf(typed, command) ?? startedBy(typed);
   return it && { ...it, words: apart(it.words) };
+}
+
+/** An agent that the line `typed` starts. */
+function startedBy(typed: string): Began | null {
+  const [, agent, task] = /^\/agents\s+start\s+(?:@([\p{L}\p{N}\-_:]+)\s+)?(\S[\s\S]*)$/u.exec(typed) ?? [];
+  if (!task) return null;
+  return { icon: ui.bot, title: agent ? `Agent: ${titled(agent)}` : "Agent", command: agent ? `/agents start @${agent}` : "/agents start", words: task };
 }
 
 function readOf(typed: string, command?: Servo.CommandFacts | null): Began | null {
@@ -100,42 +124,44 @@ function readOf(typed: string, command?: Servo.CommandFacts | null): Began | nul
         ...(answer ? [{ icon: "message-circle", text: "The last answer" } as const] : []),
         ...(files ? [{ icon: "file-diff", text: some(files, "changed file"), ...(added || removed ? { counts: [added, removed] as [number, number] } : {}) } as const] : []),
       ];
-      return { ...LOOKS.critic, title: "/critic", words, model, lines };
+      return { ...LOOKS.critic, title: "Critic", command: "/critic", words, model, lines };
     }
     case "auto_merge": {
       const { pulls = [], ci, comments, conflicts, merges } = command;
       const note = [...(pulls.length ? [] : ["Opens the pull request first"]), ...(MERGES[merges ?? ""] ? [MERGES[merges!]!] : [])];
       return {
-        ...LOOKS["auto-merge"], title: "/auto-merge", words: "",
+        ...LOOKS["auto-merge"], title: "Auto-Merge", command: "/auto-merge", words: "",
         ...(pulls.length ? { side: pulls.map((it) => `#${it}`).join(", ") } : {}), ...(pulls.length === 1 ? { pull: pulls[0]! } : {}),
         ticks: [...(ci ? ["Failed checks"] : []), ...(comments ? ["Review comments"] : []), ...(conflicts ? ["Conflicts"] : [])],
         ...(note.length ? { note: note.join(". ") } : {}),
       };
     }
-    case "goal": return { ...LOOKS.goal, title: "/goal", words, isGoal: true, ...goal(command) };
+    case "goal": return { ...LOOKS.goal, title: "Goal", command: "/goal", words, isGoal: true, ...goal(command) };
     case "workflow": {
       const { workflow, inputs = [], steps } = command;
       return {
-        ...LOOKS.workflow, title: `/${workflow}`, words: "", ...(steps ? { side: some(steps, "step") } : {}),
+        ...LOOKS.workflow, title: `Workflow: ${titled(workflow)}`, command: `/${workflow}`, words: "", ...(steps ? { side: some(steps, "step") } : {}),
         values: inputs.map((it) => [capital(it.name.replaceAll(/[-_]/g, " ")), it.value]),
       };
     }
     default:
   }
   // One that is on its way has nothing but its words yet.
-  if (name === "goal" && words) return { ...LOOKS.goal, title: "/goal", words, isGoal: true };
+  if (name === "goal" && words) return { ...LOOKS.goal, title: "Goal", command: "/goal", words, isGoal: true };
   const widget = name === "widgets" ? /^new\s+([\s\S]+)$/u.exec(words)?.[1] : undefined;
-  return widget ? { ...LOOKS.widgets, title: "/widgets new", words: widget, isWidget: true } : null;
+  return widget ? { ...LOOKS.widgets, title: "New Widget", command: "/widgets new", words: widget, isWidget: true } : null;
 }
 
 /** The first message of the session that a handoff began, on a card where it was handed off. */
-export const handedOff = (words: string): Began => ({ ...LOOKS.handoff, title: "/handoff", words: apart(words) });
+export const handedOff = (words: string): Began => ({ ...LOOKS.handoff, title: "Handoff", command: "/handoff", words: apart(words) });
 
 type Path = Extract<Drawing, { path: string }>;
 
 /** The command that a message begins with, with the icon that stands before it. */
 export interface Lead {
   length: number;
+  /** A name that can be read, of a prompt. */
+  says?: string;
   drawing: Path;
   tone: Tone | null;
 }
@@ -151,7 +177,7 @@ export function leadOf(typed: string, known: Servo.SlashState[] | null, skills: 
   const own: Look | null = kind === "Workflow" ? LOOKS.workflow : kind == null && Object.hasOwn(LOOKS, name) ? LOOKS[name as keyof typeof LOOKS] : null;
   const isPrompt = kind === "MCP prompt" || (kind == null && name.includes(":") && !skills.includes(name));
   return {
-    length: whole.length, tone: own?.tone ?? null,
+    length: whole.length, tone: own?.tone ?? null, ...(isPrompt ? { says: ownName(name) } : {}),
     drawing: own ? line(own.icon) : isPrompt ? MCP : (kind == null && !skills.includes(name) && iconOf(name)) || line(guides["scroll-text"]),
   };
 }

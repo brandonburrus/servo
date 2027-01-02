@@ -399,6 +399,7 @@ fn clearing_the_field_drops_its_files() {
     let interrupt = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
     assert_eq!(app.key(interrupt), Action::None);
     assert_eq!(app.input.files, []);
+    assert_eq!(app.key(interrupt), Action::None);
     assert_eq!(app.key(interrupt), Action::Quit);
 }
 

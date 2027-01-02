@@ -7,7 +7,8 @@ use servo_agent_plugin_sdk::{Capabilities, NetworkGrant, NetworkMode, NetworkPol
 
 use crate::grant::DNS_SOCKET;
 use crate::layout::{
-    Layout, Only, git_write_patterns, is_shared_temp, project_file_pattern, ssh_patterns,
+    Layout, Only, git_write_patterns, is_shared_temp, project_file_pattern, regex_escape,
+    ssh_patterns,
 };
 
 /// The devices of terminals.
@@ -112,6 +113,22 @@ pub(crate) struct Own<'a> {
     pub(crate) web: &'a [u16],
     /// Whether it gets no network, whatever was granted, and no cache.
     pub(crate) offline: bool,
+}
+
+/// Let the shell make and remove its own files for here-documents in `project`, and nothing else.
+///
+/// The `bash` of macOS goes by no `TMPDIR` for them. With the folders of the system closed it
+/// makes them where it runs, under this name, and removes each before the command starts.
+fn here_documents(project: &Path) -> String {
+    let Some(project) = project.to_str().map(regex_escape) else {
+        return String::new();
+    };
+    let file = quote(&format!("^{project}/(.*/)?sh-thd-[0-9]+$"));
+    let git = quote(&format!("^{project}/(.*/)?\\.[gG][iI][tT]/"));
+    format!(
+        "(allow file-write-create file-write-data file-write-unlink\n\
+         \x20 (require-all (regex {file}) (require-not (regex {git}))))\n"
+    )
 }
 
 /// The way to the session's `socket`, for the commands that it brings.
@@ -303,6 +320,9 @@ impl Profile {
                 ));
             }
         }
+        if let Some(project) = &self.layout.here_documents {
+            out.push_str(&here_documents(project));
+        }
         // Not to be moved, or swapped for a link that the plugin or the next session would then
         // follow.
         for text in own_state
@@ -383,6 +403,14 @@ impl Profile {
                  (allow network-outbound (remote unix-socket (path-literal {})))\n",
                 quote(DNS_SOCKET)
             ));
+            for socket in self.layout.passages.sockets() {
+                if let Some(text) = socket.to_str() {
+                    out.push_str(&format!(
+                        "(allow network-outbound (remote unix-socket (path-literal {})))\n",
+                        quote(text)
+                    ));
+                }
+            }
             for service in TRUST_SERVICES {
                 let service = quote(service);
                 out.push_str(&format!("(allow mach-lookup (global-name {service}))\n"));

@@ -2,7 +2,7 @@
 import { ClientRouter } from 'astro:transitions';
 import '../styles/global.css';
 import geist from '@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url';
-import geistMono from '@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2?url';
+import jetBrainsMono from 'jetbrains-mono/fonts/webfonts/JetBrainsMono-Regular.woff2?url';
 import SiteHeader from '../components/SiteHeader.astro';
 import SiteFooter from '../components/SiteFooter.astro';
 import TopographyBackdrop from '../components/TopographyBackdrop.astro';
@@ -19,6 +19,8 @@ interface Props {
   version?: string;
   options?: VersionOption[];
   activeArea?: string;
+  /** The name of the page's area, which search shows beside a result. */
+  area?: string;
   navGroups?: NavGroup[];
   activeSlug?: string;
   noindex?: boolean;
@@ -26,8 +28,9 @@ interface Props {
   crumbs?: Crumb[];
   pagefind?: boolean;
   canonicalPath?: string;
-  backdrop?: boolean;
   landingEntrance?: boolean;
+  /** Draws the contour lines behind the title too, as on a docs page. */
+  titleLines?: boolean;
   chrome?: boolean;
 }
 
@@ -38,14 +41,15 @@ const {
   version = manifest.current,
   options,
   activeArea,
+  area,
   navGroups,
   activeSlug,
   noindex = false,
   crumbs = [],
   pagefind = true,
   canonicalPath,
-  backdrop = true,
   landingEntrance = false,
+  titleLines = false,
   chrome = true,
 } = Astro.props;
 
@@ -80,13 +84,13 @@ const ogImage = new URL('/og/default.png', site).toString();
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
     {noindex && <meta name="robots" content="noindex" />}
-    {[geist, geistMono].map((href) => (
+    {[geist, jetBrainsMono].map((href) => (
       <link rel="preload" href={href} as="font" type="font/woff2" crossorigin />
     ))}
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/favicon-180.png" />
-    <meta name="theme-color" content="#dfe5ee" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#10151c" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#fffcf4" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#121315" media="(prefers-color-scheme: dark)" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Servo" />
     <meta property="og:title" content={pageTitle} />
@@ -113,18 +117,11 @@ const ogImage = new URL('/og/default.png', site).toString();
         document.documentElement.dataset.theme = savedTheme;
       } catch (error) {}
       document.documentElement.classList.add('js');
-      window.setTimeout(function () {
-        document.documentElement.classList.add('has-entrance-ready');
-      }, 1800);
     </script>
     <ClientRouter />
   </head>
-  <body class:list={[backdrop && 'has-backdrop', landingEntrance && 'has-landing-entrance', !chrome && 'has-no-chrome']}>
-    {backdrop && (
-      <div class="ambient" aria-hidden="true">
-        <TopographyBackdrop sweep={landingEntrance} />
-      </div>
-    )}
+  <body class:list={[landingEntrance && 'has-landing-entrance', !chrome && 'has-no-chrome']}>
+    <TopographyBackdrop sweep={landingEntrance} title={titleLines} />
     {chrome && <a class="skip-link" href="#main">Skip to content</a>}
     {chrome && (
       <SiteHeader
@@ -142,13 +139,13 @@ const ogImage = new URL('/og/default.png', site).toString();
       data-pagefind-filter={pagefind ? `version:${version}` : undefined}
       data-pagefind-meta={pagefind ? `version:${version}` : undefined}
     >
+      {area && <span hidden data-pagefind-meta={`area:${area}`}></span>}
       <slot />
     </main>
-    {chrome && <SiteFooter version={version} options={options} />}
+    {chrome && <SiteFooter />}
     <div id="page-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
     <SearchDialog />
     <script>
-      import '../scripts/liquid-glass';
       import '../scripts/scrollbars';
     </script>
     <script type="module" src="/site.js"></script>

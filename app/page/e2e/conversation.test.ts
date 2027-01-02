@@ -1,7 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import type { Reply } from "../test/world";
+import { type Reply, SERVO } from "../test/world";
 import { type App, inApp } from "./app";
 
 const LONG = Array.from({ length: 40 }, (_, n) => `Line ${n} of a long reply.`).join("\n\n");
@@ -19,14 +20,14 @@ test("a message is sent, answered, and listed", () =>
     expect((await app.field()).text).toBe("");
   }));
 
-test("a goal is a card that says how it stands, and a skill's command begins its message", () =>
+test("a goal is a card that says how it stands, and a skill is marked in its message", () =>
   inApp({ replies: [{ text: "Hello." }, { run: ["sleep 60"] }] }, async (app) => {
     const folder = join(app.world.home, ".servo/skills/greet");
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "SKILL.md"), "---\nname: greet\ndescription: Greets\n---\nSay hello.");
     await app.send("/greet the team");
     await app.says("Hello.");
-    await app.box(".me .stk", "/greet");
+    await app.until("the skill is marked", () => document.querySelector(".me .stk .sycn")?.getAttribute("data-says") === "Greet");
     await app.send("/goal the tests pass");
     await app.box(".sym .sys", "Working");
     await app.box(".sym .syb", "The tests pass");
@@ -35,6 +36,67 @@ test("a goal is a card that says how it stands, and a skill's command begins its
     await app.box(".sym .sys", "Ended");
     await app.box(".sym .syp", "1 turn");
   }));
+
+test("each skill that a message names is loaded, wherever it stands", () =>
+  inApp({ replies: [{ text: "Both." }, { text: "Again." }, { text: "One." }] }, async (app) => {
+    for (const name of ["greet", "wave"]) {
+      const folder = join(app.world.home, ".servo/skills", name);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "SKILL.md"), `---\nname: ${name}\ndescription: Greets\n---\nSay it.`);
+    }
+    // Before the app knows which skills there are.
+    await app.send("/greet /wave the team");
+    await app.says("Both.");
+    await app.until("both are marked", () => [...document.querySelectorAll(".me .sycn")].map((it) => it.getAttribute("data-says")).join() === "Greet,Wave");
+    await app.send("/greet and then /wave.");
+    await app.says("Again.");
+    // The list offers them there too.
+    await app.page.type("Now /wa");
+    await app.box('#offered [role="option"]', "wave");
+    await app.page.press("Enter");
+    await app.until("it is in the sentence", () => document.querySelector(".fbox [contenteditable]")?.textContent === "Now /wave ");
+    await app.page.type("at them");
+    await app.click("button", "Send");
+    await app.says("One.");
+    await app.until("all are marked", () => document.querySelectorAll(".me .sycn").length === 5);
+    // The model got both with the message that names them.
+    expect(app.world.requests()[0]).toMatch(/<skill name=\\"greet\\">.*<skill name=\\"wave\\">/s);
+  }));
+
+test("the skills and agents of a project are offered before its first message, and after it", () => {
+  const about = (name: string) => `---\nname: ${name}\ndescription: About ${name}.\n---\nDo the ${name}.`;
+  const files = { ".servo/skills/sync-main/SKILL.md": about("sync-main"), ".servo/agents/reviewer.md": about("reviewer"), "src/reviewed.ts": "1" };
+  return inApp({ files, replies: [{ text: "Hello." }, { text: "Again." }] }, async (app) => {
+    // The app still waits for what it asked before the project was trusted.
+    app.shell.slow = 1000;
+    await app.again();
+    execFileSync(SERVO!, ["trust", "grant"], { cwd: app.world.project, env: app.world.env });
+    await app.page.type("/sync");
+    await app.until("the skill is offered", () => document.querySelector(".lst.open .lrow.on .lnm")?.textContent === "sync-main");
+    for (let n = 0; n < 5; n += 1) await app.page.press("Backspace");
+    app.shell.slow = 0;
+    const drawn = () => app.page.run(() => [...document.querySelectorAll(".cm-content .stk .sycn")].map((it) => (it as HTMLElement).dataset.says));
+    for (const answer of ["Hello.", "Again."]) {
+      await app.page.type("/sync");
+      await app.until("the skill is offered", () => document.querySelector(".lst.open .lrow.on .lnm")?.textContent === "sync-main");
+      await app.page.press("Enter");
+      await app.page.type("then ask @rev");
+      await app.until("the agent is offered before the file", () =>
+        [...document.querySelectorAll(".lst.open .lrow .lnm")].map((it) => it.textContent).join().startsWith("reviewer,reviewed.ts"));
+      await app.page.press("Enter");
+      expect(await drawn()).toEqual(["Sync Main", "Reviewer"]);
+      // An agent has the purple of the terminal, and a skill does not.
+      const colors = (where: string) => app.page.run((css) => [...document.querySelectorAll(`${css} .stk`)].slice(-2).map((it) => it.classList.contains("agt")), where);
+      expect(await colors(".cm-content")).toEqual([false, true]);
+      await app.page.press("Enter");
+      await app.says(answer);
+      expect(await colors(".me")).toEqual([false, true]);
+    }
+    const [sent] = app.world.requests();
+    expect(sent).toContain("Do the sync-main.");
+    expect(sent).toContain("agent start --agent reviewer");
+  });
+});
 
 test("a card is answered with one click", () =>
   inApp({ mode: "manual", replies: [{ run: ["touch made.txt"] }, { text: "Made." }, { run: ["touch other.txt"] }, { text: "Not made." }] }, async (app) => {
@@ -399,4 +461,21 @@ test("a session that failed says so in the sidebar until it is put away", () =>
     await app.click(`${card} .away`);
     await app.gone(card);
     await app.box('nav[aria-label="Sessions"] [data-id]', "The title");
+  }));
+
+test("what the sandbox refused a command of the owner opens while the search is at it", () =>
+  inApp({ replies: [{ text: "Hello." }] }, async (app) => {
+    const isOpen = (is: boolean) => app.until(is ? "it is open" : "it is closed", (is: boolean) => document.querySelector<HTMLElement>(".shfo .grow")!.offsetHeight > 10 === is, is);
+    writeFileSync(join(app.world.project, "out.txt"), "[sandbox denied: file-read-data /a/needle. Not run again.]\nIt is done.\n");
+    await app.send("Hello");
+    await app.says("Hello.");
+    await app.send("!cat out.txt");
+    await app.box(".shfo button", "The sandbox refused it once");
+    await isOpen(false);
+    app.shell.menu("find");
+    await app.box(".findb");
+    await app.page.type("needle");
+    await isOpen(true);
+    await app.page.press("Escape");
+    await isOpen(false);
   }));

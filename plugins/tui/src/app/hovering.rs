@@ -76,17 +76,22 @@ impl App {
         std::mem::replace(&mut self.hover, hover) != hover
     }
 
+    /// Whether a page lies over the conversation.
+    pub(crate) fn covers_the_conversation(&self) -> bool {
+        match self.front() {
+            Front::Diff | Front::Cost | Front::Usage | Front::Agents | Front::Sessions => true,
+            Front::Modal if self.handing_off().is_some_and(|it| !it.lists()) => false,
+            Front::Modal => !matches!(self.shown(), Some(Shown::List { .. } | Shown::Ask { .. })),
+            _ => false,
+        }
+    }
+
     pub(super) fn hover_at(&self, x: u16, y: u16) -> Option<Hover> {
         if self.modal_seen() == Some(false) {
             return None;
         }
         let front = self.front();
-        let covered = match front {
-            Front::Diff | Front::Cost | Front::Usage | Front::Agents | Front::Sessions => true,
-            Front::Modal if self.handing_off().is_some_and(|it| !it.lists()) => false,
-            Front::Modal => !matches!(self.shown(), Some(Shown::List { .. } | Shown::Ask { .. })),
-            _ => false,
-        };
+        let covered = self.covers_the_conversation();
         if let Some((area, press)) = self.clicks.spot(x, y) {
             return match press {
                 Press::Key(_) => Some(Hover::place(area, None)),

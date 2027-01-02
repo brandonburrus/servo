@@ -267,6 +267,9 @@ impl View {
             view.pass(own, Kind::Open);
         }
         view.pass_socket(spec);
+        for socket in layout.passages.sockets().filter(|_| online) {
+            view.pass(socket, Kind::Fixed);
+        }
         view
     }
 

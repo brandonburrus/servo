@@ -76,6 +76,6 @@ fn folded_work_is_browsed_searched_and_clicked() {
 
     surface.type_at("\u{1b}");
     surface.wait_until_gone("Esc Back");
-    surface.type_at("\u{3}\u{3}");
+    surface.type_at("\u{3}\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }

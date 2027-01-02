@@ -1,18 +1,16 @@
 ---
 import SidebarGroups from './SidebarGroups.astro';
-import type { NavGroup, Section } from '../lib/versioning';
+import type { NavGroup } from '../lib/versioning';
 
 interface Props {
   groups: NavGroup[];
   activeSlug: string;
-  section: Section;
+  section: string;
 }
 
 const { groups, activeSlug, section } = Astro.props;
 ---
 
 <aside class="docs-sidebar" aria-label="Section index" data-section={section} data-pagefind-ignore="all">
-  <div class="sidebar-body">
-    <SidebarGroups groups={groups} activeSlug={activeSlug} />
-  </div>
+  <SidebarGroups groups={groups} activeSlug={activeSlug} />
 </aside>

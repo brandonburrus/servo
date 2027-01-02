@@ -62,6 +62,9 @@ project's hooks and approved MCP servers ([ADR-0153](adr/0153-a-projects-program
 - **It writes only** in the project, its own temporary folder, the git data that a linked worktree needs, and, while the network is open,
   [package caches](tech/executors.md#macos-containment) that nothing outside the sandbox uses.
 - **It cannot read** private SSH and GPG keys, keychains, the common credential stores, browser data, shell histories, the secrets that Servo stores, or the environment of other programs.
+- **It can use the owner's SSH agent and GitHub login, and never gets them** ([ADR-0193](adr/0193-commands-use-the-owners-logins-without-holding-them.md)), while the network is open and the project can be written.
+  Through the agent, a misled command can log in to any server that the SSH keys open, and push to any of their repositories.
+  With [`gh`](tech/executors.md#ssh-agents-and-gh) it reads what the login can, and changes only the repositories that the project has as remotes.
 - **It cannot change Servo's config**, trust records, or anything else in Servo's home that Servo acts on, though it can read most of it.
 - **It reaches no more of the network than the owner or the project allows.** The network is open by default ([ADR-0149](adr/0149-commands-read-servos-files-and-use-the-network.md)).
   Servo's own commands, such as a call to a remote MCP server, run outside the sandbox.

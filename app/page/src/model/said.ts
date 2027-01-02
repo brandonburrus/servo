@@ -17,6 +17,29 @@ export function printed(it: Servo.CommandBlock): { start: string; end: string } 
   return { start: trim(it.output.start ?? ""), end: trim(it.output.end) };
 }
 
+const NOTE = /^\[sandbox denied: (.+)\.\](?:\n|$)/;
+
+/** What Servo put before the output about refusals of the sandbox: `says` in a few words, `note` as the model reads it. `rest` is the output. */
+export function sandboxed(text: string): { says: string | null; note: string; rest: string } {
+  const notes: string[] = [];
+  let rest = text;
+  let last = "";
+  let times = 0;
+  for (let found = NOTE.exec(rest); found; found = NOTE.exec(rest)) {
+    notes.push(found[0].trimEnd());
+    last = found[1]!;
+    const more = /, and (\d+) more\. /.exec(last);
+    times += (last.match(/(?:^|, )[a-z]+(?:-[a-z*]+)+ /g)?.length ?? 0) + Number(more?.[1] ?? 0);
+    rest = rest.slice(found[0].length);
+  }
+  if (!notes.length) return { says: null, note: "", rest };
+  const often = times < 1 ? "" : times === 1 ? " once" : ` ${times.toLocaleString("en-US")} times`;
+  const says = last.endsWith("a second time with no sandbox") ? `Ran again without the sandbox, which refused it${often}`
+    : /running the whole command (?:again|a second time)/.test(last) ? `Ran again with more access, after the sandbox refused it${often}`
+    : `The sandbox refused it${often}`;
+  return { says, note: notes.join("\n"), rest: rest.replace(/^\n+/, "") };
+}
+
 /** How it ended, when that was not well. */
 export function endedAs(it: Servo.CommandBlock): string {
   return [it.problem?.message, it.exit_code ? `Exit code ${it.exit_code}` : ""].filter(Boolean).join("\n");

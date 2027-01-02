@@ -294,7 +294,9 @@ const BEGAN: Servo.Block[] = [
     command: { kind: "goal", goal: "Every refund test passes, with a real database", check: "cargo test --test refunds", checked: true, state: "met", turns: 7, most_turns: 25, cost_micros: 1_180_000, most_cost_micros: 10_000_000 },
   }),
   user("/release-notes for everything since 2.40, in the tone of the last ones"),
+  user("/create-pr"),
   user("/linear:triage the new bugs of the web team"),
+  user("/deploy-docs for the next version"),
   user("/agents start @tester a test for two refunds at the same time", { agents: ["tester"], at: ago(5) } as object),
   user("/goal every refund test passes, with a real database", {
     command: { kind: "goal", goal: "Every refund test passes, with a real database", check: "cargo test --test refunds", state: "working", turns: 3, most_turns: 25, cost_micros: 420_000, most_cost_micros: 10_000_000 },
@@ -320,7 +322,47 @@ return Ok(left);
 ---
 Then ~~ship it~~ show me.`;
 
+/** What `servo doctor` printed for the owner, after the sandbox had refused some of it. */
+const DOCTOR = `[sandbox denied: ${["7XC8ZT0H78D7S1BY57Y82T", "74AW74QS5R2QB6KQ4MYG84", "74PQYT9BP600DTM8NE6DYD"].map((it) => `file-read-metadata /Users/sam/.servo/sessions/01MB${it}/turn.lock`).join(", ")}, and 60 more. This is the result of running the whole command a second time with no sandbox.]
+Servo doctor: fail
+version: 0.34.0 (aarch64-apple-darwin)
+
+install      PASS  servo 0.34.0 is readable at ~/.local/bin/servo
+config       PASS  ~/.servo/config.toml has no problems
+sessions     PASS  65 sessions, 212 MB
+git          PASS  git 2.50.1
+sandbox      PASS  commands run in the sandbox
+providers    PASS  anthropic, openai
+mcp          FAIL  linear does not answer
+    fix: sign in again with servo mcp login linear
+skills       PASS  14 skills
+updates      PASS  the newest release is 0.34.0
+
+1 of 9 checks failed`;
+const ran = (command: string, end: string, more: Partial<Servo.CommandBlock> = {}) =>
+  block("shell", { command, ran: more.exit_code ? "failed" : "ok", output: { end } as Servo.CommandOutput, ...more }, { text: command });
+
 export const SCENES: Record<string, Scene> = {
+  /** Commands that the owner ran with `!`. */
+  ran: {
+    session: "hooks", blocks: [
+      user("The Linear server stopped answering. Can you see why?"),
+      reply("I can't tell from here. `servo doctor` checks each server and says what to do."),
+      end(6_000),
+      ran("git switch -q main", "", { took_ms: 38 }),
+      ran("servo docto", "Error: docto is not a command\nHint: run servo --help to see the commands", { exit_code: 2, took_ms: 51 }),
+      ran("servo doctor", DOCTOR, { exit_code: 1, took_ms: 145 }),
+    ],
+  },
+  /** Messages that name several skills or agents. */
+  several: {
+    session: "hooks", blocks: [
+      user("/release-notes for everything since 2.40, in the tone of the last ones", { skills: ["release-notes"] } as object),
+      user("/create-pr /deploy-docs for the next version", { skills: ["create-pr", "deploy-docs"] } as object),
+      user("/create-pr and once it has merged, /deploy-docs for the next version", { skills: ["create-pr", "deploy-docs"] } as object),
+      user("@reviewer look for races in the refund code, and @tester write a test for each one", { agents: ["reviewer", "tester"] } as object),
+    ],
+  },
   began: {
     session: "hooks", blocks: BEGAN, isWorking: true, queue: [{ id: "q1", text: "/critic the refund page, once it works", turn_id: "t" }],
     handed: { ...row("support", "api", "Refund page for support", 0.1), created_at: ago(3), handed_off_from: "hooks" }, handedFor: "the refund page for support",
@@ -733,6 +775,7 @@ export const COMMANDS: Servo.SlashState[] = [
     + "mcp memory model new permissions plan plugin provider reload rename sandbox storage undo usage widgets workflows worktree"
   ).split(" ").map((it) => slash(it)),
   slash("create-pr", "Skill", "Open a pull request with a short summary"),
+  slash("deploy-docs", "Skill", "Put the docs of a version online"),
   slash("release-notes", "Skill", "Write the notes from what was merged"),
   slash("experiment-loop", "Workflow", "Try changes one by one and keep what helps"),
   slash("improve", "Workflow", "Improve a file until its score is high enough"),

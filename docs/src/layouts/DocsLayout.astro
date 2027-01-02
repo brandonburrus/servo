@@ -2,6 +2,7 @@
 import BaseLayout from './BaseLayout.astro';
 import Sidebar from '../components/Sidebar.astro';
 import ArchiveBanner from '../components/ArchiveBanner.astro';
+import PageCrumbs from '../components/PageCrumbs.astro';
 import Icon from '../components/Icon.astro';
 import PrevNext from '../components/PrevNext.astro';
 import Toc from '../components/Toc.astro';
@@ -15,6 +16,7 @@ import {
   navPath,
   pluginSdkCrate,
   SECTION_LABELS,
+  sectionLandingHref,
   type DocTabKey,
   type NavGroup,
   type Section,
@@ -58,6 +60,18 @@ const { previous, next } = neighbours(reading, slug);
 // A guide and a top-level reference page can share a name, and browser titles must be unique.
 const parentTitle =
   navPath(groups, slug).at(-2)?.title ?? (slug.startsWith('reference/') ? 'Reference' : undefined);
+const label = tab ? DOC_TABS[tab].label : SECTION_LABELS[section];
+// A page inside another names that page. Any other names its group, unless the group is the area.
+const parents = navPath(groups, slug).slice(0, -1);
+const group = groups.find(({ items }) => navPath([{ area: '', label: '', items }], slug).length > 0);
+const trail = [
+  { name: label, href: sectionLandingHref(groups) },
+  ...(parents.length > 0
+    ? parents.map(({ title, href }) => ({ name: title, href }))
+    : group && group.label !== label
+      ? [{ name: group.label }]
+      : []),
+];
 const showPager = slug !== 'home';
 const showDocsRs =
   (slug === 'reference/plugin-sdk' || slug.startsWith('reference/plugin-sdk/')) &&
@@ -71,15 +85,18 @@ const showDocsRs =
   version={version}
   options={options}
   activeArea={tab ?? section}
+  area={label}
+  titleLines={true}
   navGroups={groups}
   activeSlug={slug}
   noindex={archived}
-  crumbs={archived ? [] : breadcrumbs(groups, tab ? DOC_TABS[tab].label : SECTION_LABELS[section], slug)}
+  crumbs={archived ? [] : breadcrumbs(groups, label, slug)}
 >
   <div class="docs-shell">
     <Sidebar groups={groups} activeSlug={slug} section={section} />
     <div class="docs-main">
-      <article class="prose glass-reading">
+      <article class="prose">
+        <PageCrumbs trail={trail} markdown={archived ? undefined : Astro.url.pathname.replace(/\/$/, '.md')} />
         {archived && <ArchiveBanner release={release} latestHref={latestHref ?? '/docs/'} />}
         <header class="article-head">
           <h1>{title}</h1>

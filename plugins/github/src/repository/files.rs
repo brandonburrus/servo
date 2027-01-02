@@ -11,7 +11,7 @@ use servo_agent_plugin_sdk::helpers::git::Checkout;
 
 /// The files do not say it plainly.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Unclear;
+pub(crate) struct Unclear;
 
 /// The address of the remote that the branch of `folder` follows, or else of `origin`.
 pub(super) fn remote(folder: &Path) -> Result<Option<String>, Unclear> {
