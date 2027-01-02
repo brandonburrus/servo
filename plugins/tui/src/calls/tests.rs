@@ -296,6 +296,7 @@ fn permission() -> CommittedPayload {
         rerun: false,
         agent: None,
         shell: None,
+        view: None,
     }
 }
 

@@ -30,7 +30,7 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use servo_agent_plugin_sdk::{
-    ApprovalBy, AskingAgent, AskingShell, CallId, PermissionAccess, PermissionAnswer,
+    ApprovalBy, AskingAgent, AskingShell, AskingView, CallId, PermissionAccess, PermissionAnswer,
     PermissionCause, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
     PermissionMode, PermissionModeSource, PermissionPattern, PermissionReport, ToolCallDelta,
     is_hidden,
@@ -64,6 +64,8 @@ pub(crate) struct Ask {
     pub(crate) dir: Option<String>,
     /// The named shell it runs in.
     pub(crate) shell: Option<AskingShell>,
+    /// The view of an MCP server that asks, and not the model.
+    pub(crate) view: Option<AskingView>,
     /// What can be answered, in the order it is drawn. Refusing a line comes first, so a
     /// stray `Enter` allows nothing. A start comes before what refuses it, since the model
     /// was most likely asked for it.
@@ -169,6 +171,7 @@ impl Ask {
             agent: None,
             dir: None,
             shell: None,
+            view: None,
             answers,
             pick: 0,
             stage: Stage::Answering,
@@ -199,6 +202,12 @@ impl Ask {
     pub(crate) fn is_of_a_program(&self) -> bool {
         let agent = self.agent.as_ref();
         agent.is_some_and(|agent| agent.program.is_some())
+    }
+
+    /// The same question, when `view` asks it.
+    pub(super) fn of_view(mut self, view: Option<AskingView>) -> Self {
+        self.view = view;
+        self
     }
 
     /// The same question, about a line that runs in `shell`.

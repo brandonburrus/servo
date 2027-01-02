@@ -217,7 +217,10 @@ pub enum BrowserRefusal {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct TakeDownload {
-    pub id: SessionId,
+    /// The session whose folder it goes to. Without one it is the owner's own, and goes to their
+    /// downloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<SessionId>,
     /// Its name in the folder that the browser downloads into.
     pub file: String,
     /// What the site calls it.
@@ -226,7 +229,7 @@ pub struct TakeDownload {
 
 impl TakeDownload {
     #[must_use]
-    pub fn new(id: SessionId, file: impl Into<String>, name: impl Into<String>) -> Self {
+    pub fn new(id: Option<SessionId>, file: impl Into<String>, name: impl Into<String>) -> Self {
         Self {
             id,
             file: file.into(),
@@ -250,19 +253,45 @@ impl TakenDownload {
     }
 }
 
+/// Say whether this app has a browser for the sessions that it does not have open. While any app
+/// does, a session that had one before keeps its command, and
+/// [`wants_browser`](super::Now::wants_browser) when it needs to be opened for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct LendBrowser {
+    pub on: bool,
+}
+
+impl LendBrowser {
+    #[must_use]
+    pub fn new(on: bool) -> Self {
+        Self { on }
+    }
+}
+
 /// Ask what the browser holds of some projects.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ReadBrowserProjects {
     pub projects: Vec<PathBuf>,
+    /// Sessions that are about to be deleted, which count as gone in
+    /// [`is_unused`](BrowserProject::is_unused).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub without: Vec<SessionId>,
 }
 
 impl ReadBrowserProjects {
     #[must_use]
     pub fn new(projects: Vec<PathBuf>) -> Self {
-        Self { projects }
+        Self {
+            projects,
+            without: Vec::new(),
+        }
     }
+
+    with_fields!(with_without => without: Vec<SessionId>);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,6 +331,9 @@ pub struct BrowserProject {
     /// The hosts that have cookies in it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cookies: Vec<String>,
+    /// Whether the project has no session, archived ones included, so that nobody needs it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_unused: bool,
 }
 
 impl BrowserProject {

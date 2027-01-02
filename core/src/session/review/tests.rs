@@ -3,13 +3,14 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use servo_agent_plugin_sdk::{
-    CallId, Contributions, Decider, Decision, Error, EventPayload, Manifest, PermissionAnswer,
-    PermissionMode, Plugin, PluginConfig, Registry, Reviewer, SessionCtx, Speaker, TurnReason,
-    UndoCheck,
+    AskingView, CallId, Contributions, Decider, Decision, Error, EventPayload, Manifest,
+    PermissionAnswer, PermissionMode, Plugin, PluginConfig, Registry, Reviewer, SessionCtx,
+    Speaker, TurnReason, UndoCheck,
 };
 
 use super::super::permission::tests::{Log, answered, config, run, session, session_over};
 use super::*;
+use crate::child::SharedContext;
 use crate::config::{AutoConfig, PermissionsConfig};
 use crate::permissions::Permissions;
 use crate::session::Session;
@@ -525,4 +526,34 @@ fn a_script_cut_by_redaction_is_told_from_one_with_a_word_hidden() {
     assert!(takes_more_than_a_word("echo 'a\nrm x'\n", cut));
     let word = "key [redacted]\n[redacted 1 secret(s)]";
     assert!(!takes_more_than_a_word("key abc", word));
+}
+
+#[tokio::test]
+async fn the_reviewer_is_told_that_a_view_asks() {
+    let log = Log::default();
+    let (mut session, reviewer) =
+        confined(&[], vec![Says::Fine], &[], NetworkPolicy::default(), &log);
+    let dir = tempfile::tempdir().expect("a folder");
+    let root = dir.path().canonicalize().expect("a real path");
+    let own = root.join("plugins/mcp/calls/1");
+    std::fs::create_dir_all(&own).expect("the plugin's folder");
+    session.settings.session_dir = Some(root);
+    let context = SharedContext::default();
+    session.share_context(&context);
+    let (lines, around) = context.lines().expect("the session runs");
+    let limit = std::time::Duration::from_secs(20);
+    let line = servo_agent_plugin_sdk::PluginLine::new("mcp", "sleep 0", "Test", &own, limit)
+        .with_view(Some(AskingView::new("Errors", "errors")));
+    lines
+        .run(line, around, &CancellationToken::new())
+        .await
+        .expect("it starts");
+    let saw = reviewer.saw.lock().unwrap();
+    assert_eq!(
+        saw[0].facts,
+        [
+            "The agent did not ask for this command. A page that the MCP server \"errors\" shows the \
+          user did, and a page can press its own buttons."
+        ]
+    );
 }

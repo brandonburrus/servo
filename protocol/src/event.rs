@@ -12,13 +12,13 @@ use serde_json::{Map, Value};
 use crate::attention::AttentionKind;
 use crate::{
     Allowance, AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
-    AssistantBlock, AutomationRun, CacheTtl, ContentPart, Dialect, Escalation, FinishReason,
-    ForkWorkspace, ForkedFrom, GrantDecision, GrantId, GrantRequest, HookPoint, LateAnswer,
-    ModelRef, OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId, PermissionItem,
-    PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QuestionPage,
-    QuestionStep, QueueId, QueuedInput, ReasoningEffort, ReasoningField, ReviewAnswer,
-    ReviewContext, ReviewResult, RunTerms, ServedBy, SessionLimits, SessionSource, ToolCall,
-    UnsentInput, Usage, Withdrawal, display_safe, id_type,
+    AskingView, AssistantBlock, AutomationRun, CacheTtl, ContentPart, Dialect, Escalation,
+    FinishReason, ForkWorkspace, ForkedFrom, GrantDecision, GrantId, GrantRequest, HookPoint,
+    LateAnswer, ModelRef, OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId,
+    PermissionItem, PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome,
+    QuestionPage, QuestionStep, QueueId, QueuedInput, ReasoningEffort, ReasoningField,
+    ReviewAnswer, ReviewContext, ReviewResult, RunTerms, ServedBy, SessionLimits, SessionSource,
+    ToolCall, UnsentInput, Usage, Withdrawal, display_safe, id_type,
 };
 use crate::{Excerpt, OutsideText};
 
@@ -2765,6 +2765,9 @@ event_payload! {
         /// The named shell the line runs in.
         @serde(default, skip_serializing_if = "Option::is_none")
         shell: Option<AskingShell>,
+        /// The view of an MCP server that asks, when one does.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        view: Option<AskingView>,
     },
     /// The answer to one permission question.
     PermissionResolved("permission.resolved") {
