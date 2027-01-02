@@ -124,6 +124,7 @@ function noPages() {
   };
   Object.assign(window, {
     chromium: {
+      nears: () => {},
       start: async (_: object, hears: typeof heard) => void (heard = hears),
       open: async ({ tab }: { tab: string }) => {
         heard({ opened: { tab } });
