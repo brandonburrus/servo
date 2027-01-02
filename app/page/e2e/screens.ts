@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { afterAll, beforeAll, expect } from "vitest";
-import { look, wait } from "./app";
+import { look, PICTURES, wait } from "./app";
 import { covered, cramped, crooked, uneven, unlike } from "./level";
 import { scenes } from "./shell";
 import { small } from "./small";
@@ -34,6 +34,13 @@ const places = (hasPanel: boolean) => {
   const all = [...document.querySelectorAll(".sv button, .sv .glide")].map((it) => it.getBoundingClientRect());
   return all.length ? all.map((it) => [it.x, it.y, it.width, it.height].map(Math.round).join()).join(" ") : null;
 };
+/** What did not come, with a picture of the page, which the log of a failed check can't show. */
+async function never(what: string) {
+  const name = (expect.getState().currentTestName ?? "test").replace(/\W+/g, "-");
+  mkdirSync(PICTURES, { recursive: true });
+  await page.picture().then((it) => writeFileSync(`${PICTURES}/${name}.png`, it), () => {});
+  return new Error(`never: ${what}`);
+}
 /** Open a scene, and wait until it is drawn and stands still: a slow machine takes longer than any fixed time. */
 export async function open(query: string) {
   await page.go(`${served.url}?${query}`);
@@ -42,7 +49,7 @@ export async function open(query: string) {
   for (let was: string | null = null; ; ) {
     const is = await page.run(places, query.includes("scene="));
     if (is !== null && is === was) return;
-    if (Date.now() > giveUp) throw new Error(`never: ${query} is drawn and stands still`);
+    if (Date.now() > giveUp) throw await never(`${query} is drawn and stands still`);
     was = is;
     await wait(150);
   }
@@ -51,7 +58,7 @@ export async function open(query: string) {
 export async function until(what: string, it: () => boolean) {
   const giveUp = Date.now() + 10_000;
   while (!(await page.run(it))) {
-    if (Date.now() > giveUp) throw new Error(`never: ${what}`);
+    if (Date.now() > giveUp) throw await never(what);
     await wait(50);
   }
 }
@@ -61,7 +68,7 @@ export async function click(css: string, text: string | null = null, count = 1) 
   for (;;) {
     const at = await page.run(look, css, text, true);
     if (at) return page.click(at, count);
-    if (Date.now() > giveUp) throw new Error(`never: a click reaches ${css}`);
+    if (Date.now() > giveUp) throw await never(`a click reaches ${css}`);
     await wait(20);
   }
 }
