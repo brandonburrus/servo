@@ -1,5 +1,4 @@
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import guides from "../design/guides.json";
 import { type Desk, PROJECTS } from "../model/desk";
 import { type Call, callOf } from "../model/calls";
 import { withHint } from "../model/keys";
@@ -14,14 +13,14 @@ import { GAP, edgesOf } from "./below";
 import { CALLS, CallIcon } from "./CallIcon";
 import { CreateFrom } from "./CreateFrom";
 import { useHover } from "./HoverCard";
-import { Icon, Line, SpaceIcon, Ui } from "./icons";
+import { Icon, SpaceIcon, Ui } from "./icons";
 import { Lights } from "./Lights";
 import { isNaming, NameField } from "./NameField";
 import { MenuItem, RowMenu } from "./RowMenu";
 import { PullIcon } from "./PullParts";
 import { measure, slide, unslide } from "./slide";
 import { NewMenu } from "./NewMenu";
-import { PagesMenu, pageNamed } from "./PagesMenu";
+import { Foot, PagesMenu } from "./PagesMenu";
 import { ViewMenu } from "./ViewMenu";
 import { SHOW_FILE } from "../model/system";
 
@@ -62,6 +61,8 @@ function layOut(desk: Desk, row: number, tall: Map<string, number>) {
   const { waiting, pinned, chats, groups, sections } = desk.lists;
   const groupOf = (item: Item) => (item.root === CHATS ? chats : groups.find((it) => it.root === item.root));
   const { view } = desk;
+  /** What a search finds is never folded away. */
+  const isOpenNow = (root: string) => desk.isSought || desk.isOpen(root);
   const heads: { name: string; y: number; icon?: "pin" | "folder"; opens?: boolean; folds?: boolean }[] = [];
   const rows: { item: Item; group: Group | undefined; y: number; h: number; isApart: boolean; isOff: boolean; where: string }[] = [];
   const cards: { item: Item; group: Group | undefined; y: number; h: number; where: string }[] = [];
@@ -101,7 +102,7 @@ function layOut(desk: Desk, row: number, tall: Map<string, number>) {
     apart(pinned);
   }
   if (!chats.isOff) {
-    const isOpen = desk.isOpen(CHATS);
+    const isOpen = isOpenNow(CHATS);
     if (y) y += SECTION.above;
     const top = y;
     spaces.push({ group: chats, y, isOpen, isOff: false });
@@ -109,25 +110,29 @@ function layOut(desk: Desk, row: number, tall: Map<string, number>) {
     for (const item of chats.items) put(item, chats, false, isOpen ? undefined : top);
     if (isOpen) rest(CHATS, chats.more, chats.items.length, SHOWN);
   }
+  /** Whether a search finds something among the rest, or nothing at all. Only then there is a line for the rest. */
+  const isFound = groups.some((it) => !it.isOff) || sections.length > 0;
+  const hasRest = !desk.isSought || isFound || (!y && !rows.length);
   /** The button that arranges the rest stands on the line of its first heading. */
-  const arranged = y ? y + SECTION.above : 0;
-  if (view.group === "workspace") head("Projects", { icon: "folder", opens: true, folds: groups.some((it) => !it.isOff) });
-  if (view.group === "none") head("Sessions", { opens: true });
+  const arranged = hasRest ? (y ? y + SECTION.above : 0) : null;
+  const isHeaded = !desk.isSought || isFound;
+  if (view.group === "workspace" && isHeaded) head("Projects", { icon: "folder", opens: true, folds: groups.some((it) => !it.isOff) });
+  if (view.group === "none" && isHeaded) head("Sessions", { opens: true });
   for (const it of sections) {
     if (it.name) head(it.name);
     apart(it.items);
     rest(it.id, it.more, it.items.length, SHOWN_IN_ALL);
   }
-  const isEmpty = view.group === "workspace" ? groups.length > 0 && groups.every((it) => it.isOff) : !sections.length && !pinned.length && !chats.items.length;
+  const isEmpty = desk.isSought ? hasRest && !isFound : view.group === "workspace" ? groups.length > 0 && groups.every((it) => it.isOff) : !sections.length && !pinned.length && !chats.items.length;
   if (isEmpty) {
     // Without a heading the button has this line.
-    if (view.group === "status") y = arranged;
-    texts.push({ key: "none", y, text: isFiltered(view) ? "No session matches" : "No sessions yet" });
+    if (view.group === "status" || !isHeaded) y = arranged ?? y;
+    texts.push({ key: "none", y, text: isFiltered(view) || desk.isSought ? "No session matches" : "No sessions yet" });
     y += row;
   }
-  const isFolded = !desk.isOpen(PROJECTS);
+  const isFolded = !isOpenNow(PROJECTS);
   for (const group of view.group === "workspace" ? groups.filter((it) => !it.isOff) : []) {
-    const isOpen = desk.isOpen(group.root);
+    const isOpen = isOpenNow(group.root);
     if (isFolded) {
       // They go up into their heading.
       const top = y - SECTION.name;
@@ -144,13 +149,12 @@ function layOut(desk: Desk, row: number, tall: Map<string, number>) {
   return { heads, rows, cards, spaces, texts, arranged, height: y };
 }
 
-export function Sidebar({ desk, place, hide, search }: {
-  desk: Desk; place: Place; hide: () => void; search: () => void;
+export function Sidebar({ desk, place, hide }: {
+  desk: Desk; place: Place; hide: () => void;
 }) {
   useStore(desk);
   useStore(place);
   const manage = useStore(desk.manage);
-  const { needing } = useStore(desk.automations);
   const { view } = desk;
   const [menu, setMenu] = useState<Menu | "view" | "new" | "pages" | null>(null);
   const plus = useRef<HTMLButtonElement>(null);
@@ -174,6 +178,7 @@ export function Sidebar({ desk, place, hide, search }: {
   const grew = (id: string, height: number) => setTall((all) => (all.get(id) === height ? all : new Map(all).set(id, height)));
 
   const { heads, rows, cards, spaces, texts, arranged, height } = layOut(desk, row, tall);
+  const isShown = desk.isSought || desk.isOpen(PROJECTS);
   const now = place.conversation;
   const chosen = rows.find((it) => it.item.id === now?.session);
   const hover = useHover();
@@ -188,19 +193,14 @@ export function Sidebar({ desk, place, hide, search }: {
     const { left, right, top, bottom } = it.edges;
     if (x >= left && x <= right && y >= top && y <= bottom) place.new(it.root);
   };
-  /** How much waits on them, before their menu opens. */
-  const countPages = () => {
-    void desk.memories.read();
-    void desk.reflection.read();
-  };
   const pill = chosen && !chosen.isOff ? chosen : null;
   const last = useRef({ y: 0, h: row });
   if (pill) last.current = pill;
 
+  const seen = [...cards, ...rows.filter((it) => !it.isOff)].sort((a, b) => a.y - b.y);
   const move = (event: React.KeyboardEvent) => {
     if ((event.target as Element).matches("input")) return;
     const by = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-    const seen = [...cards, ...rows.filter((it) => !it.isOff)].sort((a, b) => a.y - b.y);
     if (!by || !seen.length) return;
     event.preventDefault();
     const next = seen[Math.min(Math.max(seen.findIndex((it) => it.item.id === now?.session) + by, 0), seen.length - 1)]!;
@@ -242,7 +242,7 @@ export function Sidebar({ desk, place, hide, search }: {
           <Icon of="PLUS" />
         </button>
       </div>
-      <button type="button" className="nfind" aria-label="Search" title={withHint("Search everything", "search")} onClick={search}><Icon of="FINDS" />Search</button>
+      <Find desk={desk} leave={() => place.toField()} into={() => list.current?.querySelector<HTMLElement>(`[data-id="${CSS.escape(seen[0]?.item.id ?? "")}"]`)?.focus()} open={() => seen[0] && place.open(seen[0].item.id)} />
       <div style={{ position: "relative", flex: 1, minHeight: 0 }}>
         <div
           ref={list} className="scroll" onKeyDown={move}
@@ -254,7 +254,7 @@ export function Sidebar({ desk, place, hide, search }: {
             className={`glide pill ${pill ? "" : "off"}`} aria-hidden
             style={at(last.current.y, { left: 0, right: 0, borderRadius: 10, height: last.current.h })}
           />
-          <button
+          {arranged !== null && <button
             ref={filter} type="button" className={`glide ib sm ${menu === "view" || isFiltered(view) ? "on" : ""}`} aria-label="Group, sort and filter"
             aria-expanded={menu === "view"} title={isFiltered(view) ? "Group, sort and filter. A filter is on" : "Group, sort and filter"}
             onClick={() => {
@@ -264,12 +264,12 @@ export function Sidebar({ desk, place, hide, search }: {
             style={at(arranged + 3, { right: 1, zIndex: 2 })}
           >
             <Icon of="FILTER" />
-          </button>
+          </button>}
           {heads.map((it) => (
-            <h3 key={it.name} className={`glide sech ${it.folds ? "folds" : ""} ${it.folds && !desk.isOpen(PROJECTS) ? "shut" : ""}`} style={at(it.y)}>
+            <h3 key={it.name} className={`glide sech ${it.folds ? "folds" : ""} ${it.folds && !isShown ? "shut" : ""}`} style={at(it.y)}>
               {it.folds ? (
-                <button type="button" className="sfo" aria-expanded={desk.isOpen(PROJECTS)} aria-label="Show the projects" onClick={() => { hover.hide(); desk.toggleOpen(PROJECTS); }}>
-                  <Swap isOpen={desk.isOpen(PROJECTS)}><Ui of={it.icon!} size={14} stroke={1.6} /></Swap>
+                <button type="button" className="sfo" aria-expanded={isShown} aria-label="Show the projects" disabled={desk.isSought} onClick={() => { hover.hide(); desk.toggleOpen(PROJECTS); }}>
+                  <Swap isOpen={isShown}><Ui of={it.icon!} size={14} stroke={1.6} /></Swap>
                 </button>
               ) : it.icon && <span className="sic"><Ui of={it.icon} size={14} stroke={1.6} /></span>}
               {it.opens ? (
@@ -324,24 +324,7 @@ export function Sidebar({ desk, place, hide, search }: {
             {manage.toast.act && <button type="button" className="tx tink" onClick={manage.toast.act.does}>{manage.toast.act.name}</button>}
           </div>
         )}
-        <button type="button" className={`tx t13 at-nav ${place.page?.is === "automations" ? "on" : ""}`} aria-current={place.page?.is === "automations" ? "page" : undefined} onClick={() => place.toPage({ is: "automations" })}>
-          <Ui of="alarm-clock" stroke={1.4} /><span style={{ flex: 1, textAlign: "left" }}>Automations</span>
-          {needing > 0 && <b className="num at-n" title="Needs you" aria-label={`${needing} ${needing === 1 ? "needs" : "need"} you`}>{needing}</b>}
-        </button>
-        <button type="button" className={`tx t13 at-nav ${place.page?.is === "workflows" ? "on" : ""}`} aria-current={place.page?.is === "workflows" ? "page" : undefined} onClick={() => place.toPage({ is: "workflows" })}>
-          <Line d={guides.workflow} stroke={1.4} /><span style={{ flex: 1, textAlign: "left" }}>Workflows</span>
-        </button>
-        <span style={{ display: "flex", alignItems: "center", gap: 2 }}>
-          <button type="button" className="tx t13 at-nav" onClick={() => desk.host.openSettings()}>
-            <Ui of="settings" stroke={1.4} /><span style={{ flex: 1, textAlign: "left" }}>Settings</span>
-          </button>
-          <button
-            type="button" className={`ib rf-grid ${menu === "pages" || pageNamed(place.page?.is ?? "automations") ? "on" : ""}`} aria-label="Memory, Reflection, Usage" title="Memory, Reflection, Usage"
-            aria-haspopup="menu" aria-expanded={menu === "pages"} onPointerEnter={countPages} onFocus={countPages} onClick={() => { hover.hide(); setMenu("pages"); }}
-          >
-            <Ui of="layout-grid-circles" />
-          </button>
-        </span>
+        <Foot desk={desk} place={place} isOpen={menu === "pages"} open={() => { hover.hide(); setMenu("pages"); }} />
       </div>
     </nav>
     {menu && <button type="button" className="veil" aria-label="Close" onClick={closeOrBegin} onContextMenu={(e) => { e.preventDefault(); closeMenu(); }} />}
@@ -354,6 +337,33 @@ export function Sidebar({ desk, place, hide, search }: {
       : <SpaceMenu menu={menu} close={closeMenu} desk={desk} place={place} />)}
     {hover.card(desk)}
     </>
+  );
+}
+
+/** The field that leaves only the sessions and projects that fit. What was said, files and commands are found with `⌘K`. */
+function Find({ desk, leave, into, open }: { desk: Desk; leave: () => void; into: () => void; open: () => void }) {
+  const field = useRef<HTMLInputElement>(null);
+  const clear = () => {
+    desk.seek("");
+    field.current?.focus();
+  };
+  const press = (event: React.KeyboardEvent) => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape") desk.sought ? clear() : leave();
+    else if (event.key === "ArrowDown") into();
+    else if (event.key === "Enter") desk.isSought && open();
+    else return;
+    event.preventDefault();
+  };
+  return (
+    <label className="nfind">
+      <Icon of="FINDS" />
+      <input
+        ref={field} type="text" data-find aria-label="Search the sidebar" placeholder="Search" title={withHint("Finds sessions and projects by name. Search everything:", "search")}
+        spellCheck={false} autoComplete="off" autoCorrect="off" value={desk.sought} onChange={(event) => desk.seek(event.target.value)} onKeyDown={press}
+      />
+      {desk.sought && <button type="button" className="ib xs" aria-label="Clear the search" title="Clear" onClick={clear}><Icon of="X" /></button>}
+    </label>
   );
 }
 
@@ -381,7 +391,7 @@ function Space({ group, y, isOpen, isOff, isChosen, desk, place, openMenu, creat
         openMenu(event.clientX, event.clientY);
       }}
     >
-      <button type="button" className="wfo" aria-expanded={isOpen} aria-label={`Show the sessions of ${name}`} onClick={toggle}>
+      <button type="button" className="wfo" aria-expanded={isOpen} aria-label={`Show the sessions of ${name}`} disabled={desk.isSought} onClick={toggle}>
         <Swap isOpen={isOpen}><SpaceIcon icon={group.icon} color={group.color} /></Swap>
       </button>
       {renames ? (
@@ -424,7 +434,7 @@ function Space({ group, y, isOpen, isOff, isChosen, desk, place, openMenu, creat
 /** The heading of the chats. It folds and begins one like that of a project, but there is nothing to set. */
 const Chats = ({ y, isOpen, isChosen, desk, place }: { y: number; isOpen: boolean; isChosen: boolean; desk: Desk; place: Place }) => (
   <div className={`glide wsh chh ${isChosen ? "sel" : ""}`} style={at(y, { left: 0, right: 0 })}>
-    <button type="button" className="wfo" aria-expanded={isOpen} aria-label="Show the chats" onClick={() => desk.toggleOpen(CHATS)}>
+    <button type="button" className="wfo" aria-expanded={isOpen} aria-label="Show the chats" disabled={desk.isSought} onClick={() => desk.toggleOpen(CHATS)}>
       <Swap isOpen={isOpen}><Ui of="message-circle" size={14} /></Swap>
     </button>
     <button type="button" className="wsn" aria-current={isChosen ? "page" : undefined} title="See all chats" onClick={() => place.openAll(CHATS)}>Chats</button>

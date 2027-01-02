@@ -1,11 +1,11 @@
 import { expect, test } from "vitest";
 import { click, isLevel, open, page, texts, until } from "./screens";
 
-/** Open one of the pages that the button across from the settings leads to. */
+/** Open one of the pages that the button at the bottom of the sidebar leads to. */
 const own = async (name: string, scene = "scene=thought") => {
   await open(scene);
   await click(".rf-grid");
-  await click(".rf-pages button", name);
+  await click(".rf-pages .opt", name);
 };
 const look = async (title: string, scene?: string) => {
   await own("Reflection", scene);
@@ -14,10 +14,10 @@ const look = async (title: string, scene?: string) => {
 };
 const row = (n: number) => page.run((n) => document.querySelectorAll<HTMLElement>('[aria-label="Accepted"] .rf-row')[n]?.innerText.split("\n").filter(Boolean) ?? [], n);
 
-test("the button across from the settings, with its menu", async () => {
+test("the button at the bottom of the sidebar, with its menu", async () => {
   await open("scene=thought");
   await click(".rf-grid");
-  expect(await texts(".rf-pages button")).toEqual(["Memory 1", "Reflection 4", "Usage"]);
+  expect(await texts(".rf-pages .opt")).toEqual(["Automations 2", "Workflows", "Memory 1", "Reflection 4", "Usage", "Settings"]);
   await isLevel("the menu of pages", true);
 });
 

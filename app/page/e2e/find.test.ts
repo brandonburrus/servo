@@ -107,9 +107,7 @@ test("⌘F opens the search of what is under the pointer", () =>
     await app.until("the search of the conversation has the keyboard", () => !!document.activeElement?.closest(".findt"));
     await app.hover(".side1 .sech");
     app.shell.menu("find");
-    await app.box('[aria-label="Search everything"]');
-    await app.page.press("Escape");
-    await app.gone('[aria-label="Search everything"]');
+    await has("Search the sidebar");
     await app.click(".hgo");
     await app.hover(".hall");
     app.shell.menu("find");
