@@ -23,14 +23,20 @@ class Kept {
 }
 
 class Parts extends PDFDataRangeTransport {
+  private isOver = false;
   constructor(private readonly bytes: Bytes, private readonly fails: (error: unknown) => void, private readonly heard: () => void) {
     super(bytes.size, null);
   }
   override requestDataRange(from: number, to: number) {
     this.bytes.read(from, to).then((it) => {
+      // The file can have been closed while this was on its way.
+      if (this.isOver) return;
       this.heard();
       this.onDataRange(from, it);
     }, this.fails);
+  }
+  override abort() {
+    this.isOver = true;
   }
 }
 
@@ -48,13 +54,15 @@ export class Pdf {
       clearTimeout(timer);
       timer = setTimeout(() => fails(new Error("It takes too long to read.")), PATIENCE);
     };
+    const range = new Parts(bytes, (error) => fails(error), again);
     const task = getDocument({
-      range: new Parts(bytes, (error) => fails(error), again), worker, rangeChunkSize: CHUNK, disableAutoFetch: true, disableStream: true,
+      range, worker, rangeChunkSize: CHUNK, disableAutoFetch: true, disableStream: true,
       enableXfa: false, useWasm: false, useWorkerFetch: false, maxImageSize: DOTS_MOST, verbosity: VerbosityLevel.ERRORS, stopAtErrors: false,
       BinaryDataFactory: Kept, cMapPacked: true, cMapUrl: "cmaps/", standardFontDataUrl: "fonts/", wasmUrl: new URL("pdf/pictures/", document.baseURI).href,
     } as Parameters<typeof getDocument>[0]);
     const stop = () => {
       clearTimeout(timer);
+      range.abort();
       void task.destroy().catch(() => {}).finally(() => port.terminate());
     };
     task.onPassword = (gives: (password: string) => void, reason: number) => {

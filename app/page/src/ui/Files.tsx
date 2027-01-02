@@ -257,7 +257,7 @@ function File({ at, desk, host, opensFormatted, change }: {
           )}
         />
       ) : shown?.is === "bytes" ? (
-        <FileView key={`${shown.kind} ${shownPath}`} is={shown.kind} bytes={shown.bytes} path={shownPath} at={at} spot={files.spotOf(shownPath, true)} show={show} />
+        <FileView key={`${shown.kind} ${shownPath}`} is={shown.kind} bytes={shown.bytes} path={shownPath} at={at} spot={files.spotOf(shownPath, true)} show={show} hasLog={files.hasLog(shownPath)} />
       ) : shown?.is === "picture" ? <PictureAt key={shown.url} url={shown.url} name={spelled(shownPath.split("/").at(-1)!)} path={shownPath} />
       : text && isDoc ? (
         <div className="paper" style={{ flex: 1, minHeight: 0, position: "relative", overflow: "hidden" }}>

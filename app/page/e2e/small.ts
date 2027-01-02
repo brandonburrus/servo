@@ -8,7 +8,7 @@ export function small(): string[] {
   while (walk.nextNode()) {
     const text = walk.currentNode.textContent!.trim();
     const own = walk.currentNode.parentElement!;
-    if (!/^[a-z]+(['’-][a-z]+)*[,:;]? \S/.test(text) || own.closest("svg,style,script,.md,.me,[contenteditable],[aria-hidden]") || !own.offsetParent) continue;
+    if (!/^[a-z]+(['’-][a-z]+)*[,:;]? \S/.test(text) || own.closest("svg,style,script,.md,.me,.textLayer,[contenteditable],[aria-hidden]") || !own.offsetParent) continue;
     if (/mono/i.test(getComputedStyle(own).fontFamily)) continue;
     const words = document.createRange();
     words.selectNodeContents(walk.currentNode);

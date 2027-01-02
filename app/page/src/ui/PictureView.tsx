@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type Bytes, held, sized } from "../model/bytes";
+import { type Bytes, sized, whole } from "../model/bytes";
 import { formatOf, typeOf } from "../model/kinds";
 import { DOTS_MOST, HEAD, sizeIn } from "../model/picture-size";
 import { drawingOf } from "../model/preview";
 import { ComingPicture } from "./Coming";
 import { Ui } from "./icons";
 import { Segments } from "./Segments";
-import { useRead, useUrl } from "./useBytes";
+import { useRead } from "./useBytes";
 import { Foot, type Ground, Stage, ZoomButtons, useZoom } from "./Zoom";
 
 interface Seen { url: string; width: number; height: number; isClear: boolean; size: number | null; format: string }
@@ -27,41 +27,46 @@ const UNSHOWN = "This system can’t show this picture.";
 /** The picture once it is there, or why it can't be. An SVG runs nothing and loads nothing as one. */
 function usePicture(bytes: Bytes, path: string): { it: Seen | null; problem: string | null } {
   const isDrawn = /\.svg$/i.test(path);
-  const source = useRead(bytes, async () => {
+  const { it: source, problem } = useRead(bytes, async (isOver) => {
     if (!isDrawn) {
       const said = sizeIn(await bytes.read(0, HEAD));
       if (said && said.width * said.height > DOTS_MOST) throw new Error(`This picture has ${said.width.toLocaleString()} × ${said.height.toLocaleString()} dots, which is too large to show here.`);
-      return { bytes, size: null };
+      const all = await whole(bytes, isOver);
+      return all && { blob: new Blob([all], { type: typeOf(path) || "image/png" }), size: null };
     }
     const drawing = drawingOf(new TextDecoder().decode(await bytes.read(0, bytes.size)), true);
     if (!drawing) throw new Error("This drawing can’t be shown.");
-    return { bytes: held(new TextEncoder().encode(drawing.source)), size: drawing.real };
+    return { blob: new Blob([drawing.source], { type: "image/svg+xml" }), size: drawing.real };
   });
-  return useDrawn(source.it, source.problem?.message ?? null, bytes.size, path);
-}
-const NOTHING = held(new Uint8Array());
-function useDrawn(source: { bytes: Bytes; size: { width: number; height: number } | null } | null, problem: string | null, size: number, path: string) {
-  const { url, problem: unread } = useUrl(source?.bytes ?? NOTHING, typeOf(path) || "image/png");
   const [it, set] = useState<Seen | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const shown = useRef<string | null>(null);
   useEffect(() => {
-    if (!url || !source) return;
+    if (!source) return;
     let isOver = false;
+    const url = URL.createObjectURL(source.blob);
     const image = new Image();
     image.onload = () => {
       if (isOver) return;
       const real = source.size ?? { width: image.naturalWidth, height: image.naturalHeight };
+      if (!real.width || !real.height) return setFailed(UNSHOWN);
+      // The one before stays until this one is ready, so that nothing blinks when a file is written again.
+      if (shown.current) URL.revokeObjectURL(shown.current);
+      shown.current = url;
       setFailed(null);
-      if (real.width && real.height) set({ url, ...real, isClear: !/^(?:jpe?g|bmp)$/i.test(path.split(".").at(-1)!) && isClear(image), size, format: formatOf(path) });
-      else setFailed(UNSHOWN);
+      set({ url, ...real, isClear: !/^(?:jpe?g|bmp)$/i.test(path.split(".").at(-1)!) && isClear(image), size: bytes.size, format: formatOf(path) });
     };
     image.onerror = () => !isOver && setFailed(UNSHOWN);
     image.src = url;
     return () => {
       isOver = true;
+      if (shown.current !== url) URL.revokeObjectURL(url);
     };
-  }, [url]);
-  return { it: it && (it.url === url || !url) ? it : null, problem: problem ?? unread?.message ?? failed };
+  }, [source]);
+  useEffect(() => () => {
+    if (shown.current) URL.revokeObjectURL(shown.current);
+  }, []);
+  return { it, problem: problem?.message ?? failed };
 }
 
 export function Picture({ bytes, path, name, fails }: { bytes: Bytes; path: string; name: string; fails: (why: string) => void }) {

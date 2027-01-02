@@ -376,6 +376,12 @@ export class Files extends Store {
     this.content = this.contentPath = null;
   }
 
+  /** Whether SQLite keeps changes of the database at `path` in a file beside it, which is only read once SQLite joins them. */
+  hasLog(path: string) {
+    const [folder, name] = [path.slice(0, Math.max(0, path.lastIndexOf("/"))), path.slice(path.lastIndexOf("/") + 1)];
+    return !!this.folders.get(folder)?.entries.some((it) => it.name === `${name}-wal`);
+  }
+
   /** What waits for the owner keeps its tab, too. */
   isKept = (it: Open) => it.isKept || this.edits.isStuck(this.root, it.path);
 
@@ -563,7 +569,10 @@ export class Files extends Store {
       // What was read can be older than what was saved meanwhile.
       if (steps !== undefined && this.edits.of(root, path)?.steps !== steps) return this.show();
       if (hash !== null && hash === this.hash && (this.content?.is !== "text" || this.content.edit.hash === hash)) return;
-      next = it.kind === "text" ? { is: "text", text: it.text ?? "", edit: this.edits.read(root, path, it.text ?? "", hash, this.isAtWork()) } : contentOf(it, path);
+      const text = it.kind === "text" ? it.text ?? "" : null;
+      // A PDF can be made of letters alone.
+      next = text?.startsWith("%PDF-") ? { is: "bytes", kind: "pdf", bytes: held(new TextEncoder().encode(text)) }
+        : text !== null ? { is: "text", text, edit: this.edits.read(root, path, text, hash, this.isAtWork()) } : contentOf(it, path);
       if (!next) {
         const bytes = await opened(this.server(), root, path);
         const head = await bytes.read(0, 512);

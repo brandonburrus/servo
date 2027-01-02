@@ -5,6 +5,8 @@ import { FILES_MOST, listed, rowsIn } from "../src/model/archive";
 import { type Bytes, before, held, opened, sized, whole } from "../src/model/bytes";
 import { codeOf, kindOfBytes } from "../src/model/kinds";
 import { isMarimo, marimoOf, notebookOf } from "../src/model/notebook";
+import { sizeIn } from "../src/model/picture-size";
+import { withoutValues } from "../src/model/secrets";
 import { changesIn, numbersIn, seen, sheetOf } from "../src/model/values";
 import { Database, columnsIn } from "../src/model/sqlite";
 
@@ -330,4 +332,29 @@ if __name__ == "__main__":
       { is: "code", code: "def twice(x):\n    return x * 2", n: null, out: [] },
     ]);
   });
+});
+
+describe("the size that a picture says", () => {
+  const of = (...parts: (string | number[])[]) => new Uint8Array([...parts.flatMap((it) => (typeof it === "string" ? [...Buffer.from(it, "latin1")] : it)), ...new Uint8Array(40)]);
+  test("is read from each format", () => {
+    expect(sizeIn(readFileSync(new URL("../src/host/samples/dashboard.png", import.meta.url)))).toEqual({ width: 1280, height: 800 });
+    const size = { width: 300, height: 2 };
+    expect(sizeIn(of("GIF89a", [0x2c, 1, 2, 0]))).toEqual(size);
+    expect(sizeIn(of("RIFF", [0, 0, 0, 0], "WEBPVP8X", [10, 0, 0, 0, 0, 0, 0, 0, 0x2b, 1, 0, 1, 0, 0]))).toEqual(size);
+    expect(sizeIn(of([0xff, 0xd8, 0xff, 0xe0, 0, 4, 9, 9, 0xff, 0xc0, 0, 17, 8, 0, 2, 1, 0x2c]))).toEqual(size);
+    expect(sizeIn(of([0, 0, 0, 32], "ftypavif", [0, 0, 0, 20], "ispe", [0, 0, 0, 0, 0, 0, 1, 0x2c, 0, 0, 0, 2]))).toEqual(size);
+  });
+  test("is nothing in a file that is no picture, or ends too soon", () => {
+    expect(sizeIn(of("hello"))).toBeNull();
+    expect(sizeIn(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))).toBeNull();
+    expect(sizeIn(of([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]))).toBeNull();
+  });
+});
+
+test("a change of a file with keys can show without their values, line by line", () => {
+  const lines = [{ side: "both", text: "# Keys" }, { side: "before", text: "API_KEY=sk_test_one" }, { side: "after", text: "API_KEY=sk_test_two" }] as const;
+  const [hunk] = withoutValues([{ before: 1, after: 1, lines: [...lines] }], "dotenv");
+  expect(hunk!.lines.map((it) => it.side)).toEqual(["both", "before", "after"]);
+  expect(JSON.stringify(hunk)).not.toContain("sk_test");
+  expect(hunk!.lines[1]!.text).toMatch(/^API_KEY=/);
 });

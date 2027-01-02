@@ -412,7 +412,7 @@ answer may get. What waits for the feature that needs it is marked *Later*.
 | Closing an aside, which ends its work | Host | `aside.close` |
 | The prompt, and a stored request | Host | `data`, with the source's name. *Later*: what is behind `/storage` |
 | How full the context is, for the title line | Host | `context.use` |
-| What changed in the files, for `/diff`, and by each command | Host | `changes.views`, `changes`, `changes.file`, and `changes.commands` |
+| What changed in the files, for `/diff`, and by each command | Host | `changes.views`, `changes`, `changes.file`, `changes.content`, and `changes.commands` |
 | What the session and those below it spent, for `/cost` | Host | `spending` |
 | The sums of that, for the title line and the row that closes a turn | Host | `spending.totals` |
 | Leaving and ending | Host | `leave`, `stop` |

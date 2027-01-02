@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 use super::*;
 use crate::git::testing::run;
 use crate::testing::{Project, Shape};
-use servo_agent_plugin_sdk::{ChangeStatus, ChangedFile, LineSide, StorageRoom};
+use servo_agent_plugin_sdk::{ChangeSide, ChangeStatus, ChangedFile, LineSide, StorageRoom};
 
 async fn set(project: &Project, view: ChangeView) -> ChangeSet {
     let set = Turns.files(&*project.handle, &view).await.expect("files");
@@ -269,6 +269,37 @@ async fn content_that_no_set_can_have_named_is_refused() {
     let refused = Turns.hunks(&*project.handle, &set, 0, 3).await;
     assert!(
         refused
+            .unwrap_err()
+            .to_string()
+            .contains("names no content")
+    );
+}
+
+#[tokio::test]
+async fn a_file_is_there_whole_as_it_was_before_and_after() {
+    let project = Project::new();
+    project.write("a", "1\n");
+    project.turn("go").await;
+    project
+        .call("a and b", "x", |p| {
+            p.write("a", "2\0\n");
+            p.write("b", "new\n");
+        })
+        .await;
+    let mut set = set(&project, ChangeView::Turn).await;
+    for (file, before, after) in [(0, "1\n", "2\0\n"), (1, "", "new\n")] {
+        for (side, text) in [(ChangeSide::Before, before), (ChangeSide::After, after)] {
+            let content = Turns.content(&*project.handle, &set, file, side).await;
+            assert_eq!(content.expect("content"), text.as_bytes());
+        }
+    }
+    let missing = Turns.content(&*project.handle, &set, 2, ChangeSide::After);
+    assert!(missing.await.is_err());
+    set.files[0].content.1 = Some("--output=/tmp/x".to_owned());
+    let refused = Turns.content(&*project.handle, &set, 0, ChangeSide::After);
+    assert!(
+        refused
+            .await
             .unwrap_err()
             .to_string()
             .contains("names no content")

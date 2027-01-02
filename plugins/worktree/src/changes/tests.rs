@@ -99,6 +99,14 @@ async fn each_view_says_what_it_compares() {
         Ok(FileDiff::Hunks { hunks }) if hunks[0].lines.len() == 2
     ));
     assert!(source.hunks(&session, &set, 1, 3).await.is_err());
+    let content = |file, side| source.content(&session, &set, file, side);
+    let after = content(0, ChangeSide::After).await.expect("content");
+    assert_eq!(after, std::fs::read(root.join(&set.files[0].path)).unwrap());
+    assert_ne!(
+        content(0, ChangeSide::Before).await.expect("content"),
+        after
+    );
+    assert!(content(1, ChangeSide::After).await.is_err());
 }
 
 #[tokio::test]
