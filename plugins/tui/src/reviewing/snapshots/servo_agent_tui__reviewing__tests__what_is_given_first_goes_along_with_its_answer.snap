@@ -2,11 +2,9 @@
 source: plugins/tui/src/reviewing/tests.rs
 expression: "format!(\"{}\\n{}\", screen(&review, 80, 24), hints(&review))"
 ---
-  Plan › Keep sessions in SQLite                                    1–15 of 48
+  Plan › Keep sessions in SQLite                                    1–15 of 46
 
   Plan   Tasks 3 of 7, 1 failed   startup.png   timings.md
-
-  Keep sessions in SQLite
 
   ────────────────────────────────────────────────────────────────────────────
 
@@ -21,6 +19,8 @@ expression: "format!(\"{}\\n{}\", screen(&review, 80, 24), hints(&review))"
   • point 5
   • point 6
   • point 7
+  • point 8
+  • point 9
 
 ╭─ Run as a goal ──────────────────────────────────────────────────────────────╮
 │ Check  make                                                                  │

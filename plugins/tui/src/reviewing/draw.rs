@@ -30,6 +30,9 @@ const NOTES_UNDER: usize = 2;
 /// The most choices of a field that are shown at a time.
 const CHOICES: usize = 8;
 
+/// The cells that the path leaves for the lines on screen, such as `101–140 of 480`.
+const RANGE: usize = 18;
+
 const NOTHING_PICKED: &str = "Choose what Servo does.";
 
 /// A tab as it was laid out, and for what.
@@ -92,7 +95,28 @@ impl Review {
         let mut rows: Vec<Row> = Vec::new();
         let mut labelled = true;
         let parts = self.review.tabs.get(self.tab).map(|tab| &tab.parts);
-        for part in parts.into_iter().flatten() {
+        // The path ends with the title of what is read, which then needs no heading.
+        let title = self.path.last().map(|title| format!("# {title}"));
+        let is_said = |part: &ReviewPart| match part {
+            ReviewPart::Markdown { text, change: None } => Some(text) == title.as_ref(),
+            _ => false,
+        };
+        let is_cut = cells(&self.path.join(" › ")) + RANGE > way.width;
+        let skips =
+            usize::from(!is_cut && parts.and_then(|parts| parts.first()).is_some_and(is_said));
+        // The row above has the tabs with their notes, so the first line says none of them again.
+        let is_a_tab = |part: &ReviewPart| match part {
+            ReviewPart::Label { text, note, warns } => {
+                let said = (text, note, warns);
+                let mut tabs = self.review.tabs.iter();
+                tabs.any(|tab| (&tab.name, &tab.note, &tab.warns) == said)
+            }
+            _ => false,
+        };
+        for part in parts.into_iter().flatten().skip(skips) {
+            if rows.is_empty() && is_a_tab(part) {
+                continue;
+            }
             if !std::mem::replace(&mut labelled, matches!(part, ReviewPart::Label { .. })) {
                 rows.push(Row::new());
             }
@@ -503,11 +527,16 @@ pub(crate) fn draw(
     let end = (first + room).min(rows.len());
     let range = (furthest > 0).then(|| format!("{}–{end} of {}", first + 1, rows.len()));
     let range = range.unwrap_or_default();
-    let mut top = way(
+    let path = way(
         &review.path,
         inner.saturating_sub(cells(&range) + 2),
         palette,
     );
+    let mut top = path.spans;
+    // No box is around it whose edge would make it a title.
+    if let Some(title) = top.last_mut() {
+        title.style = title.style.add_modifier(Modifier::BOLD);
+    }
     let used: usize = top.iter().map(Span::width).sum();
     top.push(Span::raw(
         " ".repeat(inner.saturating_sub(used + cells(&range))),

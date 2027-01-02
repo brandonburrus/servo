@@ -200,10 +200,13 @@ async fn an_agent_has_its_own_figures_its_limit_and_what_it_started() {
     insta::assert_snapshot!(surface.wide());
     surface.down(1);
     let frame = surface.wide();
-    assert!(
-        frame.contains("Cost › By agent › Agent money types › Agent rounding"),
-        "{frame}"
-    );
+    assert!(frame.contains("│ rounding "), "{frame}");
+    // With no room beside the list its details name what it is under.
+    surface.narrow();
+    surface.press(KeyCode::Enter);
+    let narrow = surface.narrow();
+    let path = "╭ Cost › By agent › Agent money types › Agent rounding ─";
+    assert!(narrow.contains(path), "{narrow}");
     assert!(!frame.contains("it started"), "{frame}");
 }
 
@@ -233,9 +236,9 @@ async fn an_agent_without_a_name_goes_by_its_task_said_once() {
     let mut surface = Surface::over(Ok(Some(report()))).await;
     surface.down(4);
     let frame = surface.wide();
-    // In the breadcrumbs and the details. The list has room for less.
+    // In the details. The list has room for less.
     let task = "Write tests for the invoice total";
-    assert_eq!(frame.matches(task).count(), 2, "{frame}");
+    assert_eq!(frame.matches(task).count(), 1, "{frame}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -248,9 +251,9 @@ async fn the_other_views_are_by_message_and_by_model() {
     surface.down(1);
     insta::assert_snapshot!("by_model", surface.wide());
     surface.press(KeyCode::Tab);
-    assert!(surface.wide().contains("› By agent"));
+    assert!(surface.wide().contains("● This session only"));
     surface.press(KeyCode::BackTab);
-    assert!(surface.wide().contains("› By model"));
+    assert!(surface.wide().contains("  Sonnet 5 "));
 }
 
 #[tokio::test(start_paused = true)]
@@ -275,7 +278,7 @@ async fn a_model_without_a_price_leaves_no_total_and_says_where_to_set_one() {
     surface.press(KeyCode::Tab);
     surface.down(1);
     let frame = surface.wide();
-    assert!(frame.contains("› local/qwen"), "it comes first: {frame}");
+    assert!(frame.contains("│ local/qwen "), "it comes first: {frame}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -354,7 +357,7 @@ async fn the_page_keys_move_the_details() {
     surface.narrow();
     surface.press(KeyCode::PageDown);
     let frame = surface.narrow();
-    assert!(frame.contains("› Agent Write tests"), "{frame}");
+    assert!(frame.contains("Write tests"), "{frame}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -374,7 +377,7 @@ async fn it_follows_along_and_the_cursor_stays_on_its_row() {
     assert!(surface.says(Ok(Some(more.clone()))).await);
     let frame = surface.wide();
     assert!(
-        frame.contains("› Agent Write tests for the invoice total"),
+        frame.contains("│ Write tests for the invoice total "),
         "{frame}"
     );
     assert!(frame.contains("$0.15"), "{frame}");
@@ -434,7 +437,7 @@ async fn the_wheel_moves_what_the_pointer_is_over() {
     let mut surface = Surface::over(Ok(Some(report()))).await;
     surface.wide();
     assert!(surface.wheel(true, 5));
-    assert!(surface.wide().contains("› This session only"));
+    assert!(surface.wide().contains("│ This session only "));
     assert!(surface.wheel(false, 5));
     assert!(!surface.wheel(false, 5), "the list stops at its end");
     // The details are longer than a low screen, and stop at their end as well.

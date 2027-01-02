@@ -147,7 +147,7 @@ async fn show(track: &Arc<Track>, services: &dyn FrontendServices) -> Said<()> {
             None => review,
         };
         let title = track.facts().map(|facts| facts.title).unwrap_or_default();
-        Ok::<_, String>(Page::review(format!("Plan › {title}"), review))
+        Ok::<_, String>(Page::review(title, review))
     };
     let up = services
         .open_page(page(None)?)
