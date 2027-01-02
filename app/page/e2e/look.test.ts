@@ -46,6 +46,38 @@ test("no text shows through the button that goes to the end, also under the poin
   expect(new Set(grounds).size, String(grounds)).toBe(4);
 });
 
+test("the dots of what works move as far above the middle of the text beside them as below it", async () => {
+  await open("scene=agents");
+  const off = (row: string, text: string) => page.run((row, text) => {
+    const own = [...document.querySelectorAll(row)].find((it) => it.querySelector(".spin") && it.checkVisibility({ visibilityProperty: true }))!;
+    const dot = own.querySelector(".spin")!.children[0]!;
+    const moves = dot.getAnimations()[0]!;
+    moves.pause();
+    const at = (share: number) => {
+      moves.currentTime = (2 + share) * 1100 - 1200 + 1100;
+      const { top, height } = dot.getBoundingClientRect();
+      return top + height / 2;
+    };
+    const ys = Array.from({ length: 45 }, (_, n) => at(n / 44));
+    const range = document.createRange();
+    const words = own.querySelector(text)!;
+    range.selectNodeContents(words);
+    const { top, height } = range.getBoundingClientRect();
+    // The middle of a capital, which is not that of the line.
+    const pen = document.createElement("canvas").getContext("2d")!;
+    const { fontWeight, fontSize, fontFamily } = getComputedStyle(words);
+    pen.font = `${fontWeight} ${fontSize} ${fontFamily}`;
+    const { fontBoundingBoxAscent: up, fontBoundingBoxDescent: down, actualBoundingBoxAscent: capital } = pen.measureText("H");
+    const middle = top + (height - up - down) / 2 + up - capital / 2;
+    return { travel: Math.max(...ys) - Math.min(...ys), off: (Math.max(...ys) + Math.min(...ys)) / 2 - middle };
+  }, row, text);
+  for (const [row, text] of [[".agents", "b"], [".side1 .row", ".ttl"], [".now", "b,span:not(.st)"]] as const) {
+    const { travel, off: by } = await off(row, text);
+    expect(travel, row).toBeGreaterThan(2);
+    expect(Math.abs(by), `${row}: ${by}`).toBeLessThan(0.8);
+  }
+});
+
 test("each kind of finished work has its own icon, and the arrow stands after the last of them", async () => {
   await open("scene=thought");
   const work = await page.run(() => [...document.querySelectorAll<HTMLElement>(".fold:not(.in1)")].map((it) => {
