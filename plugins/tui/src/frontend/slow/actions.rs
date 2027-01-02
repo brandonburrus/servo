@@ -28,6 +28,8 @@ const _: fn(&Action) -> fn() = |action| match action {
     // The terminal is the editor's while it runs, so this is the one that has to hold the
     // surface: a frame would be drawn over the editor, and a key would be taken from it.
     Action::Edit | Action::Open(_) => || (),
+    // The process stands still, and the surface with it.
+    Action::Suspend => || (),
     // A task of its own opens it.
     Action::OpenPicture(_) => || (),
     Action::Interrupt => an_interrupt_does_not_hold_the_surface,
@@ -248,7 +250,7 @@ async fn a_permission_mode_does_not_hold_the_surface() {
     desk.stays_up_during(Call::PermissionMode).await;
 
     desk.gates.let_go(Call::PermissionMode);
-    desk.lands_once("Auto  Shift").await;
+    desk.lands_once("Auto  \\ Enter").await;
     assert_eq!(desk.host.did(), ["mode auto"]);
 }
 

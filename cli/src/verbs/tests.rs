@@ -818,6 +818,23 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
 }
 
 #[test]
+fn a_slip_in_a_name_is_answered_with_the_nearest() {
+    for (words, hint) in [
+        (&["sesion"][..], "did you mean session?"),
+        (&["session", "lst"][..], "did you mean ls?"),
+        (&["--resme"][..], "did you mean --resume?"),
+        (&["run", "--modle", "x"][..], "did you mean --model?"),
+        (&["session", "ls", "--jsno"][..], "did you mean --json?"),
+    ] {
+        let said = refused(words);
+        assert!(said.contains(hint), "{words:?}: {said}");
+    }
+    for words in [&["something"][..], &["--something"][..]] {
+        assert!(!refused(words).contains("did you mean"), "{words:?}");
+    }
+}
+
+#[test]
 fn an_agent_refusal_names_the_verbs_it_covers() {
     assert_eq!(
         Denial::PluginToggle.fail().message(),

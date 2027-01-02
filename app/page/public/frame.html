@@ -166,6 +166,21 @@ addEventListener("message", (event) => {
     const all = document.querySelectorAll("pre.mermaid");
     if (all.length && getComputedStyle(document.documentElement).getPropertyValue("--servo").trim()) all.forEach(draws);
   };
+  // A table is as wide as its words need. One that has no room for that scrolls by itself, and not the page.
+  let fitting = 0;
+  const fits = () => {
+    const all = styles ? [...document.querySelectorAll("table")] : [];
+    for (const it of all) it.removeAttribute("data-wide");
+    const wide = all.filter((it) => {
+      const place = it.parentElement, { paddingLeft, paddingRight } = getComputedStyle(place);
+      return it.offsetWidth > Math.ceil(place.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight));
+    });
+    for (const it of wide) it.setAttribute("data-wide", "");
+  };
+  const fitsSoon = () => {
+    cancelAnimationFrame(fitting);
+    fitting = requestAnimationFrame(fits);
+  };
 
   document.open();
   // What listened before is gone with the document.
@@ -190,6 +205,7 @@ addEventListener("message", (event) => {
   addEventListener("load", () => {
     themed(theme);
     looks();
+    fits();
     // One in a reply is as high as what is in it, which it says once.
     if (measures) port.postMessage({ height: Math.ceil(document.documentElement.getBoundingClientRect().height) });
     setTimeout(async () => {
@@ -198,8 +214,12 @@ addEventListener("message", (event) => {
       port.postMessage({ drawn: errors });
     });
   });
+  addEventListener("resize", fitsSoon);
   clears(document);
-  new MutationObserver(looks).observe(document, { childList: true, characterData: true, subtree: true });
+  new MutationObserver(() => {
+    looks();
+    fitsSoon();
+  }).observe(document, { childList: true, characterData: true, subtree: true });
   // The page of a plugin can have things done, and shows text from anywhere. So only the scripts that came with it
   // run, which have addresses by now, and none that is part of such a text.
   // A page in a reply that nobody asked for runs none at all.

@@ -139,9 +139,9 @@ test("a diagram of a page is drawn by the app, kept, and comes with the page the
   const page = plays(leaf);
   expect(page.heard[0]).toMatchObject({ styles: null, drawings: {} });
   page.says({ draws: { id: 1, text: "pie", width: 5000 } });
-  await vi.waitFor(() => expect(page.heard.at(-1)).toEqual({ drawn: { id: 1, svg: '<svg width="10" height="5" role="img"></svg>' } }));
+  await vi.waitFor(() => expect(page.heard.at(-1)).toEqual({ drawn: { id: 1, svg: '<svg width="10" height="5" role="img" style="--w:10px"></svg>' } }));
   expect(diagrams.draw).toHaveBeenCalledWith("pie", false, 960);
-  expect(to.ask).toHaveBeenLastCalledWith("canvas.keep_drawing", { name: "a", text: "pie", svg: '<svg width="10" height="5" role="img"></svg>' });
+  expect(to.ask).toHaveBeenLastCalledWith("canvas.keep_drawing", { name: "a", text: "pie", svg: '<svg width="10" height="5" role="img" style="--w:10px"></svg>' });
   expect(Object.keys(leaf.page.drawings!)).toEqual(["pie"]);
   page.says({ draws: { id: 2, text: "nonsense" } });
   await vi.waitFor(() => expect(page.heard.at(-1)).toEqual({ drawn: { id: 2, problem: "Parse error on line 1" } }));

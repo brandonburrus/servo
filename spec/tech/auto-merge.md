@@ -364,7 +364,7 @@ the settings stand under labels, and the checks with their addresses are the det
   | Mark | Tone | Means |
   |---|---|---|
   | `✕2` | `ALERT` | Two checks failed, also while others run |
-  | `◜ 18/21` | `ACCENT` | Checks run, and 18 of 21 are done, passed or failed. The sign turns as [the readout's](../DESIGN.md#the-readout) does |
+  | `••• 18/21` | `ACCENT`, the sign `DIM` | Checks run, and 18 of 21 are done, passed or failed. The sign is the [spinner](../DESIGN.md#the-spinner) |
   | `✓` | `USER` | It is [ready](#ready), so never a draft |
   | `❝2` | `WARN` | Two review threads are open, whoever wrote them |
 

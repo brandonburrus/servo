@@ -25,9 +25,11 @@ The prompt can also be edited with vim commands. See [Vim editing](#vim-editing)
 | `Ctrl+Enter` | Submit the prompt without accepting a selected row. While a turn runs, do the other of steering and queueing than `Enter` does. Only terminals that report the modifier can tell it from `Enter`. |
 | `Alt+Enter` | The same alternate submit, for terminals that cannot send `Ctrl+Enter` (it arrives as a plain `Enter`). On macOS, `Option+Enter`. The status line names whichever key your terminal can send. |
 | `Shift+Enter` | Insert a newline. |
+| `\`, then `Enter` | The same, for terminals that send `Shift+Enter` as a plain `Enter`. The `\` goes away, except on a line that starts with `!`. |
 | `Up` / `Down` | Move through earlier prompts when the cursor is on the first or last line; otherwise move between lines in the draft. |
 | `Ctrl+R` | [Search earlier prompts](#earlier-prompts), from every session. In [vim mode](#vim-editing), in INSERT. |
 | `Left` / `Right` | Move the cursor one character. |
+| `Alt+Left` / `Alt+Right`, `Ctrl+Left` / `Ctrl+Right`, or `Alt+B` / `Alt+F` | Move the cursor one word. On macOS, `Option` is `Alt`. |
 | `Home` / `Ctrl+A` | Move to the start of the current line. |
 | `End` | Move to the end of the current line. |
 | `Ctrl+E` | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) and take what you save back into the prompt. Works between turns; while a turn runs it says so and does nothing. A failing editor leaves the prompt as it was. |
@@ -42,7 +44,10 @@ The prompt can also be edited with vim commands. See [Vim editing](#vim-editing)
 | Paste | Insert the text. See [Pasting](#pasting). |
 | `Backspace` | Delete the character before the cursor. |
 | `Delete` | Delete the character at the cursor. |
-| `Ctrl+W` | Delete the word before the cursor. |
+| `Ctrl+W`, `Alt+Backspace`, or `Ctrl+Backspace` | Delete the word before the cursor. |
+| `Ctrl+K` | Delete to the end of the line. At the end of a line, join the next one to it. |
+| `Ctrl+/` or `Ctrl+_` | Undo the last edit. Typing is undone a word at a time. In [vim mode](#vim-editing), the same as `u`. |
+| `Ctrl+Z` | Go back to the shell, from any screen. `fg` brings Servo back. Does nothing but say so when no shell started Servo. |
 | `Esc` | Close, put back, or interrupt what is open. See [What Esc and Ctrl+C do](#what-esc-and-ctrlc-do). |
 | `Ctrl+C` | Interrupt, clear the draft, or exit. See [What Esc and Ctrl+C do](#what-esc-and-ctrlc-do). |
 
@@ -84,7 +89,7 @@ Each key does the first of these that applies.
 
 1. Puts back a waiting message that is open.
 2. Interrupts a running turn.
-3. When idle, clears the draft.
+3. When idle, clears the draft. `Up` brings it back.
 4. Exits Servo if the prompt is empty. If anything is still running,
    [Servo asks first](#question-before-leaving).
 
@@ -99,9 +104,10 @@ This page writes keys in words. On a Mac the terminal draws `Ctrl` as `⌃` and 
 [`tui.key_names`](/reference/configuration/terminal/#tui) to `"words"` to see words there.
 
 A key held with more modifiers than a binding names does what the nearest
-binding does, so `Alt+Left` moves the cursor like `Left` and `Alt+Shift+Up`
+binding does, so `Alt+Home` moves the cursor like `Home` and `Alt+Shift+Up`
 scrolls like `Shift+Up`. `Enter` is the exception: a modified `Enter` that is
-not listed above, such as `Ctrl+Shift+Enter`, does nothing.
+not listed above, such as `Ctrl+Shift+Enter`, does nothing. A letter held with `Alt` that
+has no action types nothing.
 
 ### Earlier prompts
 
@@ -294,7 +300,8 @@ mouse, add `Shift` to the keys your terminal uses for links:
 ## Completion
 
 The completion list opens while the text under the cursor is naming something it
-can finish. A prompt that starts with `/` names a command or skill, and the
+can finish. Commands that start with what you typed come first, then those that have it
+anywhere in their name. A prompt that starts with `/` names a command or skill, and the
 list's top edge says `Commands and skills`. A `/` that begins a later word
 names only a skill, and the edge says `Skills`; taking one replaces just that
 word and keeps the rest of the prompt.
@@ -323,7 +330,7 @@ the line as you typed it.
 | `Enter` on an agent or skill | Put the name in the line with a space after it, and close the list. Press `Enter` again to send. |
 | `Enter` on a file | The same. A path with whitespace is quoted, as in `@"my notes.txt"`. |
 | `Enter` on a directory | Go on into it as `@src/`, with no space. The list opens again on what is inside. |
-| `Enter` on a command | Run it. A command that cannot go without an argument, such as `/rename`, is put in the line with a space for you to finish. |
+| `Enter` on a command | Run it. A command that cannot go without an argument, such as `/btw`, is put in the line with a space for you to finish. |
 | `Enter` on an argument | Run the command with it, once you have moved to a row. |
 | `Esc` | Close the list and keep the current line. Editing the line opens it again. |
 
@@ -361,7 +368,8 @@ Commands that show something to read or look through, such as `/inspect` and `/c
 | `Shift+Up` / `Ctrl+U`, `Shift+Down` / `Ctrl+D` | Move or scroll up or down half a page. |
 | `Home` / `End` | Go to the first or last row or line. |
 | `Enter` / `Space` | In a table, open the selected row if it has something to show. |
-| `Esc` | Leave an opened row and go back to the table. Otherwise close the page. |
+| `Esc` or `q` | Leave an opened row and go back to the table. Otherwise close the page. |
+| `?` | List the keys of the page. Any key closes the list. |
 | `Ctrl+C` | Close the page. |
 
 [`/inspect`](/reference/slash-commands/inspect/) has a list with what is behind the selected row beside it, and these keys:
@@ -382,7 +390,8 @@ Commands that show something to read or look through, such as `/inspect` and `/c
 | `c` | Copy the records or the exact body. |
 | `o` | Sort by the next column that can be sorted. |
 | `g` | Go to the agent that a row belongs to. |
-| `Esc` | Go back one step, then close the page. |
+| `Esc` or `q` | Go back one step, then close the page. |
+| `?` | List these keys. |
 | `Ctrl+C` | Close the page. |
 
 You can also click a row, a view, a link, or a part of the path. The wheel moves the list, or scrolls what is beside it, whichever is under the pointer.
@@ -392,6 +401,10 @@ Other keys do nothing while a page is up. The conversation goes on behind it, an
 These keys are fixed. `keybinds.json` has no context for them, and `/keybinds`
 does not list them. The [scrolling keys](#scrolling-everywhere) work here too, on
 whatever keys you gave them.
+
+`q` and `?` also work on `/help`, `/keybinds`, `/agents`, `/sessions`, `/diff`, `/cost`, and
+`/usage`. Where you type, such as in a search, they are text. In `/model` a letter starts a search.
+If you give one of them an action of a screen, it does that there.
 
 ## Approval question
 
@@ -912,11 +925,15 @@ changed: naming it in the file is a warning.
 | `cursor_down` | `down` | | Move down a line, or to a later prompt from the last line. |
 | `cursor_left` | `left` | | Move the cursor one character left. |
 | `cursor_right` | `right` | | Move the cursor one character right. |
+| `word_left` | `alt+left`, `ctrl+left`, `alt+b` | | Move the cursor one word left. |
+| `word_right` | `alt+right`, `ctrl+right`, `alt+f` | | Move the cursor one word right. |
 | `line_start` | `home`, `ctrl+a` | | Move to the start of the line. |
 | `line_end` | `end` | | Move to the end of the line. |
 | `delete_backward` | `backspace` | | Delete the character before the cursor. |
 | `delete_forward` | `delete` | | Delete the character at the cursor. |
-| `delete_word` | `ctrl+w` | | Delete the word before the cursor. |
+| `delete_word` | `ctrl+w`, `alt+backspace`, `ctrl+backspace` | | Delete the word before the cursor. |
+| `delete_to_end` | `ctrl+k` | | Delete to the end of the line. |
+| `undo` | `ctrl+/`, `ctrl+_`, `ctrl+7` | | Undo the last edit. Many terminals send the first two as `Ctrl+7`. |
 | `edit` | `ctrl+e` | | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) between turns. |
 | `cycle_permissions` | `ctrl+p` | | Move this session to the next permission mode. |
 | `dictate` | `ctrl+t` | | Start or stop [dictation](/reference/slash-commands/voice/), when a plugin provides it. |
@@ -928,6 +945,7 @@ changed: naming it in the file is a warning.
 | `edit_last_queued` | `alt+down` | | Open the newest waiting message in the prompt. |
 | `clear_queue` | `ctrl+x` | | Drop every message that is queued or not sent. |
 | `sessions` | `ctrl+g` | | Open the list of sessions. |
+| `suspend` | `ctrl+z` | | Go back to the shell until `fg`. |
 | `interrupt` | `ctrl+c` | Fixed | Interrupt a running turn; when idle, clear the draft, or exit on an empty prompt. |
 | `cancel` | `esc` | Fixed | Interrupt a running turn, or close everything you opened in the conversation when idle. |
 

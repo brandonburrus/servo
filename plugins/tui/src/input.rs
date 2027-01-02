@@ -26,11 +26,11 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyEvent;
 use servo_agent_plugin_sdk::{Attachment, AttachmentKind, display_safe};
 
 use crate::cells;
-use crate::keymap::{KeyAction, Keymap};
+use crate::keymap::{Key, KeyAction, Keymap};
 
 /// A paste of more lines than this is held as a placeholder.
 const HELD_LINES: usize = 10;
@@ -450,15 +450,30 @@ struct Dictated {
 }
 
 /// The actions of the prompt that edit a line or move in it.
-pub(crate) const LINE_EDITS: [KeyAction; 7] = [
+pub(crate) const LINE_EDITS: [KeyAction; 11] = [
     KeyAction::CursorLeft,
     KeyAction::CursorRight,
+    KeyAction::WordLeft,
+    KeyAction::WordRight,
     KeyAction::LineStart,
     KeyAction::LineEnd,
     KeyAction::DeleteBackward,
     KeyAction::DeleteForward,
     KeyAction::DeleteWord,
+    KeyAction::DeleteToEnd,
+    KeyAction::Undo,
 ];
+
+/// How many steps back the field can go without vim editing.
+const STEPS_BACK: usize = 100;
+
+/// The field as it was before an edit.
+struct Was {
+    text: String,
+    cursor: usize,
+    pastes: Vec<Paste>,
+    keyed: Vec<Range<usize>>,
+}
 
 #[derive(Default)]
 pub(crate) struct Input {
@@ -489,6 +504,10 @@ pub(crate) struct Input {
     /// line — a key, a paste, a history walk, an answer taken back — has to tell
     /// the list that it did.
     edits: u64,
+    /// What the line was before each edit, oldest first. Vim editing keeps its own.
+    past: Vec<Was>,
+    /// Where the word that is being typed ends, which is one step however long it gets.
+    word_end: Option<usize>,
     /// The mode, the undo history and the rest of vim editing, when it is on.
     vim: Option<Box<vim::Vim>>,
 }
@@ -732,11 +751,9 @@ impl Input {
         self.cursor += text.len();
     }
 
-    /// Type a key that no binding claims, unless Ctrl is held.
+    /// Type a key that no binding claims, if it types anything.
     pub(crate) fn type_key(&mut self, key: &KeyEvent) {
-        if let KeyCode::Char(ch) = key.code
-            && !key.modifiers.contains(KeyModifiers::CONTROL)
-        {
+        if let Some(ch) = Key::typed(key) {
             self.write_key(&ch.to_string());
         }
     }
@@ -744,6 +761,26 @@ impl Input {
     /// Break the line with a key.
     pub(crate) fn break_line(&mut self) {
         self.write_key("\n");
+    }
+
+    /// Break the line where a `\` was typed right before the cursor, and say whether it did.
+    ///
+    /// Not every terminal can tell `Shift+Enter` from `Enter`. This is the new line that each
+    /// of them can send, and the `\` goes, except in a shell command, which reads it.
+    pub(crate) fn continues(&mut self) -> bool {
+        let at = self.cursor;
+        let is_typed = !self
+            .pastes
+            .iter()
+            .any(|it| it.range.end == at && it.held.is_some());
+        let breaks = is_typed && self.text[..at].ends_with('\\');
+        if breaks {
+            if !self.text.starts_with('!') {
+                self.backspace();
+            }
+            self.break_line();
+        }
+        breaks
     }
 
     fn write_key(&mut self, text: &str) {
@@ -798,11 +835,15 @@ impl Input {
         match action {
             KeyAction::CursorLeft => self.left(),
             KeyAction::CursorRight => self.right(),
+            KeyAction::WordLeft => self.word_left(),
+            KeyAction::WordRight => self.word_right(),
             KeyAction::LineStart => self.line_start(),
             KeyAction::LineEnd => self.line_end(),
             KeyAction::DeleteBackward => self.backspace(),
             KeyAction::DeleteForward => self.delete(),
             KeyAction::DeleteWord => self.delete_word(),
+            KeyAction::DeleteToEnd => self.delete_to_end(),
+            KeyAction::Undo => self.undo_edit(),
             _ => return false,
         };
         true
@@ -899,6 +940,9 @@ impl Input {
         let held = self.pastes.iter().find(|paste| paste.read == Some(read));
         let is_paste = held.is_some_and(|paste| paste.held != Some(Behind::Clipboard));
         if files.is_empty() && is_paste {
+            for paste in self.past.iter_mut().flat_map(|was| &mut was.pastes) {
+                paste.read = paste.read.filter(|held| *held != read);
+            }
             return;
         }
         let new = self.placeholders(files);
@@ -915,6 +959,10 @@ impl Input {
             }
         }
         self.land_in_history(read, &new, place);
+        // Nothing would ever land in a place that an older step still holds.
+        self.past
+            .retain(|was| held_place(&was.pastes, read).is_none());
+        self.word_end = None;
     }
 
     /// The placeholders of `files` and a space after each.
@@ -1026,6 +1074,7 @@ impl Input {
     fn splice(&mut self, start: usize, end: usize, new: &str) {
         self.move_dictated(start, end, new.len());
         self.track(start..end, new.len());
+        self.keep_past(start..end, new);
         self.keyed = without(std::mem::take(&mut self.keyed), start..end, new.len());
         self.text.replace_range(start..end, new);
         self.edits = self.edits.wrapping_add(1);
@@ -1063,6 +1112,49 @@ impl Input {
             }
         }
         self.pastes = kept;
+    }
+
+    /// Keep the line as it is before `new` takes the place of `range`, for [`Input::undo_edit`].
+    fn keep_past(&mut self, range: Range<usize>, new: &str) {
+        if self.vim.is_some() {
+            return;
+        }
+        let types = range.is_empty() && new.chars().count() == 1;
+        let goes_on = types && self.word_end == Some(range.start);
+        // The space ends the word that it comes behind.
+        let ends = new.chars().any(char::is_whitespace);
+        self.word_end = (types && !ends).then(|| range.start + new.len());
+        if goes_on {
+            return;
+        }
+        if self.past.len() == STEPS_BACK {
+            self.past.remove(0);
+        }
+        self.past.push(Was {
+            text: self.text.clone(),
+            cursor: self.cursor,
+            pastes: self.pastes.clone(),
+            keyed: self.keyed.clone(),
+        });
+    }
+
+    /// Put the line back as it was before the last edit. What is typed in one go is undone a
+    /// word at a time.
+    pub(crate) fn undo_edit(&mut self) -> bool {
+        if self.vim.is_some() {
+            return self.undo_step();
+        }
+        self.word_end = None;
+        let Some(was) = self.past.pop() else {
+            return false;
+        };
+        self.text = was.text;
+        self.cursor = was.cursor;
+        self.pastes = was.pastes;
+        self.keyed = was.keyed;
+        self.dictated = None;
+        self.edits = self.edits.wrapping_add(1);
+        true
     }
 
     /// Keep what a recording wrote on its own words through an edit of `start..end`.
@@ -1274,8 +1366,26 @@ impl Input {
             .map_or(self.text.len(), |end| at + end)
     }
 
-    /// Delete from the cursor back to the start of the word before it.
-    pub(crate) fn delete_word(&mut self) -> bool {
+    /// Move to the start of the word before the cursor, which is where [`Input::delete_word`]
+    /// deletes to.
+    pub(crate) fn word_left(&mut self) -> bool {
+        let start = self.word_before();
+        self.seek(start)
+    }
+
+    /// Move to the end of the word after the cursor.
+    pub(crate) fn word_right(&mut self) -> bool {
+        let rest = &self.text[self.cursor..];
+        let word = rest.len() - rest.trim_start().len();
+        let end = rest[word..]
+            .find(char::is_whitespace)
+            .map_or(self.text.len(), |at| self.cursor + word + at);
+        let end = self.outside_held(end, true);
+        self.seek(end)
+    }
+
+    /// Where the word before the cursor starts.
+    fn word_before(&self) -> usize {
         // The whitespace the cursor sits after is not a word of its own: a line
         // break at the end of the line before, or a tab, would be the whole of
         // what one press deletes and the word behind it would stay. Skipped
@@ -1291,12 +1401,30 @@ impl Input {
         };
         // A placeholder's label has spaces in it and is one character, so a word
         // that starts inside one starts at its edge.
-        let start = self.outside_held(start, false);
+        self.outside_held(start, false)
+    }
+
+    /// Delete from the cursor back to the start of the word before it.
+    pub(crate) fn delete_word(&mut self) -> bool {
+        let start = self.word_before();
         if start == self.cursor {
             return false;
         }
         self.splice(start, self.cursor, "");
         self.cursor = start;
+        true
+    }
+
+    /// Delete from the cursor to the end of the line, or the line break when it is there.
+    pub(crate) fn delete_to_end(&mut self) -> bool {
+        let end = match self.end_of_line(self.cursor) {
+            end if end == self.cursor => match self.after() {
+                Some(next) => next,
+                None => return false,
+            },
+            end => end,
+        };
+        self.splice(self.cursor, end, "");
         true
     }
 

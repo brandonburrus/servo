@@ -2,18 +2,20 @@ import type { List, ListItem, Nodes, Paragraph, PhrasingContent, RootContent, Ta
 import { Fragment, type ReactNode, createContext, createElement, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Kind, kindOf, wholeLines } from "../model/blocks";
 import { type Colored, colored, inked } from "../model/colors";
-import { isClosed } from "../model/diagram";
+import { drawerOf, isClosed } from "../model/diagram";
 import { apart as foldersOf } from "../model/files";
 import { isFormulaFence } from "../model/formula";
 import { Growing } from "../model/growing";
 import { type Named, type Tag, isPhrase, namedIn, paragraphs } from "../model/html";
 import { type PullLink, apart, joined, pullOf, spansOf } from "../model/pull-links";
 import { alertOf, destination, isTitle, parse, plain, settled } from "../model/rich";
-import { spelled } from "../model/seen";
+import { spelled, spelledCode } from "../model/seen";
+import { isSecret } from "../model/secrets";
+import { withSwatches } from "../model/swatches";
 import { type Sort, askedFor, colorOf, commitAt, csvOf, fenceOf, nextSort, orderOf, piecesOf, placeIn, tableSource } from "../model/spoken";
 import { capital, language } from "../model/words";
 import { Diagram } from "./Diagram";
-import { FileIcon } from "./FileIcon";
+import { FileIcon, Named as WithIcon } from "./FileIcon";
 import { Icon, Ui } from "./icons";
 import { Beside } from "./PickedBar";
 import { PullBox, PullRef, PullsNear } from "./PullLinks";
@@ -300,7 +302,7 @@ const Block = memo(
   (one, other) => one.source === other.source && one.at === other.at,
 );
 
-const Blocks = ({ of }: { of: RootContent[] }) =>
+export const Blocks = ({ of }: { of: RootContent[] }) =>
   of.map((it, at) => (
     <Block key={at} it={it} source={`${JSON.stringify(it.position)}${plain(it as Nodes)}`} at={at} />
   ));
@@ -468,28 +470,33 @@ function CopyTable({ markdown, csv }: { markdown: () => string; csv: () => strin
   );
 }
 
+/** What a color looks like, before its name. */
+const Swatch = ({ is }: { is: string }) => <i className="swc" style={{ "--is": is } as React.CSSProperties} />;
+
 /** A line that says the same is not drawn again while more code comes. */
 const CodeLine = memo(
   ({ line, number, isOut }: { line: Colored[]; number?: number; isOut: boolean }) => (
     <div hidden={isOut} {...(number ? { "data-l": `${number}-${number}` } : {})} style={{ minHeight: 20 }}>
-      {line.map((it, n) => <span key={n} style={inked(it.color)}>{it.text}</span>)}
+      {line.map((it, n) => <Fragment key={n}>{it.swatch && <Swatch is={it.swatch} />}<span style={inked(it.color)}>{it.text}</span></Fragment>)}
     </div>
   ),
   (one, other) => one.number === other.number && one.isOut === other.isOut && one.line.length === other.line.length
-    && one.line.every((it, at) => it.text === other.line[at]!.text && it.color === other.line[at]!.color),
+    && one.line.every((it, at) => it.text === other.line[at]!.text && it.color === other.line[at]!.color && it.swatch === other.line[at]!.swatch),
 );
 
 /** A block of code. In a conversation, one that is more than its lines shows as what it is. */
 export function Code({ code, language: name, file = null, first }: { code: string; language: string | null; file?: string | null; first?: number | undefined }) {
   const isNear = useContext(PullsNear) !== null;
   const isOpen = useContext(Unended);
-  const title = (file || name) && (file ? <FileTitle file={file} /> : language(name!));
+  const title = (file || name) && (file ? <FileTitle file={file} /> : <WithIcon language={name!} says={language(name!)} />);
   // While it is written, the first kind that it has stays, and with it what the owner opened. Only these two can turn out to be none.
   const held = useRef<Kind | null>(null);
   const whole = isOpen ? wholeLines(code) : code;
-  const now = useMemo(() => (isNear ? kindOf(whole, name) : null), [isNear, whole, name]);
+  // Values stay hidden wherever a block shows, but for one whose lines the owner comments on.
+  const isKept = useMemo(() => first === undefined && isSecret(code, name?.toLowerCase() ?? ""), [first, code, name]);
+  const now = useMemo(() => (isNear && !isKept ? kindOf(whole, name) : null), [isKept, isNear, whole, name]);
   const isLoose = (it: Kind | null) => it === "diff" || it === "table";
-  const kind = isOpen && held.current && !isLoose(held.current) ? held.current : now;
+  const kind = isKept ? "secret" : isOpen && held.current && !isLoose(held.current) ? held.current : now;
   held.current = kind;
   if (!isOpen && !file && isFormulaFence({ lang: name, value: code })) return <Formula code={code} isBlock />;
   if (kind) return <Special kind={kind} code={isLoose(kind) ? whole : code} language={name} title={title} isNamed={!!file} />;
@@ -498,15 +505,15 @@ export function Code({ code, language: name, file = null, first }: { code: strin
 
 /** A block of code as its lines. In a conversation, a long one shows its first ones until it is opened. */
 function Lines({ code, language: name, title, first }: { code: string; language: string | null; title: ReactNode; first: number | undefined }) {
-  const lines = useMemo(() => colored(spelled(code), name), [code, name]);
+  const lines = useMemo(() => withSwatches(colored(spelledCode(code), name), name), [code, name]);
   const isOpen = useContext(Unended);
   const isNear = useContext(PullsNear) !== null;
   const own = useRef<HTMLFieldSetElement>(null);
-  const isMermaid = name?.toLowerCase() === "mermaid";
-  const cut = useCut(isNear && !isMermaid ? lines.length : 0, own);
+  const drawer = drawerOf(name);
+  const cut = useCut(isNear && !drawer ? lines.length : 0, own);
   // A search counts the words of the lines that are folded away too.
   const written = lines.map((line, at) => <CodeLine key={at} line={line} isOut={cut.isOut(at)} {...(first ? { number: first + at } : {})} />);
-  if (isMermaid) return <Diagram code={code} isOpen={isOpen}>{written}</Diagram>;
+  if (drawer) return <Diagram code={code} by={drawer} title={title} isOpen={isOpen}>{written}</Diagram>;
   return (
     <fieldset className={`cb ${cut.isCut ? "cut1" : ""}`} ref={own} data-seek={cut.button ? true : undefined}>
       {title && <legend>{title}</legend>}
@@ -532,7 +539,7 @@ function Inline({ value }: { value: string }) {
   const isNear = useContext(PullsNear) !== null;
   const isInside = useContext(InLink);
   const color = colorOf(value);
-  const code = <span className="c">{color && <i className="swc" style={{ "--is": color } as React.CSSProperties} />}{spelled(value)}</span>;
+  const code = <span className="c">{color && <Swatch is={color} />}{spelled(value)}</span>;
   const name = isNear && !isInside && !color ? askedFor(value) : null;
   return name ? <SpokenRef text={value} name={name}>{code}</SpokenRef> : code;
 }

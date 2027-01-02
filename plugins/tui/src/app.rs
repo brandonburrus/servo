@@ -45,7 +45,7 @@ use crate::history::History;
 use crate::input::LINE_EDITS;
 use crate::input::vim::Hands;
 use crate::input::{Draft, Input};
-use crate::keymap::{Context, KeyAction, Keymap};
+use crate::keymap::{Context, Key, KeyAction, Keymap};
 use crate::leaving::{Answer, Leaving, Parting};
 use crate::mention::{self, Mention};
 use crate::menu::{Candidate, Kind, Menu, Offered, Source};
@@ -53,7 +53,7 @@ use crate::naming::OtherSessions;
 use crate::numbers::Numbers;
 use crate::queue::{End, Queue, Ticket};
 use crate::reviewing::{Came, Review};
-use crate::view::{Docked, WEDGE};
+use crate::view::{Docked, PULSE};
 use servo_agent_plugin_sdk::palette::{Palette, Role};
 use tokio::sync::oneshot;
 
@@ -68,12 +68,6 @@ pub(crate) use modal::Modal;
 ///
 /// A command can print megabytes and the terminal shows a screenful; what is kept
 /// is the tail, and the file the rest went to is what expansion reads.
-/// How many ticks of the surface one turn of the spinner takes.
-///
-/// Four: the surface ticks every 33ms, and a mark that turned faster than about
-/// 130ms would be motion without a shape.
-const SPIN_EVERY: u64 = 4;
-
 const TAIL: usize = 4096;
 
 /// How much of the saved output expanding a block reads back.
@@ -456,12 +450,6 @@ pub(crate) struct Tool {
     pub(crate) output_whole: bool,
     pub(crate) binary: bool,
     pub(crate) expanded: bool,
-    /// Which frame of the spinner a running command shows.
-    ///
-    /// The surface's, not the session's: nothing about the turn depends on it, so
-    /// it lives beside `expanded` as the only other thing the view reads that the
-    /// log does not have.
-    pub(crate) phase: u8,
     /// When the call began running, which is what the clock on its row counts from.
     ///
     /// The surface's own, so the row can count up while it runs: the log times a
@@ -536,7 +524,6 @@ impl Tool {
             // What a person ran is what they asked to see, so it opens
             // with its output showing rather than behind a key.
             expanded: person,
-            phase: 0,
             started: None,
             person,
             questions: 0,
@@ -1091,6 +1078,8 @@ pub(crate) enum Action {
     Inspect(String),
     /// Start a recording into the field, or stop the one that is on.
     Dictate,
+    /// Stop the process until the shell has it go on.
+    Suspend,
     /// Stop the turn that is running.
     Interrupt,
     /// Stop the command that is running.
@@ -1932,6 +1921,8 @@ pub(crate) struct App {
     pub(crate) diff_tint: bool,
     /// The `/sessions` screen, while it is over the surface.
     pub(crate) sessions: Option<crate::sessions::Screen>,
+    /// Whether the keys of the page in front are listed over it.
+    pub(crate) keys_shown: bool,
     /// Whether what is typed has no list to choose from.
     pub(crate) unlisted: bool,
     /// The transcript as the view last drew it.
@@ -1941,14 +1932,11 @@ pub(crate) struct App {
     pub(crate) proof: crate::proof::Proof,
     /// The list for a misspelled word, while it is up.
     pub(crate) spelling: Option<proofing::Spelling>,
-    /// How many ticks the transcript has seen while busy, for its spinners.
-    pub(crate) ticks: u64,
     /// How many ticks the surface has seen, for prompt adornments; unlike the
     /// transcript's spinners, these advance while the session is idle.
     pub(crate) adornment_ticks: u64,
-    /// Whether the last frame showed a spinner that is an image, which has a new frame
-    /// every tick, where a wedge turns every fourth.
-    pub(crate) turning_images: bool,
+    /// Whether the last frame showed a spinner, which has a new frame every tick.
+    pub(crate) turning_marks: bool,
     /// Whether the pop-up asking to force-stop them is open.
     /// It is modal: it takes every key, so Ctrl+C closes it and interrupts nothing.
     pub(crate) force_stop: bool,
@@ -2082,6 +2070,7 @@ impl App {
             comments: crate::diff::Comments::default(),
             diff_tint: true,
             sessions: None,
+            keys_shown: false,
             unlisted: false,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             written: std::cell::RefCell::default(),
@@ -2090,9 +2079,8 @@ impl App {
             reading: Reading::default(),
             aim: None,
             recall: None,
-            ticks: 0,
             adornment_ticks: 0,
-            turning_images: false,
+            turning_marks: false,
             force_stop: false,
             force_stop_standing: Standing::default(),
             answer_top: None,
@@ -2511,9 +2499,8 @@ impl App {
     ///
     /// Every clock in a block is counted here rather than when a frame is built, so
     /// a draw stays a function of numbers the surface already has. The clocks move
-    /// on every tick; a wedge turns every fourth one, because a 33ms tick and a mark
-    /// that turns about every 130ms is as fast as a person reads a spinner, and a
-    /// block built four times as often as it changes is a block built for nothing.
+    /// on every tick. A spinner does too, but its dots are put in a frame that is built
+    /// already, so no block is built again for one.
     ///
     /// An idle surface with nothing moving changes nothing, so the loop can skip
     /// its frame: the ticks still run, and the first tick that has something to
@@ -2527,7 +2514,7 @@ impl App {
         }
         changed |= self.clock();
         changed |= self.expire_dictation_note();
-        changed |= self.turning_images;
+        changed |= self.turning_marks;
         changed |= self.rendered.get_mut().fades();
         changed |= self.paces();
         changed |= self.news_passes();
@@ -2537,14 +2524,14 @@ impl App {
         changed |= self.proof.came();
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
         let runs = self.background_jobs + self.live_agents > 0 || self.workflow.is_some();
-        if runs && self.adornment_ticks.is_multiple_of(WEDGE) {
+        if runs && self.adornment_ticks.is_multiple_of(PULSE) {
             changed = true;
         }
-        // The list has a wedge of its own while GitHub is asked.
-        if self.numbers.are_named() && self.adornment_ticks.is_multiple_of(WEDGE) {
+        // The list has a spinner of its own while GitHub is asked.
+        if self.numbers.are_named() && self.adornment_ticks.is_multiple_of(PULSE) {
             changed |= self.numbers_fetch();
         }
-        if self.adornment_ticks.is_multiple_of(WEDGE) {
+        if self.adornment_ticks.is_multiple_of(PULSE) {
             changed |= self.spin_page();
         }
         changed |= self.spins_widgets();
@@ -2566,13 +2553,12 @@ impl App {
                 || !self.permissions.is_empty()
                 || !self.grants.is_empty()
             {
-                self.ticks = self.ticks.wrapping_add(1);
                 changed = true;
             }
             return changed;
         }
         changed = true;
-        self.ticks = self.ticks.wrapping_add(1);
+
         let now = Instant::now();
         // The thought the model is having, counted while it has it. This is the
         // number the row reads once the thinking stops, so the tick is the
@@ -2586,8 +2572,7 @@ impl App {
                 self.touch(at);
             }
         }
-        let spin = self.ticks.is_multiple_of(SPIN_EVERY);
-        self.tick_calls(now, spin);
+        self.tick_calls(now);
         changed
     }
 
@@ -4023,8 +4008,15 @@ impl App {
             self.dictation_key_up(&key);
             return Action::None;
         }
+        let Some(key) = self.page_key(key) else {
+            return Action::None;
+        };
         // A handle of its own, so the map can be read while the app is changed.
         let keymap = Arc::clone(&self.keymap);
+        // The shell is as far away from a page as from the prompt.
+        if keymap.focus(&key) == Some(KeyAction::Suspend) && !self.has_its_own(&key) {
+            return Action::Suspend;
+        }
         // Whatever is in front is the one that answers, and what it does not take is dropped
         // rather than passed to the view behind it.
         match self.front() {
@@ -4308,6 +4300,7 @@ impl App {
                 }
                 Action::None
             }
+            Some(KeyAction::QuestionSubmit) if editing && self.continues_answer() => Action::None,
             Some(KeyAction::QuestionSubmit | KeyAction::SubmitAlternate) => match settled {
                 true => self.submit_question(),
                 false => Action::None,
@@ -4348,12 +4341,12 @@ impl App {
                     self.toggle_question_choice();
                     Action::None
                 }
-                KeyCode::Char(ch) if editing && !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    let text = ch.to_string();
-                    self.edit_question(|answer| answer.insert(&text));
+                _ => {
+                    if let Some(ch) = Key::typed(key).filter(|_| editing) {
+                        self.edit_question(|answer| answer.insert(ch.encode_utf8(&mut [0; 4])));
+                    }
                     Action::None
                 }
-                _ => Action::None,
             },
         }
     }
@@ -4442,6 +4435,15 @@ impl App {
             edit(&mut question.answer);
             question.blank = false;
         }
+    }
+
+    /// Break the line of the answer behind a `\`, in an answer that can have several.
+    fn continues_answer(&mut self) -> bool {
+        let mut broke = false;
+        if self.question.as_ref().is_some_and(|it| !it.look.one_line) {
+            self.edit_question(|answer| broke = answer.continues());
+        }
+        broke
     }
 
     fn submit_question(&mut self) -> Action {
@@ -4584,7 +4586,7 @@ impl App {
             menu.rows.retain(|row| row.name != crate::commands::DETACH);
         }
         menu.say_who_works(&self.working);
-        menu.turn((self.adornment_ticks / WEDGE) as u8);
+        menu.turn();
         let anchor = menu.range.start;
         // A pasted slash or `@` names nothing: it is text, and offers nothing.
         if !self.input.typed_at(anchor) || self.closed == Some((self.input.edits(), anchor)) {
@@ -4763,6 +4765,10 @@ impl App {
         // The answer to an ask is written in the same field, and is no message.
         let editing = self.editing.is_some() && self.modal.is_none();
         match action {
+            KeyAction::Submit if self.input.continues() => {
+                self.input.settle();
+                Action::None
+            }
             KeyAction::Submit if editing => self.submit_edit(false),
             KeyAction::SubmitAlternate if editing => self.submit_edit(true),
             KeyAction::Interrupt | KeyAction::Cancel if editing => self.leave_edit(),
@@ -4770,7 +4776,7 @@ impl App {
         }
     }
 
-    /// Type a key no binding claims, unless Ctrl is held: a control character is never
+    /// Type a key no binding claims, if it types anything: a control character is never
     /// text, and `Ctrl+J` reaching no action is how a mistyped key cannot hand a
     /// half-written line to the model.
     fn type_key(&mut self, key: &KeyEvent) {
@@ -4867,6 +4873,12 @@ impl App {
             KeyAction::CursorRight => {
                 self.input.right();
             }
+            KeyAction::WordLeft => {
+                self.input.word_left();
+            }
+            KeyAction::WordRight => {
+                self.input.word_right();
+            }
             KeyAction::LineStart => {
                 self.input.line_start();
             }
@@ -4882,6 +4894,13 @@ impl App {
             KeyAction::DeleteWord => {
                 self.input.delete_word();
             }
+            KeyAction::DeleteToEnd => {
+                self.input.delete_to_end();
+            }
+            KeyAction::Undo => {
+                self.input.undo_edit();
+            }
+            KeyAction::Suspend => return Action::Suspend,
             // The editor is the key `End` is not: the end of a line has `End`, and
             // writing a long prompt somewhere with room is what this key is for.
             KeyAction::Edit => return self.edit(),
@@ -5052,7 +5071,7 @@ impl App {
 
     /// What ctrl-c does, which depends on what is happening.
     ///
-    /// A busy session is interrupted, a line with text in it is thrown away, and
+    /// A busy session is interrupted, a line with text in it goes to the history, and
     /// otherwise the person asked to leave, which `/quit` is the other way to say:
     /// what is still going behind an idle prompt is asked about there.
     pub(crate) fn interrupt(&mut self) -> Action {
@@ -5063,11 +5082,12 @@ impl App {
         if self.input.is_empty() {
             return Action::Quit;
         }
-        // The line is thrown away, and so is the walk that put a prompt in it: a
-        // draft left behind would come back on the next Down, and Up would recall
-        // from a place in the history this prompt no longer marks.
-        self.input.clear();
+        // The walk that put a prompt in the line goes with it: a draft left behind would
+        // come back on the next Down, and Up would recall from a place in the history this
+        // prompt no longer marks. What was written is the first thing that Up brings back.
+        let dropped = self.input.take_draft().words();
         self.history.reset();
+        self.recall(&dropped);
         Action::None
     }
 

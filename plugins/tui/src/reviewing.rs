@@ -287,6 +287,7 @@ impl Review {
                     self.turn(key.code == KeyCode::Tab);
                     Came::Stay
                 }
+                Some(KeyAction::QuestionSubmit) if self.notes.continues() => Came::Stay,
                 _ if submits => self.done_reading(settled),
                 _ if leaves => Came::Later(ReviewReply::later(self.notes())),
                 Some(KeyAction::CursorUp | KeyAction::CursorDown) => {
@@ -298,6 +299,9 @@ impl Review {
             };
         };
         if *edits {
+            if action == Some(KeyAction::QuestionSubmit) && self.notes.continues() {
+                return Came::Stay;
+            }
             if submits || leaves {
                 self.done_writing();
                 return Came::Stay;

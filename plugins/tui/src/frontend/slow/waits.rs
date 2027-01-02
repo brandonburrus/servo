@@ -274,7 +274,7 @@ async fn asking_for_a_mode_that_changed_does_not_hold_the_surface() {
     desk.stays_up_during(Call::Permissions).await;
 
     desk.gates.let_go(Call::Permissions);
-    desk.lands_once("Manual  Shift").await;
+    desk.lands_once("Manual  \\ Enter").await;
 }
 
 /// No event says so before the next turn.
@@ -283,7 +283,7 @@ async fn a_mode_that_another_terminal_set_is_shown() {
     let desk = Desk::open().await;
     desk.session().tree.in_its_own_process(2, false);
     *desk.session().mode.lock().expect("not poisoned") = PermissionMode::Manual;
-    desk.shows("Manual  Shift").await;
+    desk.shows("Manual  \\ Enter").await;
 
     *desk.session().mode.lock().expect("not poisoned") = PermissionMode::All;
     desk.until("the mode is gone", |desk| {

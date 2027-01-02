@@ -43,7 +43,12 @@ const LANGUAGES: Record<string, string> = {
   objc: "Objective-C", objectivec: "Objective-C", html: "HTML", css: "CSS", scss: "SCSS",
   json: "JSON", jsonc: "JSON", xml: "XML", yaml: "YAML", yml: "YAML", toml: "TOML", sql: "SQL",
   md: "Markdown", graphql: "GraphQL", php: "PHP", txt: "Text", ini: "INI", llvm: "LLVM",
-  wasm: "WebAssembly",
+  wasm: "WebAssembly", wat: "WebAssembly", wast: "WebAssembly", jsonl: "JSON Lines", ndjson: "JSON Lines", json5: "JSON", latex: "LaTeX", tex: "LaTeX", syslog: "Syslog", bibtex: "BibTeX", bib: "BibTeX", biblatex: "BibLaTeX", crontab: "Crontab",
+  cron: "Crontab", hcl: "HCL", terraform: "Terraform", tf: "Terraform", tfvars: "Terraform", opentofu: "OpenTofu", nginx: "nginx", gitignore: "Git ignore", dockerignore: "Docker ignore", mime: "MIME", eml: "Email", rst: "reStructuredText",
+  restructuredtext: "reStructuredText", asciidoc: "AsciiDoc", adoc: "AsciiDoc", matlab: "MATLAB", sol: "Solidity", gdscript: "GDScript", gd: "GDScript", sas: "SAS", plsql: "PL/SQL", "pl/sql": "PL/SQL", pgsql: "PostgreSQL", postgresql: "PostgreSQL",
+  mysql: "MySQL", abap: "ABAP", apl: "APL", hx: "Haxe", fth: "Forth", dot: "Graphviz", graphviz: "Graphviz", gv: "Graphviz", plantuml: "PlantUML", puml: "PlantUML", uml: "PlantUML", mermaid: "Mermaid", mmd: "Mermaid", pem: "PEM", crt: "Certificate",
+  pgp: "PGP", jwt: "JWT", env: ".env", dotenv: ".env", envrc: ".envrc", npmrc: ".npmrc", netrc: ".netrc", pgpass: ".pgpass", htpasswd: ".htpasswd", go: "Go", golang: "Go", http: "HTTP", csv: "CSV", tsv: "TSV", svg: "SVG", vbnet: "VB.NET", glsl: "GLSL",
+  cmake: "CMake", fsharp: "F#", ocaml: "OCaml", powershell: "PowerShell", ps1: "PowerShell", haml: "Haml", vhdl: "VHDL", coffeescript: "CoffeeScript",
 };
 
 /** What a person calls the language that a fence names. */

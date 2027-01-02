@@ -376,7 +376,7 @@ impl Conversation {
     /// says so is on the screen for as long as the model takes to write the call,
     /// which is the longest silence in a turn. A settled call has neither a clock
     /// nor a mark to turn, and is left to the cache.
-    pub(crate) fn tick_calls(&mut self, now: Instant, turn: bool) {
+    pub(crate) fn tick_calls(&mut self, now: Instant) {
         let mut turned = Vec::new();
         for (at, block) in self.blocks.numbered_mut() {
             let Block::Tool(tool) = block else {
@@ -385,7 +385,7 @@ impl Conversation {
             if !matches!(tool.state, ToolState::Running | ToolState::Composing) {
                 continue;
             }
-            let mut moved = turn;
+            let mut moved = false;
             if let Some(since) = tool.started {
                 let run = millis(now.duration_since(since));
                 if tool.duration_ms != Some(run) {
@@ -395,9 +395,6 @@ impl Conversation {
             }
             if moved {
                 turned.push(at);
-                if turn {
-                    tool.phase = tool.phase.wrapping_add(1);
-                }
             }
         }
         for at in turned {
@@ -2695,7 +2692,6 @@ impl Conversation {
                     output_whole: true,
                     binary: false,
                     expanded: false,
-                    phase: 0,
                     started: None,
                     person: false,
                     questions: 0,

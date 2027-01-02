@@ -2,7 +2,7 @@ import type * as Servo from "servo-protocol";
 import type { Nodes } from "mdast";
 import { isShown, typedIn } from "./rows";
 import { wordsIn } from "./blocks";
-import { parse } from "./rich";
+import { parse, plain } from "./rich";
 import { output, spelled } from "./seen";
 import { fenceOf } from "./spoken";
 
@@ -33,6 +33,8 @@ export function wordsOf(markdown: string): string {
     // What draws a formula has no words in it.
     else if (it.type === "definition" || it.type === "formula" || it.type === "formulaBlock") return;
     else if (it.type === "code") out += APART + wordsIn(it, fenceOf(it).language, APART) + APART;
+    // It shows as a block of code.
+    else if (it.type === "tag" && it.name === "pre") out += APART + wordsIn({ lang: null, value: plain(it as Nodes).replace(/^\n/, "") }, null, APART) + APART;
     else if (it.type === "image" || it.type === "imageReference") out += it.alt ?? "";
     else {
       const isInline = INLINE.includes(it.type) || (it.type === "tag" && PHRASES.includes(it.name));

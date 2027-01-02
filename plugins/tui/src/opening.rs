@@ -582,6 +582,7 @@ async fn does(shared: &Shared, action: Action) -> bool {
     match action {
         Action::Quit => return true,
         Action::Edit => edit_line(shared).await,
+        Action::Suspend => shared.stops().await,
         // Not remembered for the session: the mode is not on screen yet,
         // so the press could loosen one the person has not seen.
         Action::CyclePermissions => shared.app().warning(

@@ -70,7 +70,9 @@ def xdotool(*args):
 
 
 def in_front():
-    return xdotool("getactivewindow", "getwindowname")
+    """The name of the window that has the keyboard. The window manager calls one active a moment before it has."""
+    active = xdotool("getactivewindow")
+    return xdotool("getwindowname", active) if active and xdotool("getwindowfocus") == active else ""
 
 
 def press(key, window, other):
@@ -299,9 +301,11 @@ def main():
     installed = sys.argv[1:] == ["installed"]
     app, servo = (Path(it).resolve() for it in (["/usr/bin/servo-app", "/usr/bin/servo"] if installed else sys.argv[1:3]))
     if sys.argv[3:] == ["--inside"]:
-        wm = subprocess.Popen(["openbox"], stderr=subprocess.DEVNULL)
+        # It answers before it has started, and a window that opens meanwhile never gets the keyboard.
+        ready = Path(os.environ["HOME"], "ready")
+        wm = subprocess.Popen(["openbox", "--startup", f"touch {ready}"], stderr=subprocess.DEVNULL)
         try:
-            until("there is a window manager", lambda: xdotool("get_desktop"))
+            until("there is a window manager", ready.exists)
             on_screen(app, os.environ["HOME"])
             if Path("/usr/lib/servo-agent-app/update").exists():
                 updates(app, os.environ["HOME"])

@@ -67,6 +67,8 @@ pub(crate) struct Fake {
     pub(crate) efforts: Mutex<Vec<Option<String>>>,
     /// Whether a turn has finished, which is what a fork needs.
     pub(crate) finished: bool,
+    /// What the session is called.
+    pub(crate) title: Mutex<Option<String>>,
     /// The names the session was given.
     pub(crate) renames: Mutex<Vec<String>>,
     /// What the session says its system prompt is.
@@ -197,6 +199,10 @@ impl Fake {
 
 #[async_trait]
 impl SessionRef for Fake {
+    fn title(&self) -> Option<String> {
+        self.title.lock().expect("held").clone()
+    }
+
     fn id(&self) -> SessionId {
         SessionId::new("fake")
     }
@@ -792,6 +798,8 @@ pub(crate) struct Said {
     pub(crate) noted: Mutex<Vec<String>>,
     pub(crate) warnings: Mutex<Vec<Warning>>,
     pub(crate) switched: Mutex<Vec<String>>,
+    /// What was put in the prompt, on a surface that has one.
+    pub(crate) filled: Option<Mutex<Vec<String>>>,
     pub(crate) replaced: Mutex<Option<Vec<Arc<SlashCommandEntry>>>>,
     pub(crate) replaced_statuses: Mutex<Option<Vec<Arc<dyn StatusContribution>>>>,
     pub(crate) replaced_adornments: Mutex<Option<Vec<Arc<dyn PromptAdornment>>>>,
@@ -840,6 +848,7 @@ impl Said {
             noted: Mutex::new(Vec::new()),
             warnings: Mutex::new(Vec::new()),
             switched: Mutex::new(Vec::new()),
+            filled: None,
             replaced: Mutex::new(None),
             replaced_statuses: Mutex::new(None),
             replaced_adornments: Mutex::new(None),
@@ -1010,6 +1019,17 @@ impl Said {
 
 #[async_trait]
 impl FrontendServices for Said {
+    fn fill_prompt(&self, text: &str) -> Result<()> {
+        let Some(filled) = &self.filled else {
+            return Err(Error::Invalid("there is no prompt to fill".to_owned()));
+        };
+        filled
+            .lock()
+            .expect("the record is not poisoned")
+            .push(text.to_owned());
+        Ok(())
+    }
+
     fn print(&self, markdown: &str) {
         self.said
             .lock()

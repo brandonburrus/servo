@@ -223,9 +223,9 @@ fn a_key_is_looked_up_as_pressed_and_then_without_what_is_held() {
         Some(KeyAction::ScrollLineUp)
     );
     assert_eq!(
-        focus(KeyCode::Left, KeyModifiers::ALT),
-        Some(KeyAction::CursorLeft),
-        "nothing is bound to Alt+Left, so it is Left"
+        focus(KeyCode::Home, KeyModifiers::ALT),
+        Some(KeyAction::LineStart),
+        "nothing is bound to Alt+Home, so it is Home"
     );
     assert_eq!(
         focus(KeyCode::PageUp, KeyModifiers::SHIFT),
