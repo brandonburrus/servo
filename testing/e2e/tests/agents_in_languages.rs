@@ -16,7 +16,7 @@ use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
 
 /// What runs the cases of each language, and where they are.
-const LANGUAGES: [(&str, &str); 1] = [("node", "cases.mts")];
+const LANGUAGES: [(&str, &str); 2] = [("node", "cases.mts"), ("python3", "cases.py")];
 
 /// How long a case may take before it counts as stuck.
 const PATIENCE: Duration = Duration::from_secs(60);

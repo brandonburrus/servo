@@ -24,13 +24,18 @@ const place = mkdtempSync(join(tmpdir(), "servo-agent-sdk-test-"));
 function played(name: string, body: string): string {
   const path = join(place, name);
   const code = `#!${process.execPath}
-    const { createInterface } = require("node:readline");
     const say = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
     const pieces = [];
-    createInterface({ input: process.stdin }).on("line", (line) => {
-      const said = JSON.parse(line);
+    let rest = "";
+    // By hand: a line of \`readline\` also ends at U+2028.
+    process.stdin.setEncoding("utf8").on("data", (data) => {
+      const lines = (rest + data).split("\\n");
+      rest = lines.pop();
+      for (const line of lines) take(JSON.parse(line));
+    });
+    const take = (said) => {
       ${body}
-    });`;
+    };`;
   writeFileSync(path, code);
   chmodSync(path, 0o755);
   return path;
