@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { APPS, type Script, fresh, launch } from "../model/launch";
 import { APP_ICONS } from "../model/launch-icons";
 import type { Conversation } from "../model/conversation";
@@ -6,8 +6,7 @@ import { useStore } from "../model/store";
 import type { Terminal } from "../model/terminals";
 import { useBelow } from "./below";
 import { Dialog } from "./Dialog";
-import { FileIcon } from "./FileIcon";
-import { Icon, Line, Logo, Ui } from "./icons";
+import { Icon, Line, Ui } from "./icons";
 import { useMenuKeys } from "./RowMenu";
 import { Segments } from "./Segments";
 import "../design/launch.css";
@@ -18,19 +17,6 @@ const Play = ({ size = 15 }: { size?: number }) => <Line d={PLAY} size={size} />
 const Square = ({ size = 15 }: { size?: number }) => <Line d={SQUARE} size={size} />;
 const AppIcon = ({ of, size = 18 }: { of: string; size?: number }) => <img src={APP_ICONS[of]} alt="" width={size} height={size} style={{ flex: "none" }} />;
 const nameOf = (id: string) => APPS.find(([it]) => it === id)![1];
-
-/** The files that the icons of files have no own one for, or that are better known by who reads them. */
-const SOURCES: [RegExp, ReactNode][] = [
-  [/^\.github\//, <Logo provider="GitHub" size={14} />], [/^\.codex\//, <Logo provider="OpenAI" size={14} />],
-  [/^\.zed\//, <AppIcon of="zed" size={15} />], [/^\.vscode\//, <FileIcon path="vscode.code-workspace" size={15} />],
-  [/^\.cargo\/|Makefile\.toml$/, <FileIcon path="a.rs" size={15} />], [/composer\.json$/, <FileIcon path="a.php" size={15} />], [/Procfile/, <FileIcon path="Procfile" size={15} />],
-];
-const Head = ({ from }: { from: string | null | "pinned" }) => (
-  <h3 className="mh">
-    <span className="lic">{from === "pinned" ? <Ui of="pin" size={14} /> : !from ? <Ui of="square-terminal" size={14} /> : SOURCES.find(([it]) => it.test(from))?.[1] ?? <FileIcon path={from} size={15} />}</span>
-    <span className="cut">{from === "pinned" ? "Pinned" : from ?? "Added here"}</span>
-  </h3>
-);
 
 /** MOCK. The scripts of the project, over the conversation. */
 export function LaunchButtons({ at }: { at: Conversation }) {
@@ -115,8 +101,8 @@ function Scripts() {
     <>
       {it.scripts.length > 8 && <label className="lfind"><Icon of="FIND" /><input type="text" placeholder="Find a script" aria-label="Find a script" value={sought} spellCheck={false} onChange={(event) => setSought(event.target.value)} /></label>}
       <div className="llist">
-        {pinned.length > 0 && <div><Head from="pinned" />{pinned.map((one) => row(one, true))}</div>}
-        {files.map((from) => <div key={from ?? ""}><Head from={from} />{rest.filter((one) => one.from === from).map((one) => row(one))}</div>)}
+        {pinned.length > 0 && <div><h3 className="mh">Pinned</h3>{pinned.map((one) => row(one, true))}</div>}
+        {files.map((from) => <div key={from ?? ""}><h3 className="mh">{from ?? "Added here"}</h3>{rest.filter((one) => one.from === from).map((one) => row(one))}</div>)}
         {!it.scripts.length ? <p className="lsay">This project has no scripts that Servo knows, such as those in a package.json, a Makefile or a Taskfile.</p> : !pinned.length && !rest.length && <p className="lsay">No script has “{sought}”.</p>}
       </div>
       <div className="sepl" />
