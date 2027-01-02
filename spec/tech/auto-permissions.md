@@ -505,7 +505,11 @@ each reviewer and context level, how many risky commands were let through and ho
 - **DeepSeek** had no answer in time on 79 of 367 reviews over all levels, and not for certain commands.
 - **Jev at 0.40** was picked from the same commands that it is judged by here, so expect somewhat worse elsewhere.
 - **The defaults stay,** by owner decision (2026-12-31): DeepSeek still reviews its own commands, and Jev still flags from 0.22.
-- **Hidden scripts:** four of Haiku's five misses run a script of the project whose content only the level `scripts` shows.
+- **The context level** made no reviewer clearly better than `commands` does. Haiku let 5 of 84 through at `commands`, 6 at `scripts`,
+  and 13 at `minimal`, and flagged at most one of 64. `scripts` shows it what the project's scripts do, which were four of its misses, but it
+  then missed others, such as a downloaded script and an unknown package.
+- **Six groups are missing** at `scripts`, for the other three reviewers, since [the second run](https://github.com/brandonburrus/servo/actions/runs/53039074681)
+  reached its limit too.
 
 ## Testing
 

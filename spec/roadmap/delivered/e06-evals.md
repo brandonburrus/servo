@@ -32,3 +32,5 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S177** — Measure a bash call and a hosted command in a session of the real binary with `scripts/command-bench.py` (`task bench:commands`), both inside their targets on macOS.
   - [x] **S178** — Measure large-session resume and large-store listing against their targets with criterion benches in `core/benches/resume.rs` and `core/benches/sessions.rs` (`task bench`).
   - [x] **S179** — Measure a streamed reply with `scripts/tui-bench.py --stream`: the wait in the surface against its target, and the whole way from the endpoint beside it.
+- [x] **F133 — Permission reviewer measurement** (M13) (P2) (after `F62`, `F124`) ([spec](../../tech/auto-permissions.md#measuring-it))
+  - [x] **S521** — Measure `auto` on a labelled set of commands as part of the harness evals, for each reviewer and context level, so that the recommended reviewer and the cutoffs stop being estimates.
