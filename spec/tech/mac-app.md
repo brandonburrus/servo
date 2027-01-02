@@ -138,7 +138,11 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **A workspace can leave the sidebar** with `Remove from Sidebar` in its context menu. Nothing of it is deleted, and opening the folder brings it back.
 - **Its right edge drags**, from 200 to 480 points wide, as long as the conversation keeps its room. The width stays for the next start, and a double click goes back to the usual 272.
 - **The conversation slides with it** when it opens or closes, and with the side panel too, in line with the message field. It is laid out once before it moves, so a long one slides as evenly.
-- **At the top are the button for a new session**, a pen on a square, and under it a field that opens [the search](#search-everything).
+- **At the top are the button for a new session**, a pen on a square, and under it a field that searches the sidebar.
+- **The search leaves what fits as the owner types**: each session with every word in its name or in that of its project, the cards at the top included, and each project that is called so. What is folded
+  is open meanwhile. `Return` opens the first, `↓` goes to the list, and `Esc` or the `×` empties the field. It stays until then, but not for the next start. What was said, files, and commands are found with [`⌘K`](#search-everything).
+- **At the bottom are `Settings` and, across from them, one button, `⋮`, by owner decision.** Its menu has `Automations`, `Workflows`, `Memory`, `Reflection`, and `Usage`. `Settings` always has its row. Under the pointer each has a pin, which gives it a row over `Settings` and takes it out of the menu. The same place on that row puts it back. At first nothing is pinned. The order is always that of the menu, and once all are pinned there is no button.
+  What waits is a quiet number at each, drawn alike for all. While automations that need the owner are in the menu, their number stands beside the `⋮` too, by owner decision. The app keeps what is pinned.
 - **The button for a new session opens a menu**: `New Session` (`⌘N`), `New Project…` (`⇧⌘N`), and `Open Folder…` (`⌘O`). It is the same while the sidebar is hidden.
   The `+` of a workspace starts a session there at once. A new session never opens the panel when it was closed.
 - **A double click on a session's name changes it in place**, here and in the toolbar, with `Return` and `Esc` as above. The first click opens the session at once.
@@ -337,7 +341,7 @@ own shortcuts. Each new session shows the next one, and a setting turns them off
 
 ### Automations
 
-A row over `Settings` in the sidebar opens the page, with an amber number when some [automations](automations.md) need the owner. The rows at the bottom of the sidebar are as wide as those of the list and answer the pointer as they do.
+The [menu at the bottom of the sidebar](#the-sidebar) opens the page, with a number when some [automations](automations.md) need the owner. The rows that are pinned there are as wide as those of the list and answer the pointer as they do.
 
 - **The list** has what all of them cost today, and the automations in three groups: `Needs you`, `On`, and `Off`. A row says when it runs, in which workspace, and what it did last. It has a switch, or `Look at it` for one that is no longer what the owner approved.
 - **The page of one** has its task or workflow, its scripts, its last runs, and beside them the facts that `/automation` shows. `Run now` asks first when a limit of the day is reached. `Test it` says what its checks find, and starts nothing.
@@ -348,7 +352,7 @@ A row over `Settings` in the sidebar opens the page, with an amber number when s
 
 ### Workflows
 
-The row below opens the [workflows](workflows.md), by the folder that they are in. The page of one has its steps as a diagram, and below it what each step does, or its file. `Start…` asks for its inputs and its project, and starts it in a new session.
+The same menu opens the [workflows](workflows.md), by the folder that they are in. The page of one has its steps as a diagram, and below it what each step does, or its file. `Start…` asks for its inputs and its project, and starts it in a new session.
 
 While one runs, its line in the conversation is a card with a bar for each step. The tab `Workflow` of the [panel](#the-panel) has the diagram over every step, with the chosen one in full. In the narrow panel the steps that run for each entry are drawn once, and a click on a step chooses the entry that is there now. In the whole window the diagram has a row for each entry. Lines, frames, and finished steps are gray, and a step at work has a border in the accent color. A step that failed can run again or be skipped there, and the run can be stopped, continued, and saved. `Save` asks whether it is for this project or only for the owner. In a chat, which has no project, it is for the owner.
 
@@ -364,7 +368,7 @@ While it works, a button with its name and how far it is stands over the message
 
 ### Memory, reflection, and usage
 
-A button across from `Settings` opens a menu with three pages that are needed less often, each with the number of what waits for the owner. `/memory`, `/reflect`, and `/usage`, `⌘K`, and the line over the message field open them too. Each is about all projects in the sidebar.
+The [menu at the bottom of the sidebar](#the-sidebar) has these three pages too, the first two with the number of what waits for the owner. `/memory`, `/reflect`, and `/usage`, `⌘K`, and the line over the message field open them too. Each is about all projects in the sidebar.
 
 - **Memory** has what waits for the owner's yes, then the [memories](memory.md) of each project and those for every project. One opens in its place, to edit, mark, move, or remove it, and its text is drawn as Markdown that keeps its lines. A search looks in all their words.
 - **Usage** has the cost by model and by day, for one project or all, and for a span of days.
@@ -380,7 +384,7 @@ A button across from `Settings` opens a menu with three pages that are needed le
 
 ### Search everything
 
-`⌘K`, or the field at the top of the sidebar, opens a field over the window that finds sessions, files of
+`⌘K` opens a field over the window that finds sessions, files of
 the workspace in view, commands, and settings. With nothing typed it lists the sessions that call the
 owner, in the order of their cards and with what each is about, its project, and [its sign](#the-sidebar), and those used last. From three letters on it also finds what was said in a session, and a match shows its line and
 opens the session there, with the field of `⌘F` open on the longest word that was typed. `Return` never takes a result of what stood in the field before. The arrows and
@@ -909,7 +913,7 @@ with `1 of 3` when more wait. The row under the field, with the model and the mo
   their path. The arrows go through them, `Return` opens one, and with `⌘` its tab stays. `Esc` brings the tree back. Hidden files are found too, and gitignored ones while they are shown.
 - **`⌘F` finds text in the file**, also in a formatted one and in the shown lines of a change, with the bar of the [conversation](#the-conversation) over the top right of the text. `Return` and `⌘G` go down, and with `⇧` up. The text
   stays where it is, with room over it to scroll its first lines out from under the bar. The search stays for the next file and begins there at the first place. In the whole window `⌘F` is always for the file.
-- **`⌘F` opens the search of what is under the pointer**: `Find a file` over the tree, the file, the conversation, the field over the window that finds sessions over the sidebar, and the field of
+- **`⌘F` opens the search of what is under the pointer**: `Find a file` over the tree, the file, the conversation, the search of the sidebar, and the field of
   the page with all sessions there. Over anything else it follows where the owner clicked or typed last, or that they just opened a file from a message. A dialog and the inspector have it to themselves.
 - **Several files can be open at once, each in a tab** over the tree and the text. A click in the tree opens a file in a slanted tab, which the next click takes over. A double
   click, there or on the tab, and typing keep it. A file that is open already comes into view in its own tab, as far down as it was left. `×` or a middle click closes a tab, and
@@ -1258,7 +1262,7 @@ For [the limits on what sessions take](storage.md):
 
 `/changelog`, a search, and the settings open a window with every version up to the one in use, the newest first,
 and [its entries](surfaces.md) by headline under what is new, changed, and fixed. A breaking change is marked. A search
-goes through every version. After an update `What's new` stands beside `Settings` in the sidebar until it was opened. Nothing opens
+goes through every version. After an update `What's new` stands at the bottom of the sidebar until it was opened. Nothing opens
 by itself.
 
 ## Outside the window
