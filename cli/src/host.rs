@@ -31,15 +31,15 @@ use std::time::Duration;
 use nix::unistd::{dup2_stderr, dup2_stdin, dup2_stdout, setsid};
 use servo_agent_core::connection::{Attendance, Listener, Server, socket_path};
 use servo_agent_core::host::{
-    HostFile, HostFiles, HostRecord, HostState, ProgramCopies, ProgramCopy,
+    BrowserLender, HostFile, HostFiles, HostRecord, HostState, ProgramCopies, ProgramCopy,
 };
 use servo_agent_core::{NotifyDetached, SessionStore, Sources};
 use servo_agent_plugin_sdk::protocol::connection::{ClientKind, PROTOCOL, SurfaceEnv};
 use servo_agent_plugin_sdk::redaction::PatternRedactor;
 use servo_agent_plugin_sdk::signals::SignalWatcher;
 use servo_agent_plugin_sdk::{
-    CreateOpts, EndReason, OpenOptions, Opened, OwnerNeed, SessionHandle, SessionSurfaces as _,
-    Sessions as _, StatusContribution,
+    CreateOpts, EndReason, OpenOptions, Opened, OwnerNeed, SessionHandle, SessionSource,
+    SessionSurfaces as _, Sessions as _, StatusContribution,
 };
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -285,6 +285,7 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
     let run = start.run.as_ref();
     let started_by = run.and_then(|run| run.started_by.clone());
     let has_workflow = run.is_some_and(|run| run.workflow.is_some());
+    know_browser(&home, &start);
     let Some((manager, opened, task)) = open(start).await? else {
         return Ok(Some(Answer::Locked));
     };
@@ -341,6 +342,20 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
 /// What a person's screen that is this process lends to the commands of a session.
 pub(crate) fn surface_env() -> SurfaceEnv {
     SurfaceEnv::of(|name| std::env::var(name).ok())
+}
+
+/// Let the commands of the session that `start` is for use the browser of an app that does not
+/// have it open, if it is one of an app.
+fn know_browser(home: &Path, start: &Start) {
+    let browser = &start.given.browser;
+    let apps = home.to_path_buf();
+    browser.lent_by(move || BrowserLender::is_there(&apps));
+    if let Asked::Stored { id, .. } = &start.session
+        && let Ok(Some(meta)) = SessionStore::new(home).listed(id)
+        && meta.source == Some(SessionSource::App)
+    {
+        browser.is_apps();
+    }
 }
 
 /// Open the session `start` asks for, with the task it has for it, or `None` when another
@@ -562,6 +577,7 @@ impl Host {
             automation: self.started_by.is_some(),
             no_messages: self.manager.takes_no_messages(),
             waits_for: Vec::new(),
+            wants_browser: false,
             news: None,
         };
         let file = {
@@ -617,6 +633,7 @@ impl Host {
             attended: Box::new(move || seen.borrow().in_view > 0),
             closing: Box::new(move || manager.is_closing(&of)),
             needs: Box::new(move || need_of(&statuses.statuses(&whose).unwrap_or_default())),
+            browser: self.manager.given().browser.clone(),
         };
         let kept = tokio::spawn(keep::keep(
             file,

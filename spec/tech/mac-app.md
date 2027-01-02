@@ -1364,7 +1364,7 @@ reporting. A crash leaves a report on the Mac, and a menu item shows it.
 | Widgets (`S727`) | The sessions that need the owner, and what is working, in three sizes. A tap opens one. macOS lets a widget refresh every 15 minutes or so, so it says when it was last right |
 | Shortcuts, Spotlight, Siri (`S728`) | Start a session, send a message, ask what is running, and stop one, as actions for Shortcuts. Titles in Spotlight, never what was said. Speaking to Siri is offered where macOS supports it |
 | The Share menu (`S1120`) | Text, links, and pictures of other apps in the quick window. It is an extension, so it needs an app that is signed by its team |
-| [Canvases](canvases.md) (`F68`, `F164`, `F165`) | Pages that the model makes and those of plugins, as tabs of the panel, are there. A [browser](browser.md) too. Planned are sites, notes, and the views of MCP servers in the conversation |
+| [Canvases](canvases.md) (`F68`, `F164`, `F165`) | Pages that the model makes and those of plugins, as tabs of the panel, are there. A [browser](browser.md) too. So are the [views of MCP servers](canvases.md#views-of-mcp-servers) in the conversation, which can be pinned above the message field. Planned are sites and notes |
 | Later | The terminal's themes, changing shortcuts, and vim editing. macOS can already reassign any menu command |
 
 A widget and a share extension run in Apple's sandbox. They read a small file that the app keeps up

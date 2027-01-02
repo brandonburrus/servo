@@ -54,7 +54,7 @@ use serde_json::value::RawValue;
 use servo_agent_core::connection::{
     Incoming, Lane, Outbound, Reader, encode_refusal, encode_reply, encode_tell, pass_reply,
 };
-use servo_agent_core::host::Teller;
+use servo_agent_core::host::{BrowserLender, Teller};
 use servo_agent_core::{ConfigOverride, ProjectConfigPolicy};
 use servo_agent_plugin_sdk::framing::read_params;
 use servo_agent_plugin_sdk::protocol::connection::{
@@ -67,12 +67,12 @@ use servo_agent_plugin_sdk::protocol::rpc::{
     CreateWorkspace, DecideSuggestion, DeleteAgent, DeleteSession, ExportSession, FindFiles,
     FindNamed, FindPackage, FindPackageUpdate, FindRecords, FindReferences, ForgetBrowserSite,
     ForkSession, Hello, IN_SESSION, InSession, InstallVoice, KeepBrowserTabs, KeepSession,
-    ListAgents, ListAutomations, ListBranches, ListChoices, ListFiles, ListFolders, ListMcpServers,
-    ListMemories, ListModels, ListOpenPulls, ListPackages, ListPrompts, ListProviders,
-    ListPullChoices, ListPulls, ListReviewers, ListSessions, ListSettings, ListWidgets,
-    ListWorkflows, ListWorkspaces, LookAtAutomation, LookAtWidget, MakeProject, MoveToWorktree,
-    OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession, PresentSession, PullSuggestions,
-    ReadAgent, ReadAppSettings, ReadAttention, ReadAutomation, ReadAutomationNews,
+    LendBrowser, ListAgents, ListAutomations, ListBranches, ListChoices, ListFiles, ListFolders,
+    ListMcpServers, ListMemories, ListModels, ListOpenPulls, ListPackages, ListPrompts,
+    ListProviders, ListPullChoices, ListPulls, ListReviewers, ListSessions, ListSettings,
+    ListWidgets, ListWorkflows, ListWorkspaces, LookAtAutomation, LookAtWidget, MakeProject,
+    MoveToWorktree, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession, PresentSession,
+    PullSuggestions, ReadAgent, ReadAppSettings, ReadAttention, ReadAutomation, ReadAutomationNews,
     ReadAutomationOf, ReadBrowserProjects, ReadBrowserTabs, ReadCard, ReadChangelog, ReadCheckLog,
     ReadDeletion, ReadEvents, ReadFace, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub,
     ReadPull, ReadRecords, ReadReflection, ReadSession, ReadSessionBlob, ReadSessionChanges,
@@ -247,6 +247,7 @@ struct App {
     searching: Searching,
     /// Kept while the app tells the owner what the sessions want.
     teller: Mutex<Option<Teller>>,
+    lender: Mutex<Option<BrowserLender>>,
     browsing: Browsing,
     widgets: servo_agent_plugin_widgets::Library,
     #[cfg(feature = "voice")]
@@ -313,6 +314,7 @@ impl App {
             inspecting: Inspecting::default(),
             searching: Searching::default(),
             teller: Mutex::default(),
+            lender: Mutex::default(),
             browsing: Browsing::default(),
             widgets: servo_agent_plugin_widgets::Library::new(Arc::new(
                 crate::widgets::Host::default(),
@@ -372,6 +374,10 @@ impl App {
         #[cfg(feature = "voice")]
         self.voicing.end_all();
         self.teller
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        self.lender
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
@@ -580,6 +586,7 @@ impl App {
                 ReadBrowserTabs => browsing::tabs::read,
                 KeepBrowserTabs => browsing::tabs::keep,
                 TakeDownload => browsing::downloads::take,
+                LendBrowser => browsing::lend,
                 ReadBrowserProjects => browsing::profiles::read,
                 ForgetBrowserSite => browsing::profiles::forget,
                 ClearBrowser => browsing::profiles::clear,

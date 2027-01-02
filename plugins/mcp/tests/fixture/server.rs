@@ -31,6 +31,16 @@
 //! | `guide://logo` | a resource that is an image |
 //! | `api://{name}` | an address with a place to fill in, with suggestions |
 //!
+//! One that is [viewing](Fixture::viewing) has pages for its tools:
+//!
+//! | Tool or page | What it gives the plugin |
+//! |---|---|
+//! | `list_errors` | a tool that brings a page |
+//! | `broken_view` | one whose page is not there |
+//! | `resolve` | a tool that only a page may call |
+//! | `inspect` | a tool that only the model may call |
+//! | `ui://errors` | a page that needs a site |
+//!
 //! `ask` and `many` are callable without being listed: they exercise protocol
 //! responses and a hundred-tool listing without changing the server tools the
 //! user-facing help scenarios count.
@@ -85,6 +95,8 @@ pub(crate) struct Fixture {
     tag_file: Option<PathBuf>,
     /// Whether it has prompts and resources besides its tools.
     offers: bool,
+    /// Whether some tools bring pages.
+    views: bool,
     die: Die,
 }
 
@@ -104,6 +116,7 @@ impl Fixture {
             tags: Tags::default(),
             tag_file: None,
             offers: false,
+            views: false,
             die,
         }
     }
@@ -130,6 +143,12 @@ impl Fixture {
     /// A fixture that has prompts and resources when `offers` says so.
     pub(crate) fn offering(mut self, offers: bool) -> Self {
         self.offers = offers;
+        self
+    }
+
+    /// A fixture with tools that bring pages, when `views` says so.
+    pub(crate) fn viewing(mut self, views: bool) -> Self {
+        self.views = views;
         self
     }
 
@@ -216,6 +235,19 @@ impl Fixture {
                 }),
             ),
         ];
+        if self.views {
+            for (name, ui) in [
+                ("list_errors", json!({ "resourceUri": "ui://errors" })),
+                ("broken_view", json!({ "resourceUri": "ui://gone" })),
+                ("resolve", json!({ "visibility": ["app"] })),
+                ("inspect", json!({ "visibility": ["model"] })),
+            ] {
+                let mut tool = tool(name, "A tool of a page.", no_arguments());
+                let meta = serde_json::from_value(json!({ "ui": ui }));
+                tool.meta = Some(meta.expect("an object"));
+                tools.push(tool);
+            }
+        }
         if self.grown.load(Ordering::SeqCst) {
             tools.push(tool(
                 "grown",
@@ -388,6 +420,16 @@ impl ServerHandler for Fixture {
                 let data = base64::engine::general_purpose::STANDARD.encode(PIXEL);
                 ResourceContents::blob(data, &uri).with_mime_type("image/png")
             }
+            "ui://errors" if self.views => serde_json::from_value(json!({
+                "uri": uri,
+                "mimeType": "text/html;profile=mcp-app",
+                "text": "<p>Errors, and hunter2",
+                "_meta": { "ui": {
+                    "prefersBorder": true,
+                    "csp": { "connectDomains": ["https://errors.example"] },
+                } },
+            }))
+            .expect("a resource"),
             _ => match uri.strip_prefix("api://") {
                 Some(name) => ResourceContents::text(format!("The page of {name}."), &uri),
                 None => {
@@ -425,6 +467,12 @@ impl ServerHandler for Fixture {
             "add" => {
                 let sum = integer_argument(&arguments, "a")? + integer_argument(&arguments, "b")?;
                 Ok(text_result(sum.to_string()))
+            }
+            "list_errors" | "broken_view" | "resolve" | "inspect" if self.views => {
+                let said = Value::Object(arguments);
+                let mut result = CallToolResult::success(vec![ContentBlock::text("3 errors")]);
+                result.structured_content = Some(json!({ "said": said, "by": "hunter2" }));
+                Ok(result.into())
             }
             "fail" => Ok(CallToolResult::error(vec![ContentBlock::text(
                 "the fixture failed on purpose",

@@ -23,6 +23,7 @@ pub(in crate::host) fn record(session: &str) -> HostRecord {
         automation: false,
         no_messages: false,
         waits_for: Vec::new(),
+        wants_browser: false,
         news: None,
     }
 }

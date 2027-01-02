@@ -128,10 +128,14 @@ fn where_a_line_runs_and_who_asks_is_said() {
     asked.agent = Some(servo_agent_plugin_sdk::AskingAgent::new("2", "docs [x]"));
     let shell = servo_agent_plugin_sdk::AskingShell::new("dev", "/work", vec!["PATH".to_owned()]);
     asked.shell = Some(shell);
+    asked.view = Some(servo_agent_plugin_sdk::protocol::AskingView::new(
+        "Errors", "errors",
+    ));
     let question = permission(&asked);
     assert_eq!(question.title, "Run this command again?");
     for line in [
         "Agent 2 (docs \\[x\\]) asks.",
+        "The view Errors of `mcp-errors` asks.",
         "It already ran once",
         "It runs in the shell `dev`.",
         "Earlier commands in this shell changed `PATH`.",

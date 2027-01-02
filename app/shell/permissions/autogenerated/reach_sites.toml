@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-reach-sites"
+description = "Enables the reach_sites command without any pre-configured scope."
+commands.allow = ["reach_sites"]
+
+[[permission]]
+identifier = "deny-reach-sites"
+description = "Denies the reach_sites command without any pre-configured scope."
+commands.deny = ["reach_sites"]
