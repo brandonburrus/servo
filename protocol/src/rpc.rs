@@ -99,7 +99,7 @@ pub use mcp::{
 pub use memories::{
     ChangeMemory, ListMemories, MemoryAuthor, MemoryTo, OwnMemories, OwnMemory, WaitingMemory,
 };
-pub use named::{FindNamed, FoundNamed, Named, NamedBranch, NamedCommit, NamedThing};
+pub use named::{FindNamed, FoundNamed, Named, NamedBranch, NamedChange, NamedCommit, NamedThing};
 pub use packages::{
     ApprovePackage, ChangePackage, FindPackage, FindPackageUpdate, InstalledPackages, ListPackages,
     PackageFinding, PackageUpdateFinding, RemovePackage, SeenPackage, SeenPackageUpdate,
