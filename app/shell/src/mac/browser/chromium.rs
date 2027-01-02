@@ -1,6 +1,6 @@
 //! Chromium itself, through CEF. All of it is on the main thread.
 
-use super::{Open, Told, downloads, pump, quiet};
+use super::{Open, Told, ahead, downloads, pump, quiet};
 use cef::{
     App, AuthCallback, Browser, BrowserProcessHandler, BrowserSettings, CefString, Client,
     CommandLine, DevToolsMessageObserver, DictionaryValue, DownloadHandler, Frame, ImplApp,
@@ -116,6 +116,13 @@ wrap_app! {
     }
 }
 
+/// Where the app has Chromium.
+pub fn frameworks() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let app = exe.ancestors().nth(2).ok_or("the app has no folder")?;
+    Ok(app.join("Frameworks"))
+}
+
 /// Load Chromium and start it. A second call only changes who hears of it.
 pub fn start(data: &Path, proxy: &str, heard: Channel<Told>) -> Result<(), String> {
     HEARD.set(Some(heard));
@@ -124,12 +131,9 @@ pub fn start(data: &Path, proxy: &str, heard: Channel<Told>) -> Result<(), Strin
         close_all();
         return Ok(());
     }
+    ahead::read();
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-    let frameworks = exe
-        .ancestors()
-        .nth(2)
-        .ok_or("the app has no folder")?
-        .join("Frameworks");
+    let frameworks = frameworks()?;
     let framework = frameworks.join("Chromium Embedded Framework.framework");
     if !framework.is_dir() {
         return Err("This build of the app has no browser".into());

@@ -343,6 +343,16 @@ def main() -> None:
         app.cdp("a", "Runtime.evaluate", frame, expression=listens)
         app.script("a", listens)
 
+        # Chromium gives the mouse to the page around the frame until it has drawn the frame once.
+        def has_mouse() -> bool:
+            app.cdp("a", "Input.dispatchMouseEvent", type="mouseMoved", x=x + 50, y=y + 200)
+            said = app.cdp("a", "Runtime.evaluate", frame, expression="!!window.got", returnByValue=True)
+            return said.get("result", {}).get("value") is True
+
+        until = time.monotonic() + 10
+        while not has_mouse() and time.monotonic() < until:
+            time.sleep(0.1)
+
         def clicks() -> object:
             for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
                 button = {} if kind == "mouseMoved" else {"button": "left", "clickCount": 1}
