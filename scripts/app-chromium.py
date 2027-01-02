@@ -24,7 +24,7 @@ KINDS = ("", " (GPU)", " (Renderer)", " (Plugin)", " (Alerts)")
 JIT = "com.apple.security.cs.allow-jit"
 # A signature without a team, as this build has, loads what another one covers only with this.
 ANY = "com.apple.security.cs.disable-library-validation"
-# Without it the hardened runtime gives only silence, and macOS asks nobody. The `servo` inside records.
+# Without it the hardened runtime gives only silence, and macOS asks nobody. `servo` records.
 MICROPHONE = "com.apple.security.device.audio-input"
 
 
