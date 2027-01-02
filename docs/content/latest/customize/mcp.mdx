@@ -20,7 +20,7 @@ Each server adds one line to the commands the model sees:
 
 That line is the server's `description`, or a default naming the server when you
 give none. The model sees no tool details until it needs them, then reads the
-tool list and calls a tool. It can pass the result through the same shell tools
+tool list, with the server's own instructions above it, and calls a tool. It can pass the result through the same shell tools
 it uses for everything else.
 
 A server you do not use in a turn costs one line instead of putting every tool

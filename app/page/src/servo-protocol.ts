@@ -2696,7 +2696,8 @@ export interface ContextPart {
 export interface ContextUse {
   /**
    * What the context is made of: what every request begins with, then `Conversation` and
-   * `Command output` when `used` is known. Empty when the prompt is not.
+   * `Command output` when `used` is known. What came from commands that use an
+   * MCP server is in `MCP servers` and not in `Command output`. Empty when the prompt is not.
    */
   parts?: ContextPart[];
   /**

@@ -321,6 +321,30 @@ async fn one_command_alone_is_taken_for_the_call_of_a_view() {
     assert!(it.views.taken(&call, "errors").is_none());
 }
 
+#[tokio::test]
+async fn what_a_view_calls_does_not_use_up_the_instructions_for_the_model() {
+    let it = Setup::new();
+    it.fake.instruct("Call list_errors first.");
+    let waiting = Waiting {
+        server: "errors".to_owned(),
+        tool: "resolve".to_owned(),
+        is_taken: false,
+        result: None,
+    };
+    let calls = || locked(&it.views.calls);
+    calls().waiting.insert("t".to_owned(), waiting);
+    let mut call = Invocation::new(vec!["resolve".to_owned()], it.temp.path().to_owned());
+    call.session = Some(it.session.clone());
+    call.env.insert(CALL_ENV.to_owned(), "t".to_owned());
+    let (out, stderr) = (Capture::default(), Capture::default());
+    let io = CommandIo::new(out, stderr.clone());
+    it.command.invoke(call, io).await.unwrap();
+    assert_eq!(stderr.text(), "");
+
+    let (_, _, err) = it.run("list_errors").await;
+    assert!(err.contains("Call list_errors first."), "{err}");
+}
+
 #[test]
 fn the_first_page_of_a_view_stays_and_a_fork_names_its_own_otherwise() {
     let temp = tempfile::tempdir().unwrap();

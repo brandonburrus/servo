@@ -4219,7 +4219,7 @@
       "description": "How full a session's context is.",
       "properties": {
         "parts": {
-          "description": "What the context is made of: what every request begins with, then `Conversation` and\n`Command output` when [`used`](Self::used) is known. Empty when the prompt is not.",
+          "description": "What the context is made of: what every request begins with, then `Conversation` and\n`Command output` when [`used`](Self::used) is known. What came from commands that use an\nMCP server is in `MCP servers` and not in `Command output`. Empty when the prompt is not.",
           "items": {
             "$ref": "#/$defs/ContextPart"
           },
